@@ -2,6 +2,7 @@ import { pluginRegistry } from "../plugins";
 import type { Ctx } from "../types";
 import { CoreError } from "./errors";
 import { type SurfaceKind } from "../plugins/registry";
+import { plannerToolPlugins } from "../plugins/tool-consent";
 import { readPluginSettings, saveSettings, setSurfaceHidden, validateSettings } from "../plugins/settings";
 
 export const list = (ctx: Ctx) => ({ plugins: pluginRegistry(ctx).list(ctx) });
@@ -10,6 +11,11 @@ export const disable = (ctx: Ctx, id: string) => pluginRegistry(ctx).disable(ctx
 export const remove = (ctx: Ctx, id: string) => pluginRegistry(ctx).remove(ctx, id);
 export const doctor = async (ctx: Ctx, id?: string) => ({ reports: await pluginRegistry(ctx).doctor(ctx, id) });
 
+/** Plugins that have tools or commands, and whether planner sessions may use them. */
+export const plannerTools = (ctx: Ctx) => {
+  const allowed = plannerToolPlugins(ctx);
+  return pluginRegistry(ctx).list(ctx).filter(plugin => plugin.contributes.includes("mcpTools") || plugin.contributes.includes("commands")).map(({ id }) => ({ id, allowed: allowed.has(id) }));
+};
 
 type RenderContext = { route: string; taskId?: string; theme: string };
 export const uiList = (ctx: Ctx) => ({ surfaces: pluginRegistry(ctx).uiList(ctx) });

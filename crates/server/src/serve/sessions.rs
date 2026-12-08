@@ -86,9 +86,11 @@ pub fn check(ctx: &Ctx, value: &str) -> io::Result<bool> {
     }) else {
         return Ok(false);
     };
-    if record["expiresAt"]
-        .as_f64()
-        .is_some_and(|expiry| expiry - ctx.now < SESSION_SECONDS - 86400.0)
+    // A terminal's session (made for one call) keeps its two minutes; the core renews it by use.
+    if record["terminal"] != true
+        && record["expiresAt"]
+            .as_f64()
+            .is_some_and(|expiry| expiry - ctx.now < SESSION_SECONDS - 86400.0)
     {
         record["expiresAt"] = json!(ctx.now + SESSION_SECONDS);
         write(ctx, &records)?;

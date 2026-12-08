@@ -8,7 +8,7 @@ import {
   sha256,
   piecesPresent,
 } from "@pacer/plugin/install";
-import type { PlannerRecord } from "@pacer/plugin/install";
+import type { PlannerRecord, PlanSkill } from "@pacer/plugin/install";
 import type { PlannerBuilder } from "./types";
 
 /** Per-file change the reconnect would make, shown in the review sheet (board 17b). */
@@ -17,6 +17,7 @@ import { installClaude, removeClaudeMcp, claudePreview } from "./claude";
 import { installCodex } from "./codex";
 import { installCursor } from "./cursor";
 import { installOpencodeFiles } from "./opencode";
+import { pluginSkillPaths, renderPluginSkill } from "./skill";
 export const manifest: PluginManifest = {
   id: "pacer-planners",
   version: "0.1.0",
@@ -127,8 +128,14 @@ export const handlers: Record<string, Handler> = {
       root = p.env.folder,
       skill = p.env.skillFolder ?? root,
       io = createPlannerIO(host, signal);
+    const pluginSkills = (p.env.skills ?? []) as PlanSkill[],
+      skillTexts = new Map(pluginSkills.flatMap(item => {
+        const path = pluginSkillPaths(skill, item);
+        return path ? [[path, renderPluginSkill(item)] as const] : [];
+      }));
     const files = [
       join(skill, "skills/pacer/SKILL.md"),
+      ...skillTexts.keys(),
       ...(
         {
           "claude-code": [
@@ -150,6 +157,14 @@ export const handlers: Record<string, Handler> = {
         image = await io.read(path),
         text = image?.text ?? null;
       let kind: PreviewChange["change"];
+      if (skillTexts.has(path)) {
+        // A plugin skill is written only where nothing of the person's is: theirs is kept, an edited copy is left.
+        if (!old) kind = text === null ? "create" : "kept";
+        else if (text === null) kind = "restore";
+        else if (!old.afterHash || sha256(text) !== old.afterHash) kind = "kept";
+        else kind = text === skillTexts.get(path) ? "unchanged" : "update";
+        return { path, change: kind };
+      }
       // Matches the last installed image exactly: nothing to write.
       if (old && old.afterHash && text !== null && sha256(text) === old.afterHash) kind = "unchanged";
       // Previously pacer-managed and now missing or changed: restore the installed copy.

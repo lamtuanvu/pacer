@@ -18,7 +18,7 @@ test("independent crate versions ignore generated VCS and lock metadata but dete
 test("the independent protocol crates publish before the SDK that depends on all of them", () => {
   const root = join(import.meta.dir, "..");
   const manifest = (folder: string) => Bun.TOML.parse(readFileSync(join(root, "crates", folder, "Cargo.toml"), "utf8")) as { package: { name: string; version: string; publish?: boolean }; dependencies?: Record<string, unknown> };
-  expect(pluginCrateFolders).toEqual(["plugin-decision-protocol", "plugin-agent-session-protocol", "plugin-install-protocol", "plugin-hosts-protocol", "plugin-exec-protocol", "plugin-assistant-protocol", "plugin-workflow-protocol", "plugin-protocol", "plugin-sdk"]);
+  expect(pluginCrateFolders).toEqual(["plugin-decision-protocol", "plugin-agent-session-protocol", "plugin-install-protocol", "plugin-hosts-protocol", "plugin-exec-protocol", "plugin-assistant-protocol", "plugin-workflow-protocol", "plugin-contribution-protocol", "plugin-protocol", "plugin-sdk"]);
   const names = pluginCrateFolders.map(folder => manifest(folder).package.name);
   for (const [index, folder] of pluginCrateFolders.entries()) {
     const { package: metadata, dependencies = {} } = manifest(folder);
@@ -111,6 +111,7 @@ test("release graph packages every independent area before the SDK", async () =>
     "pacer-plugin-exec-protocol": "0.4.0",
     "pacer-plugin-assistant-protocol": "0.5.0",
     "pacer-plugin-workflow-protocol": "0.3.0",
+    "pacer-plugin-contribution-protocol": "0.1.0",
     "pacer-plugin-protocol": "0.6.0",
     "pacer-plugin": "0.7.0",
   };

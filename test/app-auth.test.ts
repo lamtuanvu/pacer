@@ -334,6 +334,17 @@ test("desktop exchanges a bearer for an app cookie; cookie-only exchange is forb
   expect((await fetch(path, { method: "POST" })).status).toBe(401);
   expect((await fetch(path, { method: "POST", headers: { authorization: "Bearer wrong" } })).status).toBe(401);
   expect((await fetch(path, { method: "POST", headers: { ...headers, cookie: session } })).status).toBe(204);
+  // A terminal's session (protocol 3 only) lasts two minutes, and its holder ends it; protocol 2 has no such route (API-7).
+  const terminal = await fetch(url + "/v3/session/exchange?for=terminal", { method: "POST", headers });
+  expect(terminal.status).toBe(204);
+  expect(terminal.headers.get("set-cookie")).toContain("Max-Age=120");
+  const own = terminal.headers.get("set-cookie")!.split(";")[0]!.slice("pacer_session=".length);
+  expect(checkSession(ctx, own)).toBe(true);
+  expect((await fetch(url + "/v2/session/exchange?for=terminal", { method: "POST", headers })).headers.get("set-cookie")).toContain("Max-Age=2592000");
+  expect((await fetch(url + "/v2/session/end", { method: "POST", headers: { ...headers, "x-pacer-session": own } })).status).not.toBe(204);
+  expect(checkSession(ctx, own)).toBe(true);
+  expect((await fetch(url + "/v3/session/end", { method: "POST", headers: { ...headers, "x-pacer-session": own } })).status).toBe(204);
+  expect(checkSession(ctx, own)).toBe(false);
 });
 
 test("script-free app error cards embed design tokens with an exact CSP style hash", async () => {

@@ -6737,5 +6737,2199 @@
         }
       }
     }
+  },
+  {
+    "name": "p113-tools-valid",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "system-read",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-commands-valid",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "commands": [
+          {
+            "name": "echo",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "patch",
+            "summary": "Does a thing"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-canvas-check-valid",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "handoff",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ],
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/feature",
+            "handoffTool": "handoff"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-agent-skill-valid",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "check",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ],
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "design",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-all-four-valid",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ],
+        "commands": [
+          {
+            "name": "echo",
+            "summary": "Does a thing"
+          }
+        ],
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design"
+          }
+        },
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "design",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-mcpTools-host-1-12",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.12.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-commands-host-1-12",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.12.0",
+      "contributes": {
+        "commands": [
+          {
+            "name": "echo",
+            "summary": "Does a thing"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-canvasCheck-host-1-12",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.12.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-agentSkill-host-1-12",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.12.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "design",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-tools-host-star",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": "*",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-underscore",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "a_b",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-uppercase",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "Echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-one-char",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "a",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-command-underscore",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "commands": [
+          {
+            "name": "a_b",
+            "summary": "Does a thing"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tools-25",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "t00",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t01",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t02",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t03",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t04",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t05",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t06",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t07",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t08",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t09",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t10",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t11",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t12",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t13",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t14",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t15",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t16",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t17",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t18",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t19",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t20",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t21",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t22",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t23",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t24",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tools-24",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "t00",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t01",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t02",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t03",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t04",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t05",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t06",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t07",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t08",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t09",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t10",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t11",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t12",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t13",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t14",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t15",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t16",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t17",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t18",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t19",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t20",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t21",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t22",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "t23",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-commands-25",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "commands": [
+          {
+            "name": "c00",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c01",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c02",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c03",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c04",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c05",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c06",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c07",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c08",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c09",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c10",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c11",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c12",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c13",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c14",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c15",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c16",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c17",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c18",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c19",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c20",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c21",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c22",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c23",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "c24",
+            "summary": "Does a thing"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-duplicate",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-command-duplicate",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "commands": [
+          {
+            "name": "echo",
+            "summary": "Does a thing"
+          },
+          {
+            "name": "echo",
+            "summary": "Does a thing"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-mcp-name-64",
+    "accepted": true,
+    "manifest": {
+      "id": "pppppppppppppppppppppppppppppppppppppppp",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "tttttttttttttt",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-mcp-name-65",
+    "accepted": false,
+    "manifest": {
+      "id": "pppppppppppppppppppppppppppppppppppppppp",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "ttttttttttttttt",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-command-long-name-ok",
+    "accepted": true,
+    "manifest": {
+      "id": "pppppppppppppppppppppppppppppppppppppppp",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "commands": [
+          {
+            "name": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+            "summary": "Does a thing"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-description-1025",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-description-empty",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-extra-field",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            },
+            "extra": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-missing-schema",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "d"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-schema-too-large",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object",
+              "pad": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tools-not-a-list",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": {
+          "echo": {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-command-summary-257",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "commands": [
+          {
+            "name": "echo",
+            "summary": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-skills-4",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "s00",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            },
+            {
+              "name": "s01",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            },
+            {
+              "name": "s02",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            },
+            {
+              "name": "s03",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-skills-5",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "s00",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            },
+            {
+              "name": "s01",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            },
+            {
+              "name": "s02",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            },
+            {
+              "name": "s03",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            },
+            {
+              "name": "s04",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-skills-empty",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": []
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-skill-underscore",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "a_b",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-skill-duplicate",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "dup",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            },
+            {
+              "name": "dup",
+              "description": "Does a thing",
+              "file": "b.md"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-skill-file-refused-0",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "ok",
+              "description": "Does a thing",
+              "file": "/etc/passwd"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-skill-file-refused-1",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "ok",
+              "description": "Does a thing",
+              "file": "../x.md"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-skill-file-refused-2",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "ok",
+              "description": "Does a thing",
+              "file": "a/../../x.md"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-skill-file-refused-3",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "ok",
+              "description": "Does a thing",
+              "file": "a\\b.md"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-skill-file-refused-4",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "ok",
+              "description": "Does a thing",
+              "file": ""
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-skill-file-refused-5",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "ok",
+              "description": "Does a thing",
+              "file": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-skill-inline-body",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "ok",
+              "description": "Does a thing",
+              "file": "skills/a.md",
+              "body": "inline"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-skill-installed-name-65",
+    "accepted": false,
+    "manifest": {
+      "id": "pppppppppppppppppppppppppppppppppppppppp",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "ssssssssssssssssssssssssssssssssssssssss",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-skill-installed-name-equal-id",
+    "accepted": true,
+    "manifest": {
+      "id": "pppppppppppppppppppppppppppppppppppppppp",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "pppppppppppppppppppppppppppppppppppppppp",
+              "description": "Does a thing",
+              "file": "skills/a.md"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-agent-skill-empty-object",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {}
+      }
+    }
+  },
+  {
+    "name": "p113-canvas-kind-underscore",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "de_sign",
+            "title": "Design"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-canvas-kind-no-title",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-canvas-kind-title-65",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-canvas-kind-bad-handoff",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "handoffTool": "bad_tool"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-canvas-kind-extra",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "extra": 1
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-canvas-no-kind",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {}
+      }
+    }
+  },
+  {
+    "name": "p113-handoff-tool-undeclared",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "handoffTool": "handoff"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-handoff-tool-other-tool",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "check",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ],
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "handoffTool": "handoff"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-handoff-tool-declared",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "handoff",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ],
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "handoffTool": "handoff"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-start-workflow-own",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/feature"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-start-workflow-underscore",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/my_flow-2"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-start-workflow-no-slash",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "feature"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-start-workflow-other-plugin",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "other-plugin/feature"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-start-workflow-empty-name",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-start-workflow-empty-owner",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "/feature"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-start-workflow-uppercase",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/Feature"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-start-workflow-two-slashes",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/a/b"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-start-workflow-leading-hyphen",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/-x"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-start-workflow-name-65",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-start-workflow-space",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/a b"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-tool-input-schema-empty",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {}
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-input-schema-string",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-input-schema-type-list",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-input-schema-no-type",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "properties": {}
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-input-schema-any-of",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "anyOf": [
+                {
+                  "type": "object"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-input-schema-properties",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "a": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "fs-tree-old-host",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.12.0",
+      "capabilities": [
+        {
+          "name": "fs.tree"
+        }
+      ]
+    }
+  },
+  {
+    "name": "fs-tree-current-host",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "capabilities": [
+        {
+          "name": "fs.tree"
+        }
+      ]
+    }
+  },
+  {
+    "name": "p113-tool-input-schema-async",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object",
+              "$async": true
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-input-schema-async-false",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object",
+              "$async": false
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-input-schema-async-in-defs",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object",
+              "$defs": {
+                "a": {
+                  "$async": true,
+                  "type": "string"
+                }
+              },
+              "properties": {
+                "a": {
+                  "$ref": "#/$defs/a"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-input-schema-async-in-list",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object",
+              "allOf": [
+                {
+                  "anyOf": [
+                    {
+                      "$async": true
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-tool-input-schema-async-as-text",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "echo",
+            "description": "Does a thing",
+            "inputSchema": {
+              "type": "object",
+              "description": "$async",
+              "properties": {
+                "async": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-command-args-refused",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "commands": [
+          {
+            "name": "echo",
+            "summary": "Does a thing",
+            "args": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-skill-tools-refused",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "ok",
+              "description": "d",
+              "file": "skills/a.md",
+              "tools": [
+                "a-tool"
+              ]
+            }
+          ]
+        },
+        "mcpTools": [
+          {
+            "name": "a-tool",
+            "description": "d",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "p113-skill-file-bidi",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "ok",
+              "description": "d",
+              "file": "skills/a‮b.md"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "p113-skill-file-newline",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "agentSkill": {
+          "skills": [
+            {
+              "name": "ok",
+              "description": "d",
+              "file": "skills/a\nb.md"
+            }
+          ]
+        }
+      }
+    }
   }
 ]

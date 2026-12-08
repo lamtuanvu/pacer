@@ -1,0 +1,117 @@
+/** How the service runs a plugin's MCP tools and commands for a caller it has identified (`src/api/ops-plugin-tools.ts`). */
+import { CoreError } from "../core/errors";
+import { readTask } from "../tasks/store";
+import type { Ctx } from "../types";
+import { CallAdmission } from "./admission";
+import type { CallResources } from "./authority";
+import { asExecutorCall } from "./executor-calls";
+import { pluginRegistry } from "./index";
+import { plannerToolPlugins } from "./tool-consent";
+import {
+  commandRunParams, mcpToolCallParams, pluginMcpName, TOOL_CALL_DEADLINE_MS,
+  type CommandContribution, type McpToolContribution, type PluginCaller,
+} from "./tools-protocol";
+import { callerTrees, withTrees } from "./tree-grant";
+import type { PluginManifest } from "./protocol";
+
+export interface ListedTool { name: string; plugin: string; tool: string; description: string; inputSchema: Record<string, unknown> }
+export interface ToolResult { content: { type: "text"; text: string }[]; isError: boolean }
+export interface CommandResult { stdout: string; stderr: string; exitCode: number }
+/** `deadlineMs` shortens the protocol's deadline; it never extends it. */
+export interface ToolCallOptions { signal?: AbortSignal; deadlineMs?: number }
+
+/** Tool and command calls wait for each other here, so a few that hang cannot fill the pool every plugin call shares. */
+const admission = new CallAdmission(4, 16, "plugin tool call");
+const ERROR_TEXT_MAX = 2000;
+
+const toolsOf = (manifest: PluginManifest) => (manifest.contributes.mcpTools ?? []) as McpToolContribution[];
+const commandsOf = (manifest: PluginManifest) => (manifest.contributes.commands ?? []) as CommandContribution[];
+
+/** The tools a session sees. A planner's are those of the plugins the person opted in. */
+export function listedPluginTools(ctx: Ctx, session: PluginCaller["kind"]): ListedTool[] {
+  const registry = pluginRegistry(ctx), optedIn = plannerToolPlugins(ctx);
+  return registry.enabledManifests(ctx)
+    .filter(manifest => session !== "planner" || optedIn.has(manifest.id))
+    .flatMap(manifest => toolsOf(manifest).map(tool => ({
+      name: pluginMcpName(manifest.id, tool.name), plugin: manifest.id, tool: tool.name,
+      description: `[plugin ${manifest.id}] ${tool.description}`, inputSchema: tool.inputSchema,
+    })));
+}
+
+function enabledManifest(ctx: Ctx, pluginId: string): PluginManifest {
+  const registry = pluginRegistry(ctx);
+  const manifest = registry.enabledManifests(ctx).find(candidate => candidate.id === pluginId);
+  if (manifest) return manifest;
+  const known = registry.list(ctx).find(plugin => plugin.id === pluginId);
+  if (!known) throw new CoreError("unknown_plugin", `unknown plugin ${pluginId}`);
+  throw new CoreError("plugin_unavailable", `plugin ${pluginId} is ${known.state}`);
+}
+
+function unknownName(what: string, pluginId: string, name: string, known: { name: string }[]): never {
+  const hint = known.length ? `It has: ${known.map(item => item.name).join(", ")}.` : `It has no ${what}s.`;
+  throw new CoreError("not_found", `plugin ${pluginId} has no ${what} ${name}`, hint);
+}
+
+function assertOptedIn(ctx: Ctx, pluginId: string, caller: PluginCaller): void {
+  if (caller.kind !== "planner" || plannerToolPlugins(ctx).has(pluginId)) return;
+  throw new CoreError("not_allowed", `planner sessions may not call plugin ${pluginId}'s tools or commands`,
+    `The person allows it in a terminal: pacer plugin tools ${pluginId} on`);
+}
+
+function assertParams<T>(schema: { safeParse(value: unknown): { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[]; message: string }[] } } }, value: unknown): T {
+  const parsed = schema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  const issue = parsed.error.issues[0];
+  throw new CoreError("invalid_input", `${issue?.path.join(".") || "params"}: ${issue?.message ?? "invalid"}`);
+}
+
+/**
+ * The directory trees this caller brings. A task on another machine is refused for every plugin. Trees are requested
+ * only for a plugin that declares `fs.tree`: a directory that may not be granted must not fail the others.
+ */
+function callResources(ctx: Ctx, manifest: PluginManifest, caller: PluginCaller): CallResources | undefined {
+  const requests = caller.kind === "executor" ? callerTrees(ctx, caller, readTask(ctx, caller.taskId) ?? undefined) : [];
+  if (!manifest.capabilities.some(capability => capability.name === "fs.tree")) return undefined;
+  return withTrees(ctx, requests);
+}
+
+function call<T>(ctx: Ctx, pluginId: string, method: string, params: unknown, caller: PluginCaller, resources: CallResources | undefined, options: ToolCallOptions): Promise<T> {
+  const deadlineAt = Date.now() + Math.min(options.deadlineMs ?? TOOL_CALL_DEADLINE_MS, TOOL_CALL_DEADLINE_MS);
+  const run = () => admission.run(deadlineAt, signal => pluginRegistry(ctx).call<T>(ctx, pluginId, method, params,
+    { deadlineMs: Math.max(1, deadlineAt - Date.now()), signal, ...(resources ? { resources } : {}) }), options.signal);
+  return caller.kind === "executor" ? asExecutorCall(ctx, pluginId, run) : run();
+}
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, ERROR_TEXT_MAX);
+
+/**
+ * Call one tool. Throws when the caller may not make this call or the call is not well formed (the input is not checked against the tool's schema: that is the plugin's). Once the plugin is asked, whatever
+ * goes wrong (a timeout, an error reply, an oversized or malformed result) is a result with `isError`.
+ */
+export async function callPluginTool(ctx: Ctx, pluginId: string, name: string, input: unknown, caller: PluginCaller, options: ToolCallOptions = {}): Promise<ToolResult> {
+  const manifest = enabledManifest(ctx, pluginId);
+  // Before the tool is looked up, so a planner without the opt-in learns no tool names from the answer.
+  assertOptedIn(ctx, pluginId, caller);
+  if (!toolsOf(manifest).some(candidate => candidate.name === name)) unknownName("tool", pluginId, name, toolsOf(manifest));
+  // The input goes to the plugin as sent. Checking it against the plugin's `inputSchema` is the plugin's work (ruling P3-R18):
+  // the schema is its own text, a check would run it on the service's main thread, and no rule of pacer's rests on the answer.
+  const params = assertParams(mcpToolCallParams, { name, input, caller });
+  const resources = callResources(ctx, manifest, caller);
+  try {
+    return await call<ToolResult>(ctx, pluginId, "mcpTool.call", params, caller, resources, options);
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    const code = error instanceof CoreError ? error.code : "internal";
+    return { content: [{ type: "text", text: `plugin ${pluginId} failed (${code}): ${errorText(error)}` }], isError: true };
+  }
+}
+
+/** Run one command. A failure to run it throws; the command's own failure is its exit code. */
+export async function runPluginCommand(ctx: Ctx, pluginId: string, name: string, argv: string[], stdin: string | undefined, caller: PluginCaller, options: ToolCallOptions = {}): Promise<CommandResult> {
+  const manifest = enabledManifest(ctx, pluginId);
+  // The same opt-in as for tools (ruling P3-R16): a skill can tell a planner to run `pacer x`, and a command is as much the plugin's say as a tool.
+  assertOptedIn(ctx, pluginId, caller);
+  if (!commandsOf(manifest).some(candidate => candidate.name === name)) unknownName("command", pluginId, name, commandsOf(manifest));
+  const params = assertParams(commandRunParams, { name, argv, ...(stdin === undefined ? {} : { stdin }), caller });
+  return call<CommandResult>(ctx, pluginId, "command.run", params, caller, callResources(ctx, manifest, caller), options);
+}

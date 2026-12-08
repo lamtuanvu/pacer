@@ -3,6 +3,7 @@ import { readManifest } from "../install/manifest";
 import { pluginRegistry } from "./index";
 import { PlannerResources } from "./planner-resources";
 import { plannerSelectedSources } from "./planner-selection";
+import { plannerSkillsFor } from "../install/plugin-skills";
 export interface PreviewFile {
   path: string;
   change: "create" | "update" | "restore" | "unchanged" | "kept";
@@ -30,6 +31,9 @@ export async function plannerPreview(
     );
   if (!id) throw Error(`planner plugin unavailable: ${agent}`);
   const prior = readManifest(ctx).planners[key];
+  // The skills the next connect would install; if they cannot be collected the preview says nothing about them.
+  let skills: ReturnType<typeof plannerSkillsFor>["skills"] | undefined;
+  try { const found = plannerSkillsFor(ctx, registry); skills = found.send ? found.skills : undefined; } catch { /* nothing to preview */ }
   const lease = new PlannerResources(ctx, {
     purpose: "preview",
     cwd: ctx.home,
@@ -54,6 +58,7 @@ export async function plannerPreview(
           plannerKey: key,
           folder,
           ...(skillFolder ? { skillFolder } : {}),
+          ...(skills ? { skills } : {}),
         },
       },
       { plannerResources: lease, accountHome: folder },

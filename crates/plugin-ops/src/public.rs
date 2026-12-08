@@ -58,6 +58,36 @@ impl Entry {
         names.sort();
         names
     }
+    /// Names under a list contribution, `mcpTools` or `commands` (sorted for grant parity).
+    pub(crate) fn names(&self, point: &str) -> Vec<String> {
+        let mut names: Vec<String> = self.manifest()["contributes"][point]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item["name"].as_str().map(str::to_owned))
+            .collect();
+        names.sort();
+        names
+    }
+    /// Names of the skills under `contributes.agentSkill.skills` (sorted for grant parity).
+    pub(crate) fn skill_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.manifest()["contributes"]["agentSkill"]["skills"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item["name"].as_str().map(str::to_owned))
+            .collect();
+        names.sort();
+        names
+    }
+    /// The canvas kind a check plugin declares, as the one name its grant lists.
+    pub(crate) fn canvas_check_names(&self) -> Vec<String> {
+        self.manifest()["contributes"]["canvasCheck"]["kind"]["id"]
+            .as_str()
+            .map(str::to_owned)
+            .into_iter()
+            .collect()
+    }
     /// Contribution keys in manifest order (matches TypeScript `Object.keys`).
     pub(crate) fn contributes(&self) -> Vec<String> {
         self.manifest()["contributes"]

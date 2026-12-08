@@ -10,6 +10,8 @@ import { CoreError } from "../core/errors";
 import { publish as publishOutbox } from "../link/publish";
 import type { Ctx } from "../types";
 import { readBoardFile, readIndexFile, resolveInProject, writeIndexFile } from "./files";
+import { readGate, type Gate } from "./findings";
+import { keyer } from "./report-key";
 import { parseIndex, type BoardEntry, type CanvasIndex } from "./schema";
 import {
   bumpProject, canvasDatabase, getProject, listApprovals, listViews, recordRevision, saveViewIndex, setIndexHash, upsertView,
@@ -27,6 +29,13 @@ export interface BoardState extends BoardEntry {
   status_note?: string;
 }
 
+/** Why a board whose file says ready or approved is shown as draft: blocking findings are open for this content and the person has not overridden them. */
+export const blockedNote = (open: number): string =>
+  `${open} blocking finding${open === 1 ? "" : "s"} open: fix ${open === 1 ? "it" : "them"} or have the person override`;
+
+/** Why a board whose file says ready or approved is shown as draft while its changed content waits for a check. */
+export const CHECKING_NOTE = "checking: ready waits until the check plugins have looked at this content";
+
 /** Why a board whose file says approved is shown as ready (ADR 0033 decision 8). */
 export const APPROVAL_NOTES = {
   file: "approved in file, not by a person",
@@ -37,13 +46,22 @@ export const APPROVAL_NOTES = {
 /**
  * The status a board is shown with. `approved` counts only in the base view and only while a
  * person's recorded approval matches the board's current content; a content change lapses it.
+ * Whatever the file says, `ready` and `approved` are shown as `draft` while blocking findings are open for
+ * this content and no person overrode them: writing the status into canvas.json does not pass the gate.
  */
-function shownStatus(entry: BoardEntry, view: string, hash: string | null, approvals: Map<string, string>): Pick<BoardState, "status" | "status_note"> | Record<string, never> {
-  if (entry.status !== "approved") return {};
-  if (view === BASE_VIEW && hash !== null && approvals.get(entry.id) === hash) return {};
-  const note = view.startsWith("task:") ? APPROVAL_NOTES.task
-    : view === BASE_VIEW && approvals.has(entry.id) ? APPROVAL_NOTES.lapsed : APPROVAL_NOTES.file;
-  return { status: "ready", status_note: note };
+function shownStatus(entry: BoardEntry, view: string, hash: string | null, approvals: Map<string, string>, gate: Gate): Pick<BoardState, "status" | "status_note"> | Record<string, never> {
+  let shown: Pick<BoardState, "status" | "status_note"> | Record<string, never> = {};
+  if (entry.status === "approved" && !(view === BASE_VIEW && hash !== null && approvals.get(entry.id) === hash)) {
+    const note = view.startsWith("task:") ? APPROVAL_NOTES.task
+      : view === BASE_VIEW && approvals.has(entry.id) ? APPROVAL_NOTES.lapsed : APPROVAL_NOTES.file;
+    shown = { status: "ready", status_note: note };
+  }
+  const status = "status" in shown ? shown.status : entry.status;
+  const open = (status === "ready" || status === "approved") && hash !== null ? gate.open(view, entry.id, entry.file, hash) : 0;
+  if (open > 0) return { status: "draft", status_note: blockedNote(open) };
+  // The content changed after the last check: ready waits for the next one rather than trusting a file an agent wrote.
+  if ((status === "ready" || status === "approved") && hash !== null && gate.unchecked(view, entry.id, entry.file, hash)) return { status: "draft", status_note: CHECKING_NOTE };
+  return shown;
 }
 /** A section of the index, in index order: boards name it in `section`. */
 export interface SectionState { id: string; title: string }
@@ -209,14 +227,15 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
   }
 
   const approvals = listApprovals(ctx, projectId);
+  const gate = readGate(ctx, projectId, keyer(ctx, projectId, v => views.find(x => x.view === v)?.root));
   const baseBoards: BoardState[] = [];
   for (const entry of indexBoards) {
     const r: Read = base.state === "ok" ? readBoard(base.root, entry.file) : { problem: "missing_file" };
     if ("hash" in r) {
       record(BASE_VIEW, entry.file, r, "file");
-      baseBoards.push({ ...entry, view: BASE_VIEW, hash: r.hash, incoming: false, ...shownStatus(entry, BASE_VIEW, r.hash, approvals) });
+      baseBoards.push({ ...entry, view: BASE_VIEW, hash: r.hash, incoming: false, ...shownStatus(entry, BASE_VIEW, r.hash, approvals, gate) });
     } else {
-      baseBoards.push({ ...entry, view: BASE_VIEW, hash: null, problem: r.problem, incoming: false, ...shownStatus(entry, BASE_VIEW, null, approvals) });
+      baseBoards.push({ ...entry, view: BASE_VIEW, hash: null, problem: r.problem, incoming: false, ...shownStatus(entry, BASE_VIEW, null, approvals, gate) });
     }
   }
 
@@ -246,9 +265,9 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
       if ("hash" in r ? same?.hash === r.hash : same?.problem === "too_large") continue;
       if ("hash" in r) {
         record(view.view, entry.file, r, view.taskId ? author : "file");
-        boards.push({ ...entry, view: view.view, hash: r.hash, incoming: true, author, ...shownStatus(entry, view.view, r.hash, approvals) });
+        boards.push({ ...entry, view: view.view, hash: r.hash, incoming: true, author, ...shownStatus(entry, view.view, r.hash, approvals, gate) });
       } else {
-        boards.push({ ...entry, view: view.view, hash: null, problem: r.problem, incoming: true, author, ...shownStatus(entry, view.view, null, approvals) });
+        boards.push({ ...entry, view: view.view, hash: null, problem: r.problem, incoming: true, author, ...shownStatus(entry, view.view, null, approvals, gate) });
       }
     }
   }
@@ -320,9 +339,11 @@ const hasChanges = (r: ScanResult): boolean => r.changed.index || r.changed.boar
  * computed and appended in one step and a slower publisher cannot append an older state after
  * a newer one. A pre-scan that leaves the diff memory alone (`pre`, or one made here) skips the
  * lock when nothing changed. A failed send marks the project for a full re-emit. Never rejects.
+ * `changed` is told when the scan found something new, published or not: the thread that checks boards is
+ * not the one that watches them.
  */
 export async function publishScan(
-  ctx: Ctx, projectId: string, send: (events: () => CanvasEvent[]) => unknown, pre?: ScanResult,
+  ctx: Ctx, projectId: string, send: (events: () => CanvasEvent[]) => unknown, pre?: ScanResult, changed?: (projectId: string) => void,
 ): Promise<boolean> {
   // A closed project has no token and nothing to publish: its events would re-add it to the app's list.
   try { if (!getProject(ctx, projectId)?.token) return true; } catch { return true; }
@@ -331,6 +352,7 @@ export async function publishScan(
     try { first = scanProject(ctx, projectId, { commit: false }); } catch { return true; }
   }
   if (!hasChanges(first)) return true;
+  try { changed?.(projectId); } catch { /* a listener must not stop the publish */ }
   const events = (): CanvasEvent[] => {
     try { return scanEvents(scanProject(ctx, projectId)); } catch { return []; }
   };

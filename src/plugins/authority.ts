@@ -69,6 +69,8 @@ export interface CallResources {
   http?: { hosts: string[]; origins?: string[] };
   writes?: { path: string; root?: string; rootIdentity?: { dev: number; ino: number };
     kind: "file" | "directory"; operations: ("write" | "mkdir" | "remove")[] }[];
+  /** Directory trees of this call only (`fs.tree`); build them with `withTrees`. */
+  trees?: import("./capability-tree").TreeResource[];
   reads: { path: string; kind: "file" | "codex-logs" }[];
   commands: {
     argv: string[];
@@ -175,6 +177,10 @@ export class CallAuthority {
         Object.freeze(resource);
       }
       Object.freeze(this.resources.writes);
+    }
+    if (this.resources.trees) {
+      for (const tree of this.resources.trees) { Object.freeze(tree.identity); Object.freeze(tree); }
+      Object.freeze(this.resources.trees);
     }
     if (this.resources.http) { Object.freeze(this.resources.http.hosts); if (this.resources.http.origins) Object.freeze(this.resources.http.origins); Object.freeze(this.resources.http); }
     if (this.resources.secretAliases) Object.freeze(this.resources.secretAliases);

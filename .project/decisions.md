@@ -151,6 +151,16 @@ Follow-up: on the first installed build that contains #1497, check the canvas in
 
 Expiry of the desktop part: that first installed build, or 2026-12-31, whichever comes first.
 
+### UI24-1510 — design canvas phase 3b, merge before the person-only and desktop checks
+
+Granted by @lamtuanvu on 2026-12-08, for PR #1510 only. The planner asked how phase 3b (plugin tools, canvas checks and agent skills, protocol 1.13.0) should merge while QA is UNVERIFIED for surfaces that need a person or the desktop app. The maintainer chose "Merge with exception".
+
+Scope: CT-11 and UI-24. These may be outstanding at merge: a person turning on the planner opt-in for plugin tools (`pacer plugin tools <id> on`); `pacer x` output and its 60 s timeout from an opted-in planner session; plugin tools under a real work grant; a person's override of a blocking finding; the native Rust plugin host live; the desktop app. Manual VoiceOver has its own entry in the table below. The QA report stays UNVERIFIED in the PR's evidence manifest, and this entry permits merge although the UI review readiness check fails on that verdict alone. It does not turn an outstanding check into a tested PASS, and waives nothing else: later edits, failed checks, DCO and other evidence stay required.
+
+Follow-up: before the design plugin (phase 3c) merges, a person runs the opt-in, `pacer x` and override checks in a sandbox; on the first installed build that contains #1510, check the plugin card and the held-board message in the desktop app together with the UI24-1497 checks.
+
+Expiry: for the person-only checks, the phase 3c merge or 2026-12-31; for the desktop part, the first installed build that contains #1510 or 2026-12-31; in each case whichever comes first.
+
 ### UI24-1509 — design canvas phase 3a, merge before the desktop app check
 
 Granted by @lamtuanvu on 2026-12-08, for PR #1509 only. The planner asked whether phase 3a (layout reports and screenshots) can merge without the desktop app and VoiceOver checks, with the exception recorded like UI24-1505. The maintainer chose "Merge with exception".
@@ -217,6 +227,7 @@ All other accessibility requirements remain mandatory: accessible names and sema
 | Date | Rule | Scope | Granted by | Expires | Reason |
 |------|------|-------|------------|---------|--------|
 | 2026-12-08 | UI-2 (manual VoiceOver pass) | PRs #1504, #1506, #1507 and #1508 only: the assistant's journal chat, chat list and full view, runs-on panel, and composer menus and context meter | @lamtuanvu | For each PR, when it merges | Maintainer chose "Merge all, waive VoiceOver" when asked whether to merge the assistant PRs, after disclosure that VoiceOver was untested. Accessibility trees, keyboard and focus behavior, reduced motion and the 375 px and 1440 px layouts were checked in Chromium. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. |
+| 2026-12-08 | UI-2 (manual VoiceOver pass) | PR #1510 only: plugin card label and the held-board message on the Canvas screen, design canvas phase 3b | @lamtuanvu | When #1510 merges | Maintainer chose "Merge with exception" when asked how to merge with the person-only, desktop and VoiceOver checks outstanding. Plugin cards, grant prompts and the canvas Ready flow were checked in Chromium at 375 px and 1440 px, light and dark. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. |
 | 2026-12-08 | UI-2 (manual VoiceOver pass) | PR #1509 only: layout reports and screenshots, design canvas phase 3a | @lamtuanvu | When #1509 merges | Maintainer chose "Merge with exception" when asked whether to merge without the desktop app and VoiceOver checks. Keyboard, focus, scrolling and the accessibility tree at 375 px and 1440 px, light and dark, were checked in Chromium while reports ran. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. |
 | 2026-12-08 | UI-2 (manual VoiceOver pass) | PR #1505 only: comments on the Canvas screen, design canvas phase 2 | @lamtuanvu | When #1505 merges | Maintainer answered "Yes, merge it" when asked whether to merge without testing the desktop app and VoiceOver. Keyboard and focus behavior and the 375 px and 1440 px layouts were checked in Chromium. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. |
 | 2026-12-07 | UI-2 (manual VoiceOver pass) | PR #1497 only: the Canvas screen of design canvas phase 1 | @lamtuanvu | When #1497 merges | Maintainer answered "Grant an exception" when asked how VoiceOver should be handled for this PR, after disclosure that VO-TEMP-2026-10 expired on 2026-11-22. The accessibility tree, keyboard and focus behavior, computed contrast and 375 px touch layout were checked in Chromium. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check, including the desktop app and UI-26. |

@@ -51,7 +51,16 @@ export interface PluginGrant {
   policy?: boolean;
   /** Workflow names consented to (protocol 1.12.0); absent on legacy grants, which cover none. */
   workflows?: string[];
+  /** Names of the tools and commands agents may call (protocol 1.13.0); absent covers none. */
+  mcpTools?: string[];
+  commands?: string[];
+  /** Names of the skills the plugin adds to connected harnesses (protocol 1.13.0); absent covers none. */
+  agentSkills?: string[];
+  /** Ids of the canvas kinds the plugin checks (protocol 1.13.0); absent covers none. */
+  canvasChecks?: string[];
 }
+/** Grant fields that list contributed names. Absent on older grants, and omitted when empty. */
+export const GRANT_NAME_LISTS = ["workflows", "mcpTools", "commands", "agentSkills", "canvasChecks"] as const;
 export interface PluginsCfg { policy: { mode: "open" | "closed" }; disabled: string[]; installed: Record<string, PluginGrant>; config: Record<string, Record<string, unknown>> }
 
 /** `run.start` with workflow `auto` runs this router (spec / ADR 0029). */
@@ -85,17 +94,24 @@ export function parsePlugins(raw: unknown, p: string[]): PluginsCfg {
     else for (const [id, g] of Object.entries(raw.installed)) {
       if (!PLUGIN_ID.test(id)) { p.push(`plugins.installed: invalid plugin id "${id}"`); continue; }
       if (!isObj(g)) { p.push(`plugins.installed.${id} must be a mapping`); continue; }
+      const badNames = GRANT_NAME_LISTS.find(field => {
+        const names = g[field];
+        return names !== undefined && (!Array.isArray(names) || names.some(name => typeof name !== "string"));
+      });
       if (typeof g.version !== "string" || !SEMVER.test(g.version)) p.push(`plugins.installed.${id}.version must be semver`);
       if (!Array.isArray(g.capabilities) || g.capabilities.some(c => typeof c !== "string")) p.push(`plugins.installed.${id}.capabilities must be a list of names`);
       else if (g.surfaces !== undefined && (!Array.isArray(g.surfaces) || g.surfaces.some(c => typeof c !== "string"))) p.push(`plugins.installed.${id}.surfaces must be a list of names`);
-      else if (g.workflows !== undefined && (!Array.isArray(g.workflows) || g.workflows.some(c => typeof c !== "string"))) p.push(`plugins.installed.${id}.workflows must be a list of names`);
+      else if (badNames) p.push(`plugins.installed.${id}.${badNames} must be a list of names`);
       else installed[id] = {
         version: String(g.version),
         capabilities: g.capabilities.map(String),
         // Omit empty surfaces/workflows (parity with setPluginGrant and Rust strategy_validation).
         ...(Array.isArray(g.surfaces) && g.surfaces.length ? { surfaces: g.surfaces.map(String) } : {}),
         ...(typeof g.policy === "boolean" ? { policy: g.policy } : {}),
-        ...(Array.isArray(g.workflows) && g.workflows.length ? { workflows: g.workflows.map(String) } : {}),
+        ...Object.fromEntries(GRANT_NAME_LISTS.flatMap(field => {
+          const names = g[field];
+          return Array.isArray(names) && names.length ? [[field, names.map(String)]] : [];
+        })),
       };
     }
   }

@@ -26,7 +26,7 @@ const api = { call: async (op: string, params: any) => {
   if (fixture.actionDelay) await new Promise(resolve => setTimeout(resolve, fixture.actionDelay));
   if (fixture.delayedInvalidation) setTimeout(() => invalidate(), 1000);
   if (fixture.failAction || fixture.failGrant && params?.grant) throw Error('Could not change plugin');
-  if (op === 'plugin.enable' && fixture.needsGrant && !params.grant) return { state: 'needs_grant', needs: ['config.read'], surfaces: ['settings'] };
+  if (op === 'plugin.enable' && fixture.needsGrant && !params.grant) return { state: 'needs_grant', needs: ['config.read'], surfaces: ['settings'], mcpTools: ['echo'], commands: ['count'], agentSkills: ['design'] };
   const plugin = fixture.plugins.find((p: any) => p.id === params.id);
   plugin.enabled = op === 'plugin.enable';
   return { id: params.id, state: plugin.enabled ? 'idle' : 'disabled' };

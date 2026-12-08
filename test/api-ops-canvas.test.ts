@@ -9,6 +9,7 @@ import { helloBody } from "../src/api/protocol";
 import { V3_ONLY_OPS, v2Hello } from "../src/api/v2-compat";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
 import { addThread, replyThread } from "../src/canvas/comments";
+import { replaceFindings, withIds } from "../src/canvas/findings";
 import { listRevisions, readBlob, recordRevision } from "../src/canvas/store";
 import type { ProjectState, BoardState } from "../src/canvas/scan";
 import { createTask, updateTask } from "../src/tasks/store";
@@ -21,6 +22,7 @@ const CANVAS_OPS = [
   "canvas.board.revisions", "canvas.board.restore",
   "canvas.project.set", "canvas.attach", "canvas.detach", "canvas.comment.list", "canvas.comment.add", "canvas.comment.reply",
   "canvas.comment.setState", "canvas.comment.send", "canvas.comment.wait", "canvas.board.report", "canvas.board.screenshot",
+  "canvas.finding.list", "canvas.check.run",
 ];
 const HUMAN = { participant: "human" };
 const entry = (id: string, extra: Record<string, unknown> = {}) => ({ id, file: `${id}.html`, title: id.toUpperCase(), x: 0, y: 0, w: 400, h: 300, status: "draft", ...extra });
@@ -264,7 +266,9 @@ test("hello lists every canvas operation and event kind, v3 only", () => {
   }
   expect(hello.events).toContain("canvas_project");
   expect(hello.events).toContain("canvas_board");
+  expect(hello.events).toContain("canvas_finding");
   expect(v2Hello().events).not.toContain("canvas_board");
+  expect(v2Hello().events).not.toContain("canvas_finding");
 });
 
 // ---- Fix round 1 ----
@@ -302,6 +306,25 @@ test("executor scope covers every mutating op and the export target", async () =
   await rejects(callOp(executor, "canvas.project.export", { id: mine.project.id, out: join(realpathSync(tmpDir()), "out") }), "not_allowed");
   expect(await callOp(executor, "canvas.project.export", { id: mine.project.id, out: join(worktree, "out-2") })).toEqual({ out: join(worktree, "out-2"), files: 3 });
   expect(readFileSync(join(outside.project.root, "canvas.json"), "utf8")).toContain("Outside");
+});
+
+test("an executor lists findings of its own project and view only", async () => {
+  const { ctx, executor, outside, mine } = await executorSetup();
+  const put = async (project: string, rule: string) => {
+    const hash = ((await callOp(ctx, "canvas.project.get", { id: project }, HUMAN)) as ProjectState).boards[0]!.hash!;
+    replaceFindings(ctx, project, "base", "a", withIds(project, "base", "a", hash, [{ plugin: "fx", rule, severity: "warn", message: rule }]));
+  };
+  await put(mine.project.id, "mine-base");
+  await put(outside.project.id, "outside");
+  const own = await callOp(executor, "canvas.finding.list", { id: mine.project.id }) as { findings: { rule: string }[] };
+  expect(own.findings.map(f => f.rule)).toEqual(["mine-base"]);
+  await rejects(callOp(executor, "canvas.finding.list", { id: outside.project.id }), "not_allowed");
+  await rejects(callOp(executor, "canvas.finding.list", { id: mine.project.id, view: "task:t-20261207-000000-abcd" }), "not_found");
+  await rejects(callOp(executor, "canvas.check.run", { id: outside.project.id }), "not_allowed");
+  await rejects(callOp(executor, "canvas.check.run", { id: mine.project.id, view: "task:t-20261207-000000-abcd" }), "not_found");
+  // The person's own read of the same project.
+  const all = await callOp(ctx, "canvas.finding.list", { id: mine.project.id }, HUMAN) as { findings: { rule: string }[] };
+  expect(all.findings.map(f => f.rule)).toEqual(["mine-base"]);
 });
 
 test("a worktree folder swapped for a link to an outside project is refused on the real path", async () => {

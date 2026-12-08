@@ -72,6 +72,11 @@ pub fn core_capability(method: &str) -> Option<&'static str> {
         "capability.identity.sign" => Some("identity.sign"),
         // The assistant's tool pipeline, its turn and its round budget live in Core.
         "capability.assistant.tool" => Some("assistant.tool"),
+        // The call's directory trees are pinned in Core.
+        "capability.fs.tree.roots"
+        | "capability.fs.tree.list"
+        | "capability.fs.tree.read"
+        | "capability.fs.tree.write" => Some("fs.tree"),
         "$/resultChunk" => Some("result"),
         _ => None,
     }
@@ -83,7 +88,7 @@ const NO_OWNING_CALL: &str = "scoped capability requires an active owning call";
 /// The capability of a method TypeScript answers only inside an owning call
 /// (`answerCapability`, `src/plugins/host.ts`): every known method of fs.read,
 /// fs.write, process.spawn, usage.state, net.http, secrets.resolve, hosts,
-/// worktree, orca and assistant.tool, except `capability.secrets.resolve`.
+/// worktree, orca, assistant.tool and fs.tree, except `capability.secrets.resolve`.
 fn owning_call_capability(method: &str) -> Option<&'static str> {
     match method {
         "capability.fs.read"
@@ -125,6 +130,10 @@ fn owning_call_capability(method: &str) -> Option<&'static str> {
         | "capability.net.http.body.release" => Some("net.http"),
         "capability.secrets.check" => Some("secrets.resolve"),
         "capability.assistant.tool" => Some("assistant.tool"),
+        "capability.fs.tree.roots"
+        | "capability.fs.tree.list"
+        | "capability.fs.tree.read"
+        | "capability.fs.tree.write" => Some("fs.tree"),
         "capability.hosts.open"
         | "capability.hosts.run"
         | "capability.hosts.fetch"
@@ -585,6 +594,14 @@ impl PluginCapabilitySession {
                 return Err(json!({
                     "code": -32000,
                     "message": "usage state was not issued for this call",
+                    "data": {"code": "capability_denied"}
+                }));
+            }
+            // Never answered natively; the TypeScript host's refusal of a call without trees.
+            if capability == "fs.tree" && self.declared.iter().any(|name| name == capability) {
+                return Err(json!({
+                    "code": -32000,
+                    "message": "no directory was granted to this call",
                     "data": {"code": "capability_denied"}
                 }));
             }

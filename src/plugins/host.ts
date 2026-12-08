@@ -9,6 +9,7 @@ import type { CapabilityTransport } from "./process";
 import { CallAuthority } from "./authority";
 import { answerUsageState } from "./usage-state";
 import { answerFilesystem } from "./capability-fs";
+import { answerTree } from "./capability-tree";
 import { answerSpawn, readSpawnOutput } from "./capability-spawn";
 import { answerDuplex } from "./capability-duplex";
 import { answerDetachedRun } from "./capability-detached-run";
@@ -22,6 +23,7 @@ import { answerExecutorPoll, answerExecutorOutput } from "./executor-run-observe
 import { answerExecutorReportedCompletion } from "./executor-run-complete";
 import { join } from "node:path";
 import { CoreError } from "../core/errors";
+import { assertMayStartWork } from "./executor-calls";
 import type { Ctx } from "../types";
 import { effectiveConfig } from "./settings";
 import { CAPABILITY_METHODS, type PluginManifest, capabilityOf } from "./protocol";
@@ -45,6 +47,7 @@ async function refuseSign(ctx: Ctx, pluginId: string, params: unknown, reason: s
 
 /** Answer a plugin's capability call. Undeclared or unimplemented capabilities are refused without side effects. */
 export async function answerCapability(ctx: Ctx, plugin: { id: string; manifest: PluginManifest; config?: Record<string, unknown> }, method: string, params: unknown, authority?: CallAuthority, deliver?: (result: unknown) => void, transport?: CapabilityTransport, hostBroker?: (method: string, params: unknown, authority: CallAuthority) => Promise<unknown>): Promise<unknown> {
+  assertMayStartWork(ctx, plugin.id, method);
   const name = capabilityOf(method), def = CAPABILITY_METHODS[method];
   if(name==="tasks.read"||name==="events.subscribe")throw new CoreError("capability_denied","observations require the generation-aware registry broker");
   if (!name) throw new CoreError("unknown_op", `unknown host method ${method}`);
@@ -54,7 +57,7 @@ export async function answerCapability(ctx: Ctx, plugin: { id: string; manifest:
   }
   if (!def) throw new CoreError("capability_denied", `${name} is not available in this pacer yet`);
   // capability.secrets.resolve keeps its 1.3.0 assistant contract and needs no owning call; capability.secrets.check does.
-  if (["fs.read", "fs.write", "process.spawn", "usage.state", "net.http", "secrets.resolve", "hosts", "worktree", "orca", "assistant.tool"].includes(name) && method !== "capability.secrets.resolve") {
+  if (["fs.read", "fs.write", "process.spawn", "usage.state", "net.http", "secrets.resolve", "hosts", "worktree", "orca", "assistant.tool", "fs.tree"].includes(name) && method !== "capability.secrets.resolve") {
     if (!(authority instanceof CallAuthority)) throw new CoreError("capability_denied", "scoped capability requires an active owning call");
     authority.assertGranted(name);
   }
@@ -89,6 +92,7 @@ export async function answerCapability(ctx: Ctx, plugin: { id: string; manifest:
   // Loaded on use: the Orca broker reaches the task and execution modules that load this host.
   if (name === "orca") return scoped(async () => (await import("./orca-broker")).answerOrca(authority!, plugin.id, method, parsed.data as Record<string, unknown>));
   if (name === "worktree") return scoped(() => answerWorktree(authority!, method, parsed.data as { taskId: string; attempt: number; baseSha?: string }));
+  if (authority && name === "fs.tree") return scoped(() => answerTree(authority, method, parsed.data as Record<string, unknown>));
   if (authority && name === "fs.write") {
     if (!transport) throw new CoreError("capability_denied", "file writes require a captured transport envelope");
     if (!transport.requestFits(parsed.data)) throw new CoreError("too_large", "file write request exceeds transport limit");

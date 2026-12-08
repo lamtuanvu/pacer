@@ -257,14 +257,16 @@ pacer canvas create <path> --name <name>
 pacer canvas show <id>
 pacer canvas boards <id>
 pacer canvas board get <id> <board> [--view <view>]
-pacer canvas board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none]
+pacer canvas board set <id> <board> [--title <t>] [--status draft|ready|approved [--override-findings]] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none]
 pacer canvas board remove <id> <board>
+pacer canvas findings <id> [--board <b>] [--view <view>] [--severity block|warn|info]
+pacer canvas check <id> [--board <b>] [--view <view>]
 pacer canvas revisions <id> <board>
 pacer canvas restore <id> <board> <hash>
 pacer canvas export <id> --out <dir>
 pacer canvas close <id>
 pacer canvas screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>]
-pacer canvas set <id> --send-mode batch|immediate
+pacer canvas set <id> [--send-mode batch|immediate] [--forget-check-kinds]
 pacer canvas attach <id> [--view <view>] [--lease <lease>]
 pacer canvas detach <id> --lease <lease> [--view <view>]
 pacer canvas comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>]
@@ -280,6 +282,36 @@ pacer canvas wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [
 `show` prints one line per board: id, status, view, problem (`-` when none) and title.
 Writes read the project's current revision first and send it as `expect_rev`, so a
 concurrent change returns `conflict`. Setting `approved` is for the person.
+
+`findings` lists what check plugins found about each board's current content, one line per
+finding: id, severity (`block`, `warn` or `info`), board and view, the plugin and rule, the
+element selector when there is one, and the message. `check` runs the checks now and prints
+the same list; it needs the running service, as `screenshot` does, and takes a few seconds per
+board. The service also checks a board by itself when it changes. A check plugin that is
+slow, fails or answers badly leaves one `info` finding naming it and does not hold up the
+others. A board with no layout report (no pacer page shows the canvas) has a blocking
+`render.unverified` finding: "Not verified: no renderer". While a board has a blocking finding,
+`board set --status ready` and `--status approved` are refused with `conflict`, and a `ready`
+or `approved` written into `canvas.json` is shown as `draft` with a note. The person can pass
+`--override-findings` with the status; the override holds for that content only, and it covers every finding on that content, also one made later (an override made while a board was "not verified" also covers what a plugin finds once a page renders it). Agents cannot.
+With no check plugin enabled none of this applies.
+
+A check plugin applies only to a project whose current or remembered `kind` it declares in
+`canvasCheck`; a project with no `kind` gets no checks, and naming one later narrows the
+checks to it. "No renderer" never clears by itself: pacer looks at the board again when you
+open the board's canvas page (a page that can show the project connects; at most once a minute for one content, however often a tab reconnects), and `check`
+asks again. While no page is connected the service runs no check loop. An executor reads
+findings (`canvas findings`) but cannot run checks (`canvas check` is refused): in its own
+process it can set `ready` only on a project no check plugin applies to, and otherwise the
+service's stored findings decide and it is told so. Finding text is the plugin's words, not
+pacer's or yours, and is marked that way wherever an agent reads it.
+
+pacer remembers every `kind` a project's `canvas.json` has named, so changing or removing
+`kind` there does not switch a check plugin off; `pacer canvas set <id> --forget-check-kinds`
+(the person's) clears them. A board that no check has looked at yet, or whose shared files
+changed since, is shown as `draft` ("checking") rather than `ready`. Checks run in the pacer
+service only: `board set --status approved` from a terminal reads what the service has
+stored for the content, and says to start pacer when it is not running.
 
 `screenshot` needs a running service (an executor takes it in its own process, under its worktree's scope) and Chrome, Chromium, Edge or Brave on its machine;
 `PACER_CANVAS_BROWSER`, in the service's environment, names a browser's program elsewhere. It
@@ -407,6 +439,39 @@ Installed plugins need a grant before use. `enable` asks before granting request
 capabilities; `--yes` grants without the interactive question. A version requesting
 additional capabilities needs another grant. `remove <id>` removes an installed
 plugin; bundled plugins can be disabled but cannot be removed.
+
+### Plugin commands and tools
+
+A plugin can add commands:
+
+```sh
+pacer x <plugin> <command> [args...]
+```
+
+Everything after the command goes to the plugin as typed, flags that pacer knows included, and never through a shell.
+Piped or redirected input (text, up to 256 KiB with the arguments) is passed along; `pacer x` waits for it to end, so add
+`</dev/null` where nothing is piped in. pacer removes terminal escape sequences from the output and exits with the
+command's exit code. A command that could not run prints why and exits 1. A command has 60 seconds.
+
+A plugin can also add tools for agents. They appear in pacer's MCP server as `plugin__<plugin>__<tool>`, their
+descriptions start with `[plugin <plugin>]`, and each result says that its content is the plugin's. An executor with a
+work grant sees the tools of every enabled plugin and can run its commands. Your planner sessions see a plugin's tools,
+and can call them and run its commands (`pacer x` in a planner session), only after you allow it:
+
+```sh
+pacer plugin tools                  # which plugins have tools or commands, and whether planner sessions may use them
+pacer plugin tools <plugin> on      # or off
+```
+
+Run it in your own terminal: pacer refuses it from an agent's session. A planner session that is already open picks up
+the change when it next lists its tools. The allowance covers a plugin's tools and its commands alike, because a skill
+can tell a planner to run `pacer x`. You at a terminal, and executors with a work grant, need no allowance.
+
+Commands and tools need the running service (the app, or `pacer serve`), which works out who is calling. An executor
+is recognized only by its work grant, and its call may read and change files in its own task's folder if the plugin has
+the `fs.tree` capability. Your own and your planner's calls bring no folder. Orchestrator turns and paired machines
+cannot call plugins. The API equivalents are `plugin.tool.list`, `plugin.tool.call`, `plugin.command.run` and
+`plugin.tool.allow`. [The example plugin](../plugins/examples/pacer-example-tools/README.md) has both.
 
 ## pacer open
 

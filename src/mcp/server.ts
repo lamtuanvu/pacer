@@ -12,12 +12,14 @@ import { z } from "zod";
 import pkg from "../../package.json";
 import { KINDS } from "../config/strategy";
 import * as core from "../core";
+import { CoreError } from "../core/errors";
 import { toolDefinitions } from "../assistant/tools";
 import { inProcessExecutor, isExecutorSession } from "../install/role";
 import { assertCallerCanInvoke } from "../api/caller-policy";
 import { callerParticipant } from "../messaging/participants";
 import { DEFAULT_PORT } from "../serve/constants";
 import { registerCanvasTools } from "./canvas-tools";
+import { addPluginTools } from "./plugin-tools";
 import { callerReach } from "../messaging/caller-reach";
 import { MSG_KINDS } from "../messaging/types";
 import { makeCtx } from "../ctx";
@@ -246,6 +248,7 @@ export function createMcpServer(getCtx: () => Ctx, opts: { spawnRunner?: SpawnRu
     });
     // A work grant calls question.* only as a step worker asking about its own step; no dead branch (M-i).
     if (verifiedStepWorker(getCtx())) registerStepTools(server, getCtx);
+    addPluginTools(server, getCtx);
     return server;
   }
   const spawnFn = opts.spawnRunner ?? spawnRunner;
@@ -390,8 +393,14 @@ export function createMcpServer(getCtx: () => Ctx, opts: { spawnRunner?: SpawnRu
 
   // The request's own signal reaches the operation, so a wait stops when the client goes away.
   registerCanvasTools(server, async (op, params, signal) => {
-    if (op === "canvas.board.screenshot" && !inProcessExecutor(getCtx())) {
-      // The service runs the browser, on the operator's token: the caller's own scope is checked here first.
+    const viaService = op === "canvas.board.screenshot" || op === "canvas.check.run" || (op === "canvas.board.set" && (params.status === "ready" || params.status === "approved"));
+    // A planner-delegated executor (no work grant) runs canvas operations in its own process, under its scope (ruling P3-R9):
+    // it sets `ready` from the findings the service stored, never runs checks or a plugin host here, and takes a screenshot here.
+    if (viaService && inProcessExecutor(getCtx()) && op === "canvas.check.run") {
+      throw new CoreError("not_allowed", "PACER_ROLE=executor: running the design checks is for the pacer service; ask the person or the planner to run them, and read the findings with canvas_findings.");
+    }
+    if (viaService && !inProcessExecutor(getCtx())) {
+      // The service runs the browser and the check plugins, on the operator's token: the caller's own scope is checked here first.
       assertCallerCanInvoke(getCtx(), op, params);
       const client = await connectClient(getCtx(), { protocol: 3 }), stop = () => client.close();
       if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true });
@@ -448,6 +457,7 @@ export function createMcpServer(getCtx: () => Ctx, opts: { spawnRunner?: SpawnRu
   server.registerTool("strategy_save",{description:"Save a validated draft. Replacing the active strategy changes live routing and requires overwrite:true and activeOk:true. "+guidance,inputSchema:{name:nameSchema,draft:draftSchema,reason:z.string().min(1),overwrite:z.boolean().optional(),activeOk:z.boolean().optional(),who:z.string().min(1).optional().describe("Agent identity for the creation header")}},async({name,draft,reason,overwrite,activeOk,who})=>safeStrategy(()=>strategies.save(getCtx(),name,draft,reason,{overwrite,activeOk,who})));
   server.registerTool("strategy_use",{description:"Switch the active strategy only when explicitly asked. "+guidance,inputSchema:{name:existingNameSchema}},async({name})=>safeStrategy(async()=>({name,path:await strategies.use(getCtx(),name)})));
 
+  addPluginTools(server, getCtx);
   return server;
 }
 

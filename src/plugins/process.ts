@@ -5,7 +5,7 @@ import { scheduleDeadline } from "../deadline";
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { pluginReplyError, pluginRpcError as rpcError } from "./errors";
 import { CoreError } from "../core/errors";
-import { MAX_LINE_BYTES, readLines } from "./lines";
+import { droppedReplyId, MAX_LINE_BYTES, readLines } from "./lines";
 import { CANCEL_METHOD, CAPABILITY_METHODS, RESULT_CHUNK_METHOD, RESULT_CHUNK_FEATURE, STREAM_ACK_METHOD, STREAM_INPUT_METHOD, STREAM_INPUT_ACK_METHOD, streamAckParams, streamProgressEvent, streamInputFrame, streamInputAckParams, resultChunkParams, chunkedResult } from "./protocol";
 import type { CallAuthority } from "./authority";
 import { armDuplexInput, clearDuplexInput, consumeDuplexInputReceipt } from "./capability-duplex";
@@ -60,7 +60,7 @@ export class PluginProcess {
     child.once("exit", (code, signal) => done({ code, signal }));
     child.once("error", e => { hooks.onStderr(`spawn error: ${e.message}`); done({ code: null, signal: null }); });
     child.stdin.on("error", e => { hooks.onStderr(`stdin error: ${e.message}`); child.kill("SIGTERM"); });
-    readLines(child.stdout, line => this.receive(line), m => hooks.onStderr(m), () => this.over);
+    readLines(child.stdout, line => this.receive(line), m => hooks.onStderr(m), () => this.over, (head, tail) => this.droppedLine(head, tail));
     child.stdout.once("end",()=>{
       if(this.over)return;
       this.finish({code:null,signal:null},"plugin stdout closed",false);
@@ -121,6 +121,12 @@ export class PluginProcess {
 
   private canStage(pending:Pending):boolean {
     return pending.method==="usage.read"||(this.features.includes("plannerInstallTransactions")&&plannerPreparedResultAllowed(pending.authority,pending.method));
+  }
+
+  /** A reply too long for one line fails its request at once, rather than at its deadline. */
+  private droppedLine(head: string, tail: string): void {
+    const id = droppedReplyId(head, tail), pending = id === undefined ? undefined : this.pending.get(id);
+    if (pending) this.rejectPending(id!, pending, new CoreError("too_large", "the plugin's reply is over 1 MiB"));
   }
 
   private receive(line: string): void {

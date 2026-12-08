@@ -168,6 +168,7 @@
       "canvas.board.revisions",
       "canvas.board.screenshot",
       "canvas.board.set",
+      "canvas.check.run",
       "canvas.comment.add",
       "canvas.comment.list",
       "canvas.comment.reply",
@@ -175,6 +176,7 @@
       "canvas.comment.setState",
       "canvas.comment.wait",
       "canvas.detach",
+      "canvas.finding.list",
       "canvas.project.close",
       "canvas.project.create",
       "canvas.project.export",
@@ -291,6 +293,7 @@
       "notifications.test",
       "onboarding.skip",
       "onboarding.try",
+      "plugin.command.run",
       "plugin.disable",
       "plugin.doctor",
       "plugin.enable",
@@ -299,6 +302,9 @@
       "plugin.remove",
       "plugin.settings.get",
       "plugin.settings.set",
+      "plugin.tool.allow",
+      "plugin.tool.call",
+      "plugin.tool.list",
       "plugin.ui.action",
       "plugin.ui.list",
       "plugin.ui.render",
@@ -454,7 +460,8 @@
       "canvas_project",
       "canvas_board",
       "canvas_comment",
-      "canvas_attachment"
+      "canvas_attachment",
+      "canvas_finding"
     ]
   }
 }
