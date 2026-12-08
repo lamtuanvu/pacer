@@ -153,9 +153,9 @@ async fn session_exchange_sets_the_cookie_and_refuses_cookie_callers() {
         .split(';')
         .next()
         .unwrap()
-        .splitn(2, ':')
-        .nth(1)
+        .split_once(':')
         .unwrap()
+        .1
         .trim();
     assert!(value.starts_with("pacer_session="), "{value}");
 
