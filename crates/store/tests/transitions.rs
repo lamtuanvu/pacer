@@ -247,3 +247,17 @@ fn the_generic_update_infers_each_enabled_pair() {
         assert_eq!(written["state"], to);
     }
 }
+
+/// FIX18: `needs_input` waits for the user and is not settled.
+#[test]
+fn needs_input_carries_no_settled_at_and_settling_it_later_does() {
+    let (_dir, mut store) = seeded("running");
+    let asked = apply(&mut store, Transition::Settle, "needs_input").unwrap();
+    assert!(asked.get("settledAt").is_none(), "{asked}");
+    let stopped = store
+        .transition(ID, 2, 3000.0, Transition::Stop, |task| {
+            task["state"] = json!("stopped")
+        })
+        .unwrap();
+    assert_eq!(stopped["settledAt"], 3000.0);
+}

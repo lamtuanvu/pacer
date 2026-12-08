@@ -126,3 +126,42 @@ fn a_panicking_job_or_read_leaves_the_owner_serving() {
     }
     assert!(owner.read_task("t-20261102-101125-0003").unwrap().is_some());
 }
+
+#[test]
+fn two_spellings_of_one_home_share_one_owner() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let link = root.path().join("link");
+    std::os::unix::fs::symlink(&home, &link).unwrap();
+    let first = StoreOwner::install(&home).unwrap();
+    for other in [
+        link.clone(),
+        home.join("."),
+        root.path().join("home/../home"),
+    ] {
+        let second = StoreOwner::install(&other).unwrap();
+        assert!(Arc::ptr_eq(&first, &second), "{}", other.display());
+        assert!(StoreOwner::installed(&other).is_some());
+    }
+}
+
+#[test]
+fn installs_racing_on_one_home_end_with_one_registered_owner() {
+    let home = tempfile::tempdir().unwrap();
+    let barrier = Arc::new(Barrier::new(4));
+    let owners: Vec<_> = (0..4)
+        .map(|_| {
+            let (path, barrier) = (home.path().to_path_buf(), barrier.clone());
+            std::thread::spawn(move || {
+                barrier.wait();
+                StoreOwner::install(&path).unwrap()
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|t| t.join().unwrap())
+        .collect();
+    let installed = StoreOwner::installed(home.path()).unwrap();
+    assert!(owners.iter().any(|owner| Arc::ptr_eq(owner, &installed)));
+}

@@ -90,6 +90,51 @@ fn signature(path: &Path) -> Result<(u64, u64, i64, i64)> {
     Ok((0, m.len(), 0, 0))
 }
 
+/// Whether `archive` holds exactly the `staged` artifact names (plus, at most,
+/// the task's archived JSON) and each one has the content of its source in
+/// `task_dir` (`.log.gz` compared decompressed): the leftover of a prune whose
+/// SQL commit failed after the archive was in place.
+fn archive_holds_copies(
+    archive: &Path,
+    id: &str,
+    task_dir: &Path,
+    staged: &[std::ffi::OsString],
+) -> Result<bool> {
+    let json = std::ffi::OsString::from(format!("{id}.json"));
+    let mut present = fs::read_dir(archive)?
+        .map(|entry| entry.map(|e| e.file_name()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    present.retain(|name| *name != json);
+    present.sort();
+    let mut wanted = staged.to_vec();
+    wanted.sort();
+    if present.is_empty() || present != wanted {
+        return Ok(false);
+    }
+    for name in &present {
+        let text = name.to_string_lossy();
+        let archived = archive.join(name);
+        let (copy, source) = match text.strip_suffix(".gz") {
+            Some(plain) => {
+                let mut bytes = Vec::new();
+                if GzDecoder::new(File::open(&archived)?)
+                    .read_to_end(&mut bytes)
+                    .is_err()
+                {
+                    return Ok(false);
+                }
+                (bytes, task_dir.join(plain))
+            }
+            None => (fs::read(&archived)?, task_dir.join(name)),
+        };
+        match fs::read(&source) {
+            Ok(bytes) if bytes == copy => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
 /// Whether `dir` holds exactly the task's archived JSON copy and nothing else.
 fn holds_only_task_json(dir: &Path, id: &str) -> Result<bool> {
     let names = fs::read_dir(dir)?
@@ -335,23 +380,26 @@ impl TaskStore {
                     }
                     let staged = stage_dir.as_ref().ok_or(StoreError::InvalidRecord)?;
                     if exists(&archive)? {
-                        // A task TypeScript archived and that was restored since
-                        // keeps its archived `<id>.json` (JSON is never removed,
-                        // A5); prune again into that directory. Anything else in
-                        // the way is a conflict.
-                        if !holds_only_task_json(&archive, &id)? {
-                            return Err(StoreError::Conflict);
-                        }
                         let moved = fs::read_dir(staged)?
                             .map(|entry| entry.map(|e| e.file_name()))
                             .collect::<std::io::Result<Vec<_>>>()?;
-                        for name in &moved {
-                            if exists(&archive.join(name))? {
-                                return Err(StoreError::Conflict);
+                        if holds_only_task_json(&archive, &id)? {
+                            // A task TypeScript archived and that was restored
+                            // since keeps its archived `<id>.json` (JSON is never
+                            // removed, A5); prune again into that directory.
+                            for name in &moved {
+                                if exists(&archive.join(name))? {
+                                    return Err(StoreError::Conflict);
+                                }
                             }
-                        }
-                        for name in &moved {
-                            fs::rename(staged.join(name), archive.join(name))?;
+                            for name in &moved {
+                                fs::rename(staged.join(name), archive.join(name))?;
+                            }
+                        } else if !archive_holds_copies(&archive, &id, &task_dir, &moved)? {
+                            // Anything but an earlier, uncommitted copy of these
+                            // very files is a conflict. Such a copy (a prune whose
+                            // SQL commit failed) is adopted: the commit is retried.
+                            return Err(StoreError::Conflict);
                         }
                     } else {
                         fs::rename(staged, &archive)?;
@@ -443,12 +491,20 @@ impl TaskStore {
                                 return Err(StoreError::Conflict);
                             }
                         }
+                        // A file already in place with the same bytes was put
+                        // there by a restore whose SQL commit failed: keep it and
+                        // retry the commit. Different bytes are a conflict.
+                        let mut placed = Vec::new();
                         for name in &files {
-                            if exists(&task_dir.join(name))? {
-                                return Err(StoreError::Conflict);
+                            let target = task_dir.join(name);
+                            if exists(&target)? {
+                                if fs::read(&target)? != fs::read(stage_dir.join(name))? {
+                                    return Err(StoreError::Conflict);
+                                }
+                                placed.push(name);
                             }
                         }
-                        for name in &files {
+                        for name in files.iter().filter(|name| !placed.contains(name)) {
                             fs::rename(stage_dir.join(name), task_dir.join(name))?;
                         }
                         let restored = self.update_locked(

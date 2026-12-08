@@ -220,22 +220,29 @@ impl StoreOwner {
         self.read(|db| record(db, id))
     }
 
-    /// The installed owner for `home` in this process, if any.
+    /// The installed owner for `home` in this process, if any. Two spellings
+    /// of the same directory find the same owner.
     pub fn installed(home: &Path) -> Option<Arc<Self>> {
-        owners().get(home).and_then(Weak::upgrade)
+        owners().get(&registry_key(home)).and_then(Weak::upgrade)
     }
 
     /// Opens and registers the owner for `home`, or returns the one already
     /// installed. The caller keeps the `Arc` alive for the process lifetime.
+    /// The registry lock is not held while the store opens (the one-time
+    /// import can be long); a racing install keeps the first owner registered.
     pub fn install(home: impl AsRef<Path>) -> Result<Arc<Self>> {
-        let home = home.as_ref().to_path_buf();
-        let mut owners = owners();
-        if let Some(owner) = owners.get(&home).and_then(Weak::upgrade) {
+        let key = registry_key(home.as_ref());
+        if let Some(owner) = owners().get(&key).and_then(Weak::upgrade) {
             return Ok(owner);
         }
-        let owner = Self::open(&home)?;
-        owners.insert(home, Arc::downgrade(&owner));
-        Ok(owner)
+        let opened = Self::open(&key)?;
+        let mut owners = owners();
+        if let Some(owner) = owners.get(&key).and_then(Weak::upgrade) {
+            drop(owners);
+            return Ok(owner);
+        }
+        owners.insert(key, Arc::downgrade(&opened));
+        Ok(opened)
     }
 }
 
@@ -249,6 +256,33 @@ pub fn record(db: &Connection, id: &str) -> Result<Option<Value>> {
         .optional()?;
     text.map(|text| crate::task::parse_record(&text))
         .transpose()
+}
+
+/// TypeScript `agentChecksPending` (`src/session/agents-checks.ts:27-30`): an
+/// agent check of this task whose generation is ahead of the verified one
+/// withholds the stored acceptance result (`src/core/task-detail.ts:146,169`).
+/// No table means no checks. Fails closed: if the table cannot be read, the
+/// result is withheld rather than shown.
+pub fn agent_checks_pending(db: &Connection, id: &str) -> bool {
+    let table = db
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_session_checks'",
+            [],
+            |_| Ok(()),
+        )
+        .optional();
+    match table {
+        Ok(None) => false,
+        Ok(Some(())) => db
+            .query_row(
+                "SELECT 1 FROM agent_session_checks WHERE task=? AND generation>verified LIMIT 1",
+                [id],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_or(true, |row| row.is_some()),
+        Err(_) => true,
+    }
 }
 
 /// Reads one task through the installed owner's pool, or a short-lived store.
@@ -274,6 +308,11 @@ pub fn write<T: Send + 'static>(
 
 fn closed() -> StoreError {
     StoreError::Io(std::io::Error::other("task store writer stopped"))
+}
+
+/// The canonical directory, or the path as given when it cannot be resolved.
+fn registry_key(home: &Path) -> PathBuf {
+    std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf())
 }
 
 fn owners() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Weak<StoreOwner>>> {

@@ -61,7 +61,11 @@ pub(crate) fn ensure(db: &mut Connection, home: &Path) -> Result<Option<ImportRe
     }
     let report = run(db, home)?;
     db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-    write_marker(home, &report)?;
+    // The import is complete once `user_version` is set; the marker is only a
+    // record of it, so failing to write it must not fail the open.
+    if let Err(error) = write_marker(home, &report) {
+        eprintln!("pacer: task import: cannot record {MARKER}: {error}");
+    }
     Ok(Some(report))
 }
 
@@ -164,7 +168,10 @@ fn read_dir_if_present(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
     match fs::read_dir(dir) {
         Ok(entries) => entries.collect(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(e),
+        Err(e) => Err(io::Error::new(
+            e.kind(),
+            format!("task import cannot list {}: {e}", dir.display()),
+        )),
     }
 }
 
@@ -238,6 +245,15 @@ fn crash_seam(seen: usize) {
 }
 #[cfg(not(debug_assertions))]
 fn crash_seam(_: usize) {}
+
+/// Whether this build carries the crash seam: true exactly when
+/// `debug_assertions` is on, so no release build can read the variable.
+#[cfg(debug_assertions)]
+pub(crate) const CRASH_SEAM: bool = true;
+#[cfg(not(debug_assertions))]
+pub(crate) const CRASH_SEAM: bool = false;
+// A release build that still had the seam would fail to compile here.
+const _: () = assert!(CRASH_SEAM == cfg!(debug_assertions));
 
 #[cfg(test)]
 #[path = "json_import/tests.rs"]

@@ -80,16 +80,26 @@ async fn task_get_with_probe(
 fn task_get_native(ctx: &Ctx, id: &str, probe: SessionProbeParts) -> Result<Value, CoreError> {
     let mut store = TaskStore::open(&ctx.pacer_home)
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
+    let omit_result_acceptance = store
+        .connection()
+        .map(|db| pacer_store::owner::agent_checks_pending(db, id))
+        .unwrap_or(true);
     let alive_pids = probe.alive_pids;
     let alive = move |pid: i64| alive_pids.contains(&pid);
-    task_detail_by_id(ctx, &probe.active, &mut store, id, &alive, false).map_err(
-        |error| match error {
-            pacer_read_model::Error::Store(pacer_store::StoreError::UnknownTask(_)) => {
-                CoreError::new(Code::NotFound, format!("task \"{id}\" not found"))
-            }
-            other => CoreError::new(Code::Internal, other.to_string()),
-        },
+    task_detail_by_id(
+        ctx,
+        &probe.active,
+        &mut store,
+        id,
+        &alive,
+        omit_result_acceptance,
     )
+    .map_err(|error| match error {
+        pacer_read_model::Error::Store(pacer_store::StoreError::UnknownTask(_)) => {
+            CoreError::new(Code::NotFound, format!("task \"{id}\" not found"))
+        }
+        other => CoreError::new(Code::Internal, other.to_string()),
+    })
 }
 
 #[cfg(test)]

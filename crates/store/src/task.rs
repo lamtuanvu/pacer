@@ -303,8 +303,10 @@ fn with_sync<T>(
         db.pragma_update(None, "synchronous", "FULL")?;
     }
     let result = write(db);
-    if full {
-        db.pragma_update(None, "synchronous", "NORMAL")?;
+    if full && let Err(error) = db.pragma_update(None, "synchronous", "NORMAL") {
+        // The write's own outcome stands: a committed write must not be
+        // reported as failed. The connection merely stays at FULL.
+        eprintln!("pacer: task store: cannot restore synchronous=NORMAL: {error}");
     }
     result
 }
@@ -840,8 +842,11 @@ impl TaskStore {
                     Transition::infer(Some(&prior), state)?;
                 }
             }
-            let terminal = TERMINAL.contains(&state);
-            if terminal && !TERMINAL.contains(&prior.as_str()) {
+            // FIX18: `needs_input` waits for the user and is not settled, so it
+            // never carries `settledAt`; every other terminal state does.
+            let settles = |state: &str| TERMINAL.contains(&state) && state != "needs_input";
+            let terminal = settles(state);
+            if terminal && !settles(prior.as_str()) {
                 task["settledAt"] = json!(now);
             }
             if !terminal {

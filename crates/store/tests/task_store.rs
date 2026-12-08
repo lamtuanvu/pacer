@@ -935,6 +935,47 @@ fn failed_sql_commit_after_archive_rename_keeps_both_copies() {
     assert_eq!(fs::read(&log).unwrap(), b"survives failure");
     assert!(archive.join(format!("{ID}.log.gz")).exists());
     assert_eq!(store.read(ID).unwrap().unwrap()["archived"], Value::Null);
+    // The next prune adopts the identical archive copy and commits.
+    store
+        .connection()
+        .unwrap()
+        .execute_batch("DROP TRIGGER block_archive")
+        .unwrap();
+    let again = store.prune(1, false, 100_001.0).unwrap();
+    assert_eq!(again.tasks.len(), 1);
+    assert!(!log.exists());
+    assert_eq!(store.read(ID).unwrap().unwrap()["archived"], true);
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::GzDecoder::new(
+            fs::File::open(archive.join(format!("{ID}.log.gz"))).unwrap(),
+        ),
+        &mut text,
+    )
+    .unwrap();
+    assert_eq!(text, "survives failure");
+}
+
+#[test]
+fn a_stale_archive_copy_that_differs_still_blocks_prune() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = TaskStore::open(dir.path()).unwrap();
+    let mut settled = task();
+    settled["state"] = json!("done");
+    settled["settledAt"] = json!(1100.0);
+    settled["dismissed"] = json!(true);
+    store.insert(&settled, 1100.0).unwrap();
+    fs::create_dir_all(dir.path().join("tasks")).unwrap();
+    let log = dir.path().join(format!("tasks/{ID}.log"));
+    fs::write(&log, b"current").unwrap();
+    let archive = dir.path().join(format!("archive/1970-01/{ID}"));
+    fs::create_dir_all(&archive).unwrap();
+    fs::write(archive.join(format!("{ID}.log.gz")), b"not the same").unwrap();
+    assert!(matches!(
+        store.prune(1, false, 100_000.0),
+        Err(StoreError::Conflict)
+    ));
+    assert_eq!(fs::read(&log).unwrap(), b"current");
 }
 
 #[test]
@@ -991,6 +1032,20 @@ fn failed_sql_commit_during_restore_keeps_archive_and_restored_files() {
     // with both the restored files and the archive kept. No JSON stands in.
     assert_eq!(store.read(ID).unwrap().unwrap()["archived"], true);
     assert!(!dir.path().join(format!("tasks/{ID}.json")).exists());
+    // The next restore adopts the identical restored file and commits.
+    let restored = store.restore(ID, 100_002.0).unwrap();
+    assert_eq!(restored["archived"], Value::Null);
+    assert_eq!(fs::read(&log).unwrap(), b"restore failure data");
+    assert!(!archive.exists());
+    // A restored file that differs from the archive is never overwritten.
+    let result = store.prune(1, false, 100_003.0).unwrap();
+    assert_eq!(result.tasks.len(), 1);
+    fs::write(&log, b"someone else's file").unwrap();
+    assert!(matches!(
+        store.restore(ID, 100_004.0),
+        Err(StoreError::Conflict)
+    ));
+    assert_eq!(fs::read(&log).unwrap(), b"someone else's file");
 }
 
 #[test]

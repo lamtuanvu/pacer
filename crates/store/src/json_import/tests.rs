@@ -211,3 +211,58 @@ fn an_interrupted_import_is_completed_by_the_next_open() {
     assert_eq!(rows, 150);
     assert!(marker(h).is_some());
 }
+
+/// An I/O error (here `tasks` is a file, so listing it fails with ENOTDIR;
+/// CI runs as root, so permission bits cannot produce one) fails the open
+/// and leaves `user_version` at 0: the next open imports everything.
+#[test]
+fn an_io_error_fails_the_open_and_the_next_open_imports() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    put(
+        &h.join(format!("archive/2026-10/{0}/{0}.json", id(2))),
+        &record(2, 1, "done"),
+    );
+    fs::write(h.join("tasks"), b"not a directory").unwrap();
+    assert!(TaskStore::open(h).is_err());
+    assert!(marker(h).is_none());
+    let version: i64 = rusqlite::Connection::open(h.join("state/tasks.db"))
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 0);
+    fs::remove_file(h.join("tasks")).unwrap();
+    put(
+        &h.join(format!("tasks/{}.json", id(1))),
+        &record(1, 1, "queued"),
+    );
+    let mut store = TaskStore::open(h).unwrap();
+    assert!(store.read(&id(1)).unwrap().is_some());
+    assert!(store.read(&id(2)).unwrap().is_some());
+    assert_eq!(marker(h).unwrap()["imported"], 2);
+}
+
+/// Copies that are not regular files (a directory or a dangling symlink where
+/// a file is expected) are reported as corrupt, not imported, and the import
+/// still completes.
+#[test]
+fn a_directory_or_dangling_symlink_copy_is_reported_and_skipped() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    fs::create_dir_all(h.join(format!("tasks/{}.json", id(1)))).unwrap();
+    std::os::unix::fs::symlink(h.join("missing"), h.join(format!("tasks/{}.json", id(2)))).unwrap();
+    put(
+        &h.join(format!("tasks/{}.json", id(3))),
+        &record(3, 1, "queued"),
+    );
+    let mut store = TaskStore::open(h).unwrap();
+    assert!(store.read(&id(3)).unwrap().is_some());
+    let marker = marker(h).unwrap();
+    assert_eq!(marker["imported"], 1);
+    assert_eq!(marker["corrupt"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn the_crash_seam_exists_only_with_debug_assertions() {
+    assert_eq!(CRASH_SEAM, cfg!(debug_assertions));
+}
