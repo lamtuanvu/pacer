@@ -7,7 +7,9 @@
 
 use crate::LoopError;
 use pacer_foundation::Ctx;
-use pacer_lifecycle::{RunSpawnLaunchInput, build_run_spawn_plan_for_launch, supervisor_run_spawn_spec};
+use pacer_lifecycle::{
+    RunSpawnLaunchInput, build_run_spawn_plan_for_launch, supervisor_run_spawn_spec,
+};
 use std::{
     fs::{self, OpenOptions},
     io,

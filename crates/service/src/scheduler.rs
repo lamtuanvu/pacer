@@ -56,9 +56,12 @@ async fn record_health(
     let pacer_home = ctx.pacer_home.clone();
     let ctx = ctx.clone();
     let health = health.clone();
-    let _ = with_lock_async(&ctx, "service-loops", LockOptions::default(), || async move {
-        health::lock(&health).write(&pacer_home)
-    })
+    let _ = with_lock_async(
+        &ctx,
+        "service-loops",
+        LockOptions::default(),
+        || async move { health::lock(&health).write(&pacer_home) },
+    )
     .await;
 }
 
@@ -117,9 +120,15 @@ async fn run_all(
     notify: Arc<tokio::sync::Notify>,
 ) {
     for loop_ in loops {
-        let (stop, ctx, health, abort, notify) =
-            (stop.clone(), ctx.clone(), health.clone(), abort.clone(), notify.clone());
-        let handle = tokio::spawn(async move { run_loop(loop_, ctx, stop, health, abort, notify).await });
+        let (stop, ctx, health, abort, notify) = (
+            stop.clone(),
+            ctx.clone(),
+            health.clone(),
+            abort.clone(),
+            notify.clone(),
+        );
+        let handle =
+            tokio::spawn(async move { run_loop(loop_, ctx, stop, health, abort, notify).await });
         #[allow(clippy::unwrap_used)]
         tasks.lock().unwrap().push(handle);
     }

@@ -17,7 +17,8 @@ impl CoreEffects for NoEffects {
     fn call<'a>(
         &'a self,
         _request: Value,
-    ) -> Pin<Box<dyn Future<Output = Result<Value, pacer_foundation::api::CoreError>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<Value, pacer_foundation::api::CoreError>> + Send + 'a>>
+    {
         Box::pin(async { Ok(json!({})) })
     }
 }
@@ -26,7 +27,12 @@ fn ctx(home: &std::path::Path) -> Ctx {
     let pacer_home = home.join(".pacer");
     std::fs::create_dir_all(pacer_home.join("state")).unwrap();
     std::fs::create_dir_all(pacer_home.join("link")).unwrap();
-    Ctx::with(home.to_path_buf(), pacer_home, Default::default(), 1_791_633_600.0)
+    Ctx::with(
+        home.to_path_buf(),
+        pacer_home,
+        Default::default(),
+        1_791_633_600.0,
+    )
 }
 
 #[test]
@@ -119,11 +125,8 @@ async fn a_first_tick_publishes_a_task_entity() {
     let pump = Pump::new(Arc::new(NoEffects));
     pump.tick(&ctx, &StopFlag::default()).await.unwrap();
     let rows = read_outbox_since(&ctx, 0.0).unwrap();
-    assert!(
-        rows.iter()
-            .any(|row| row["envelope"]["type"] == "task"
-                && row["envelope"]["data"]["id"] == "t-20260101-000000-aaaa")
-    );
+    assert!(rows.iter().any(|row| row["envelope"]["type"] == "task"
+        && row["envelope"]["data"]["id"] == "t-20260101-000000-aaaa"));
     let seen: BTreeMap<String, String> =
         fsutil::read_json(&ctx.pacer_home.join("link/task-states.json")).unwrap_or_default();
     assert!(matches!(

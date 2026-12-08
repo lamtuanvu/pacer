@@ -23,7 +23,7 @@ fn open(ctx: &Ctx) -> Result<Connection, LoopError> {
         &path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
     )
-        .map_err(|e| LoopError::other(e.to_string()))?;
+    .map_err(|e| LoopError::other(e.to_string()))?;
     db.busy_timeout(Duration::from_millis(5000))
         .map_err(|e| LoopError::other(e.to_string()))?;
     Ok(db)
@@ -46,7 +46,10 @@ fn busy(error: &rusqlite::Error) -> bool {
 }
 
 /// Retry only SQLite contention. `f` returns `true` when it still has work.
-fn retry_busy<T>(label: &str, mut f: impl FnMut() -> Result<T, rusqlite::Error>) -> Result<T, LoopError> {
+fn retry_busy<T>(
+    label: &str,
+    mut f: impl FnMut() -> Result<T, rusqlite::Error>,
+) -> Result<T, LoopError> {
     for attempt in 0..=RETRY_MS.len() {
         match f() {
             Ok(value) => return Ok(value),
@@ -66,7 +69,10 @@ fn num(value: Option<&Value>) -> Option<f64> {
 }
 
 fn text<'a>(value: Option<&'a Value>, key: &str) -> Option<&'a str> {
-    value.and_then(|v| v.get(key)).and_then(Value::as_str).filter(|s| !s.is_empty())
+    value
+        .and_then(|v| v.get(key))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
 }
 
 fn ensure_attempt_usage(db: &Connection) -> Result<(), rusqlite::Error> {
@@ -102,7 +108,8 @@ fn backfill_first_settled(db: &mut Connection) -> Result<i64, rusqlite::Error> {
         }
         let tx = db.transaction()?;
         {
-            let mut insert = tx.prepare("INSERT OR IGNORE INTO task_first_settle(task_id,at) VALUES(?,?)")?;
+            let mut insert =
+                tx.prepare("INSERT OR IGNORE INTO task_first_settle(task_id,at) VALUES(?,?)")?;
             for (id, at) in &rows {
                 changes += insert.execute(params![id, at])? as i64;
             }
@@ -119,7 +126,11 @@ fn tokens_of(attempt: &Value, ctx: &Ctx, task: &Value) -> Value {
     // The TypeScript backfill also parses historical logs here. That parser is
     // not ported: an unmeasured attempt keeps an explicit unknown coverage row,
     // which later re-extraction may improve (the upsert never degrades it).
-    let note = if task.get("archived").and_then(Value::as_bool).unwrap_or(false) {
+    let note = if task
+        .get("archived")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         "archived log is not readable"
     } else {
         "no readable usage record for this attempt"
@@ -148,7 +159,10 @@ fn backfill_attempt_usage(ctx: &Ctx, db: &mut Connection) -> Result<i64, rusqlit
         if page.is_empty() {
             return Ok(written);
         }
-        before = page.last().and_then(|task| task.get("id").and_then(Value::as_str)).map(str::to_owned);
+        before = page
+            .last()
+            .and_then(|task| task.get("id").and_then(Value::as_str))
+            .map(str::to_owned);
         for task in &page {
             let id = match task.get("id").and_then(Value::as_str) {
                 Some(id) => id,
@@ -161,7 +175,12 @@ fn backfill_attempt_usage(ctx: &Ctx, db: &mut Connection) -> Result<i64, rusqlit
             let root: String = db
                 .prepare("SELECT root_id FROM work_nodes WHERE task_id=?")
                 .ok()
-                .and_then(|mut s| s.query_row(params![id], |r| r.get(0)).optional().ok().flatten())
+                .and_then(|mut s| {
+                    s.query_row(params![id], |r| r.get(0))
+                        .optional()
+                        .ok()
+                        .flatten()
+                })
                 .unwrap_or_else(|| id.to_owned());
             for (index, attempt) in attempts.iter().enumerate() {
                 let attempt_no = (index + 1) as i64;
@@ -176,12 +195,15 @@ fn backfill_attempt_usage(ctx: &Ctx, db: &mut Connection) -> Result<i64, rusqlit
                     continue;
                 }
                 let tokens = tokens_of(attempt, ctx, task);
-                let executor = text(Some(attempt), "executor").or_else(|| text(Some(task), "requestedExecutor")).unwrap_or("");
+                let executor = text(Some(attempt), "executor")
+                    .or_else(|| text(Some(task), "requestedExecutor"))
+                    .unwrap_or("");
                 let account = attempt
                     .get("usageAtStart")
                     .and_then(|v| v.get("account"))
                     .and_then(Value::as_str);
-                let model = text(Some(attempt), "actualModel").or_else(|| text(Some(attempt), "model"));
+                let model =
+                    text(Some(attempt), "actualModel").or_else(|| text(Some(attempt), "model"));
                 let outcome = task
                     .get("review")
                     .and_then(|review| review.get("accepted"))
@@ -240,8 +262,10 @@ fn prune_task_changes(ctx: &Ctx, db: &Connection) -> Result<i64, rusqlite::Error
         )
         .optional()?;
     match boundary {
-        Some(seq) => Ok(db
-            .execute("DELETE FROM task_changes WHERE at < ?1 OR seq < ?2", params![cutoff, seq])? as i64),
+        Some(seq) => Ok(db.execute(
+            "DELETE FROM task_changes WHERE at < ?1 OR seq < ?2",
+            params![cutoff, seq],
+        )? as i64),
         None => Ok(db.execute("DELETE FROM task_changes WHERE at < ?1", params![cutoff])? as i64),
     }
 }
@@ -252,7 +276,8 @@ fn expire_draft_attachments(ctx: &Ctx, db: &mut Connection) -> Result<i64, rusql
          CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, draft TEXT NOT NULL, batch TEXT NOT NULL,
            name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, task TEXT, state TEXT NOT NULL);",
     )?;
-    let mut drafts = db.prepare("SELECT id FROM attachment_drafts WHERE task IS NULL AND created<=?")?;
+    let mut drafts =
+        db.prepare("SELECT id FROM attachment_drafts WHERE task IS NULL AND created<=?")?;
     let ids: Vec<String> = drafts
         .query_map(params![ctx.now - DAY], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
@@ -266,7 +291,12 @@ fn expire_draft_attachments(ctx: &Ctx, db: &mut Connection) -> Result<i64, rusql
         drop(files);
         for attachment in attachments {
             for suffix in ["", ".upload"] {
-                let _ = fs::remove_file(ctx.pacer_home.join("attachments").join(&id).join(format!("{attachment}{suffix}")));
+                let _ = fs::remove_file(
+                    ctx.pacer_home
+                        .join("attachments")
+                        .join(&id)
+                        .join(format!("{attachment}{suffix}")),
+                );
             }
         }
         let tx = db.transaction()?;
@@ -308,7 +338,9 @@ pub fn maintain_history(ctx: &Ctx) -> Result<(), LoopError> {
         }
     }
     if history_failure.is_none() {
-        if let Err(error) = retry_busy("attempt-usage backfill", || backfill_attempt_usage(ctx, &mut db)) {
+        if let Err(error) = retry_busy("attempt-usage backfill", || {
+            backfill_attempt_usage(ctx, &mut db)
+        }) {
             history_failure = Some(error);
         }
     }
@@ -350,7 +382,8 @@ impl ServiceLoop for History {
         &'a self,
         ctx: &'a Ctx,
         _stop: &'a StopFlag,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), LoopError>> + Send + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), LoopError>> + Send + 'a>>
+    {
         let ctx = ctx.clone();
         Box::pin(async move {
             tokio::task::spawn_blocking(move || maintain_history(&ctx))
@@ -364,10 +397,15 @@ impl ServiceLoop for History {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    
+
     fn fixture() -> (tempfile::TempDir, Ctx, Connection) {
         let home = tempfile::tempdir().unwrap();
-        let ctx = Ctx::with(home.path().into(), home.path().into(), Default::default(), 1000.0);
+        let ctx = Ctx::with(
+            home.path().into(),
+            home.path().into(),
+            Default::default(),
+            1000.0,
+        );
         let store = TaskStore::open(&ctx.pacer_home).unwrap();
         drop(store);
         let db = open(&ctx).unwrap();
@@ -381,11 +419,18 @@ mod tests {
             "id":"t-20261130-120000-aaaa","rev":1,"state":"done","createdAt":10.0,"updatedAt":20.0,
             "settledAt":20.0,"attempts":[{"startedAt":10.0,"endedAt":15.0}],"brief":{"repo":"/tmp/repo"}
         });
-        TaskStore::open(&ctx.pacer_home).unwrap().insert(&task, 10.0).unwrap();
+        TaskStore::open(&ctx.pacer_home)
+            .unwrap()
+            .insert(&task, 10.0)
+            .unwrap();
         assert_eq!(backfill_first_settled(&mut db).unwrap(), 1);
         assert_eq!(backfill_first_settled(&mut db).unwrap(), 0);
         let at: f64 = db
-            .query_row("SELECT at FROM task_first_settle WHERE task_id=?1", params!["t-20261130-120000-aaaa"], |r| r.get(0))
+            .query_row(
+                "SELECT at FROM task_first_settle WHERE task_id=?1",
+                params!["t-20261130-120000-aaaa"],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(at, 20.0);
     }
@@ -412,14 +457,21 @@ mod tests {
     #[test]
     fn task_changes_prune_keeps_the_window() {
         let (_home, base, db) = fixture();
-        let ctx = Ctx::with(base.home.clone(), base.pacer_home.clone(), base.env.clone(), 8.0 * DAY);
+        let ctx = Ctx::with(
+            base.home.clone(),
+            base.pacer_home.clone(),
+            base.env.clone(),
+            8.0 * DAY,
+        );
         db.execute_batch(
             "INSERT INTO task_changes(task_id,rev,state,at) VALUES('old',1,'done',1),('new',1,'done',900000)",
         )
         .unwrap();
         let deleted = prune_task_changes(&ctx, &db).unwrap();
         assert_eq!(deleted, 1);
-        let left: String = db.query_row("SELECT task_id FROM task_changes", [], |r| r.get(0)).unwrap();
+        let left: String = db
+            .query_row("SELECT task_id FROM task_changes", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(left, "new");
     }
 }

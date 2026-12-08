@@ -85,7 +85,8 @@ pub struct CoreUsageRefresher {
 
 impl UsageRefresher for CoreUsageRefresher {
     fn accounts(&self, ctx: &Ctx) -> Result<Vec<String>, LoopError> {
-        let strategy = load_strategy(&ctx.pacer_home).map_err(|error| LoopError::other(error.to_string()))?;
+        let strategy =
+            load_strategy(&ctx.pacer_home).map_err(|error| LoopError::other(error.to_string()))?;
         Ok(strategy
             .get("accounts")
             .and_then(Value::as_object)
@@ -109,10 +110,7 @@ impl UsageRefresher for CoreUsageRefresher {
                 .and_then(Value::as_str)
                 .and_then(RefreshOutcome::parse)
                 .ok_or_else(|| LoopError::other("invalid usage refresh reply"))?;
-            Ok(RefreshResult {
-                account,
-                outcome,
-            })
+            Ok(RefreshResult { account, outcome })
         })
     }
 }
@@ -141,7 +139,11 @@ impl Usage {
 
     /// One pass. Accounts refreshed less than 15 minutes ago report
     /// `unchanged` without calling the refresher at all.
-    pub async fn refresh_all(&self, ctx: &Ctx, stop: &StopFlag) -> Result<Vec<RefreshResult>, LoopError> {
+    pub async fn refresh_all(
+        &self,
+        ctx: &Ctx,
+        stop: &StopFlag,
+    ) -> Result<Vec<RefreshResult>, LoopError> {
         let accounts = self.refresher.accounts(ctx)?;
         let mut results = Vec::with_capacity(accounts.len());
         for account in accounts {
@@ -160,7 +162,10 @@ impl Usage {
             let result = if due {
                 let result = self.refresher.refresh(ctx, &account).await?;
                 #[allow(clippy::unwrap_used)]
-                self.automatic_at.lock().unwrap().insert(account.clone(), now);
+                self.automatic_at
+                    .lock()
+                    .unwrap()
+                    .insert(account.clone(), now);
                 result
             } else {
                 RefreshResult {

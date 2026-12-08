@@ -73,13 +73,8 @@ impl Health {
     /// Record one loop tick. Timestamps advance in memory but do not by
     /// themselves cause a disk write (see `signature`).
     pub fn record(&mut self, name: &str, ok: bool, error: Option<String>, at_ms: f64) {
-        self.loops.insert(
-            name.to_owned(),
-            LoopHealth {
-                at: at_ms,
-                ok,
-            },
-        );
+        self.loops
+            .insert(name.to_owned(), LoopHealth { at: at_ms, ok });
         if let Some(error) = error {
             self.last_error = Some(error);
         }
@@ -134,5 +129,7 @@ pub type SharedHealth = std::sync::Arc<Mutex<Health>>;
 
 pub fn lock(health: &SharedHealth) -> MutexGuard<'_, Health> {
     #[allow(clippy::unwrap_used)]
-    health.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    health
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }

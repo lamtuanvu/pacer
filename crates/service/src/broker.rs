@@ -8,12 +8,7 @@
 
 use crate::{CoreEffects, Ctx, LoopError, LoopName, LoopSpec, ServiceLoop, StopFlag};
 use serde_json::json;
-use std::{
-    future::Future,
-    pin::Pin,
-    sync::Arc,
-    time::Duration,
-};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 /// The 15-second messaging liveness broker.
 pub struct Broker {

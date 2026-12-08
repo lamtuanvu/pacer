@@ -53,10 +53,7 @@ fn strategy(ctx: &Ctx) -> Value {
 /// `policySummary(ctx).plugins` in `src/plugins/policy.ts`, enough to decide
 /// whether Rust may drain on its own.
 fn plugin_decides(ctx: &Ctx) -> bool {
-    let plugin_config: Value = strategy(ctx)
-        .get("plugins")
-        .cloned()
-        .unwrap_or(Value::Null);
+    let plugin_config: Value = strategy(ctx).get("plugins").cloned().unwrap_or(Value::Null);
     let installed = &plugin_config["installed"];
     let entries: Vec<(String, &Value)> = if let Some(map) = installed.as_object() {
         map.iter().map(|(id, value)| (id.clone(), value)).collect()
@@ -111,9 +108,7 @@ fn routes(strategy: &Value, task: &Value, machine_guard: Option<Value>) -> Vec<D
             .and_then(|r| r["id"].as_str())
             .unwrap_or(&id)
             .to_owned();
-        let host = resolved
-            .and_then(|r| r["host"].as_str())
-            .map(str::to_owned);
+        let host = resolved.and_then(|r| r["host"].as_str()).map(str::to_owned);
         let runner = resolved.cloned().unwrap_or_else(|| json!({}));
         let cap = if runner["maxTasks"].is_null() {
             runner["max_tasks"].clone()
@@ -183,8 +178,9 @@ async fn drain_inner(
             .collect::<Vec<_>>();
         return Ok(DrainOutcome { spawned });
     }
-    let projects = fsutil::read_json::<Value>(&ctx.pacer_home.join("state/project-strategies.json"))
-        .unwrap_or_else(|| json!({"version":1,"projects":{}}));
+    let projects =
+        fsutil::read_json::<Value>(&ctx.pacer_home.join("state/project-strategies.json"))
+            .unwrap_or_else(|| json!({"version":1,"projects":{}}));
     let empty_repo = json!({});
     let mut machine_guard = s["execution"]["machine_guard"].clone();
     if machine_guard.is_null() {
@@ -196,8 +192,14 @@ async fn drain_inner(
     } else {
         Some(machine_guard.clone())
     };
-    let spawn_ctx = Ctx::with(ctx.home.clone(), ctx.pacer_home.clone(), ctx.env.clone(), ctx.now);
-    let mut state = AdmissionState::open(&ctx.pacer_home).map_err(|e| LoopError::other(e.to_string()))?;
+    let spawn_ctx = Ctx::with(
+        ctx.home.clone(),
+        ctx.pacer_home.clone(),
+        ctx.env.clone(),
+        ctx.now,
+    );
+    let mut state =
+        AdmissionState::open(&ctx.pacer_home).map_err(|e| LoopError::other(e.to_string()))?;
     let mut errors = Vec::new();
     let spawned = state
         .drain_checked(
@@ -208,7 +210,13 @@ async fn drain_inner(
                 policy_plugins: 0,
             },
             |task| queue_preflight(&s, &projects, &empty_repo, task),
-            |task| Ok(RouteAdmission::unrestricted(routes(&s, task, guard.clone()))),
+            |task| {
+                Ok(RouteAdmission::unrestricted(routes(
+                    &s,
+                    task,
+                    guard.clone(),
+                )))
+            },
             |task| {
                 let id = task["id"].as_str().unwrap_or("");
                 let lease = format!("queue-drain:{id}");
@@ -249,7 +257,9 @@ impl RunnerSpawn for RecordingSpawn {
 }
 
 /// Kept for callers that want the effect-handling branch without a concrete spawn.
-pub fn effect_only(effects: &dyn CoreEffects) -> impl Future<Output = Result<Value, pacer_foundation::api::CoreError>> + '_ {
+pub fn effect_only(
+    effects: &dyn CoreEffects,
+) -> impl Future<Output = Result<Value, pacer_foundation::api::CoreError>> + '_ {
     effects.call(json!({"kind": "drain.core"}))
 }
 

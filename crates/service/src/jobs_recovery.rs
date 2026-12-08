@@ -121,7 +121,8 @@ pub fn recover_jobs(ctx: &Ctx) -> Result<Vec<String>, crate::LoopError> {
             }
             // `after_restart` makes a matching update.apply restart a Handover:
             // Rust leaves it for Core's narrowed `recoverJobs` to finish.
-            let (next, outcome) = jobs::recover(&job, ctx.now, &version, pid_alive(num(&job["pid"])), true);
+            let (next, outcome) =
+                jobs::recover(&job, ctx.now, &version, pid_alive(num(&job["pid"])), true);
             match outcome {
                 Recovery::Unchanged | Recovery::Handover => continue,
                 Recovery::Save => (),
@@ -238,6 +239,10 @@ mod tests {
             "startedAt":10.0,"pid":99999999,"cancellable":false
         });
         let published = jobs::published(&job, &json!(ctx.env)).unwrap();
-        assert!(!serde_json::to_string(&published).unwrap().contains("super-secret"));
+        assert!(
+            !serde_json::to_string(&published)
+                .unwrap()
+                .contains("super-secret")
+        );
     }
 }

@@ -10,11 +10,7 @@ use pacer_foundation::{
     Ctx,
     lock::{LockOptions, with_lock},
 };
-use std::{
-    fs,
-    path::Path,
-    process::Command,
-};
+use std::{fs, path::Path, process::Command};
 
 const NAMES: &[&str] = &[
     "task-t-20260101-000000-aaaa",
@@ -97,9 +93,15 @@ fn bun_and_rust_share_the_lock_protocol() {
         assert!(status.success(), "bun lock writer failed for {name}");
 
         let final_value = fs::read_to_string(&counter).unwrap();
-        assert_eq!(final_value, "400", "lock {name} lost increments: {final_value}");
+        assert_eq!(
+            final_value, "400",
+            "lock {name} lost increments: {final_value}"
+        );
         assert!(
-            !pacer_home.join("orca").join(format!("{name}.lock")).exists(),
+            !pacer_home
+                .join("orca")
+                .join(format!("{name}.lock"))
+                .exists(),
             "lock {name} was left behind"
         );
     }

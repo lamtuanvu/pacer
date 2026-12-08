@@ -42,7 +42,8 @@ pub async fn http(target: Option<CoreTarget>, request: &Value) -> Result<Value, 
             .header("content-type", "application/json")
             .body(Body::from(json!({ "request": request }).to_string()))
             .map_err(|_| unavailable("loop-effects bridge unavailable"))?;
-        let client: Client<HttpConnector, Body> = Client::builder(TokioExecutor::new()).build_http();
+        let client: Client<HttpConnector, Body> =
+            Client::builder(TokioExecutor::new()).build_http();
         let response = client
             .request(req)
             .await

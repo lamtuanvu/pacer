@@ -20,7 +20,8 @@ impl CoreEffects for LocalEffects {
     fn call<'a>(
         &'a self,
         _request: Value,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, CoreError>> + Send + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, CoreError>> + Send + 'a>>
+    {
         Box::pin(async { Ok(json!({"ok":true})) })
     }
 }
@@ -42,7 +43,9 @@ impl Bridge for HttpBridge {
             match clean_id(&request) {
                 Some(id) => {
                     let _ = pacer_service::auto_clean_task(&self.ctx, &id, &LocalEffects).await;
-                    self.inner.post(json!({"kind":"clean.remote","ids":[id]})).await
+                    self.inner
+                        .post(json!({"kind":"clean.remote","ids":[id]}))
+                        .await
                 }
                 None => self.inner.call(request).await,
             }
@@ -67,7 +70,9 @@ impl<W: tokio::io::AsyncWrite + Unpin + Send> Bridge for StdioBridge<'_, W> {
             match clean_id(&request) {
                 Some(id) => {
                     let _ = pacer_service::auto_clean_task(&self.ctx, &id, &LocalEffects).await;
-                    self.inner.send(json!({"kind":"clean.remote","ids":[id]})).await
+                    self.inner
+                        .send(json!({"kind":"clean.remote","ids":[id]}))
+                        .await
                 }
                 None => self.inner.call(request).await,
             }

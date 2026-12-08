@@ -14,8 +14,8 @@ use pacer_plugin_host::{Blocker, BlockerKind, begin_blocker};
 use pacer_store::{TaskFilter, TaskStore};
 use serde_json::{Value, json};
 use std::{
-    future::Future,
     fs,
+    future::Future,
     path::{Path, PathBuf},
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard},
@@ -58,7 +58,9 @@ impl Supervise {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     #[allow(clippy::unwrap_used)]
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn text<'a>(task: &'a Value, key: &str) -> Option<&'a str> {
@@ -78,7 +80,9 @@ fn is_terminal(task: &Value) -> bool {
 
 /// POSIX `kill(pid, 0)`. A process we may not signal still counts as alive.
 fn alive(pid: Option<&Value>) -> bool {
-    let Some(pid) = pid.and_then(Value::as_i64) else { return false };
+    let Some(pid) = pid.and_then(Value::as_i64) else {
+        return false;
+    };
     if pid <= 0 {
         return false;
     }
@@ -134,7 +138,9 @@ fn selected(ctx: &Ctx, store: &mut TaskStore) -> Result<Vec<Value>, LoopError> {
         })
         .map_err(LoopError::store)?
         .into_iter()
-        .filter(|task| task.pointer("/handover/state").and_then(Value::as_str) == Some("handed-over"))
+        .filter(|task| {
+            task.pointer("/handover/state").and_then(Value::as_str) == Some("handed-over")
+        })
         .collect::<Vec<_>>();
     Ok(active
         .into_iter()
@@ -174,7 +180,10 @@ fn recorded_stop_pending(task: &Value) -> bool {
     if text(task, "state") != Some("running") || task.get("stopPending").is_none() {
         return false;
     }
-    let attempts = task.get("attempts").and_then(Value::as_array).map_or(0, Vec::len);
+    let attempts = task
+        .get("attempts")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
     let pending = task
         .pointer("/stopPending/attempt")
         .and_then(Value::as_f64)
@@ -201,8 +210,17 @@ fn remove_fields(task: &mut Value, keys: &[&str]) {
 /// Settle a task that never got an executor off the ground. The CAS on the
 /// selected revision is the same re-validation TypeScript does inside
 /// `withTaskLock`: a concurrent stop/start makes us abandon the decision.
-fn settle(ctx: &Ctx, store: &mut TaskStore, selected: &Value, state: &str, report: &str) -> Result<(), LoopError> {
-    let id = match text(selected, "id") { Some(id) => id, None => return Ok(()) };
+fn settle(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    selected: &Value,
+    state: &str,
+    report: &str,
+) -> Result<(), LoopError> {
+    let id = match text(selected, "id") {
+        Some(id) => id,
+        None => return Ok(()),
+    };
     match store.update(id, revision(selected), ctx.now, |task| {
         if is_terminal(task) || text(task, "state") != text(selected, "state") {
             return;
@@ -227,8 +245,17 @@ fn settle(ctx: &Ctx, store: &mut TaskStore, selected: &Value, state: &str, repor
 
 /// Settle a pre-launch stop: TypeScript also clears the stop intent and the
 /// launch/run bookkeeping, so the settled record carries no pending fields.
-fn settle_prelaunch(ctx: &Ctx, store: &mut TaskStore, selected: &Value, state: &str, report: &str) -> Result<(), LoopError> {
-    let id = match text(selected, "id") { Some(id) => id, None => return Ok(()) };
+fn settle_prelaunch(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    selected: &Value,
+    state: &str,
+    report: &str,
+) -> Result<(), LoopError> {
+    let id = match text(selected, "id") {
+        Some(id) => id,
+        None => return Ok(()),
+    };
     match store.update(id, revision(selected), ctx.now, |task| {
         if is_terminal(task)
             || text(task, "state") != Some("running")
@@ -257,16 +284,30 @@ fn settle_prelaunch(ctx: &Ctx, store: &mut TaskStore, selected: &Value, state: &
 /// Port of `recordStoppedHandover` (`src/tasks/api.ts`): a stopped handover
 /// with no live replacement records the attempt from the run's evidence and
 /// clears the bookkeeping the old runner skipped.
-fn record_stopped_handover(ctx: &Ctx, store: &mut TaskStore, selected: &Value, exit: Option<i64>) -> Result<(), LoopError> {
-    let id = match text(selected, "id") { Some(id) => id, None => return Ok(()) };
-    let Some(run) = selected.get("run") else { return Ok(()) };
+fn record_stopped_handover(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    selected: &Value,
+    exit: Option<i64>,
+) -> Result<(), LoopError> {
+    let id = match text(selected, "id") {
+        Some(id) => id,
+        None => return Ok(()),
+    };
+    let Some(run) = selected.get("run") else {
+        return Ok(());
+    };
     let dir = text(run, "dir").unwrap_or("");
     let attempt = number(run, "attempt").unwrap_or(0.0) as usize;
     match store.update(id, revision(selected), ctx.now, |task| {
         if text(task, "state") != Some("stopped")
             || task.pointer("/handover/state").and_then(Value::as_str) != Some("handed-over")
             || text(task.pointer("/run").unwrap_or(&Value::Null), "dir") != Some(dir)
-            || task.get("attempts").and_then(Value::as_array).map_or(0, Vec::len) >= attempt
+            || task
+                .get("attempts")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
+                >= attempt
         {
             return;
         }
@@ -274,25 +315,38 @@ fn record_stopped_handover(ctx: &Ctx, store: &mut TaskStore, selected: &Value, e
             .get("attemptStartedAt")
             .cloned()
             .unwrap_or_else(|| run.get("startedAt").cloned().unwrap_or(Value::Null));
-        task["attempts"].as_array_mut().map(|a| a.push(json!({
-            "executor": run.get("executor").cloned().unwrap_or(Value::Null),
-            "model": Value::Null,
-            "startedAt": started_at,
-            "endedAt": ctx.now,
-            "exitCode": exit.unwrap_or(143),
-            "timedOut": false, "limitHit": false,
-            "log": run.get("logFile").cloned().unwrap_or(Value::Null),
-        })));
+        task["attempts"].as_array_mut().map(|a| {
+            a.push(json!({
+                "executor": run.get("executor").cloned().unwrap_or(Value::Null),
+                "model": Value::Null,
+                "startedAt": started_at,
+                "endedAt": ctx.now,
+                "exitCode": exit.unwrap_or(143),
+                "timedOut": false, "limitHit": false,
+                "log": run.get("logFile").cloned().unwrap_or(Value::Null),
+            }))
+        });
         let report = match exit {
             Some(exit) => format!("Stopped during a runner handover; the run exited with {exit}."),
-            None => "Stopped during a runner handover; the run ended without an exit record.".to_owned(),
+            None => {
+                "Stopped during a runner handover; the run ended without an exit record.".to_owned()
+            }
         };
         task["result"] = json!({
             "status": "stopped",
             "executor": run.get("executor").cloned().unwrap_or(Value::Null),
             "model": Value::Null, "files": "", "report": report, "backend": "direct",
         });
-        remove_fields(task, &["handover", "runnerPid", "childPid", "childIdentity", "pendingAttempt"]);
+        remove_fields(
+            task,
+            &[
+                "handover",
+                "runnerPid",
+                "childPid",
+                "childIdentity",
+                "pendingAttempt",
+            ],
+        );
     }) {
         Ok(_) | Err(pacer_store::StoreError::Conflict) => Ok(()),
         Err(error) => Err(LoopError::store(error)),
@@ -301,8 +355,16 @@ fn record_stopped_handover(ctx: &Ctx, store: &mut TaskStore, selected: &Value, e
 
 /// Record a replacement spawn and launch its detached runner, only if the
 /// selected revision still wins the CAS.
-async fn relaunch(ctx: &Ctx, self_command: &[String], store: &mut TaskStore, selected: &Value) -> Result<(), LoopError> {
-    let id = match text(selected, "id") { Some(id) => id, None => return Ok(()) };
+async fn relaunch(
+    ctx: &Ctx,
+    self_command: &[String],
+    store: &mut TaskStore,
+    selected: &Value,
+) -> Result<(), LoopError> {
+    let id = match text(selected, "id") {
+        Some(id) => id,
+        None => return Ok(()),
+    };
     // Allocate the lease first, as TypeScript does: a refused lease must not
     // leave a replacement marker that would throttle the next tick for 60 s.
     let lease = match begin_blocker(
@@ -382,13 +444,18 @@ async fn supervise_record(
         && no_launch_evidence
         && !recorded_stop_pending(task)
     {
-        let deadline = task.pointer("/stopPending/reason").and_then(Value::as_str) == Some("deadline");
+        let deadline =
+            task.pointer("/stopPending/reason").and_then(Value::as_str) == Some("deadline");
         settle_prelaunch(
             ctx,
             store,
             task,
             if deadline { "failed" } else { "stopped" },
-            if deadline { "executor deadline reached before launch" } else { "stopped before an executor ran" },
+            if deadline {
+                "executor deadline reached before launch"
+            } else {
+                "stopped before an executor ran"
+            },
         )?;
         return Ok(());
     }
@@ -403,13 +470,18 @@ async fn supervise_record(
         && !alive(task.get("runnerPid"))
         && !recorded_stop_pending(task)
     {
-        let deadline = task.pointer("/stopPending/reason").and_then(Value::as_str) == Some("deadline");
+        let deadline =
+            task.pointer("/stopPending/reason").and_then(Value::as_str) == Some("deadline");
         settle_prelaunch(
             ctx,
             store,
             task,
             if deadline { "failed" } else { "stopped" },
-            if deadline { "executor deadline reached before launch" } else { "stopped before an executor ran" },
+            if deadline {
+                "executor deadline reached before launch"
+            } else {
+                "stopped before an executor ran"
+            },
         )?;
         return Ok(());
     }
@@ -422,16 +494,23 @@ async fn supervise_record(
         && stop_pending.is_some()
         && (run.is_some() || recorded_stop_pending(task))
     {
-        let result = supervise.effects.call(json!({"kind":"supervise.stop-reconcile","id":id})).await?;
+        let result = supervise
+            .effects
+            .call(json!({"kind":"supervise.stop-reconcile","id":id}))
+            .await?;
         let _ = result;
         return Ok(());
     }
 
     // (d) Dead run, prepared owned run and handover gap.
-    let attempts = task.get("attempts").and_then(Value::as_array).map_or(0, Vec::len);
+    let attempts = task
+        .get("attempts")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
     let run_attempt = run.and_then(|r| number(r, "attempt")).unwrap_or(0.0);
     let current = run.is_some() && run_attempt > attempts as f64;
-    let dead_run = matches!(state, "running" | "stopped") && current && !alive(task.get("runnerPid"));
+    let dead_run =
+        matches!(state, "running" | "stopped") && current && !alive(task.get("runnerPid"));
     let prepared_owned_run = state == "running"
         && executor_provider == Some("pacer-exec-direct")
         && run.is_none()
@@ -445,9 +524,11 @@ async fn supervise_record(
         .as_ref()
         .map(|dir| run_liveness(dir))
         .unwrap_or((false, None));
-    let handed_over = task.pointer("/handover/state").and_then(Value::as_str) == Some("handed-over");
+    let handed_over =
+        task.pointer("/handover/state").and_then(Value::as_str) == Some("handed-over");
     let first_replacement = handed_over && task.pointer("/handover/replacementAt").is_none();
-    let resume_due = number(task, "resumeSpawnedAt").is_none_or(|at| ctx.now - at >= RELAUNCH_THROTTLE);
+    let resume_due =
+        number(task, "resumeSpawnedAt").is_none_or(|at| ctx.now - at >= RELAUNCH_THROTTLE);
 
     if state == "stopped" && handed_over {
         if !dead_run {
@@ -457,7 +538,8 @@ async fn supervise_record(
         if replacement_at.is_none() && run_live {
             return relaunch(ctx, &supervise.self_command, store, task).await;
         }
-        if replacement_at.is_none() || ctx.now - replacement_at.unwrap_or(0.0) >= RELAUNCH_THROTTLE {
+        if replacement_at.is_none() || ctx.now - replacement_at.unwrap_or(0.0) >= RELAUNCH_THROTTLE
+        {
             return record_stopped_handover(ctx, store, task, run_exit);
         }
         return Ok(());
@@ -480,10 +562,18 @@ async fn supervise_record(
         return settle(ctx, store, task, "failed", "the pacer runner never started");
     }
     if state == "running"
-        && (attempts > 0 || task.get("attemptStartedAt").is_some() || ctx.now - number(task, "createdAt").unwrap_or(ctx.now) > NEVER_STARTED_AFTER)
+        && (attempts > 0
+            || task.get("attemptStartedAt").is_some()
+            || ctx.now - number(task, "createdAt").unwrap_or(ctx.now) > NEVER_STARTED_AFTER)
         && !alive(task.get("runnerPid"))
     {
-        return settle(ctx, store, task, "failed", "the pacer runner exited unexpectedly");
+        return settle(
+            ctx,
+            store,
+            task,
+            "failed",
+            "the pacer runner exited unexpectedly",
+        );
     }
     let _ = stop;
     Ok(())
@@ -544,14 +634,22 @@ impl ServiceLoop for Supervise {
             if stop.stopped() {
                 return Ok(());
             }
-            if let Err(error) = self.effects.call(json!({"kind":"supervise.live-workers"})).await {
+            if let Err(error) = self
+                .effects
+                .call(json!({"kind":"supervise.live-workers"}))
+                .await
+            {
                 eprintln!("pacer: service supervision failed: {error}");
             }
             machine_waits(ctx, &mut store).await?;
             if stop.stopped() {
                 return Ok(());
             }
-            if let Err(error) = self.effects.call(json!({"kind":"supervise.agent-session-checks"})).await {
+            if let Err(error) = self
+                .effects
+                .call(json!({"kind":"supervise.agent-session-checks"}))
+                .await
+            {
                 eprintln!("pacer: service supervision failed: {error}");
             }
             Ok(())
@@ -560,7 +658,11 @@ impl ServiceLoop for Supervise {
 }
 
 /// Run one supervision pass for `_service-tick` and the parity harness.
-pub async fn tick(ctx: &Ctx, effects: Arc<dyn CoreEffects>, self_command: Vec<String>) -> Result<(), LoopError> {
+pub async fn tick(
+    ctx: &Ctx,
+    effects: Arc<dyn CoreEffects>,
+    self_command: Vec<String>,
+) -> Result<(), LoopError> {
     let supervise = Supervise::new(effects, self_command);
     tick_once(&supervise, ctx).await
 }
@@ -572,7 +674,8 @@ impl CoreEffects for NoCoreEffects {
     fn call<'a>(
         &'a self,
         _request: Value,
-    ) -> Pin<Box<dyn Future<Output = Result<Value, pacer_foundation::api::CoreError>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<Value, pacer_foundation::api::CoreError>> + Send + 'a>>
+    {
         Box::pin(async {
             Err(pacer_foundation::api::CoreError::new(
                 pacer_foundation::api::Code::PluginUnavailable,
@@ -589,7 +692,9 @@ pub struct RecordingEffects {
 
 impl RecordingEffects {
     pub fn new() -> Self {
-        Self { calls: Mutex::new(Vec::new()) }
+        Self {
+            calls: Mutex::new(Vec::new()),
+        }
     }
 }
 
@@ -597,7 +702,8 @@ impl CoreEffects for RecordingEffects {
     fn call<'a>(
         &'a self,
         request: Value,
-    ) -> Pin<Box<dyn Future<Output = Result<Value, pacer_foundation::api::CoreError>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<Value, pacer_foundation::api::CoreError>> + Send + 'a>>
+    {
         lock(&self.calls).push(request);
         Box::pin(async { Ok(json!({})) })
     }

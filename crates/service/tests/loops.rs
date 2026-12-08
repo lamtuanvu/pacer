@@ -2,10 +2,7 @@
 //! The four loops retired from the TypeScript background worker: cadences,
 //! effect kinds and the per-account automatic usage throttle (`automaticAt`).
 
-use pacer_foundation::{
-    Ctx,
-    api::CoreError,
-};
+use pacer_foundation::{Ctx, api::CoreError};
 use pacer_service::{
     Broker, Certification, CoreEffects, LoopError, LoopName, LoopSpec, Observations, ServiceLoop,
     StopFlag, Usage, UsageRefresher,
@@ -174,9 +171,11 @@ async fn usage_refreshes_each_account_then_throttles_for_15_minutes() {
             .collect::<Vec<_>>(),
         ["claude", "codex"]
     );
-    assert!(first
-        .iter()
-        .all(|result| result.outcome == RefreshOutcome::Updated));
+    assert!(
+        first
+            .iter()
+            .all(|result| result.outcome == RefreshOutcome::Updated)
+    );
     assert_eq!(calls.lock().unwrap().as_slice(), ["claude", "codex"]);
 
     // A second tick within the 15-minute window reports `unchanged` and makes
@@ -186,9 +185,11 @@ async fn usage_refreshes_each_account_then_throttles_for_15_minutes() {
         .refresh_all(&second_ctx, &StopFlag::default())
         .await
         .unwrap();
-    assert!(second
-        .iter()
-        .all(|result| result.outcome == RefreshOutcome::Unchanged));
+    assert!(
+        second
+            .iter()
+            .all(|result| result.outcome == RefreshOutcome::Unchanged)
+    );
     assert_eq!(calls.lock().unwrap().len(), 2);
     assert_eq!(usage.last_results().len(), 2);
 
@@ -198,8 +199,10 @@ async fn usage_refreshes_each_account_then_throttles_for_15_minutes() {
         .refresh_all(&later_ctx, &StopFlag::default())
         .await
         .unwrap();
-    assert!(third
-        .iter()
-        .all(|result| result.outcome == RefreshOutcome::Updated));
+    assert!(
+        third
+            .iter()
+            .all(|result| result.outcome == RefreshOutcome::Updated)
+    );
     assert_eq!(calls.lock().unwrap().len(), 4);
 }

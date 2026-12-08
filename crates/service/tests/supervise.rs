@@ -3,11 +3,7 @@
 //! alone: recorded stops must be delegated to Core, never failed natively.
 
 use pacer_foundation::Ctx;
-use pacer_service::{
-    Supervise,
-    supervise::RecordingEffects,
-    tick_once,
-};
+use pacer_service::{Supervise, supervise::RecordingEffects, tick_once};
 use pacer_store::TaskStore;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -43,12 +39,15 @@ async fn recorded_stop_without_a_run_is_delegated_not_failed() {
         .unwrap();
     let calls = effects.calls.lock().unwrap();
     assert!(
-        calls.iter().any(|call: &Value| {
-            call["kind"] == "supervise.stop-reconcile" && call["id"] == id
-        }),
+        calls
+            .iter()
+            .any(|call: &Value| { call["kind"] == "supervise.stop-reconcile" && call["id"] == id }),
         "recorded stop was not delegated: {calls:?}"
     );
     let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
     let after = store.read(id).unwrap().unwrap();
-    assert_eq!(after["state"], "running", "Rust must not settle a recorded stop natively");
+    assert_eq!(
+        after["state"], "running",
+        "Rust must not settle a recorded stop natively"
+    );
 }

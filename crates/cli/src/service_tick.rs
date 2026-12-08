@@ -9,21 +9,11 @@ use pacer_foundation::{
     api::{Code, CoreError},
 };
 use pacer_service::{
-    Broker, Certification, CoreEffects, CoreUsageRefresher, LoopError, LoopName, Observations, Pump,
-    Supervise, Usage,
-    clean::sweep_once,
-    recover_jobs,
-    supervise::NoCoreEffects,
-    tick_once,
+    Broker, Certification, CoreEffects, CoreUsageRefresher, LoopError, LoopName, Observations,
+    Pump, Supervise, Usage, clean::sweep_once, recover_jobs, supervise::NoCoreEffects, tick_once,
 };
 use serde_json::Value;
-use std::{
-    collections::HashMap,
-    future::Future,
-    path::PathBuf,
-    pin::Pin,
-    sync::Arc,
-};
+use std::{collections::HashMap, future::Future, path::PathBuf, pin::Pin, sync::Arc};
 
 struct HttpCoreEffects {
     target: (u16, String),
@@ -35,7 +25,9 @@ impl CoreEffects for HttpCoreEffects {
         request: Value,
     ) -> Pin<Box<dyn Future<Output = Result<Value, CoreError>> + Send + 'a>> {
         let target = self.target.clone();
-        Box::pin(async move { pacer_core_bridge::loop_effects_sync::http(Some(target), &request).await })
+        Box::pin(
+            async move { pacer_core_bridge::loop_effects_sync::http(Some(target), &request).await },
+        )
     }
 }
 
@@ -57,7 +49,11 @@ impl CoreEffects for RecordingCoreEffects {
             let _ = std::fs::create_dir_all(parent);
         }
         use std::io::Write;
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&recorder) {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&recorder)
+        {
             let _ = writeln!(file, "{kind}");
         }
         let inner = self.inner.clone();
@@ -66,31 +62,41 @@ impl CoreEffects for RecordingCoreEffects {
 }
 
 fn effects(env: &HashMap<String, String>) -> Arc<dyn CoreEffects> {
-    let inner: Arc<dyn CoreEffects> =
-        if let Some(url) = env.get("PACER_TEST_CORE_URL").and_then(|s| url::Url::parse(s).ok()) {
-            if let Some(port) = url.port_or_known_default() {
-                let token = url
-                    .query_pairs()
-                    .find(|(key, _)| key == "token")
-                    .map(|(_, value)| value.into_owned())
-                    .or_else(|| env.get("PACER_TEST_CORE_TOKEN").cloned())
-                    .unwrap_or_default();
-                Arc::new(HttpCoreEffects { target: (port, token) })
-            } else {
-                Arc::new(NoCoreEffects)
-            }
+    let inner: Arc<dyn CoreEffects> = if let Some(url) = env
+        .get("PACER_TEST_CORE_URL")
+        .and_then(|s| url::Url::parse(s).ok())
+    {
+        if let Some(port) = url.port_or_known_default() {
+            let token = url
+                .query_pairs()
+                .find(|(key, _)| key == "token")
+                .map(|(_, value)| value.into_owned())
+                .or_else(|| env.get("PACER_TEST_CORE_TOKEN").cloned())
+                .unwrap_or_default();
+            Arc::new(HttpCoreEffects {
+                target: (port, token),
+            })
         } else {
             Arc::new(NoCoreEffects)
-        };
+        }
+    } else {
+        Arc::new(NoCoreEffects)
+    };
     if let Some(path) = env.get("PACER_TEST_EFFECTS_RECORDER") {
-        return Arc::new(RecordingCoreEffects { inner, recorder: PathBuf::from(path) });
+        return Arc::new(RecordingCoreEffects {
+            inner,
+            recorder: PathBuf::from(path),
+        });
     }
     inner
 }
 
 fn self_command(env: &HashMap<String, String>) -> Vec<String> {
     if let Some(command) = env.get("PACER_TEST_SELF_COMMAND") {
-        let parts = command.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let parts = command
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         if !parts.is_empty() {
             return parts;
         }
@@ -180,7 +186,6 @@ pub fn run(args: &[String], env: &HashMap<String, String>) -> i32 {
                     let pump = Pump::new(effects(env));
                     tick_once(&pump, &ctx).await
                 }
-                Some(other) => Err(LoopError::other(format!("service loop {other} is not implemented"))),
                 None => unreachable!("validated above"),
             }
         }

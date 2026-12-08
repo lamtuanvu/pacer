@@ -16,8 +16,7 @@ use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
-    fs,
-    io,
+    fs, io,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
@@ -30,7 +29,14 @@ const WORKTREE_CHANGED: &str = "worktree changed during cleanup; not deleted";
 const DELETE_PREFIX: &str = ".pacer-delete-";
 const AWAITING_TURN: &str = "task has messages waiting for its next turn; review, dismiss or close it (pacer msg close) to clean";
 const DAY_S: f64 = 86_400.0;
-const TERMINAL: &[&str] = &["done", "partial", "failed", "limit", "stopped", "needs_input"];
+const TERMINAL: &[&str] = &[
+    "done",
+    "partial",
+    "failed",
+    "limit",
+    "stopped",
+    "needs_input",
+];
 
 /// What the caller asks for. `dry_run` reports what would be removed without
 /// touching disk; `force` deletes a cleanable task's verified directory even
@@ -55,7 +61,10 @@ pub struct CleanResult {
 
 impl CleanResult {
     fn keep(&mut self, id: &str, reason: impl Into<String>) {
-        self.kept.push(Kept { id: id.to_owned(), reason: reason.into() });
+        self.kept.push(Kept {
+            id: id.to_owned(),
+            reason: reason.into(),
+        });
     }
 }
 
@@ -71,7 +80,10 @@ fn truthy(value: Option<&Value>) -> bool {
 }
 
 fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
 }
 
 fn auto_clean_enabled(ctx: &Ctx) -> Result<bool, LoopError> {
@@ -98,7 +110,11 @@ fn record_error(ctx: &Ctx, id: &str, message: &str) {
 /// Best effort: cleanup must never turn a recorded verdict into an error. Locks
 /// the whole retry chain in ascending id order, as `retryTask` does, then
 /// re-reads each record under its lock.
-pub async fn auto_clean_task(ctx: &Ctx, id: &str, effects: &dyn CoreEffects) -> Result<(), LoopError> {
+pub async fn auto_clean_task(
+    ctx: &Ctx,
+    id: &str,
+    effects: &dyn CoreEffects,
+) -> Result<(), LoopError> {
     if let Err(error) = auto_clean_enabled(ctx) {
         record_error(ctx, id, &error.to_string());
         return Ok(());
@@ -107,7 +123,8 @@ pub async fn auto_clean_task(ctx: &Ctx, id: &str, effects: &dyn CoreEffects) -> 
         return Ok(());
     }
     let locks = {
-        let mut store = TaskStore::open(&ctx.pacer_home).map_err(|e| LoopError::other(e.to_string()))?;
+        let mut store =
+            TaskStore::open(&ctx.pacer_home).map_err(|e| LoopError::other(e.to_string()))?;
         let mut ids = HashSet::new();
         let mut current = Some(id.to_owned());
         while let Some(key) = current {
@@ -127,9 +144,15 @@ pub async fn auto_clean_task(ctx: &Ctx, id: &str, effects: &dyn CoreEffects) -> 
     let outcome = locked(ctx, &locks, 0).await;
     // The remote worktree legs still need Core's one-use SSH grants (B0c deletes
     // them); they run outside every clean lock.
-    let remote = locks.iter().filter(|key| is_remote(ctx, key)).cloned().collect::<Vec<_>>();
+    let remote = locks
+        .iter()
+        .filter(|key| is_remote(ctx, key))
+        .cloned()
+        .collect::<Vec<_>>();
     if !remote.is_empty() {
-        let _ = effects.call(json!({"kind":"clean.remote","ids":remote})).await;
+        let _ = effects
+            .call(json!({"kind":"clean.remote","ids":remote}))
+            .await;
     }
     match outcome {
         Ok(()) => Ok(()),
@@ -180,7 +203,11 @@ fn is_remote(ctx: &Ctx, id: &str) -> bool {
         .read(id)
         .ok()
         .flatten()
-        .and_then(|task| task.pointer("/run/host").and_then(Value::as_str).map(str::to_owned))
+        .and_then(|task| {
+            task.pointer("/run/host")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
         .is_some()
 }
 
@@ -214,7 +241,9 @@ struct Verified {
 
 fn same_dir(path: &Path, id: &DirId) -> bool {
     match fs::symlink_metadata(path) {
-        Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => meta.dev() == id.dev && meta.ino() == id.ino,
+        Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {
+            meta.dev() == id.dev && meta.ino() == id.ino
+        }
         _ => false,
     }
 }
@@ -232,14 +261,18 @@ fn verify_worktree(ctx: &Ctx, id: &str, wt: &Path) -> Result<Verified, String> {
         .ok_or(NOT_OWN_WORKTREE)?;
     let parts: Vec<&str> = rest.split('/').collect();
     if parts.len() < 2
-        || parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..")
+        || parts
+            .iter()
+            .any(|p| p.is_empty() || *p == "." || *p == "..")
         || parts[1] != id
     {
         return Err(NOT_OWN_WORKTREE.into());
     }
     let root_meta = match fs::symlink_metadata(&root) {
         Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound || e.kind() == io::ErrorKind::NotADirectory => {
+        Err(e)
+            if e.kind() == io::ErrorKind::NotFound || e.kind() == io::ErrorKind::NotADirectory =>
+        {
             return Ok(Verified {
                 path: wt.to_owned(),
                 exists: false,
@@ -256,7 +289,7 @@ fn verify_worktree(ctx: &Ctx, id: &str, wt: &Path) -> Result<Verified, String> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return Ok(Verified {
                     path: wt.to_owned(),
-                        exists: false,
+                    exists: false,
                     symlinked_root,
                     ids: Vec::new(),
                 });
@@ -272,26 +305,45 @@ fn verify_worktree(ctx: &Ctx, id: &str, wt: &Path) -> Result<Verified, String> {
     let canonical = fs::canonicalize(&root).map_err(|e| e.to_string())?;
     let tag_dir = canonical.join(parts[0]);
     let real = tag_dir.join(id);
-    let mut ids = vec![DirId { path: canonical.clone(), dev: root_meta.dev(), ino: root_meta.ino() }];
+    let mut ids = vec![DirId {
+        path: canonical.clone(),
+        dev: root_meta.dev(),
+        ino: root_meta.ino(),
+    }];
     for dir in [&tag_dir, &real] {
         let meta = match fs::symlink_metadata(dir) {
             Ok(meta) => meta,
-            Err(e) if e.kind() == io::ErrorKind::NotFound || e.kind() == io::ErrorKind::NotADirectory => {
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    || e.kind() == io::ErrorKind::NotADirectory =>
+            {
                 return Ok(Verified {
                     path: wt.to_owned(),
-                        exists: false,
+                    exists: false,
                     symlinked_root,
                     ids: Vec::new(),
                 });
             }
             Err(e) => return Err(e.to_string()),
         };
-        if meta.file_type().is_symlink() || !meta.is_dir() || fs::canonicalize(dir).map_err(|e| e.to_string())? != *dir {
+        if meta.file_type().is_symlink()
+            || !meta.is_dir()
+            || fs::canonicalize(dir).map_err(|e| e.to_string())? != *dir
+        {
             return Err(NOT_OWN_WORKTREE.into());
         }
-        ids.push(DirId { path: dir.clone(), dev: meta.dev(), ino: meta.ino() });
+        ids.push(DirId {
+            path: dir.clone(),
+            dev: meta.dev(),
+            ino: meta.ino(),
+        });
     }
-    Ok(Verified { path: wt.to_owned(), exists: true, symlinked_root, ids })
+    Ok(Verified {
+        path: wt.to_owned(),
+        exists: true,
+        symlinked_root,
+        ids,
+    })
 }
 
 fn move_aside(ids: &[DirId], id: &str) -> Option<PathBuf> {
@@ -350,7 +402,8 @@ fn prune_runs(ctx: &Ctx, id: &str) -> Result<(), String> {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) && path.join("diff.json").exists() {
+        if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) && path.join("diff.json").exists()
+        {
             if let Ok(children) = fs::read_dir(&path) {
                 for child in children.flatten() {
                     if child.file_name() != "diff.json" {
@@ -388,7 +441,10 @@ fn run_git(args: &[&str]) -> Result<(bool, String), String> {
         .trim()
         .to_owned();
     let message = if first.is_empty() {
-        format!("git command failed: exit {}", output.status.code().unwrap_or(-1))
+        format!(
+            "git command failed: exit {}",
+            output.status.code().unwrap_or(-1)
+        )
     } else {
         format!("git worktree remove failed: {first}")
     };
@@ -409,7 +465,8 @@ fn kept_for_messages(ctx: &Ctx, task: &Value) -> Option<String> {
     }
     let id = str_field(task, "id").unwrap_or("");
     let db = ctx.pacer_home.join("state/tasks.db");
-    let connection = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok();
+    let connection =
+        rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok();
     let awaiting = connection
         .as_ref()
         .and_then(|db| {
@@ -444,7 +501,11 @@ fn kept_for_messages(ctx: &Ctx, task: &Value) -> Option<String> {
         })
         .unwrap_or(0.0);
     let last = last
-        .max(str_field(task, "settledAt").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0))
+        .max(
+            str_field(task, "settledAt")
+                .and_then(|s| s.parse::<f64>().ok())
+                .unwrap_or(0.0),
+        )
         .max(
             task.get("attempts")
                 .and_then(Value::as_array)
@@ -526,9 +587,9 @@ fn agent_holds_workspace(ctx: &Ctx, path: &str) -> bool {
         }
     }
     if has_table(&db, "agent_session_checks") {
-        if let Ok(mut stmt) = db.prepare(
-            "SELECT task, workspace FROM agent_session_checks WHERE generation > verified",
-        ) {
+        if let Ok(mut stmt) = db
+            .prepare("SELECT task, workspace FROM agent_session_checks WHERE generation > verified")
+        {
             let rows: Vec<(String, Option<String>)> = stmt
                 .query_map([], |r| Ok((r.get(0)?, r.get(1).ok().flatten())))
                 .map(|rows| rows.filter_map(Result::ok).collect())
@@ -553,9 +614,7 @@ fn agent_holds_workspace(ctx: &Ctx, path: &str) -> bool {
 /// `reviewHolds` for the native sweep: a workflow step still waiting for a
 /// review keeps its checkout, even when the task record is already resolved.
 fn review_holds(ctx: &Ctx, id: &str, task: &Value) -> bool {
-    if task.get("review").is_some_and(|v| !v.is_null())
-        || str_field(task, "retriedBy").is_some()
-    {
+    if task.get("review").is_some_and(|v| !v.is_null()) || str_field(task, "retriedBy").is_some() {
         return false;
     }
     let Some(db) = read_db(ctx) else {
@@ -580,15 +639,26 @@ fn review_holds(ctx: &Ctx, id: &str, task: &Value) -> bool {
 }
 
 fn clean_task_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<CleanResult, LoopError> {
-    with_lock(ctx, "agent-sessions", LockOptions { stale: Duration::from_secs(600), ..LockOptions::default() }, || {
-        clean_task_sessions_locked(ctx, id, o)
-    })
+    with_lock(
+        ctx,
+        "agent-sessions",
+        LockOptions {
+            stale: Duration::from_secs(600),
+            ..LockOptions::default()
+        },
+        || clean_task_sessions_locked(ctx, id, o),
+    )
     .map_err(LoopError::from)?
 }
 
-fn clean_task_sessions_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<CleanResult, LoopError> {
+fn clean_task_sessions_locked(
+    ctx: &Ctx,
+    id: &str,
+    o: CleanOptions,
+) -> Result<CleanResult, LoopError> {
     let mut result = CleanResult::default();
-    let mut store = TaskStore::open(&ctx.pacer_home).map_err(|e| LoopError::other(e.to_string()))?;
+    let mut store =
+        TaskStore::open(&ctx.pacer_home).map_err(|e| LoopError::other(e.to_string()))?;
     let Some(task) = store.read(id).map_err(LoopError::store)? else {
         return Ok(result);
     };
@@ -618,7 +688,10 @@ fn clean_task_sessions_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<Cl
     };
     if task.pointer("/run/mode").and_then(Value::as_str) != Some("new") {
         // Legacy records without an explicit mode still own a worktree.
-        if task.pointer("/run").is_some() && str_field(&task, "worktree").is_none() && task.pointer("/result/worktree").is_none() {
+        if task.pointer("/run").is_some()
+            && str_field(&task, "worktree").is_none()
+            && task.pointer("/result/worktree").is_none()
+        {
             return Ok(result);
         }
     }
@@ -636,7 +709,10 @@ fn clean_task_sessions_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<Cl
     if !verified.exists {
         // The worktree is gone: retry run-file pruning from an earlier clean.
         if let Err(error) = prune_runs(ctx, id) {
-            result.keep(id, format!("worktree deleted; run files could not be pruned: {error}"));
+            result.keep(
+                id,
+                format!("worktree deleted; run files could not be pruned: {error}"),
+            );
         } else {
             result.removed.push(id.to_owned());
         }
@@ -654,11 +730,18 @@ fn clean_task_sessions_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<Cl
     }
     // Shared with an active or unreviewed task: keep. Canonicalise every
     // recorded path and allow prefix overlap, as `shared()` does in Core.
-    let others = store.list(&TaskFilter { all: true, ..Default::default() }).unwrap_or_default();
+    let others = store
+        .list(&TaskFilter {
+            all: true,
+            ..Default::default()
+        })
+        .unwrap_or_default();
     let paths = |task: &Value| {
         [
             worktree_of(task),
-            task.pointer("/brief/repo").and_then(Value::as_str).map(str::to_owned),
+            task.pointer("/brief/repo")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         ]
         .into_iter()
         .flatten()
@@ -689,7 +772,10 @@ fn clean_task_sessions_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<Cl
     }
     if top.is_none() {
         if !o.force {
-            result.keep(id, "source repository is missing; use --force to delete the worktree");
+            result.keep(
+                id,
+                "source repository is missing; use --force to delete the worktree",
+            );
             return Ok(result);
         }
         if verified.symlinked_root {
@@ -707,7 +793,10 @@ fn clean_task_sessions_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<Cl
             };
             let _ = fs::remove_dir_all(&aside);
             if let Err(error) = prune_runs(ctx, id) {
-                result.keep(id, format!("worktree deleted; run files could not be pruned: {error}"));
+                result.keep(
+                    id,
+                    format!("worktree deleted; run files could not be pruned: {error}"),
+                );
                 return Ok(result);
             }
         }
@@ -732,7 +821,10 @@ fn clean_task_sessions_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<Cl
         return Ok(result);
     }
     if fs::symlink_metadata(&verified.path).is_ok() {
-        let top = top.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let top = top
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let mut args = vec!["-C", top.as_str(), "worktree", "remove"];
         if o.force {
             args.push("--force");
@@ -745,7 +837,10 @@ fn clean_task_sessions_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<Cl
         }
     }
     if let Err(error) = prune_runs(ctx, id) {
-        result.keep(id, format!("worktree deleted; run files could not be pruned: {error}"));
+        result.keep(
+            id,
+            format!("worktree deleted; run files could not be pruned: {error}"),
+        );
         return Ok(result);
     }
     result.removed.push(id.to_owned());
@@ -753,11 +848,20 @@ fn clean_task_sessions_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<Cl
 }
 
 /// The local sweep: removes settled, reviewed/dismissed/resolved task worktrees.
-pub async fn clean(ctx: &Ctx, effects: &dyn CoreEffects, o: CleanOptions) -> Result<CleanResult, LoopError> {
+pub async fn clean(
+    ctx: &Ctx,
+    effects: &dyn CoreEffects,
+    o: CleanOptions,
+) -> Result<CleanResult, LoopError> {
     let mut result = CleanResult::default();
-    let mut store = TaskStore::open(&ctx.pacer_home).map_err(|e| LoopError::other(e.to_string()))?;
+    let mut store =
+        TaskStore::open(&ctx.pacer_home).map_err(|e| LoopError::other(e.to_string()))?;
     let tasks = store
-        .list(&TaskFilter { states: Some(TERMINAL), awaiting_answer: true, ..Default::default() })
+        .list(&TaskFilter {
+            states: Some(TERMINAL),
+            awaiting_answer: true,
+            ..Default::default()
+        })
         .map_err(LoopError::store)?;
     let ids: Vec<String> = tasks
         .iter()
@@ -769,9 +873,12 @@ pub async fn clean(ctx: &Ctx, effects: &dyn CoreEffects, o: CleanOptions) -> Res
         .filter_map(|task| str_field(task, "id").map(str::to_owned))
         .collect::<Vec<_>>();
     for id in ids {
-        match with_lock_async(ctx, &format!("clean-{id}"), LockOptions::default(), || async {
-            clean_task_locked(ctx, &id, o)
-        })
+        match with_lock_async(
+            ctx,
+            &format!("clean-{id}"),
+            LockOptions::default(),
+            || async { clean_task_locked(ctx, &id, o) },
+        )
         .await
         {
             Ok(Ok(one)) => {
@@ -784,7 +891,9 @@ pub async fn clean(ctx: &Ctx, effects: &dyn CoreEffects, o: CleanOptions) -> Res
     }
     result.kept.extend(leftover_deletes(ctx));
     if !remote.is_empty() && !o.dry_run {
-        let _ = effects.call(json!({"kind":"clean.remote","ids":remote})).await;
+        let _ = effects
+            .call(json!({"kind":"clean.remote","ids":remote}))
+            .await;
     }
     Ok(result)
 }
@@ -808,7 +917,8 @@ impl ServiceLoop for Sweep {
         &'a self,
         ctx: &'a Ctx,
         _stop: &'a StopFlag,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), LoopError>> + Send + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), LoopError>> + Send + 'a>>
+    {
         Box::pin(async move {
             if !auto_clean_enabled(ctx)? {
                 return Ok(());
@@ -824,7 +934,9 @@ pub async fn sweep_once(ctx: &Ctx, effects: &dyn CoreEffects) -> Result<(), Loop
     if !auto_clean_enabled(ctx)? {
         return Ok(());
     }
-    clean(ctx, effects, CleanOptions::default()).await.map(|_| ())
+    clean(ctx, effects, CleanOptions::default())
+        .await
+        .map(|_| ())
 }
 
 #[cfg(test)]
@@ -850,7 +962,10 @@ mod tests {
         .unwrap();
         // Opening the store imports the JSON copies into the task database.
         let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
-        assert!(store.read(id).unwrap().is_some(), "task {id} was not imported");
+        assert!(
+            store.read(id).unwrap().is_some(),
+            "task {id} was not imported"
+        );
     }
 
     #[test]
@@ -871,7 +986,14 @@ mod tests {
         let repo = home.path().join("repo");
         fs::create_dir_all(&repo).unwrap();
         let git = |args: &[&str]| {
-            assert!(Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+            assert!(
+                Command::new("git")
+                    .args(args)
+                    .current_dir(&repo)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
         };
         git(&["init", "-q"]);
         git(&["config", "user.email", "test@example.invalid"]);
@@ -881,9 +1003,18 @@ mod tests {
         git(&["commit", "-qm", "init"]);
         let wt = ctx.pacer_home.join("worktrees/tag/t-20261130-120000-aaaa");
         fs::create_dir_all(wt.parent().unwrap()).unwrap();
-        git(&["worktree", "add", "-q", "-b", "pacer/t-20261130-120000-aaaa", wt.to_str().unwrap(), "HEAD"]);
+        git(&[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "pacer/t-20261130-120000-aaaa",
+            wt.to_str().unwrap(),
+            "HEAD",
+        ]);
         write_task(&ctx, "t-20261130-120000-aaaa", wt.to_str().unwrap(), &repo);
-        let result = clean_task_locked(&ctx, "t-20261130-120000-aaaa", CleanOptions::default()).unwrap();
+        let result =
+            clean_task_locked(&ctx, "t-20261130-120000-aaaa", CleanOptions::default()).unwrap();
         assert_eq!(result.removed, vec!["t-20261130-120000-aaaa".to_owned()]);
         assert!(!wt.exists());
     }
@@ -900,8 +1031,21 @@ mod tests {
         let tag = ctx.pacer_home.join("worktrees/tag");
         fs::create_dir_all(&tag).unwrap();
         std::os::unix::fs::symlink(&outside, tag.join("t-20261130-120001-bbbb")).unwrap();
-        write_task(&ctx, "t-20261130-120001-bbbb", tag.join("t-20261130-120001-bbbb").to_str().unwrap(), &repo);
-        let result = clean_task_locked(&ctx, "t-20261130-120001-bbbb", CleanOptions { force: true, dry_run: false }).unwrap();
+        write_task(
+            &ctx,
+            "t-20261130-120001-bbbb",
+            tag.join("t-20261130-120001-bbbb").to_str().unwrap(),
+            &repo,
+        );
+        let result = clean_task_locked(
+            &ctx,
+            "t-20261130-120001-bbbb",
+            CleanOptions {
+                force: true,
+                dry_run: false,
+            },
+        )
+        .unwrap();
         assert!(result.removed.is_empty());
         assert_eq!(result.kept[0].reason, NOT_OWN_WORKTREE);
         assert!(outside.join("keep.txt").exists());
@@ -932,7 +1076,10 @@ mod tests {
         assert!(agent_holds_workspace(&ctx, &wt.to_string_lossy()));
         let result = clean_task_locked(&ctx, id, CleanOptions::default()).unwrap();
         assert_eq!(result.removed, Vec::<String>::new());
-        assert_eq!(result.kept[0].reason, "worktree has an active agent session or pending checks");
+        assert_eq!(
+            result.kept[0].reason,
+            "worktree has an active agent session or pending checks"
+        );
     }
 
     #[test]
@@ -941,11 +1088,25 @@ mod tests {
         let ctx = ctx(home.path());
         let wt = ctx.pacer_home.join("worktrees/tag/t-20261130-120002-cccc");
         fs::create_dir_all(&wt).unwrap();
-        write_task(&ctx, "t-20261130-120002-cccc", wt.to_str().unwrap(), &home.path().join("gone"));
-        let result = clean_task_locked(&ctx, "t-20261130-120002-cccc", CleanOptions::default()).unwrap();
+        write_task(
+            &ctx,
+            "t-20261130-120002-cccc",
+            wt.to_str().unwrap(),
+            &home.path().join("gone"),
+        );
+        let result =
+            clean_task_locked(&ctx, "t-20261130-120002-cccc", CleanOptions::default()).unwrap();
         assert!(result.removed.is_empty());
         assert!(wt.exists());
-        let result = clean_task_locked(&ctx, "t-20261130-120002-cccc", CleanOptions { force: true, dry_run: false }).unwrap();
+        let result = clean_task_locked(
+            &ctx,
+            "t-20261130-120002-cccc",
+            CleanOptions {
+                force: true,
+                dry_run: false,
+            },
+        )
+        .unwrap();
         assert_eq!(result.removed, vec!["t-20261130-120002-cccc".to_owned()]);
         assert!(!wt.exists());
     }

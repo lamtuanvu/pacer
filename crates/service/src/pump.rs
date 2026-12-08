@@ -10,9 +10,7 @@ pub mod entities;
 pub mod expiry;
 pub mod status_events;
 
-use crate::{
-    CoreEffects, LoopError, LoopName, LoopSpec, ServiceLoop, StopFlag, drain,
-};
+use crate::{CoreEffects, LoopError, LoopName, LoopSpec, ServiceLoop, StopFlag, drain};
 use pacer_foundation::Ctx;
 use pacer_store::{TaskStore, outbox::read_latest, publish};
 use serde_json::{Value, json};
@@ -41,17 +39,27 @@ pub struct Pump {
 
 impl Pump {
     pub fn new(effects: Arc<dyn CoreEffects>) -> Self {
-        Self { effects, poll_ms: 500, state: Mutex::new(PumpState::default()) }
+        Self {
+            effects,
+            poll_ms: 500,
+            state: Mutex::new(PumpState::default()),
+        }
     }
 
     /// The first tick comes after 250 ms; later ticks are `min(pollMs, 500) ms`.
     pub fn with_poll_ms(effects: Arc<dyn CoreEffects>, poll_ms: u64) -> Self {
-        Self { effects, poll_ms: poll_ms.min(500), state: Mutex::new(PumpState::default()) }
+        Self {
+            effects,
+            poll_ms: poll_ms.min(500),
+            state: Mutex::new(PumpState::default()),
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, PumpState> {
         #[allow(clippy::unwrap_used)]
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// One full pass. Kept public for Rust tests and `_service-tick pump`.
@@ -71,18 +79,23 @@ impl Pump {
             .env
             .get("PACER_TEST_AGENT_REVISION")
             .cloned()
-            .unwrap_or_else(|| "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945".into());
+            .unwrap_or_else(|| {
+                "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945".into()
+            });
         let agent_event = status_events::agent_session_event(ctx, &revision)
             .map_err(|e| LoopError::other(e.to_string()))?;
-        let agent_published = agent_event
-            .as_ref()
-            .is_some_and(|event| publish(ctx, std::slice::from_ref(event)).transports.contains(&"outbox"));
+        let agent_published = agent_event.as_ref().is_some_and(|event| {
+            publish(ctx, std::slice::from_ref(event))
+                .transports
+                .contains(&"outbox")
+        });
 
         // Pause expiry is independent of status refresh: even a broken status
         // reader must still clear an expired pause for clients.
         if let Some(event) = expiry::expired_pause(ctx) {
-            let expected: Value = pacer_foundation::fsutil::read_json(&ctx.pacer_home.join("state/pause.json"))
-                .unwrap_or(Value::Null);
+            let expected: Value =
+                pacer_foundation::fsutil::read_json(&ctx.pacer_home.join("state/pause.json"))
+                    .unwrap_or(Value::Null);
             let report = publish(ctx, std::slice::from_ref(&event));
             if report.transports.contains(&"outbox") {
                 let _ = expiry::clear_pause(ctx, &expected);
@@ -125,8 +138,10 @@ impl Pump {
                 return Ok(());
             }
         };
-        let _ = status_events::mode_hold_ended(ctx, &status).map_err(|e| LoopError::other(e.to_string()))?;
-        let _ = status_events::status_activity(ctx, &status).map_err(|e| LoopError::other(e.to_string()))?;
+        let _ = status_events::mode_hold_ended(ctx, &status)
+            .map_err(|e| LoopError::other(e.to_string()))?;
+        let _ = status_events::status_activity(ctx, &status)
+            .map_err(|e| LoopError::other(e.to_string()))?;
 
         let budget = status_events::budget_from_status(&status);
         if status_events::budget_key(&budget) != status_events::budget_key(&latest["budget"]) {
@@ -189,7 +204,11 @@ impl Pump {
         }
         let orca_due = {
             let mut state = self.state();
-            let last = state.terminal_liveness_at.get(&home_key).copied().unwrap_or(f64::NEG_INFINITY);
+            let last = state
+                .terminal_liveness_at
+                .get(&home_key)
+                .copied()
+                .unwrap_or(f64::NEG_INFINITY);
             if ctx.env.contains_key("PACER_TEST_ORCA_HANDLES") && now - last >= 2.0 {
                 state.terminal_liveness_at.insert(home_key.clone(), now);
                 true
@@ -203,12 +222,20 @@ impl Pump {
                 .get("PACER_TEST_ORCA_HANDLES")
                 .map(|s| s.split(',').map(str::to_owned).collect::<Vec<_>>())
                 .unwrap_or_default();
-            if let Ok(reply) = self.effects.call(json!({"kind":"pump.orca-terminals","handles":handles})).await {
+            if let Ok(reply) = self
+                .effects
+                .call(json!({"kind":"pump.orca-terminals","handles":handles}))
+                .await
+            {
                 extend_from_reply(&mut events, &reply);
             }
         }
         if let Some(items) = attention_items(ctx) {
-            if let Ok(reply) = self.effects.call(json!({"kind":"pump.notify","items":items})).await {
+            if let Ok(reply) = self
+                .effects
+                .call(json!({"kind":"pump.notify","items":items}))
+                .await
+            {
                 extend_from_reply(&mut events, &reply);
             }
         }
@@ -224,7 +251,9 @@ impl Pump {
                 }
                 if let Ok(mut store) = TaskStore::open(&ctx.pacer_home)
                     && let Ok(db) = store.connection()
-                    && let Ok(head) = db.query_row("SELECT MAX(seq) FROM task_changes", [], |r| r.get::<_, Option<f64>>(0))
+                    && let Ok(head) = db.query_row("SELECT MAX(seq) FROM task_changes", [], |r| {
+                        r.get::<_, Option<f64>>(0)
+                    })
                 {
                     ledger.cursor = head;
                 }
@@ -251,7 +280,11 @@ fn settled_activity(ctx: &Ctx, task: &Value, data: &Value) {
     }
     let name = executor_name(data["executor"].as_str());
     let text = if state == "done" {
-        format!("{} finished “{}”", name, data["title"].as_str().unwrap_or(""))
+        format!(
+            "{} finished “{}”",
+            name,
+            data["title"].as_str().unwrap_or("")
+        )
     } else {
         format!("{} failed “{}”", name, data["title"].as_str().unwrap_or(""))
     };
@@ -301,9 +334,12 @@ fn status_value(ctx: &Ctx) -> Result<Value, String> {
     if let Some(raw) = ctx.env.get("PACER_TEST_STATUS") {
         return serde_json::from_str(raw).map_err(|e| e.to_string());
     }
-    let mut strategy = pacer_foundation::fsutil::read_json::<Value>(&ctx.home.join("strategy.yaml"))
-        .or_else(|| pacer_foundation::fsutil::read_json::<Value>(&ctx.home.join("strategy.json")))
-        .unwrap_or_else(|| json!({}));
+    let mut strategy =
+        pacer_foundation::fsutil::read_json::<Value>(&ctx.home.join("strategy.yaml"))
+            .or_else(|| {
+                pacer_foundation::fsutil::read_json::<Value>(&ctx.home.join("strategy.json"))
+            })
+            .unwrap_or_else(|| json!({}));
     if strategy["planner"].is_null() {
         strategy["planner"] = json!("claude-code");
     }

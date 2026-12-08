@@ -22,9 +22,8 @@ impl pacer_service::CoreEffects for NoCleanEffects {
     fn call<'a>(
         &'a self,
         _request: Value,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<Value, CoreError>> + Send + 'a>,
-    > {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, CoreError>> + Send + 'a>>
+    {
         Box::pin(async { Ok(json!({"ok":true})) })
     }
 }
@@ -1067,7 +1066,8 @@ async fn forward_input<
                                         replies: replies_ref,
                                     };
                                     bridge.send(json!({"kind":"clean.remote","ids":ids})).await
-                                }) as pacer_foundation::api::OpFuture<'_>
+                                })
+                                    as pacer_foundation::api::OpFuture<'_>
                             };
                             call_native(
                                 &request_ctx,

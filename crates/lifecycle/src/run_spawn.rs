@@ -332,7 +332,10 @@ mod tests {
             "lease-1",
         );
         let spec = supervisor_run_spawn_spec(&plan).unwrap();
-        assert_eq!(spec.argv, vec!["/bin/pacer", "_run", "t-20261106-000000-abcd"]);
+        assert_eq!(
+            spec.argv,
+            vec!["/bin/pacer", "_run", "t-20261106-000000-abcd"]
+        );
         assert!(spec.detached);
         assert_eq!(spec.log_path, runner_log_path(Path::new("/home/.pacer")));
         assert!(!spec.env.contains_key("PACER_HOST_SOCKET"));

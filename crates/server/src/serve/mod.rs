@@ -56,14 +56,7 @@ use pacer_foundation::{
 };
 use pacer_service::Supervise;
 use serde_json::Value;
-use std::{
-    collections::HashMap,
-    future::Future,
-    io,
-    pin::Pin,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, future::Future, io, pin::Pin, sync::Arc, time::Duration};
 
 /// CoreEffects for the serve-owned loops. Each call asks the core child for its
 /// current generation's `(port, token)`, so a core restart cannot leave the
@@ -652,7 +645,9 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             let auto_clean_sync = if op.name == "task.dismiss" {
                 match crate::native::task_dismiss_ops::ids_from_params(&params) {
                     Ok(ids) => {
-                        let effects = Arc::new(CoreChildEffects { core: state.core.clone() });
+                        let effects = Arc::new(CoreChildEffects {
+                            core: state.core.clone(),
+                        });
                         Some(Box::pin(async move {
                             for id in ids {
                                 pacer_service::auto_clean_task(&ctx, &id, effects.as_ref())
@@ -665,7 +660,8 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
                                     })?;
                             }
                             Ok(serde_json::Value::Null)
-                        }) as pacer_foundation::api::OpFuture<'_>)
+                        })
+                            as pacer_foundation::api::OpFuture<'_>)
                     }
                     Err(error) => return native_error(error),
                 }

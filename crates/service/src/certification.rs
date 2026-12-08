@@ -7,12 +7,7 @@
 
 use crate::{CoreEffects, Ctx, LoopError, LoopName, LoopSpec, ServiceLoop, StopFlag};
 use serde_json::json;
-use std::{
-    future::Future,
-    pin::Pin,
-    sync::Arc,
-    time::Duration,
-};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 /// The ten-minute certification probe ticker.
 pub struct Certification {
@@ -38,7 +33,9 @@ impl ServiceLoop for Certification {
             if stop.stopped() {
                 return Ok(());
             }
-            self.effects.call(json!({ "kind": "certification.tick" })).await?;
+            self.effects
+                .call(json!({ "kind": "certification.tick" }))
+                .await?;
             Ok(())
         })
     }

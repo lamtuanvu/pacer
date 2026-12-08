@@ -55,7 +55,9 @@ pub fn is_object(value: &Value) -> bool {
 /// question is shown as `needs_input`.
 pub fn visible_task_state(task: &Value) -> &str {
     if task["state"] == "running"
-        && task.get("question").is_some_and(|q| q.get("answer").is_none())
+        && task
+            .get("question")
+            .is_some_and(|q| q.get("answer").is_none())
     {
         "needs_input"
     } else {
@@ -64,7 +66,10 @@ pub fn visible_task_state(task: &Value) -> &str {
 }
 
 pub fn is_terminal(state: &str) -> bool {
-    matches!(state, "done" | "partial" | "failed" | "limit" | "stopped" | "needs_input")
+    matches!(
+        state,
+        "done" | "partial" | "failed" | "limit" | "stopped" | "needs_input"
+    )
 }
 
 fn title(task: &Value) -> String {
@@ -73,16 +78,29 @@ fn title(task: &Value) -> String {
     {
         return clip(explicit.trim(), 120);
     }
-    let goal = task.get("brief").and_then(|b| text(b, "goal")).unwrap_or("");
+    let goal = task
+        .get("brief")
+        .and_then(|b| text(b, "goal"))
+        .unwrap_or("");
     // `goalTitle` keeps the first meaningful line, then clips it.
-    let first = goal.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
+    let first = goal
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
     let id = text(task, "id").unwrap_or("");
-    let first = first.strip_prefix(id).unwrap_or(first).trim_start_matches([':', ' ', '-']);
+    let first = first
+        .strip_prefix(id)
+        .unwrap_or(first)
+        .trim_start_matches([':', ' ', '-']);
     clip(if first.is_empty() { id } else { first }, 120)
 }
 
 fn acceptance_state(task: &Value) -> &str {
-    if let Some(accepted) = task.pointer("/result/acceptance/passed").and_then(Value::as_bool) {
+    if let Some(accepted) = task
+        .pointer("/result/acceptance/passed")
+        .and_then(Value::as_bool)
+    {
         return if accepted { "passed" } else { "failed" };
     }
     if task.pointer("/brief/acceptance").is_some() {
@@ -96,7 +114,9 @@ fn acceptance_state(task: &Value) -> &str {
 }
 
 fn alive(pid: Option<&Value>) -> bool {
-    let Some(pid) = pid.and_then(Value::as_i64) else { return false };
+    let Some(pid) = pid.and_then(Value::as_i64) else {
+        return false;
+    };
     if pid <= 0 {
         return false;
     }
@@ -109,22 +129,37 @@ fn alive(pid: Option<&Value>) -> bool {
 }
 
 fn optional(value: &Value, key: &str) -> Value {
-    value.get(key).filter(|v| !v.is_null()).cloned().unwrap_or(Value::Null)
+    value
+        .get(key)
+        .filter(|v| !v.is_null())
+        .cloned()
+        .unwrap_or(Value::Null)
 }
 
 /// One-to-one port of `taskData` (`src/link/pump.ts:57-77`).
 pub fn task_data(task: &Value) -> Value {
-    let last = task.get("attempts").and_then(Value::as_array).and_then(|a| a.last());
+    let last = task
+        .get("attempts")
+        .and_then(Value::as_array)
+        .and_then(|a| a.last());
     let state = visible_task_state(task);
     let updated_at = [
         number(task, "createdAt").unwrap_or(0.0),
         last.and_then(|a| number(a, "startedAt")).unwrap_or(0.0),
         last.and_then(|a| number(a, "endedAt")).unwrap_or(0.0),
         number(task, "attemptStartedAt").unwrap_or(0.0),
-        task.pointer("/reviewRequest/at").and_then(Value::as_f64).unwrap_or(0.0),
-        task.pointer("/stopPending/requestedAt").and_then(Value::as_f64).unwrap_or(0.0),
-        task.pointer("/question/at").and_then(Value::as_f64).unwrap_or(0.0),
-        task.pointer("/question/answeredAt").and_then(Value::as_f64).unwrap_or(0.0),
+        task.pointer("/reviewRequest/at")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
+        task.pointer("/stopPending/requestedAt")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
+        task.pointer("/question/at")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
+        task.pointer("/question/answeredAt")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
     ]
     .into_iter()
     .fold(f64::NEG_INFINITY, f64::max);
@@ -189,7 +224,10 @@ pub fn task_data(task: &Value) -> Value {
         && placement.get("why").is_some_and(Value::is_string)
         && let Some(mode) = placement.get("mode").and_then(Value::as_str)
     {
-        fields.insert("placement".into(), json!({"mode": mode, "why": text(placement, "why").unwrap_or("")}));
+        fields.insert(
+            "placement".into(),
+            json!({"mode": mode, "why": text(placement, "why").unwrap_or("")}),
+        );
     }
     if matches!(state, "running" | "queued") {
         if let Some(progress) = task.get("progress")
@@ -251,16 +289,24 @@ impl Ledger {
     }
 
     pub fn read(ctx: &Ctx) -> Self {
-        let data = fsutil::read_json::<BTreeMap<String, Value>>(&Self::path(ctx, "task-data-seen.json"))
-            .unwrap_or_default();
-        let states = fsutil::read_json::<BTreeMap<String, String>>(&Self::path(ctx, "task-states.json"))
-            .unwrap_or_default();
-        let times = fsutil::read_json::<BTreeMap<String, f64>>(&Self::path(ctx, "task-events-at.json"))
-            .unwrap_or_default();
+        let data =
+            fsutil::read_json::<BTreeMap<String, Value>>(&Self::path(ctx, "task-data-seen.json"))
+                .unwrap_or_default();
+        let states =
+            fsutil::read_json::<BTreeMap<String, String>>(&Self::path(ctx, "task-states.json"))
+                .unwrap_or_default();
+        let times =
+            fsutil::read_json::<BTreeMap<String, f64>>(&Self::path(ctx, "task-events-at.json"))
+                .unwrap_or_default();
         // Rust's cursor mirror is written beside the SQLite `pump_cursor` table.
         // The TypeScript pump reads the table; both are seeded by the parity fixtures.
         let cursor = fsutil::read_json::<f64>(&ctx.pacer_home.join("state/pump-cursor.json"));
-        Self { data, states, times, cursor }
+        Self {
+            data,
+            states,
+            times,
+            cursor,
+        }
     }
 
     /// Import the SQLite cursor when the JSON mirror is missing (a TS-written home).
@@ -269,7 +315,9 @@ impl Ledger {
             return;
         }
         if let Ok(db) = store.connection()
-            && let Ok(row) = db.query_row("SELECT seq FROM pump_cursor WHERE id=1", [], |r| r.get::<_, f64>(0))
+            && let Ok(row) = db.query_row("SELECT seq FROM pump_cursor WHERE id=1", [], |r| {
+                r.get::<_, f64>(0)
+            })
         {
             self.cursor = Some(row);
         }
@@ -293,7 +341,10 @@ impl Ledger {
 
 pub fn all_tasks(ctx: &Ctx) -> Result<Vec<Value>, pacer_store::StoreError> {
     let mut store = TaskStore::open(&ctx.pacer_home)?;
-    store.list(&TaskFilter { all: true, ..Default::default() })
+    store.list(&TaskFilter {
+        all: true,
+        ..Default::default()
+    })
 }
 
 /// The TS `agent-sessions-revision` seen file is a plain string at this path.

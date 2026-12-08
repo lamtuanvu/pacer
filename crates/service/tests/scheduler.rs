@@ -2,10 +2,8 @@
 //! Scheduler contract: single-flight ticks, graceful stop, sticky grace abort,
 //! health recording and an atomic, private health file written only on change.
 
-use pacer_service::{
-    LoopError, LoopName, LoopSpec, ServiceLoop, ServiceLoops, StopFlag,
-};
 use pacer_foundation::Ctx;
+use pacer_service::{LoopError, LoopName, LoopSpec, ServiceLoop, ServiceLoops, StopFlag};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -101,7 +99,11 @@ fn fixture() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
     (dir, home, pacer_home)
 }
 
-fn start(home: &std::path::Path, pacer_home: &std::path::Path, loop_: Arc<dyn ServiceLoop>) -> ServiceLoops {
+fn start(
+    home: &std::path::Path,
+    pacer_home: &std::path::Path,
+    loop_: Arc<dyn ServiceLoop>,
+) -> ServiceLoops {
     ServiceLoops::start(
         home.to_path_buf(),
         pacer_home.to_path_buf(),
@@ -211,8 +213,14 @@ async fn health_written_only_on_change() {
     tokio::time::sleep(Duration::from_millis(120)).await;
     let after = std::fs::metadata(&path).unwrap().modified().unwrap();
     assert_eq!(before, after);
-    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
     let state_dir = pacer_home.join("state");
-    assert_eq!(std::fs::metadata(state_dir).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(
+        std::fs::metadata(state_dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
     handles.stop(Duration::from_secs(1)).await;
 }

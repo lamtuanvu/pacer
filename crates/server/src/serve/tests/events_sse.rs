@@ -105,7 +105,12 @@ async fn native_events_stream_without_core_and_honors_forward_escape() {
 #[tokio::test]
 async fn a_rust_pump_publish_wakes_the_v3_event_stream_within_a_second() {
     let home = tempfile::tempdir().unwrap();
-    let ctx = Ctx::with(home.path().into(), home.path().into(), Default::default(), 1000.0);
+    let ctx = Ctx::with(
+        home.path().into(),
+        home.path().into(),
+        Default::default(),
+        1000.0,
+    );
     let (port, server) = listener(home.path(), false).await;
     let response = client()
         .request(request(port, "/v3/events?since=0", Method::GET, true))
@@ -128,7 +133,11 @@ async fn a_rust_pump_publish_wakes_the_v3_event_stream_within_a_second() {
     server.abort();
     let frame = frame.expect("Rust publish did not wake /v3/events within 1 s");
     let frame = frame.unwrap().unwrap().into_data().unwrap();
-    assert!(String::from_utf8(frame.to_vec()).unwrap().contains("event: config"));
+    assert!(
+        String::from_utf8(frame.to_vec())
+            .unwrap()
+            .contains("event: config")
+    );
 }
 
 #[tokio::test]

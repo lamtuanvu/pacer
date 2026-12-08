@@ -11,7 +11,12 @@ use std::time::Duration;
 
 fn fixture(now: f64) -> (tempfile::TempDir, Ctx, Connection) {
     let home = tempfile::tempdir().unwrap();
-    let ctx = Ctx::with(home.path().into(), home.path().into(), Default::default(), now);
+    let ctx = Ctx::with(
+        home.path().into(),
+        home.path().into(),
+        Default::default(),
+        now,
+    );
     let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
     store
         .insert(
