@@ -8,6 +8,7 @@ macro_rules! desktop_log {
 }
 mod actions;
 mod app_menu;
+mod app_update;
 mod approvals;
 mod capture;
 mod client;
@@ -168,14 +169,14 @@ struct TakeoverView {
 /// Popover width from the TrayPopover board.
 const TRAY_WIDTH: f64 = 340.;
 
-fn authorized(window: &WebviewWindow, app: &AppHandle) -> Result<(), String> {
+pub(crate) fn authorized(window: &WebviewWindow, app: &AppHandle) -> Result<(), String> {
     if window.label() != "main" || !window.url().is_ok_and(|url| shell_url(&url)) {
         return Err("IPC requires the bundled main window".into());
     }
     let _ = app;
     Ok(())
 }
-fn authorized_tray(window: &WebviewWindow, app: &AppHandle) -> Result<(), String> {
+pub(crate) fn authorized_tray(window: &WebviewWindow, app: &AppHandle) -> Result<(), String> {
     if window.label() != "tray" || !window.url().is_ok_and(|url| shell_url(&url)) {
         return Err("IPC requires the bundled tray window".into());
     }
@@ -1165,12 +1166,57 @@ fn open_system_settings(pane: String) -> Result<(), String> {
     Ok(())
 }
 
-fn open_external(url: &Url) {
+pub(crate) fn open_external(url: &Url) {
     #[cfg(target_os = "macos")]
     let opener = "/usr/bin/open";
     #[cfg(not(target_os = "macos"))]
     let opener = "xdg-open";
     let _ = std::process::Command::new(opener).arg(url.as_str()).spawn();
+}
+/// Exits through Tauri's normal shutdown and reopens `bundle` once this process is gone,
+/// on the same page and hidden when the window was hidden.
+#[cfg(target_os = "macos")]
+fn schedule_relaunch(app: &AppHandle, bundle: &std::path::Path) {
+    let hidden = app
+        .get_webview_window("main")
+        .is_some_and(|window| !window.is_visible().unwrap_or(true));
+    let route = app.state::<Shell>().route.lock().unwrap().clone();
+    // All variable data is argv. Wait for exit so the single-instance plugin
+    // cannot redirect the new launch back into this obsolete process.
+    // `-g`: nobody asked for this relaunch, so it must not take focus.
+    let mut command = std::process::Command::new("/bin/sh");
+    command.args([
+        "-c",
+        "sleep 1; while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; shift; exec /usr/bin/open -n -g \"$@\"",
+        "pacer-relaunch",
+    ])
+        .arg(std::process::id().to_string())
+        .arg(bundle)
+        .arg("--args")
+        .arg(format!("--pacer-relaunch-route={route}"));
+    if hidden {
+        command.arg("--pacer-relaunch-hidden");
+    }
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // The Exit event spawns the helper, which waits for this PID to disappear.
+    *app.state::<Shell>().relaunch.lock().unwrap() = Some(command);
+    app.exit(0);
+}
+/// The update replaced this bundle: restart into it.
+pub(crate) fn relaunch_replaced_bundle(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    if let Some(bundle) = app_update::bundle_of_current_exe() {
+        schedule_relaunch(app, &bundle);
+        return;
+    }
+    app.restart();
+}
+/// An old version's update helper started this process and is still verifying it.
+pub(crate) fn maintenance_launch(app: &AppHandle) -> bool {
+    app.state::<Shell>().maintenance.load(Ordering::SeqCst)
 }
 /// Only watch packaged macOS launches; development executables have no bundle to reopen.
 #[cfg(target_os = "macos")]
@@ -1195,37 +1241,10 @@ fn watch_bundle(app: AppHandle, executable: std::path::PathBuf, started: logic::
                 }
                 Ok(true) => {}
             }
-            let hidden = app
-                .get_webview_window("main")
-                .is_some_and(|window| !window.is_visible().unwrap_or(true));
-            let route = app.state::<Shell>().route.lock().unwrap().clone();
-            // All variable data is argv. Wait for exit so the single-instance plugin
-            // cannot redirect the new launch back into this obsolete process.
-            // `-g`: nobody asked for this relaunch, so it must not take focus.
-            let mut command = std::process::Command::new("/bin/sh");
-            command.args([
-                "-c",
-                "sleep 1; while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; shift; exec /usr/bin/open -n -g \"$@\"",
-                "pacer-relaunch",
-            ])
-                .arg(std::process::id().to_string())
-                .arg(&bundle)
-                .arg("--args")
-                .arg(format!("--pacer-relaunch-route={route}"));
-            if hidden {
-                command.arg("--pacer-relaunch-hidden");
-            }
-            command
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            // Commit to relaunch only through Tauri's normal shutdown. The Exit
-            // event schedules the helper, which waits for this PID to disappear.
             if app.state::<Shell>().maintenance.load(Ordering::SeqCst) {
                 continue;
             }
-            *app.state::<Shell>().relaunch.lock().unwrap() = Some(command);
-            app.exit(0);
+            schedule_relaunch(&app, &bundle);
             return;
         }
     });
@@ -1359,6 +1378,12 @@ fn main() {
                 )
                 .build(),
         );
+    let mut context = tauri::generate_context!();
+    app_update::configure(context.config_mut());
+    let app = match app_update::plugin() {
+        Some(plugin) => app.plugin(plugin),
+        None => app,
+    };
     let app = app
         .manage(ipc_transport::Bridge::default())
         .manage(shell)
@@ -1402,6 +1427,11 @@ fn main() {
             desktop_update_connection,
             takeover_open,
             native_validation_setup,
+            app_update::app_update_state,
+            app_update::app_update_check,
+            app_update::app_update_install,
+            app_update::app_update_configure,
+            app_update::app_update_download_page,
             windowMinimize,
             windowToggleMaximize,
             windowClose,
@@ -1636,10 +1666,17 @@ fn main() {
             if let Some((executable, started)) = bundle_started {
                 watch_bundle(handle.clone(), executable, started);
             }
+            let prefs = app.path().app_config_dir().ok().map(|dir| dir.join("updates.json"));
+            app.manage(app_update::AppUpdate::new(
+                env!("CARGO_PKG_VERSION"),
+                app_update::supported(),
+                prefs,
+            ));
+            app_update::watch(handle.clone());
             tauri::async_runtime::spawn(client::run(handle));
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("start pacer desktop");
     app.run(|_app, _event| {
         #[cfg(target_os = "macos")]

@@ -15,6 +15,9 @@
     "allow-tray-hide",
     "allow-tray-login-item",
     "allow-app-quit",
-    "allow-session-expired"
+    "allow-session-expired",
+    "allow-app-update-state",
+    "allow-app-update-install",
+    "allow-app-update-download-page"
   ]
 }
