@@ -124,6 +124,55 @@ pub fn parse_channel(reply: &str) -> Option<Channel> {
     }
 }
 
+/// What the active strategy's text says, by the rule of src/update/channel.ts
+/// (`/^update_channel:[ \t]*(["']?)nightly\1[ \t]*(?:#.*)?$/m`), and the same for stable.
+/// `None` when it says neither: a damaged file must not move a nightly install.
+fn channel_in_text(text: &str) -> Option<Channel> {
+    let blank = |c: char| c == ' ' || c == '\t';
+    let says = |channel: &str| {
+        text.split(['\n', '\r', '\u{2028}', '\u{2029}']).any(|line| {
+            let Some(rest) = line.strip_prefix("update_channel:") else {
+                return false;
+            };
+            let rest = rest.trim_start_matches(blank);
+            ["", "\"", "'"].iter().any(|quote| {
+                rest.strip_prefix(&format!("{quote}{channel}{quote}")).is_some_and(|tail| {
+                    let tail = tail.trim_start_matches(blank);
+                    tail.is_empty() || tail.starts_with('#')
+                })
+            })
+        })
+    };
+    if says("nightly") {
+        Some(Channel::Nightly)
+    } else {
+        says("stable").then_some(Channel::Stable)
+    }
+}
+
+/// Reads the active strategy file as `activeStrategyText` does, without validating it.
+fn channel_in_file(pacer_home: &Path) -> Option<Channel> {
+    let active = std::fs::read_to_string(pacer_home.join("active")).unwrap_or_default();
+    let active = active.trim();
+    let named = !active.is_empty()
+        && active.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    let path = if named {
+        pacer_home.join("strategies").join(format!("{active}.yaml"))
+    } else {
+        pacer_home.join("strategy.yaml")
+    };
+    channel_in_text(&String::from_utf8_lossy(&std::fs::read(path).ok()?))
+}
+
+/// The channel to check: the config command's answer, else what the strategy file says,
+/// else the last one this run used (stable at first).
+fn effective_channel(config_reply: Option<&str>, pacer_home: &Path, last: Channel) -> Channel {
+    config_reply
+        .and_then(parse_channel)
+        .or_else(|| channel_in_file(pacer_home))
+        .unwrap_or(last)
+}
+
 /// The highest offer newer than `current` across the feeds that answered. A feed that
 /// failed does not hide another's update; the check fails only when every feed failed.
 pub fn pick<T>(
@@ -312,10 +361,8 @@ async fn check(app: &AppHandle) -> Option<tauri_plugin_updater::Update> {
         state.phase = Phase::Checking;
         state.failure = None;
     }));
-    let channel = crate::client::read_update_channel_setting()
-        .await
-        .and_then(|reply| parse_channel(&reply))
-        .unwrap_or(updates.state().channel);
+    let reply = crate::client::read_update_channel_setting().await;
+    let channel = effective_channel(reply.as_deref(), &crate::client::pacer_home(), updates.state().channel);
     updates.change(|state| state.channel = channel);
     let mut results = Vec::new();
     for feed in feeds(channel) {
@@ -536,6 +583,61 @@ mod tests {
         for reply in ["", "nightly", "{}", r#"{"value":"beta"}"#] {
             assert_eq!(parse_channel(reply), None, "{reply}");
         }
+    }
+
+    /// The cases of "update_channel reads only a top-level nightly value" in
+    /// test/update-check.test.ts.
+    #[test]
+    fn the_strategy_file_is_read_like_the_cli_reads_it() {
+        for (text, nightly) in [
+            ("update_channel: nightly", true),
+            ("a: 1\nupdate_channel:\t\"nightly\"  # on\r\n", true),
+            ("update_channel: 'nightly'", true),
+            ("update_channel: stable", false),
+            (" update_channel: nightly", false),
+            ("update_channel: nightly x", false),
+            ("update_channel: \"nightly'", false),
+            ("x:\n  update_channel: nightly", false),
+        ] {
+            assert_eq!(channel_in_text(text).unwrap_or_default() == Channel::Nightly, nightly, "{text:?}");
+        }
+        assert_eq!(channel_in_text("update_channel: stable # back"), Some(Channel::Stable));
+        assert_eq!(channel_in_text("planner: codex\n"), None);
+    }
+
+    #[test]
+    fn the_active_strategy_is_the_one_read() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        assert_eq!(channel_in_file(home), None, "no strategy");
+        std::fs::write(home.join("strategy.yaml"), "update_channel: nightly\n").unwrap();
+        assert_eq!(channel_in_file(home), Some(Channel::Nightly));
+        std::fs::create_dir(home.join("strategies")).unwrap();
+        std::fs::write(home.join("active"), "work\n").unwrap();
+        assert_eq!(channel_in_file(home), None, "the named strategy is missing");
+        std::fs::write(home.join("strategies/work.yaml"), "update_channel: stable\n").unwrap();
+        assert_eq!(channel_in_file(home), Some(Channel::Stable));
+        std::fs::write(home.join("active"), "../escape").unwrap();
+        assert_eq!(channel_in_file(home), Some(Channel::Nightly), "an unsafe name is ignored");
+    }
+
+    #[test]
+    fn a_broken_strategy_never_moves_a_nightly_install_to_stable() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        // The command failed and there is no file: keep the last channel, stable at first.
+        assert_eq!(effective_channel(None, home, Channel::Nightly), Channel::Nightly);
+        assert_eq!(effective_channel(None, home, Channel::default()), Channel::Stable);
+        // An invalid strategy still says what it says.
+        std::fs::write(home.join("strategy.yaml"), "accounts: [broken\nupdate_channel: nightly\n").unwrap();
+        assert_eq!(effective_channel(None, home, Channel::Stable), Channel::Nightly);
+        for damaged in ["", "accounts: [broken\n", "update_channel: nigh"] {
+            std::fs::write(home.join("strategy.yaml"), damaged).unwrap();
+            assert_eq!(effective_channel(None, home, Channel::Nightly), Channel::Nightly, "{damaged:?}");
+        }
+        // The command's answer wins over the file and the last value.
+        std::fs::write(home.join("strategy.yaml"), "update_channel: nightly\n").unwrap();
+        assert_eq!(effective_channel(Some(r#"{"value":"stable"}"#), home, Channel::Nightly), Channel::Stable);
     }
 
     fn picked(current: &str, results: &[Result<Option<&str>, ()>]) -> Result<Option<String>, ()> {

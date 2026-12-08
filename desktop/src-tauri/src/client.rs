@@ -1658,7 +1658,8 @@ fn owned_cli(cli: Option<&Cli>) -> Option<Cli> {
 }
 
 /// The installation's `update_channel` as the bundled CLI prints it. The command reads
-/// the strategy itself, so it answers while the service is down.
+/// the strategy itself, so it answers while the service is down; it fails on a missing
+/// or invalid strategy, and the caller then reads the file's own line.
 pub(crate) async fn read_update_channel_setting() -> Option<String> {
     let cli = Cli {
         binary: bundled_binary()?,
@@ -1671,7 +1672,7 @@ pub(crate) async fn read_update_channel_setting() -> Option<String> {
     {
         Ok(reply) => Some(reply),
         Err(error) => {
-            desktop_log!("pacer update: could not read update_channel ({error}); using the last one");
+            desktop_log!("pacer update: could not read update_channel ({error}); reading the strategy file");
             None
         }
     }
