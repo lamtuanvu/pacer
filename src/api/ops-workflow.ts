@@ -165,7 +165,7 @@ async function resolveFailedStep(
 }
 
 /** callOp deps → engine deps: tests stub delegation through OpDeps. */
-function engineDeps(deps: OpDeps): { deps: EngineDeps; spawn?: SpawnRunner } {
+export function engineDeps(deps: OpDeps): { deps: EngineDeps; spawn?: SpawnRunner } {
   return {
     deps: deps.delegate ? { ...defaultEngineDeps, delegate: deps.delegate } : defaultEngineDeps,
     spawn: deps.spawnRunner,

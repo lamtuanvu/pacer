@@ -132,3 +132,11 @@ test("the skill states facts as the code has them: unverified findings block, th
   expect(skill).toMatch(/--timeout 240/);
   expect(skill).toMatch(/pacer canvas boards <id>/);
 });
+
+test("the after-approval section names the person's build step and does not promise plugin tools to a delegated builder", () => {
+  const section = skill.slice(skill.indexOf("### After approval"));
+  expect(section).toContain("`pacer canvas build <id> <board>...`");
+  expect(section).toMatch(/delegated and may hold no plugin tools/);
+  expect(section).toMatch(/verify needs the planner or the person/);
+  expect(section).not.toMatch(/the building agent (runs|calls) verify/i);
+});

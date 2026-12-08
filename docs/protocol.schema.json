@@ -1241,6 +1241,9 @@
         "view": {
           "type": "string",
           "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "pictures": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1854,6 +1857,34 @@
       ],
       "additionalProperties": false
     },
+    "CanvasKindBuildParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "boards": {
+          "minItems": 1,
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          }
+        },
+        "workflow": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "id",
+        "boards"
+      ],
+      "additionalProperties": false
+    },
     "CanvasKindDisableParams": {
       "type": "object",
       "properties": {
@@ -1992,6 +2023,57 @@
       },
       "required": [
         "id"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasUrlReportParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "viewport": {
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8000
+            },
+            "h": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8000
+            }
+          },
+          "required": [
+            "w",
+            "h"
+          ],
+          "additionalProperties": false
+        },
+        "theme": {
+          "type": "string",
+          "enum": [
+            "light",
+            "dark"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "board",
+        "url"
       ],
       "additionalProperties": false
     },

@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import type { Ctx } from "../types";
 import { canvasDatabase } from "./store";
+import { verifyResultSchema, type VerifyResult } from "./verify-schema";
 import { line } from "./text";
 
 export const FINDING_SEVERITIES = ["block", "warn", "info"] as const;
@@ -116,16 +117,16 @@ export function forgetFindings(ctx: Ctx, projectId: string, board?: string, view
       .filter(r => (board === undefined || r.board === board) && (view === undefined || r.view === view));
     const where = ["project_id = ?", ...(board === undefined ? [] : ["board = ?"]), ...(view === undefined ? [] : ["view = ?"])].join(" AND ");
     const args = [projectId, ...(board === undefined ? [] : [board]), ...(view === undefined ? [] : [view])];
-    for (const table of o.keepOverrides ? ["canvas_findings", "canvas_checks"] : ["canvas_findings", "canvas_checks", "canvas_finding_overrides"]) db.query(`DELETE FROM ${table} WHERE ${where}`).run(...args);
+    for (const table of o.keepOverrides ? ["canvas_findings", "canvas_checks", "canvas_verify"] : ["canvas_findings", "canvas_checks", "canvas_finding_overrides", "canvas_verify"]) db.query(`DELETE FROM ${table} WHERE ${where}`).run(...args);
     return had;
   }).immediate();
 }
 
 /** Every view and board something is stored for: findings, a check record or an override. */
 export function storedBoards(ctx: Ctx, projectId: string): { view: string; board: string }[] {
-  return canvasDatabase(ctx).query<{ view: string; board: string }, [string, string, string]>(
+  return canvasDatabase(ctx).query<{ view: string; board: string }, [string, string, string, string]>(
     `SELECT view, board FROM canvas_findings WHERE project_id = ? UNION SELECT view, board FROM canvas_checks WHERE project_id = ?
-     UNION SELECT view, board FROM canvas_finding_overrides WHERE project_id = ?`).all(projectId, projectId, projectId);
+     UNION SELECT view, board FROM canvas_finding_overrides WHERE project_id = ? UNION SELECT view, board FROM canvas_verify WHERE project_id = ?`).all(projectId, projectId, projectId, projectId);
 }
 
 /** What a run was made for: the content and everything else that decides the findings. A board is current while both match. */
@@ -221,4 +222,34 @@ export function readGate(ctx: Ctx, projectId: string, keyOf: (view: string, file
     },
     unchecked,
   };
+}
+
+// ---- Verification: a built screen compared with a board (phase 5) ----
+
+/** What the canvas shows of a board's latest comparison: `stale` is true once the board is not the content it was compared with. */
+export interface VerifySummary { matched: number; mismatches: number; at: number; stale: boolean }
+
+/** Keeps the latest comparison of a board in a view, replacing the one before. The time is pacer's, not the plugin's. */
+export function recordVerify(ctx: Ctx, projectId: string, view: string, board: string, result: VerifyResult): VerifyResult {
+  const stored = { ...result, board, at: Date.now() };
+  canvasDatabase(ctx).query(
+    `INSERT INTO canvas_verify(project_id, view, board, hash, matched, mismatches, result, at) VALUES(?,?,?,?,?,?,?,?)
+     ON CONFLICT(project_id, view, board) DO UPDATE SET hash = excluded.hash, matched = excluded.matched, mismatches = excluded.mismatches, result = excluded.result, at = excluded.at`,
+  ).run(projectId, view, board, stored.hash, stored.matched, stored.mismatches.length, JSON.stringify(stored), stored.at);
+  return stored;
+}
+
+/** The latest comparison of a board in a view, or null. */
+export function storedVerify(ctx: Ctx, projectId: string, view: string, board: string): VerifyResult | null {
+  const row = canvasDatabase(ctx).query<{ result: string }, [string, string, string]>("SELECT result FROM canvas_verify WHERE project_id = ? AND view = ? AND board = ?").get(projectId, view, board);
+  if (!row) return null;
+  const parsed = verifyResultSchema.safeParse(JSON.parse(row.result));
+  return parsed.success ? parsed.data : null;
+}
+
+/** Every board's latest comparison of a project, by view and board: the hash it was made for and its counts. Read once per scan. */
+export function verifySummaries(ctx: Ctx, projectId: string): Map<string, { hash: string; matched: number; mismatches: number; at: number }> {
+  const rows = canvasDatabase(ctx).query<{ view: string; board: string; hash: string; matched: number; mismatches: number; at: number }, [string]>(
+    "SELECT view, board, hash, matched, mismatches, at FROM canvas_verify WHERE project_id = ?").all(projectId);
+  return new Map(rows.map(r => [JSON.stringify([r.view, r.board]), { hash: r.hash, matched: r.matched, mismatches: r.mismatches, at: r.at }]));
 }

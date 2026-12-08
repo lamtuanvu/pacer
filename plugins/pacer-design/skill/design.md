@@ -61,6 +61,14 @@ A wait wakes only on comments, never on approval. After every timeout, look at t
 
 On receipt, before you edit, confirm the comments so they are not delivered twice: `pacer canvas comments <id> --lease <lease>`, MCP `canvas_comments_list` with `lease`. List the open threads for a board with `pacer canvas comments <id> --board <board> --state open`.
 
+### After approval
+
+Once the person has approved a board, render it and hand it off. First `pacer canvas check <id> --board <board>`, MCP `canvas_check_run` with `board`: it renders the board in both themes through a page that shows the project's canvas, so ask the person to open the canvas if the findings say render.unverified. Then `pacer x pacer-design handoff --project <id> --boards <board>`, MCP `plugin__pacer-design__handoff`, writes `handoff/<board>.md` (a build brief) and `handoff/<board>.accept.json` (measurable acceptance points). A board a person has not approved is refused, and so is a call that covers more than 12 boards; with no current render it answers no_renderer, which means to run the check again.
+
+When you have built a screen from the handoff and it runs on this machine, check it against the board: `pacer x pacer-design verify --project <id> --board <board> --url http://127.0.0.1:<port>/`, MCP `plugin__pacer-design__verify`. pacer loads only `http://127.0.0.1:<port>/`, `http://[::1]:<port>/` and `http://localhost:<port>/` addresses (never a port pacer itself uses), in its own browser, and the page may not leave them. It compares the acceptance points of the handoff and returns the differences (missing elements, style and text) and two pictures, the built screen and the board. If the board changed after the handoff it answers conflict: run handoff again. Verification never changes your code and never marks anything reviewed; fix the differences yourself and verify again.
+
+Starting the build is the person's step, `pacer canvas build <id> <board>...`, never yours: it hands off the approved boards and starts a workflow run whose brief names the handoff files and the verify command. An agent that builds from that run is delegated and may hold no plugin tools, so it may lack MCP `plugin__pacer-design__verify` without a work grant. It does not skip the check and does not claim the screen matches: it states in its result that verify needs the planner or the person, with the board and the address the screen runs on, and the planner or person runs it.
+
 ## 8. Answer each comment
 
 For each thread, change the board, let it be checked and read the findings as in step 5, then:

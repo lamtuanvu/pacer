@@ -277,6 +277,7 @@ pacer canvas reopen <thread>
 pacer canvas comment <id> <board> <text> [--at <x>,<y>] [--view <view>]
 pacer canvas send <id> [--new-agent] [--view <view>]
 pacer canvas wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>]
+pacer canvas build <id> <board>... [--workflow <id>]
 pacer canvas kinds
 pacer canvas enable <kind> [--yes]
 pacer canvas disable <kind>
@@ -315,6 +316,8 @@ pacer remembers every `kind` a project's `canvas.json` has named, so changing or
 changed since, is shown as `draft` ("checking") rather than `ready`. Checks run in the pacer
 service only: `board set --status approved` from a terminal reads what the service has
 stored for the content, and says to start pacer when it is not running.
+
+`build` is the person's step after approval, answered by the running service: it refuses a board the service holds no approval of for its current content (canvas.json's word does not count), calls the kind's own handoff tool as the person's tool call, and starts a run (default workflow `pacer-dev/feature`; an unknown one is refused with the installed list) whose brief names the handoff files by repository-relative path and the command that checks each built screen.
 
 `kinds` lists the canvas kinds that plugins offer and whether each is on. A kind is off in a
 fresh home, so a fresh install behaves as before. `enable <kind>` is the person's one step: it

@@ -19,7 +19,7 @@ const WARN = SEVERITY_WORDS.warn.glyph;
  * "Override and mark ready" in their place, an agent is told only the person can. A failed write says "Not saved" right
  * under the control, which is where the person is looking, on a phone too.
  */
-export function BoardStatusBlock({ board, blocking, unverified, human, busy, message, onStatus, onOverride, title = true }: {
+export function BoardStatusBlock({ board, blocking, unverified, human, busy, message, onStatus, onOverride, title = true, caption }: {
   board: BoardState; blocking: number; unverified: boolean;
   /** The caller is the person: only they may override. */
   human: boolean; busy: boolean;
@@ -28,6 +28,8 @@ export function BoardStatusBlock({ board, blocking, unverified, human, busy, mes
   onStatus: (status: BoardStatus) => void; onOverride: () => void;
   /** The board's name and status pill above the control. */
   title?: boolean;
+  /** Said instead of the usual line about who may set which status, while nothing is held. */
+  caption?: string;
 }) {
   const held = blocking > 0;
   const status = STATUS_WORDS[board.status] ?? STATUS_WORDS.draft;
@@ -49,7 +51,7 @@ export function BoardStatusBlock({ board, blocking, unverified, human, busy, mes
     </>}
     {held && !human && <div className="cv-notice cv-notice--info" role="status"><Glyph d={SEVERITY_WORDS.info.glyph} />
       <span className="cv-notice__text"><span>Ready is held: {blocking} blocking {blocking === 1 ? "finding is" : "findings are"} open. Fix them and set Ready again. Only the person can override.</span></span></div>}
-    {!held && <span className="cv-cap">Agents can set Draft and Ready. Only you can approve.</span>}
+    {!held && <span className="cv-cap">{caption ?? "Agents can set Draft and Ready. Only you can approve."}</span>}
   </div>;
 }
 

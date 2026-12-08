@@ -30,7 +30,7 @@ Protocol 1.13.0 adds four contributions for plugin tools, commands, canvas check
 
 Protocol 1.13.0 also adds the `fs.tree` capability: the host may grant one call up to 8 directory trees, each `read` or `read-write`. `capability.fs.tree.roots` names them, and `list`, `read` and `write` take a tree's handle and a path inside it. A handle works only for the call it was granted to. Paths are relative, at most 1024 bytes and 32 levels; links are never followed; `.git` and other version-control folders, hard-linked files and special files are refused. A call without trees gets `capability_denied`. This limits what the host does for the plugin; the plugin process itself is not sandboxed.
 
-Protocol 1.13.0 also adds the `canvas.projects` capability, which a manifest declares together with `fs.tree`. For one tool or command call the host then grants the registered design-canvas project folders, read and write, as directory trees named `project-<id>`, and the design system sources those projects link, read only, as `source-<id>`; nothing else. An executor caller gets only the projects inside its own task's worktree. A `canvas.check` call to a plugin that declares `canvas.projects` gets read-only trees instead of the board file, the reports and the assets folder: `project` (the board's project folder), `source` (the design system source the project links, which must lie inside its repository, links followed; for a task's view, inside that task's worktree) and `reports` (a private copy of this board's layout reports, which the `reports` paths then name, removed when the call ends). Its `assetsPath` is null. The person turns this on once, with the canvas kind the plugin declares (`pacer canvas enable <kind>`).
+Protocol 1.13.0 also adds the `canvas.projects` capability, which a manifest declares together with `fs.tree`. For one tool or command call the host then grants the registered design-canvas project folders, read and write, as directory trees named `project-<id>`, and the design system sources those projects link, read only, as `source-<id>`; nothing else. An executor caller gets only the projects inside its own task's worktree. A `canvas.check` call to a plugin that declares `canvas.projects` gets read-only trees instead of the board file, the reports and the assets folder: `project` (the board's project folder), `source` (the design system source the project links, which must lie inside its repository, links followed; for a task's view, inside that task's worktree) and `reports` (a private copy of this board's layout reports, which the `reports` paths then name, removed when the call ends). Its `assetsPath` is null. The person turns this on once, with the canvas kind the plugin declares (`pacer canvas enable <kind>`). The call also gets the service's layout reports and approval records of the project, read only, as `reports` and `approvals`, and an empty `built` tree. Two methods answer only for that project: `capability.canvas.urlReport` has the host load a built screen on a loopback address (`http://127.0.0.1:<port>/`, `http://[::1]:<port>/` or `http://localhost:<port>/`, never a port pacer itself listens on; nothing else is loaded, and a page that leaves loopback fails the call with `not_allowed`) in a headless browser of its own and write the page's layout report as `report.json` in `built`; `capability.canvas.verifyRecord` records the plugin's comparison of that screen with a board so the canvas can show it, but only for a board and address the host reported in the same call, with the hashes the host read itself, and for the view the call acts in (an executor's task view, never the person's base board).
 
 Peers explicitly negotiate `chunkedResults` in hello features. For a large usage result, the plugin sends sequential `$/resultChunk` requests containing the original numeric request id, contiguous byte offset and at most 256 KiB of base64 JSON bytes, with the original call metadata. It waits for each `{ bytes }` acknowledgement, then replies to the original request with `{ _chunkedResult: { bytes } }`. The host resolves only after exact-length complete JSON assembly under the original authority/deadline. Legacy peers keep ordinary replies; chunks never renew authority.
 
@@ -16808,6 +16808,468 @@ Result:
   },
   "required": [
     "bytes"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `capability.canvas.urlReport`
+
+Load a built screen in a headless browser of the host's own and report its layout, with the bridge's report function (the same one that measures a board), at a viewport and theme. Only http://127.0.0.1:<port>/, http://[::1]:<port>/ and http://localhost:<port>/ are loaded, and never a port pacer itself listens on; any other address is `invalid_input` and nothing starts. A page that goes to another host fails the call with `not_allowed`, and a request to another host is blocked. The report (the host's layout report of the project's board, `board` and its current `hash` filled in) is written as `report.json` in the call's read-only tree named `built`; read it with capability.fs.tree.read. `screenshot` is the path of a PNG of the built screen and `boardScreenshot` one of the board in the call's view at the same size, null when it was not made, and `boardScreenshotWhy` says why. The page report has 30 s and the board's picture the rest of a 45 s budget. Fails `unavailable` with reason no_renderer, timeout (its message names the limit hit) or report_failed. The host remembers this report for the call: `capability.canvas.verifyRecord` is accepted only for a board and address reported in the same call.
+
+Params:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "board": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "url": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "viewport": {
+      "type": "object",
+      "properties": {
+        "w": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8000
+        },
+        "h": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8000
+        }
+      },
+      "required": [
+        "w",
+        "h"
+      ],
+      "additionalProperties": false
+    },
+    "theme": {
+      "type": "string",
+      "enum": [
+        "light",
+        "dark"
+      ]
+    }
+  },
+  "required": [
+    "board",
+    "url",
+    "viewport",
+    "theme"
+  ],
+  "additionalProperties": false
+}
+```
+
+Result:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "report": {
+      "type": "string",
+      "const": "report.json"
+    },
+    "elements": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "hash": {
+      "type": "string"
+    },
+    "screenshot": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "boardScreenshot": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "boardScreenshotWhy": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "report",
+    "elements",
+    "truncated",
+    "hash",
+    "screenshot",
+    "boardScreenshot",
+    "boardScreenshotWhy"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `capability.canvas.verifyRecord`
+
+Record the latest comparison of a built screen with a board of the call's project, replacing the one before. Accepted only for a board and `url` that `capability.canvas.urlReport` reported in this same call; the host sets `hash` from the board and handoff files it read itself, refuses a result whose hash or counts do not fit that report and the handoff's points, and records it for the view the call acts in (an executor's task view, never the person's base board). The host shows its counts on the board and marks it stale once the board's content is no longer the one it was compared with (`hash`). It is a record of what the plugin found: it never marks a board or a task reviewed.
+
+Params:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "board": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "board": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "matched": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "extraElements": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "at": {
+          "type": "number"
+        },
+        "mismatches": {
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "selector": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "missing"
+                  },
+                  "rects": {
+                    "type": "object",
+                    "properties": {
+                      "board": {
+                        "type": "object",
+                        "properties": {
+                          "x": {
+                            "type": "number"
+                          },
+                          "y": {
+                            "type": "number"
+                          },
+                          "w": {
+                            "type": "number"
+                          },
+                          "h": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "x",
+                          "y",
+                          "w",
+                          "h"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "built": {
+                        "type": "object",
+                        "properties": {
+                          "x": {
+                            "type": "number"
+                          },
+                          "y": {
+                            "type": "number"
+                          },
+                          "w": {
+                            "type": "number"
+                          },
+                          "h": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "x",
+                          "y",
+                          "w",
+                          "h"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "key",
+                  "selector",
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "selector": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "style"
+                  },
+                  "property": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "expected": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "actual": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "rects": {
+                    "type": "object",
+                    "properties": {
+                      "board": {
+                        "type": "object",
+                        "properties": {
+                          "x": {
+                            "type": "number"
+                          },
+                          "y": {
+                            "type": "number"
+                          },
+                          "w": {
+                            "type": "number"
+                          },
+                          "h": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "x",
+                          "y",
+                          "w",
+                          "h"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "built": {
+                        "type": "object",
+                        "properties": {
+                          "x": {
+                            "type": "number"
+                          },
+                          "y": {
+                            "type": "number"
+                          },
+                          "w": {
+                            "type": "number"
+                          },
+                          "h": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "x",
+                          "y",
+                          "w",
+                          "h"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "key",
+                  "selector",
+                  "kind",
+                  "property",
+                  "expected",
+                  "actual"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "selector": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "text"
+                  },
+                  "expected": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "actual": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "rects": {
+                    "type": "object",
+                    "properties": {
+                      "board": {
+                        "type": "object",
+                        "properties": {
+                          "x": {
+                            "type": "number"
+                          },
+                          "y": {
+                            "type": "number"
+                          },
+                          "w": {
+                            "type": "number"
+                          },
+                          "h": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "x",
+                          "y",
+                          "w",
+                          "h"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "built": {
+                        "type": "object",
+                        "properties": {
+                          "x": {
+                            "type": "number"
+                          },
+                          "y": {
+                            "type": "number"
+                          },
+                          "w": {
+                            "type": "number"
+                          },
+                          "h": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "x",
+                          "y",
+                          "w",
+                          "h"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "key",
+                  "selector",
+                  "kind",
+                  "expected",
+                  "actual"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "board",
+        "hash",
+        "url",
+        "matched",
+        "extraElements",
+        "at",
+        "mismatches"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "board",
+    "result"
+  ],
+  "additionalProperties": false
+}
+```
+
+Result:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    }
+  },
+  "required": [
+    "ok"
   ],
   "additionalProperties": false
 }

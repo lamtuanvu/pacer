@@ -22,11 +22,11 @@ test("a fresh home lists pacer-design as bundled and disabled, with no tools lis
   expect(existsSync(join(ctx.pacerHome, "plugin-tools.json"))).toBe(false);
 });
 
-test("the manifest declares the design kind, the four tools and commands, one skill and the canvas.projects capability", () => {
+test("the manifest declares the design kind, the six tools and commands, one skill and the canvas.projects capability", () => {
   const parsed = manifestSchema.parse(manifest);
   expect(parsed.contributes.canvasCheck).toEqual({ kind: DESIGN_KIND });
-  expect(DESIGN_KIND).toEqual({ id: "design", title: "Design" });
-  const names: string[] = ["system-read", "system-init", "check", "critique-rubric"];
+  expect(DESIGN_KIND).toEqual({ id: "design", title: "Design", handoffTool: "handoff" });
+  const names: string[] = ["system-read", "system-init", "check", "handoff", "verify", "critique-rubric"];
   expect(parsed.contributes.mcpTools!.map(tool => tool.name)).toEqual(names);
   expect(parsed.contributes.commands!.map(command => command.name)).toEqual(names);
   expect(DESIGN_TOOLS.map(tool => tool.name as string)).toEqual(names);
