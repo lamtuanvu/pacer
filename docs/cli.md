@@ -277,6 +277,9 @@ pacer canvas reopen <thread>
 pacer canvas comment <id> <board> <text> [--at <x>,<y>] [--view <view>]
 pacer canvas send <id> [--new-agent] [--view <view>]
 pacer canvas wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>]
+pacer canvas kinds
+pacer canvas enable <kind> [--yes]
+pacer canvas disable <kind>
 ```
 
 `show` prints one line per board: id, status, view, problem (`-` when none) and title.
@@ -312,6 +315,18 @@ pacer remembers every `kind` a project's `canvas.json` has named, so changing or
 changed since, is shown as `draft` ("checking") rather than `ready`. Checks run in the pacer
 service only: `board set --status approved` from a terminal reads what the service has
 stored for the content, and says to start pacer when it is not running.
+
+`kinds` lists the canvas kinds that plugins offer and whether each is on. A kind is off in a
+fresh home, so a fresh install behaves as before. `enable <kind>` is the person's one step: it
+shows what it will do, asks (or takes `--yes`), then enables the plugin that serves the kind and
+grants the capabilities it declares, lets planner sessions list its tools and run its commands
+(`pacer x`, the same opt-in as `pacer plugin tools <id> on`), and installs its skill into each
+connected harness through the installer, undoable like the pacer skill. Its tools reach only the
+registered canvas project folders and the design system sources those projects link, for the
+duration of a call; an executor's call reaches only the projects inside its own worktree.
+`disable <kind>` reverses all three. Both are for the person at a terminal, outside executor and
+planner sessions; `canvas.kind.enable` with `preview: true` shows the same plan to anyone who may
+use the operations. The core names no kind: its id and title come from the plugin's manifest.
 
 `screenshot` needs a running service (an executor takes it in its own process, under its worktree's scope) and Chrome, Chromium, Edge or Brave on its machine;
 `PACER_CANVAS_BROWSER`, in the service's environment, names a browser's program elsewhere. It

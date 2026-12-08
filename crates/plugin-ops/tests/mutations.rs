@@ -110,6 +110,7 @@ fn fixture() -> (tempfile::TempDir, Ctx, Host, MutationOperations) {
             id: "fx-ui".into(),
             manifest: Some(manifest),
             bundled: false,
+            off_by_default: false,
             grant: Value::Null,
             state: "needs_grant".into(),
             error: None,
@@ -655,4 +656,30 @@ async fn enable_disable_and_remove_pass_on_the_notes_core_wrote_about_plugin_ski
         .unwrap();
     assert_eq!(out["skillNotes"], expected);
     assert_eq!(out["removed"], true);
+}
+
+/// A bundled plugin that is off by default is turned on with its canvas kind, never with plugin.enable, as in TypeScript.
+#[tokio::test]
+async fn enable_refuses_a_plugin_that_is_off_by_default_like_typescript() {
+    let (_dir, ctx, mut host, ops) = fixture();
+    host.entries[0].bundled = true;
+    host.entries[0].off_by_default = true;
+    host.entries[0].state = "disabled".into();
+    let before = std::fs::read_to_string(ctx.pacer_home.join("strategy.yaml")).unwrap();
+    for grant in [false, true] {
+        let error = ops
+            .call(&ctx, &mut host, "plugin.enable", json!({"id":"fx-ui","grant":grant}))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, Code::NotAllowed);
+        assert!(error.message.contains("canvas kind it serves, not with plugin enable"));
+        assert_eq!(
+            error.hint.as_deref(),
+            Some("Run pacer canvas kinds, then pacer canvas enable <kind> in your own terminal.")
+        );
+    }
+    assert_eq!(std::fs::read_to_string(ctx.pacer_home.join("strategy.yaml")).unwrap(), before);
+    // The snapshot Core sends carries the flag; an older snapshot without it is a plugin that is not off by default.
+    let entry: Entry = serde_json::from_value(json!({"id":"a","manifest":null,"bundled":true,"offByDefault":true,"grant":null,"state":"disabled","error":null,"pid":null,"served":[],"protocol":null,"restarts":0})).unwrap();
+    assert!(entry.off_by_default);
 }

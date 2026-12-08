@@ -60,7 +60,7 @@ function scrolled() {
 }
 function stop(el) {
   var n = el.tagName.toUpperCase(), r = el.getBoundingClientRect(), c = el.firstChild, i;
-  if (el === mark || el.ownerSVGElement || r.width <= 0 || r.height <= 0 || /^(SCRIPT|STYLE|NOSCRIPT|OPTION)$/.test(n)) return false;
+  if ((mark && mark.contains(el)) || el.ownerSVGElement || r.width <= 0 || r.height <= 0 || /^(SCRIPT|STYLE|NOSCRIPT|OPTION)$/.test(n)) return false;
   if (/^(A|BUTTON|INPUT|SELECT|TEXTAREA|IMG|SVG|VIDEO|CANVAS)$/.test(n)) return true;
   for (i = 0; c && i < 50; i++, c = c.nextSibling) if (c.nodeType === 3 && /\\S/.test(c.data)) return true;
   return false;
@@ -101,6 +101,11 @@ function highlight(s) {
   var r = el.getBoundingClientRect();
   mark = doc.createElement("div");
   mark.style.cssText = "position:absolute;pointer-events:none;z-index:2147483647;outline:2px solid #2f7bff;outline-offset:1px;left:" + (r.left + (win.pageXOffset || 0)) + "px;top:" + (r.top + (win.pageYOffset || 0)) + "px;width:" + r.width + "px;height:" + r.height + "px";
+  // The element is named by its selector, above it (below it at the top of the page); text only, never markup.
+  var name = doc.createElement("span");
+  name.textContent = s;
+  name.style.cssText = "position:absolute;left:-2px;" + (r.top < 22 ? "top:100%;margin-top:3px" : "bottom:100%;margin-bottom:3px") + ";max-width:320px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:0 5px;background:#18181b;color:#ffffff;font:600 11px/16px ui-monospace,Menlo,monospace;border-radius:3px";
+  mark.appendChild(name);
   doc.documentElement.appendChild(mark);
 }
 function words(s) { return String(s || "").slice(0, 10000).replace(/\\s+/g, " ").trim().slice(0, LIMITS.text).trim(); }
@@ -134,7 +139,7 @@ function nameOf(el, tag, role) {
 }
 function layoutOf(el, selector) {
   var c, r, n, i, s = "", tag = el.tagName, role, size, wide, tall, flow;
-  if (el === mark || el.ownerSVGElement || !el.getClientRects().length || (c = win.getComputedStyle(el)).visibility !== "visible") return null;
+  if ((mark && mark.contains(el)) || el.ownerSVGElement || !el.getClientRects().length || (c = win.getComputedStyle(el)).visibility !== "visible") return null;
   r = el.getBoundingClientRect();
   for (i = 0, n = el.firstChild; n && i < 50 && s.length < 1000; i++, n = n.nextSibling) if (n.nodeType === 3) s += " " + n.data.slice(0, 1000);
   role = roleOf(el, tag);

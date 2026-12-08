@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Button, IconButton } from "./Button";
 import { CountBadge } from "./CountBadge";
 import { Icon, type IconName } from "./icons";
@@ -13,13 +13,15 @@ const content = (tab: PanelTab) => <>{tab.icon && <Icon name={tab.icon} />}<span
  * Compact panel tablist. Tabs past maxVisible move into a "+N" menu; the selected tab always stays in the strip.
  * With `id`, tab `id`s and `aria-controls` point at the consumer's panels: `<id>-<tab>-tab` and `<id>-<tab>-panel`.
  */
-export function PanelTabs({ id, label, tabs, value, onChange, maxVisible = 4 }: {
-  id?: string; label: string; tabs: readonly PanelTab[]; value: string; onChange: (id: string) => void; maxVisible?: number;
+export function PanelTabs({ id, label, tabs, value, onChange, maxVisible = 4, compact = false }: {
+  id?: string; label: string; tabs: readonly PanelTab[]; value: string; onChange: (id: string) => void; maxVisible?: number; compact?: boolean;
 }) {
   const [menu, setMenu] = useState(false);
-  const list = useRef<HTMLDivElement>(null), more = useRef<HTMLButtonElement>(null), wrap = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null), list = useRef<HTMLDivElement>(null), more = useRef<HTMLButtonElement>(null), wrap = useRef<HTMLDivElement>(null);
   const focusSelected = useRef(false);
-  const chosen = tabs.findIndex(tab => tab.id === value), max = Math.max(1, maxVisible);
+  // A tab that does not fit whole moves into the menu: the strip shows fewer tabs until none is cut (never fewer than one).
+  const [fit, setFit] = useState(maxVisible);
+  const chosen = tabs.findIndex(tab => tab.id === value), max = Math.max(1, Math.min(maxVisible, fit));
   const visible = chosen < max ? tabs.slice(0, max) : [...tabs.slice(0, max - 1), tabs[chosen]!];
   const hidden = tabs.filter(tab => !visible.includes(tab));
   const current = visible.some(tab => tab.id === value) ? value : visible[0]?.id;
@@ -28,8 +30,30 @@ export function PanelTabs({ id, label, tabs, value, onChange, maxVisible = 4 }: 
     else if (focusSelected.current) list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
     focusSelected.current = false;
   }, [menu, value]);
+  const ids = tabs.map(tab => tab.id + (tab.badge ?? "")).join("|");
+  // Start again from the most that may show when the tabs, the choice or the width change; then shrink until nothing is clipped.
+  useLayoutEffect(() => { setFit(maxVisible); }, [ids, value, maxVisible]);
+  useLayoutEffect(() => {
+    // The whole control, not the strip: the strip narrows when the menu button appears, which must not start the fit again.
+    const outer = root.current;
+    if (!outer || typeof ResizeObserver === "undefined") return;
+    let width = -1;
+    const observer = new ResizeObserver(() => { const now = outer.clientWidth; if (now !== width) { width = now; setFit(maxVisible); } });
+    observer.observe(outer);
+    return () => observer.disconnect();
+  }, [maxVisible]);
+  useLayoutEffect(() => {
+    const strip = list.current;
+    // A document with no layout (a test DOM) has nothing to measure.
+    if (!strip || fit <= 1 || typeof strip.getBoundingClientRect !== "function") return;
+    // A tab is cut when its right edge is past the strip's, or its label is ellipsized.
+    const edge = strip.getBoundingClientRect().right;
+    const cut = [...strip.querySelectorAll<HTMLElement>('[role="tab"]')].some(tab => tab.getBoundingClientRect().right > edge + 1)
+      || [...strip.querySelectorAll<HTMLElement>(".pc-panel-tabs__label")].some(label => label.scrollWidth > label.clientWidth + 1);
+    if (cut) setFit(fit - 1);
+  });
   const close = () => { setMenu(false); more.current?.focus(); };
-  return <div className="pc-panel-tabs">
+  return <div ref={root} className={compact ? "pc-panel-tabs pc-panel-tabs--compact" : "pc-panel-tabs"}>
     <div ref={list} className="pc-panel-tabs__list"><Tabs id={id} label={label} className="pc-panel-tabs__list" value={current ?? ""} onChange={onChange}
       options={visible.map(tab => ({ value: tab.id, label: content(tab), buttonProps: { title: tab.label } }))} /></div>
     {hidden.length > 0 && <div ref={wrap} className="pc-panel-tabs__more" onFocusOut={event => {

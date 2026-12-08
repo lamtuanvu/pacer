@@ -747,7 +747,8 @@
                   "hosts",
                   "orca",
                   "assistant.tool",
-                  "fs.tree"
+                  "fs.tree",
+                  "canvas.projects"
                 ]
               },
               "scopes": {
@@ -1351,7 +1352,8 @@
                       "hosts",
                       "orca",
                       "assistant.tool",
-                      "fs.tree"
+                      "fs.tree",
+                      "canvas.projects"
                     ]
                   },
                   "scopes": {
@@ -1437,7 +1439,8 @@
               "hosts",
               "orca",
               "assistant.tool",
-              "fs.tree"
+              "fs.tree",
+              "canvas.projects"
             ]
           }
         }

@@ -23,6 +23,8 @@ export interface Finding {
   /** Plain text, one line, at most 500 characters: the plugin's words are never markup. */
   message: string;
   selector?: string; viewport?: "phone" | "tablet" | "desktop"; theme?: "light" | "dark";
+  /** Set on a blocking finding the person overrode for the board's current content (a view of the finding, never stored). */
+  overridden?: true;
 }
 
 /** What a run decided for one finding, before it has an id. */
@@ -36,15 +38,17 @@ export function plainText(text: string, max: number, fallback: string): string {
   return line(text.replace(ESCAPES, ""), max) || fallback;
 }
 
-/** Stable across runs for the same finding on the same board; identical findings get distinct ids. */
+/** Stable across runs for the same finding on the same board. A finding a plugin gives twice is one finding. */
 export function withIds(projectId: string, view: string, board: string, hash: string, drafts: readonly FindingDraft[]): Finding[] {
-  const seen = new Map<string, number>();
-  return drafts.map(d => {
+  const seen = new Set<string>();
+  const out: Finding[] = [];
+  for (const d of drafts) {
     const base = JSON.stringify([projectId, view, board, d.plugin, d.rule, d.severity, d.message, d.selector ?? "", d.viewport ?? "", d.theme ?? ""]);
-    const n = seen.get(base) ?? 0;
-    seen.set(base, n + 1);
-    return { ...d, id: `fnd_${createHash("sha256").update(`${base}\0${n}`).digest("hex").slice(0, 12)}`, projectId, board, view, hash };
-  });
+    if (seen.has(base)) continue;
+    seen.add(base);
+    out.push({ ...d, id: `fnd_${createHash("sha256").update(`${base}\0${0}`).digest("hex").slice(0, 12)}`, projectId, board, view, hash });
+  }
+  return out;
 }
 
 type Row = {

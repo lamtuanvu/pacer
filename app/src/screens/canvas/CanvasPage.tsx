@@ -27,6 +27,9 @@ import { CanvasSidePanel, type CanvasPanelTab, type NumberedRevision } from "./S
 import { Composer } from "./Composer";
 import { useComments, useSignal } from "./use-comments";
 import { RevisionCompare } from "./RevisionCompare";
+import { DisableDesign, EnableDesign } from "./EnableDesign";
+import { CHECKING, countsOf, isCheckingNote, findingsOf, headerCount, NOT_CHECKED, SEVERITY_WORDS } from "./findings-model";
+import { Glyph } from "./Glyph";
 
 const styledDocuments = new WeakSet<Document>();
 function useCanvasStyles() {
@@ -92,6 +95,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const { state: app, api } = useContext(TaskContext);
   const store = useMemo(() => canvasStore(api), [api]);
   const projects = useSignal(store.projects), state = useSignal(store.state), message = useSignal(store.message), listError = useSignal(store.listError);
+  const findings = useSignal(store.findings), findingsError = useSignal(store.findingsError), kinds = useSignal(store.kinds), kindsError = useSignal(store.kindsError);
   const frame = useFrame(), side = !!frame && !frame.inline;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -102,11 +106,20 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const [busy, setBusy] = useState(false);
   const [revisions, setRevisions] = useState<NumberedRevision[] | null>(null);
   const [revisionsError, setRevisionsError] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
+  const [enable, setEnable] = useState<"closed" | "open" | "cancelled">("closed");
+  const [disabling, setDisabling] = useState(false);
+  const [statusFail, setStatusFail] = useState<string | null>(null);
+  /** The control that gets focus once it is on the page (a dialog closed, and its opener went away). */
+  const [focusNext, setFocusNext] = useState<"turn-on" | "turn-off" | "banner" | null>(null);
+  const turnOn = useRef<HTMLButtonElement>(null), turnOff = useRef<HTMLButtonElement>(null), banner = useRef<HTMLButtonElement>(null);
+  const [systemRev, setSystemRev] = useState(0);
   const [compare, setCompare] = useState<{ older: NumberedRevision; newer: NumberedRevision } | null>(null);
   // The desktop page comes from the app bundle, so previews load from the service origin its shell reported.
   const origin = previewOrigin(isDesktop(), app.desktopServiceOrigin);
   const supported = !app.features.ops.size || app.features.ops.has("canvas.project.get");
   const commentable = !app.features.ops.size || app.features.ops.has("canvas.comment.list");
+  const checkable = !app.features.ops.size || (app.features.ops.has("canvas.finding.list") && app.features.ops.has("canvas.kind.list"));
   const name = state?.project.name ?? null;
   useFrameHeading(name ? { title: `Canvas · ${name}` } : null);
 
@@ -119,7 +132,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     applied.current = Math.max(0, ...(app.canvas ?? []).map(e => e.seq));
     void store.list();
     if (!projectId) { setLoaded(true); return; }
-    store.open(projectId).then(() => { if (active) setLoaded(true); if (commentable) void store.refreshThreads(); }, (e: unknown) => {
+    store.open(projectId).then(() => { if (active) setLoaded(true); if (commentable) void store.refreshThreads(); if (checkable) { void store.readKinds(); void store.readFindings(); } }, (e: unknown) => {
       if (active) { setLoadError(e instanceof Error ? e.message : String(e)); setLoaded(true); }
     });
     return () => { active = false; };
@@ -245,8 +258,41 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const setStatus = async (status: BoardStatus) => {
     if (!current) return;
     setBusy(true);
-    try { await store.setBoard(current.id, { status }); } finally { setBusy(false); }
+    try { await store.setBoard(current.id, { status }); setStatusFail(store.message.value); } finally { setBusy(false); }
   };
+  // Findings: what the checks found for the selected board's current content, and what the person may do about it.
+  const onKind = kinds?.find(k => k.enabled) ?? null;
+  const offKind = onKind ? null : kinds?.find(k => !k.enabled) ?? null;
+  // The Findings and System tabs show for a project a turned-on kind answers for (an older service does not say: then any).
+  const design = !!kinds?.some(k => k.enabled && (state?.check_kinds ? state.check_kinds.includes(k.kind) : true));
+  const noChecks = !!onKind && !design;
+  const currentFindings = current ? findingsOf(findings, current) : [];
+  const findingFor = (b: BoardState) => design ? (isCheckingNote(b.status_note) ? CHECKING : headerCount(findingsOf(findings, b))) : noChecks ? null : findings.length ? headerCount(findingsOf(findings, b)) : offKind ? NOT_CHECKED : null;
+  const override = async () => {
+    if (!current) return;
+    const blocking = countsOf(currentFindings).open;
+    setBusy(true);
+    try {
+      const ok = await store.overrideReady(current.id);
+      setStatusFail(ok ? null : store.message.value);
+      // The override is the service's record for this content: read the findings again, now marked.
+      if (ok) await store.readFindings();
+      if (ok) setSaid(`Marked ready. ${blocking} blocking ${blocking === 1 ? "finding" : "findings"} overridden for this content.`);
+    } finally { setBusy(false); }
+  };
+  const regenerate = async (plugin: string) => {
+    await store.initSystem("extract", true, plugin);
+    setSystemRev(n => n + 1);
+    if (current) store.recheck(current.id);
+  };
+  // A status write that failed says why under the status control when the panel shows one, else at the top of the page.
+  const statusShown = !!current && !current.incoming && (tab === "boards" || (tab === "findings" && design));
+  useEffect(() => { setStatusFail(null); }, [current?.view, current?.id]);
+  // Focus goes where the person was: a dialog's opener may be gone (hidden, or swapped for its opposite) when it closes.
+  useEffect(() => {
+    const target = focusNext === "turn-on" ? turnOn : focusNext === "turn-off" ? turnOff : focusNext === "banner" ? banner : null;
+    if (target?.current) { target.current.focus(); setFocusNext(null); }
+  });
   const restore = async (r: NumberedRevision) => {
     if (!current) return;
     setBusy(true);
@@ -265,7 +311,10 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
 
   const panel = state && <CanvasSidePanel comments={comments} boards={boards} sections={sections} selected={current} onSelect={select} tab={tab} onTab={setTab}
     revisions={revisions} revisionsError={revisionsError} onStatus={s => void setStatus(s)} busy={busy}
-    onCompare={(older, newer) => setCompare({ older, newer })} onRestore={r => void restore(r)} compareRef={compareButton} />;
+    onCompare={(older, newer) => setCompare({ older, newer })} onRestore={r => void restore(r)} compareRef={compareButton}
+    design={design} findings={currentFindings} findingsError={findingsError} checksNote={noChecks} status={{ human: true, message: statusShown ? statusFail : null, onOverride: () => void override() }}
+    onHighlight={comments.highlight} onRegenerate={regenerate} say={setSaid}
+    system={{ projectId: state.project.id, rev: systemRev, read: store.readSystem, create: () => store.initSystem("create"), previewBase: state.preview_base, origin }} />;
 
   const toolbar = <div className="cv-toolbar" role="group" aria-label="Canvas tools">
     <ProjectPicker projects={projects} error={listError} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
@@ -273,6 +322,8 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     {state && <><span className="cv-sep" aria-hidden="true" />
       <span className="cv-toolbar__view"><span className="cv-label">View</span><code className="cv-mono cv-strong">{state.branch ?? "base"}</code>
         {baseView?.state === "missing" ? <Pill tone="bad">Missing</Pill> : <span className="cv-cap">· base checkout{incoming ? `, ${incoming} incoming${incomingFromTasks ? ` from ${incoming === 1 ? "a task" : "tasks"}` : ""}` : ""}</span>}</span></>}
+    {state && offKind && enable !== "cancelled" && <Button ref={turnOn} size="sm" onClick={() => setEnable("open")}>Turn on {offKind.title}</Button>}
+    {state && onKind && <Button ref={turnOff} size="sm" variant="quiet" onClick={() => setDisabling(true)}>Turn off {onKind.title}</Button>}
     <span className="cv-grow" />
     {state && boards.length > 0 && !compare && <>
       <div className="cv-toolbar__group" role="group" aria-label="Zoom">
@@ -316,7 +367,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     <p className="cv-card__text">Boards appear here as soon as an agent adds them to <code className="cv-mono">canvas.json</code>.</p>
   </section></div>;
   else body = <CanvasStage boards={laidOut} previewBase={state.preview_base} origin={origin} view={pan.view} viewport={stageSize} stageRef={stageRef} handlers={handlers}
-    dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} theme={theme} reload={reload} comments={comments}>
+    dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} theme={theme} reload={reload} comments={comments} findingFor={findingFor}>
     {comments.on && <p className="cv-mode"><strong>Comment mode</strong><span>{narrow ? "Tap an element." : <>Click an element, or press <Kbd size="sm">Enter</Kbd> on a focused board. <Kbd size="sm">Esc</Kbd> leaves.</>}</span></p>}
     {comments.composing && !narrow && <Composer comments={comments} stage={stageSize} narrow={false} />}
   </CanvasStage>;
@@ -333,7 +384,12 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
       <span className="cv-banner__text"><span><strong>canvas.json in {v.taskId ? `task ${v.taskId}` : v.view.replace(/^checkout:/, "checkout ")} could not be read:</strong> <code className="cv-mono">{v.indexError}</code>.</span>
         <span className="cv-cap">Its incoming boards show that view's last good version.</span></span>
     </div>)}
-    {message && <Alert tone="warning" title="Not saved" compact>{message}</Alert>}
+    {offKind && enable === "cancelled" && <div className="cv-notice cv-notice--info cv-notice--bar" role="status"><Glyph d={SEVERITY_WORDS.info.glyph} />
+      <span className="cv-notice__text"><strong>{offKind.title} stays off</strong><span>Nothing was changed: the plugin is not enabled, planner sessions have no new tools, and no skill was installed.</span>
+        <span><Button ref={banner} size="sm" onClick={() => setEnable("open")}>Turn on {offKind.title}</Button></span></span></div>}
+    {kindsError && <Alert tone="warning" title={`${kinds?.[0]?.title ?? "The check kind"} could not be read`} compact>{kindsError} <Button size="sm" onClick={() => void store.readKinds()}>Retry</Button></Alert>}
+    {message && !(statusShown && message === statusFail) && <Alert tone="warning" title="Not saved" compact>{message}</Alert>}
+    <p className="sr-only" role="status" aria-live="polite">{said}</p>
     <p className="sr-only" role="status" aria-live="polite">{pan.announce}</p>
     <p className="sr-only" role="status" aria-live="polite">{comments.announce}</p>
     {/* The sheet is outside the canvas, whose keys would otherwise take what is typed. */}
@@ -342,5 +398,9 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
       {body}
       {panel && (side ? <FrameSlot name="right">{panel}</FrameSlot> : <div className="cv-inline-panel">{panel}</div>)}
     </div>
+    {enable === "open" && offKind && <EnableDesign kind={offKind} narrow={narrow} preview={store.previewKind} enable={store.enableKind}
+      onClose={result => { setEnable(result === "cancelled" ? "cancelled" : "closed"); setFocusNext(result === "cancelled" ? "banner" : result === "done" ? "turn-off" : "turn-on"); if (result === "done") setSaid(`${offKind.title} is on.`); }} />}
+    {disabling && onKind && <DisableDesign kind={onKind} narrow={narrow} disable={store.disableKind}
+      onClose={result => { setDisabling(false); setFocusNext(result === "done" ? "turn-on" : "turn-off"); if (result === "done") setSaid(`${onKind.title} is off.`); }} />}
   </div>;
 }

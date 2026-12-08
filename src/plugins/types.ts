@@ -8,6 +8,8 @@ import type { PluginManifest } from "./protocol";
  */
 export interface BundledPlugin {
   manifest: PluginManifest;
+  /** Off in a fresh home: enabled only once the person grants it, so a fresh install behaves as before. */
+  offByDefault?: true;
   main?: () => Promise<{ handlers: Record<string, unknown> }>;
   /** Basename of a sibling of pacer-core; spawn that binary instead of `plugin run <id>`. */
   executable?: string;
