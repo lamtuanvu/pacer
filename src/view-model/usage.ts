@@ -11,7 +11,6 @@ export interface UsageView {
   window: string;       // "week", "5 h", "limit", "" — from the window, never assumed
   reset: string;        // one format: "resets 14:00", "resets Fri 14:00", "resets 11 Dec"
   freshness: string;    // "Updated 3m ago", "Last reported 26h ago", ""
-  source: string;       // "Reported by Claude Code sessions", "Provider reading", "Limits learned from failed runs", ...
   tone: StatusTone;
   verdictLabel: string; // from the one verdict table
   summary: string;      // figure and window composed once: "68% of week", "Out of quota", "No usage figure", "Unmetered", "Usage unknown"
@@ -84,14 +83,13 @@ export function usageView(state: UsageState | null | undefined, now: number, tim
   const window = state?.limit ? windowWords(state.figure?.window ?? "limit") : windowWords(state?.figure?.window ?? null);
   const reset = state?.figure ? resetWords(state.figure.resetsAt, now, timeZone) : "";
   const freshness = state ? freshnessWords(state, now) : "";
-  const source = usageSourceWords(state?.source ?? "unknown");
   const tone: StatusTone = state ? verdictTone(state.verdict) : "neutral";
   const verdictLabel = state ? verdictWords(state.verdict) : "Usage unknown";
   // A measured figure states its window once; a limit, a missing figure or an unknown record is a state on its own.
   const metered = figure.endsWith("%");
   const summary = metered && window ? `${figure} of ${window}` : figure;
   const summaryUsed = metered ? (window ? `${figure} of ${window} used` : `${figure} used`) : figure;
-  return { figure, meter, window, reset, freshness, source, tone, verdictLabel, summary, summaryUsed };
+  return { figure, meter, window, reset, freshness, tone, verdictLabel, summary, summaryUsed };
 }
 
 /** One window of a record's `windows` list, quoted with the same words and verdict tone as the record itself. */

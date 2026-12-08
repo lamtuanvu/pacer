@@ -67,7 +67,7 @@ test("a measured figure is rounded once, with window words and freshness", () =>
   expect(view.meter).toBe(68);
   expect(view.window).toBe("week");
   expect(view.freshness).toBe("Updated 3m ago");
-  expect(view.source).toBe("Provider reading");
+  expect(usageSourceWords(state().source)).toBe("Provider reading");
   expect(view.verdictLabel).toBe("On pace");
   expect(view.tone).toBe("good");
 });
