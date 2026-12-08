@@ -1652,6 +1652,26 @@ fn owned_cli(cli: Option<&Cli>) -> Option<Cli> {
     })
 }
 
+/// Asks the service to pause running work before this app replaces itself (ADR 0034).
+/// Bounded: the update proceeds whether or not this succeeds, because the new service
+/// resumes any task that should be running and has no live agent.
+pub(crate) async fn pause_work_for_update() {
+    let home = pacer_home();
+    let Some(bundled) = bundled_binary() else { return };
+    if !crate::service_sync::owns(&home, &bundled) {
+        // An attached service is not restarted by this update; its work keeps running.
+        return;
+    }
+    let cli = Cli { binary: bundled, path: std::env::var("PATH").unwrap_or_default(), pacer_home: home };
+    match cli
+        .run_timeout(&["api", "call", "work.pause", "--json"], Duration::from_secs(15))
+        .await
+    {
+        Ok(reply) => desktop_log!("pacer update: paused running work: {}", reply.trim()),
+        Err(error) => desktop_log!("pacer update: could not pause running work ({error}); updating anyway"),
+    }
+}
+
 /// Unloads the old updater's recovery jobs and deletes its transaction folders and
 /// records. Their contents are never read: old state must not decide anything.
 pub(crate) async fn clear_old_updater_leftovers(pacer_home: &Path) {

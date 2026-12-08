@@ -331,6 +331,7 @@ async fn install(app: &AppHandle, update: tauri_plugin_updater::Update) {
         }
     };
     emit(app, &updates.change(|state| state.phase = Phase::Installing));
+    crate::client::pause_work_for_update().await;
     let installed = tauri::async_runtime::spawn_blocking(move || update.install(bytes)).await;
     match installed {
         Ok(Ok(())) => {
