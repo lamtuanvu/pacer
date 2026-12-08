@@ -11755,6 +11755,27 @@ Params JSON Schema:
 }
 ```
 
+### `work.pause`
+
+Before pacer updates or restarts, pause running work: mark each local running task whose agent is alive as paused and stop that agent, without recording a stop or an attempt. Waits up to wait_s seconds (default 10, maximum 30) for the agents to exit. The service resumes each paused task in the same agent session, worktree and attempt when it next supervises it. Idempotent. Owner-only; refused for delegated callers.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "wait_s": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 30
+    }
+  },
+  "additionalProperties": false
+}
+```
+
 ### `workflow.add`
 
 Install a workflow version from its file text. The same id@version with identical text is a no-op; different text is a conflict.

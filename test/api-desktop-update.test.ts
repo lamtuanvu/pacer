@@ -18,12 +18,11 @@ import { readUpdate, writeUpdate } from "../src/update/desktop/store";
 import type { Candidate, Installation, UpdateStatus } from "../src/update/desktop/types";
 import { fakeCtx } from "./helpers";
 
-import { resumable, type PauseDeps } from "../src/update/desktop/pause";
 const candidate: Candidate = { version: "1.1.0", arch: "aarch64", sha256: "a".repeat(64), signature: "private-signature", url: "https://example.invalid/private-archive", protocolMajors: [3], rollbackCompatible: true, notes: "New release" };
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanups.splice(0)) fn(); });
 function deferred<T>() { let resolve!: (v:T) => void; const promise = new Promise<T>(r=>{resolve=r;}); return {promise,resolve}; }
-function fixture(options: { autoDownload?:boolean; ownership?: "managed"|"attached"; hold?: Promise<void>; holdDownload?: Promise<void>; afterAuthorized?: Promise<void>; authorize?: Promise<boolean>; late?: boolean; lostAck?: boolean; reservation?: Promise<void>; outcome?: "committed"|"restored"|"recovery-failed"; attempted?: boolean; publish?: (status: UpdateStatus) => Promise<void>; release?: () => Promise<void>; rejectChannel?: boolean; reserve?: (options: any) => { reserved: boolean; blockers: any[] }; pause?: PauseDeps } = {}) {
+function fixture(options: { autoDownload?:boolean; ownership?: "managed"|"attached"; hold?: Promise<void>; holdDownload?: Promise<void>; afterAuthorized?: Promise<void>; authorize?: Promise<boolean>; late?: boolean; lostAck?: boolean; reservation?: Promise<void>; outcome?: "committed"|"restored"|"recovery-failed"; attempted?: boolean; publish?: (status: UpdateStatus) => Promise<void>; release?: () => Promise<void>; rejectChannel?: boolean; reserve?: (options: any) => { reserved: boolean; blockers: any[] } } = {}) {
   const ctx = fakeCtx(); mkdirSync(ctx.pacerHome);
   const installation: Installation = { id: "desktop", appPath: "/tmp/private-desktop.app", bundleId:"dev.pacer.desktop", ownerUid:process.getuid?.()??0, arch:"aarch64", pacerHome:ctx.pacerHome, port:7433, serviceLabel:"com.pacer.serve", ownership:options.ownership??"managed", version:"1.0.0" };
   const closed=deferred<void>(); let visible=!options.late; let alive=true, boot="boot-1", now=100, reconnects=0;
@@ -61,7 +60,6 @@ function fixture(options: { autoDownload?:boolean; ownership?: "managed"|"attach
   const runtime=createDesktopUpdateRuntime(()=>ctx,{native,adapter:factory,clock:{nowS:()=>now,monotonicMs:()=>now*1000,bootId:()=>boot},random:()=>0,
     schedule:(callback,delay)=>{scheduled.push({callback,delay});return()=>{};},publish:async status=>{await options.publish?.(status);publications.push(status);},
     admission:{reserveIdle:async(_ctx,_tx,reserveOptions)=>{calls.push("reserve");reserveOptionsSeen.push(reserveOptions);reserveEntered.resolve();await options.reservation;return options.reserve?options.reserve(reserveOptions):{reserved:true,blockers:[]};},releaseReservation:async()=>{calls.push("release");await options.release?.();},reconcileAdmission:async()=>{}},
-    ...(options.pause?{pause:options.pause}:{}),
     handover:async()=>{handovers.push(readUpdate(ctx,"desktop").phase);handoverAfter.push([...calls]);return{summary:"handed over"};},
   });
   if(options.autoDownload===false){const record=readUpdate(ctx,installation.id);writeUpdate(ctx,{...record,autoDownload:false},record.revision);}
@@ -916,76 +914,16 @@ test("a ready record whose version was installed by hand clears on reconnect", a
 });
 
 test("open work is never stopped or overridden, however long the update waits", async () => {
-  const stopped: string[] = [], options: any[] = [];
-  const pause: PauseDeps = { currentAttempt: () => 1, now: () => 0, state: () => "running", stop: (_c, id) => { stopped.push(id); }, resume: async () => {}, log: () => {} };
+  const options: any[] = [];
   const blocker = { kind: "task", id: "t-20261206-000000-aaaa", label: "Task" };
   let busy = true;
-  const f = fixture({ pause, reserve: (o: any) => { options.push(o); return busy ? { reserved: false, blockers: [blocker] } : { reserved: true, blockers: [] }; } });
+  const f = fixture({ reserve: (o: any) => { options.push(o); return busy ? { reserved: false, blockers: [blocker] } : { reserved: true, blockers: [] }; } });
   await f.ready();
   await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });
   for (const now of [100, 300, 100_000]) { f.setNow(now); await f.runtime.tick(); }
-  expect(stopped).toEqual([]);
   expect(options.every(o => o.force === undefined && o.survivors === false)).toBe(true);
   expect(readUpdate(f.ctx, "desktop")).toMatchObject({ phase: "waiting", blockers: [blocker] });
   busy = false; await f.runtime.tick(); await f.runtime.settled();
   expect(f.runtime.status("desktop")).toMatchObject({ phase: "complete", current: "1.1.0" });
 });
 
-test("a workflow root paused by an earlier version is never run as a task", async () => {
-  const { defaultPauseDeps } = await import("../src/update/desktop/pause");
-  const { createTask, updateTask, listTasksWhere, readTask } = await import("../src/tasks/store");
-  const ctx = fakeCtx(); mkdirSync(ctx.pacerHome, { recursive: true });
-  const root = createTask(ctx, { brief: { goal: "workflow-root r", repo: ctx.pacerHome } as never, kind: "workflow-root", requestedExecutor: null, timeoutS: 60 });
-  updateTask(ctx, root.id, t => { t.state = "stopped"; });
-  await defaultPauseDeps.resume(ctx, root.id);
-  expect(readTask(ctx, root.id)!.state).toBe("stopped");
-  expect(listTasksWhere(ctx)).toHaveLength(1);
-});
-
-/** A task stopped for an update by 0.21.1 to 0.21.4, as those versions recorded it. */
-function pausedByEarlierVersion(ctx: { pacerHome: string }, resumed: string[]): PauseDeps {
-  mkdirSync(join(ctx.pacerHome, "state"), { recursive: true });
-  writeFileSync(join(ctx.pacerHome, "state/desktop-update-paused.json"), JSON.stringify({ tasks: [{ id: "t-old", at: 1 }] }));
-  return pauseDeps(resumed);
-}
-const pauseDeps = (resumed: string[]): PauseDeps => ({ currentAttempt: () => 1, now: () => 1000, state: () => "stopped", stop: () => { throw new Error("never stops work"); }, resume: async (_c, id) => { resumed.push(id); }, log: () => {} });
-
-test("a task paused by an earlier version waits out the update, then resumes exactly once", async () => {
-  const resumed: string[] = []; let busy = true;
-  const f = fixture({ pause: pauseDeps(resumed), reserve: () => busy ? { reserved: false, blockers: [{ kind: "task", id: "t-x", label: "x" }] } : { reserved: true, blockers: [] } });
-  await f.ready();
-  await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });
-  pausedByEarlierVersion(f.ctx, resumed);
-  await f.runtime.tick(); await f.runtime.tick();
-  expect(resumed).toEqual([]);
-  busy = false; await f.runtime.tick(); await f.runtime.settled();
-  expect(f.runtime.status("desktop").phase).toBe("complete");
-  await f.runtime.tick(); await f.runtime.tick();
-  expect(resumed).toEqual(["t-old"]);
-});
-
-test("cancelling resumes a task paused by an earlier version", async () => {
-  const resumed: string[] = [];
-  const f = fixture({ pause: pauseDeps(resumed), reserve: () => ({ reserved: false, blockers: [{ kind: "task", id: "t-x", label: "x" }] }) });
-  await f.ready();
-  await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });
-  pausedByEarlierVersion(f.ctx, resumed);
-  await f.runtime.tick(); expect(resumed).toEqual([]);
-  await f.runtime.cancel(f.request("cancel")); await f.runtime.tick();
-  expect(resumed).toEqual(["t-old"]);
-});
-
-test("nothing resumes while an update still holds its reservation", async () => {
-  const { reserveIdle, releaseReservation } = await import("../src/update/desktop/admission");
-  const resumed: string[] = [], f = fixture({ pause: pauseDeps(resumed) });
-  await f.ready(); pausedByEarlierVersion(f.ctx, resumed);
-  expect((await reserveIdle(f.ctx, "held")).reserved).toBe(true);
-  await f.runtime.tick(); expect(resumed).toEqual([]);
-  await releaseReservation(f.ctx, "held"); await f.runtime.tick();
-  expect(resumed).toEqual(["t-old"]);
-});
-
-test("work already retried, dismissed or archived, and workflow roots, are never run again", () => {
-  expect(resumable({ kind: "feature" })).toBe(true);
-  for (const task of [{ retriedBy: "t-2" }, { dismissed: true }, { archived: true }, { kind: "workflow-root" }]) expect(resumable(task)).toBe(false);
-});

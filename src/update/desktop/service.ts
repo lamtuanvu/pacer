@@ -3,12 +3,10 @@ import {readAdoption,listAdoptions} from "./adoption-store";
 import {adoptionPending} from "./adoption-state";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
-import { readdirSync } from "node:fs";
 import { CoreError } from "../../core/errors";
 import type { Ctx } from "../../types";
 import { publish } from "../../link/publish";
 import { compareVersions } from "../version";
-import { defaultPauseDeps, hasPaused, resumePaused, type PauseDeps } from "./pause";
 import { updateChannel } from "../channel";
 import * as admission from "./admission";
 import { ownProcessIdentity, sameProcess, type ProcessIdentity } from "./process-identity";
@@ -50,8 +48,6 @@ export interface DesktopUpdateDeps {
   publish?: (status: UpdateStatus) => Promise<void>;
   /** The native commit signal: ask older runners to hand over once (ADR 2026-11-25 point 4). */
   handover?: (ctx: Ctx) => Promise<{ summary: string }>;
-  /** Pause/resume of work that cannot survive an update (never wait forever). */
-  pause?: PauseDeps;
 }
 export interface DesktopUpdateRuntime {
   status(installationId: string): UpdateStatus;
@@ -131,8 +127,6 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   const checkRetries = new Map<string, { count: number; retryAt: number }>();
   /** Transactions whose commit already asked older runners to hand over in this service. */
   const handedOver = new Set<string>();
-  const pauseDeps = deps.pause ?? defaultPauseDeps;
-  let resuming = false;
   const handover = deps.handover ?? (async (c: Ctx) => {
     const { sharedHandover, triggerHandover } = await import("../../tasks/handover-service");
     return sharedHandover(() => triggerHandover(c), "commit");
@@ -478,25 +472,6 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
       }
     } finally { if (active.get(id) === operation) active.delete(id); }
   };
-  const storedInstallationIds = (c: Ctx): string[] => {
-    let names: string[] = [];
-    try { names = readdirSync(join(c.pacerHome, "desktop-updates")); } catch { return []; }
-    return names.filter(name => name.endsWith(".json")).map(name => name.slice(0, -5))
-      .filter(id => { try { readUpdate(c, id); return true; } catch { return false; } });
-  };
-  /** Resume tasks paused for an update once no installation has one in flight (committed, rolled back or cancelled). */
-  const resumeWhenSettled = async () => {
-    // Only work an earlier version paused: 0.21.1 to 0.21.4 stopped tasks after two minutes of waiting.
-    if (resuming || !hasPaused(ctx()) || admission.admissionReserved(ctx())) return;
-    // Stored records count too: a service restarted without its desktop still resumes.
-    for (const id of new Set([...known.keys(), ...storedInstallationIds(ctx())])) {
-      if (active.has(id) || pendingPhase(record(id))) return;
-      const adopted = readAdoption(ctx(), id);
-      if (adopted && adoptionPending(adopted)) return;
-    }
-    resuming = true;
-    try { await resumePaused(ctx(), pauseDeps); } finally { resuming = false; }
-  };
   const advanceWaiting = async (id: string) => {
     let value = record(id);
     if (value.phase !== "waiting" || !value.transactionId) return;
@@ -697,7 +672,6 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
           } catch { failed(id); }
         }
         for (const id of pendingPublications.keys()) emit(id);
-        await resumeWhenSettled();
       } catch { runtimeError = true; }
       finally { ticking = false; if (!stopped) cancelTimer = schedule(tickSoon, 1000); }
     },

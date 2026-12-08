@@ -134,7 +134,7 @@ export async function finishWork(ctx: Ctx, leaseId: string): Promise<void> { fin
  * each survivor process before it installs. Every other lease, start and stored record blocks.
  */
 /**
- * `force` is the never-wait-forever fallback (src/update/desktop/pause.ts): stored records it calls
+ * `force` is the withdrawn never-wait-forever fallback (its pause.ts caller was removed; ADR 0034): stored records it calls
  * ignorable do not block, Orca-bound work stops blocking, and at level 2 nothing does. The native
  * helper accepts a reservation only beside survivor leases, so ignored leases are removed from the
  * admission state, and only when that lets this reservation succeed.
