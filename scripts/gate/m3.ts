@@ -760,9 +760,48 @@ function ratchetAgainst(root: string, ref: string, rows: Row[], options: Ratchet
   }
 }
 
-const MODES = ["--report", "--check", "--json", "--ratchet"];
+/** Operations that still reach the TypeScript core, by delivery slice (S1..S7; `meta` and `unplaced` are buckets). */
+export interface SliceCount { slice: string; forwarded: number; selective: number; ops: string[] }
+
+const SLICE_TABLE = "crates/server/src/op_slices.json";
+
+/**
+ * Ledger operations with status `forwarded` or `selective`, grouped by the slice in `op_slices.json`.
+ * An operation missing from the table is a gate error: a new op must be placed in a slice.
+ */
+export function sliceForwards(root: string): SliceCount[] {
+  const table = readText(root, SLICE_TABLE);
+  if (table === null || !hasLedgerDir(root)) return [];
+  const slices = JSON.parse(table) as Record<string, string>;
+  const out = new Map<string, SliceCount>();
+  const bucket = (slice: string) => {
+    if (!out.has(slice)) out.set(slice, { slice, forwarded: 0, selective: 0, ops: [] });
+    return out.get(slice)!;
+  };
+  for (const name of readdirSync(join(root, LEDGER_DIR)).filter(f => f.endsWith(".json")).sort()) {
+    const doc = JSON.parse(readFileSync(join(root, LEDGER_DIR, name), "utf8")) as { operations: { name: string; status: string }[] };
+    for (const op of doc.operations) {
+      const slice = slices[op.name];
+      if (slice === undefined) throw new GateError(`slices: ${op.name} (${LEDGER_DIR}/${name}) has no entry in ${SLICE_TABLE}`);
+      const entry = bucket(slice);
+      if (op.status !== "forwarded" && op.status !== "selective") continue;
+      entry[op.status] += 1;
+      entry.ops.push(op.name);
+    }
+  }
+  return [...out.values()].sort((a, b) => a.slice.localeCompare(b.slice));
+}
+
+export function renderSlices(counts: SliceCount[], verbose: boolean): string {
+  const lines = ["| Slice | Forwarded | Selective |", "| --- | ---: | ---: |"];
+  for (const c of counts) lines.push(`| ${c.slice} | ${c.forwarded} | ${c.selective} |`);
+  if (verbose) for (const c of counts) lines.push("", `### ${c.slice}`, ...c.ops.map(op => `- ${op}`));
+  return lines.join("\n") + "\n";
+}
+
+const MODES = ["--report", "--check", "--json", "--ratchet", "--slices"];
 const FLAGS = ["--verbose", "--ratchet-ts", "--ratchet-heuristic"];
-const USAGE = "usage: bun scripts/gate/m3.ts [--report | --check | --json | --ratchet --against <ref> [--ratchet-ts] [--ratchet-heuristic]] [--verbose] [--root <dir>]";
+const USAGE = "usage: bun scripts/gate/m3.ts [--report | --check | --json | --slices [--slice <S1..S7>] | --ratchet --against <ref> [--ratchet-ts] [--ratchet-heuristic]] [--verbose] [--root <dir>]";
 
 /** Removes `flag <value>` from argv; `value` is null when the flag is absent and undefined when its value is missing. */
 function takeValue(argv: string[], flag: string): { rest: string[]; value: string | null | undefined } {
@@ -781,7 +820,9 @@ export function main(argv: string[]): number {
   const root = takeValue(argv, "--root");
   const against = takeValue(root.rest, "--against");
   if (root.value === undefined || against.value === undefined) { console.error(USAGE); return 2; }
-  const rest = against.rest;
+  const sliceFlag = takeValue(against.rest, "--slice");
+  if (sliceFlag.value === undefined) { console.error(USAGE); return 2; }
+  const rest = sliceFlag.rest;
   const modes = rest.filter(arg => MODES.includes(arg));
   if (modes.length > 1 || rest.some(arg => !FLAGS.includes(arg) && !MODES.includes(arg))) { console.error(USAGE); return 2; }
   const mode = modes[0] ?? "--report";
@@ -791,6 +832,18 @@ export function main(argv: string[]): number {
   }
 
   const rootDir = root.value !== null ? resolve(root.value) : REPO_ROOT;
+  if (mode === "--slices" || sliceFlag.value !== null) {
+    // The per-slice exit gate: `--slices --slice S1` exits 1 while any S1 operation still reaches the core.
+    let counts: SliceCount[];
+    try { counts = sliceForwards(rootDir); } catch (error) {
+      if (!(error instanceof GateError)) throw error;
+      console.error(error.message);
+      return 1;
+    }
+    const shown = sliceFlag.value === null ? counts : counts.filter(c => c.slice === sliceFlag.value);
+    console.log(renderSlices(shown, rest.includes("--verbose")));
+    return sliceFlag.value !== null && shown.some(c => c.forwarded + c.selective > 0) ? 1 : 0;
+  }
   const rows = collect(rootDir);
   if (mode === "--ratchet") {
     return ratchetAgainst(rootDir, against.value!, rows, { includeTs: rest.includes("--ratchet-ts"), includeHeuristic: rest.includes("--ratchet-heuristic") });

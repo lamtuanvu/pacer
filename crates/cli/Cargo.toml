@@ -7,6 +7,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
+default = ["core"]
+core = ["pacer-server/core"]
 test-ops = ["pacer-server/test-ops"]
 
 [dependencies]
@@ -19,7 +21,7 @@ flate2 = "1"
 url = "2"
 tokio.workspace = true
 jiff = "0.2.38"
-pacer-server = { path = "../server" }
+pacer-server = { path = "../server", default-features = false }
 pacer-session-host = { path = "../session-host" }
 
 [build-dependencies]

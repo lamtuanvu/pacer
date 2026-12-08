@@ -1,4 +1,4 @@
-use crate::core_exec::{CoreMissing, child_env, exec_core, resolve_core};
+use crate::core_exec::{CoreMissing, CoreMode, child_env, core_mode, exec_core, resolve_core};
 use std::collections::HashMap;
 
 mod guard;
@@ -76,6 +76,16 @@ pub fn main(argv: Vec<String>) -> i32 {
             }
         };
     }
+    let mode = match core_mode(&env) {
+        Ok(mode) => mode,
+        Err(error) => {
+            eprintln!("pacer: {error}");
+            return 2;
+        }
+    };
+    if mode == CoreMode::Off {
+        return run_core_off(args, &env, &exe, version);
+    }
     if !env.contains_key("PACER_CORE_ARGV")
         && !crate::core_exec::is_bundled_executable(&exe)
         && env.get("PACER_NO_SELF_REPAIR").is_none_or(|s| s != "1")
@@ -126,7 +136,7 @@ pub fn main(argv: Vec<String>) -> i32 {
             // Only the exact transport forms run natively; usage, help and errors stay the core's.
             let words: Vec<&str> = args.iter().map(String::as_str).collect();
             if words == ["api", "--stdio"] {
-                pacer_server::run_stdio_blocking(core, env)
+                pacer_server::run_stdio_blocking(Some(core), env)
             } else if matches!(words.as_slice(), ["serve"] | ["serve", "--port", _]) {
                 let value = args
                     .get(2)
@@ -137,7 +147,13 @@ pub fn main(argv: Vec<String>) -> i32 {
                     Ok(port) => {
                         let mut service_argv = vec![exe.to_string_lossy().into_owned()];
                         service_argv.extend_from_slice(args);
-                        pacer_server::run_serve_blocking(core, env, port, version, service_argv)
+                        pacer_server::run_serve_blocking(
+                            Some(core),
+                            env,
+                            port,
+                            version,
+                            service_argv,
+                        )
                     }
                     Err(_) => {
                         eprintln!("pacer: invalid serve port: {value}");
@@ -156,6 +172,40 @@ pub fn main(argv: Vec<String>) -> i32 {
                 1
             }
         }
+    }
+}
+
+/// `PACER_CORE=off`: the verbs the Rust build answers itself, and exit 69 for the rest. No
+/// `pacer-core` is looked for, repaired, resolved or started on this path.
+fn run_core_off(
+    args: &[String],
+    env: &HashMap<String, String>,
+    exe: &std::path::Path,
+    version: &str,
+) -> i32 {
+    let env = child_env(env, exe);
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if words == ["api", "--stdio"] {
+        eprintln!("pacer: PACER_CORE=off, no TypeScript core");
+        pacer_server::run_stdio_blocking(None, env)
+    } else if matches!(words.as_slice(), ["serve"] | ["serve", "--port", _]) {
+        let value = args
+            .get(2)
+            .cloned()
+            .or_else(|| env.get("PACER_PORT").cloned())
+            .unwrap_or_else(|| "4317".into());
+        let Ok(port) = value.parse::<u16>() else {
+            eprintln!("pacer: invalid serve port: {value}");
+            return 2;
+        };
+        eprintln!("pacer: PACER_CORE=off, no TypeScript core");
+        let mut service_argv = vec![exe.to_string_lossy().into_owned()];
+        service_argv.extend_from_slice(args);
+        pacer_server::run_serve_blocking(None, env, port, version, service_argv)
+    } else {
+        let verb = words.first().copied().unwrap_or("(no command)");
+        eprintln!("pacer: `{verb}` is not available in this build yet (PACER_CORE=off)");
+        69
     }
 }
 

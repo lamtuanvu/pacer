@@ -1,13 +1,19 @@
 //! Supervised internal core, with a fresh credential for every generation.
 //! Its secrets reach it on stdin, never in its environment ([`core_secrets`]).
+#[cfg(feature = "core")]
 use crate::core_secrets::{self, CoreSecrets};
-use std::{collections::HashMap, io, process::Stdio, sync::Arc, time::Duration};
+use std::sync::Arc;
+#[cfg(feature = "core")]
+use std::{collections::HashMap, io, process::Stdio, time::Duration};
+#[cfg(feature = "core")]
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
+    time::{Instant, timeout},
+};
+use tokio::{
     sync::{Mutex, RwLock, oneshot},
     task::JoinHandle,
-    time::{Instant, timeout},
 };
 
 type Target = Arc<RwLock<Option<(u16, String)>>>;
@@ -17,6 +23,15 @@ pub struct CoreChild {
     task: Mutex<Option<JoinHandle<()>>>,
 }
 impl CoreChild {
+    /// Core-off: no child is ever started and no generation is ever announced,
+    /// so [`CoreChild::target`] stays `None` for the life of the service.
+    pub fn off() -> Self {
+        Self {
+            target: Arc::new(RwLock::new(None)),
+            stop: Mutex::new(None),
+            task: Mutex::new(None),
+        }
+    }
     #[cfg(test)]
     pub(super) fn unavailable() -> Self {
         Self {
@@ -25,6 +40,20 @@ impl CoreChild {
             task: Mutex::new(None),
         }
     }
+    pub async fn target(&self) -> Option<(u16, String)> {
+        self.target.read().await.clone()
+    }
+    pub async fn shutdown(&self) {
+        if let Some(stop) = self.stop.lock().await.take() {
+            let _ = stop.send(());
+        }
+        if let Some(task) = self.task.lock().await.take() {
+            let _ = task.await;
+        }
+    }
+}
+#[cfg(feature = "core")]
+impl CoreChild {
     /// `owner_key` is the native plugin owner's credential, for every generation.
     pub fn spawn(
         core: Vec<String>,
@@ -164,19 +193,10 @@ impl CoreChild {
             task: Mutex::new(Some(task)),
         }
     }
-    pub async fn target(&self) -> Option<(u16, String)> {
-        self.target.read().await.clone()
-    }
-    pub async fn shutdown(&self) {
-        if let Some(stop) = self.stop.lock().await.take() {
-            let _ = stop.send(());
-        }
-        if let Some(task) = self.task.lock().await.take() {
-            let _ = task.await;
-        }
-    }
 }
+#[cfg(feature = "core")]
 struct ControlGuard(Option<JoinHandle<()>>);
+#[cfg(feature = "core")]
 impl Drop for ControlGuard {
     fn drop(&mut self) {
         if let Some(task) = &self.0 {
@@ -184,9 +204,11 @@ impl Drop for ControlGuard {
         }
     }
 }
+#[cfg(feature = "core")]
 fn start(core: &[String], env: &HashMap<String, String>) -> io::Result<Child> {
     command(core, env)?.spawn()
 }
+#[cfg(feature = "core")]
 fn command(core: &[String], env: &HashMap<String, String>) -> io::Result<Command> {
     let (program, args) = core
         .split_first()
@@ -208,6 +230,7 @@ fn command(core: &[String], env: &HashMap<String, String>) -> io::Result<Command
     core_secrets::announce(&mut command);
     Ok(command)
 }
+#[cfg(feature = "core")]
 async fn terminate(child: &mut Child) {
     if let Some(pid) = child.id() {
         let _ = Command::new("kill")
@@ -221,6 +244,7 @@ async fn terminate(child: &mut Child) {
 }
 
 #[cfg(test)]
+#[cfg(feature = "core")]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;

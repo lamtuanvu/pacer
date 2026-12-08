@@ -69,6 +69,14 @@ impl Heartbeat {
     }
 }
 
+/// Core-off: there is no core to probe, so the service reports itself alive once a second.
+pub async fn run_off(heartbeat: Arc<Heartbeat>) {
+    loop {
+        heartbeat.beat();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
 /// Probes the current core generation once a second until the task is aborted.
 pub async fn run(core: Arc<CoreChild>, heartbeat: Arc<Heartbeat>) {
     let client: Client<HttpConnector, Body> = Client::builder(TokioExecutor::new()).build_http();

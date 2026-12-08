@@ -46,6 +46,8 @@ pub(crate) fn hello_body(version: u8, core_build: Option<&Value>) -> io::Result<
 
 /// The core's build descriptor, read with `--pacer-component-descriptor` on first use.
 pub(crate) struct CoreBuild<'a> {
+    /// False in core-off mode: there is no core to ask, so the descriptor is absent.
+    pub(crate) enabled: bool,
     /// The core answers hello itself (scoped work or a forwarding override).
     pub(crate) forward_hello: bool,
     pub(crate) program: &'a str,
@@ -57,6 +59,9 @@ impl CoreBuild<'_> {
     pub(crate) async fn get(&self) -> Option<&Value> {
         self.value
             .get_or_init(|| async {
+                if !self.enabled {
+                    return None;
+                }
                 // A hung core must not hold hello and every request behind it.
                 let output = tokio::time::timeout(
                     std::time::Duration::from_secs(2),

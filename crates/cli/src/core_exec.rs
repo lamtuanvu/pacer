@@ -16,6 +16,33 @@ pub enum CoreMissing {
     Bundled,
 }
 
+/// Whether this process runs with the TypeScript core (`PACER_CORE`, read once per process).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreMode {
+    On,
+    Off,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CoreModeError {
+    #[error("PACER_CORE must be `on` or `off`, not `{0}`")]
+    Invalid(String),
+    #[error("PACER_CORE=on needs a build with the `core` feature")]
+    NotBuilt,
+}
+
+/// `PACER_CORE=off|on`. Unset means on in a build with the `core` feature and off in one without.
+pub fn core_mode(env: &HashMap<String, String>) -> Result<CoreMode, CoreModeError> {
+    let built = cfg!(feature = "core");
+    match env.get("PACER_CORE").map(String::as_str) {
+        None | Some("") => Ok(if built { CoreMode::On } else { CoreMode::Off }),
+        Some("off") => Ok(CoreMode::Off),
+        Some("on") if built => Ok(CoreMode::On),
+        Some("on") => Err(CoreModeError::NotBuilt),
+        Some(other) => Err(CoreModeError::Invalid(other.to_owned())),
+    }
+}
+
 pub fn is_bundled_executable(exe: &Path) -> bool {
     let resolved = exe.canonicalize().unwrap_or_else(|_| exe.to_path_buf());
     let parts: Vec<_> = resolved
@@ -86,6 +113,21 @@ pub fn exec_core(core: &[String], args: &[String], env: &HashMap<String, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn core_mode_reads_the_switch() {
+        let env = |v: &str| HashMap::from([("PACER_CORE".to_owned(), v.to_owned())]);
+        assert_eq!(core_mode(&env("off")).ok(), Some(CoreMode::Off));
+        assert!(core_mode(&env("maybe")).is_err());
+        let unset = core_mode(&HashMap::new()).ok();
+        assert_eq!(
+            unset,
+            Some(if cfg!(feature = "core") {
+                CoreMode::On
+            } else {
+                CoreMode::Off
+            })
+        );
+    }
     #[test]
     fn child_environment_does_not_forward_parent_native_authority_claims() {
         let env = HashMap::from([("PACER_INTERNAL_NATIVE_BOOTSTRAP".into(), "untrusted".into())]);

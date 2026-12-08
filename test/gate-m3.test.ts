@@ -4,7 +4,7 @@ import { dirname, join, relative } from "node:path";
 import { tmpDir } from "./helpers";
 import { maskRust } from "../scripts/gate/forward-terms";
 import {
-  collect, compareRows, main, parseRaises, raiseValuesFromBody, renderReport, rustNonTest, selectiveDeclared, selectiveMismatch, type RowId,
+  collect, compareRows, main, parseRaises, raiseValuesFromBody, renderReport, rustNonTest, selectiveDeclared, selectiveMismatch, sliceForwards, type RowId,
 } from "../scripts/gate/m3";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "gate-m3");
@@ -627,4 +627,40 @@ test("a squash message with a mid-body raise is accepted on the push path only",
   commit(root, squash, { "src/serve/http.ts": "setInterval(a, 1);\nnew Worker(u);\n" });
   expect(main(["--ratchet", "--against", "HEAD~1", "--root", root])).toBe(0);
   expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(1);
+});
+
+const ledgerTree = (slices: Record<string, string>, ops: { name: string; status: string }[]) => tree({
+  "crates/server/src/op_slices.json": JSON.stringify(slices),
+  "docs/testing/m2-ledger/area.json": JSON.stringify({ area: "x", operations: ops }),
+});
+
+test("sliceForwards counts forwarded and selective operations per delivery slice", () => {
+  const root = ledgerTree(
+    { "a.get": "S1", "a.set": "S1", "b.run": "S6", "c.x": "S5" },
+    [{ name: "a.get", status: "native" }, { name: "a.set", status: "selective" }, { name: "b.run", status: "forwarded" }, { name: "c.x", status: "native" }],
+  );
+  expect(sliceForwards(root)).toEqual([
+    { slice: "S1", forwarded: 0, selective: 1, ops: ["a.set"] },
+    { slice: "S5", forwarded: 0, selective: 0, ops: [] },
+    { slice: "S6", forwarded: 1, selective: 0, ops: ["b.run"] },
+  ]);
+});
+
+test("--slices --slice S1 fails while an S1 operation still reaches the core and passes once none does", () => {
+  const dirty = ledgerTree({ "a.set": "S1" }, [{ name: "a.set", status: "selective" }]);
+  expect(main(["--slices", "--slice", "S1", "--root", dirty])).toBe(1);
+  const clean = ledgerTree({ "a.set": "S1" }, [{ name: "a.set", status: "native" }]);
+  expect(main(["--slices", "--slice", "S1", "--root", clean])).toBe(0);
+  expect(main(["--slices", "--root", dirty])).toBe(0);
+});
+
+test("an operation with no slice is a gate error", () => {
+  const root = ledgerTree({}, [{ name: "a.set", status: "native" }]);
+  expect(() => sliceForwards(root)).toThrow(/no entry in crates\/server\/src\/op_slices.json/);
+  expect(main(["--slices", "--root", root])).toBe(1);
+});
+
+test("the checked-in slice table places every ledger operation", () => {
+  const counts = sliceForwards(REPO);
+  expect(counts.length).toBeGreaterThan(0);
 });

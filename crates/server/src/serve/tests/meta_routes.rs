@@ -60,6 +60,7 @@ async fn listener(dir: &tempfile::TempDir, core: Arc<core_child::CoreChild>) -> 
         forward_hello: false,
         forward_snapshot: false,
         forward_session_exchange: false,
+        core_off: false,
     });
     let task = tokio::spawn(async move {
         let _ = axum::serve(

@@ -47,6 +47,7 @@ pub use pacer_machine_ops::client_ops::client_stays_forwarded;
 use pacer_machine_ops::machine_identity;
 pub(crate) use pacer_task_ops::session_lifecycle_ops;
 mod meta_ops;
+pub(crate) mod op_slice;
 pub(crate) use pacer_config_ops::p8_bridge_ops;
 pub(crate) use pacer_core_bridge::msg_write_sync;
 pub(crate) use pacer_messaging_ops::msg_ops;

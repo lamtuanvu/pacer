@@ -51,6 +51,7 @@ async fn front_door_without_core() -> (
         forward_hello: false,
         forward_snapshot: false,
         forward_session_exchange: false,
+        core_off: false,
     });
     let server = tokio::spawn(async move {
         axum::serve(

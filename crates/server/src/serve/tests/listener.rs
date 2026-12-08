@@ -48,6 +48,7 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
         forward_hello: false,
         forward_snapshot: false,
         forward_session_exchange: false,
+        core_off: false,
     });
     let server = tokio::spawn(async move {
         axum::serve(
@@ -185,6 +186,7 @@ async fn host_effects_bridge_to_core_over_http() {
         forward_hello: false,
         forward_snapshot: false,
         forward_session_exchange: false,
+        core_off: false,
     });
     let server = tokio::spawn(async move {
         axum::serve(
@@ -291,6 +293,7 @@ async fn public_listener_forwards_to_available_core() {
         forward_hello: false,
         forward_snapshot: false,
         forward_session_exchange: false,
+        core_off: false,
     });
     let server = tokio::spawn(async move {
         axum::serve(
@@ -400,6 +403,7 @@ async fn v2_responses_carry_deprecation_headers_and_v3_does_not() {
         forward_hello: false,
         forward_snapshot: false,
         forward_session_exchange: false,
+        core_off: false,
     });
     let server = tokio::spawn(async move {
         axum::serve(
@@ -503,6 +507,7 @@ async fn attachments_upload_list_download_and_delete_with_the_core_stopped() {
         forward_hello: false,
         forward_snapshot: false,
         forward_session_exchange: false,
+        core_off: false,
     });
     let server = tokio::spawn(async move {
         axum::serve(
@@ -627,6 +632,7 @@ async fn work_grant_scoped_serve_never_answers_meta_routes_natively() {
         forward_hello: false,
         forward_snapshot: false,
         forward_session_exchange: false,
+        core_off: false,
     });
     let server = tokio::spawn(async move {
         axum::serve(

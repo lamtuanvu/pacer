@@ -7,6 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
+default = ["core"]
+# The TypeScript core: its child process, its bridge clients and its forwarding hop.
+# Off, the door never spawns it; S8 deletes the feature.
+core = []
 test-ops = ["pacer-config-ops/test-ops", "pacer-core-bridge/test-ops"]
 
 [dependencies]

@@ -1,23 +1,33 @@
 //! Streaming HTTP forwarding to the current core generation.
 use super::auth::AuthKind;
+#[cfg(feature = "core")]
+use axum::body::to_bytes;
 use axum::{
-    body::{Body, to_bytes},
+    body::Body,
     http::{Request, StatusCode},
     response::{IntoResponse, Response},
 };
+#[cfg(feature = "core")]
 use http_body_util::BodyExt;
+#[cfg(feature = "core")]
 use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::TokioExecutor,
 };
 
+/// Marks a response that stands for "the TypeScript core is not reachable". In
+/// core-off mode the listener rewrites it into the typed `unavailable` error.
+#[derive(Clone, Copy)]
+pub struct CoreUnavailable;
+
 /// One pooled client, so requests reuse loopback connections to the core.
+#[cfg(feature = "core")]
 fn client() -> &'static Client<HttpConnector, Body> {
     static CLIENT: std::sync::OnceLock<Client<HttpConnector, Body>> = std::sync::OnceLock::new();
     CLIENT.get_or_init(|| Client::builder(TokioExecutor::new()).build_http())
 }
 pub fn unavailable(app: bool) -> Response {
-    if app {
+    let mut response = if app {
         (
             StatusCode::BAD_GATEWAY,
             axum::response::Html("<!doctype html><p>pacer core is restarting\n</p>"),
@@ -25,7 +35,14 @@ pub fn unavailable(app: bool) -> Response {
             .into_response()
     } else {
         (StatusCode::BAD_GATEWAY, "pacer core is restarting\n").into_response()
-    }
+    };
+    response.extensions_mut().insert(CoreUnavailable);
+    response
+}
+/// Without the `core` feature there is no hop to make.
+#[cfg(not(feature = "core"))]
+pub async fn forward(_req: Request<Body>, _target: (u16, String), _auth: AuthKind) -> Response {
+    unavailable(false)
 }
 pub fn headers(
     headers: &mut axum::http::HeaderMap,
@@ -57,6 +74,7 @@ pub fn headers(
     );
     Ok(())
 }
+#[cfg(feature = "core")]
 pub async fn forward(mut req: Request<Body>, target: (u16, String), auth: AuthKind) -> Response {
     let app = req.uri().path().starts_with("/app/");
     let path = req.uri().path();
@@ -104,6 +122,7 @@ pub async fn forward(mut req: Request<Body>, target: (u16, String), auth: AuthKi
 }
 
 #[cfg(test)]
+#[cfg(feature = "core")]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;

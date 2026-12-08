@@ -2,6 +2,7 @@ use crate::core_secrets::{self, CoreSecrets};
 use crate::native::{call_native, service_registry};
 use crate::serve::meta_routes::{CoreBuild, hello_body, hello_version};
 use crate::stdio_events::{StdioEvents, snapshot as native_snapshot};
+use crate::stdio_off;
 use crate::stdio_plugins::{self, Done, Line, Ownership, PluginLink};
 use pacer_foundation::{
     Ctx,
@@ -1234,7 +1235,7 @@ async fn forward_output<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(
 }
 
 /// Build the runtime only when the CLI selects the stdio transport.
-pub fn run_stdio_blocking(core: Vec<String>, env: HashMap<String, String>) -> i32 {
+pub fn run_stdio_blocking(core: Option<Vec<String>>, env: HashMap<String, String>) -> i32 {
     match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -1253,7 +1254,7 @@ pub fn run_stdio_blocking(core: Vec<String>, env: HashMap<String, String>) -> i3
 }
 
 /// One core child per connection; forwarded lines retain their original bytes.
-pub async fn run_stdio(core: Vec<String>, env: HashMap<String, String>) -> i32 {
+pub async fn run_stdio(core: Option<Vec<String>>, env: HashMap<String, String>) -> i32 {
     match proxy(core, env).await {
         Ok(code) => code,
         Err(error) => {
@@ -1263,7 +1264,7 @@ pub async fn run_stdio(core: Vec<String>, env: HashMap<String, String>) -> i32 {
     }
 }
 
-async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i32> {
+async fn proxy(core: Option<Vec<String>>, env: HashMap<String, String>) -> io::Result<i32> {
     // A scoped session is authorized by the core alone, so nothing runs natively: a work grant,
     // an enforcement or assistant identity (API-5), or an orchestrator turn with or without its
     // run grant (API-5b).
@@ -1276,10 +1277,19 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
         || ["PACER_ENFORCEMENT_TOKEN", "PACER_ASSISTANT_GRANT"]
             .iter()
             .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()));
+    let core_off = core.is_none();
     let forward = env
         .get("PACER_FORWARD_OPS")
         .map(String::as_str)
         .unwrap_or("");
+    let forward = if core_off {
+        if !forward.is_empty() {
+            eprintln!("pacer: PACER_FORWARD_OPS is ignored when PACER_CORE=off");
+        }
+        ""
+    } else {
+        forward
+    };
     if !forward.is_empty() {
         eprintln!("pacer: PACER_FORWARD_OPS={forward}");
     }
@@ -1289,13 +1299,18 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
             .split(',')
             .map(str::trim)
             .any(|name| name == "*" || name == "hello");
-    let (program, prefix) = core
-        .split_first()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty core argv"))?;
+    let (program, prefix): (&str, &[String]) = match &core {
+        Some(argv) => argv
+            .split_first()
+            .map(|(program, prefix)| (program.as_str(), prefix))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty core argv"))?,
+        None => ("", &[]),
+    };
     let sync_id = hex::encode(rand::random::<[u8; 32]>());
     let sync_key = hex::encode(rand::random::<[u8; 32]>());
     let (sync_tx, mut sync_rx) = tokio::sync::mpsc::unbounded_channel();
     let core_build = CoreBuild {
+        enabled: !core_off,
         forward_hello,
         program,
         prefix,
@@ -1340,6 +1355,28 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
     let out = Arc::new(Mutex::new(tokio::io::stdout()));
     let events = StdioEvents::start(Arc::clone(&out), ctx.clone());
     let session = async {
+        if core_off {
+            // No child: the door writes to a sink that answers `unavailable`.
+            let (lines, replies) = tokio::sync::mpsc::unbounded_channel();
+            let pump =
+                stdio_off::spawn_replies(replies, Arc::clone(&out), sync_id.clone(), sync_tx);
+            let incoming = forward_input(
+                BufReader::new(tokio::io::stdin()),
+                stdio_off::OffCore::new(lines),
+                &out,
+                &ctx,
+                &registry,
+                (&sync_id, &sync_key, &mut sync_rx),
+                &core_build,
+                &mut plugins,
+                &events,
+                scoped_work,
+            )
+            .await;
+            // The sink is dropped with `forward_input`; let the pump flush what is queued.
+            let _ = pump.await;
+            return incoming.map(|()| 0);
+        }
         let mut command = Command::new(program);
         host_socket
             .apply(command.args(prefix).args(["api", "--stdio"]).envs(&env))

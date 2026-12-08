@@ -51,6 +51,7 @@ async fn listener_with_core(
         forward_hello: false,
         forward_snapshot: false,
         forward_session_exchange: false,
+        core_off: false,
     });
     let app = Router::new()
         .fallback(any(handle))

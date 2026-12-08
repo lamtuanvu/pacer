@@ -7,10 +7,12 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
+default = ["core"]
+core = ["pacer-cli/core"]
 test-ops = ["pacer-cli/test-ops"]
 
 [dependencies]
-pacer-cli = { path = "../cli" }
+pacer-cli = { path = "../cli", default-features = false }
 
 [lints]
 workspace = true

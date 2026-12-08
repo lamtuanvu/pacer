@@ -111,6 +111,8 @@ struct Listener {
     forward_hello: bool,
     forward_snapshot: bool,
     forward_session_exchange: bool,
+    /// `PACER_CORE=off`: no TypeScript core exists, so every hop to it answers `unavailable`.
+    core_off: bool,
 }
 async fn forward_plugin_read(
     state: &Listener,
@@ -126,11 +128,69 @@ async fn forward_plugin_read(
 
 async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Response {
     let v2 = deprecation::is_v2_path(req.uri().path());
+    let path = req.uri().path().to_owned();
+    let core_off = state.core_off;
     let mut response = route_request(State(state), req).await;
+    if core_off {
+        response = core_off_answer(&path, response).await;
+    }
     if v2 {
         deprecation::mark(&mut response);
     }
     response
+}
+
+/// Core-off: a response that stands for an unreachable core becomes the typed
+/// `unavailable` error naming the operation and the slice that will own it.
+async fn core_off_answer(path: &str, response: Response) -> Response {
+    let op = path
+        .strip_prefix("/v3/ops/")
+        .or_else(|| path.strip_prefix("/v2/ops/"));
+    if response
+        .extensions()
+        .get::<proxy::CoreUnavailable>()
+        .is_some()
+    {
+        let error = match op {
+            Some(op) => crate::native::op_slice::unavailable(op),
+            None => CoreError::new(
+                Code::Unavailable,
+                format!("{path} is not available in this build yet"),
+            ),
+        };
+        let mut answer = native_error(error);
+        answer
+            .headers_mut()
+            .insert("x-pacer", axum::http::HeaderValue::from_static("1"));
+        return answer;
+    }
+    if response.status() != StatusCode::SERVICE_UNAVAILABLE {
+        return response;
+    }
+    // A native handler whose bridge to the core found none answers 503 `unavailable` in its own
+    // words; keep them and add the slice that will own the op.
+    let Some(slice) = op.and_then(crate::native::op_slice::slice_of) else {
+        return response;
+    };
+    let (parts, body) = response.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 64 * 1024).await else {
+        return Response::from_parts(parts, Body::empty());
+    };
+    if let Ok(mut value) = serde_json::from_slice::<Value>(&bytes)
+        && value["error"]["code"] == "unavailable"
+        && value["error"]["data"]["slice"].is_null()
+        && value["error"].is_object()
+    {
+        value["error"]["data"] = serde_json::json!({"slice": slice});
+        let mut answer = json_headers((parts.status, axum::Json(value)).into_response());
+        for (name, header) in &parts.headers {
+            if name != "content-type" && name != "content-length" {
+                answer.headers_mut().insert(name, header.clone());
+            }
+        }
+        return answer;
+    }
+    Response::from_parts(parts, Body::from(bytes))
 }
 
 async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -> Response {
@@ -1098,8 +1158,9 @@ async fn shutdown_signal() {
     };
     tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term => {} }
 }
+/// `core` is the TypeScript core's argv, or `None` for core-off (`PACER_CORE=off`).
 pub async fn run_serve(
-    core: Vec<String>,
+    core: Option<Vec<String>>,
     mut env: HashMap<String, String>,
     port: u16,
     _version: &str,
@@ -1107,10 +1168,19 @@ pub async fn run_serve(
 ) -> io::Result<()> {
     let mut ctx = Ctx::from_env();
     let scoped_work = env.contains_key("PACER_WORK_GRANT");
+    let core_off = core.is_none();
     let forward = env
         .get("PACER_FORWARD_OPS")
         .map(String::as_str)
         .unwrap_or("");
+    let forward = if core_off {
+        if !forward.is_empty() {
+            eprintln!("pacer: PACER_FORWARD_OPS is ignored when PACER_CORE=off");
+        }
+        ""
+    } else {
+        forward
+    };
     if !forward.is_empty() {
         eprintln!("pacer: PACER_FORWARD_OPS={forward}");
     }
@@ -1150,22 +1220,40 @@ pub async fn run_serve(
     env.remove("PACER_INTERNAL_NATIVE_BOOTSTRAP");
     // The owner's credential reaches the Core child alone, on its stdin.
     let owner_key = native_host.as_ref().map(native_host::Guard::owner_key);
+    #[cfg(not(feature = "core"))]
+    let _ = &owner_key;
     #[cfg(target_os = "macos")]
-    let native =
-        native_context::NativeContext::prepare(&ctx.pacer_home, port, &core, _version, &_argv)?;
+    let native = match &core {
+        Some(argv) => {
+            native_context::NativeContext::prepare(&ctx.pacer_home, port, argv, _version, &_argv)?
+        }
+        None => None,
+    };
     #[cfg(target_os = "macos")]
     let _native_socket_watch = native.as_ref().map(|native| native.spawn_socket_watch());
     if std::env::var("PACER_SERVE_ANNOUNCE").as_deref() == Ok("1") {
         println!("{}", serde_json::json!({"port":port}));
     }
     crate::core_process::record_serve(&env);
-    #[cfg(target_os = "macos")]
-    let core = Arc::new(match &native {
-        Some(native) => core_child::CoreChild::spawn_native(core, env, owner_key, native.clone()),
-        None => core_child::CoreChild::spawn(core, env, owner_key),
+    let core = Arc::new(match core {
+        None => core_child::CoreChild::off(),
+        #[cfg(feature = "core")]
+        Some(argv) => {
+            #[cfg(target_os = "macos")]
+            let child = match &native {
+                Some(native) => {
+                    core_child::CoreChild::spawn_native(argv, env, owner_key, native.clone())
+                }
+                None => core_child::CoreChild::spawn(argv, env, owner_key),
+            };
+            #[cfg(not(target_os = "macos"))]
+            let child = core_child::CoreChild::spawn(argv, env, owner_key);
+            child
+        }
+        // A build without the core feature has nothing to start.
+        #[cfg(not(feature = "core"))]
+        Some(_) => core_child::CoreChild::off(),
     });
-    #[cfg(not(target_os = "macos"))]
-    let core = Arc::new(core_child::CoreChild::spawn(core, env, owner_key));
     if let Some(host) = &native_host {
         let core = core.clone();
         let link = move || {
@@ -1193,7 +1281,12 @@ pub async fn run_serve(
         move || base.at_now()
     };
     let beats = Arc::new(heartbeat::Heartbeat::new());
-    let probe = tokio::spawn(heartbeat::run(core.clone(), beats.clone()));
+    let probe = if core_off {
+        // No core to probe: the service itself is the only thing health can speak for.
+        tokio::spawn(heartbeat::run_off(beats.clone()))
+    } else {
+        tokio::spawn(heartbeat::run(core.clone(), beats.clone()))
+    };
     let radio = discovery::Radio::spawn(
         core.clone(),
         discovery::RadioOptions {
@@ -1218,6 +1311,7 @@ pub async fn run_serve(
         forward_hello,
         forward_snapshot,
         forward_session_exchange,
+        core_off,
     });
     let app = Router::new()
         .route("/v3/ops/mode.hold", any(refresh_after_mode))
@@ -1263,7 +1357,7 @@ pub async fn run_serve(
     Ok(())
 }
 pub fn run_serve_blocking(
-    core: Vec<String>,
+    core: Option<Vec<String>>,
     env: HashMap<String, String>,
     port: u16,
     version: &str,

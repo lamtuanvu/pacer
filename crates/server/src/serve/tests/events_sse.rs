@@ -36,6 +36,7 @@ async fn listener(home: &std::path::Path, forwarded: bool) -> (u16, tokio::task:
         forward_hello: false,
         forward_snapshot: false,
         forward_session_exchange: false,
+        core_off: false,
     });
     let app = Router::new().fallback(any(handle)).with_state(state);
     let server = tokio::spawn(async move {

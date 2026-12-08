@@ -1,0 +1,152 @@
+//! Core-off stdio: the channel the door would write to the TypeScript core is
+//! an in-process sink that answers instead. A forwarded request line gets the
+//! typed `unavailable` error naming its slice; a bridge request (`_internal.*`)
+//! gets an error reply on the sync channel, so its native caller fails fast
+//! instead of waiting for a core that does not exist.
+use serde_json::{Value, json};
+use std::{
+    io,
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
+};
+use tokio::{
+    io::{AsyncWrite, AsyncWriteExt},
+    sync::{Mutex, mpsc},
+    task::JoinHandle,
+};
+
+/// The write half the stdio door sees in place of the core child's stdin.
+pub(crate) struct OffCore {
+    pending: Vec<u8>,
+    lines: mpsc::UnboundedSender<Vec<u8>>,
+}
+
+impl OffCore {
+    pub(crate) fn new(lines: mpsc::UnboundedSender<Vec<u8>>) -> Self {
+        Self {
+            pending: Vec::new(),
+            lines,
+        }
+    }
+}
+
+impl AsyncWrite for OffCore {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.pending.extend_from_slice(buf);
+        while let Some(end) = self.pending.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=end).collect();
+            // A closed receiver means the connection is ending; the line has nowhere to go.
+            let _ = self.lines.send(line);
+        }
+        Poll::Ready(Ok(buf.len()))
+    }
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// How a line written toward the (absent) core is answered.
+enum Reply {
+    /// A client request: the answer goes to stdout.
+    Client(Value),
+    /// A bridge request: the answer goes to the door's sync channel.
+    Bridge(Value),
+    /// A notification or a plugin-link frame: nothing is waiting for it.
+    None,
+}
+
+fn reply_for(line: &[u8], sync_id: &str) -> Reply {
+    let Ok(request) = serde_json::from_slice::<Value>(line) else {
+        return Reply::None;
+    };
+    let (Some(id), Some(method)) = (
+        request.get("id"),
+        request.get("method").and_then(Value::as_str),
+    ) else {
+        return Reply::None;
+    };
+    if method.starts_with("_internal.") {
+        let bridge = id
+            .as_str()
+            .and_then(|id| id.strip_prefix(sync_id))
+            .and_then(|rest| rest.strip_prefix(':'));
+        // Plugin-link frames carry a `p` id; they have their own timeout.
+        return match bridge {
+            Some(rest) if !rest.starts_with('p') => Reply::Bridge(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": crate::native::op_slice::unavailable_rpc(method),
+            })),
+            _ => Reply::None,
+        };
+    }
+    Reply::Client(json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": crate::native::op_slice::unavailable_rpc(method),
+    }))
+}
+
+/// Answers every line the door writes toward the core until the sink is dropped.
+pub(crate) fn spawn_replies(
+    mut lines: mpsc::UnboundedReceiver<Vec<u8>>,
+    out: Arc<Mutex<tokio::io::Stdout>>,
+    sync_id: String,
+    sync: mpsc::UnboundedSender<Value>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Some(line) = lines.recv().await {
+            match reply_for(&line, &sync_id) {
+                Reply::None => {}
+                Reply::Bridge(value) => {
+                    let _ = sync.send(value);
+                }
+                Reply::Client(value) => {
+                    let Ok(mut bytes) = serde_json::to_vec(&value) else {
+                        continue;
+                    };
+                    bytes.push(b'\n');
+                    let mut out = out.lock().await;
+                    if out.write_all(&bytes).await.is_err() || out.flush().await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_forwarded_request_gets_the_slice() {
+        let line = br#"{"jsonrpc":"2.0","id":7,"method":"host.list","params":{}}"#;
+        let Reply::Client(value) = reply_for(line, "abc") else {
+            panic!("expected a client reply");
+        };
+        assert_eq!(value["id"], 7);
+        assert_eq!(value["error"]["data"]["slice"], "S5");
+        assert_eq!(value["error"]["data"]["code"], "unavailable");
+    }
+
+    #[test]
+    fn bridge_requests_reply_on_the_sync_channel_and_plugin_frames_are_dropped() {
+        let bridge =
+            br#"{"jsonrpc":"2.0","id":"abc:0123","method":"_internal.account-list.parts"}"#;
+        assert!(matches!(reply_for(bridge, "abc"), Reply::Bridge(_)));
+        let plugin = br#"{"jsonrpc":"2.0","id":"abc:p0123","method":"_internal.plugins"}"#;
+        assert!(matches!(reply_for(plugin, "abc"), Reply::None));
+        let notification = br#"{"jsonrpc":"2.0","method":"hello","params":{}}"#;
+        assert!(matches!(reply_for(notification, "abc"), Reply::None));
+    }
+}
