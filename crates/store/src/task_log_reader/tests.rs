@@ -12,7 +12,7 @@ fn write(home: &Path, value: &Value) {
     fs::rename(tmp, dir.join(format!("{ID}.json"))).unwrap();
 }
 #[test]
-fn json_only_home_requires_shared_import_without_creating_state() {
+fn json_only_home_requires_the_import_without_creating_state() {
     let home = tempfile::tempdir().unwrap();
     write(home.path(), &record(Value::Null, "running"));
     let reader = TaskLogReader::open(home.path()).unwrap();
@@ -21,9 +21,31 @@ fn json_only_home_requires_shared_import_without_creating_state() {
         Err(StoreError::CompatibilityRequired)
     ));
     assert!(!home.path().join("state").exists());
+    // A writer's open runs the one-time import; the reader then sees the task.
+    drop(TaskStore::open(home.path()).unwrap());
+    assert_eq!(reader.read(ID).unwrap().unwrap()["state"], "running");
 }
 #[test]
-fn unchanged_sqlite_reads_avoid_writers_but_changed_json_requires_compatibility() {
+fn a_fresh_home_without_tasks_or_a_database_reads_no_task() {
+    let home = tempfile::tempdir().unwrap();
+    let reader = TaskLogReader::open(home.path()).unwrap();
+    assert!(reader.read(ID).unwrap().is_none());
+    assert!(!home.path().join("state").exists());
+    assert!(!home.path().join("tasks").exists());
+}
+#[test]
+fn a_fresh_store_without_a_tasks_directory_reads_its_rows() {
+    let home = tempfile::tempdir().unwrap();
+    let mut store = TaskStore::open(home.path()).unwrap();
+    assert!(!home.path().join("tasks").exists());
+    let reader = TaskLogReader::open(home.path()).unwrap();
+    assert!(reader.read(ID).unwrap().is_none());
+    store.insert(&record(json!(2), "running"), 1000.0).unwrap();
+    assert_eq!(reader.read(ID).unwrap().unwrap()["state"], "running");
+    assert!(!home.path().join("tasks").exists());
+}
+#[test]
+fn reads_follow_sqlite_and_ignore_json_written_after_the_import() {
     let home = tempfile::tempdir().unwrap();
     let mut store = TaskStore::open(home.path()).unwrap();
     store.insert(&record(json!(2), "running"), 1000.0).unwrap();
@@ -40,17 +62,10 @@ fn unchanged_sqlite_reads_avoid_writers_but_changed_json_requires_compatibility(
         .unwrap()
         .execute_batch("ROLLBACK")
         .unwrap();
+    // SQLite is the only record: a JSON copy written later is never read.
     write(home.path(), &record(json!(3), "done"));
-    assert!(matches!(
-        reader.read(ID),
-        Err(StoreError::CompatibilityRequired)
-    ));
-    // Request paths no longer import on every access (Task 5); reconcile
-    // explicitly, the same contract a periodic reconcile relies on, before
-    // the JSON-only write is visible to either reader.
-    store.reconcile_json().unwrap();
-    assert_eq!(store.read(ID).unwrap().unwrap()["state"], "done");
-    assert_eq!(reader.read(ID).unwrap().unwrap()["state"], "done");
+    assert_eq!(reader.read(ID).unwrap().unwrap()["state"], "running");
+    assert_eq!(store.read(ID).unwrap().unwrap()["state"], "running");
 }
 #[test]
 fn linked_state_directory_and_sqlite_companions_are_refused() {
@@ -75,22 +90,16 @@ fn linked_state_directory_and_sqlite_companions_are_refused() {
 #[test]
 fn native_store_import_accepts_bun_negative_mtime_and_untyped_sqlite_mtime() {
     let home = tempfile::tempdir().unwrap();
+    write(home.path(), &record(json!(2), "done"));
     let mut store = TaskStore::open(home.path()).unwrap();
-    store.insert(&record(json!(2), "done"), 1000.0).unwrap();
+    assert_eq!(store.read(ID).unwrap().unwrap()["rev"], 2);
     store
         .connection()
         .unwrap()
         .execute_batch("UPDATE tasks SET json_mtime='legacy'")
         .unwrap();
-    drop(store);
-    assert_eq!(
-        TaskStore::open(home.path())
-            .unwrap()
-            .read(ID)
-            .unwrap()
-            .unwrap()["rev"],
-        2
-    );
+    // An untyped json_mtime never lets an equal revision replace the row.
+    assert_eq!(store.reconcile_json().unwrap(), 0);
     let path = home.path().join(format!("tasks/{ID}.json"));
     File::open(&path)
         .unwrap()
@@ -111,12 +120,6 @@ fn native_store_import_accepts_bun_negative_mtime_and_untyped_sqlite_mtime() {
         .parse::<f64>()
         .unwrap();
     assert_eq!(mtime_ms(&path).unwrap(), expected);
-    assert_eq!(
-        TaskStore::open(home.path())
-            .unwrap()
-            .read(ID)
-            .unwrap()
-            .unwrap()["rev"],
-        2
-    );
+    store.reconcile_json().unwrap();
+    assert_eq!(store.read(ID).unwrap().unwrap()["rev"], 2);
 }

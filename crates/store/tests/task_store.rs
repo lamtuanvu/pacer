@@ -65,14 +65,8 @@ fn schema_write_read_filters_and_cas() {
                 & 0o777,
             0o700
         );
-        assert_eq!(
-            fs::metadata(dir.path().join("tasks"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o700
-        );
+        // SQLite is the only record: no `tasks/` directory is created (A5).
+        assert!(!dir.path().join("tasks").exists());
     }
     assert!(is_task_id(ID));
     assert!(!is_task_id("t-20261101-184223-ea3g"));
@@ -138,15 +132,19 @@ fn schema_write_read_filters_and_cas() {
             .is_empty()
     );
     let version = store.version().unwrap();
+    let running = store
+        .update(ID, 1, 1999.0, |v| v["state"] = json!("running"))
+        .unwrap();
+    assert_eq!(running["rev"], 2);
     let changed = store
-        .update(ID, 1, 2000.0, |v| {
-            v["state"] = json!("done");
+        .update(ID, 2, 2000.0, |v| {
+            v["state"] = json!("stopped");
             v["review"] = json!({"at":2001.0});
             v["live"] = json!({"pid":42});
         })
         .unwrap();
     assert_eq!(store.list_live().unwrap().len(), 1);
-    assert_eq!(changed["rev"], 2);
+    assert_eq!(changed["rev"], 3);
     assert_eq!(changed["settledAt"], 2000.0);
     assert_eq!(
         store.read(ID).unwrap().unwrap()["futureField"],
@@ -167,12 +165,13 @@ fn schema_write_read_filters_and_cas() {
         )
         .unwrap();
     assert_eq!(first, 2000.0);
+    // `reattach` (stopped -> running) leaves the settled states.
     let reopened = store
-        .update(ID, 2, 2003.0, |v| v["state"] = json!("running"))
+        .update(ID, 3, 2003.0, |v| v["state"] = json!("running"))
         .unwrap();
     assert!(reopened.get("settledAt").is_none());
     let resettled = store
-        .update(ID, 3, 2004.0, |v| v["state"] = json!("failed"))
+        .update(ID, 4, 2004.0, |v| v["state"] = json!("failed"))
         .unwrap();
     assert_eq!(resettled["settledAt"], 2004.0);
     let first: f64 = store
@@ -197,10 +196,9 @@ fn schema_write_read_filters_and_cas() {
             .len(),
         1
     );
-    let json: Value =
-        serde_json::from_slice(&fs::read(dir.path().join(format!("tasks/{ID}.json"))).unwrap())
-            .unwrap();
-    assert_eq!(json, resettled);
+    assert_eq!(store.read(ID).unwrap().unwrap(), resettled);
+    // No JSON copy is written (A5).
+    assert!(!dir.path().join(format!("tasks/{ID}.json")).exists());
 }
 
 #[test]
@@ -274,8 +272,6 @@ fn update_without_change_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = TaskStore::open(dir.path()).unwrap();
     store.insert(&task(), 1000.0).unwrap();
-    let json_path = dir.path().join(format!("tasks/{ID}.json"));
-    let before_mtime = fs::metadata(&json_path).unwrap().modified().unwrap();
     let before_version = store.version().unwrap();
     let state = task()["state"].as_str().unwrap().to_owned();
     let returned = store
@@ -284,15 +280,11 @@ fn update_without_change_writes_nothing() {
     assert_eq!(returned["rev"], 1);
     let after = store.read(ID).unwrap().unwrap();
     assert_eq!(after["rev"], 1);
-    assert_eq!(
-        fs::metadata(&json_path).unwrap().modified().unwrap(),
-        before_mtime
-    );
     assert_eq!(store.version().unwrap(), before_version);
 
     // A real change still writes and bumps the revision as before.
     let changed = store
-        .update(ID, 1, 2001.0, |v| v["state"] = json!("done"))
+        .update(ID, 1, 2001.0, |v| v["state"] = json!("running"))
         .unwrap();
     assert_eq!(changed["rev"], 2);
 }
@@ -340,6 +332,7 @@ fn json_import_revision_and_external_invalidation() {
     assert_ne!(first.version().unwrap(), version);
     assert_eq!(first.read(ID).unwrap().unwrap()["unknown"], "kept");
     std::thread::sleep(Duration::from_millis(2));
+    fs::create_dir_all(dir.path().join("tasks")).unwrap();
     let mut older = task();
     older["rev"] = json!(1);
     older["unknown"] = json!("stale");
@@ -353,9 +346,8 @@ fn json_import_revision_and_external_invalidation() {
         dir.path().join(format!("tasks/{ID}.json")),
     )
     .unwrap();
-    // Request paths no longer import JSON on every access (Task 5); an
-    // explicit reconcile is required to observe another binary's JSON-only
-    // write. The stale (lower) revision loses the SQL upsert's rev guard.
+    // Opens never import again after the one-time import; only an explicit
+    // reconcile reads JSON. The stale (lower) revision loses the rev guard.
     assert_eq!(first.reconcile_json().unwrap(), 0);
     assert_eq!(first.read(ID).unwrap().unwrap()["unknown"], "kept");
     std::thread::sleep(Duration::from_millis(2));
@@ -413,6 +405,12 @@ fn opening_an_unrelated_home_is_not_blocked_by_a_busy_import() {
     let seed = tempfile::tempdir().unwrap();
     let mut seed_store = TaskStore::open(seed.path()).unwrap();
     seed_store.insert(&task(), 1000.0).unwrap();
+    // As a TypeScript release leaves it: never versioned, so A imports once.
+    seed_store
+        .connection()
+        .unwrap()
+        .execute_batch("PRAGMA user_version=0")
+        .unwrap();
     drop(seed_store);
     let dir = tempfile::tempdir().unwrap();
     let home_a = dir.path().join("a");
@@ -465,36 +463,21 @@ fn opening_an_unrelated_home_is_not_blocked_by_a_busy_import() {
 }
 
 #[test]
-fn second_open_in_process_skips_import() {
+fn a_second_open_never_imports_json_again() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().to_path_buf();
     let mut first = TaskStore::open(&home).unwrap();
     first.insert(&task(), 1000.0).unwrap();
-    // Write a newer revision straight to disk, bypassing TaskStore entirely
-    // (stands in for an older binary writing JSON only).
+    // A newer revision written straight to disk (an older binary's JSON-only write).
     let mut newer = task();
     newer["rev"] = json!(5);
     newer["unknown"] = json!("second-open");
-    let temp = home.join("tasks/second-open.tmp");
-    fs::write(&temp, serde_json::to_vec(&newer).unwrap()).unwrap();
-    // Capture the original file's timestamp before overwriting so it can be
-    // restored on the replacement below.
-    let original_mtime = fs::metadata(home.join(format!("tasks/{ID}.json")))
-        .unwrap()
-        .modified()
-        .unwrap();
-    fs::rename(&temp, home.join(format!("tasks/{ID}.json"))).unwrap();
-    // A replacement written within the same clock tick keeps the replaced
-    // file's coarse mtime (a few ms on Linux), so pin it exactly: only the
-    // changed inode may reveal the rewrite.
-    fs::File::options()
-        .write(true)
-        .open(home.join(format!("tasks/{ID}.json")))
-        .unwrap()
-        .set_modified(original_mtime)
-        .unwrap();
-    // A second open in this process, same (path, inode): no import runs, so
-    // the stale SQL row (rev 1) is still what is read.
+    fs::create_dir_all(home.join("tasks")).unwrap();
+    fs::write(
+        home.join(format!("tasks/{ID}.json")),
+        serde_json::to_vec(&newer).unwrap(),
+    )
+    .unwrap();
     let mut second = TaskStore::open(&home).unwrap();
     assert_eq!(second.read(ID).unwrap().unwrap()["rev"], 1);
     assert_eq!(second.reconcile_json().unwrap(), 1);
@@ -503,128 +486,37 @@ fn second_open_in_process_skips_import() {
 }
 
 #[test]
-fn scan_over_unchanged_files_writes_nothing() {
-    // A store whose SQL row, like TypeScript's, records only the copy's
-    // json_mtime: from a fresh Rust process's point of view every file is an
-    // unseen copy trusted through the json_mtime shortcut.
+fn importing_copies_the_rows_already_hold_changes_no_row() {
+    // A home a TypeScript release wrote: each row records its copy's mtime.
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().to_path_buf();
+    fs::create_dir_all(home.join("tasks")).unwrap();
+    fs::write(
+        home.join(format!("tasks/{ID}.json")),
+        serde_json::to_vec(&task()).unwrap(),
+    )
+    .unwrap();
     {
-        let mut first = TaskStore::open(&home).unwrap();
-        first.insert(&task(), 1000.0).unwrap();
+        let mut store = TaskStore::open(&home).unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute_batch("PRAGMA user_version=0")
+            .unwrap();
     }
-    // Replace the database file (as a reset or restore would, new inode) so
-    // the store below must rebuild its per-file memory from scratch.
-    fs::copy(
-        home.join("state/tasks.db"),
-        home.join("state/replacement.tmp"),
-    )
-    .unwrap();
-    fs::remove_file(home.join("state/tasks.db")).unwrap();
-    for suffix in ["-wal", "-shm"] {
-        let _ = fs::remove_file(home.join(format!("state/tasks.db{suffix}")));
-    }
-    fs::rename(
-        home.join("state/replacement.tmp"),
-        home.join("state/tasks.db"),
-    )
-    .unwrap();
-    // A read-only onlooker distinguishes real SQLite writes from reads.
-    let onlooker = rusqlite::Connection::open(home.join("state/tasks.db")).unwrap();
-    let data_version_before: i64 = onlooker
-        .query_row("PRAGMA data_version", [], |r| r.get(0))
+    let changes_before: i64 = rusqlite::Connection::open(home.join("state/tasks.db"))
+        .unwrap()
+        .query_row("SELECT count(*) FROM task_changes", [], |r| r.get(0))
         .unwrap();
     let mut store = TaskStore::open(&home).unwrap();
-    // The first open's scan trusted every unseen copy whose mtime the row
-    // records: it parsed no JSON and wrote no ALTER, no marker update, nothing.
-    let writes_before: i64 = store
+    let changes_after: i64 = store
         .connection()
         .unwrap()
-        .query_row("SELECT total_changes()", [], |r| r.get(0))
+        .query_row("SELECT count(*) FROM task_changes", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(writes_before, 0);
-    // An explicit full scan over the unchanged copies reconciles nothing and
-    // still writes nothing.
+    assert_eq!(changes_after, changes_before);
     assert_eq!(store.reconcile_json().unwrap(), 0);
-    let writes_after: i64 = store
-        .connection()
-        .unwrap()
-        .query_row("SELECT total_changes()", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(writes_after, writes_before);
-    let data_version_after: i64 = onlooker
-        .query_row("PRAGMA data_version", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(data_version_after, data_version_before);
     assert_eq!(store.read(ID).unwrap().unwrap()["rev"], 1);
-
-    // The same-tick rewrite that round #825 missed: a replacement pinned to
-    // the recorded mtime looks reconciled to the row alone, but the file's
-    // remembered (mtime, inode) signature reveals it and the next scan
-    // imports it. The import is real work: only now does the store write.
-    let original_mtime = fs::metadata(home.join(format!("tasks/{ID}.json")))
-        .unwrap()
-        .modified()
-        .unwrap();
-    let mut newer = task();
-    newer["rev"] = json!(2);
-    let temp = home.join("tasks/scan.tmp");
-    fs::write(&temp, serde_json::to_vec(&newer).unwrap()).unwrap();
-    fs::rename(&temp, home.join(format!("tasks/{ID}.json"))).unwrap();
-    fs::File::options()
-        .write(true)
-        .open(home.join(format!("tasks/{ID}.json")))
-        .unwrap()
-        .set_modified(original_mtime)
-        .unwrap();
-    assert_eq!(store.reconcile_json().unwrap(), 1);
-    assert_eq!(store.read(ID).unwrap().unwrap()["rev"], 2);
-}
-
-#[test]
-fn guard_rejected_file_is_remembered_and_not_reread() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().to_path_buf();
-    let mut store = TaskStore::open(&home).unwrap();
-    store.insert(&task(), 1000.0).unwrap();
-    // A replacement carrying the same revision, pinned to the row's exact
-    // json_mtime: the upsert's guard rejects it (no newer revision, no newer
-    // mtime), but the scan must still remember the file it opened.
-    let json_path = home.join(format!("tasks/{ID}.json"));
-    let recorded_mtime = fs::metadata(&json_path).unwrap().modified().unwrap();
-    let mut same = task();
-    same["unknown"] = json!("same-revision");
-    let temp = home.join("tasks/reject.tmp");
-    fs::write(&temp, serde_json::to_vec(&same).unwrap()).unwrap();
-    fs::rename(&temp, &json_path).unwrap();
-    fs::File::options()
-        .write(true)
-        .open(&json_path)
-        .unwrap()
-        .set_modified(recorded_mtime)
-        .unwrap();
-    assert_eq!(store.reconcile_json().unwrap(), 0);
-    assert!(store.read(ID).unwrap().unwrap().get("unknown").is_none());
-    // Age the row's json_mtime with plain SQL: if the next scan reread the
-    // file, the guard would now accept it and upgrade the row's json_mtime.
-    let onlooker = rusqlite::Connection::open(home.join("state/tasks.db")).unwrap();
-    onlooker
-        .execute(
-            "UPDATE tasks SET json_mtime=? WHERE id=?",
-            rusqlite::params![0.0f64, ID],
-        )
-        .unwrap();
-    store.reconcile_json().unwrap();
-    let json_mtime: Option<f64> = onlooker
-        .query_row("SELECT json_mtime FROM tasks WHERE id=?", [ID], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(
-        json_mtime,
-        Some(0.0),
-        "the scan reread a file whose rejection it already remembered"
-    );
 }
 
 #[test]
@@ -634,6 +526,11 @@ fn failed_first_import_is_retried_on_the_next_open() {
     let seed = tempfile::tempdir().unwrap();
     let mut source = TaskStore::open(seed.path()).unwrap();
     source.insert(&task(), 1000.0).unwrap();
+    source
+        .connection()
+        .unwrap()
+        .execute_batch("PRAGMA user_version=0")
+        .unwrap();
     drop(source);
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().to_path_buf();
@@ -666,24 +563,18 @@ fn failed_first_import_is_retried_on_the_next_open() {
 }
 
 #[test]
-fn an_empty_database_imports_even_when_its_path_and_inode_were_seen() {
+fn json_written_after_the_import_is_not_read_on_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().to_path_buf();
     TaskStore::open(&home).unwrap();
-    // Stands in for a database recreated at a reused inode (common on Linux):
-    // the (path, inode) pair is already known but the table holds no tasks.
+    fs::create_dir_all(home.join("tasks")).unwrap();
     fs::write(
-        home.join("tasks/empty.tmp"),
+        home.join(format!("tasks/{ID}.json")),
         serde_json::to_vec(&task()).unwrap(),
     )
     .unwrap();
-    fs::rename(
-        home.join("tasks/empty.tmp"),
-        home.join(format!("tasks/{ID}.json")),
-    )
-    .unwrap();
     let mut store = TaskStore::open(&home).unwrap();
-    assert_eq!(store.read(ID).unwrap().unwrap()["rev"], 1);
+    assert!(store.read(ID).unwrap().is_none());
 }
 
 #[test]
@@ -692,6 +583,7 @@ fn open_after_inode_change_imports() {
     let home = dir.path().to_path_buf();
     TaskStore::open(&home).unwrap();
     // A JSON-only task, written directly (no SQL row at all yet).
+    fs::create_dir_all(home.join("tasks")).unwrap();
     fs::write(
         home.join("tasks/new.tmp"),
         serde_json::to_vec(&task()).unwrap(),
@@ -735,7 +627,7 @@ fn open_creates_change_log_objects() {
     assert_eq!(seq_after_insert, 1);
     // A real update (state change) logs a second row; a no-op does not.
     store
-        .update(ID, 1, 1000.0, |v| v["state"] = json!("done"))
+        .update(ID, 1, 1000.0, |v| v["state"] = json!("running"))
         .unwrap();
     let rows_after_update: i64 = store
         .connection()
@@ -744,7 +636,7 @@ fn open_creates_change_log_objects() {
         .unwrap();
     assert_eq!(rows_after_update, 2);
     store
-        .update(ID, 2, 1000.0, |v| v["state"] = json!("done"))
+        .update(ID, 2, 1000.0, |v| v["state"] = json!("running"))
         .unwrap();
     let rows_after_noop: i64 = store
         .connection()
@@ -849,6 +741,7 @@ fn old_schema_migrates_and_replaced_database_reopens() {
 fn import_rejects_each_invalid_record_branch_and_defaults_missing_revision() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = TaskStore::open(dir.path()).unwrap();
+    fs::create_dir_all(dir.path().join("tasks")).unwrap();
     let variants: Vec<Value> = vec![
         json!({"id":"wrong"}),
         {
@@ -900,8 +793,8 @@ fn import_rejects_each_invalid_record_branch_and_defaults_missing_revision() {
         let temp = dir.path().join(format!("tasks/{id}.tmp"));
         fs::write(&temp, serde_json::to_vec(&value).unwrap()).unwrap();
         fs::rename(temp, dir.path().join(format!("tasks/{id}.json"))).unwrap();
-        // Request paths no longer import on every access (Task 5); reconcile
-        // explicitly to exercise each invalid-record rejection branch.
+        // Opens import only once; reconcile explicitly to exercise each
+        // invalid-record rejection branch.
         store.reconcile_json().unwrap();
         assert!(
             store.read(&id).unwrap().is_none(),
@@ -928,6 +821,7 @@ fn archive_restore_round_trip_collision_and_private_modes() {
     settled["settledAt"] = json!(1100.0);
     settled["review"] = json!({"at":1100.0});
     store.insert(&settled, 1100.0).unwrap();
+    fs::create_dir_all(dir.path().join("tasks")).unwrap();
     let log = dir.path().join(format!("tasks/{ID}.log"));
     let note = dir.path().join(format!("tasks/{ID}.md"));
     fs::write(&log, b"log text\nlog text\n").unwrap();
@@ -944,6 +838,8 @@ fn archive_restore_round_trip_collision_and_private_modes() {
     assert!(!log.exists());
     assert!(!note.exists());
     assert!(archive.join(format!("{ID}.log.gz")).exists());
+    // No JSON copy is written into the archive (A5).
+    assert!(!archive.join(format!("{ID}.json")).exists());
     assert_eq!(store.read(ID).unwrap().unwrap()["archived"], true);
     assert!(store.list(&TaskFilter::default()).unwrap().is_empty());
     assert_eq!(
@@ -963,7 +859,6 @@ fn archive_restore_round_trip_collision_and_private_modes() {
             archive.clone(),
             archive.join(format!("{ID}.log.gz")),
             archive.join(format!("{ID}.md")),
-            archive.join(format!("{ID}.json")),
         ] {
             let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(
@@ -1015,7 +910,7 @@ fn retention_keeps_live_worktree_and_rejects_archive_collision() {
         store.prune(1, false, 100_000.0),
         Err(StoreError::Conflict)
     ));
-    assert!(dir.path().join(format!("tasks/{ID}.json")).exists());
+    assert!(!dir.path().join(format!("tasks/{ID}.json")).exists());
     assert_eq!(store.read(ID).unwrap().unwrap()["archived"], Value::Null);
 }
 
@@ -1028,6 +923,7 @@ fn failed_sql_commit_after_archive_rename_keeps_both_copies() {
     settled["settledAt"] = json!(1100.0);
     settled["dismissed"] = json!(true);
     store.insert(&settled, 1100.0).unwrap();
+    fs::create_dir_all(dir.path().join("tasks")).unwrap();
     let log = dir.path().join(format!("tasks/{ID}.log"));
     fs::write(&log, b"survives failure").unwrap();
     store.connection().unwrap().execute_batch("CREATE TRIGGER block_archive BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'injected failure'); END;").unwrap();
@@ -1070,6 +966,7 @@ fn failed_sql_commit_during_restore_keeps_archive_and_restored_files() {
     settled["settledAt"] = json!(1100.0);
     settled["dismissed"] = json!(true);
     store.insert(&settled, 1100.0).unwrap();
+    fs::create_dir_all(dir.path().join("tasks")).unwrap();
     let log = dir.path().join(format!("tasks/{ID}.log"));
     fs::write(&log, b"restore failure data").unwrap();
     let result = store.prune(1, false, 100_000.0).unwrap();
@@ -1090,12 +987,10 @@ fn failed_sql_commit_during_restore_keeps_archive_and_restored_files() {
         true
     );
     raw.execute_batch("DROP TRIGGER block_restore").unwrap();
-    // Recovery from a crash between the JSON rename and the SQL commit is an
-    // explicit reconcile now (Task 5), not an automatic import on every read:
-    // the spec's recovery guarantee runs at the next process's open, and this
-    // same-process store already claimed its one import.
-    store.reconcile_json().unwrap();
-    assert!(store.read(ID).unwrap().unwrap().get("archived").is_none());
+    // SQLite is the only record: the failed commit leaves the task archived,
+    // with both the restored files and the archive kept. No JSON stands in.
+    assert_eq!(store.read(ID).unwrap().unwrap()["archived"], true);
+    assert!(!dir.path().join(format!("tasks/{ID}.json")).exists());
 }
 
 #[test]

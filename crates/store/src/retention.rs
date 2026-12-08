@@ -34,8 +34,11 @@ pub struct PrunedTask {
     pub bytes_saved: i64,
 }
 
+/// Run artifacts retention moves. The task's own JSON copy (`<id>.json`) is not
+/// one: imported JSON is never written, renamed or deleted (design §3.3, A5).
 fn artifact_name(id: &str, name: &str) -> bool {
     name.starts_with(&format!("{id}."))
+        && name != format!("{id}.json")
         && [".log", ".md", ".bundle", ".json"]
             .iter()
             .any(|ext| name.ends_with(ext))
@@ -43,7 +46,13 @@ fn artifact_name(id: &str, name: &str) -> bool {
 
 fn artifacts(dir: &Path, id: &str, archived: bool) -> Result<Vec<String>> {
     let mut names = Vec::new();
-    for entry in fs::read_dir(dir)? {
+    // A home created after the JSON import ends may have no `tasks/` at all.
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(names),
+        Err(e) => return Err(e.into()),
+    };
+    for entry in entries {
         let name = entry?.file_name().to_string_lossy().into_owned();
         let base = if archived {
             name.strip_suffix(".gz").unwrap_or(&name)
@@ -388,9 +397,6 @@ impl TaskStore {
                 let mut files = Vec::new();
                 for name in &names {
                     sigs.push((name.clone(), signature(&archive.join(name))?));
-                    if name == &format!("{id}.json") {
-                        continue;
-                    }
                     let target_name = name.strip_suffix(".gz").unwrap_or(name);
                     let target = stage_dir.join(target_name);
                     if name.ends_with(".log.gz") {
@@ -413,7 +419,7 @@ impl TaskStore {
                                 return Err(StoreError::Conflict);
                             }
                         }
-                        for name in files.iter().chain(std::iter::once(&format!("{id}.json"))) {
+                        for name in &files {
                             if exists(&task_dir.join(name))? {
                                 return Err(StoreError::Conflict);
                             }

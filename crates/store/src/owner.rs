@@ -1,0 +1,283 @@
+//! The service's owner of `tasks.db` (design §3.2, §3.3).
+//!
+//! One writer thread owns the read-write [`TaskStore`]; every write the owner
+//! runs is a closure executed there, one at a time. Four `query_only`
+//! connections serve reads in parallel. A [`ChangeNotifier`] is bumped after
+//! each local commit, and a watcher polls `PRAGMA data_version` every 250 ms so
+//! commits from other connections and processes wake waiters too.
+//!
+//! Only `pacer serve` installs an owner (one per home per process). Other
+//! processes, and request paths whose callers still need a `TaskStore`, use a
+//! short-lived `TaskStore::open` with the same pragmas; SQLite serialises them.
+use crate::{StoreError, TaskStore};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Condvar, LazyLock, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+type Result<T> = std::result::Result<T, StoreError>;
+type Job = Box<dyn FnOnce(&mut TaskStore) + Send>;
+
+/// Readers in the pool (design §3.3).
+pub const READERS: usize = 4;
+/// How often the watcher polls `PRAGMA data_version`.
+pub const DATA_VERSION_POLL: Duration = Duration::from_millis(250);
+
+fn poisoned() -> StoreError {
+    StoreError::Io(std::io::Error::other("task store owner lock poisoned"))
+}
+
+/// A monotonic change counter waiters can block on.
+#[derive(Debug, Default)]
+pub struct ChangeNotifier {
+    seq: Mutex<u64>,
+    changed: Condvar,
+}
+
+impl ChangeNotifier {
+    pub fn seq(&self) -> u64 {
+        *self.seq.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub fn bump(&self) {
+        let mut seq = self.seq.lock().unwrap_or_else(|e| e.into_inner());
+        *seq += 1;
+        self.changed.notify_all();
+    }
+    /// Blocks until the counter passes `seen` or `timeout` elapses; returns the counter.
+    pub fn wait_after(&self, seen: u64, timeout: Duration) -> u64 {
+        let deadline = Instant::now() + timeout;
+        let mut seq = self.seq.lock().unwrap_or_else(|e| e.into_inner());
+        while *seq <= seen {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            seq = self
+                .changed
+                .wait_timeout(seq, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        *seq
+    }
+}
+
+struct Pool {
+    idle: Mutex<Vec<Connection>>,
+    returned: Condvar,
+}
+
+pub struct StoreOwner {
+    home: PathBuf,
+    jobs: Mutex<Option<mpsc::Sender<Job>>>,
+    writer: Mutex<Option<JoinHandle<()>>>,
+    watcher: Mutex<Option<JoinHandle<()>>>,
+    stop: Arc<AtomicBool>,
+    pool: Pool,
+    notifier: Arc<ChangeNotifier>,
+}
+
+fn reader(path: &Path) -> Result<Connection> {
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    db.busy_timeout(Duration::from_millis(5000))?;
+    db.pragma_update(None, "query_only", "ON")?;
+    Ok(db)
+}
+
+impl StoreOwner {
+    /// Opens the store (schema, one-time JSON import, `user_version`) and starts
+    /// the writer and the `data_version` watcher.
+    pub fn open(home: impl AsRef<Path>) -> Result<Arc<Self>> {
+        let home = home.as_ref().to_path_buf();
+        let mut store = TaskStore::open(&home)?;
+        let path = home.join("state/tasks.db");
+        let idle = (0..READERS)
+            .map(|_| reader(&path))
+            .collect::<Result<Vec<_>>>()?;
+        let notifier = Arc::new(ChangeNotifier::default());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (jobs, inbox) = mpsc::channel::<Job>();
+        let writer_notifier = notifier.clone();
+        let writer = std::thread::Builder::new()
+            .name("pacer-store-writer".into())
+            .spawn(move || {
+                while let Ok(job) = inbox.recv() {
+                    let before = changes(&mut store);
+                    job(&mut store);
+                    if changes(&mut store) != before {
+                        writer_notifier.bump();
+                    }
+                }
+            })?;
+        let watch = reader(&path)?;
+        let (watch_stop, watch_notifier) = (stop.clone(), notifier.clone());
+        let watcher = std::thread::Builder::new()
+            .name("pacer-store-watch".into())
+            .spawn(move || watch_data_version(watch, &watch_stop, &watch_notifier))?;
+        Ok(Arc::new(Self {
+            home,
+            jobs: Mutex::new(Some(jobs)),
+            writer: Mutex::new(Some(writer)),
+            watcher: Mutex::new(Some(watcher)),
+            stop,
+            pool: Pool {
+                idle: Mutex::new(idle),
+                returned: Condvar::new(),
+            },
+            notifier,
+        }))
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
+    pub fn notifier(&self) -> &ChangeNotifier {
+        &self.notifier
+    }
+
+    /// Runs `write` on the writer thread and waits for its result. Writes are
+    /// serialised; a closure should touch SQLite only.
+    pub fn write<T: Send + 'static>(
+        &self,
+        write: impl FnOnce(&mut TaskStore) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let (reply, answer) = mpsc::sync_channel(1);
+        let job: Job = Box::new(move |store| {
+            let _ = reply.send(write(store));
+        });
+        self.jobs
+            .lock()
+            .map_err(|_| poisoned())?
+            .as_ref()
+            .ok_or_else(closed)?
+            .send(job)
+            .map_err(|_| closed())?;
+        answer.recv().map_err(|_| closed())?
+    }
+
+    /// Runs `read` on one of the pooled `query_only` connections.
+    pub fn read<T>(&self, read: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let db = {
+            let mut idle = self.pool.idle.lock().map_err(|_| poisoned())?;
+            loop {
+                if let Some(db) = idle.pop() {
+                    break db;
+                }
+                idle = self.pool.returned.wait(idle).map_err(|_| poisoned())?;
+            }
+        };
+        let result = read(&db);
+        if let Ok(mut idle) = self.pool.idle.lock() {
+            idle.push(db);
+        }
+        self.pool.returned.notify_one();
+        result
+    }
+
+    /// One task record, read from the pool.
+    pub fn read_task(&self, id: &str) -> Result<Option<Value>> {
+        self.read(|db| record(db, id))
+    }
+
+    /// The installed owner for `home` in this process, if any.
+    pub fn installed(home: &Path) -> Option<Arc<Self>> {
+        owners().get(home).and_then(Weak::upgrade)
+    }
+
+    /// Opens and registers the owner for `home`, or returns the one already
+    /// installed. The caller keeps the `Arc` alive for the process lifetime.
+    pub fn install(home: impl AsRef<Path>) -> Result<Arc<Self>> {
+        let home = home.as_ref().to_path_buf();
+        let mut owners = owners();
+        if let Some(owner) = owners.get(&home).and_then(Weak::upgrade) {
+            return Ok(owner);
+        }
+        let owner = Self::open(&home)?;
+        owners.insert(home, Arc::downgrade(&owner));
+        Ok(owner)
+    }
+}
+
+/// A task record by id from any connection (`None` for an unknown or malformed id).
+pub fn record(db: &Connection, id: &str) -> Result<Option<Value>> {
+    if !crate::is_task_id(id) {
+        return Ok(None);
+    }
+    let text: Option<String> = db
+        .query_row("SELECT record FROM tasks WHERE id=?", [id], |r| r.get(0))
+        .optional()?;
+    text.map(|text| crate::task::parse_record(&text))
+        .transpose()
+}
+
+/// Reads one task through the installed owner's pool, or a short-lived store.
+pub fn read_task(home: &Path, id: &str) -> Result<Option<Value>> {
+    match StoreOwner::installed(home) {
+        Some(owner) => owner.read_task(id),
+        None => TaskStore::open(home)?.read(id),
+    }
+}
+
+fn closed() -> StoreError {
+    StoreError::Io(std::io::Error::other("task store writer stopped"))
+}
+
+fn owners() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Weak<StoreOwner>>> {
+    static OWNERS: LazyLock<Mutex<HashMap<PathBuf, Weak<StoreOwner>>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    OWNERS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn changes(store: &mut TaskStore) -> i64 {
+    store
+        .connection()
+        .and_then(|db| Ok(db.query_row("SELECT total_changes()", [], |r| r.get(0))?))
+        .unwrap_or(-1)
+}
+
+fn watch_data_version(db: Connection, stop: &AtomicBool, notifier: &ChangeNotifier) {
+    let version = |db: &Connection| -> Option<i64> {
+        db.query_row("PRAGMA data_version", [], |r| r.get(0)).ok()
+    };
+    let mut last = version(&db);
+    while !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(DATA_VERSION_POLL);
+        let now = version(&db);
+        if now != last {
+            last = now;
+            notifier.bump();
+        }
+    }
+}
+
+impl Drop for StoreOwner {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        // Closing the channel ends the writer after the jobs already queued.
+        if let Ok(mut jobs) = self.jobs.lock() {
+            jobs.take();
+        }
+        for handle in [&self.writer, &self.watcher] {
+            if let Some(handle) = handle.lock().ok().and_then(|mut h| h.take()) {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "owner/tests.rs"]
+mod tests;

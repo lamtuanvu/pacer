@@ -1,5 +1,8 @@
-//! Native reads never write state. Schema setup and compatibility imports remain
-//! authoritative in the TS core; callers must forward CompatibilityRequired.
+//! Native reads never write state: no schema setup and no JSON import. A home
+//! whose one-time JSON import has not run yet (task JSON on disk, no
+//! `state/json-import.json`) answers CompatibilityRequired until a writer
+//! opens the store; a fresh home with no database and no task JSON simply has
+//! no tasks.
 use super::*;
 use rusqlite::OpenFlags;
 use std::{cell::RefCell, os::unix::fs::MetadataExt};
@@ -7,8 +10,9 @@ use std::{cell::RefCell, os::unix::fs::MetadataExt};
 struct Reader {
     db: Option<Connection>,
     identity: Option<(u64, u64)>,
-    directory_stamp: Option<String>,
     current_schema: bool,
+    /// The JSON import is known to be done (or there was nothing to import).
+    imported: bool,
 }
 
 /// Retained read-only connection. Replacement databases reopen on the next read.
@@ -89,52 +93,24 @@ impl Reader {
         Ok(Self {
             db,
             identity: before,
-            directory_stamp: None,
             current_schema,
+            imported: false,
         })
     }
     fn check_import(&mut self, home: &Path) -> Result<()> {
-        if !self.current_schema {
+        if !self.imported {
+            let done = match &self.db {
+                Some(db) if self.current_schema => json_import::done(db)?,
+                _ => false,
+            };
+            if !done && json_import::has_candidates(home)? {
+                return Err(StoreError::CompatibilityRequired);
+            }
+            self.imported = true;
+        }
+        if self.db.is_some() && !self.current_schema {
             return Err(StoreError::CompatibilityRequired);
         }
-        let dir = home.join("tasks");
-        let stamp = match directory_stamp(&dir) {
-            Ok(stamp) => stamp,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return Err(StoreError::CompatibilityRequired);
-            }
-            Err(e) => return Err(e.into()),
-        };
-        if self.directory_stamp.as_ref() == Some(&stamp) {
-            return Ok(());
-        }
-        let db = self.db.as_ref().ok_or(StoreError::CompatibilityRequired)?;
-        for entry in fs::read_dir(&dir)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            let Some(id) = name.strip_suffix(".json").filter(|id| is_task_id(id)) else {
-                continue;
-            };
-            let mtime = match mtime_ms(&entry.path()) {
-                Ok(mtime) => mtime,
-                Err(StoreError::Io(e)) if e.kind() == io::ErrorKind::NotFound => continue,
-                // Bun's stat accepts timestamps predating UNIX_EPOCH. Other
-                // metadata errors also belong to the authoritative TS import.
-                Err(_) => return Err(StoreError::CompatibilityRequired),
-            };
-            let old: Option<Option<f64>> = db
-                .query_row("SELECT json_mtime FROM tasks WHERE id=?", [id], |r| {
-                    r.get(0)
-                })
-                .optional()?;
-            if old != Some(Some(mtime)) {
-                // Do not guess whether JSON is valid, newer, or already rejected:
-                // importJson owns parsing, JS numbers and shared durable recovery.
-                return Err(StoreError::CompatibilityRequired);
-            }
-        }
-        self.directory_stamp = Some(stamp);
         Ok(())
     }
 }
@@ -154,10 +130,10 @@ impl TaskLogReader {
             *reader = Reader::open(&self.home)?;
         }
         reader.check_import(&self.home)?;
-        let db = reader
-            .db
-            .as_ref()
-            .ok_or(StoreError::CompatibilityRequired)?;
+        // No database yet: a fresh home has no tasks.
+        let Some(db) = reader.db.as_ref() else {
+            return Ok(None);
+        };
         let text: Option<String> = db
             .query_row("SELECT record FROM tasks WHERE id=?", [id], |r| r.get(0))
             .optional()?;
