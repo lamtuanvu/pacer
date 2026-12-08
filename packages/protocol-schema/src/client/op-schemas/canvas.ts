@@ -2,7 +2,7 @@ import { schema, type OpSchema } from "./types";
 import { anchorSchema, BOARD_STATUSES, boardId, COMMENT_TEXT_LIMIT, PROJECT_THREAD_LIMIT, projectId, SEND_MODES, view } from "../params/canvas";
 import { z } from "zod";
 
-// Absolute on POSIX, or on Windows a drive or UNC path: the daemon checks the same with node:path, which this package does not import.
+// A portable syntactic pre-check for clients: a POSIX root, or a Windows drive or UNC path. This package cannot import node:path, so the service enforces the platform rule (isAbsolute) on every op that takes one: canvas.project.open and create (path), canvas.project.export (out).
 const absPath = z.string().min(1).max(4096).refine(p => (p.startsWith("/") || /^(?:[A-Za-z]:[\\/]|\\\\)/.test(p)) && !p.includes("\0"), "must be an absolute path");
 const expectRev = z.number().int().nonnegative();
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
