@@ -1766,8 +1766,7 @@ pub(crate) async fn clear_old_updater_leftovers(pacer_home: &Path) -> bool {
         }
         if let Ok(output) = listed {
             let listing = String::from_utf8_lossy(&output.stdout);
-            let running = crate::service_sync::running_recovery_installations(&listing, &prefixes);
-            in_flight = crate::service_sync::unfinished_installations(pacer_home, &running, std::time::SystemTime::now());
+            in_flight = crate::service_sync::unfinished_installations(pacer_home, std::time::SystemTime::now());
             keep.extend(in_flight.iter().cloned());
             for label in crate::service_sync::recovery_labels(&listing, &prefixes) {
                 if crate::service_sync::label_installation(&label).is_some_and(|id| in_flight.iter().any(|kept| kept == id)) {
@@ -1794,7 +1793,7 @@ pub(crate) async fn clear_old_updater_leftovers(pacer_home: &Path) -> bool {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        in_flight = crate::service_sync::unfinished_installations(pacer_home, &[], std::time::SystemTime::now());
+        in_flight = crate::service_sync::unfinished_installations(pacer_home, std::time::SystemTime::now());
         keep.extend(in_flight.iter().cloned());
     }
     if !in_flight.is_empty() {

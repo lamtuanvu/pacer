@@ -963,10 +963,16 @@ mod service_restart_tests {
         assert!(connection_maintenance_accepted(false));
         assert!(!connection_maintenance_accepted(true));
         // Old update folders: kept while they may be running, never past the hard limit idle.
-        assert!(leftover_in_flight(false, false, s(599)));
-        assert!(!leftover_in_flight(false, false, s(600)));
-        assert!(leftover_in_flight(false, true, s(6000)));
-        assert!(!leftover_in_flight(true, true, s(1)));
+        assert!(leftover_in_flight(false, s(599)));
+        assert!(!leftover_in_flight(false, s(600)), "idle ten minutes: a leftover, running job or not");
+        assert!(!leftover_in_flight(true, s(1)));
+        // A plan held only on the connection (the wire `adoption-reconnect` frame) counts as an
+        // adoption: when the service drops that connection, maintenance is not ended.
+        assert!(adoption_held(false, true));
+        assert!(adoption_held(true, false));
+        assert!(!adoption_held(false, false));
+        assert!(!connection_maintenance_over(s(2), Some(false), false, adoption_held(false, true), None));
+        assert!(connection_maintenance_over(s(2), Some(false), false, adoption_held(false, false), None));
     }
 
     #[test]
@@ -1225,11 +1231,16 @@ pub fn connection_maintenance_over(
 }
 
 /// Whether an old updater's transaction folder may still be in use, so leftover cleanup
-/// leaves it: its journal is not terminal, and its recovery job runs or its files changed
-/// less than `MAINTENANCE_HARD_LIMIT` ago. Past that it is a leftover, so cleanup never
-/// waits forever.
-pub fn leftover_in_flight(finished: bool, job_running: bool, age: std::time::Duration) -> bool {
-    !finished && (job_running || age < MAINTENANCE_HARD_LIMIT)
+/// leaves it: its journal is not terminal and its files changed less than
+/// `MAINTENANCE_HARD_LIMIT` ago. Past that it is a leftover, even if its recovery job still
+/// runs (a hung job must not keep it forever), so cleanup never waits forever.
+pub fn leftover_in_flight(finished: bool, age: std::time::Duration) -> bool {
+    !finished && age < MAINTENANCE_HARD_LIMIT
+}
+
+/// An adoption hand-off is held, whether the shell holds its plan or only the connection does.
+pub fn adoption_held(shell_plan: bool, connection_plan: bool) -> bool {
+    shell_plan || connection_plan
 }
 
 /// At exit, a scheduled relaunch runs unless maintenance still holds: then an old helper owns

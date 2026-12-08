@@ -1328,19 +1328,27 @@ pub(crate) fn abandon_maintenance(app: &AppHandle) {
 }
 /// Ends every kind of maintenance. The caller holds the episode lock, so a `maintenance`
 /// arriving meanwhile starts a new episode after this instead of being wiped by it.
+///
+/// Lock order: the connection's own adoption lock (its reader calls
+/// `begin_connection_maintenance` holding it), then `shell.native` (session end holds it
+/// while reading a connection's plan), then the episode lock `connection_maintenance`, then
+/// the leaves `shell.adoption` and `shell.relaunch`. While the episode lock is held nothing
+/// takes `shell.native`, a connection's lock or `helper_launch`: read those first.
+/// The connection in `shell.native` is never dropped here: it may hold an adoption plan
+/// that session end moves into `shell.adoption`.
 fn end_maintenance_locked(shell: &Shell, episode: &mut Option<(u64, std::time::Instant)>) {
     episode.take();
     shell.launch_maintenance.store(false, Ordering::SeqCst);
     shell.maintenance.store(false, Ordering::SeqCst);
     shell.adoption.lock().unwrap().take();
-    // A dropped connection keeps its own maintenance mark, which would stop the supervisor
-    // from ever connecting again: forget it, so native update authority comes back.
-    let mut native = shell.native.lock().unwrap();
-    if native.as_ref().is_some_and(|native| !native.alive()) {
-        native.take();
-    }
-    drop(native);
     shell.wake.notify_one();
+}
+/// Whether an adoption hand-off is held: moved into the shell at session end, or still only
+/// on the connection, where the wire `adoption-reconnect` frame stores it.
+fn adoption_held(shell: &Shell) -> bool {
+    let native = shell.native.lock().unwrap().clone();
+    let on_connection = native.is_some_and(|native| native.reconnect_plan().is_some());
+    logic::adoption_held(shell.adoption.lock().unwrap().is_some(), on_connection)
 }
 /// How long ago the old helper launched this process, while it is verifiably still alive:
 /// still this process's parent (launchd, pid 1, adopts this process when it exits).
@@ -1357,9 +1365,7 @@ fn live_helper(shell: &Shell) -> Option<std::time::Duration> {
 /// in maintenance, and the service's last snapshot still shows its update transaction.
 pub(crate) fn maintenance_owner_alive(app: &AppHandle) -> bool {
     let shell = app.state::<Shell>();
-    live_helper(&shell).is_some()
-        || shell.adoption.lock().unwrap().is_some()
-        || connection_transaction_in_flight(&shell)
+    live_helper(&shell).is_some() || adoption_held(&shell) || connection_transaction_in_flight(&shell)
 }
 fn connection_transaction_in_flight(shell: &Shell) -> bool {
     let native = shell.native.lock().unwrap().clone();
@@ -1368,8 +1374,8 @@ fn connection_transaction_in_flight(shell: &Shell) -> bool {
 }
 /// The native connection put the app into maintenance (`maintenance`, or `adoption-reconnect`
 /// with `restart`). It ends on `resume`, and by itself as `logic::connection_maintenance_over`
-/// decides. A further `maintenance` joins the running episode; `adoption-reconnect` restarts
-/// its clock. Once this app's own update committed its relaunch, the frame is ignored.
+/// decides. A further `maintenance` (including the wire `adoption-reconnect` frame) joins the
+/// running episode; an accepted recovery reconnect restarts its clock. Once this app's own update committed its relaunch, the frame is ignored.
 pub(crate) fn begin_connection_maintenance(app: &AppHandle, restart: bool) {
     let shell = app.state::<Shell>();
     let (epoch, started) = {
@@ -1396,6 +1402,11 @@ pub(crate) fn begin_connection_maintenance(app: &AppHandle, restart: bool) {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             let shell = app.state::<Shell>();
+            // Read the connection and helper first: see the lock order at `end_maintenance_locked`.
+            let alive = shell.native.lock().unwrap().clone().map(|native| native.alive());
+            let helper = live_helper(&shell);
+            let in_flight = connection_transaction_in_flight(&shell);
+            let adoption = adoption_held(&shell);
             let mut episode = shell.connection_maintenance.lock().unwrap();
             if episode.map(|(current, _)| current) != Some(epoch) {
                 return;
@@ -1404,15 +1415,7 @@ pub(crate) fn begin_connection_maintenance(app: &AppHandle, restart: bool) {
                 episode.take();
                 return;
             }
-            let alive = shell.native.lock().unwrap().as_ref().map(|native| native.alive());
-            let helper = live_helper(&shell);
-            let over = logic::connection_maintenance_over(
-                started.elapsed(),
-                alive,
-                connection_transaction_in_flight(&shell),
-                shell.adoption.lock().unwrap().is_some(),
-                helper,
-            );
+            let over = logic::connection_maintenance_over(started.elapsed(), alive, in_flight, adoption, helper);
             if over {
                 desktop_log!(
                     "pacer lifecycle: the service's maintenance ended without resume (connection alive={alive:?}, helper alive={}, {} s)",

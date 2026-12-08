@@ -145,14 +145,15 @@ The same holds while an old service puts the app into maintenance for its own
 update. That maintenance ends when the service says it is done, when its
 connection to the app drops, or after three minutes (ten while the service still
 shows its update running). A hand-off of the service to the app (adoption) drops
-the connection on purpose, so it gets ten minutes from its latest reconnect. An
+the connection on purpose, so it gets ten minutes, counted again when a recovery
+reconnect is accepted. An
 install that waited past that point goes ahead and relaunches the app as usual;
 it never waits twice, and a late maintenance request cannot stop that relaunch.
 
 Cleanup leaves an old update's files alone while its transaction may still be
-running: its journal is unfinished and its recovery job runs, or the files
-changed in the last ten minutes. After that they are deleted like any other
-leftover.
+running: its journal is unfinished and its files changed in the last ten
+minutes. After that they are deleted like any other leftover, even if its
+recovery job still runs.
 
 ## The service follows the app
 

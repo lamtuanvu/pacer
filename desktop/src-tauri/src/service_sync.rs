@@ -109,23 +109,11 @@ pub fn recovery_labels(listing: &str, prefixes: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// Installations whose recovery job `launchctl list` shows running (a PID, not `-`).
-pub fn running_recovery_installations(listing: &str, prefixes: &[&str]) -> Vec<String> {
-    let running: Vec<&str> = listing
-        .lines()
-        .filter(|line| line.split('\t').next().is_some_and(|pid| pid.trim().parse::<u32>().is_ok()))
-        .collect();
-    recovery_labels(&running.join("\n"), prefixes)
-        .iter()
-        .filter_map(|label| label_installation(label).map(str::to_owned))
-        .collect()
-}
-
 /// Installations under `PACER_HOME/desktop-updates/native` with a transaction that may still
-/// be running: its journal is not terminal, and its recovery job runs or its files changed
-/// within `logic::MAINTENANCE_HARD_LIMIT` (`logic::leftover_in_flight`). Cleanup leaves these
-/// alone; after that they are leftovers like any other. Only the journal's `state` is read.
-pub fn unfinished_installations(pacer_home: &Path, running: &[String], now: std::time::SystemTime) -> Vec<String> {
+/// be running: its journal is not terminal and its files changed within
+/// `logic::MAINTENANCE_HARD_LIMIT` (`logic::leftover_in_flight`). Cleanup leaves these alone;
+/// after that they are leftovers like any other. Only the journal's `state` is read.
+pub fn unfinished_installations(pacer_home: &Path, now: std::time::SystemTime) -> Vec<String> {
     let dirs = |dir: &Path| -> Vec<PathBuf> {
         std::fs::read_dir(dir)
             .into_iter()
@@ -141,7 +129,7 @@ pub fn unfinished_installations(pacer_home: &Path, running: &[String], now: std:
             let id = path.file_name()?.to_str()?.to_owned();
             (id.len() == 64 && installation_entry(&id)).then_some((id, path))
         })
-        .filter(|(id, path)| {
+        .filter(|(_, path)| {
             dirs(path).iter().any(|transaction| {
                 let finished = transaction_finished(&transaction.join("journal.json"));
                 let changed = std::iter::once(transaction.clone())
@@ -151,7 +139,7 @@ pub fn unfinished_installations(pacer_home: &Path, running: &[String], now: std:
                 let age = changed.map_or(std::time::Duration::MAX, |changed| {
                     now.duration_since(changed).unwrap_or(std::time::Duration::ZERO)
                 });
-                crate::logic::leftover_in_flight(finished, running.contains(id), age)
+                crate::logic::leftover_in_flight(finished, age)
             })
         })
         .map(|(id, _)| id)
@@ -254,23 +242,32 @@ mod tests {
     #[test]
     fn a_transaction_still_running_is_not_a_leftover() {
         let home = tempfile::tempdir().unwrap();
-        let id = "a".repeat(64);
-        let other = "b".repeat(64);
-        let done = "c".repeat(64);
-        for (installation, state) in [(&id, "restoring"), (&other, "verifying"), (&done, "committed")] {
-            let transaction = home.path().join("desktop-updates/native").join(installation).join("tx1");
-            std::fs::create_dir_all(&transaction).unwrap();
-            std::fs::write(transaction.join("journal.json"), format!(r#"{{"state":"{state}"}}"#)).unwrap();
+        let native = home.path().join("desktop-updates/native");
+        let transaction = |id: &str| native.join(id).join("tx1");
+        let cases = [
+            ("a", Some("restoring"), true),
+            ("b", Some("verifying"), true),
+            ("c", Some("committed"), false),
+            ("d", Some("restored"), false),
+            ("e", Some("recovery-failed"), false),
+            ("f", None, true),
+        ];
+        for (letter, state, _) in cases {
+            let dir = transaction(&letter.repeat(64));
+            std::fs::create_dir_all(&dir).unwrap();
+            if let Some(state) = state {
+                std::fs::write(dir.join("journal.json"), format!(r#"{{"state":"{state}"}}"#)).unwrap();
+            }
         }
         let now = SystemTime::now();
-        // Fresh unfinished journals are in flight; a committed one is a leftover.
-        assert_eq!(unfinished_installations(home.path(), &[], now), [id.clone(), other.clone()]);
-        // Ten minutes later only the one whose recovery job still runs is kept.
+        // Fresh folders whose journal is unfinished or missing are in flight; terminal ones are
+        // leftovers at once.
+        let expected: Vec<String> =
+            cases.iter().filter(|(_, _, kept)| *kept).map(|(letter, _, _)| letter.repeat(64)).collect();
+        assert_eq!(unfinished_installations(home.path(), now), expected);
+        // Idle ten minutes, everything is a leftover, whatever its recovery job does.
         let later = now + std::time::Duration::from_secs(601);
-        assert_eq!(unfinished_installations(home.path(), std::slice::from_ref(&other), later), [other.clone()]);
-        assert!(unfinished_installations(home.path(), &[], later).is_empty());
-        let listing = format!("PID\tStatus\tLabel\n123\t0\tcom.pacer.update.{id}.tx1\n-\t0\tcom.pacer.update.{other}.tx1\n");
-        assert_eq!(running_recovery_installations(&listing, &RECOVERY_PREFIXES), [id]);
+        assert!(unfinished_installations(home.path(), later).is_empty());
     }
 
     #[test]
