@@ -45,7 +45,8 @@ test('account job bypasses a current cached Claude reading after collecting comp
  writeFileSync(join(ctx.pacerHome,'strategy.yaml'),JSON.stringify({planner:{agent:'claude-code',account:'work'},accounts:{work:{kind:'claude',home:join(ctx.home,'work')}},runners:{},routing:[]}));
  const strategy=loadStrategy(ctx),account=strategy.accounts.work;
  mkdirSync(account.home!,{recursive:true});
- mkdirSync(join(ctx.pacerHome,'cache'),{recursive:true});writeFileSync(claudeCacheFile(ctx,account),JSON.stringify({captured_at:ctx.now-100,seven_day:{used_percentage:12,resets_at:ctx.now+3600},five_hour:{used_percentage:1,resets_at:ctx.now+3600}}));
+ const {fileClaudeReading}=await import('./usage-ledger-fixtures');
+ fileClaudeReading(ctx,{seven_day:{used_percentage:12,resets_at:ctx.now+3600},five_hour:{used_percentage:1,resets_at:ctx.now+3600}},account,ctx.now-100);
  try {
   const before=await readAccountUsage(ctx,account,[]);expect(before.windows[0]?.usedPct).toBe(12);
   const job=await checkAccountUsage(ctx,'work',true,{probe:(ctx,account)=>probeClaudeUsage(ctx,account,async()=>({code:0,stdout:telemetry,stderr:'',timedOut:false}))});

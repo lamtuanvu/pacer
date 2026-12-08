@@ -45,6 +45,7 @@ import { computeStatus, type Status } from "../engine/status";
 import type { Ctx } from "../types";
 import { currentSnapshot, invalidateConsoleCache, notifyOutbox, refreshConsoleTerminals } from "../link/store";
 import { refreshAllUsage } from "../usage/refresh";
+import { sweepLedgerTmps } from "../usage/ledger";
 import { defaultPumpDeps, pumpOnce } from "../link/pump";
 import { tick as certificationTick } from "../dispatch/certification-schedule";
 import { brokerTick } from "../messaging/broker";
@@ -53,7 +54,7 @@ import { callerWake } from "./caller-wake";
 import { DEFAULT_PORT } from "./constants";
 import { writeJsonAtomic, sweepAtomicWriteTmps } from "../fsutil";
 import { sweepUsageState } from "../plugins/usage-state";
-import { pruneOrphanUsageStores } from "../usage/store";
+import { pruneLedger, removeLegacyUsageStore } from "../usage/ledger-lifecycle";
 import { backgroundWorkerEntryURL, supervisionWorkerEntryURL } from "./worker-location";
 import { startCanvasChecks } from "../canvas/check-schedule";
 export { DEFAULT_PORT } from "./constants";
@@ -85,9 +86,11 @@ export function startServer(
   resetCaptureBroker(initialCtx.pacerHome);
   void sweepUsageState(initialCtx.pacerHome);
   sweepAtomicWriteTmps(initialCtx.pacerHome);
-  // Drop usage-store files whose evidence identity no strategy under the home still has.
+  sweepLedgerTmps(initialCtx);
+  // The pre-ledger usage store is gone, and ledger files no account reads age out.
   try {
-    pruneOrphanUsageStores(initialCtx);
+    removeLegacyUsageStore(initialCtx);
+    pruneLedger({ ...initialCtx, now: Date.now() / 1000 });
   } catch { /* A missing strategy on a brand-new home is fine; the first edit seeds accounts. */ }
   const token = ensureToken(initialCtx);
   reconcileAdmissionSync(initialCtx);

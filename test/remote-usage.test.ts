@@ -13,6 +13,8 @@ import { cachedRemoteUsage, probeCodexUsage } from "../src/remote/usage";
 import { pluginRegistry } from "../src/plugins";
 import { consumeConfiguredRemoteUsage, issueConfiguredRemoteUsage, validateConfiguredRemoteUsage } from "../src/plugins/remote-usage-issuer";
 import { readAccountUsage } from "../src/usage";
+import { readLedger } from "../src/usage/ledger";
+import { accountOwners, readAccountLedger } from "../src/usage/owner";
 import { fakeSshEnv, realRun, tmpDir } from "./helpers";
 
 function session(home: string, at: number, used: number, file = "rollout-test.jsonl") {
@@ -55,6 +57,18 @@ test("probe parses the fake host session and caches the reading", async () => {
     { name: "5h", usedPct: 45, resetsAt: ctx.now - 20 + 3600 }, { name: "weekly", usedPct: 20 },
   ] });
   expect(JSON.parse(readFileSync(join(ctx.pacerHome, "cache", "remote-usage", "codex.json"), "utf8"))).toEqual({ version: 3, identity: accountEvidenceScope(s.accounts.codex).identity, sourceIdentity: JSON.stringify([host.alias, host.ssh, null]), reading, at: ctx.now });
+});
+
+test("a host reading is filed under that host's folder and the account uses the newest", async () => {
+  const { ctx, home, s, host } = fixture();
+  session(join(home, ".codex"), ctx.now - 20, 45);
+  await probeCodexUsage(ctx, host, s.accounts.codex);
+  const owners = accountOwners(ctx, s.accounts.codex, s.hosts);
+  expect(owners.map(o => o.host)).toEqual([null, "box"]);
+  expect(readLedger(ctx, "codex", owners[1].owner.id)).toMatchObject({ capturedAt: ctx.now - 20, source: "session-log" });
+  expect(readLedger(ctx, "codex", owners[0].owner.id)).toBeNull();
+  expect(readAccountLedger(ctx, s.accounts.codex, s.hosts)).toMatchObject({ capturedAt: ctx.now - 20, remoteHost: "box", windows: [{ name: "5h", usedPct: 45 }, { name: "weekly", usedPct: 20 }] });
+  expect(readAccountLedger(ctx, s.accounts.team, s.hosts).windows).toEqual([]);
 });
 
 test("probe uses the declared remote account home", async () => {

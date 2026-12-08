@@ -4,6 +4,12 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- An old usage figure now reads "Last reported 13d ago" on every screen instead of "Reading 13d old · refresh", which offered a refresh that Claude accounts never had. The Usage popover shows its refresh button only when an account has a source pacer can ask again, names who reported each figure ("Reported by Claude Code sessions", "Codex session logs", "Limits learned from failed runs"), and says when an account shares its login with another account.
+- Usage readings are read from the usage ledger everywhere, and each window is stored once ([design](docs/specs/2026-12-08-usage-ledger-design.md)). A usage source that fails to answer no longer turns a recent reading into "Historical usage" or makes the account an uncertain choice: the failure is reported beside the reading, which keeps its own age. The same window is no longer listed two or three times. A Claude Code session in a folder pacer does not list now shows the budget of the account signed in to the same login. An account with no reading reports `freshness: "unknown"` and `stale: false` (it was `"historical"` and `true`); `account.list` diagnostics add `owner` (`kind`, `shared`) and, for Claude accounts, `unlinkedOwners`.
+- A Claude Code session in a config folder pacer does not know no longer overwrites the default Claude account's usage. Its limits are saved for the account that is signed in to the same Claude login, or for no account, and the status line no longer prints "unknown CLAUDE_CONFIG_DIR; using the default Claude account". This is the first step of the usage ledger ([design](docs/specs/2026-12-08-usage-ledger-design.md)): every usage reading is saved once per login under `usage/` in the pacer home.
+
 ## [0.22.1] - 2026-12-08
 
 ### Changed
@@ -12,6 +18,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Fixed
 
+- The plugin crates changed by protocol 1.13.0 get new versions, so the release can publish them to crates.io: each protocol crate and `pacer-plugin-protocol` move up one minor version, and `pacer-plugin` goes to 0.8.0.
 - The assistant's context list opens upward when there is no room below it, instead of being cut off under the composer of an expanded sheet.
 - A tooltip no longer stays open after a click leaves focus on its button, and Escape with a tooltip shown closes only the tooltip.
 - A list item with code in it (a task id, a setup step) lost its bullet in the assistant and wherever pacer shows formatted text: the item clipped its own overflow, which hides an outside bullet. Long code still scrolls within the line.

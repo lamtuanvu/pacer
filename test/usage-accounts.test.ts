@@ -1,4 +1,5 @@
 import { afterEach as afterUsageFixture } from "bun:test";
+import { fileClaudeReading } from "./usage-ledger-fixtures";
 import { fakeCtx, cleanupUsageFixtures } from "./usage-plugin-fixtures";
 afterUsageFixture(cleanupUsageFixtures);
 import { expect, test } from "bun:test";
@@ -60,14 +61,14 @@ routing:
   expect(existsSync(join(ctx.pacerHome, "cache", "claude-rate-limits.json"))).toBe(true);
 });
 
-test("unknown Claude folder falls back to the default cache with a recorded visible warning", async () => {
+test("an unknown Claude folder is never filed under the default account and shows no warning", async () => {
   const ctx = fakeCtx({ env: { CLAUDE_CONFIG_DIR: "/unknown-account" } });
   mkdirSync(ctx.pacerHome, { recursive: true });
   await Bun.write(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\nproviders:\n  claude-code: {}\n");
   const line = await statusLine(ctx, JSON.stringify({ rate_limits: limits }));
-  const data = await Bun.file(join(ctx.pacerHome, "cache", "claude-rate-limits.json")).json();
-  expect(data.warning).toContain("unknown CLAUDE_CONFIG_DIR");
-  expect(line).toContain("unknown CLAUDE_CONFIG_DIR");
+  expect(existsSync(join(ctx.pacerHome, "cache", "claude-rate-limits.json"))).toBe(false);
+  expect(line).not.toContain("CLAUDE_CONFIG_DIR");
+  expect(line).not.toContain("Warning");
 });
 
 async function orcaCtx() {
@@ -192,9 +193,7 @@ test("a native default runner limit does not exhaust a different account", async
   const {markExhausted} = await import("../src/usage/reactive");
   const ctx = fakeCtx();
   const s = strategy(ctx.home);
-  await Bun.write(join(ctx.pacerHome, "cache", "claude-rate-limits.claude-work.json"), JSON.stringify({
-    ...limits, captured_at: ctx.now,
-  }));
+  fileClaudeReading(ctx, limits, s.accounts["claude-work"]);
   markExhausted(ctx, "claude-code", ctx.now + 3600, {manual:true});
   const st = await computeStatus(ctx, s, {profile: null});
   expect(st.accounts.find(a => a.name === "claude-code")?.verdict).toBe("EXHAUSTED");

@@ -4,7 +4,8 @@ import type { Ctx, UsageWindow } from "../types";
 import type { EligibilityDecision, Evidence } from "../evidence/types";
 import { limitObservation, readMarks } from "../usage/reactive";
 import { accountEvidenceScope, readEvidence } from "../core/evidence";
-import { emptyEvidence, evidenceFact, reconcileEvidence } from "../engine/evidence";
+import { emptyEvidence, evidenceFact, readingEvidence, reconcileEvidence } from "../engine/evidence";
+import { readAccountLedger } from "../usage/owner";
 import { evaluateEligibility } from "../engine/eligibility";
 import { EXHAUSTED_PCT } from "../engine/verdict";
 import { readBlocked } from "./blocked";
@@ -65,6 +66,12 @@ export function executorGuard(ctx: Ctx, s: Strategy | undefined, id: string): Ex
       { name: "limit", usedPct: 100, resetsAt: limit.until, lengthS: LIMIT_WINDOW_LENGTH_S, paced: false }));
   }
   const budgetPolicy = JSON.stringify([account.weeklyUsd, account.weeklyTokens]);
+  // Measured windows are not stored with the evidence; they come straight from the usage ledger (a local file read).
+  // The same lifetime boundary the stored evidence keeps: a reading from before the account was removed does not count.
+  const measured = readingEvidence(scope, readAccountLedger(ctx, account, s.hosts), account.usage).budget
+    .filter(f => snapshot.retiredAt === undefined || f.observedAt !== null && f.observedAt > snapshot.retiredAt);
+  incoming.budget.push(...measured.map(f => f.source === "metered"
+    ? evidenceFact(f.scope, f.source, f.observedAt, f.validUntil, f.reason, f.value, budgetPolicy) : f));
   const evidence = reconcileEvidence(snapshot.evidence.facts, incoming, ctx.now, budgetPolicy);
   evidence.facts.budget = evidence.facts.budget.filter(f => f.source !== "metered" || f.budgetPolicy === budgetPolicy);
   const decision = evaluateEligibility({ now: ctx.now,

@@ -79,6 +79,8 @@ export interface UsageReading {
   source?: UsageSource;
   remoteHost?: string;
   error?: string;
+  /** Internal to the usage reader: when the source was last asked. Never part of a returned reading. */
+  collectedAt?: number;
   /** The CoreError code behind `error`, when the read threw one. */
   errorCode?: string;
   spendUsd?: number; // 7-day spend for the account's model, from opencode stats

@@ -8,6 +8,8 @@ import { rateLimitObservation, readingFromObservation } from "../usage/codex";
 import { pluginRegistry } from "../plugins";
 import { issueConfiguredRemoteUsage } from "../plugins/remote-usage-issuer";
 import { HOST_RUNNER_METHODS } from "../plugins/host-runner-protocol";
+import { writeLedger } from "../usage/ledger";
+import { codexFolderOwner, remoteCodexFolder } from "../usage/owner";
 
 const cachePath = (ctx: Ctx, account: string) => join(ctx.pacerHome, "cache", "remote-usage", `${account}.json`);
 const origin = (host: HostCfg, account: AccountCfg) => JSON.stringify([host.alias, host.ssh, host.accounts[account.name]?.home ?? null]);
@@ -48,6 +50,11 @@ export async function probeCodexUsage(ctx: Ctx, host: HostCfg, account: AccountC
       writeJsonAtomic(cachePath(ctx, account.name), { version: 3, identity: accountEvidenceScope(account).identity,
         sourceIdentity: origin(host, account), reading, at: ctx.now });
     }
+    // The same reading, filed in the usage ledger under this host's folder.
+    try {
+      writeLedger(ctx, "codex", codexFolderOwner(host.alias, remoteCodexFolder(host, account)),
+        { capturedAt: reading.capturedAt!, source: reading.source ?? "session-log", windows: reading.windows.filter(w => w.name !== "limit") });
+    } catch { /* filing must not fail a probe that succeeded */ }
     return reading;
   } catch { return null; }
 }

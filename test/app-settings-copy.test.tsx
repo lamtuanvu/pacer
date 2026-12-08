@@ -35,7 +35,7 @@ test('all rendered budget and overview captions round fractional percentages', (
 test('weekly copy keeps a meter but omits compact pace and engine strings', () => {
   // The "This week" cell quotes the executor's record through usageView (ADR 0030).
   expect(usageView(usageStateFor({ usedPct: 81.45, window: 'weekly', verdict: 'ON_PACE' }, snap.at ?? 1000), snap.at ?? 1000).figure).toBe('81%');
-  expect(usageView(usageStateFor({ usedPct: 81, window: 'weekly', stale: true }, snap.at ?? 1000), snap.at ?? 1000).freshness).toBe('Reading 26h old · refresh');
+  expect(usageView(usageStateFor({ usedPct: 81, window: 'weekly', stale: true }, snap.at ?? 1000), snap.at ?? 1000).freshness).toBe('Last reported 1d ago');
   expect(usageView(usageStateFor({ usedPct: null, window: 'weekly', verdict: 'UNMETERED' }, snap.at ?? 1000), snap.at ?? 1000).figure).toBe('Unmetered');
   const reset = (snap.at ?? 1800000000) + 2 * 86400; // a reset inside the next seven days keeps its weekday
   expect(usageView(usageStateFor({ usedPct: 81, window: 'weekly', resetsAt: reset, verdict: 'ON_PACE' }, snap.at ?? 1000), snap.at ?? 1000).reset).toMatch(/^resets \w{3} \d{2}:\d{2}$/);
@@ -131,8 +131,8 @@ test('Dispatcher shows one friendly executor identity without raw ids', () => {
 });
 
  test('stale account copy gives one readable age or a refresh instruction', () => {
-  expect(usageView(usageStateFor({ usedPct: 28, stale: true, capturedAt: snap.at - 113 * 3600 }, snap.at), snap.at).freshness).toBe('Reading 113h old · refresh');
-  expect(usageView(usageStateFor({ usedPct: 28, stale: true, capturedAt: null }, snap.at), snap.at).freshness).toBe('Reading of unknown age · refresh');
+  expect(usageView(usageStateFor({ usedPct: 28, stale: true, capturedAt: snap.at - 113 * 3600 }, snap.at), snap.at).freshness).toBe('Last reported 4d ago');
+  expect(usageView(usageStateFor({ usedPct: 28, stale: true, capturedAt: null }, snap.at), snap.at).freshness).toBe('Last reported at an unknown time');
  });
 
  test('Dispatcher rows use board readiness and a short reason', () => {
