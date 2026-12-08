@@ -70,7 +70,7 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
         ("GET", "/app/missing.js", bearer, "404"),
         ("GET", "/app/missing.js/", bearer, "404"),
         ("GET", "/v3/attachments", bearer, "404"),
-        ("GET", "/v2/hello", bearer, "502"),
+        ("GET", "/v2/tasks", bearer, "502"),
         (
             "GET",
             "/v3/tasks/one/session",
@@ -500,6 +500,70 @@ async fn attachments_upload_list_download_and_delete_with_the_core_stopped() {
     )
     .await;
     assert!(listing.ends_with("[]"), "{listing}");
+    core.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn work_grant_scoped_serve_never_answers_meta_routes_natively() {
+    // Core refuses every non-op route with 403 not_allowed in a work-grant scoped
+    // serve (src/api/http.ts handleV2), so the native hello, snapshot and session
+    // exchange must not answer there; with Core down they reach the final hop.
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::with(
+        dir.path().into(),
+        dir.path().join("pacer"),
+        Default::default(),
+        1_800_000_000.0,
+    );
+    let core = Arc::new(core_child::CoreChild::spawn(vec![], HashMap::new(), None));
+    let socket = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let port = socket.local_addr().unwrap().port();
+    let state = Arc::new(Listener {
+        core: core.clone(),
+        heartbeat: Arc::new(heartbeat::Heartbeat::new()),
+        ctx,
+        port,
+        token: "token".into(),
+        registry: service_registry("*"),
+        scoped_work: true,
+        plugins: crate::native::plugins::Service::default(),
+        forward_log_follow: false,
+        forward_events: false,
+        snapshot: read_cache::ReadCache::new(),
+        forward_hello: false,
+        forward_snapshot: false,
+        forward_session_exchange: false,
+    });
+    let server = tokio::spawn(async move {
+        axum::serve(
+            socket,
+            Router::new().fallback(any(handle)).with_state(state),
+        )
+        .await
+        .unwrap();
+    });
+    let bearer = "Authorization: Bearer token\r\nContent-Length: 0\r\n";
+    for (method, path) in [
+        ("POST", "/v3/session/exchange"),
+        ("POST", "/v2/session/exchange"),
+        ("GET", "/v3/snapshot"),
+        ("GET", "/v2/snapshot"),
+        ("GET", "/v3/hello"),
+        ("GET", "/v2/hello"),
+    ] {
+        let response = request(port, method, path, bearer).await;
+        assert!(
+            response.starts_with("HTTP/1.1 502"),
+            "{method} {path}: {response}"
+        );
+        assert!(
+            !response.to_ascii_lowercase().contains("set-cookie"),
+            "{method} {path}: {response}"
+        );
+    }
     core.shutdown().await;
     server.abort();
 }

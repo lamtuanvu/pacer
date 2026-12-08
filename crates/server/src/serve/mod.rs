@@ -902,7 +902,9 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
         .await;
     }
     match path {
-        "/v2/hello" | "/v3/hello" if !state.forward_hello && auth != auth::AuthKind::Task => {
+        "/v2/hello" | "/v3/hello"
+            if !state.scoped_work && !state.forward_hello && auth != auth::AuthKind::Task =>
+        {
             if req.method() != axum::http::Method::GET {
                 return native_json(
                     StatusCode::METHOD_NOT_ALLOWED,
@@ -915,7 +917,9 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             }
             return meta_routes::hello_route(&state, req, auth, version).await;
         }
-        "/v2/snapshot" | "/v3/snapshot" if !state.forward_snapshot => {
+        "/v2/snapshot" | "/v3/snapshot"
+            if !state.scoped_work && !state.forward_snapshot && auth != auth::AuthKind::Task =>
+        {
             if req.method() != axum::http::Method::GET {
                 return native_json(
                     StatusCode::METHOD_NOT_ALLOWED,
@@ -928,7 +932,13 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             }
             return meta_routes::snapshot_route(&state, &ctx, version).await;
         }
-        "/v2/session/exchange" | "/v3/session/exchange" if !state.forward_session_exchange => {
+        // A work-grant scoped serve refuses everything but ops in Core
+        // (src/api/http.ts handleV2), so these native routes stand down.
+        "/v2/session/exchange" | "/v3/session/exchange"
+            if !state.scoped_work
+                && !state.forward_session_exchange
+                && auth != auth::AuthKind::Task =>
+        {
             if req.method() != axum::http::Method::POST {
                 return native_json(
                     StatusCode::METHOD_NOT_ALLOWED,

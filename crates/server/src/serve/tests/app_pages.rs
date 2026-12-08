@@ -32,7 +32,7 @@ fn page_and_script_hashes_equal_the_typescript_constants() {
     // hash is src/serve/app-routes.ts:29.
     assert_eq!(
         app_pages::style_hash(),
-        "ZDD3cshWQtjeoVoSEoU5v8FMzhufZIqBKOe5dGqD0UM="
+        "tAzoUByN5gUKXM4W8RqXA8BcXbkh1E67hKCtLBkZRm4="
     );
     assert_eq!(
         app_pages::script_hash(),
@@ -45,7 +45,7 @@ fn page_and_script_hashes_equal_the_typescript_constants() {
         .to_str()
         .unwrap()
         .to_owned();
-    assert!(csp.contains("style-src 'self' 'sha256-ZDD3cshWQtjeoVoSEoU5v8FMzhufZIqBKOe5dGqD0UM='"));
+    assert!(csp.contains("style-src 'self' 'sha256-tAzoUByN5gUKXM4W8RqXA8BcXbkh1E67hKCtLBkZRm4='"));
     assert!(csp.contains("script-src 'self'"));
     assert!(!csp.contains("unsafe-inline"));
 }
@@ -56,31 +56,31 @@ async fn app_page_bytes_equal_the_typescript_renderings() {
         (
             "Session ended. Run `pacer open`.",
             StatusCode::UNAUTHORIZED,
-            "fc719f81c7349cf45081af92251569c5041483b5b86e421e4686b3c0506ec6b5",
+            "8f2c4513594c47b9e1d081a77bb796830e007a43ba9624ed58714edec45836bd",
             true,
         ),
         (
             "This link has expired. Run `pacer open` again.",
             StatusCode::FORBIDDEN,
-            "f2694b511f597f4a610ddc5c1b85ffccca9ae8234133033fd13c2197f717049f",
+            "25e1fdf77c2c277bfae8b35ca6ece3aa2b06551c1c9e2576d49cf778969e8f86",
             true,
         ),
         (
             "Forbidden.",
             StatusCode::FORBIDDEN,
-            "4eaf0231de5428d452150c5a9a32ee17352ee95b0abe00a44a9219f7fe082a11",
+            "fb5b6302dbe4926869221cb80ed72e18e9c46290dec425dcb817f8897cc4b294",
             false,
         ),
         (
             "Not found.",
             StatusCode::NOT_FOUND,
-            "834796c6b4e8fc86d21a45446d655ca0f6f025c86edb08495d441ba9e96b1775",
+            "3612bcc6b1e7688ed34edb67f76d5eb9182e531ff14af6062e0ddb715a7f5145",
             false,
         ),
         (
             "Method not allowed.",
             StatusCode::METHOD_NOT_ALLOWED,
-            "26409fa0c5e52991b0d0e5dd3eb029a9575eb37620951b43d198e832e67d9b5b",
+            "a91b2191ce64cded372f83771f4701864235055f1dcc8669e3650b6bcfd56c00",
             false,
         ),
     ] {
@@ -110,7 +110,7 @@ async fn app_page_escapes_html_like_typescript() {
     let bytes = body(response).await;
     assert_eq!(
         hash(&bytes),
-        "18ac087d76e0b219fa44ed7f235338977555569d2ec8c392b13dccaaa7e8ddfc"
+        "20e50f6d80305e36f84f003742aa4e371f45747830e94ed371123c7d60083ce4"
     );
     let html = std::str::from_utf8(&bytes).unwrap();
     assert!(html.contains("&lt;script&gt;"));
@@ -247,4 +247,23 @@ async fn asset_misses_and_unsupported_methods_are_native_pages() {
     // Non-app paths are untouched.
     let request = Request::builder().uri("/v3/attachments").body(()).unwrap();
     assert!(app_assets::route(&request).is_none());
+}
+
+#[test]
+fn concurrent_redemption_of_one_code_succeeds_once() {
+    let (_dir, ctx) = fixture();
+    for _ in 0..20 {
+        let code = app_codes::create(&ctx).unwrap();
+        let wins = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| app_codes::redeem(&ctx, &code).unwrap()))
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .filter(|won| *won)
+                .count()
+        });
+        assert_eq!(wins, 1);
+    }
 }

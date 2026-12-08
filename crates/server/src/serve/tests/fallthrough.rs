@@ -126,14 +126,27 @@ async fn other_bearer_paths_answer_natively() {
 #[tokio::test]
 async fn v2_and_deferred_patterns_still_reach_core() {
     let (port, server, core, dir) = front_door_without_core().await;
-    // /v2/* is still proxied, so it returns 502 with Core unavailable.
+    // /v2/* and the routes Core still owns are proxied, so they return 502 with
+    // Core unavailable. (`/v2/hello` answers natively while Core is down, and
+    // session WebSockets are native on main, so neither belongs here.)
     for (method, path, headers) in [
-        ("GET", "/v2/hello", BEARER),
+        ("GET", "/v2/tasks", BEARER),
         ("GET", "/v3/assistant/turns/turn-1/stream", BEARER),
+        ("POST", "/v3/ops/not.a.native.op", BEARER),
         (
             "GET",
-            "/v3/tasks/one/session",
-            "Authorization: Bearer token\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n",
+            "/v3/runs/run_aaaaaaaaaa/artifacts/art_aaaaaaaaaa",
+            BEARER,
+        ),
+        (
+            "GET",
+            "/v3/desktop/capture/00000000-0000-4000-8000-000000000000/image",
+            BEARER,
+        ),
+        (
+            "GET",
+            "/v3/canvas/report/00000000-0000-4000-8000-000000000000",
+            BEARER,
         ),
     ] {
         let response = request(port, method, path, headers).await;

@@ -1,8 +1,8 @@
 //! Single-use sign-in codes, byte-compatible with `src/serve/app-auth.ts`.
 //!
 //! The TypeScript store writes `app/codes.json` (0600 in a 0700 directory) as
-//! sha256-hex records with a 60 second expiry and no lock; this port keeps that
-//! format and concurrency contract exactly.
+//! sha256-hex records with a 60 second expiry; this port keeps that format and
+//! serializes its own read-modify-write with an in-process lock.
 use pacer_foundation::Ctx;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -13,6 +13,17 @@ use std::{
 };
 
 pub const CODE_SECONDS: f64 = 60.0;
+
+/// Serializes read-modify-write of `app/codes.json` inside this process. The
+/// TypeScript store relies on its single-threaded event loop for this; the
+/// multi-threaded front door needs a lock or one code can be redeemed twice.
+static CODES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    CODES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 fn read(ctx: &Ctx) -> io::Result<Vec<Value>> {
     let bytes = match fs::read(ctx.pacer_home.join("app/codes.json")) {
@@ -72,6 +83,7 @@ fn write(ctx: &Ctx, records: &[Value]) -> io::Result<()> {
 
 /// Create a code with the same record format and lifetime as TypeScript's `createCode`.
 pub fn create(ctx: &Ctx) -> io::Result<String> {
+    let _guard = lock();
     let value = hex::encode(rand::random::<[u8; 32]>());
     let mut records = read(ctx)?;
     records.push(json!({
@@ -85,6 +97,7 @@ pub fn create(ctx: &Ctx) -> io::Result<String> {
 /// Redeem a code once. The matching record is removed before it is written back, so a
 /// replay cannot mint a second session (SEC: single-use).
 pub fn redeem(ctx: &Ctx, code: &str) -> io::Result<bool> {
+    let _guard = lock();
     let mut records = read(ctx)?;
     let digest = hex::encode(Sha256::digest(code.as_bytes()));
     let Some(index) = records.iter().position(|row| {
