@@ -4605,3 +4605,44 @@ browserTest("assistant_size_from_another_window_applies_at_the_next_open_only", 
     await two.waitForFunction(() => !!document.querySelector(".pc-aurora--max"));
   } finally { await browser.close(); }
 }, 30_000);
+
+// R1: a panel change in this window keeps this window's size, whatever another window stored since.
+browserTest("assistant_panel_toggle_keeps_this_windows_size_after_another_window_collapses", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const [one, two] = [await context.newPage(), await context.newPage()];
+    // Window two opens at the size window one chose: both are in the full view.
+    for (const page of [one, two]) { await open(page, built, "?hold&chats"); await openSheet(page); if (!await isFull(page)) await page.keyboard.press("Meta+Shift+e"); await column(page).waitFor(); }
+    await one.keyboard.press("Meta+Shift+e");
+    await one.waitForFunction(() => !document.querySelector(".pc-aurora--max"));
+    await two.getByRole("button", { name: "Hide chats" }).click();
+    await column(two).waitFor({ state: "detached" });
+    await two.waitForTimeout(300);
+    expect(await two.evaluate(() => !!document.querySelector(".pc-aurora--max"))).toBe(true);
+    // What is stored is the last choice of each: window one's size and window two's panels.
+    expect(await two.evaluate(() => JSON.parse(localStorage.getItem("pacer.assistant.view")!))).toEqual({ expanded: false, chats: false, details: true });
+  } finally { await browser.close(); }
+}, 30_000);
+
+// R2: ⇧⌘E pressed right after Escape collapses the full view opened from its address is not undone by the navigation back.
+browserTest("assistant_expand_right_after_an_escape_collapse_from_the_address_stays_expanded", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (let run = 0; run < 3; run++) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await open(page, built, "?hold&chats");
+      await page.evaluate(() => { location.hash = "#/assistant"; });
+      await column(page).waitFor();
+      await draft(page).focus();
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Meta+Shift+e");
+      await page.waitForTimeout(400);
+      expect(await page.evaluate(() => !!document.querySelector(".pc-aurora--max")), `run ${run}`).toBe(true);
+      await column(page).waitFor({ timeout: 2000 });
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 40_000);

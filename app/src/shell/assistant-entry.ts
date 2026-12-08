@@ -64,13 +64,17 @@ function readView(): AssistantView {
     return { expanded: saved.expanded === true, chats: saved.chats !== false, details: saved.details !== false };
   } catch { return { expanded: false, chats: true, details: true }; }
 }
+// `view` is this window's: what its sheet shows now. What is stored is the last choice made in any window of this browser.
 let view: AssistantView | null = null, full = false, closer: (() => boolean) | null = null;
 const viewWatchers = new Set<() => void>(), viewChanged = () => viewWatchers.forEach(w => w());
 export const assistantView = {
   get: (): AssistantView => (view ??= readView()),
+  /** Takes up what was stored last, from any window: each open of the sheet starts from it. */
+  reload(): AssistantView { view = readView(); viewChanged(); return view; },
+  /** A choice made here: it changes this window's view and the stored one, field by field, and nothing else of either. */
   set(patch: Partial<AssistantView>): void {
     view = { ...assistantView.get(), ...patch };
-    try { localStorage.setItem(VIEW_KEY, JSON.stringify(view)); } catch { /* kept for this page only */ }
+    try { localStorage.setItem(VIEW_KEY, JSON.stringify({ ...readView(), ...patch })); } catch { /* kept for this page only */ }
     viewChanged();
   },
   full: (): boolean => full,
@@ -80,10 +84,8 @@ export const assistantView = {
   close: (): boolean => !!full && !!closer?.(),
   watch(watcher: () => void): () => void {
     viewWatchers.add(watcher);
-    // Another window of this browser changed it: read again at the next open, never under a sheet already on screen.
-    const storage = (event: StorageEvent) => { if (event.key === VIEW_KEY || event.key === null) view = null; };
-    window.addEventListener("storage", storage);
-    return () => { viewWatchers.delete(watcher); window.removeEventListener("storage", storage); };
+    // Another window's choices are taken up at this window's next open (`reload`), never under a sheet already on screen.
+    return () => { viewWatchers.delete(watcher); };
   },
 };
 export function useAssistantView(): AssistantView & { full: boolean } {

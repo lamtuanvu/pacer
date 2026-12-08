@@ -68,6 +68,8 @@ export function useAssistant({ route, repo, repoLabel, onNewTask, narrow = false
   if (!onPage && typeof location !== "undefined" && !location.hash.startsWith("#/assistant")) back.current = location.hash || "#/";
   /** How the full view's address is being left: by Collapse (the sheet stays open), by Close, or by the app's navigation. */
   const leaving = useRef<"sheet" | "closed" | null>(null);
+  /** The assistant itself is changing the address, so the navigation that follows is not the app's. */
+  const ownMove = useRef(false);
   const [preferences, setPreferences] = useState(assistantPreferences);
   useEffect(() => watchAssistantPreferences(() => setPreferences(assistantPreferences())), []);
   const [status, setStatus] = useState<Status | null>(null);
@@ -108,8 +110,9 @@ export function useAssistant({ route, repo, repoLabel, onNewTask, narrow = false
   useEffect(() => assistantView.watch(() => setView(assistantView.get())), []);
   // Each open reads what was last chosen, in any window of this browser, before it is drawn.
   const openedRef = useRef(false);
-  useLayoutEffect(() => { if (open && !openedRef.current) setView(assistantView.get()); openedRef.current = open; }, [open]);
-  const expanded = onPage || view.expanded;
+  useLayoutEffect(() => { if (open && !openedRef.current) setView(assistantView.reload()); openedRef.current = open; }, [open]);
+  // The address forces the full view, except in the moment Collapse is leaving it, before the route has caught up.
+  const expanded = (onPage && leaving.current !== "sheet") || view.expanded;
   // How full the chat on screen is: from its last read, then live.
   const [contextFigure, setContextFigure] = useState<ContextFigure | null>(null);
   // One summary at a time: the service refuses every question while it writes one.
@@ -188,7 +191,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask, narrow = false
   };
   const focusEntry = () => surface.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
   /** Leaves `#/assistant` for the page the user was on, with the sheet left open or closed. */
-  const leavePage = (to: "sheet" | "closed") => { leaving.current = to; location.hash = back.current; };
+  const leavePage = (to: "sheet" | "closed") => { leaving.current = to; ownMove.current = true; location.hash = back.current; };
   // `fullRef` is also set at once by every change of size, so keys pressed within one frame see the new size.
   const fullRef = useRef(false);
   const close = useCallback(() => { fullRef.current = false; if (onPageRef.current) leavePage("closed"); else setOpen(false); }, []);
@@ -215,11 +218,14 @@ export function useAssistant({ route, repo, repoLabel, onNewTask, narrow = false
     if (how !== "sheet") setOpen(false);
   }, [onPage]);
   // The app's own navigation under the full view opened in place gives the new page room: the full view collapses to the sheet.
+  // Not when the assistant moved the address itself (Collapse or Close from `#/assistant`), nor when leaving `#/assistant`,
+  // which its own effect handles: a size chosen in between (⇧⌘E right after Escape) stays.
   const where = `${route.name}:${route.id ?? ""}`, wasWhere = useRef(where);
-  useEffect(() => {
-    if (wasWhere.current === where) return;
-    wasWhere.current = where;
-    if (!onPage && fullRef.current) assistantView.set({ expanded: false });
+  useLayoutEffect(() => {
+    const before = wasWhere.current, own = ownMove.current;
+    if (before === where) return;
+    wasWhere.current = where; ownMove.current = false;
+    if (!onPage && !own && !before.startsWith("assistant:") && fullRef.current) assistantView.set({ expanded: false });
   }, [where]);
   const connected = !!context?.state.connected;
   useEffect(() => {
