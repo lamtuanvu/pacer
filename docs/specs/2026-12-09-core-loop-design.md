@@ -267,7 +267,7 @@ Not S1: broker and messaging (S5), terminals (S5), workflow and canvas (S6), the
 - **DROP8 Test seams.** `PACER_TEST_*` in production (in the earlier service crate) and `PACER_IDLE_SCALE` (`direct.ts:190`) exist only under the `test-seams` feature.
 - **DROP9 One timeout rule.** Deadline, then the driver's interrupt, 5 s, then SIGTERM to the group, 5 s, then SIGKILL. This replaces the 2 s/+10 s/Orca-30 min variants.
 - **DROP12 No JSON task files.** Rust imports `tasks/*.json` once and never writes them (§3.3, A5). Effect: a TS binary cannot read tasks created after cutover; there is no rollback.
-- **DROP13 No terminal on the task path.** Gone: PTY attempts, `launch_mode: interactive` as a terminal, report hooks and `pacer _session-hook` (`session/reports.ts:116-172`), `PACER_REPORT_TOKEN` and `pacer report` for attempts (`reports.ts:198-232`), the 120 s quiet heuristic (`direct.ts:259`), banner and limit scraping from the PTY recording (`direct.ts:153-164,219`), the ADR 2026-10-28 Claude prompt handling, and the interactive-only UI: slash commands typed by a person, `/` menus, the IDE bridge, the managed status line. `PACER_REPORT_TOKEN` stays set and checked outside attempts until S5 (`crates/session-host/src/run_dir.rs:280`, `crates/plugin-capabilities/src/native_run.rs:917`; `src/session/reports.ts:201-225`, `cli.ts:482`), and stays on the env denylist. `launch_mode` stays accepted and has no effect until S5 defines attach (§3.7). Effect: no terminal viewer for delegated tasks; ADR 2026-10-28 is superseded (A6).
+- **DROP13 No terminal on the task path.** Gone: PTY attempts, `launch_mode: interactive` as a terminal, report hooks and `pacer _session-hook` (`session/reports.ts:116-172`), `PACER_REPORT_TOKEN` and `pacer report` for attempts (`reports.ts:198-232`), the 120 s quiet heuristic (`direct.ts:259`), banner and limit scraping from the PTY recording (`direct.ts:153-164,219`), the ADR 2026-10-28 Claude prompt handling, and the interactive-only UI: slash commands typed by a person, `/` menus, the IDE bridge, the managed status line. `PACER_REPORT_TOKEN` stays set and checked outside attempts until S5 (`crates/session-host/src/run_dir.rs:280`, `crates/plugin-capabilities/src/native_run.rs:917`; `src/session/reports.ts:201-225`, `cli.ts:482`), and stays on the env denylist. `launch_mode` stays accepted and has no effect until S5 defines attach (§3.7). Effect: no terminal viewer for delegated tasks; ADR 2026-10-28 is superseded for delegated attempts (A6); its conversation and takeover parts stay until S5.
 
 ### 2.7 Supervision and recovery
 - **R44 Liveness.** Supervision covers queued, running and handover-gap stopped tasks (<24 h) (`api.ts:799-820`). A wrapper is dead when the reaper has collected it, or its pid is gone, or its state is Z or E (FIX15). A running task whose wrapper is dead with no `exit` is `lost`: exit 137, and the agent group is killed under R46's guard.
@@ -323,7 +323,7 @@ Not S1: broker and messaging (S5), terminals (S5), workflow and canvas (S6), the
   - Pages of 25 under `task-retention` (timeout 0), daily. `restore` reverses it.
 - **R57 Resolution.** A partial or failed task whose changes are already on its base, or whose worktree is gone, becomes `resolved`. Checked at most every 60 s (`src/tasks/resolution.ts:68-90`).
 - **FIX19 (#1224, part).** `worktreeBytes` is computed by the sweep, and `clean --dry-run` shows sizes. Pruning moves to the later list.
-- **FIX20** `dismiss` and `msg.close` honour `auto_clean=false` on every door (TS's stdio path ignores it, `src/api/loop-effects-bridge.ts:43-52`).
+- **FIX20** `dismiss` and `msg.close` honour `auto_clean=false` on every door (the TS helper `autoCleanTask` in `src/tasks/cleanup.ts:275-277` checks it; the Rust paths must too).
 
 ### 2.10 Events and notifications
 - **R58 Outbox** (`src/link/publish.ts:9-25`, `store.ts:17-175`, `pump-recovery.ts:80`):
@@ -556,7 +556,7 @@ pub enum AgentEvent { SessionStarted{id, model, capabilities}, Progress{kind /*T
 - **ACP** (today opencode `--auto` with `default_agent: build`, `launch.ts:31-33,137,149`; grok `--always-approve`, `launch.ts:104`, which approve every tool prompt): `allow_once` for tool kinds `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch` and `other`; `reject_once` for `switch_mode`, a missing or unknown kind, or a request without an `allow_once` option.
 - **Never persisted:** no `acceptForSession`, `allow_always` or execpolicy amendment.
 - **Fail closed:** unknown request types are declined or get a JSON-RPC error. Pacer adds no MCP servers (`mcpServers:[]`; executors never had pacer-injected servers, `launch.ts:31-33`; the user's own harness configuration still loads) and installs no hooks.
-- **SEC rules touched:** SEC-2 (keys only in the agent env), SEC-5 (argv, no shell), SEC-7 (journal, socket, runtime dir, run dir). The scoped SEC-1 exception of ADR 2026-10-28 is withdrawn (A6).
+- **SEC rules touched:** SEC-2 (keys only in the agent env), SEC-5 (argv, no shell), SEC-7 (journal, socket, runtime dir, run dir). The scoped SEC-1 exception of ADR 2026-10-28 (`.claude.json` folder-trust and MCP pre-approval) is proposed withdrawn for delegated attempts (A6).
 
 **Harnesses without one of the three protocols.** `agy` (no structured interface found, `config/agent-id.ts:3`) is excluded by default with the R38 message; §8 Q1 offers a one-shot exec driver instead. Cursor is ACP-listed but its argv is unverified; until the ACP driver work verifies it, the runner is excluded with "cursor ACP not verified in this build".
 
@@ -794,4 +794,4 @@ This spec is the written intent that amendment A1 requires of every slice. It de
 | A3 | RUST-3 exception: the attempt wrapper and the login-shell probe are spawned with `posix_spawn`. | Section 3.5 |
 | A4 | SEC-5 exception: the acceptance check authored by the delegating caller runs through `bash -c`. | R42 |
 | A5 | The SQLite task-store ADR: the JSON task-file write-through ends at cutover; one-time import. | DROP12, section 3.3 |
-| A6 | ADR 2026-10-28 (interactive default launch) is superseded by structured agent drivers. | DROP13, section 3.6 |
+| A6 | ADR 2026-10-28 (interactive default launch) is superseded for delegated attempts by structured agent drivers; its conversation and takeover parts stay until S5. | DROP13, section 3.6 |

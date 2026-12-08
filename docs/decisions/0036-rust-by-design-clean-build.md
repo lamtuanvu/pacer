@@ -2,7 +2,7 @@
 
 Date: 2026-12-09
 
-Status: Proposed. Accepted when the maintainer merges it. The maintainer accepted the direction on 2026-12-08 ("Yes, clean build") and made seven decisions that day, recorded in [decisions.md](../../.project/decisions.md). Constitution amendment 0.30.0 carries the rule changes below.
+Status: Proposed. In force only when the maintainer merges it. The maintainer accepted the direction on 2026-12-08 ("Yes, clean build") and made seven decisions that day, recorded in [decisions.md](../../.project/decisions.md). Constitution amendment 0.30.0 carries the rule changes below.
 
 Source: [core loop design](../specs/2026-12-09-core-loop-design.md) (the first slice, which this ADR's method produced).
 
@@ -84,7 +84,7 @@ Constitution amendment 0.30.0 proposes:
 - **A3** adds a scoped RUST-3 exception for the gated `posix_spawn` attempt launch.
 - **A4** adds a scoped SEC-5 exception for the acceptance check that the delegating caller authors.
 - **A5** amends the SQLite task-store ADR: the JSON write-through of D3a ends at cutover; one-time import.
-- **A6** supersedes [ADR 2026-10-28](2026-10-28-interactive-default-launch.md) (interactive default launch) in favour of structured drivers, and withdraws the scoped SEC-1 exception for typing into Claude's prompt.
+- **A6** supersedes [ADR 2026-10-28](2026-10-28-interactive-default-launch.md) (interactive default launch) for delegated attempts only, in favour of structured drivers. Its conversation and takeover parts stay until the sessions slice (S5) decides. The scoped SEC-1 exception for Claude folder-trust and MCP-answer pre-approval (`.claude.json`) is proposed withdrawn for delegated attempts only.
 
 ## Consequences
 
@@ -94,7 +94,7 @@ Constitution amendment 0.30.0 proposes:
 - `main` takes TypeScript defect fixes only during the build, and `rust/build` merges `main` weekly. Urgent feature work in a frozen area waits or is written in Rust.
 - The 162 selective operations each become fully native inside their slice. No new one is added.
 - The schedule is judgement, not a commitment. The first measured number is how long S1 takes, and later slices are re-estimated from it.
-- ARCH-15 and ARCH-16 (proposed, amendment 0.16.0) describe forwarding and coexistence with the TypeScript core. They apply only to capabilities whose slice has not started; a slice's exit removes them for that capability. This ADR does not otherwise change them.
+- ARCH-15 and ARCH-16 (proposed, amendment 0.16.0) describe forwarding and coexistence with the TypeScript core. They apply only to capabilities whose slice has not started: once a slice starts, its capability is no longer forwarded or shared with the TypeScript core. This ADR does not otherwise change them.
 - CT-11 and REPO-10 are unchanged. A slice that changes runtime behaviour passes live validation core-off before it is called done.
 
 ## What this supersedes
