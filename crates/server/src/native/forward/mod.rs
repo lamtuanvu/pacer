@@ -6,9 +6,10 @@
 //! functions so the HTTP (serve) and stdio doors share one forward decision
 //! and can no longer drift apart.
 //!
-//! The table order matches the original serve chain's order of evaluation;
-//! the predicates are pure (no side effects), so grouping an area's terms
-//! into one module function is behavior-preserving.
+//! The table is grouped by area and is not the original chain order. Order is
+//! irrelevant because every predicate is a side-effect-free boolean term and
+//! the terms are combined with OR. A predicate with side effects must not be
+//! added here.
 
 pub(crate) mod account;
 pub(crate) mod assistant;
@@ -36,7 +37,7 @@ use serde_json::Value;
 
 type AreaFn = fn(&Ctx, &str, &Value) -> bool;
 
-/// Static table of per-area forward decisions, in the serve chain's order.
+/// Static table of per-area forward decisions, one entry per area; order is irrelevant (see module docs).
 static AREAS: &[(&str, AreaFn)] = &[
     ("config", config::stays_forwarded),
     ("status", status::stays_forwarded),

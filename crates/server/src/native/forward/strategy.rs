@@ -15,5 +15,7 @@ pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
             | "executor.models.available"
     ) && (pacer_config_ops::active_strategy_needs_core(&ctx.pacer_home)
         || pacer_config_ops::runner_models_ops::runner_models_stays_forwarded(ctx, op, params)
-        || pacer_config_ops::available_ops::executor_models_available_stays_forwarded(ctx, op, params))
+        || pacer_config_ops::available_ops::executor_models_available_stays_forwarded(
+            ctx, op, params,
+        ))
 }

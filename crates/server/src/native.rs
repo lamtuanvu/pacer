@@ -102,15 +102,15 @@ pub use planning_ops::planning_stays_forwarded;
 pub(crate) use project_messaging_ops::project_messaging_stays_forwarded;
 pub(crate) use repo_ops::repo_remove_stays_forwarded;
 
+pub use forward::job::stays_forwarded as job_strategy_setup_stays_forwarded;
+pub use forward::repo::repo_registry_stays_forwarded;
+pub use forward::runner::stays_forwarded as runner_attention_stays_forwarded;
+pub use forward::service::stays_forwarded as service_agent_stays_forwarded;
+pub use forward::strategy::stays_forwarded as strategy_settings_stays_forwarded;
 /// Re-exports that preserve the forward names for the per-area modules in [`forward`]
 /// (the M3 gate counts the `*_stays_forwarded` names, and `config_ops_diff`
 /// uses them as public API). The HTTP and stdio doors call [`forward::stays_forwarded`].
 pub use forward::terminal::stays_forwarded as terminal_stays_forwarded;
-pub use forward::repo::repo_registry_stays_forwarded;
-pub use forward::job::stays_forwarded as job_strategy_setup_stays_forwarded;
-pub use forward::service::stays_forwarded as service_agent_stays_forwarded;
-pub use forward::runner::stays_forwarded as runner_attention_stays_forwarded;
-pub use forward::strategy::stays_forwarded as strategy_settings_stays_forwarded;
 pub(crate) use session_ops::needs_session_probe;
 pub(crate) use snapshot_get_ops::needs_snapshot_bridge;
 pub(crate) use status_ops::needs_usage_broker;

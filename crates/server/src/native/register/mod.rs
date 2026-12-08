@@ -91,7 +91,10 @@ fn test_ops() -> &'static [NativeOp] {
 }
 
 #[cfg(feature = "test-ops")]
-fn echo(_: &pacer_foundation::Ctx, params: serde_json::Value) -> pacer_foundation::api::OpFuture<'_> {
+fn echo(
+    _: &pacer_foundation::Ctx,
+    params: serde_json::Value,
+) -> pacer_foundation::api::OpFuture<'_> {
     Box::pin(async move {
         if std::env::var("PACER_TEST_ECHO_BREAK").as_deref() == Ok("1") {
             Ok(serde_json::json!({"broken": true}))
