@@ -6,6 +6,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Fixed
 
+- A list item with code in it (a task id, a setup step) lost its bullet in the assistant and wherever pacer shows formatted text: the item clipped its own overflow, which hides an outside bullet. Long code still scrolls within the line.
+
+- The assistant's answer on a Claude Code account now streams as Claude Code writes it: pacer starts it with `--include-partial-messages` and sends each piece of text as it comes, instead of the whole answer at the end. Text Claude Code sends in one burst, as it does after a tool call, is shown within about a second. Because the Claude Code command changed, a Claude Code account asks for the ask-mode check once more. Streamed text is redacted across pieces, so a secret cut in two is still removed. A running turn also shows that it is working: a turning spinner while it thinks and a blinking caret while it writes, both still under reduced motion and with **Still aurora**.
+
 - A Claude Code session in a config folder pacer does not know no longer overwrites the default Claude account's usage. Its limits are saved for the account that is signed in to the same Claude login, or for no account, and the status line no longer prints "unknown CLAUDE_CONFIG_DIR; using the default Claude account". This is the first step of the usage ledger ([design](docs/specs/2026-12-08-usage-ledger-design.md)): every usage reading is now also saved once per login under `usage/` in the pacer home; screens still read the previous files until the next step.
 
 ## [0.22.0] - 2026-12-08

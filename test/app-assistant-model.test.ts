@@ -77,6 +77,15 @@ describe("assistant journal reducer", () => {
     const held = reduceItems([q()], { snapshot: [q(), answer()] });
     expect(reduceItems(held, { delta: "Because." })).toEqual(held);
   });
+  test("a reset drops the local answer a failed run left, and the next deltas start it again", () => {
+    const failed = reduceItems(reduceItems([q()], { delta: "Partial ans" }), { delta: "wer" });
+    const reset = reduceItems(failed, { reset: true } as never);
+    expect(reset).toEqual([q()]);
+    expect(reduceItems(reset, { delta: "Fresh." }).at(-1)).toMatchObject({ text: "Fresh.", rev: 0 });
+    // A server answer item is final: a reset does not touch it.
+    const held = reduceItems([q()], { snapshot: [q(), answer()] });
+    expect(reduceItems(held, { reset: true } as never)).toEqual(held);
+  });
   test("a status frame leaves items alone", () => {
     const held = [q()];
     expect(reduceItems(held, { status: "x" })).toBe(held);

@@ -5,7 +5,7 @@ import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 
 /** A CLI transcript recorded in a sandbox and scrubbed (test/fixtures/assistant-context/). */
-export const recorded = (name: "claude-code" | "codex") =>
+export const recorded = (name: "claude-code" | "claude-code-partial" | "codex") =>
   JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "assistant-context", `${name}.json`), "utf8"));
 
 /** How the replayed CLI answers `get_context_usage`: as recorded, with an error, with other values, or not at all. */
@@ -21,8 +21,13 @@ export function replayClaude(o: {
   /** Every `control_response` the host wrote. */
   replies?: any[];
   onContextRequest?: () => void;
+  /** Replay the turn recorded with `--include-partial-messages` (token-level `stream_event` deltas) instead. */
+  partial?: boolean;
+  /** Frames the CLI sends for the turn in place of a recording (after the recorded init). */
+  turn?: unknown[];
 } = {}) {
-  const fx = recorded("claude-code");
+  const base = recorded("claude-code");
+  const fx = { ...base, ...(o.partial ? { turn: recorded("claude-code-partial").turn } : o.turn ? { turn: [base.turn[0], ...o.turn] } : {}) };
   const pacer = o.tool ? { tools: [o.tool], mcp_servers: [{ name: "pacer", status: "connected" }] } : {};
   const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
   const child = new EventEmitter() as unknown as ChildProcessWithoutNullStreams & EventEmitter;
