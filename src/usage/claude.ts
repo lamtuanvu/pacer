@@ -3,8 +3,24 @@ import { defaultAccountFolder } from "../exec/account-folder";
 import { chmodSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { Ctx, UsageReading } from "../types";
+import type { Ctx, UsageReading, UsageWindow } from "../types";
 import { isObj, parseTs } from "../util";
+import { writeLedger } from "./ledger";
+import { claudeOwner, localAccountFolder } from "./owner";
+
+/** Claude Code's rate-limit object in pacer's window names. A window that was not reported is left out. */
+export function claudeWindows(limits: Record<string, unknown>): UsageWindow[] {
+  const windows: UsageWindow[] = [];
+  const add = (key: string, name: string, lengthS: number, paced: boolean) => {
+    const value = limits[key];
+    if (!isObj(value)) return;
+    const used = typeof value.used_percentage === "number" && Number.isFinite(value.used_percentage) && value.used_percentage >= 0 ? value.used_percentage : null;
+    windows.push({ name, usedPct: used, resetsAt: parseTs(value.resets_at), lengthS, paced });
+  };
+  add("seven_day", "weekly", 7 * 86400, true);
+  add("five_hour", "5h", 5 * 3600, false);
+  return windows;
+}
 
 /** Capture public quota telemetry emitted by Claude itself, never its credentials. */
 export function captureClaudeStreamUsage(ctx: Ctx, account: AccountCfg, stdout: string): boolean {
@@ -42,6 +58,9 @@ export function captureClaudeStreamUsage(ctx: Ctx, account: AccountCfg, stdout: 
   } finally {
     try { unlinkSync(temp); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
+  // The same reading, filed in the ledger under whoever is signed in to the account's folder.
+  const folder = localAccountFolder(ctx, account);
+  if (folder) writeLedger(ctx, "claude", claudeOwner(ctx, folder), { capturedAt: ctx.now, source: "session-log", windows: claudeWindows(windows) });
   return true;
 }
 

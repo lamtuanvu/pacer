@@ -6,7 +6,7 @@ import type { AccountCfg } from "../src/config/accounts";
 import type { HostCfg } from "../src/config/hosts";
 import type { Ctx } from "../src/types";
 import { writeLedger } from "../src/usage/ledger";
-import { accountOwners, claudeLoginOwner, codexFolderOwner, readAccountLedger } from "../src/usage/owner";
+import { accountOwners, claudeLoginOwner, claudeOwner, codexFolderOwner, readAccountLedger } from "../src/usage/owner";
 
 const NOW = 1_800_000_000;
 const account = (over: Partial<AccountCfg> = {}): AccountCfg => ({
@@ -87,9 +87,24 @@ test("a folder that is signed out shows no reading, not its previous login's", (
   signIn(ctx, folder, LOGIN_A);
   writeLedger(ctx, "claude", claudeLoginOwner(ctx, folder)!, { capturedAt: NOW - 5, source: "status-line", windows: [weekly(41)] });
   signIn(ctx, folder, null);
-  expect(readAccountLedger(ctx, account())).toEqual({ windows: [], capturedAt: null, stale: false, error: "Not signed in" });
+  expect(readAccountLedger(ctx, account())).toEqual({ windows: [], capturedAt: null, stale: false });
   signIn(ctx, folder, LOGIN_B);
   expect(readAccountLedger(ctx, account())).toEqual({ windows: [], capturedAt: null, stale: false });
+});
+
+test("a folder with no recorded login owns its own reading and shares it with no other folder", () => {
+  const ctx = fakeCtx({ now: NOW });
+  const base = join(ctx.home, ".claude"), second = join(ctx.home, "profiles", "x");
+  mkdirSync(base, { recursive: true }); mkdirSync(second, { recursive: true });
+  const own = claudeOwner(ctx, base);
+  expect(own.kind).toBe("folder");
+  expect(claudeOwner(ctx, second).id).not.toBe(own.id);
+  expect(own.id).toMatch(/^[0-9a-f]{32}$/);
+  writeLedger(ctx, "claude", own, { capturedAt: NOW - 5, source: "status-line", windows: [weekly(33)] });
+  expect(readAccountLedger(ctx, account()).windows[0].usedPct).toBe(33);
+  expect(readAccountLedger(ctx, account({ name: "claude1", source: "pacer", home: second })).windows).toEqual([]);
+  signIn(ctx, base, LOGIN_A);
+  expect(claudeOwner(ctx, base)).toEqual(claudeLoginOwner(ctx, base)!);
 });
 
 test("a Codex account uses the newest of its local and host folders", () => {
