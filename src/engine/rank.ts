@@ -8,38 +8,8 @@ import { eligibilityPresentation } from "../view-model/eligibility";
 import { TIERS } from "../dispatch/candidates";
 import type { TierTargets } from "../dispatch/types";
 
-export interface ProviderStatus {
-  eligibility?: EligibilityDecision;
-  evidenceScope?: EvidenceScope;
-  evidenceRevision?: number;
-  id: string;
-  /** Present for account-form strategies; legacy presentation stays unchanged. */
-  agent?: string;
-  account?: string;
-  usage: UsageKind;
-  windows: WindowStatus[];
-  binding: WindowStatus | null;
-  verdict: Verdict;
-  installed: boolean;
-  unavailableReason?: string;
-  signedOutReason?: string;
-  /** Grok reports its own sign-in state, including unknown after an inconclusive check. */
-  cliSignedIn?: boolean | null;
-  /** A managed endpoint whose test task has not run yet. Still routable (endpoint spec §5). */
-  endpointNotTested?: true;
-  stale: boolean;
-  error?: string;
-  /** The CoreError code behind `error`, when the usage read threw one. */
-  errorCode?: string;
-  brokenReason?: string;
-  blockedReason?: string;
-  blockedUntil?: number | null;
-  /**
-   * Additive: the runner's one usage record (ADR 0030). Named `usageState` because
-   * `usage` has been this row's UsageKind since 3.0 and keeps that meaning.
-   */
-  usageState?: UsageState;
-}
+export type { ProviderStatus } from "@pacer/view-model/wire/engine";
+import type { ProviderStatus } from "@pacer/view-model/wire/engine";
 /** Set on the planner when it is ranked first because no other executor declares a model at the task's target tier. */
 export interface TierFallback { targetTier: TierTargets["complex"]; reason: string }
 export interface RankedExecutor { eligibility?: EligibilityDecision; fallback?: "uncertain"; id: string; account?: string; score: number; verdict: Verdict; reason: string; tierFallback?: TierFallback }

@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import type { AgentSession } from '../../../../src/session/agents';
+import type { AgentSession } from '@pacer/view-model/wire/session';
 import { agentSessionLabel } from '@pacer/view-model/words';
 import { AgentMark } from '../../ds/AgentMark';
 import { markAgent } from '@pacer/view-model/agents';

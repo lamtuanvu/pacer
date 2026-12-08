@@ -1,6 +1,6 @@
 import { platform } from '../platform';
 import { startPolling, type SchedulePoll } from './poll';
-import type { ClientAction } from '../../../src/clients/control';
+import type { ClientAction } from '@pacer/protocol-schema/client/params/clients-control';
 import type { BrowserApi } from './api';
 import { applyTheme, savedTheme, THEME_KEY } from '../theme';
 export interface ControlHost {

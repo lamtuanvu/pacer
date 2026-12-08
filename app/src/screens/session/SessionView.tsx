@@ -1,5 +1,5 @@
-import type { TaskDetail } from "../../../../src/core/task-detail";
-import type { SessionInfo } from "../../../../src/session/service";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
+import type { SessionInfo } from "@pacer/view-model/wire/session";
 import { LinkedTerminal, type ReadSessionFile } from "./LinkedTerminal";
 import { ReopenToUpdate } from "./ReopenToUpdate";
 import { answerRestartsFor, sessionActive } from "../../term/activity";

@@ -1,4 +1,4 @@
-import type { SetupChecklist, SetupItem } from '../../../../src/setup/checklist';
+import type { SetupChecklist, SetupItem } from '@pacer/view-model/wire/setup-checklist';
 import type { BrowserApi } from '../../data/api';
 export interface AgentPreview { files: string[]; detail?: unknown; undo: string }
 export const SERVICE_CONSENT = 'pacer runs in the background at login. It keeps budgets fresh and runs delegated tasks.';

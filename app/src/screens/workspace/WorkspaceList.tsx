@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { AttentionItem } from "@pacer/view-model/attention/types";
-import type { TaskDetail } from "../../../../src/core/task-detail";
-import type { AgentSession } from "../../../../src/session/agents";
-import type { TerminalRecord } from "../../../../src/terminal/workspace";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
+import type { AgentSession } from "@pacer/view-model/wire/session";
+import type { TerminalRecord } from "@pacer/view-model/wire/terminal";
 import { agentInfo, markAgent } from "@pacer/view-model/agents";
 import { holdsTask } from "@pacer/view-model/run-gate";
 import type { ClientTask as ApiTask } from "@pacer/view-model/snapshot";

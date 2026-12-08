@@ -1,5 +1,5 @@
 import { platform } from "../platform";
-import type { Hello, ApiClient } from "../../../src/api/client-types";
+import type { Hello, ApiClient } from "@pacer/view-model/wire/api";
 import { TerminalActionRequests } from "./terminal-action-request";
 export class ApiError extends Error {
   constructor(readonly code: string, message: string, readonly hint?: string, readonly status?: number, readonly data?: unknown) { super(message); this.name = "ApiError"; }

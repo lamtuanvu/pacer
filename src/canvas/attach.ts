@@ -11,15 +11,9 @@ import { canvasDatabase } from "./store";
 export const ATTACH_STALE_S = 60;
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 
-export interface Attachment {
-  projectId: string; view: string; kind: "task" | "session"; ref: string; participant: string;
-  lease: string; hookFamily: "claude-code" | "codex" | null; taskId: string | null;
-  attachedAt: number; lastSeenAt: number; waitingUntil: number | null;
-}
+import type { Attachment, AttachmentInfo, HolderState, PublicAttachment } from "@pacer/view-model/wire/canvas";
+export type { Attachment, AttachmentInfo, HolderState, PublicAttachment };
 export interface AttachWho { kind: "task" | "session"; ref: string; participant: string }
-/** What the holder is doing now; only for a `task` holder. */
-export interface HolderState { taskState: string | null; worktreeExists: boolean }
-export interface AttachmentInfo extends Attachment { stale: boolean; holder: HolderState | null }
 
 type Raw = {
   project_id: string; view: string; lease: string; participant: string; task_id: string | null; hook_family: string | null;
@@ -132,7 +126,6 @@ export function attachmentByLease(ctx: Ctx, projectId: string, lease: string): A
 }
 
 /** What anyone may see of an attachment: everything but the lease, which is the holder's proof. */
-export type PublicAttachment = Omit<AttachmentInfo, "lease"> & { waiting: boolean };
 export function publicAttachment(a: AttachmentInfo, now: number): PublicAttachment {
   const { lease: _, ...rest } = a;
   return { ...rest, waiting: isWaiting(a, now) };

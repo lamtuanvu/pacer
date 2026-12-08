@@ -27,6 +27,13 @@ export interface Anchor {
   boardY: number;
 }
 
+/** An element found in a rendered board: its selector, its text, and its rectangle in board coordinates. */
+export interface ElementHit {
+  selector: string;
+  text: string;
+  rect: { x: number; y: number; w: number; h: number };
+}
+
 const unit = z.number().min(0).max(1);
 
 export const anchorSchema: z.ZodType<Anchor> = z.object({

@@ -1,7 +1,7 @@
 import { ImmediateSave } from "../../ds/ImmediateSave";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
-import type { SettingsField, SettingsSchema } from "../../../../src/plugins/ui-schema";
-import type { PluginInfo, SurfaceInfo } from "../../../../src/plugins/registry";
+import type { SettingsField, SettingsSchema } from "@pacer/protocol-schema/plugin/ui-schema";
+import type { PluginInfo, SurfaceInfo } from "@pacer/view-model/wire/plugins";
 import { Page, Skeleton, SegmentedControl } from "../../ds/Patterns";
 import { PluginContext } from "../../plugins/catalog";
 import { AppLink } from "../../navigation";

@@ -9,7 +9,7 @@ import { Kbd } from "../../ds/Kbd";
 import { SegmentedControl, SelectableRow } from "../../ds/Patterns";
 import { Pill } from "../../ds/Pill";
 import { clock } from "@pacer/view-model/time";
-import type { BoardState } from "../../../../src/canvas/scan";
+import type { BoardState } from "@pacer/view-model/wire/canvas";
 import { agentName, agentOf, agentStatus, boardFor, elementWords, GROUP_TITLES, groupThreads, matches, NO_GEOMETRY, placePins, textProblem, threadName, threadWord, type GroupId, type Numbered, type ThreadFilter } from "./comment-model";
 import { isSubmit } from "./Composer";
 import { SendBar } from "./SendBar";

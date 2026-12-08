@@ -10,17 +10,8 @@ import { anchorSchema, type Anchor } from "./anchor";
 import { canvasDatabase, getProject } from "./store";
 
 export type { Anchor } from "./anchor";
-export type ThreadState = "open" | "addressed" | "resolved";
-export type DeliveryState = "draft" | "queued" | "delivered" | "read" | "addressed";
-/** `author` is a participant id. On the person's comments, `unsent` is one only they may see, `undelivered` one sent that has not reached an agent. */
-export interface Comment { id: string; threadId: string; author: string; text: string; at: number; revision?: string; unsent?: true; undelivered?: true }
-export interface Thread {
-  id: string; projectId: string; anchor: Anchor; state: ThreadState; delivery: DeliveryState;
-  addressedBy?: string; addressedRevision?: string;
-  /** The participant the thread was last delivered to (`task:<id>` or an external session). */
-  sentTo?: string;
-  comments: Comment[]; rev: number; createdAt: number; updatedAt: number;
-}
+import type { Comment, DeliveryState, Thread, ThreadState } from "@pacer/view-model/wire/canvas";
+export type { Comment, DeliveryState, Thread, ThreadState };
 
 import { COMMENT_TEXT_LIMIT, PROJECT_THREAD_LIMIT } from "@pacer/protocol-schema/client/params/canvas";
 export { COMMENT_TEXT_LIMIT, PROJECT_THREAD_LIMIT };

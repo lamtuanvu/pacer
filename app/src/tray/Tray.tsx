@@ -6,7 +6,7 @@ import { DensityProvider } from "../ds/Density";
 import { ListRow, ListRowLink, Skeleton } from "../ds/Patterns";
 import { SectionHeading } from "../ds/SectionHeading";
 import { Button, ButtonLink, IconButton, TextAction } from "../ds/Button";
-import type { ActivityEntry } from "../../../src/activity/log";
+import type { ActivityEntry } from "@pacer/view-model/wire/activity";
 import type { JSX } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ClientSnapshot } from "@pacer/view-model/snapshot";

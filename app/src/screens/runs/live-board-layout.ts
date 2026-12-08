@@ -8,7 +8,7 @@
  * shows its graph versions and fills in with the generated child run's steps. Same input, same output, whatever
  * the order the rows arrive in.
  */
-import type { RunGraphSummary, RunStepRow } from "../../../../src/dashboard/screens/types";
+import type { RunGraphSummary, RunStepRow } from "@pacer/view-model/wire/run-screen";
 import { questionMatchesStep, stepAwaitsReview } from "@pacer/view-model/run-tree";
 
 export interface LayoutDefinition {

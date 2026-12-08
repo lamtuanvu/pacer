@@ -23,9 +23,8 @@ import { canvasDatabase, getProject, type ProjectRow } from "./store";
 import { line } from "./text";
 import { taskView } from "./views";
 
-export type DeliveryPath = "lane" | "resume" | "session" | "queued" | "new_task";
-/** `target` is the participant the batch went to (or waits for); `error` says why it is still queued. */
-export interface Batch { id: string; projectId: string; view: string; threadIds: string[]; path: DeliveryPath; target: string | null; at: number; error?: string }
+import type { Batch, DeliveryPath } from "@pacer/view-model/wire/canvas";
+export type { Batch, DeliveryPath };
 
 export interface DeliverDeps {
   /** The participant that asked for this delivery. Only `human` may start a new task. */

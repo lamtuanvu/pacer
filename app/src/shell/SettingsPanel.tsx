@@ -2,7 +2,7 @@ import { useDiagnosticsStatus } from "../data/diagnostics-status";
 import { useContext, useEffect, useState } from "preact/hooks";
 import { PluginContext } from "../plugins/catalog";
 import { PLUGIN_ICONS } from "../plugins/icons";
-import type { PluginInfo } from "../../../src/plugins/registry";
+import type { PluginInfo } from "@pacer/view-model/wire/plugins";
 import { useTaskContext } from "../screens/task-shared";
 import { SETTINGS_GROUPS, SETTINGS_PAGES, settingsAttention, settingsNavId } from '../settings-pages';
 import { SettingsNav, type SettingsNavGroup, type SettingsNavItem } from "../ds/SettingsNav";

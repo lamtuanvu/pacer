@@ -1,4 +1,4 @@
-import type { ActionCard } from "../../../../src/assistant/types";
+import type { ActionCard } from "@pacer/view-model/wire/assistant";
 import { Button } from "../../ds/Button";
 import { Icon } from "../../ds/icons";
 import { Pill } from "../../ds/Pill";

@@ -1,6 +1,6 @@
 import { ImmediateSave } from "../../ds/ImmediateSave";
 import { useRef, useState } from "preact/hooks";
-import type { PluginInfo, SurfaceKind } from "../../../../src/plugins/registry";
+import type { PluginInfo, SurfaceKind } from "@pacer/view-model/wire/plugins";
 import { AppLink } from "../../navigation";
 import { routes } from "../../router";
 import { Switch } from "../../ds/Controls";

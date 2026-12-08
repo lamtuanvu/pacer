@@ -4,7 +4,7 @@ import { useWorkspaceKey, useWorkspaceState, useViewActive } from '../../workspa
 import { SettingsPath as PathText } from "../settings/PathText";
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { TaskDetail } from "../../../../src/core/task-detail";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
 import { executorLabel } from "@pacer/view-model/words";
 import { Icon } from "../../ds/icons";
 import type { Status } from "@pacer/view-model/words";
@@ -22,7 +22,7 @@ import { paceStatus, taskStatus } from "@pacer/view-model/words";
 import { usageView } from "@pacer/view-model/usage";
 import { markAgent } from "@pacer/view-model/agents";
 import type { AccountSummary } from "@pacer/view-model/read-model/types";
-import type { SessionFileResult } from "../../../../src/session/files";
+import type { SessionFileResult } from "@pacer/view-model/wire/session";
 import { parseDiff } from "../../model/diff";
 import { useFrame, useFrameHeading } from "../../shell/slots";
 import { useNavigation } from "../../navigation";

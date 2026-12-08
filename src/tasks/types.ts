@@ -14,27 +14,8 @@ import type { CallerReach } from "../messaging/caller-reach";
 export type TaskState = "queued" | "running" | "done" | "partial" | "failed" | "limit" | "stopped" | "needs_input";
 export const TERMINAL_STATES: readonly TaskState[] = ["done", "partial", "failed", "limit", "stopped", "needs_input"];
 
-/** What the planner hands over. `repo` is an absolute path; `acceptance` is a shell command run in it. */
-export interface Brief {
-  goal: string;
-  repo: string;
-  scope?: string;
-  acceptance?: string;
-  /** Acceptance deadline in minutes (integer 1–120); omitted means 10. */
-  acceptanceTimeoutMin?: number;
-  constraints?: string;
-  context?: string;
-  feedback?: string;
-  qa?: { q: string; a: string }[];
-  base?: string;
-  worktreeBase?: "default" | "head";
-  /** Set only by the workflow engine for a code step: the executor must commit. */
-  commitWork?: boolean;
-  /** Set only by the workflow engine: the run's evidence directory, which `step.artifact` accepts files from. */
-  evidenceDir?: string;
-  /** Run the acceptance command with `set -o pipefail`. Off by default: the command runs exactly as written. */
-  pipefail?: boolean;
-}
+export type { Brief } from "@pacer/view-model/wire/tasks";
+import type { Brief } from "@pacer/view-model/wire/tasks";
 
 export interface RoutingNote {
   eligibility?: import("../evidence/types").EligibilityDecision;
@@ -126,24 +107,8 @@ export interface Verification {
   };
 }
 
-export interface TaskResult extends Verification {
-  status: Exclude<TaskState, "queued" | "running">;
-  executor: string | null;
-  model: string | null;
-  report: string;
-  /**
-   * The runner set this from the attempt's own stdout and stderr when a native resume
-   * was refused. Settlement must not infer that from `report`, which can drop stderr.
-   */
-  resumeRejected?: boolean;
-  /** Set when one caller has claimed the same-turn handover for this refusal. */
-  resumeClaim?: string;
-  backend: string;
-  worktree?: string;
-  brokenExecutor?: string;
-  brokenReason?: string;
-  check?: ResultCheck;
-}
+export type { TaskResult } from "@pacer/view-model/wire/tasks";
+import type { TaskResult } from "@pacer/view-model/wire/tasks";
 
 export type WorktreeRequest = "current" | "new" | "auto";
 export interface ResolvedPlacement { mode: "current" | "new"; why: string }

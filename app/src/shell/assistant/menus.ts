@@ -1,4 +1,4 @@
-import type { Mention } from "../../../../src/assistant/types";
+import type { Mention } from "@pacer/view-model/wire/assistant";
 import { executorLabel, executorRowStatus, taskPageStatus, type TaskStatusInput } from "@pacer/view-model/words";
 import { displayTitle } from "@pacer/view-model/titles";
 import { clock } from "@pacer/view-model/time";

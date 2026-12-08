@@ -11,20 +11,8 @@ import { hostVersionView, type HostVersionView } from "../session/protocol";
 import { publish, type PublishReport } from "../link/publish";
 import type { OutboxEvent } from "../link/envelope";
 
-export interface TerminalRecord {
-  id: string;
-  kind: "shell" | "action";
-  title: string;
-  cwd: string;
-  createdAt: number;
-  rev: number;
-  live: boolean;
-  exit: number | null;
-  cols: number;
-  rows: number;
-  attach: { ws: string };
-  hostVersion?: HostVersionView;
-}
+export type { TerminalRecord } from "@pacer/view-model/wire/terminal";
+import type { TerminalRecord } from "@pacer/view-model/wire/terminal";
 
 interface StoredTerminal {
   id: string;

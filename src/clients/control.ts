@@ -4,9 +4,9 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { CoreError } from '../core/errors';
 
-export type ClientAction = z.infer<typeof clientAction>;
-/** Internal: only the service asks for a layout report (src/canvas/report.ts), so it is not in the public union above. */
-export interface ReportAction { type: 'canvas.report'; project: string; view: string; board: string; hash: string; viewport: { w: number; h: number }; theme: 'light' | 'dark'; /** What is left of the caller's wait when a page claims it. */ timeout_ms: number }
+export type { ClientAction } from "@pacer/protocol-schema/client/params/clients-control";
+import type { ClientAction, ReportAction } from "@pacer/protocol-schema/client/params/clients-control";
+export type { ReportAction };
 /** A canvas screen enrolls a worker of its own with `canvas.report:<project id>` while it shows that project. Such a
  *  worker gets report requests for that project, and is no target for a page's own actions. */
 const REPORT_FEATURE = /^canvas\.report:(cnv_[a-z2-7]{10})$/;

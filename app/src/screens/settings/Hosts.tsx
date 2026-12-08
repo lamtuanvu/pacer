@@ -7,7 +7,7 @@ import { executorEligibility } from "@pacer/view-model/capacity";
 import { StatusPill } from "../../ds/StatusPill";
 import { SectionHeading } from "../../ds/SectionHeading";
 import { useEffect, useState } from "preact/hooks";
-import type { HostDetail as HostDetailData } from '../../../../src/remote/hosts';
+import type { HostDetail as HostDetailData } from '@pacer/view-model/wire/remote';
 import { AgentMark } from "../../ds/AgentMark";
 import { Button, TextAction } from "../../ds/Button";
 import { useTaskContext } from "../task-shared";

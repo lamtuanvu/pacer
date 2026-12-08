@@ -1,4 +1,4 @@
-import type { TaskDetail } from "../../../../src/core/task-detail";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
 import type { AttentionItem } from "@pacer/view-model/read-model/types";
 /** missing: a task the URL asked for that is no longer waiting for review; the screen says so rather than picking another. */
 export interface ReviewView { queue: AttentionItem[]; selectedId: string | null; noteFor: "reject" | "send_back" | null; pending: boolean; missing: string | null }

@@ -1,4 +1,4 @@
-import type { Brief } from '../../../../src/tasks/types';
+import type { Brief } from '@pacer/view-model/wire/tasks';
 
 /** A transcript excerpt, never the submitted instructions or a raw JSON event. */
 export function previewReader(brief: Brief) {

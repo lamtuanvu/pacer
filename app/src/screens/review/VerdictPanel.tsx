@@ -6,7 +6,7 @@ import type { ChoiceOption } from "../../ds/ChoicePicker";
 import { kindCopy, kindSourceCopy, reasonCopy } from "@pacer/view-model/copy";
 import { SectionHeading } from "../../ds/SectionHeading";
 import type { RefObject } from "preact";
-import type { TaskDetail } from "../../../../src/core/task-detail";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
 import { executorLabel } from "@pacer/view-model/words";
 import { Button } from "../../ds/Button";
 import { kinds } from "../../model/tasks";

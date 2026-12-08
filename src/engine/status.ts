@@ -49,22 +49,8 @@ export interface AccountStatus {
   usageState?: UsageState;
 }
 
-export interface Status {
-  policy?: import("../view-model/words").PolicySummary;
-  generatedAt: number;
-  strategy: string;
-  planner: string;
-  mode: Mode;
-  disabled: boolean;
-  paused?: PauseState | null;
-  modeHold?: ModeHold | null;
-  calendarPace: boolean;
-  warnings?: string[];
-  accounts?: AccountStatus[];
-  providers: ProviderStatus[];
-  /** `tierFallback` is present only while the planner is the sole executor at the complex-task tier. */
-  executors: { ranked: RankedExecutor[]; excluded: Excluded[]; tierFallback?: TierFallback & { runner: string } };
-}
+export type { Status } from "@pacer/view-model/wire/engine";
+import type { Status } from "@pacer/view-model/wire/engine";
 
 /** The computeStatus parts native status ops compose with (`_internal.status-broker.parts`). */
 export const statusBrokerParts = (status: Status) => ({

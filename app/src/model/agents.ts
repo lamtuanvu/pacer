@@ -1,6 +1,6 @@
-import type { AvailableModel, AvailableModels } from "../../../src/models/available";
-import type { TierTargets } from "../../../src/dispatch/types";
-import { TIERS } from "../../../src/dispatch/candidates";
+import type { AvailableModel, AvailableModels } from "@pacer/view-model/wire/models";
+import type { TierTargets } from "@pacer/protocol-schema/dispatch/types";
+import { TIERS } from "@pacer/protocol-schema/dispatch/tiers";
 import { suggestTier, tierLabels } from "./executor-models";
 import { formatContext, MATRIX_DIFFICULTIES, type MatrixDifficulty, type MatrixDraft, type MatrixRow, type MatrixTier } from "./model-matrix";
 

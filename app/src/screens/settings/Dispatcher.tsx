@@ -1,8 +1,8 @@
 import { DispatcherModelChoice } from "./DispatcherModelChoice";
-import type { DispatchConfig, DispatchPreview, ModelRecord } from "../../../../src/dispatch/types";
+import type { DispatchConfig, DispatchPreview, ModelRecord } from "@pacer/protocol-schema/dispatch/types";
 import { MAX_PROBES_PER_DAY, MAX_COST_PCT } from "@pacer/view-model/certification-schedule";
 import { executorLabel } from "@pacer/view-model/words";
-import type { RouteExplanation } from "../../../../src/core/dispatch-explain";
+import type { RouteExplanation } from "@pacer/view-model/wire/dispatch-explain";
 import { explainHeadline, modelCopy, plannerCopy, reasonCopy, reasonSeverity, type ExplainLabels } from "@pacer/view-model/route-explain";
 import type { Rule } from "../../model/executors";
 import type { ProjectStrategyView } from "../../model/project-strategies";

@@ -3,7 +3,7 @@ import { displayTitle } from "@pacer/view-model/titles";
 import { ensurePanelTerminal } from "./auto-open";
 import { Tabs } from "../../ds/SelectionStrip";
 import type { RouteQuery } from "../../router";
-import type { TerminalRecord } from "../../../../src/terminal/workspace";
+import type { TerminalRecord } from "@pacer/view-model/wire/terminal";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Button, IconButton } from "../../ds/Button";
 import { activeRepo } from "../../shell/narrow";

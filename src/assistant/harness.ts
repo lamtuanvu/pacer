@@ -11,16 +11,8 @@ import type { AskAdapter } from "./ask-mode";
 import type { AssistantModel } from "./reported";
 import type { AssistantUsage } from "./types";
 
-export interface HarnessCapabilities {
-  /** The agent called a pacer read tool in its ask-mode check, so turns may use tools. */
-  liveTools: boolean;
-  /** A stored session handle can continue the conversation. */
-  resume: boolean;
-  /** The harness reports context-window usage: `events.context` is called after the answer when the CLI gave a figure. */
-  contextUsage: boolean;
-  /** Where the model list comes from: `reported` means `run` returns the CLI's own list in `models`. */
-  models: "reported" | "configured" | "none";
-}
+import type { HarnessCapabilities } from "@pacer/view-model/wire/assistant";
+export type { HarnessCapabilities };
 
 export interface HarnessEvents {
   text(delta: string): void;

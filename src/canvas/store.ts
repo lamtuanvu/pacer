@@ -17,24 +17,12 @@ import { parseIndex, type CanvasIndex } from "./schema";
  * `root` is the base view's folder: the main checkout's copy when it exists, else the folder
  * that was opened.
  */
-export interface ProjectRow {
-  id: string; root: string; repo: string | null; relPath: string | null; name: string;
-  token: string; rev: number; openedAt: number; indexError: string | null;
-  /** sha256 of the canvas.json last written by pacer or seen by a scan; null before either. */
-  indexHash: string | null;
-  /** The repository's shared git directory (real path); null outside git and for rows opened before it was recorded. */
-  commonDir: string | null;
-  /** `immediate` sends each comment as the person writes it; `batch` (the default) waits for "Send". */
-  sendMode: SendMode;
-}
+import type { ProjectRow, RevisionRow, SendMode, ViewRow } from "@pacer/view-model/wire/canvas";
+export type { ProjectRow, RevisionRow, SendMode, ViewRow };
 export { SEND_MODES } from "@pacer/protocol-schema/client/params/canvas";
 import { SEND_MODES } from "@pacer/protocol-schema/client/params/canvas";
-export type SendMode = (typeof SEND_MODES)[number];
-/** `indexError`: this view's own canvas.json could not be read (its last good entries are used). */
-export interface ViewRow { projectId: string; view: string; root: string; taskId: string | null; state: "ok" | "missing"; indexError?: string | null }
 /** A folder of the project opened from another checkout that no task owns (a plain extra view). */
 export interface CheckoutRow { projectId: string; root: string; name: string }
-export interface RevisionRow { projectId: string; view: string; file: string; hash: string; author: string; at: number }
 
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 const HASH = /^[0-9a-f]{64}$/;

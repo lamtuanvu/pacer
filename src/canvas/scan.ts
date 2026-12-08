@@ -19,15 +19,8 @@ import {
 } from "./store";
 import { BASE_VIEW, checkoutBranch, discoverViews, settleBaseRoot, viewAuthors } from "./views";
 
-export interface BoardState extends BoardEntry {
-  view: string;
-  hash: string | null;
-  problem?: "missing_file" | "too_large";
-  incoming: boolean;
-  author?: string;
-  /** Set when the file says `approved` but no person's approval matches this content: the board is shown as `ready`. */
-  status_note?: string;
-}
+import type { BoardState, ProjectState, SectionState } from "@pacer/view-model/wire/canvas";
+export type { BoardState, ProjectState, SectionState };
 
 /** Why a board whose file says ready or approved is shown as draft: blocking findings are open for this content and the person has not overridden them. */
 export const blockedNote = (open: number): string =>
@@ -63,10 +56,6 @@ function shownStatus(entry: BoardEntry, view: string, hash: string | null, appro
   if ((status === "ready" || status === "approved") && hash !== null && gate.unchecked(view, entry.id, entry.file, hash)) return { status: "draft", status_note: CHECKING_NOTE };
   return shown;
 }
-/** A section of the index, in index order: boards name it in `section`. */
-export interface SectionState { id: string; title: string }
-/** `sections` come from the last good index; `branch` is the base checkout's branch, null when detached or not in git. */
-export interface ProjectState { project: ProjectRow; views: ViewRow[]; boards: BoardState[]; sections: SectionState[]; branch: string | null }
 
 export interface ScanResult {
   state: ProjectState;

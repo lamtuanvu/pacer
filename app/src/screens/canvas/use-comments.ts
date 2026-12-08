@@ -1,11 +1,11 @@
 /** Comments on the open canvas: comment mode, picking, the composer, the open thread, and the bridges into the boards' frames. */
 import type { RefObject } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { anchorFromHit, type Anchor, type ElementHit } from "../../../../src/canvas/anchor";
+import { anchorFromHit, type Anchor, type ElementHit } from "@pacer/view-model/canvas/anchor";
 import type { BoardView } from "../runs/live-board-view";
 import { connectFrame, type FrameBridge } from "./bridge-host";
 import { agentName, boardFor, elementChanged, elementWords, groupOf, isDraft, isStarting, listener, NO_GEOMETRY, numberThreads, sendPlan, STARTING, type FrameGeometry, type GroupId, type Numbered, type ThreadFilter } from "./comment-model";
-import type { DeliveryState } from "../../../../src/canvas/comments";
+import type { DeliveryState } from "@pacer/view-model/wire/canvas";
 import type { LaidOutBoard } from "./CanvasStage";
 import type { CanvasStore, Signal } from "../../data/canvas";
 import type { StoreState } from "../../data/store";

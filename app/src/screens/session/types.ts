@@ -1,6 +1,6 @@
 import type { Action } from '@pacer/view-model/read-model/types';
-import type { SessionInfo } from '../../../../src/session/service';
-import type { SessionFileRequest, SessionFileResult } from '../../../../src/session/files';
+import type { SessionInfo } from '@pacer/view-model/wire/session';
+import type { SessionFileRequest, SessionFileResult } from '@pacer/view-model/wire/session';
 export type { Action };
 export interface Resource<T> { data?:T|null; loading?:boolean; error?:unknown }
 export interface RetryOption { id:string; agent:string; label:string; reason?:string; available:boolean; action:Action }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { TaskDetail } from '../../../../src/core/task-detail';
+import type { TaskDetail } from '@pacer/view-model/wire/core';
 import { useTaskContext } from '../task-shared';
 import { previewReader } from './output-preview';
 

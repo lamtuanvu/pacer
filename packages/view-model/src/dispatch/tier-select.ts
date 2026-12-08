@@ -55,3 +55,8 @@ export function selectModel(records: ModelRecord[], o: {
   const unknown = eligible.find(record => record.tier === "unknown");
   return choice(unknown, unknown ? "unknown-tier-fallback" : "target-match");
 }
+
+/** The tier the planner tier fallback guards for complex tasks or an explicit `minTier`. */
+export function fallbackTier(difficulty: Difficulty | undefined, targets: TierTargets, minTier?: Tier): Tier | undefined {
+  return difficulty === "complex" || minTier !== undefined ? targetTier(difficulty ?? "standard", targets, minTier) : undefined;
+}

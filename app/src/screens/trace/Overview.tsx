@@ -1,6 +1,6 @@
 import { displayModel, tierLabels } from "../../model/executor-models";
 import {clock,durationWords} from '@pacer/view-model/time';
-import type { TaskDetail } from '../../../../src/core/task-detail';
+import type { TaskDetail } from '@pacer/view-model/wire/core';
 import { agentInfo, markAgent } from '@pacer/view-model/agents';
 import { ButtonLink } from '../../ds/Button';
 import { hrefFor, routes } from '../../router';

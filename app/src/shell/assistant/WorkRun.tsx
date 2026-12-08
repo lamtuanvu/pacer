@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import type { ToolItem } from "../../../../src/assistant/journal";
+import type { ToolItem } from "@pacer/view-model/wire/assistant";
 import { Button } from "../../ds/Button";
 import { Icon } from "../../ds/icons";
 import { useUniqueId } from "../../ds/useUniqueId";

@@ -1,5 +1,5 @@
 /** Turns `run.get` detail into the Live board's layout input and the text the board is described by. */
-import type { RunGraphSummary, RunStepRow } from "../../../../src/dashboard/screens/types";
+import type { RunGraphSummary, RunStepRow } from "@pacer/view-model/wire/run-screen";
 import type { RunDetailState } from "../../data/runs";
 import { executorLabel } from "@pacer/view-model/words";
 import type { BoardNode, LayoutChild, LayoutDefinition, LayoutInput } from "./live-board-layout";

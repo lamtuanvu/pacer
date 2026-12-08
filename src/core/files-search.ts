@@ -11,16 +11,8 @@ import type { Ctx } from "../types";
 
 export type FilesSearchInput = z.input<typeof filesSearchInputSchema>;
 
-export interface FileMatch {
-  repo: string; repoLabel: string; path: string; size?: number;
-  ranges: [number, number][];
-  changedBy?: { task: string; title?: string }[];
-}
-export type RepoScanState = "ok" | "skipped" | "timeout" | "too_large" | "error";
-export interface FilesSearchResult {
-  query: string; results: FileMatch[]; truncated: boolean;
-  repos: { key: string; state: RepoScanState }[];
-}
+export type { FileMatch, FilesSearchResult, RepoScanState } from "@pacer/view-model/wire/core";
+import type { FileMatch, FilesSearchResult, RepoScanState } from "@pacer/view-model/wire/core";
 
 export const FILES_SEARCH_LIMITS = {
   repos: 20, defaultLimit: 20, listMs: 2000, listBytes: 8 * 1024 * 1024, listPaths: 200_000,

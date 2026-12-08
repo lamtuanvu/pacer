@@ -1,5 +1,5 @@
 import { platform } from "../../platform";
-import type { TurnView } from "../../../../src/assistant/types";
+import type { TurnView } from "@pacer/view-model/wire/assistant";
 import { parseFrames, type StreamFrame } from "./model";
 
 /** Reads the per-turn SSE stream until it ends. Rejects when streaming is unavailable, so the caller can poll instead. */

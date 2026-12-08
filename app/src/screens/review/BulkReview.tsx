@@ -2,7 +2,7 @@ import { Checkbox } from "../../ds/Controls";
 import { createContext, type ComponentChildren } from "preact";
 import { useContext, useRef, useState } from "preact/hooks";
 import type { AttentionItem } from "@pacer/view-model/read-model/types";
-import type { TaskDetail } from "../../../../src/core/task-detail";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
 import type { ClientSnapshot } from "@pacer/view-model/snapshot";
 import { reviewQueue } from "@pacer/view-model/selectors";
 import type { ActionRunner } from "../../data/actions";

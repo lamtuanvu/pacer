@@ -1,4 +1,4 @@
-import type { ActionCard } from "../../../../src/assistant/types";
+import type { ActionCard } from "@pacer/view-model/wire/assistant";
 import { ButtonLink } from "../../ds/Button";
 
 /** A link card. Every other proposal is answered in the composer's place (ProposalPrompt). */

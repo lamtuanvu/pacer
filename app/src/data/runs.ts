@@ -1,6 +1,6 @@
 /** Runs list/detail client store: snapshot.runs, run.list/run.get, and SSE run/step/decision/question entities. */
 import type { AttentionItem } from "@pacer/view-model/attention/types";
-import type { SnapshotRun } from "../../../src/api/read-model/runs";
+import type { SnapshotRun } from "@pacer/view-model/wire/read-model-runs";
 import {
   displayRunLetter,
   runAge,

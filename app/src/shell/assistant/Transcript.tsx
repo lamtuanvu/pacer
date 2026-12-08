@@ -1,4 +1,4 @@
-import type { ActionCard, TurnView } from "../../../../src/assistant/types";
+import type { ActionCard, TurnView } from "@pacer/view-model/wire/assistant";
 import { AuroraAvatar, Thinking } from "../../ds/AuroraSheet";
 import { ButtonLink } from "../../ds/Button";
 import { Prose } from "../../ds/Prose";

@@ -7,7 +7,8 @@ import { eligibilityPresentation } from "../view-model/eligibility";
 import { EXHAUSTED_PCT } from "../engine/verdict";
 import { CoreError } from "./errors";
 
-export interface RunnerRow { eligibility?: import("../evidence/types").EligibilityDecision; id: string; state: "ok" | "blocked" | "broken" | "exhausted"; until: number | null; reason: string | null }
+export type { RunnerRow } from "@pacer/view-model/wire/core";
+import type { RunnerRow } from "@pacer/view-model/wire/core";
 
 function executorIds(s: Strategy): string[] {
   return Object.keys(s.providers).filter((id) => id !== s.planner.agent);

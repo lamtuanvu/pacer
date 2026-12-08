@@ -1,5 +1,5 @@
 /** Canvas geometry: fitting the camera to boards, culling boards outside the view, and placing incoming boards. */
-import type { BoardEntry } from "../../../../src/canvas/schema";
+import type { BoardEntry } from "@pacer/view-model/wire/canvas";
 
 export const ZOOM_MIN = 0.1, ZOOM_MAX = 4;
 /** Fit may go below ZOOM_MIN so that wide boards on a narrow screen are still all in view (zooming out by hand goes as low as a fit can, so a fitted canvas never jumps in). */

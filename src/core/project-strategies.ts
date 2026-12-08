@@ -7,12 +7,8 @@ import { listRepos, resolveRepoInput, resolveRepo } from "./repos";
 import type { RepoRef } from "../api/read-model/types";
 import type { Ctx } from "../types";
 
-export interface ProjectStrategyView {
-  repo: Pick<RepoRef, "key" | "label"> & { path?: string };
-  rev: number;
-  executors: string[] | null;
-  available: { id: string; reference: string; label: string }[];
-}
+export type { ProjectStrategyView } from "@pacer/view-model/wire/core";
+import type { ProjectStrategyView } from "@pacer/view-model/wire/core";
 function view(strategy: Strategy, repo: ProjectStrategyView["repo"], entry?: ProjectStrategyEntry): ProjectStrategyView {
   return { repo, rev: entry?.rev ?? 0, executors: entry?.executors ?? null,
     available: Object.values(strategy.runners)

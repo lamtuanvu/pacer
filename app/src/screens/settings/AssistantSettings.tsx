@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { AssistantSettings as Settings } from "../../../../src/assistant/types";
+import type { AssistantSettings as Settings } from "@pacer/view-model/wire/assistant";
 import { ASSISTANT_READS_SUMMARY_ONLY } from "@pacer/view-model/copy";
 import { Alert } from "../../ds/Alert";
 import { Button } from "../../ds/Button";

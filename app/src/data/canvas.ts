@@ -1,13 +1,13 @@
 /** The canvas screen's data: the project list, the open project's state, live entity events and writes with expect_rev. */
-import type { ApiClient } from "../../../src/api/client-types";
-import type { ApiEvent } from "../../../src/api/protocol";
-import type { Anchor } from "../../../src/canvas/anchor";
-import type { PublicAttachment } from "../../../src/canvas/attach";
-import type { Thread } from "../../../src/canvas/comments";
-import type { Batch } from "../../../src/canvas/deliver";
-import type { BoardState, ProjectState } from "../../../src/canvas/scan";
-import type { BoardStatus } from "../../../src/canvas/schema";
-import type { RevisionRow, SendMode } from "../../../src/canvas/store";
+import type { ApiClient } from "@pacer/view-model/wire/api";
+import type { ApiEvent } from "@pacer/view-model/wire/api";
+import type { Anchor } from "@pacer/view-model/canvas/anchor";
+import type { PublicAttachment } from "@pacer/view-model/wire/canvas";
+import type { Thread } from "@pacer/view-model/wire/canvas";
+import type { Batch } from "@pacer/view-model/wire/canvas";
+import type { BoardState, ProjectState } from "@pacer/view-model/wire/canvas";
+import type { BoardStatus } from "@pacer/view-model/wire/canvas";
+import type { RevisionRow, SendMode } from "@pacer/view-model/wire/canvas";
 
 /** A minimal observable value: the app has no signals library, so the store keeps its own. */
 export interface Signal<T> { value: T; subscribe(listener: (value: T) => void): () => void }

@@ -1,4 +1,4 @@
-import type { PluginInfo, SurfaceInfo } from "../../../../src/plugins/registry";
+import type { PluginInfo, SurfaceInfo } from "@pacer/view-model/wire/plugins";
 import { PLUGIN_ICONS } from "../../plugins/icons";
 export function pluginIcon(plugin: string, surfaces: SurfaceInfo[]) {
   if (plugin === "pacer-agent-session") return "plugin-terminal";

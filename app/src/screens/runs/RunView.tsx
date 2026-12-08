@@ -1,6 +1,6 @@
 /** One run (boards 1-5). A thin client: every fact is read from `run.get`, `question.list` and `msg.log`. */
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { RunDetail } from "../../../../src/dashboard/screens/types";
+import type { RunDetail } from "@pacer/view-model/wire/run-screen";
 import {
   boardAvailability, conversationRail, orchestratorNeedsAttention, executionWaves, pickSpecArtifact, artifactMetas,
   reviewerPanels, sentenceCase, stripSteps, testsAndPr, type BoardChild, type BoardInput, type BoardMessage, type BoardQuestion,

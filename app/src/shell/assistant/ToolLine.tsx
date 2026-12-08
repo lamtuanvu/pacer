@@ -1,4 +1,4 @@
-import type { ToolItem } from "../../../../src/assistant/journal";
+import type { ToolItem } from "@pacer/view-model/wire/assistant";
 import { Icon, type IconName } from "../../ds/icons";
 import { useUniqueId } from "../../ds/useUniqueId";
 import { useState } from "preact/hooks";

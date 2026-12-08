@@ -3,8 +3,8 @@
  * a CLI are untrusted: numbers must be finite and sane, ids and names are clipped to one short line.
  */
 export interface AssistantModel { id: string; name: string }
-/** The last context figure of a conversation. `estimated` marks a host estimate; a CLI's own figure is false. */
-export interface ContextFigure { used: number; max: number; estimated: boolean }
+import type { ContextFigure } from "@pacer/view-model/wire/assistant";
+export type { ContextFigure };
 
 const MAX_TOKENS = 100_000_000;
 const MAX_MODELS = 50;

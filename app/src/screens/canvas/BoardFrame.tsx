@@ -10,8 +10,8 @@ import { CommentLayer } from "./CommentLayer";
 import type { LaidOutBoard } from "./CanvasStage";
 import type { Comments } from "./use-comments";
 import { executorLabel } from "@pacer/view-model/words";
-import type { BoardState } from "../../../../src/canvas/scan";
-import type { BoardStatus } from "../../../../src/canvas/schema";
+import type { BoardState } from "@pacer/view-model/wire/canvas";
+import type { BoardStatus } from "@pacer/view-model/wire/canvas";
 
 /**
  * The one place a board preview URL is built: `[origin]<preview_base><view>/<file>`, plus `?rev=<hash>` for a recorded

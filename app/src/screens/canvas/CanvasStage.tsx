@@ -1,6 +1,6 @@
 /** The pannable canvas: boards at their index positions, incoming boards beside their base, frames only for boards in view. */
 import type { ComponentChildren, JSX, RefObject } from "preact";
-import type { BoardState } from "../../../../src/canvas/scan";
+import type { BoardState } from "@pacer/view-model/wire/canvas";
 import { Kbd } from "../../ds/Kbd";
 import type { BoardView } from "../runs/live-board-view";
 import { BoardFrame } from "./BoardFrame";

@@ -1,6 +1,6 @@
 /** Board 2: brainstorm with the planner. The orchestrator's live session beside the spec forming from its artifacts. */
-import type { TaskDetail } from "../../../../src/core/task-detail";
-import type { SessionInfo } from "../../../../src/session/service";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
+import type { SessionInfo } from "@pacer/view-model/wire/session";
 import { Alert } from "../../ds/Alert";
 import { useQuery } from "../task-shared";
 import { SessionView } from "../session/SessionView";

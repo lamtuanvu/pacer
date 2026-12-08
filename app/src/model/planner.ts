@@ -1,4 +1,4 @@
-import type { ModelRecord } from "../../../src/dispatch/types";
+import type { ModelRecord } from "@pacer/protocol-schema/dispatch/types";
 
 // The planner is the executor that drives Pacer, so its models are not
 // dispatch targets. The Model choice preview finds it

@@ -1,7 +1,7 @@
 import { executorLabel, taskStatus } from "@pacer/view-model/words";
 import type { Account } from "./accounts";
 import type { LinkSnapshot, TaskData } from "@pacer/view-model/link/envelope";
-import type { TaskResult } from "../../../src/tasks/types";
+import type { TaskResult } from "@pacer/view-model/wire/tasks";
 import { visibleOnOrdinarySurface } from "@pacer/view-model/workflow/ordinary-visibility";
 import { needsYou, counts as snapshotCounts } from "@pacer/view-model/selectors";
 export type TaskTab = "running" | "review" | "history";

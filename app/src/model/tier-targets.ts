@@ -1,5 +1,5 @@
-import type { ModelRecord, TierTargets } from "../../../src/dispatch/types";
-import { TIERS } from "../../../src/dispatch/candidates";
+import type { ModelRecord, TierTargets } from "@pacer/protocol-schema/dispatch/types";
+import { TIERS } from "@pacer/protocol-schema/dispatch/tiers";
 import { selectModel } from "@pacer/view-model/dispatch/tier-select";
 import { displayModel, difficultyLabels } from "./executor-models";
 

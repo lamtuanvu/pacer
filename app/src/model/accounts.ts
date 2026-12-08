@@ -1,5 +1,5 @@
 import type { AccountSummary } from "@pacer/view-model/read-model/types";
-import type { UsageState } from "../../../src/types";
+import type { UsageState } from "@pacer/protocol-schema/shared/usage-types";
 import { accountNeedsSignIn } from "@pacer/view-model/words";
 export interface Model { id: string; name?: string; context?: number; output?: number; tools?: boolean }
 export interface Account {

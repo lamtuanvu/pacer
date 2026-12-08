@@ -1,15 +1,6 @@
-import type { TurnView } from "./types";
 
-export type ToolCategory = "read" | "usage" | "route" | "activity" | "proposal" | "other";
-
-interface JournalBase { id: string; turnId: string; seq: number; rev: number }
-export type JournalItem =
-  | (JournalBase & { kind: "question"; text: string })
-  | (JournalBase & { kind: "tool"; name: string; category: ToolCategory; verb: string; target: string; state: "running" | "done" | "failed"; ms: number | null; output: string | null; truncated: boolean })
-  | (JournalBase & { kind: "answer"; text: string; state: TurnView["state"] })
-  | (JournalBase & { kind: "proposal"; cardId: string })
-  | (JournalBase & { kind: "notice"; text: string });
-export type ToolItem = Extract<JournalItem, { kind: "tool" }>;
+import type { JournalItem, ToolCategory, ToolItem } from "@pacer/view-model/wire/assistant";
+export type { JournalItem, ToolCategory, ToolItem };
 
 /** The most tool output the app is sent for one call. */
 export const APP_OUTPUT_CAP_BYTES = 2048;

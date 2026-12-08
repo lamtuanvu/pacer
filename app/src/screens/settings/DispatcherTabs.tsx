@@ -1,4 +1,4 @@
-import type { ModelRecord } from "../../../../src/dispatch/types";
+import type { ModelRecord } from "@pacer/protocol-schema/dispatch/types";
 import { NavTabs } from "../../ds/Patterns";
 import { Pill } from "../../ds/Pill";
 import { useTaskContext } from "../task-shared";

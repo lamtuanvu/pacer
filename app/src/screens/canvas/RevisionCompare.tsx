@@ -1,7 +1,7 @@
 /** Two revisions of one board side by side; restore the older one. Each preview loads through ?rev=<hash>. */
 import { useEffect, useRef } from "preact/hooks";
 import { Button, IconButton } from "../../ds/Button";
-import type { BoardState } from "../../../../src/canvas/scan";
+import type { BoardState } from "@pacer/view-model/wire/canvas";
 import { PreviewFrame, previewSrc } from "./BoardFrame";
 import { revisionAuthor, type NumberedRevision } from "./SidePanel";
 

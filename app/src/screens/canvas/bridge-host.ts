@@ -4,9 +4,9 @@
  * against one rate limit and are validated, and a board is only ever heard in answer to a question asked here. What it says is geometry and short text, nothing more.
  */
 import { z } from "zod";
-import { locate as resolve, type Anchor, type ElementHit, type Located } from "../../../../src/canvas/anchor";
-import { BRIDGE_INIT_TYPE, BRIDGE_VERSION, FRAME_MESSAGE_RATE, fromFrameSchema, LOCATE_MAX, type ToFrame } from "../../../../src/canvas/bridge-protocol";
-import { REPORT, type LayoutReport } from "../../../../src/canvas/report-schema";
+import { locate as resolve, type Anchor, type ElementHit, type Located } from "@pacer/view-model/canvas/anchor";
+import { BRIDGE_INIT_TYPE, BRIDGE_VERSION, FRAME_MESSAGE_RATE, fromFrameSchema, LOCATE_MAX, type ToFrame } from "@pacer/protocol-schema/client/canvas/bridge-protocol";
+import { REPORT, type LayoutReport } from "@pacer/protocol-schema/client/canvas/report-schema";
 
 // The app's CSP forbids the code zod would generate for speed.
 z.config({ jitless: true });

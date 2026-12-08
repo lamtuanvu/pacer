@@ -10,7 +10,7 @@ import {clock,duration} from "@pacer/view-model/time";
 import {timelineCopy} from "@pacer/view-model/copy";
 import {taskHeading} from "@pacer/view-model/titles";
 import {plannerMeter} from "@pacer/view-model/selectors";
-import type {TaskDetail} from "../../../../src/core/task-detail";
+import type {TaskDetail} from "@pacer/view-model/wire/core";
 import type {TaskAsideProps} from "./LazyTaskAside";
 
 const tone=(node:TaskAsideProps["node"])=>node.attention!=="none"?node.attention:node.state.tone;

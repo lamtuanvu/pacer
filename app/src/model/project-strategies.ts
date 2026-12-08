@@ -1,4 +1,4 @@
-import type { ProjectStrategyView } from "../../../src/core/project-strategies";
+import type { ProjectStrategyView } from "@pacer/view-model/wire/core";
 import type { Routing } from "./home";
 export type { ProjectStrategyView };
 export function projectDraft(view: ProjectStrategyView) {

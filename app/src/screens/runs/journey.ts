@@ -8,7 +8,7 @@
  */
 import { actorLabel, decisionKindLabel, decisionRows } from "@pacer/view-model/run-board";
 import { runStatus } from "@pacer/view-model/runs";
-import type { RunStepRow } from "../../../../src/dashboard/screens/types";
+import type { RunStepRow } from "@pacer/view-model/wire/run-screen";
 import type { LayoutChild, LayoutInput, LiveBoardLayout } from "./live-board-layout";
 import { graphStatusLabel, nodeLabel } from "./live-board-model";
 

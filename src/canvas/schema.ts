@@ -4,21 +4,8 @@ import { z } from "zod";
 
 import { BOARD_STATUSES } from "@pacer/protocol-schema/client/params/canvas";
 export { BOARD_STATUSES };
-export type BoardStatus = (typeof BOARD_STATUSES)[number];
-
-export interface BoardEntry {
-  id: string;
-  file: string;
-  title: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  section?: string;
-  viewport?: "phone" | "tablet" | "desktop";
-  status: BoardStatus;
-  variantOf?: string;
-}
+import type { BoardEntry, BoardStatus } from "@pacer/view-model/wire/canvas";
+export type { BoardEntry, BoardStatus };
 
 export interface CanvasIndex {
   v: 1;

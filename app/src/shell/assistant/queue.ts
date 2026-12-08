@@ -1,4 +1,4 @@
-import type { AssistantScope } from "../../../../src/assistant/types";
+import type { AssistantScope } from "@pacer/view-model/wire/assistant";
 import { cleanPills, type Pill } from "./menus";
 
 /**

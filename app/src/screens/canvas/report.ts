@@ -1,7 +1,7 @@
 /** Answers the service's requests for a board's layout, while the canvas screen shows that board's project: renders the
  *  board in a frame nobody sees, has the bridge measure it and uploads what it says. */
-import { REPORT_MAX_BYTES, REPORT_POLL_MS, type LayoutReport } from "../../../../src/canvas/report-schema";
-import type { ReportAction } from "../../../../src/clients/control";
+import { REPORT_MAX_BYTES, REPORT_POLL_MS, type LayoutReport } from "@pacer/protocol-schema/client/canvas/report-schema";
+import type { ReportAction } from "@pacer/protocol-schema/client/params/clients-control";
 import type { CanvasClient, CanvasProjectState } from "../../data/canvas";
 import { startPolling, type SchedulePoll } from "../../data/poll";
 import { isDesktop } from "../../data/desktop";
@@ -59,7 +59,7 @@ export function reportBody({ truncated, elements }: Measured): string {
 export async function answerReport({ request_id, action }: ReportRequest, worker: string, api: CanvasClient, serviceOrigin: () => string | null | undefined, left: AbortSignal): Promise<void> {
   const state = await api.call<CanvasProjectState>("canvas.project.get", { id: action.project });
   const board = state.boards.find(b => b.view === action.view && b.id === action.board);
-  if (board?.hash !== action.hash) throw Error("board_changed");
+  if (!board || board.hash !== action.hash) throw Error("board_changed");
   if (left.aborted) throw Error("left");
   const measured = await measure(previewSrc(state.preview_base, board, action.hash, previewOrigin(isDesktop(), serviceOrigin()), action.theme), action.viewport, Math.min(PAGE_TIMEOUT_MS, action.timeout_ms), left);
   if (left.aborted) throw Error("left");

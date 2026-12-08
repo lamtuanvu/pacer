@@ -1,8 +1,8 @@
 /** Comments on the canvas without the DOM: numbers, words, groups, what the send bar offers, and where pins go. */
 import { agentInfo, agentKey } from "@pacer/view-model/agents";
-import type { Located } from "../../../../src/canvas/anchor";
-import type { DeliveryState, Thread } from "../../../../src/canvas/comments";
-import type { BoardState } from "../../../../src/canvas/scan";
+import type { Located } from "@pacer/view-model/canvas/anchor";
+import type { DeliveryState, Thread } from "@pacer/view-model/wire/canvas";
+import type { BoardState } from "@pacer/view-model/wire/canvas";
 import type { SeenAttachment } from "../../data/canvas";
 
 /** A thread with its number, which is its place in the project's list: threads are never deleted. */

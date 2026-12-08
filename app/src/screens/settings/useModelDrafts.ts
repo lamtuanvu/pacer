@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { AvailableModels } from "../../../../src/models/available";
-import type { RunnerModels } from "../../../../src/core/runner-models";
-import type { TierTargets } from "../../../../src/dispatch/types";
+import type { AvailableModels } from "@pacer/view-model/wire/models";
+import type { RunnerModels } from "@pacer/view-model/wire/core";
+import type { TierTargets } from "@pacer/protocol-schema/dispatch/types";
 import { addModel, buildSavePlan, createDraft, isDirty, rebaseSavedDrafts, setTier, toggleModel, removeModel, type MatrixDraft, type MatrixTier } from "../../model/model-matrix";
 import { useTaskContext } from "../task-shared";
 
