@@ -6,7 +6,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Added
 
-- The macOS desktop app updates itself, and nothing stops it: choose **Install** and it downloads the release, checks its signature, replaces itself and relaunches, whatever tasks are running and whatever happened to an earlier update. **Install updates automatically** (on by default) installs when the window is not in use, and **Settings → Updates** has the channel and a **Download the latest version** way out if a step fails. Versions up to 0.22.0 reach this release through their own updater; if yours is stuck, install the latest `.dmg` over the old app and keep `~/.pacer`. See [desktop updates](docs/desktop-updates.md) and [ADR 0034](docs/decisions/0034-desktop-updates-never-blocked.md).
+- The macOS desktop app updates itself, and nothing stops it: choose **Install** and it downloads the release, checks its signature, replaces itself and relaunches, whatever tasks are running and whatever happened to an earlier update. **Install updates automatically** (on by default) installs when the window is not in use, and **Settings → Updates** has the channel and a **Download the latest version** way out if a step fails. Versions up to 0.22.1 reach this release through their own updater; if yours is stuck, install the latest `.dmg` over the old app and keep `~/.pacer`. See [desktop updates](docs/desktop-updates.md) and [ADR 0034](docs/decisions/0034-desktop-updates-never-blocked.md).
 - The pages the desktop app shows while its service is down, unusable or another installation's offer **Install the latest version** and **Download the latest version**, and a failed service install checks for a newer release at once.
 - A download that receives nothing for 60 seconds, or runs for 30 minutes, fails with **Try again** and **Download the latest version**. An install asked for during a background check still happens.
 - An app opened where it cannot replace itself, such as straight from Downloads or from a read-only disk, says to move it to Applications and offers only the download.
@@ -32,6 +32,20 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 - A failed desktop update can no longer leave the service unloaded or block later updates. On launch the app deletes what the old updater left behind under its own pacer home, which frees disk space: its transaction folders held full copies of the app.
 - `pacer service restart` now starts a service that is not loaded instead of failing.
+
+## [0.22.1] - 2026-12-08
+
+### Changed
+
+- The assistant's full view is the expanded sheet. **Expand**, with Close at the sheet's top right (⇧⌘E, Ctrl-Shift-E elsewhere), turns the sheet into the full view in place: the aurora fills the content area, the conversation stays in a centered column, and the chats and the chat's details float beside it as panels, each of which can be hidden (⌘B, ⌥⌘B). **Collapse** returns to the sheet; Escape collapses first, then closes; the sheet opens at the size you left it. `#/assistant` still opens the full view. The composer keeps the + menu, context and agent; the chat menu moved to the sheet's header. The collapsed sheet now covers the page behind its messages. See [the assistant guide](docs/assistant.md#chats-and-the-full-view).
+
+### Fixed
+
+- The plugin crates changed by protocol 1.13.0 get new versions, so the release can publish them to crates.io: each protocol crate and `pacer-plugin-protocol` move up one minor version, and `pacer-plugin` goes to 0.8.0.
+- The assistant's context list opens upward when there is no room below it, instead of being cut off under the composer of an expanded sheet.
+- A tooltip no longer stays open after a click leaves focus on its button, and Escape with a tooltip shown closes only the tooltip.
+- A list item with code in it (a task id, a setup step) lost its bullet in the assistant and wherever pacer shows formatted text: the item clipped its own overflow, which hides an outside bullet. Long code still scrolls within the line.
+- The assistant's answer on a Claude Code account now streams as Claude Code writes it: pacer starts it with `--include-partial-messages` and sends each piece of text as it comes, instead of the whole answer at the end. Text Claude Code sends in one burst, as it does after a tool call, is shown within about a second. Because the Claude Code command changed, a Claude Code account asks for the ask-mode check once more. Streamed text is redacted across pieces, so a secret cut in two is still removed. A running turn also shows that it is working: a turning spinner while it thinks and a blinking caret while it writes, both still under reduced motion and with **Still aurora**.
 
 ## [0.22.0] - 2026-12-08
 

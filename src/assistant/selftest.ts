@@ -9,7 +9,7 @@ import { pluginRegistry } from "../plugins/index";
 import { assistantReplyResult, ASSISTANT_MAX_DEADLINE_MS } from "../plugins/protocol";
 import type { Ctx } from "../types";
 import {
-  ASK_CONFIG_REF, ASK_GRANT_REF, askAdapterFor, askAdapterLiveTools, askSystem, askTurnFor, claudeCliVersion, codexCliVersion, claudeNeedsGrant, type AskAdapter,
+  ASK_CONFIG_REF, ASK_GRANT_REF, askAdapterFor, askAdapterLiveTools, askArgvFingerprint, askSystem, askTurnFor, claudeCliVersion, codexCliVersion, claudeNeedsGrant, type AskAdapter,
 } from "./ask-mode";
 
 const askSystemForSelfTest = (adapter: AskAdapter) =>
@@ -33,6 +33,8 @@ const askSystemForSelfTest = (adapter: AskAdapter) =>
 export interface SelfTestRecord {
   account: string;
   version: string | null;
+  /** The ask-mode command's fixed flags the check ran with (`askArgvFingerprint`); absent on records from before it was kept. */
+  argv?: string;
   passed: boolean;
   reason?: string;
   at: number;
@@ -80,6 +82,8 @@ export function selfTestStatus(ctx: Ctx, account: string, adapter: AskAdapter = 
   if (!record) return { ok: false, liveTools: false, reason: `${account} has not passed the ask-mode check yet.` };
   if (!record.passed) return { ok: false, liveTools: false, reason: `${account} failed the ask-mode check: ${record.reason ?? "no reason recorded"}` };
   if (record.version !== cliVersion(ctx, adapter)) return { ok: false, liveTools: false, reason: `${cli} changed since ${account} passed the ask-mode check.` };
+  const argv = askArgvFingerprint(adapter);
+  if (argv && record.argv !== argv) return { ok: false, liveTools: false, reason: `pacer's ${cli} command changed since ${account} passed the ask-mode check.` };
   const liveTools = typeof record.liveTools === "boolean" ? record.liveTools : askAdapterLiveTools(adapter);
   return { ok: true, liveTools };
 }
@@ -171,6 +175,7 @@ export async function runSelfTest(ctx: Ctx, account: string, o: { model: string 
   const record = (passed: boolean, reason?: string, liveTools?: boolean): SelfTestRecord => {
     const r: SelfTestRecord = {
       account, version: adapter ? cliVersion(ctx, adapter) : null, passed, at: ctx.now,
+      ...(adapter && askArgvFingerprint(adapter) ? { argv: askArgvFingerprint(adapter)! } : {}),
       ...(reason ? { reason } : {}),
       ...(passed && typeof liveTools === "boolean" ? { liveTools } : {}),
     };

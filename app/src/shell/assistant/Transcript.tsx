@@ -7,12 +7,13 @@ import { Receipt } from "./Receipt";
 import { WorkRun } from "./WorkRun";
 import { memo } from "preact/compat";
 import { stateLine, type Row } from "./model";
+import { useReveal } from "./reveal";
 
 /** The sheet's conversation as chat rows: each question, then one reply holding the turn's tool work, answer and proposals. */
-export function Transcript({ rows, turns, liveTurnId, status, onTryAgain }: { rows: Row[]; turns: TurnView[]; liveTurnId: string | null; status: string; onTryAgain: (card: ActionCard) => void }) {
+export function Transcript({ rows, turns, liveTurnId, status, still = false, onTryAgain }: { rows: Row[]; turns: TurnView[]; liveTurnId: string | null; status: string; /** The Still aurora preference: the running turn shows no motion. */ still?: boolean; onTryAgain: (card: ActionCard) => void }) {
   return <>{groups(rows).map(({ turnId, rows: mine }) => {
     const live = turnId === liveTurnId;
-    return <TurnGroup key={turnId} rows={mine} turn={turns.find(t => t.id === turnId)} live={live} status={live ? status : ""} onTryAgain={onTryAgain} />;
+    return <TurnGroup key={turnId} rows={mine} turn={turns.find(t => t.id === turnId)} live={live} status={live ? status : ""} still={still} onTryAgain={onTryAgain} />;
   })}</>;
 }
 
@@ -22,12 +23,12 @@ const same = (a: Row, b: Row): boolean =>
   : a.kind === "receipt" ? b.kind === "receipt" && a.card === b.card
   : a.kind === b.kind && "item" in b && a.item === b.item;
 
-interface GroupProps { rows: Row[]; turn: TurnView | undefined; live: boolean; status: string; onTryAgain: (card: ActionCard) => void }
+interface GroupProps { rows: Row[]; turn: TurnView | undefined; live: boolean; status: string; still: boolean; onTryAgain: (card: ActionCard) => void }
 
 const SETTLED = ["done", "failed", "dismissed"];
 
 /** One turn. It re-renders only when its own rows, turn or live status change, not on every delta of another turn. */
-const TurnGroup = memo(function TurnGroup({ rows: mine, turn, live, status, onTryAgain }: GroupProps) {
+const TurnGroup = memo(function TurnGroup({ rows: mine, turn, live, status, still, onTryAgain }: GroupProps) {
   const question = mine.find(row => row.kind === "question");
   const reply = mine.filter(row => row.kind !== "question");
   const answered = reply.some(row => row.kind === "answer" && !!row.item.text);
@@ -41,19 +42,12 @@ const TurnGroup = memo(function TurnGroup({ rows: mine, turn, live, status, onTr
   // A stopped or failed turn whose journal holds no answer item still says so in words.
   const missing = !live && turn && !reply.some(row => row.kind === "answer") ? stateLine(turn.state, turn.error) : null;
   // The log announces nothing from a turn: the sheet's announcer says the finished answer once. Only streaming text is hidden from reading.
-  return <div className="pc-assistant-turn" aria-live="off">
+  return <div className="pc-assistant-turn" aria-live="off" data-still={still ? "true" : undefined}>
     {question?.kind === "question" && <div className="pc-aurora-msg">{question.item.text}</div>}
     {(reply.length > 0 || live || links.length > 0 || older.length > 0 || missing) && <div className="pc-aurora-reply"><AuroraAvatar /><div className="pc-aurora-reply__body">
       {reply.map(row => {
         if (row.kind === "work") return <WorkRun key={`${row.turnId}:work:${row.tools[0]!.id}`} tools={row.tools} running={row.live} turnLive={live} />;
-        if (row.kind === "answer") {
-          const line = stateLine(row.item.state, turn?.error ?? row.item.text);
-          const streaming = live && row.item.state === "running";
-          return <div key={row.item.id} className="pc-assistant-answer">
-            {row.item.text && <div aria-hidden={streaming ? "true" : undefined}><Prose text={row.item.text} /></div>}
-            {line && line !== row.item.text && <p className="pc-assistant-state">{line}</p>}
-          </div>;
-        }
+        if (row.kind === "answer") return <Answer key={row.item.id} item={row.item} error={turn?.error} live={live} still={still} />;
         if (row.kind === "receipt") return <Receipt key={row.card.id} card={row.card} onTryAgain={onTryAgain} />;
         if (row.kind === "notice") return <p key={row.item.id} className="pc-assistant-state">{row.item.text}</p>;
         return null;
@@ -65,7 +59,18 @@ const TurnGroup = memo(function TurnGroup({ rows: mine, turn, live, status, onTr
       {links.map(card => <ActionCardView key={card.id} card={card} />)}
     </div></div>}
   </div>;
-}, (a, b) => a.turn === b.turn && a.live === b.live && a.status === b.status && a.onTryAgain === b.onTryAgain && a.rows.length === b.rows.length && a.rows.every((row, i) => same(row, b.rows[i]!)));
+}, (a, b) => a.turn === b.turn && a.live === b.live && a.status === b.status && a.still === b.still && a.onTryAgain === b.onTryAgain && a.rows.length === b.rows.length && a.rows.every((row, i) => same(row, b.rows[i]!)));
+
+/** A turn's answer. While it is written, a caret at its end shows that it is still being written (AssistantSheet2 board). */
+function Answer({ item, error, live, still }: { item: Extract<Row, { kind: "answer" }>["item"]; error: string | null | undefined; live: boolean; still: boolean }) {
+  const text = useReveal(item.id, item.text, live, still);
+  const line = stateLine(item.state, error ?? item.text);
+  const writing = live && item.state === "running" || text.length < item.text.length;
+  return <div className="pc-assistant-answer" data-streaming={writing ? "true" : undefined}>
+    {text && <div aria-hidden={writing ? "true" : undefined}><Prose text={text} /></div>}
+    {line && line !== item.text && <p className="pc-assistant-state">{line}</p>}
+  </div>;
+}
 
 /** Rows come in turn order. A question or a row of another turn starts a group; a receipt joins the turn before it. */
 function groups(rows: Row[]): { turnId: string; rows: Row[] }[] {

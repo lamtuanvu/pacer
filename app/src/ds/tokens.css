@@ -85,6 +85,8 @@
   --terminal-bright-magenta: #e2c5ff;
   --terminal-bright-cyan: #b3f0ff;
   --terminal-bright-white: #ffffff;
+  --assistant-glass: color-mix(in srgb, var(--surface-card) 92%, transparent);
+  --assistant-glass-line: color-mix(in srgb, var(--line) 70%, transparent);
   --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --type-display-size: 28px;
@@ -308,6 +310,8 @@
   --motion-aurora-first: 2500ms;
   --motion-aurora-middle: 3000ms;
   --motion-aurora-last: 3500ms;
+  --motion-sheet: 280ms;
+  --motion-sheet-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   font-variant-numeric: tabular-nums;
 }
 @media (prefers-color-scheme: dark) {
@@ -396,6 +400,8 @@
   --terminal-bright-magenta: #e2c5ff;
   --terminal-bright-cyan: #b3f0ff;
   --terminal-bright-white: #ffffff;
+  --assistant-glass: color-mix(in srgb, var(--surface-card) 82%, transparent);
+  --assistant-glass-line: color-mix(in srgb, var(--line) 80%, transparent);
 }
 }
 [data-theme="dark"] {
@@ -483,6 +489,8 @@
   --terminal-bright-magenta: #e2c5ff;
   --terminal-bright-cyan: #b3f0ff;
   --terminal-bright-white: #ffffff;
+  --assistant-glass: color-mix(in srgb, var(--surface-card) 82%, transparent);
+  --assistant-glass-line: color-mix(in srgb, var(--line) 80%, transparent);
 }
 :root[data-theme="light"], :root [data-theme="light"] {
   --surface-page: #ffffff;
@@ -569,4 +577,6 @@
   --terminal-bright-magenta: #e2c5ff;
   --terminal-bright-cyan: #b3f0ff;
   --terminal-bright-white: #ffffff;
+  --assistant-glass: color-mix(in srgb, var(--surface-card) 92%, transparent);
+  --assistant-glass-line: color-mix(in srgb, var(--line) 70%, transparent);
 }

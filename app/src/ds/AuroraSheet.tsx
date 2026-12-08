@@ -10,12 +10,21 @@ import { Kbd } from "./Kbd";
  * messages the same way. It drifts while open, as on the Shell board, and never under reduced motion. Message text sits on solid
  * card surfaces supplied by the consumer, never on the gradient.
  *
+ * `maximized` is the full view (AssistantFull board): the same element grows, from its bottom edge, to fill the consumer's
+ * area, and the aurora fills it. Its header then spans three zones over three columns: `lead` over the `start` panel,
+ * `title` over the conversation and `header` (the actions) over the `end` panel. The panels float on the aurora as frosted
+ * cards. Sheet and full view keep one DOM tree, so the composer is never drawn anew and keeps focus and text.
+ *
  * Open state is a prop and the sheet stays mounted, so a conversation survives closing. Opening moves focus to the
- * `[data-autofocus]` element; closing, by Escape or `onClose`, returns focus to where it was.
+ * `[data-autofocus]` element; closing, by `onClose`, returns focus to where it was. Escape calls `onEscape` (the consumer
+ * collapses a full view first), else `onClose`.
  */
-export function AuroraSheet({ label, open, generating = false, narrow = false, onClose, expanded = false, maximized = false, autoScroll = true, followKey, restoreFocus, covers, header, messages, suggestions, composer, logLabel = "Conversation" }: {
-  label: string; open: boolean; generating?: boolean; narrow?: boolean; onClose: () => void; /** Taller conversation while an action card is pending. */ expanded?: boolean;
-  /** Fill the whole content area instead of the bottom sheet height. */ maximized?: boolean; header?: ComponentChildren;
+export function AuroraSheet({ label, open, generating = false, narrow = false, onClose, onEscape = onClose, expanded = false, maximized = false, autoScroll = true, followKey, restoreFocus, covers, lead, title, header, start, end, messages, suggestions, composer, logLabel = "Conversation" }: {
+  label: string; open: boolean; generating?: boolean; narrow?: boolean; onClose: () => void; /** Escape, when it should do more than close. */ onEscape?: () => void;
+  /** Taller conversation while an action card is pending. */ expanded?: boolean;
+  /** The full view: fill the whole content area instead of the bottom sheet height. */ maximized?: boolean;
+  /** The header's start (the chat), its middle in the full view (the chat's title) and its end (size and close controls). */ lead?: ComponentChildren; title?: ComponentChildren; header?: ComponentChildren;
+  /** The full view's side panels, beside the conversation. */ start?: ComponentChildren; end?: ComponentChildren;
   /** Follow newly appended conversation messages; disable for setup/status cards. */ autoScroll?: boolean;
   /** Changes when the user sends a message: the log returns to the newest message even if they had scrolled up. */ followKey?: unknown;
   /** Where focus goes on close when the element that opened the sheet is gone, such as a launcher hidden while open. */ restoreFocus?: () => HTMLElement | null | undefined;
@@ -23,6 +32,7 @@ export function AuroraSheet({ label, open, generating = false, narrow = false, o
   messages: ComponentChildren; suggestions?: ComponentChildren; composer: ComponentChildren; logLabel?: string;
 }) {
   const root = useRef<HTMLElement>(null), opener = useRef<HTMLElement | null>(null), was = useRef(false);
+  const escape = useRef(onEscape); escape.current = onEscape;
   useEffect(() => {
     if (open === was.current) return;
     was.current = open;
@@ -45,11 +55,11 @@ export function AuroraSheet({ label, open, generating = false, narrow = false, o
       const active = document.activeElement;
       if (active && active !== document.body && !root.current?.contains(active)) return;
       event.preventDefault();
-      onClose();
+      escape.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open]);
   // A full-screen sheet covers the page, so the page behind it must not take focus: make every other region inert.
   useEffect(() => {
     if (!open || !narrow || !root.current) return;
@@ -69,20 +79,29 @@ export function AuroraSheet({ label, open, generating = false, narrow = false, o
     region.inert = true;
     return () => { region.inert = false; };
   }, [open, narrow, maximized]);
-  return <section ref={root} aria-label={label} className={classes("pc-aurora", narrow && "pc-aurora--narrow", maximized && !narrow && "pc-aurora--max")} data-state={open ? "open" : "closed"} data-generating={generating ? "true" : "false"} inert={!open} onKeyDown={event => {
+  const full = maximized && !narrow;
+  return <section ref={root} aria-label={label} className={classes("pc-aurora", narrow && "pc-aurora--narrow", full && "pc-aurora--max")} data-state={open ? "open" : "closed"} data-generating={generating ? "true" : "false"} data-start={full && start ? "open" : undefined} data-end={full && end ? "open" : undefined} inert={!open} onKeyDown={event => {
     // Own Escape inside the sheet before the shell's settings-navigation shortcut.
     // Menus inside the sheet may consume it first. An open dialog closes before the sheet.
     if (open && event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]")) {
-      event.preventDefault(); event.stopPropagation(); onClose();
+      event.preventDefault(); event.stopPropagation(); escape.current();
     }
   }}>
     <div className="pc-aurora__veil" aria-hidden="true" />
     <div className="pc-aurora__glow" aria-hidden="true"><div className="pc-aurora__gradient" /><div className="pc-aurora__blobs"><span /><span /><span /></div></div>
-    <div className="pc-aurora__column">
-      {header && <div className="pc-aurora__bar">{header}</div>}
-      <ConversationLog label={logLabel} className="pc-aurora__log" expanded={expanded} autoScroll={autoScroll} followKey={followKey}>{messages}</ConversationLog>
-      {suggestions && <div className="pc-aurora__chips">{suggestions}</div>}
-      {composer}
+    <div className="pc-aurora__frame">
+      {(lead || title || header) && <div className="pc-aurora__bar">
+        <div className="pc-aurora__lead">{lead}</div>
+        <div className="pc-aurora__title">{full && title}</div>
+        <div className="pc-aurora__actions">{header}</div>
+      </div>}
+      {full && start ? <div className="pc-aurora__panel pc-aurora__panel--start">{start}</div> : null}
+      <div className="pc-aurora__column">
+        <ConversationLog label={logLabel} className="pc-aurora__log" expanded={expanded} autoScroll={autoScroll} followKey={followKey}>{messages}</ConversationLog>
+        {suggestions && <div className="pc-aurora__chips">{suggestions}</div>}
+        {composer}
+      </div>
+      {full && end ? <div className="pc-aurora__panel pc-aurora__panel--end">{end}</div> : null}
     </div>
   </section>;
 }
@@ -127,8 +146,16 @@ export function AuroraLauncher({ open, onClick, shortcut, controls, className }:
   </button>;
 }
 
+/** A pill group of the sheet's header controls (size and close), one Tab stop each, named for assistive technology. */
+export function AuroraControls({ label, children }: { label: string; children: ComponentChildren }) {
+  return <div role="group" aria-label={label} className="pc-aurora-controls">{children}</div>;
+}
+
+/** The full view's title: the chat's name in the shared headline style, cut by layout with the full name kept in `title`. */
+export function AuroraTitle({ title }: { title: string }) { return <h2 className="pc-aurora-title" title={title}>{title}</h2>; }
+
 /** The assistant's mark: a decorative radial swatch from the aurora tokens. */
 export function AuroraAvatar({ size = "md" }: { size?: "sm" | "md" }) { return <span className={classes("pc-aurora-avatar", size === "sm" && "pc-aurora-avatar--sm")} aria-hidden="true" />; }
 
-/** Static activity indicator for reduced motion and screen readers' sighted counterparts. */
-export function Thinking({ label = "Thinking…" }: { label?: string }) { return <span className="pc-aurora-thinking"><Icon name="spark" />{label}</span>; }
+/** The assistant is working: a turning spinner (AssistantSheet2 board), or the still spark under reduced motion. The state is also in words. */
+export function Thinking({ label = "Thinking…" }: { label?: string }) { return <span className="pc-aurora-thinking"><span className="pc-aurora-thinking__spinner" aria-hidden="true" /><Icon name="spark" />{label}</span>; }
