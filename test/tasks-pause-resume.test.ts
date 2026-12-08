@@ -1,13 +1,15 @@
 // Pause, update, resume (ADR 0034 decision 7): a paused task keeps its attempt, worktree and agent session.
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeCtx, gitRepo, realRun, tmpDir } from "./helpers";
 import { createTask, listTasksWhere, readTask, updateTask } from "../src/tasks/store";
 import { runTask, type RunnerDeps } from "../src/tasks/runner";
 import { runAttempt, runDir } from "../src/exec/direct";
-import { superviseTask } from "../src/tasks/api";
-import { MAX_RESUMES, RESUME_NOTE, pauseRunningWork, resumePlan } from "../src/tasks/pause";
+import { resumeAtStart, superviseTask } from "../src/tasks/api";
+import { MAX_RESUMES, PAUSE_HOLD_S, RESUME_NOTE, clearPauseHold, pauseHeld, pauseRunningWork, resumePlan } from "../src/tasks/pause";
+import { ownProcessIdentity } from "../src/update/desktop/process-identity";
+import { releaseReservation, reserveIdle } from "../src/update/desktop/admission";
 import { readRun, startRun } from "../src/supervisor/run";
 import { validateStrategy } from "../src/config/strategy";
 import { callOp } from "../src/api/ops";
@@ -84,8 +86,13 @@ async function startAndPause(s: ReturnType<typeof setup>) {
   const paused = await pauseRunningWork({ ...s.ctx, now: Date.now() / 1000 }, 2);
   expect(paused).toEqual({ paused: [s.task.id], still_running: [] });
   const after = await first;
+  // Reported paused only once its runner is gone too: nothing can be preparing a launch.
+  expect(after.runnerPid).toBeUndefined();
   return { run, after };
 }
+
+/** What a new service does at start, or work.resume: the pause hold of the service that paused the work ends. */
+const endHold = (ctx: Ctx) => { expect(clearPauseHold(ctx)).toBe(true); };
 
 test.skipIf(!canInspectProcesses)("a paused task stays running with its run and session; no attempt or stop is recorded; pause is idempotent", async () => {
   const s = setup();
@@ -104,11 +111,13 @@ test.skipIf(!canInspectProcesses)("a paused task stays running with its run and 
 
 test.skipIf(!canInspectProcesses)("a paused headless task resumes the same session, worktree and attempt with the resume note", async () => {
   const s = setup();
-  const { run } = await startAndPause(s);
+  const { run, after } = await startAndPause(s);
+  endHold(s.ctx);
   const supervised = await superviseTask(s.ctx, s.task.id, s.spawn);
   expect(supervised?.state).toBe("running");
   expect(s.spawned).toEqual([s.task.id]);
-  expect(readTask(s.ctx, s.task.id)!.pausedForUpdate).toMatchObject({ attempt: 1, resumes: 1 });
+  // A deliberate pause is not a crash: it does not count toward the resume limit.
+  expect(readTask(s.ctx, s.task.id)!.pausedForUpdate).toMatchObject({ attempt: 1, resumes: 0 });
   await superviseTask({ ...s.ctx, now: s.ctx.now + 30 }, s.task.id, s.spawn);
   expect(s.spawned).toHaveLength(1); // throttled like relaunch
   const done = await runTask(s.ctx, s.task.id, s.deps);
@@ -116,6 +125,8 @@ test.skipIf(!canInspectProcesses)("a paused headless task resumes the same sessi
   expect(done.attempts).toHaveLength(1);
   expect(done.run).toMatchObject({ attempt: 1, workdir: run.workdir, agentSession: { id: SID }, dir: `${runDir(s.ctx, s.task.id, 1)}-resume1` });
   expect(done.pausedForUpdate).toBeUndefined();
+  // The attempt spans its first start to its end, not only the resumed segment.
+  expect(done.attempts[0]!.startedAt).toBe(after.attemptStartedAt!);
   expect(done.result?.report).toContain("RESUMED REPORT");
   const argv = readFileSync(join(s.log, "argv"), "utf8").trim().split("\n");
   expect(argv).toHaveLength(2);
@@ -131,6 +142,7 @@ test.skipIf(!canInspectProcesses)("a paused headless task resumes the same sessi
 test.skipIf(!canInspectProcesses)("an agent that rejects its session fails the task with that reason, never a fresh start", async () => {
   const s = setup();
   await startAndPause(s);
+  endHold(s.ctx);
   writeFileSync(join(s.log, "reject"), "");
   await superviseTask(s.ctx, s.task.id, s.spawn);
   const done = await runTask(s.ctx, s.task.id, s.deps);
@@ -145,6 +157,7 @@ test.skipIf(!canInspectProcesses)("a paused interactive task resumes its session
   const s = setup({ launch: "interactive" });
   const { run } = await startAndPause(s);
   expect(existsSync(join(run.dir, "interactive.json"))).toBe(true);
+  endHold(s.ctx);
   await superviseTask(s.ctx, s.task.id, s.spawn);
   const done = await runTask(s.ctx, s.task.id, s.deps);
   expect(done.state).toBe("done");
@@ -191,14 +204,29 @@ test("a crashed run that recorded its exit is reattached to record that outcome,
   expect(readTask(s.ctx, s.task.id)!.pausedForUpdate).toBeUndefined();
 });
 
-test("after the resume limit the attempt fails as a dead run did before", async () => {
+test("after the crash-resume limit the attempt fails, saying the agent kept stopping", async () => {
   const s = await orphan();
-  updateTask(s.ctx, s.task.id, x => { x.pausedForUpdate = { at: 1, attempt: 1, resumes: MAX_RESUMES }; });
+  updateTask(s.ctx, s.task.id, x => { x.pausedForUpdate = { at: 1, attempt: 1, resumes: MAX_RESUMES, resumedAt: 2 }; });
   const t = await superviseTask(s.ctx, s.task.id, s.spawn);
   expect(t?.state).toBe("failed");
-  expect(t?.result?.report).toContain("the pacer runner exited unexpectedly");
+  expect(t?.result?.report).toContain("The agent kept stopping unexpectedly");
+  expect(t?.result?.report).not.toContain("runner exited unexpectedly");
   expect(t?.pausedForUpdate).toBeUndefined();
   expect(s.spawned).toEqual([]);
+});
+
+test("deliberate pauses never count toward the limit; crash resumes do", async () => {
+  const s = await orphan();
+  // Paused by work.pause many times during one long attempt: still resumed, count unchanged.
+  updateTask(s.ctx, s.task.id, x => { x.pausedForUpdate = { at: 1, attempt: 1, resumes: MAX_RESUMES + 3 }; });
+  expect((await superviseTask(s.ctx, s.task.id, s.spawn))?.state).toBe("running");
+  expect(s.spawned).toEqual([s.task.id]);
+  expect(readTask(s.ctx, s.task.id)!.pausedForUpdate).toMatchObject({ resumes: MAX_RESUMES + 3 });
+  expect(readTask(s.ctx, s.task.id)!.pausedForUpdate!.crash).toBeUndefined();
+  // A crash after that resume counts once.
+  const c = await orphan();
+  expect((await superviseTask(c.ctx, c.task.id, c.spawn))?.state).toBe("running");
+  expect(readTask(c.ctx, c.task.id)!.pausedForUpdate).toMatchObject({ resumes: 1, crash: true });
 });
 
 test("a live agent is never resumed over: the sweep reattaches to it instead", async () => {
@@ -279,6 +307,7 @@ test.skipIf(!canInspectProcesses)("the production owned launch path pauses witho
   expect(paused).toMatchObject({ state: "running", executorProvider: "pacer-exec-direct", pausedForUpdate: { attempt: 1, resumes: 0 } });
   expect(paused.attempts).toHaveLength(0);
   expect(paused.stopPending).toBeUndefined();
+  endHold(ctx);
   const spawned: string[] = [];
   await superviseTask(ctx, task.id, (_c, id) => { spawned.push(id); return 1; });
   expect(spawned).toEqual([task.id]);
@@ -291,3 +320,121 @@ test.skipIf(!canInspectProcesses)("the production owned launch path pauses witho
   expect(argv[1]).toContain(`exec resume`);
   expect(argv[1]).toContain(SID);
 }, 40_000);
+
+// --- B1: the service that paused work does not resume it itself ---------------------------------------------------
+
+test.skipIf(!canInspectProcesses)("right after work.pause the pausing service's sweep and start pass spawn nothing and fail nothing", async () => {
+  const s = setup();
+  await startAndPause(s);
+  expect(pauseHeld(s.ctx)).toBe(true);
+  for (const later of [0, 5, 61, 120]) {
+    const t = await superviseTask({ ...s.ctx, now: Date.now() / 1000 + later }, s.task.id, s.spawn);
+    expect(t?.state).toBe("running");
+  }
+  await resumeAtStart({ ...s.ctx, now: Date.now() / 1000 }, s.spawn); // this service's own hold is not released
+  expect(s.spawned).toEqual([]);
+  expect(readTask(s.ctx, s.task.id)!.pausedForUpdate).toMatchObject({ attempt: 1, resumes: 0 });
+  expect(readTask(s.ctx, s.task.id)!.attempts).toHaveLength(0);
+}, 30_000);
+
+/** A hold written by another service: identity of a process that no longer runs (the service before an update). */
+function foreignHold(ctx: Ctx, deadline = Date.now() / 1000 + PAUSE_HOLD_S) {
+  const own = ownProcessIdentity()!;
+  mkdirSync(join(ctx.pacerHome, "state"), { recursive: true });
+  writeFileSync(join(ctx.pacerHome, "state", "work-pause.json"), JSON.stringify({ identity: { ...own, pid: own.pid + 1, birth: "1:0" }, at: 1, deadline }), { mode: 0o600 });
+}
+function ownHold(ctx: Ctx, deadline: number) {
+  mkdirSync(join(ctx.pacerHome, "state"), { recursive: true });
+  writeFileSync(join(ctx.pacerHome, "state", "work-pause.json"), JSON.stringify({ identity: ownProcessIdentity(), at: 1, deadline }), { mode: 0o600 });
+}
+const pausedOrphan = async () => {
+  const s = await orphan();
+  updateTask(s.ctx, s.task.id, x => { x.pausedForUpdate = { at: 1, attempt: 1, resumes: 0 }; });
+  return s;
+};
+
+test("a new service (another identity) releases the hold at start and resumes the paused work", async () => {
+  const s = await pausedOrphan();
+  foreignHold(s.ctx);
+  await resumeAtStart(s.ctx, s.spawn);
+  expect(existsSync(join(s.ctx.pacerHome, "state", "work-pause.json"))).toBe(false);
+  expect(s.spawned).toEqual([s.task.id]);
+});
+
+test("the start pass resumes crashed work and keeps its own hold", async () => {
+  const crashed = await orphan();
+  await resumeAtStart(crashed.ctx, crashed.spawn);
+  expect(crashed.spawned).toEqual([crashed.task.id]);
+  const held = await pausedOrphan();
+  ownHold(held.ctx, Date.now() / 1000 + 60);
+  await resumeAtStart(held.ctx, held.spawn);
+  expect(held.spawned).toEqual([]);
+  expect(existsSync(join(held.ctx.pacerHome, "state", "work-pause.json"))).toBe(true);
+});
+
+test("work.resume ends this service's hold and resumes at once", async () => {
+  const s = await pausedOrphan();
+  ownHold(s.ctx, Date.now() / 1000 + 60);
+  expect((await superviseTask(s.ctx, s.task.id, s.spawn))?.state).toBe("running");
+  expect(s.spawned).toEqual([]);
+  expect(await callOp(s.ctx, "work.resume", {}, { spawnRunner: s.spawn })).toEqual({ held: true });
+  expect(s.spawned).toEqual([s.task.id]);
+  expect(() => assertCallerCanInvoke({ ...s.ctx, env: { ...s.ctx.env, PACER_ROLE: "executor" } }, "work.resume", {})).toThrow(UPGRADE_REFUSAL);
+});
+
+test("after the hold's deadline the same service resumes the paused work", async () => {
+  const s = await pausedOrphan();
+  ownHold(s.ctx, Date.now() / 1000 - 1);
+  await superviseTask(s.ctx, s.task.id, s.spawn);
+  expect(s.spawned).toEqual([s.task.id]);
+  expect(existsSync(join(s.ctx.pacerHome, "state", "work-pause.json"))).toBe(false);
+});
+
+// --- B2: a refused launch does not spend the budget ----------------------------------------------------------------
+
+test("a refused launch keeps the resume intent and spends nothing", async () => {
+  const s = await orphan();
+  const reserved = await reserveIdle(s.ctx, "b2-test", { force: { level: 2, ignorable: () => true } });
+  expect(reserved.reserved).toBe(true);
+  for (const later of [0, 5, 10, 15]) {
+    const t = await superviseTask({ ...s.ctx, now: s.ctx.now + later }, s.task.id, s.spawn);
+    expect(t?.state).toBe("running");
+  }
+  expect(s.spawned).toEqual([]);
+  expect(readTask(s.ctx, s.task.id)!.pausedForUpdate).toBeUndefined();
+  await releaseReservation(s.ctx, "b2-test");
+  await superviseTask({ ...s.ctx, now: s.ctx.now + 20 }, s.task.id, s.spawn);
+  expect(s.spawned).toEqual([s.task.id]);
+  expect(readTask(s.ctx, s.task.id)!.pausedForUpdate).toMatchObject({ resumes: 1, crash: true });
+});
+
+// --- S1 / S3: the agent process, by identity ----------------------------------------------------------------------
+
+test("a child pid that now belongs to an unrelated process (reboot, pid reuse) does not block the resume", async () => {
+  const s = await orphan();
+  const child = join(s.dir, "child");
+  writeFileSync(child, String(process.pid)); // alive, but started after the file below claims it was written
+  const old = new Date(Date.now() - 86_400_000);
+  utimesSync(child, old, old);
+  expect((await superviseTask(s.ctx, s.task.id, s.spawn))?.state).toBe("running");
+  expect(s.spawned).toEqual([s.task.id]);
+});
+
+test.skipIf(!canInspectProcesses)("an agent that outlived its wrapper is never resumed beside, by the sweep or by a runner", async () => {
+  const s = await pausedOrphan();
+  const agent = Bun.spawn(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });
+  try {
+    await Bun.sleep(50);
+    writeFileSync(join(s.dir, "child"), String(agent.pid)); // written after the agent started: this run's agent
+    expect((await superviseTask(s.ctx, s.task.id, s.spawn))?.state).toBe("running");
+    expect(s.spawned).toEqual([]);
+    // A runner started by another path (generic relaunch, handover) starts no second agent either.
+    const after = await runTask(s.ctx, s.task.id, s.deps);
+    expect(after.state).toBe("running");
+    expect(after.attempts).toHaveLength(0);
+    expect(existsSync(join(s.log, "argv"))).toBe(false);
+    expect(existsSync(`${runDir(s.ctx, s.task.id, 1)}-resume1`)).toBe(false);
+  } finally { agent.kill("SIGKILL"); await agent.exited; }
+  await superviseTask({ ...s.ctx, now: s.ctx.now + 1 }, s.task.id, s.spawn);
+  expect(s.spawned).toEqual([s.task.id]);
+}, 30_000);

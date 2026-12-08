@@ -337,7 +337,7 @@ export interface TaskRecord {
    * `resumes` counts session resumes of that attempt; `resumedAt` is set once a resumed agent runs, and while it
    * is set the task is no longer paused.
    */
-  pausedForUpdate?: { at: number; attempt: number; resumes: number; resumedAt?: number };
+  pausedForUpdate?: { at: number; attempt: number; resumes: number; resumedAt?: number; crash?: boolean };
   review?: {accepted:boolean; kind:string|null; note:string|null; at:number};
   resolved?: string;
   resolutionCheckedAt?: number;

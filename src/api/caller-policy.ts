@@ -15,7 +15,7 @@ export { TASK_REVIEW_REFUSAL, TASK_REVIEW_VARIANTS_REFUSAL };
  * delegated callers guards against accidental self-upgrade; it is not an authorization boundary against a
  * same-user agent, which can read the operator token.
  */
-export const UPGRADE_OPERATIONS: readonly string[] = ['update.apply', 'service.install', 'service.handover', 'work.pause'];
+export const UPGRADE_OPERATIONS: readonly string[] = ['update.apply', 'service.install', 'service.handover', 'work.pause', 'work.resume'];
 export const UPGRADE_REFUSAL = 'PACER_ROLE=executor: upgrades are not allowed from a delegated task.';
 export function isUpgradeOperation(name: string): boolean {
   return UPGRADE_OPERATIONS.includes(name) || (name.startsWith('desktop.reconcile.') && name !== 'desktop.reconcile.status') || (name.startsWith('desktop.update.') && name !== 'desktop.update.status');

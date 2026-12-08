@@ -35,7 +35,7 @@ import { pluginRegistry } from "../plugins";
 import { issueConfiguredHostReadFrom } from "../plugins/host-read-from-issuer";
 import { issueConfiguredHostAttemptPreflight } from "../plugins/host-attempt-preflight-issuer";
 import { headlessTurnPath, launchFor, launchModeFor, providerEnv, taskLaunchChoice, resumeHeadlessFor, resumeLaunchFor, type Launch, type LaunchModeChoice } from "./launch";
-import { pausedForUpdate, RESUME_NOTE } from "../tasks/pause";
+import { deliberatelyPaused, pausedForUpdate, pauseHeld, RESUME_NOTE, runChild } from "../tasks/pause";
 import { processIdentity } from "../update/desktop/process-identity";
 import { planOrchestratorLaunch } from "./orchestrator-launch";
 import { nativeResumeRejected, sessionResumeRejected } from "../workflow/planner-session";
@@ -540,19 +540,29 @@ async function startTakeoverRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, pr
  */
 async function startResumeRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, previous: RunRef): Promise<AttemptOutcome> {
   const session = previous.agentSession!, startedAt = task.attemptStartedAt ?? previous.startedAt;
-  const n = Math.max(1, readTask(ctx, task.id)?.pausedForUpdate?.resumes ?? 1);
+  // Each resume of the attempt gets its own directory, so every paused segment's output stays.
+  let n = 1;
+  while (existsSync(`${runDir(ctx, task.id, previous.attempt)}-resume${n}`)) n++;
   const dir = `${runDir(ctx, task.id, previous.attempt)}-resume${n}`;
   const interactive = previous.session === "interactive" || existsSync(join(previous.dir, "interactive.json"));
   const {retryBanner: _banner, waitKey: _wait, idleAlertedAt: _alerted, lastMessageFile: _last, turnResume: _turn, session: _session, ...kept} = previous;
   const run: RunRef = {...kept, dir, startedAt: Date.now() / 1000};
   cfg = {...cfg, session: interactive ? "interactive" : "headless"};
-  let note = "", liveAgent = false;
+  let note = "", liveAgent: "wrapper" | "orphan" | "held" | undefined;
   const lost = (reason: string): AttemptOutcome => {
     try { appendFileSync(run.logFile, `\n--- session resume failed\n${reason}\n`); } catch { /* the run directory keeps the record */ }
+    // No longer waiting for a resume: the runner records this attempt as failed with the reason.
+    updateTask(ctx, task.id, t => { if (t.pausedForUpdate?.attempt === run.attempt) t.pausedForUpdate.resumedAt = Date.now() / 1000; });
     const result = outcome(cfg, startedAt, {code: 1, stdout: "", stderr: reason, timedOut: false}, run.logFile, reason, true);
     return {...result, sessionLost: reason, ...(run.mode === "new" ? {worktree: run.workdir} : {})};
   };
-  try {
+  const blocker = (): typeof liveAgent => {
+    const latest = readTask(ctx, task.id);
+    return readRun(previous.dir).alive ? "wrapper" : runChild(previous.dir) ? "orphan"
+      : latest && deliberatelyPaused(latest) && pauseHeld(ctx) ? "held" : undefined;
+  };
+  liveAgent = blocker();
+  if (!liveAgent) try {
     await ensureProviderIntegration(ctx, cfg.id);
     const base = await executorBase(ctx, run.workdir);
     note += terminalEnvNote(base);
@@ -583,8 +593,9 @@ async function startResumeRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, prev
     if (launch.lastMessageFile) run.lastMessageFile = launch.lastMessageFile;
     run.startedAt = Date.now() / 1000;
     // The agent must be gone before a second one starts in its worktree; recheck right before the spawn.
-    if (readRun(previous.dir).alive) liveAgent = true;
-    else {
+    // Checked again right before the spawn: paused again meanwhile (held by the pausing service), or an agent is alive.
+    liveAgent = blocker();
+    if (!liveAgent) {
     // Publish before spawn so run-bound reports validate even from a fast CLI.
     updateTask(ctx, task.id, t => { t.run = run; });
     const started = startRun({interactionMode: task.interactionMode, taskId: task.id, dir, argv: launch.argv, cwd: launch.cwd, stdin: launch.stdin, env,
@@ -600,8 +611,12 @@ async function startResumeRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, prev
     return lost(`The agent session ${session.id} could not be resumed after the pacer update: ${(e as Error).message}`);
   }
   // Never a second agent: reattach to the one that is still alive; it stays paused, so the sweep resumes it after it exits.
-  if (liveAgent) return finishRun(ctx, cfg, task, previous, "", progressPoller(ctx, task, previous));
+  if (liveAgent === "wrapper") return finishRun(ctx, cfg, task, previous, "", progressPoller(ctx, task, previous));
+  // The task is still paused, so the runner records nothing and leaves it to the sweep.
+  if (liveAgent) return outcome(cfg, startedAt, {code: 1, stdout: "", stderr: `resume deferred (${liveAgent})`, timedOut: false}, run.logFile, "", true);
   const out = await finishRun(ctx, cfg, task, run, note, progressPoller(ctx, task, run));
+  // One attempt from its first start to its end, across every pause.
+  out.attempt.startedAt = startedAt;
   if (!interactive && sessionResumeRejected({code: out.exec.code, timedOut: out.exec.timedOut, limitHit: out.attempt.limitHit,
     stdout: out.exec.stdout, stderr: out.exec.stderr, sessionId: session.id}))
     out.sessionLost = `The agent session ${session.id} could not be resumed after the pacer update; the agent reported that the session is gone.\n\n${out.report}`;
@@ -865,6 +880,7 @@ async function resumeAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecor
   const run = task.run;
   // A paused attempt whose agent is gone continues in its own session; a live one is reattached below.
   const latest = readTask(ctx, task.id);
+  // startResumeRun checks the agent process too (an agent can outlive its wrapper) and starts nothing beside it.
   if (latest && pausedForUpdate(latest) && latest.run?.dir === run.dir && !run.host && run.agentSession && !readRun(run.dir).alive)
     return startResumeRun(ctx, cfg, latest, run);
   if (run.takeover && !existsSync(join(run.dir,"pid"))) {

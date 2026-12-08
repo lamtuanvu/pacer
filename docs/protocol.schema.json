@@ -8496,6 +8496,11 @@
       },
       "additionalProperties": false
     },
+    "WorkResumeParams": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
     "WorkflowAddParams": {
       "type": "object",
       "properties": {

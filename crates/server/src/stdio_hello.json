@@ -426,6 +426,7 @@
       "update.check",
       "version.get",
       "work.pause",
+      "work.resume",
       "workflow.add",
       "workflow.list",
       "workflow.validate"
