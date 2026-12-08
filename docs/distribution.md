@@ -117,10 +117,10 @@ Nightly builds are signed prereleases of a `main` commit. They use the same buil
 - publishes a GitHub prerelease that never becomes latest;
 - publishes npm packages under the `nightly` dist-tag (`npm install -g @lamtuanvu/pacer@nightly`);
 - skips crates.io and Homebrew;
-- builds and publishes the signed macOS desktop app, then compare-and-swaps `nightly.json`;
+- builds and publishes the signed macOS desktop app, compare-and-swaps `nightly.json`, then writes the same document to `nightly-2.json`;
 - compare-and-swaps `cli-nightly.json` only after the desktop feed has advanced.
 
-**Feeds.** On the `desktop-updates` branch, `stable.json` stays stable-only. `nightly.json` is the desktop nightly feed, and `cli-nightly.json` (`{"version":"<version>"}`) is the CLI nightly feed. No feed ever moves to an older version.
+**Feeds.** On the `desktop-updates` branch, `stable.json` and `stable-2.json` stay stable-only. `nightly.json` and `nightly-2.json` are the desktop nightly feeds ([two generations](#two-feed-generations)), and `cli-nightly.json` (`{"version":"<version>"}`) is the CLI nightly feed. No feed ever moves to an older version.
 
 **Retention.** After each nightly run, a prune job deletes nightly GitHub Releases and their tags older than 14 days. It always keeps the newest 3, and never deletes a version that `nightly.json` or `cli-nightly.json` references. Once the schedule is enabled, the prune also runs weekly. npm versions are never unpublished; the `nightly` dist-tag simply moves. The prune lists releases, not tags, so a nightly tag whose `release.yml` failed before creating its GitHub release stays until it is deleted by hand.
 
@@ -134,13 +134,33 @@ gh workflow run nightly.yml -f sha=<main commit>         # build a chosen main c
 
 ## Signed macOS desktop updates
 
-Desktop releases are independent of the CLI's `latest.json`. A stable desktop
-feed is published at
-`https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/stable.json`
-only after **both** native macOS packages pass signature, notarization,
+Desktop releases are independent of the CLI's `latest.json`. The stable desktop
+feeds, `stable.json` and `stable-2.json` under
+`https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/`, are
+published only after **both** native macOS packages pass signature, notarization,
 architecture and embedded metadata validation. A CLI-only release, prerelease,
-failed build or missing architecture leaves the existing desktop feed in place.
+failed build or missing architecture leaves the existing desktop feeds in place.
 Linux desktop builds remain unsigned manual workflow artifacts.
+
+### Two feed generations
+
+| Feed | Read by |
+| --- | --- |
+| `stable.json`, `nightly.json` | The previous updater, in versions up to 0.22.0 |
+| `stable-2.json`, `nightly-2.json` | The app's own updater ([ADR 0034](decisions/0034-desktop-updates-never-blocked.md), [desktop updates](desktop-updates.md)) |
+
+Both generations of a channel hold the same document, built from the same signed
+artifacts. Publication advances the first-generation file, then makes the second
+equal to it; a rerun completes a missing second write.
+
+Releases with the app's own updater are a bridge: the previous updater's code
+stays in the build so that older versions can install them. When that code is
+deleted in a later release, the first-generation feeds stop advancing and stay on
+the last bridge release, and older versions reach newer releases through it.
+
+The app's own updater checks the download against the updater public key compiled
+into the app and replaces the bundle. The Apple code identity checks described
+below apply to publication and to the previous updater.
 
 The release workflow has an opt-in `desktop-release` environment. Keep the
 repository variable `PACER_DESKTOP_RELEASE_ENABLED` unset until the signed native
@@ -243,7 +263,8 @@ The final feed commit is signed off and uses GitHub's
 [`updateRefs` compare-and-swap](https://docs.github.com/en/graphql/reference/git#updaterefs)
 with the observed old commit and `force:false`. A competing promotion cannot be
 silently overwritten. A lost response is accepted only after rereading the exact
-validated feed. Downgrades and changed same-version feeds are refused.
+validated feed. Downgrades and changed same-version feeds are refused. The
+second-generation file is written the same way after the first.
 
 For a credential-free local release-pipeline exercise:
 
@@ -256,7 +277,8 @@ bun scripts/release/desktop-feed-fixture.ts --fixture .work/fixtures/desktop-rel
 The output directory must not exist. This explicit fixture driver builds
 **data-only fixture archives**, creates disposable keys, uses the real pinned
 Tauri signer, verifies signatures, publishes only to a local bare Git repository,
-and checks an identical retry. It deletes its private keys. Its report marks
+checks an identical retry, and reads back both feed generations of each channel,
+failing if they differ. It deletes its private keys. Its report marks
 native app installation, Apple signing/notarization and remote publication as
 `UNVERIFIED`; it cannot authorize the production publisher. Release dry-run
 workflow dispatches run this fixture exercise as well. Native `ota-fixture`

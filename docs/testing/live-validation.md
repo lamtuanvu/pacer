@@ -385,6 +385,8 @@ bun run live down --id my-change --keep
 
 ## Disposable desktop OTA fixtures
 
+The `live ota` modes exercise the previous updater, which stays in the build so versions up to 0.22.0 can update ([ADR 0034](../decisions/0034-desktop-updates-never-blocked.md)). They do not exercise the app's own updater. A fixture build reads that updater's feed from `PACER_UPDATE_FIXTURE_FEED`, set at build time; release builds ignore it.
+
 OTA preparation is an explicit harness mode. Use two disposable build bundles inside this checkout, such as builds copied under `.work/fixtures/`; never pass an installed app. The harness refuses sources outside the checkout or inside the destination sandbox, equal/overlapping sources, escaping symlinks, default service ports, and unowned or symlinked sandbox resources. Relative framework links whose targets stay inside their bundle are preserved.
 
 ```sh

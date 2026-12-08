@@ -4,6 +4,27 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- The macOS desktop app updates itself, and nothing stops it: choose **Install** and it downloads the release, checks its signature, replaces itself and relaunches, whatever tasks are running and whatever happened to an earlier update. **Install updates automatically** (on by default) installs when the window is not in use, and **Settings → Updates** has the channel and a **Download the latest version** way out if a step fails. Versions up to 0.22.0 reach this release through their own updater; if yours is stuck, install the latest `.dmg` over the old app and keep `~/.pacer`. See [desktop updates](docs/desktop-updates.md) and [ADR 0034](docs/decisions/0034-desktop-updates-never-blocked.md).
+- The `work.pause` operation stops running tasks and agent sessions so that a new service can resume them. The desktop app calls it before it replaces itself.
+- Releases publish `stable-2.json` and `nightly-2.json` for the new updater, beside `stable.json` and `nightly.json` and with the same content.
+
+### Changed
+
+- A desktop update no longer waits for running work. Tasks are paused and then resumed with the agent's own session resume, in the same session and worktree, without counting as a retry. A service that starts after a crash or a reboot resumes them the same way.
+- When the desktop app owns the installation, the background service follows it: the app registers, loads or restarts the service with its bundled CLI whenever it is missing, not answering or on another version than the app.
+- The new updater follows `update_channel` as before: a nightly install stays on Nightly and is offered the newer of the stable and nightly releases.
+
+### Removed
+
+- Desktop updates no longer roll back, keep a journal or run a recovery job, and the **Recovery needs attention** screen no longer appears. A bad release is fixed by installing a newer one.
+
+### Fixed
+
+- A failed desktop update can no longer leave the service unloaded or block later updates. On launch the app deletes what the old updater left behind, which frees disk space: its transaction folders held full copies of the app.
+- `pacer service restart` now starts a service that is not loaded instead of failing.
+
 ## [0.22.0] - 2026-12-08
 
 ### Added
