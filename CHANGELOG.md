@@ -4,6 +4,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-08
+
 ### Changed
 
 - The assistant's full view is the expanded sheet. **Expand**, with Close at the sheet's top right (⇧⌘E, Ctrl-Shift-E elsewhere), turns the sheet into the full view in place: the aurora fills the content area, the conversation stays in a centered column, and the chats and the chat's details float beside it as panels, each of which can be hidden (⌘B, ⌥⌘B). **Collapse** returns to the sheet; Escape collapses first, then closes; the sheet opens at the size you left it. `#/assistant` still opens the full view. The composer keeps the + menu, context and agent; the chat menu moved to the sheet's header. The collapsed sheet now covers the page behind its messages. See [the assistant guide](docs/assistant.md#chats-and-the-full-view).
