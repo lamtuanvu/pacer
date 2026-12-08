@@ -116,9 +116,12 @@ export function cancelJob(ctx: Ctx, id: string, onChange?: OnChange): Job {
  * A running update.apply whose Restart step names this version is the upgrade intent the old service left.
  * With `afterRestart`, the new service hands running work over first and completes the job with its report.
  */
-export function recoverJobs(ctx: Ctx, onChange?: OnChange, afterRestart?: (job: Job) => Promise<string>): void {
+export function recoverJobs(ctx: Ctx, onChange?: OnChange, afterRestart?: (job: Job) => Promise<string>, o: { only?: "update.apply-restart" } = {}): void {
   for (const job of listJobs(ctx)) {
     if(job.state !== "running") continue;
+    // The Rust service settles jobs whose serving pid is dead before Core starts.
+    // When narrowed, Core keeps only the update.apply restart handover.
+    if (o.only === "update.apply-restart" && job.kind !== "update.apply") continue;
     const restart=job.kind==='update.apply' ? job.steps.find(s=>s.name==='Restart' && s.state==='running') : undefined;
     if(restart?.detail===currentVersion()) {
       if(afterRestart) {

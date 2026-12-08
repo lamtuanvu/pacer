@@ -303,9 +303,12 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
         }
         if crate::native::msg_writes::uses_bridge(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
-            let mut bridge = crate::native::msg_write_sync::HttpBridge {
-                target: state.core.target().await,
-            };
+            let mut bridge = crate::native::msg_clean::HttpBridge::new(
+                crate::native::msg_write_sync::HttpBridge {
+                    target: state.core.target().await,
+                },
+                ctx.clone(),
+            );
             return match crate::native::msg_writes::call(&ctx, op.name, params, &mut bridge).await {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                 Err(error)
@@ -644,13 +647,26 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             } else {
                 None
             };
-            let task_clean_sync = if crate::native::needs_task_clean_bridge(op.name) {
+            // Dismissal's auto-clean is native now; only the remote worktree
+            // leg still crosses the private loop-effects route to Core.
+            let auto_clean_sync = if op.name == "task.dismiss" {
                 match crate::native::task_dismiss_ops::ids_from_params(&params) {
-                    Ok(ids) => state.core.target().await.map(|target| {
-                        Box::pin(async move {
-                            crate::native::task_clean_sync::http(Some(target), &ids).await
-                        }) as pacer_foundation::api::OpFuture<'_>
-                    }),
+                    Ok(ids) => {
+                        let effects = Arc::new(CoreChildEffects { core: state.core.clone() });
+                        Some(Box::pin(async move {
+                            for id in ids {
+                                pacer_service::auto_clean_task(&ctx, &id, effects.as_ref())
+                                    .await
+                                    .map_err(|error| {
+                                        pacer_foundation::api::CoreError::new(
+                                            pacer_foundation::api::Code::Internal,
+                                            error.to_string(),
+                                        )
+                                    })?;
+                            }
+                            Ok(serde_json::Value::Null)
+                        }) as pacer_foundation::api::OpFuture<'_>)
+                    }
                     Err(error) => return native_error(error),
                 }
             } else {
@@ -792,7 +808,7 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
                 task_read_sync,
                 config_host_sync,
                 snapshot_sync,
-                task_clean_sync,
+                auto_clean_sync,
                 host_read_sync,
                 core_bridge_sync,
                 task_stop_probe_cache,
@@ -969,6 +985,11 @@ pub async fn run_serve(
     };
     // Native operations and the core must observe the same configuration environment.
     ctx.env = env.clone();
+    // Settle jobs whose serving process died in an earlier restart before Core
+    // can observe them. Core keeps the `update.apply` restart handover case.
+    if let Err(error) = pacer_service::recover_jobs(&ctx) {
+        eprintln!("pacer: job recovery failed: {error}");
+    }
     // Runtime environment cannot turn a generic front door into a native owner.
     env.remove("PACER_INTERNAL_NATIVE_BOOTSTRAP");
     // The owner's credential reaches the Core child alone, on its stdin.
@@ -1010,10 +1031,16 @@ pub async fn run_serve(
         ctx.home.clone(),
         ctx.pacer_home.clone(),
         ctx.env.clone(),
-        vec![Arc::new(Supervise::new(
-            Arc::new(CoreChildEffects { core: core.clone() }),
-            argv,
-        ))],
+        vec![
+            Arc::new(Supervise::new(
+                Arc::new(CoreChildEffects { core: core.clone() }),
+                argv,
+            )),
+            Arc::new(pacer_service::Sweep {
+                effects: Arc::new(CoreChildEffects { core: core.clone() }),
+            }),
+            Arc::new(pacer_service::History),
+        ],
     );
     let beats = Arc::new(heartbeat::Heartbeat::new());
     let probe = tokio::spawn(heartbeat::run(core.clone(), beats.clone()));

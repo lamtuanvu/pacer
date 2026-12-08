@@ -14,6 +14,21 @@ use tokio::{
     sync::Mutex,
 };
 
+/// Local cleanup needs no Core step: auto-clean's only remaining effect is the
+/// remote worktree leg, which the caller sends through `_internal.msg.effects`.
+struct NoCleanEffects;
+
+impl pacer_service::CoreEffects for NoCleanEffects {
+    fn call<'a>(
+        &'a self,
+        _request: Value,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Value, CoreError>> + Send + 'a>,
+    > {
+        Box::pin(async { Ok(json!({"ok":true})) })
+    }
+}
+
 /// Generated from the TypeScript hello bodies; the parity test catches drift.
 /// Two fields are never in the generated file. `pacer` changes with every
 /// release, so it is package.json's version, which the TypeScript hello reports
@@ -452,12 +467,15 @@ async fn forward_input<
                         }
                         continue;
                     }
-                    let mut bridge = msg_write_sync::StdioBridge {
-                        core: &mut core,
-                        prefix: sync.0,
-                        key: sync.1,
-                        replies: &mut *sync.2,
-                    };
+                    let mut bridge = crate::native::msg_clean::StdioBridge::new(
+                        msg_write_sync::StdioBridge {
+                            core: &mut core,
+                            prefix: sync.0,
+                            key: sync.1,
+                            replies: &mut *sync.2,
+                        },
+                        request_ctx.clone(),
+                    );
                     let result = msg_writes::call(&request_ctx, op.name, params, &mut bridge).await;
                     if matches!(&result, Err(error) if error.message == msg_writes::FORWARD_DUPLICATE_ANSWER)
                     {
@@ -1023,9 +1041,34 @@ async fn forward_input<
                         None,
                     )
                     .await
-                } else if crate::native::needs_task_clean_bridge(op.name) {
+                } else if op.name == "task.dismiss" {
                     match crate::native::task_dismiss_ops::ids_from_params(&params) {
                         Ok(ids) => {
+                            let clean = {
+                                let ctx = request_ctx.clone();
+                                // Reborrow the shared writer and reply channel: the
+                                // enclosing loop keeps using both after this call.
+                                let core_ref = &mut core;
+                                let replies_ref = &mut *sync.2;
+                                let prefix = sync.0;
+                                let key = sync.1;
+                                Box::pin(async move {
+                                    for id in &ids {
+                                        pacer_service::auto_clean_task(&ctx, id, &NoCleanEffects)
+                                            .await
+                                            .map_err(|error| {
+                                                CoreError::new(Code::Internal, error.to_string())
+                                            })?;
+                                    }
+                                    let mut bridge = crate::native::msg_write_sync::StdioBridge {
+                                        core: core_ref,
+                                        prefix,
+                                        key,
+                                        replies: replies_ref,
+                                    };
+                                    bridge.send(json!({"kind":"clean.remote","ids":ids})).await
+                                }) as pacer_foundation::api::OpFuture<'_>
+                            };
                             call_native(
                                 &request_ctx,
                                 op,
@@ -1037,10 +1080,7 @@ async fn forward_input<
                                 None,
                                 None,
                                 None,
-                                Some(Box::pin(crate::native::task_clean_sync::stdio(
-                                    &mut core, sync.0, sync.1, &ids, sync.2,
-                                ))
-                                    as pacer_foundation::api::OpFuture<'_>),
+                                Some(clean),
                                 None,
                                 None,
                                 None,

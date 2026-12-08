@@ -2168,10 +2168,12 @@ name = "pacer-service"
 version = "0.0.0"
 dependencies = [
  "nix 0.31.3",
+ "pacer-config",
  "pacer-foundation",
  "pacer-lifecycle",
  "pacer-plugin-host",
  "pacer-store",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
