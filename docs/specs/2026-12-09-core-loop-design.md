@@ -241,7 +241,7 @@ Not S1: broker and messaging (S5), terminals (S5), workflow and canvas (S6), the
   - Base: `brief.base`, then HEAD (`worktree_base=head`), then `base_branch`, then the origin default after fetch. A fetch failure is an error. The base is pinned to a SHA. Retries reuse the worktree or restore it.
 - **R37 Run directory** `runs/<task>/<attempt>/`: `launch.json`, `environment.json` (names only), `protocol.jsonl` (the journal, §3.5), `ctl.sock`, `stderr`, `pid`, `child`, `started`, `harness-session`, `exit`, `report.md`, `active-time.json`, `admission.json`. Files 0600, the directory 0700 (SEC-7).
 - **R38 Launch (§3.6).** Every attempt runs through an `AgentDriver` over a structured protocol; argv and handshakes are in the §3.6 table. TS's text and PTY argv (`src/exec/launch.ts:86-177`) are not carried over.
-  - Executor → driver: claude-code → Claude; codex → Codex app-server; opencode (and endpoint accounts, which run through it), grok, cursor → ACP. `agy` has none of the three protocols and is excluded with "agy has no structured agent protocol; not available in this build" (§8 Q1).
+  - Executor → driver: claude-code → Claude; codex → Codex app-server; opencode (and endpoint accounts, which run through it), grok, cursor → ACP. `agy` has none of the three protocols and is excluded with "agy has no structured agent protocol; not available in this build" (decided, §8).
   - The brief is the first turn's text; no prompt file or argv prompt. A turn is capped at 8 MiB (`too_large`); argv ≤32 × 4096 bytes.
   - Autonomy is product intent and the worktree is the containment, as today: the `autonomous` permission profile (§3.6) is the protocol form of today's bypass flags.
 - **R39 Accounts and keys.** `CLAUDE_CONFIG_DIR`/`CODEX_HOME` come from the account home. Endpoint keys reach only the agent, as `PACER_KEY_<NAME>` (SEC-2; `launch.ts:15-47`).
@@ -558,7 +558,7 @@ pub enum AgentEvent { SessionStarted{id, model, capabilities}, Progress{kind /*T
 - **Fail closed:** unknown request types are declined or get a JSON-RPC error. Pacer adds no MCP servers (`mcpServers:[]`; executors never had pacer-injected servers, `launch.ts:31-33`; the user's own harness configuration still loads) and installs no hooks.
 - **SEC rules touched:** SEC-2 (keys only in the agent env), SEC-5 (argv, no shell), SEC-7 (journal, socket, runtime dir, run dir). The scoped SEC-1 exception of ADR 2026-10-28 (`.claude.json` folder-trust and MCP pre-approval) is proposed withdrawn for delegated attempts (A6).
 
-**Harnesses without one of the three protocols.** `agy` (no structured interface found, `config/agent-id.ts:3`) is excluded by default with the R38 message; §8 Q1 offers a one-shot exec driver instead. Cursor is ACP-listed but its argv is unverified; until the ACP driver work verifies it, the runner is excluded with "cursor ACP not verified in this build".
+**Harnesses without one of the three protocols.** `agy` (no structured interface found, `config/agent-id.ts:3`) is excluded with the R38 message (decided 2026-12-08, §8). Cursor is ACP-listed but its argv is unverified; until the ACP driver work verifies it, the runner is excluded with "cursor ACP not verified in this build".
 
 ### 3.7 Consequences for S5 (not designed here)
 - Human attach becomes a protocol client view: the attempt's journal and events streamed to the viewer, with send-turn (Codex `turn/steer`), answer and interrupt. It replaces the terminal viewer for delegated tasks.
@@ -775,13 +775,9 @@ Three that are most likely to be underestimated:
 3. **TypeScript consumers of S1 state** (workflow, messaging, attention): `src/tasks` has 29 importers. TypeScript deletion is leaf-only, and the gate counts the rest.
 
 
-## 8. Open question
+## 8. Decided: `agy` is excluded
 
-**`agy`.** The `agy` agent CLI has none of the three structured protocols. The maintainer has not decided between:
-- **(a) Exclude** `agy` runners with a clear message (R38, R11) and list it as unsupported. Cost: none; `agy` users lose delegation to it until it ships ACP. This is the default until decided.
-- **(b) A one-shot exec driver** without a terminal (the decision against a PTY forbids only the terminal): today's argv `agy --dangerously-skip-permissions --add-dir <repo> [--model] -p <brief>` (`src/exec/launch.ts:171`), done = process exit, report = final stdout, no questions, no resume, no permissions channel, usage `unknown`. It could also cover Cursor if its ACP argv stays unverified. Cost: about a day and a half of work, off the critical path.
-
-Option (a) removes a supported executor, so it needs the maintainer's decision.
+The `agy` agent CLI has none of the three structured protocols. The maintainer decided on 2026-12-08: "Exclude agy". `agy` runners are excluded with a clear message (R38, R11) and listed as unsupported; `agy` users lose delegation to it until it ships ACP. A one-shot exec driver without a terminal was considered (done = process exit, no questions, no resume, no permissions channel, usage `unknown`; about a day and a half of work) and is not built.
 
 ## 9. Governance
 
