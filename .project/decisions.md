@@ -154,11 +154,11 @@ Expiry of the desktop part: that first installed build, or 2026-12-31, whichever
 
 Granted by @lamtuanvu on 2026-12-08, for PR #1510 only. The planner asked how phase 3b (plugin tools, canvas checks and agent skills, protocol 1.13.0) should merge while QA is UNVERIFIED for surfaces that need a person or the desktop app. The maintainer chose "Merge with exception".
 
-Scope: CT-11 and UI-24. These may be outstanding at merge: a person turning on the planner opt-in for plugin tools (`pacer plugin tools <id> on`); `pacer x` output and its 60 s timeout from an opted-in planner session; plugin tools under a real work grant; a person's override of a blocking finding; the native Rust plugin host live; the desktop app. Manual VoiceOver has its own entry in the table below. This entry does not turn an outstanding check into a tested PASS, and waives nothing else: later edits, failed checks, DCO and other evidence stay required.
+Scope: CT-11 and UI-24. These may be outstanding at merge: a person turning on the planner opt-in for plugin tools (`pacer plugin tools <id> on`); `pacer x` output and its 60 s timeout from an opted-in planner session; plugin tools under a real work grant; a person's override of a blocking finding; the native Rust plugin host live; the desktop app. Manual VoiceOver has its own entry in the table below. The QA report stays UNVERIFIED in the PR's evidence manifest, and this entry permits merge although the UI review readiness check fails on that verdict alone. It does not turn an outstanding check into a tested PASS, and waives nothing else: later edits, failed checks, DCO and other evidence stay required.
 
 Follow-up: before the design plugin (phase 3c) merges, a person runs the opt-in, `pacer x` and override checks in a sandbox; on the first installed build that contains #1510, check the plugin card and the held-board message in the desktop app together with the UI24-1497 checks.
 
-Expiry: the phase 3c merge for the person-only checks; the first installed build, or 2026-12-31, for the desktop part, whichever comes first.
+Expiry: for the person-only checks, the phase 3c merge or 2026-12-31; for the desktop part, the first installed build that contains #1510 or 2026-12-31; in each case whichever comes first.
 
 ### UI24-1509 — design canvas phase 3a, merge before the desktop app check
 
