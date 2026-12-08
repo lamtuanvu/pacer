@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- A Claude Code session in a config folder pacer does not know no longer overwrites the default Claude account's usage. Its limits are saved for the account that is signed in to the same Claude login, or for no account, and the status line no longer prints "unknown CLAUDE_CONFIG_DIR; using the default Claude account". This is the first step of the usage ledger ([design](docs/specs/2026-12-08-usage-ledger-design.md)): every usage reading is now also saved once per login under `usage/` in the pacer home; screens still read the previous files until the next step.
+
 ## [0.22.0] - 2026-12-08
 
 ### Added
