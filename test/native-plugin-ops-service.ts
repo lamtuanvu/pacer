@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { dirname, join, relative } from "node:path";
 import { installFixture } from "../conformance/install";
 import { tmpDir } from "./helpers";
+import { coreReady } from "./core-ready";
 
 export const front = process.env.PACER_TEST_FRONT_DOOR;
 
@@ -42,8 +43,7 @@ export async function service(forward = "", homeKind = "absolute", options: { na
     for (let i = 0; i < 500; i++) {
       try {
         token = readFileSync(join(state, "token"), "utf8").trim();
-        const response = await fetch(`${base}/health`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) });
-        if (response.ok) break;
+        if (await coreReady(base, token, 500)) break;
       } catch { /* Wait for this owned child only. */ }
       if (child.exitCode !== null) throw Error(await logs);
       await Bun.sleep(20);

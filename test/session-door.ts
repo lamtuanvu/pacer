@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Ctx } from "../src/types";
 import { closedPort, spawnPinned } from "./port-isolation";
+import { coreReady } from "./core-ready";
 
 export const door = process.env.PACER_TEST_NATIVE_FRONT_DOOR;
 const core = JSON.stringify([process.execPath, join(import.meta.dir, "../src/cli.ts")]);
@@ -34,7 +35,7 @@ export async function startSessionDoor(ctx: Pick<Ctx, "home" | "pacerHome" | "en
   for (let n = 0; n < 1000 && !ready; n++) {
     try {
       token = readFileSync(join(ctx.pacerHome, "token"), "utf8").trim();
-      ready = (await fetch(base + "/v3/hello", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok;
+      ready = await coreReady(base, token, 500);
     } catch {}
     if (!ready) await Bun.sleep(20);
   }

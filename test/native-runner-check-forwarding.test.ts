@@ -5,6 +5,7 @@ import { makeCtx } from "../src/ctx";
 import { issueWorkGrant, registerWork } from "../src/dispatch/work";
 import { createTask, updateTask } from "../src/tasks/store";
 import { assertIsolatedEnv, closedPort, isolatedEnv } from "./isolated-port";
+import { coreReady } from "./core-ready";
 
 const front = process.env.PACER_TEST_NATIVE_FRONT_DOOR;
 const core = JSON.stringify([process.execPath, join(import.meta.dir, "fixtures/runner-check-core.ts")]);
@@ -77,7 +78,7 @@ async function httpChecks() {
     for (let n = 0; n < 500 && !token; n++) {
       try {
         const candidate = readFileSync(join(home.pacerHome, "token"), "utf8").trim();
-        if ((await fetch(base + "/health", { headers: { Authorization: `Bearer ${candidate}` }, signal: AbortSignal.timeout(500) })).ok) token = candidate;
+        if (await coreReady(base, candidate, 500)) token = candidate;
       } catch {}
       if (!token) await Bun.sleep(20);
     }

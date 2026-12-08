@@ -11,6 +11,7 @@ import type { Ctx } from "../src/types";
 import { keychainStubPath } from "./keychain-stub";
 import { fakeCtx, tmpDir } from "./helpers";
 import { closedPort, pinnedEnv, spawnPinned } from "./pinned-port";
+import { coreReady } from "./core-ready";
 
 // Native setup.check, setup.health and doctor.run against the same requests forced through
 // PACER_FORWARD_OPS to the TypeScript core, over the real stdio and HTTP front doors.
@@ -190,7 +191,7 @@ async function serve(dir: string, forward: boolean) {
   for (const end = Date.now() + 60_000; !ready && Date.now() < end && child.exitCode === null; ) {
     try {
       token = readFileSync(join(dir, ".pacer/token"), "utf8").trim();
-      ready = (await fetch(base + "/health", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok
+      ready = await coreReady(base, token, 500)
         && JSON.parse(readFileSync(join(dir, ".pacer/state/background-worker.json"), "utf8")).state === "running";
     } catch {}
     if (!ready) await Bun.sleep(20);

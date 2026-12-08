@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { coreReady } from "./core-ready";
 
 // Native project.strategy.* and strategy.preview against the same requests forced through
 // PACER_FORWARD_OPS to the TypeScript core, over stdio and HTTP, on twin homes.
@@ -138,7 +139,7 @@ async function http(home: string, forward: boolean): Promise<Door & { events: st
   for (let n = 0; n < 1500 && !ready; n++) {
     try {
       token = readFileSync(join(home, ".pacer/token"), "utf8").trim();
-      ready = (await fetch(base + "/v3/hello", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok;
+      ready = await coreReady(base, token, 500);
     } catch {}
     if (!ready) await Bun.sleep(20);
   }

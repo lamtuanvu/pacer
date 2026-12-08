@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { HostError, type HostClient } from "../conformance/host";
 import { type FrontDoor } from "../conformance/run";
 import { front, freePort } from "./native-plugin-door";
+import { coreReady } from "./core-ready";
 
 export const tsHost = [process.execPath, join(import.meta.dir, "..", "src", "cli.ts")];
 export const ownerEnv = {
@@ -31,7 +32,7 @@ export class ServeSession implements HostClient {
     for (let i = 0; ; i++) {
       try {
         this.token = readFileSync(join(this.env.PACER_HOME!, "token"), "utf8").trim();
-        if ((await fetch(`${this.base}/v3/hello`, { headers: { Authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(500) })).ok) break;
+        if (await coreReady(this.base, this.token, 500)) break;
       } catch { /* Wait for this serve only. */ }
       if (child.exitCode !== null || i > 750) { child.kill("SIGKILL"); throw Error(`serve did not start:\n${this.stderr.join("")}`); }
       await Bun.sleep(20);

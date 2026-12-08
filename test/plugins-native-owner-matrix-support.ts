@@ -5,6 +5,7 @@ import { installFixture } from "../conformance/install";
 import { installKeychainStub } from "../scripts/live/keychain";
 import { front, freePort, frontEnv, type Home, type Reply, stdio } from "./native-plugin-door";
 import { closedPort } from "./pinned-port";
+import { coreReady } from "./core-ready";
 
 // The flag-on consumer matrix: every consumer op runs on the Rust front door with the native
 // process owner (PACER_NATIVE_PLUGIN_HOST=1), with the TypeScript owner (=0), and fully forwarded
@@ -93,7 +94,7 @@ export async function httpDoor(h: Home, mode: Mode, extra: Record<string, string
   for (let i = 0; ; i++) {
     try {
       token = readFileSync(join(h.state, "token"), "utf8").trim();
-      if ((await fetch(`${base}/v3/hello`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok) break;
+      if (await coreReady(base, token, 500)) break;
     } catch { /* Wait for this child only. */ }
     if (child.exitCode !== null || i > 750) { child.kill("SIGKILL"); throw Error(`serve did not start:\n${await logs}`); }
     await Bun.sleep(20);

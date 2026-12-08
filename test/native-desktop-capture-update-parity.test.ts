@@ -11,6 +11,7 @@ import type { Ctx } from "../src/types";
 import { keychainStubPath } from "./keychain-stub";
 import { fakeCtx, tmpDir } from "./helpers";
 import { closedPort, pinnedEnv, spawnPinned } from "./pinned-port";
+import { coreReady } from "./core-ready";
 
 // Native desktop.capture.* and desktop.update.* against the same requests forced
 // through PACER_FORWARD_OPS to the TypeScript core, over the real stdio and
@@ -192,7 +193,7 @@ async function serve(dir: string, forward: boolean) {
   for (let n = 0; n < 1000 && !ready; n++) {
     try {
       token = readFileSync(join(dir, ".pacer/token"), "utf8").trim();
-      ready = (await fetch(base + "/v3/hello", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok;
+      ready = await coreReady(base, token, 500);
     } catch {}
     if (!ready) await Bun.sleep(20);
   }

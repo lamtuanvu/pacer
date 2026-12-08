@@ -5,6 +5,7 @@ import type { Ctx } from "../src/types";
 import { createSession } from "../src/serve/app-auth";
 import { fakeCtx, tmpDir, withLoginIndicators } from "./helpers";
 import { closedPort, pinnedEnv, spawnPinned } from "./pinned-port";
+import { coreReady } from "./core-ready";
 
 // Native setup.init, strategy.build and executor.setup.candidates against the
 // same requests forced through PACER_FORWARD_OPS to the TypeScript core.
@@ -349,7 +350,7 @@ async function serve(dir: string, forward: boolean) {
   for (let n = 0; n < 1000 && !ready; n++) {
     try {
       token = readFileSync(join(dir, ".pacer/token"), "utf8").trim();
-      ready = (await fetch(base + "/v3/hello", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok;
+      ready = await coreReady(base, token, 500);
     } catch {}
     if (!ready) await Bun.sleep(20);
   }

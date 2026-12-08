@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { taskDatabase } from "../src/tasks/store";
 import { closedPort, fakeCtx, pinnedPort } from "./helpers";
+import { coreReady } from "./core-ready";
 
 const front = process.env.PACER_TEST_NATIVE_FRONT_DOOR;
 const core = JSON.stringify([process.execPath, join(import.meta.dir, "../src/cli.ts")]);
@@ -61,7 +62,7 @@ async function serve(dir: string, forward: boolean) {
   for (let n = 0; n < 2000 && !token && child.exitCode === null; n++) {
     try {
       const candidate = readFileSync(join(env.PACER_HOME, "token"), "utf8").trim();
-      if ((await fetch(`${base}/health`, { headers: { Authorization: `Bearer ${candidate}` }, signal: AbortSignal.timeout(500) })).ok) token = candidate;
+      if (await coreReady(base, candidate, 500)) token = candidate;
     } catch { /* the service is still starting */ }
     if (!token) await Bun.sleep(20);
   }

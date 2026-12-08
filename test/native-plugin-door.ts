@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { installFixture } from "../conformance/install";
+import { coreReady } from "./core-ready";
 
 // Shared harness for the native front door's plugin tests (ADR 0027).
 export const front = process.env.PACER_TEST_FRONT_DOOR;
@@ -143,7 +144,7 @@ export async function serve(h: Home, forward = "", options: Options = tsOwner) {
   for (let i = 0; i < 500; i++) {
     try {
       token = readFileSync(join(h.state, "token"), "utf8").trim();
-      if ((await fetch(`${base}/health`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok) break;
+      if (await coreReady(base, token, 500)) break;
     } catch { /* Wait for this child only. */ }
     if (child.exitCode !== null) throw Error(await logs);
     await Bun.sleep(20);

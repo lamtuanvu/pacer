@@ -7,6 +7,7 @@ import { createTask, readTask, updateTask } from "../src/tasks/store";
 import type { TaskRecord } from "../src/tasks/types";
 import type { Ctx } from "../src/types";
 import { closedPort, fakeCtx, pinnedPort } from "./helpers";
+import { coreReady } from "./core-ready";
 
 const front = process.env.PACER_TEST_NATIVE_FRONT_DOOR;
 const core = JSON.stringify([process.execPath, join(import.meta.dir, "../src/cli.ts")]);
@@ -192,8 +193,7 @@ async function serve(home: string, forward: boolean) {
   for (let n = 0; n < 500 && !token; n++) {
     try {
       const candidate = readFileSync(join(env.PACER_HOME, "token"), "utf8").trim();
-      const response = await fetch(`${base}/v3/hello`, { headers: { Authorization: `Bearer ${candidate}` }, signal: AbortSignal.timeout(500) });
-      if (response.ok) token = candidate;
+      if (await coreReady(base, candidate, 500)) token = candidate;
     } catch {}
     if (!token) await Bun.sleep(20);
   }

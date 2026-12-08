@@ -9,6 +9,7 @@ import { keychainStubPath } from "./keychain-stub";
 import { createTask } from "../src/tasks/store";
 import { socketPath } from "../src/session/host";
 import { FrameType, WireDecoder, wire } from "../src/session/framing";
+import { coreReady } from "./core-ready";
 
 async function readFirstSseFrame(reader: ReadableStreamDefaultReader<Uint8Array>, timeoutMs = 10000): Promise<string> {
   const decoder = new TextDecoder();
@@ -113,9 +114,7 @@ test.skipIf(!supplied)("released Rust and Bun transports preserve stdio, HTTP au
     while (Date.now() < deadline) {
       try {
         const token = readFileSync(join(env.PACER_HOME, "token"), "utf8").trim();
-        const ready = await fetch(`${base}/v3/hello`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(1000) });
-        if (ready.ok) { await ready.arrayBuffer(); return { base, port, token, child, env }; }
-        await ready.arrayBuffer();
+        if (await coreReady(base, token, 1000)) return { base, port, token, child, env };
       } catch {}
       if (child.exitCode !== null) throw Error(`Service exited: ${await stderr}`);
       await Bun.sleep(30);
