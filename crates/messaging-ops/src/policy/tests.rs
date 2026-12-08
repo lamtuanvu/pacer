@@ -16,7 +16,7 @@ fn setup(yaml: &str) -> (tempfile::TempDir, TaskStore) {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("strategy.yaml"),
-        format!("planner: claude-code\nproviders: {{claude-code: {{}}, codex: {{}}}}\n{yaml}"),
+        format!("planner: claude-code\naccounts: {{claude-code: {{kind: claude}}, codex: {{kind: codex}}}}\n{yaml}"),
     )
     .unwrap();
     let mut store = TaskStore::open(dir.path()).unwrap();

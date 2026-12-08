@@ -14,12 +14,13 @@ use pacer_foundation::{
 use pacer_models::Validation;
 use serde_json::{Value, json};
 
-pub use super::config_set_ops::config_set_stays_forwarded;
-
 pub(crate) const STRATEGY_HINT: &str =
     "Use strategy.list to choose a strategy and strategy.preview to validate a draft.";
 #[allow(clippy::result_large_err)]
 fn error(op: &str, error: StrategyError) -> CoreError {
+    if matches!(error, StrategyError::Legacy(_)) {
+        return error.into();
+    }
     let message = error.to_string();
     let settings_conflict = op.starts_with("runner.settings.")
         && (message == "Executor settings changed elsewhere."
@@ -116,6 +117,37 @@ pub fn syncs_endpoints(op: &str) -> bool {
     )
 }
 
+/// Whether `op` must reach the endpoint plugin bridge to complete. The S1 config ops have
+/// nothing to sync only when the core is switched off (there is no endpoint plugin to inform;
+/// the next core start reads the strategy). With a core expected and unreachable they still fail
+/// as `unavailable`, so no write leaves an endpoint out of sync unannounced.
+pub fn endpoint_sync_required(op: &str) -> bool {
+    syncs_endpoints(op)
+        && !(pacer_foundation::core_off::is_off()
+            && matches!(
+                op,
+                "runner.set"
+                    | "runner.reorder"
+                    | "runner.remove"
+                    | "routing.set"
+                    | "runner.models.set"
+                    | "runner.models.set_many"
+                    | "dispatch.tierTargets.set"
+            ))
+}
+
+/// A model check that needs model discovery from the core process, which arrives with the
+/// executors slice (S2). Answered promptly, with `data.slice`, and nothing written.
+pub fn models_unavailable(op: &str) -> CoreError {
+    let mut data = serde_json::Map::new();
+    data.insert("slice".into(), json!("S2"));
+    CoreError::new(
+        Code::Unavailable,
+        format!("{op} needs model discovery for this runner, which arrives with the executors slice (S2)"),
+    )
+    .data(data)
+}
+
 #[allow(clippy::result_large_err)]
 pub fn finish(ctx: &Ctx, op: &str, result: &Value) -> Result<(), CoreError> {
     if op == "strategy.use" {
@@ -180,8 +212,7 @@ async fn set_runner(ctx: &Ctx, id: &str, p: &Value) -> Result<Value, CoreError> 
     let home = &ctx.pacer_home;
     let mut unverified = None;
     if let Some(model) = p["model"].as_str() {
-        let strategy =
-            load_strategy(home).map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
+        let strategy = load_strategy(home)?;
         match crate::runner_ops::model_check(ctx, &strategy, id, model).await {
             Validation::NotReached => {}
             Validation::Accepted(warning) => unverified = warning,
@@ -193,10 +224,7 @@ async fn set_runner(ctx: &Ctx, id: &str, p: &Value) -> Result<Value, CoreError> 
                 });
             }
             Validation::NeedsCore => {
-                return Err(CoreError::new(
-                    Code::Unavailable,
-                    "runner.set model check requires the forwarded operation",
-                ));
+                return Err(models_unavailable("runner.set"));
             }
         }
     }
@@ -214,7 +242,7 @@ fn run<'a>(ctx: &'a Ctx, op: &'static str, params: Value) -> OpFuture<'a> {
         let id = p["id"].as_str().unwrap_or("");
         let home = &ctx.pacer_home;
         if matches!(op, "runner.set" | "runner.reorder" | "routing.set") {
-            load_strategy(home).map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
+            load_strategy(home)?;
         }
         let result = match op {
             "strategy.list" => list_strategy_reads(home),

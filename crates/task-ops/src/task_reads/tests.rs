@@ -266,7 +266,7 @@ async fn task_prune_and_restore_round_trip_through_shared_store() {
     fs::create_dir_all(dir.path().join("tasks")).unwrap();
     fs::write(
         dir.path().join("strategy.yaml"),
-        "planner: claude-code\nproviders:\n  codex: {}\ntask_retention_days: 14\n",
+        "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  claude-code: {}\n  codex: {}\ntask_retention_days: 14\n",
     )
     .unwrap();
     let id = "t-20261001-184223-ea3b";

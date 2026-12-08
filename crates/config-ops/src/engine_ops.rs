@@ -306,7 +306,7 @@ mod tests {
         std::fs::create_dir_all(pacer_home.join("state")).unwrap();
         std::fs::write(
             pacer_home.join("strategy.yaml"),
-            "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n  cursor: {cooldown: 6h}\n",
+            "planner: claude-code\naccounts:\n  claude-code: {kind: claude}\n  codex: {kind: codex}\n  cursor: {kind: cursor, usage: reactive, cooldown: 6h}\nrunners:\n  claude-code: {}\n  codex: {}\n  cursor: {}\n",
         )
         .unwrap();
         let ctx = Ctx::with(home, pacer_home, HashMap::new(), now);

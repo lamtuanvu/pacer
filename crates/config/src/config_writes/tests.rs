@@ -84,7 +84,7 @@ fn get_routing_returns_rules_and_available_ids() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("strategy.yaml"),
-        "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nrouting:\n  - kinds: [docs]\n    executors: [codex]\n  - default: [claude-code, codex]\n",
+        "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrouting:\n  - kinds: [docs]\n    executors: [codex]\n  - default: [claude-code, codex]\n",
     )
     .unwrap();
     let got = super::get_routing(dir.path()).unwrap();

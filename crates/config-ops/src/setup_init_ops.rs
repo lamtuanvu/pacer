@@ -179,27 +179,33 @@ fn starter(d: &Detection, selected: &str) -> String {
     let mut providers: Vec<(String, String)> = Vec::new();
     let mut add = |id: &str, cfg: String| providers.push((id.into(), cfg));
     if has("claude") {
-        add("claude-code", "{usage: quota}".into());
+        add("claude-code", "{kind: claude, usage: quota}".into());
     }
     if has("codex") {
-        add("codex", "{usage: quota, allow_paid: false}".into());
+        add(
+            "codex",
+            "{kind: codex, usage: quota, allow_paid: false}".into(),
+        );
     }
     if has("cursor-agent") {
-        add("cursor", "{usage: reactive, cooldown: 6h}".into());
+        add(
+            "cursor",
+            "{kind: cursor, usage: reactive, cooldown: 6h}".into(),
+        );
     }
     if has("grok") {
-        add("grok", "{usage: reactive, cooldown: 6h}".into());
+        add("grok", "{kind: grok, usage: reactive, cooldown: 6h}".into());
     }
     if has("agy") {
-        add("agy", "{usage: reactive, cooldown: 6h}".into());
+        add("agy", "{kind: agy, usage: reactive, cooldown: 6h}".into());
     }
     if has("opencode") {
         if has("arkcli") {
-            add("byteplus", "{via: opencode, model: \"coding-plan/dola-seed-2.0-code\", usage: quota, quota_source: arkcli}".into());
+            add("byteplus", "{kind: endpoint, model: \"coding-plan/dola-seed-2.0-code\", usage: quota, quota_source: arkcli}".into());
         }
         let local = |prefix: &str, model: &str| {
             format!(
-                "{{via: opencode, model: {}, usage: unmetered}}",
+                "{{kind: endpoint, model: {}, usage: unmetered}}",
                 json!(format!("{prefix}/{model}"))
             )
         };
@@ -212,14 +218,14 @@ fn starter(d: &Detection, selected: &str) -> String {
     }
     // A missing planner can still be configured for installation later.
     if selected != "opencode" && !providers.iter().any(|(id, _)| id == selected) {
-        let cfg = if selected == "cursor" {
-            "{usage: reactive}"
-        } else {
-            "{usage: quota}"
+        let cfg = match selected {
+            "cursor" => "{kind: cursor, usage: reactive}",
+            "codex" => "{kind: codex, usage: quota}",
+            _ => "{kind: claude, usage: quota}",
         };
         providers.push((selected.into(), cfg.into()));
     }
-    let executors: Vec<&str> = [
+    let executors: Vec<String> = [
         "codex",
         "cursor",
         "grok",
@@ -231,17 +237,22 @@ fn starter(d: &Detection, selected: &str) -> String {
     ]
     .into_iter()
     .filter(|p| *p != selected && providers.iter().any(|(id, _)| id == p))
+    .map(|p| match p {
+        // An endpoint account runs as an OpenCode runner.
+        "byteplus" | "ollama" | "lmstudio" => format!("opencode#{p}"),
+        other => other.to_owned(),
+    })
     .collect();
     let mut lines = vec![
         format!("planner: {selected}"),
         if providers.is_empty() {
-            "providers: {}".into()
+            "accounts: {}".into()
         } else {
-            "providers:".into()
+            "accounts:".into()
         },
     ];
     lines.extend(providers.iter().map(|(id, cfg)| format!("  {id}: {cfg}")));
-    lines.push("# To add opencode-go: use via: opencode, model: opencode-go/<model>,".into());
+    lines.push("# To add opencode-go: use kind: endpoint, model: opencode-go/<model>,".into());
     lines.push(
         "# usage: metered, and budget.weekly_tokens (e.g. budget: {weekly_tokens: 20M}).".into(),
     );
@@ -297,7 +308,6 @@ async fn create(
     strategy::validate_strategy_text(&text, path).map_err(failed)?;
     std::fs::create_dir_all(&ctx.pacer_home).map_err(failed)?;
     std::fs::write(path, &text).map_err(failed)?;
-    strategy::migrate_strategy(path, None).map_err(failed)?;
     Ok(())
 }
 

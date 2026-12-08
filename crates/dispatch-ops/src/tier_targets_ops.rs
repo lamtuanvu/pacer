@@ -23,7 +23,6 @@ const KEYS: [&str; 3] = ["simple", "standard", "complex"];
 const TIERS: [&str; 3] = ["small", "medium", "frontier"];
 const CHANGED: &str = "Executor settings changed. Reload saved settings.";
 const SETTINGS_CONFLICT: &str = "Your settings changed while they were being updated. Try again.";
-const MIGRATION_FAILED: &str = "Your settings file could not be updated to the current format. Check the settings and backup file, then try again.";
 
 fn conflict(message: &str) -> CoreError {
     CoreError::new(Code::Conflict, message)
@@ -119,8 +118,6 @@ fn prepare(ctx: &Ctx, path: &Path, text: &str) -> Result<String, CoreError> {
                     || message.contains("changed during migration")
                 {
                     conflict(SETTINGS_CONFLICT)
-                } else if load_strategy(home).is_ok_and(|s| s["legacy"] == true) {
-                    invalid(MIGRATION_FAILED)
                 } else {
                     internal(message)
                 },

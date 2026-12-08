@@ -33,6 +33,18 @@ pub(crate) fn unavailable(op: &str) -> CoreError {
     error
 }
 
+/// `unavailable` with its own text, for an operation that exists but waits on a later slice's
+/// data. `data.slice` names the slice that owns the operation.
+pub(crate) fn unavailable_until(op: &str, message: impl Into<String>) -> CoreError {
+    let mut error = CoreError::new(Code::Unavailable, message);
+    if let Some(slice) = slice_of(op) {
+        let mut data = Map::new();
+        data.insert("slice".into(), Value::String(slice.into()));
+        error = error.data(data);
+    }
+    error
+}
+
 /// The JSON-RPC error object for [`unavailable`]. Unlike [`CoreError::rpc`] it carries `data.slice`.
 pub(crate) fn unavailable_rpc(op: &str) -> Value {
     let error = unavailable(op);

@@ -25,7 +25,7 @@ fn seed(ctx: &Ctx, rows: &[Value]) {
     std::fs::create_dir_all(std::path::Path::new(&ctx.pacer_home).join("state")).unwrap();
     std::fs::write(
         std::path::Path::new(&ctx.pacer_home).join("strategy.yaml"),
-        "planner: codex\nproviders: {codex: {}}\n",
+        "planner: codex\naccounts: {codex: {kind: codex}}\n",
     )
     .unwrap();
     let mut state = open(ctx).unwrap();

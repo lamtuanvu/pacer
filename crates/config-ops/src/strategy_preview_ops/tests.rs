@@ -22,49 +22,41 @@ fn parts() -> OpFuture<'static> {
 }
 
 #[tokio::test]
-async fn drafts_stay_native_unless_only_typescript_reads_them() {
+async fn valid_drafts_that_change_provider_inputs_preview_natively() {
     let (_dir, ctx) = home();
-    let draft = |set: Value| json!({"draft": {"from": "default", "set": set}});
-    assert!(!strategy_preview_stays_forwarded(
-        &ctx,
-        &draft(json!({"pacing.policy": "nope"}))
-    ));
-    // Valid drafts that change provider inputs used to forward.
     for set in [
         json!({"pacing.order": ["codex", "claude-code"]}),
         json!({"pacing.planner_reserve": 40}),
         json!({"planner": "codex"}),
     ] {
-        let params = draft(set);
+        let params = json!({"draft": {"from": "default", "set": set}});
         assert!(matches!(
             preview_draft(&ctx.pacer_home, &params["draft"]),
             DraftPreview::Valid { .. }
         ));
-        assert!(!strategy_preview_stays_forwarded(&ctx, &params));
     }
-    assert!(!strategy_preview_stays_forwarded(&ctx, &json!({})));
-    fs::write(ctx.pacer_home.join("strategy.yaml"), "planner: [x\n").unwrap();
-    assert!(strategy_preview_stays_forwarded(&ctx, &draft(json!({}))));
-    fs::write(ctx.pacer_home.join("strategy.yaml"), "planner: nobody\n").unwrap();
-    assert!(!strategy_preview_stays_forwarded(&ctx, &draft(json!({}))));
-    fs::remove_file(ctx.pacer_home.join("strategy.yaml")).unwrap();
-    assert!(!strategy_preview_stays_forwarded(&ctx, &draft(json!({}))));
-    // A listed draft source Bun may read differently forwards; an unknown one never is read.
-    fs::write(ctx.pacer_home.join("strategy.yaml"), BASE).unwrap();
-    fs::create_dir(ctx.pacer_home.join("strategies")).unwrap();
+}
+
+#[tokio::test]
+async fn a_legacy_base_strategy_is_refused_with_the_migration_hint() {
+    let (dir, ctx) = home();
     fs::write(
-        ctx.pacer_home.join("strategies/tabs.yaml"),
-        format!("{BASE}\t# x\n"),
+        dir.path().join("strategy.yaml"),
+        "planner: claude-code\nproviders:\n  claude-code: {}\n",
     )
     .unwrap();
-    let from = |name: &str| json!({"draft": {"from": name, "set": {}}});
-    assert!(strategy_preview_stays_forwarded(&ctx, &from("tabs")));
-    assert!(!strategy_preview_stays_forwarded(
-        &ctx,
-        &from("strategies/tabs")
-    ));
-    fs::write(ctx.pacer_home.join("active"), "/nonexistent/work").unwrap();
-    assert!(strategy_preview_stays_forwarded(&ctx, &from("default")));
+    let pending = || -> OpFuture<'static> { Box::pin(async { panic!("rows requested") }) };
+    let error = strategy_preview(&ctx, json!({"draft": {"from": "default"}}), pending())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, Code::InvalidInput);
+    assert!(
+        error
+            .hint
+            .as_deref()
+            .unwrap()
+            .contains("pacer config migrate")
+    );
 }
 
 #[tokio::test]

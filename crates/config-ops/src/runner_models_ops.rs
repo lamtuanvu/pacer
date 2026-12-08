@@ -17,7 +17,7 @@ use pacer_foundation::{
 use pacer_models::{
     AvailableModels, Listing, Refusal,
     declarations::{array_bounds, at, issue, model_declarations, received, string},
-    listing, listing_needs_core, model_declaration_warnings, provider_name, validate_runner_models,
+    listing, model_declaration_warnings, provider_name, validate_runner_models,
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -28,8 +28,6 @@ use std::{
 
 const CHANGED: &str = "Executor settings changed. Reload saved settings.";
 const SETTINGS_CONFLICT: &str = "Your settings changed while they were being updated. Try again.";
-const MIGRATION_FAILED: &str = "Your settings file could not be updated to the current format. Check the settings and backup file, then try again.";
-const FORWARDED: &str = "runner.models.set model check requires the forwarded operation";
 
 /// One executor's requested default and declarations, Zod-parsed.
 struct Entry {
@@ -57,7 +55,7 @@ fn internal(message: impl Into<String>) -> CoreError {
 }
 
 fn load_error(error: StrategyError) -> CoreError {
-    internal(error.to_string())
+    error.into()
 }
 
 fn read(path: &Path) -> Result<String, CoreError> {
@@ -197,7 +195,9 @@ fn editable(strategy: &Value, reference: &str) -> Result<String, CoreError> {
 async fn list(ctx: &Ctx, strategy: &Value, id: &str) -> Result<AvailableModels, CoreError> {
     match listing(&ctx.pacer_home, ctx.now, strategy, id).await {
         Listing::Known(list) => Ok(list),
-        _ => Err(CoreError::new(Code::Unavailable, FORWARDED)),
+        _ => Err(crate::config_writes::models_unavailable(
+            "runner.models.set",
+        )),
     }
 }
 
@@ -216,7 +216,7 @@ fn read_models(ctx: &Ctx, p: &Params) -> Result<Value, CoreError> {
 
 /// `ensureAccounts`: migrate a legacy strategy (with its backup), then refuse
 /// any other change since the revision was read.
-fn prepare(ctx: &Ctx, path: &Path, text: &str, legacy: bool) -> Result<String, CoreError> {
+fn prepare(ctx: &Ctx, path: &Path, text: &str) -> Result<String, CoreError> {
     let migrated = match ensure_migrated(&ctx.pacer_home) {
         Ok(migrated) => migrated.is_some(),
         Err(error) => {
@@ -228,8 +228,6 @@ fn prepare(ctx: &Ctx, path: &Path, text: &str, legacy: bool) -> Result<String, C
                     || message.contains("changed during migration")
                 {
                     conflict(SETTINGS_CONFLICT)
-                } else if legacy {
-                    invalid(MIGRATION_FAILED)
                 } else {
                     internal(message)
                 },
@@ -350,7 +348,7 @@ async fn save_models(ctx: &Ctx, p: Params) -> Result<Value, CoreError> {
         let provider = provider_name(&s, &s["runners"][&runner]);
         let models = validate_runner_models(provider, &list, &default, &models, &mut warnings)
             .map_err(refused)?;
-        let source = prepare(ctx, &path, &text, s["legacy"] == true)?;
+        let source = prepare(ctx, &path, &text)?;
         let planned = [Entry {
             id: runner,
             default,
@@ -398,7 +396,7 @@ async fn save_many(ctx: &Ctx, p: Params) -> Result<Value, CoreError> {
             let id = editable(&s, &entry.id)?;
             planned.push(Entry { id, ..entry });
         }
-        let source = prepare(ctx, &path, &text, s["legacy"] == true)?;
+        let source = prepare(ctx, &path, &text)?;
         write(ctx, &source, &planned)?;
         reset_endpoint_states(ctx, &s, &planned);
         let (revision, runners) = saved(ctx, &path, &planned, &mut warnings)?;
@@ -426,29 +424,6 @@ pub fn runner_models_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 }
 pub fn runner_models_set_many(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     run(ctx, "runner.models.set_many", params)
-}
-
-/// A save whose runners only TypeScript can list (discovery the front door
-/// cannot run as Core does, or a cache or catalog shape only TypeScript
-/// serves) forwards whole, before the lock: TypeScript lists every runner first.
-pub fn runner_models_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    if !matches!(op, "runner.models.set" | "runner.models.set_many") {
-        return false;
-    }
-    let Ok(p) = parse(op, params.clone()) else {
-        return false;
-    };
-    let Ok(strategy) = load_strategy(&ctx.pacer_home) else {
-        return true;
-    };
-    p.entries.iter().any(|entry| {
-        resolve(&strategy, &entry.id).is_some_and(|runner| {
-            let id = runner["id"].as_str().unwrap_or(&entry.id);
-            listing_needs_core(&ctx.pacer_home, ctx.now, &strategy, id)
-                || resets_endpoint_state(&strategy, runner, &entry.default)
-                    && !pacer_account_ops::endpoint_states_writable(ctx)
-        })
-    })
 }
 
 /// A new default for an OpenCode or connection account's runner makes its saved

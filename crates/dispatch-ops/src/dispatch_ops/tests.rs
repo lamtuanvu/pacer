@@ -115,7 +115,7 @@ async fn config_get_reports_strategy_and_built_in_defaults() {
     assert!(text.starts_with("no strategy found at "), "{text}");
     fs::write(
         dir.path().join("strategy.yaml"),
-        "planner: claude-code\nproviders: {claude-code: {}}\n",
+        "planner: claude-code\naccounts: {claude-code: {kind: claude}}\n",
     )
     .unwrap();
     let built_in = dispatch_config_get(&c, json!({"ignored": 1}))

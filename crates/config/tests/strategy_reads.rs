@@ -1,51 +1,57 @@
 #![allow(clippy::unwrap_used)]
 
 use pacer_config::strategy::{
-    StrategyError, list_strategy_reads, load_strategy, migrate_strategy, show_strategy,
+    LEGACY_HINT, StrategyError, list_strategy_reads, load_strategy, show_strategy,
     validate_strategy,
 };
 use serde_json::json;
 use std::fs;
 
 #[test]
-fn legacy_defaults_and_errors_match_strategy_contract() {
+fn defaults_and_errors_match_strategy_contract() {
     let path = std::path::Path::new("/x.yaml");
-    let raw = json!({"planner":"claude-code","providers":{"claude-code":{},"codex":{},"cursor":{"cooldown":"6h"},"local":{"via":"opencode","model":"ollama/qwen","usage":"unmetered"}},"routing":[{"default":["codex","local"]}]});
+    let raw = json!({"planner":"claude-code","accounts":{"claude":{"kind":"claude"},"codex":{"kind":"codex"},"cursor":{"kind":"cursor","cooldown":"6h"}},"routing":[{"default":["codex","cursor"]}]});
     let s = validate_strategy(&raw, path, "default").unwrap();
-    assert_eq!(
-        s["pacing"],
-        json!({"policy":"priority","order":["codex","cursor","opencode"],"plannerReserve":15,"plannerReserveHeadroom":25,"plannerProbe":"ask","aheadThreshold":10,"behindThreshold":-10,"accounts":"spread","balance":"off","fillThreshold":90,"plannerTierFallback":"on"})
-    );
+    assert_eq!(s["pacing"]["policy"], "priority", "{s}");
+    assert_eq!(s["pacing"]["plannerReserve"], 15);
+    assert_eq!(s["pacing"]["plannerReserveHeadroom"], 25);
+    assert_eq!(s["pacing"]["plannerProbe"], "ask");
+    assert_eq!(s["pacing"]["aheadThreshold"], 10);
+    assert_eq!(s["pacing"]["behindThreshold"], -10);
+    assert_eq!(s["pacing"]["accounts"], "spread");
+    assert_eq!(s["pacing"]["fillThreshold"], 90);
+    assert_eq!(s["pacing"]["balance"], "off");
+    assert_eq!(s["pacing"]["plannerTierFallback"], "on");
     assert_eq!(s["providers"]["cursor"]["cooldownS"], 21600);
     assert_eq!(
         s["routing"],
-        json!([{"kinds":null,"executors":["codex","opencode#local"]}])
+        json!([{"kinds":null,"executors":["codex","cursor"]}])
     );
-    let bad = json!({"planner":"gemini","providers":{"cursor":{"usage":"quota"},"ollama":{"model":"llama"},"meter":{"via":"opencode","model":"x/y","usage":"metered"}},"pacing":{"policy":"fastest"},"routing":[{"kinds":["tests","dance"],"executors":["nobody"]}]});
+    let bad = json!({"planner":"gemini","accounts":{"cursor":{"kind":"cursor","usage":"nonsense"}},"pacing":{"policy":"fastest"},"routing":[{"kinds":["tests","dance"],"executors":["nobody"]}]});
     let Err(StrategyError::Invalid { problems, .. }) = validate_strategy(&bad, path, "default")
     else {
         panic!("expected strategy error")
     };
-    assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("planner must be one of"))
-    );
-    assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("providers.cursor: quota usage"))
-    );
-    assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("unknown kind \"dance\""))
-    );
-    assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("unknown provider \"nobody\""))
-    );
+    for needle in [
+        "pacing.policy must be one of",
+        "unknown kind \"dance\"",
+        "unknown provider \"nobody\"",
+    ] {
+        assert!(
+            problems.iter().any(|p| p.contains(needle)),
+            "{needle}: {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn a_legacy_providers_strategy_is_refused_not_converted() {
+    let path = std::path::Path::new("/x.yaml");
+    let raw = json!({"planner":"claude-code","providers":{"claude-code":{}}});
+    let error = validate_strategy(&raw, path, "default").unwrap_err();
+    assert!(matches!(error, StrategyError::Legacy(_)), "{error}");
+    assert_eq!(error.hint(), Some(LEGACY_HINT));
+    assert!(error.to_string().contains("providers"), "{error}");
 }
 
 #[test]
@@ -72,7 +78,7 @@ fn modern_accounts_derive_sources_runners_and_aliases() {
 #[test]
 fn plugin_dispatch_and_messaging_sections_normalize_and_reject_unknown_keys() {
     let path = std::path::Path::new("strategy.yaml");
-    let base = json!({"planner":"codex","providers":{"codex":{}}});
+    let base = json!({"planner":"codex","accounts":{"codex":{"kind":"codex"}}});
     let mut raw = base.clone();
     raw["plugins"] = json!({"policy":{"mode":"closed"},"disabled":["pacer-usage"],"installed":{"acme":{"version":"1.2.0","capabilities":["tasks.read"],"policy":true,"workflows":["demo"],"mcpTools":["echo"],"commands":[],"agentSkills":["design"],"canvasChecks":["design"],"surfaces":[]}},"config":{"acme":{"region":"eu"}}});
     raw["dispatch"] = json!({});
@@ -118,7 +124,7 @@ fn plugin_dispatch_and_messaging_sections_normalize_and_reject_unknown_keys() {
 #[test]
 fn hosts_preserve_defaults_and_report_unknown_keys() {
     let path = std::path::Path::new("strategy.yaml");
-    let mut raw = json!({"planner":"codex","providers":{"codex":{}},"hosts":{"build":{"ssh":"worker-1","repos":{"github.com/org/repo":"/srv/repo"},"accounts":{"work":{"home":"/srv/codex"}}}}});
+    let mut raw = json!({"planner":"codex","accounts":{"codex":{"kind":"codex"}},"hosts":{"build":{"ssh":"worker-1","repos":{"github.com/org/repo":"/srv/repo"},"accounts":{"work":{"home":"/srv/codex"}}}}});
     let s = validate_strategy(&raw, path, "default").unwrap();
     assert_eq!(s["hosts"]["build"]["maxTasks"], 2);
     assert_eq!(s["hosts"]["build"]["paused"], false);
@@ -144,27 +150,6 @@ fn runner_model_declarations_normalize_and_reject_duplicates() {
 }
 
 #[test]
-fn repository_example_loads_with_legacy_provider_order() {
-    let text = include_str!("../../../examples/strategy.yaml");
-    let raw = pacer_config::doc::parse_value(text).unwrap();
-    let s = validate_strategy(
-        &raw,
-        std::path::Path::new("examples/strategy.yaml"),
-        "default",
-    )
-    .unwrap();
-    assert_eq!(
-        s["providers"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .collect::<Vec<_>>()
-            .len(),
-        6
-    );
-}
-
-#[test]
 fn named_reads_keep_yaml_and_isolate_invalid_entries() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
@@ -173,7 +158,7 @@ fn named_reads_keep_yaml_and_isolate_invalid_entries() {
         Err(StrategyError::Missing(_))
     ));
     fs::create_dir(home.join("strategies")).unwrap();
-    let yaml = "# A work plan\nplanner: codex\nproviders:\n  codex: {}\n";
+    let yaml = "# A work plan\nplanner: codex\naccounts:\n  codex: {kind: codex}\n";
     fs::write(home.join("strategy.yaml"), yaml).unwrap();
     fs::write(home.join("strategies/work.yaml"), yaml).unwrap();
     fs::write(home.join("strategies/broken.yaml"), "planner: [oops\n").unwrap();
@@ -192,90 +177,11 @@ fn named_reads_keep_yaml_and_isolate_invalid_entries() {
 }
 
 #[test]
-fn migration_preserves_a_backup_and_refuses_conflicting_backup() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("strategy.yaml");
-    let before = "# a note\nplanner: codex\nproviders:\n  codex: {usage: quota}\n";
-    fs::write(&path, before).unwrap();
-    let result = migrate_strategy(&path, Some(before)).unwrap();
-    assert!(result.changed);
-    assert!(
-        pacer_config::strategy::migration_lines(&path, &result)
-            .last()
-            .unwrap()
-            .starts_with("Restore: cp '")
-    );
-    assert_eq!(fs::read_to_string(result.backup.unwrap()).unwrap(), before);
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        "# a note\nplanner: codex\naccounts:\n  codex: { usage: quota, kind: codex }\npacing: { order: [ codex ] }\nrouting: [ { default: [ codex ] } ]\n"
-    );
-    assert!(!migrate_strategy(&path, None).unwrap().changed);
-    fs::write(&path, before).unwrap();
-    fs::write(format!("{}.pre-accounts.bak", path.display()), "foreign").unwrap();
-    assert!(
-        migrate_strategy(&path, None)
-            .unwrap_err()
-            .to_string()
-            .contains("backup already exists")
-    );
-    assert_eq!(fs::read_to_string(&path).unwrap(), before);
-}
-
-#[test]
-fn migration_keeps_legacy_references_and_comments() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("strategy.yaml");
-    let before = "# starter shape\nplanner: claude-code # planning account\nproviders:\n  # Claude budget\n  claude-code: {usage: quota}\n  codex: {usage: quota, allow_paid: false} # no paid fallback\n  local: {via: opencode, model: ollama/qwen3, usage: unmetered}\npacing: {policy: priority, order: [codex, opencode]}\nrouting:\n  - default: [codex, local]\n";
-    fs::write(&path, before).unwrap();
-    let old = validate_strategy(
-        &pacer_config::doc::parse_value(before).unwrap(),
-        &path,
-        "default",
-    )
-    .unwrap();
-    migrate_strategy(&path, None).unwrap();
-    let after = fs::read_to_string(&path).unwrap();
-    let new = validate_strategy(
-        &pacer_config::doc::parse_value(&after).unwrap(),
-        &path,
-        "default",
-    )
-    .unwrap();
-    assert_eq!(new["accounts"], old["accounts"]);
-    assert_eq!(new["runners"], old["runners"]);
-    assert_eq!(new["pacing"], old["pacing"]);
-    assert_eq!(new["routing"], old["routing"]);
-    assert_eq!(after.matches("# Claude budget").count(), 1);
-    assert!(after.contains("# no paid fallback"));
-}
-
-#[test]
-fn migration_accepts_flow_and_alias_provider_shapes() {
-    for before in [
-        "planner: codex\nproviders:\n  claude-code: &quota {usage: quota, allow_paid: true}\n  codex: *quota\n",
-        "planner: codex\nproviders: {codex: {usage: quota}, local: {via: opencode, model: ollama/qwen3, usage: unmetered}} # budgets\n",
-        "{planner: codex, providers: {codex: {usage: quota}}}\n",
-        "planner: codex\nproviders:\n  codex: {usage: quota, model: 123}\n",
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("strategy.yaml");
-        fs::write(&path, before).unwrap();
-        let old = validate_strategy(
-            &pacer_config::doc::parse_value(before).unwrap(),
-            &path,
-            "default",
-        )
-        .unwrap();
-        migrate_strategy(&path, None).unwrap();
-        let after = fs::read_to_string(&path).unwrap();
-        let new = validate_strategy(
-            &pacer_config::doc::parse_value(&after).unwrap(),
-            &path,
-            "default",
-        )
-        .unwrap();
-        assert_eq!(new["accounts"], old["accounts"], "{after}");
-        assert_eq!(new["providers"], old["providers"], "{after}");
-    }
+fn the_shipped_example_strategy_loads() {
+    let text = include_str!("../../../examples/strategy.yaml");
+    let strategy =
+        pacer_config::Strategy::parse(text, std::path::Path::new("strategy.yaml"), "default")
+            .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(strategy.planner.agent, "claude-code");
+    assert_eq!(strategy.routed(None).len(), 5);
 }

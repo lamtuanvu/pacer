@@ -720,7 +720,6 @@ async fn forward_input<
                                 None,
                                 None,
                                 None,
-                                None,
                                 Some(probe),
                                 Some(Box::pin(crate::native::task_review_sync::stdio_effects(
                                     &mut core,
@@ -814,7 +813,6 @@ async fn forward_input<
                                 None,
                                 None,
                                 None,
-                                None,
                                 Some(probe),
                                 Some(Box::pin(crate::native::task_stop_sync::stdio_effects(
                                     &mut core,
@@ -882,7 +880,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
                     );
                     crate::native::status_runtime::pump_frames(
                         status_op,
@@ -899,7 +896,6 @@ async fn forward_input<
                                 op,
                                 params,
                                 request.get("id"),
-                                None,
                                 None,
                                 None,
                                 None,
@@ -933,7 +929,6 @@ async fn forward_input<
                             op,
                             params,
                             request.get("id"),
-                            None,
                             None,
                             None,
                             None,
@@ -983,32 +978,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
-                    )
-                    .await
-                } else if crate::native::needs_config_host_bridge(op.name) {
-                    call_native(
-                        &request_ctx,
-                        op,
-                        params,
-                        request.get("id"),
-                        None,
-                        None,
-                        None,
-                        None,
-                        Some(Box::pin(crate::native::config_host_sync::stdio(
-                            &mut core, sync.0, sync.1, sync.2,
-                        ))
-                            as pacer_foundation::api::OpFuture<'_>),
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
                     )
                     .await
                 } else if op.name == "host.set" {
@@ -1042,7 +1011,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
                         Some(Box::pin(crate::native::host_read_sync::stdio(
                             &mut core, sync.0, sync.1, alias_ref, sync.2,
                         ))
@@ -1061,7 +1029,6 @@ async fn forward_input<
                         op,
                         params,
                         request.get("id"),
-                        None,
                         None,
                         None,
                         None,
@@ -1089,7 +1056,6 @@ async fn forward_input<
                                 op,
                                 params,
                                 request.get("id"),
-                                None,
                                 None,
                                 None,
                                 None,
@@ -1126,7 +1092,6 @@ async fn forward_input<
                             &mut core, sync.0, sync.1, op.name, sync.2,
                         ))
                             as pacer_foundation::api::OpFuture<'_>),
-                        None,
                         None,
                         None,
                         None,

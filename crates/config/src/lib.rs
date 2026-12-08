@@ -3,9 +3,11 @@
 pub mod config_writes;
 pub mod doc;
 pub mod evidence;
+pub mod execution;
 pub mod executor_settings;
 pub mod host;
 mod js_semantics;
+pub mod model;
 mod notification_json;
 pub mod notifications;
 pub mod project_messaging;
@@ -18,8 +20,8 @@ pub mod usage_refresh;
 pub mod write;
 
 pub use js_semantics::normalize_json;
+pub use model::Strategy;
 pub mod settings;
-mod settings_execution;
 
 mod strategy_validation;
 mod yaml_value;

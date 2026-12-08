@@ -138,7 +138,7 @@ fn forward_matches_golden() {
 }
 
 /// Golden rows never exercise the params/state-dependent guards of
-/// `config.set` and `repo.remove`; build a real triggering input for each and
+/// `repo.remove`; build a real triggering input for each and
 /// check the shared decision is true for that op and false for another op.
 #[test]
 fn door_agnostic_guards_trigger_only_for_their_op() {
@@ -154,17 +154,6 @@ fn door_agnostic_guards_trigger_only_for_their_op() {
         1000.0,
     );
     let result = std::panic::catch_unwind(|| {
-        let set = json!({"key": "execution.backend", "value": "orca"});
-        assert!(crate::native::forward::stays_forwarded(
-            &ctx,
-            "config.set",
-            &set
-        ));
-        assert!(!crate::native::forward::stays_forwarded(
-            &ctx,
-            "config.get",
-            &set
-        ));
         let rm = json!({"key": "k"});
         assert!(crate::native::forward::stays_forwarded(
             &ctx,

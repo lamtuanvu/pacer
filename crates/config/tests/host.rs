@@ -4,7 +4,7 @@ use pacer_config::host::{
 };
 use std::fs;
 
-const BASE: &str = "# keep this comment\nplanner: codex\nproviders: {codex: {}}\nhosts:\n  devbox: {ssh: devbox, repos: {}}\n";
+const BASE: &str = "# keep this comment\nplanner: codex\naccounts: {codex: {kind: codex}}\nhosts:\n  devbox: {ssh: devbox, repos: {}}\n";
 
 #[test]
 fn identity_accepts_supported_urls_and_rejects_unsafe_shapes() {
@@ -49,7 +49,7 @@ fn host_edits_preserve_unrelated_bytes_and_refuse_invalid_inputs() {
     .unwrap();
     assert_eq!(
         mapped,
-        "# keep this comment\nplanner: codex\nproviders: {codex: {}}\nhosts:\n  devbox: {ssh: devbox, repos: {github.com/acme/api: ~/src/api}}\n"
+        "# keep this comment\nplanner: codex\naccounts: {codex: {kind: codex}}\nhosts:\n  devbox: {ssh: devbox, repos: {github.com/acme/api: ~/src/api}}\n"
     );
     let added = edit_host(
         BASE,
@@ -63,7 +63,7 @@ fn host_edits_preserve_unrelated_bytes_and_refuse_invalid_inputs() {
     .unwrap();
     assert_eq!(
         added,
-        "# keep this comment\nplanner: codex\nproviders: {codex: {}}\nhosts:\n  devbox: {ssh: devbox, repos: {}}\n  new-host: { ssh: build }\n"
+        "# keep this comment\nplanner: codex\naccounts: {codex: {kind: codex}}\nhosts:\n  devbox: {ssh: devbox, repos: {}}\n  new-host: { ssh: build }\n"
     );
     assert!(
         edit_host(

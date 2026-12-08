@@ -1,10 +1,11 @@
-//! Native `config.set`: TypeScript `config.ts` `set` without planner integration
-//! installs (wave 10) or Orca readiness probes (wave 3), which stay forwarded.
+//! Native `config.set`. A planner change that would install integrations is `unavailable`
+//! until the installer lands (S2). `execution.backend orca` is written without probing whether
+//! Orca is running: there is no native probe yet, so the readiness note is not produced.
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
 use pacer_config::{
-    settings::{self, PLANNER_INSTALL_FORWARDED, SetOptions},
+    settings::{self, SetOptions},
     strategy::{load_strategy, strategy_path},
 };
 use pacer_foundation::{
@@ -13,6 +14,10 @@ use pacer_foundation::{
 };
 use pacer_lifecycle::files_search::executor_session;
 use serde_json::Value;
+
+/// What a user sees after choosing the Orca backend in a build with no Orca support: the setting
+/// is saved, and Orca-backed runners are excluded (never silently run directly).
+const ORCA_CORE_OFF: &str = "orca backend not available in this build; the setting is saved, but Orca-backed runners are excluded";
 
 /// Per-process edits in flight, keyed like TypeScript `pendingEdits`.
 static PENDING_EDITS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -45,24 +50,6 @@ fn backend_env(ctx: &Ctx) -> Option<&str> {
         .get("PACER_BACKEND")
         .map(String::as_str)
         .filter(|env| !env.is_empty())
-}
-
-/// Planner changes that would install integrations and `execution.backend=orca`
-/// without `PACER_BACKEND` stay on the TypeScript `config.set` path.
-pub fn config_set_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
-    let Ok(p) = super::config_params::parse("config.set", params.clone()) else {
-        return false;
-    };
-    match p["key"].as_str() {
-        Some("execution.backend") => p["value"] == "orca" && backend_env(ctx).is_none(),
-        Some("planner") if p["integrations"] == "install" => {
-            let Ok((path, name)) = strategy_path(&ctx.pacer_home) else {
-                return false;
-            };
-            matches!(write(ctx, &path, &name, &p), Err(e) if e.message == PLANNER_INSTALL_FORWARDED)
-        }
-        _ => false,
-    }
 }
 
 fn write(
@@ -103,18 +90,19 @@ pub(crate) fn config_set(ctx: &Ctx, p: &Value) -> Result<Value, CoreError> {
                 .hint("Refresh and retry."),
         );
     };
-    let mut result = write(ctx, &path, &name, p).map_err(|e| {
-        // The predicate saw an unchanged planner; the strategy changed since.
-        if e.message == PLANNER_INSTALL_FORWARDED {
-            CoreError::new(Code::Conflict, "Strategy changed during edit")
-                .hint("Refresh and retry.")
-        } else {
-            super::config_writes::settings_error(e)
-        }
-    })?;
+    let mut result = write(ctx, &path, &name, p).map_err(super::config_writes::settings_error)?;
     // Match the TypeScript op handler: notes stay internal.
     if let Some(obj) = result.as_object_mut() {
         obj.remove("notes");
+    }
+    // Orca-backed runners are excluded in this build (decision 5): say so instead of leaving the
+    // user to find out at launch. `warning` is a string, as the TypeScript result carried it.
+    if p["key"] == "execution.backend"
+        && p["value"] == "orca"
+        && backend_env(ctx).is_none()
+        && pacer_foundation::core_off::is_off()
+    {
+        result["warning"] = serde_json::json!(ORCA_CORE_OFF);
     }
     super::config_writes::publish(ctx, "config")?;
     Ok(result)

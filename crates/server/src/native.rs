@@ -3,7 +3,6 @@ pub(crate) mod extension_calls;
 pub(crate) mod forward;
 pub(crate) mod register;
 use pacer_assistant_ops::assistant_ops;
-use pacer_config_ops::config_get_ops;
 use pacer_foundation::{
     Ctx,
     api::{CoreError, NativeOp, Registry},
@@ -15,7 +14,6 @@ use pacer_account_ops::account_list_ops;
 use pacer_config_ops::config_writes;
 use pacer_config_ops::doctor_ops;
 pub(crate) use pacer_core_bridge::client_control_sync;
-pub(crate) use pacer_core_bridge::config_host_sync;
 pub(crate) use pacer_core_bridge::config_sync;
 pub(crate) use pacer_core_bridge::core_bridge_sync;
 pub(crate) use pacer_core_bridge::dispatch_parts_sync;
@@ -76,8 +74,6 @@ pub(crate) use pacer_core_bridge::task_wait_sync;
 use pacer_task_ops::task_stop_ops;
 
 pub use assistant_ops::assistant_stays_forwarded;
-pub(crate) use config_get_ops::needs_config_host_bridge;
-pub use config_writes::config_set_stays_forwarded;
 pub use dependency_writes::dependencies_waive_stays_forwarded;
 pub use desktop_reconcile_ops::desktop_reconcile_stays_forwarded;
 pub use discovery_ops::discovery_stays_forwarded;
@@ -160,7 +156,6 @@ pub async fn call_native(
     broker_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     session_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     task_read_sync: Option<pacer_foundation::api::OpFuture<'_>>,
-    config_host_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     snapshot_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     task_clean_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     host_read_sync: Option<pacer_foundation::api::OpFuture<'_>>,
@@ -179,7 +174,7 @@ pub async fn call_native(
             eprintln!("native {}", op.name);
         }
     }
-    if config_writes::syncs_endpoints(op.name)
+    if config_writes::endpoint_sync_required(op.name)
         && endpoint_sync.is_none()
         && !(op.name == "host.set" && host_read_bridge.is_some())
     {
@@ -216,6 +211,22 @@ pub async fn call_native(
     } else if op.name == "mode.hold" {
         engine_ops::mode_hold(ctx, params, broker_sync).await?
     } else if needs_usage_broker(op.name) {
+        // These two rank executors from usage readings, which arrive with the status slice (S1.5).
+        // Core-off there is no plugin channel to read them from: answer at once, never a 500
+        // or a wait for the channel's timeout.
+        if pacer_foundation::core_off::is_off()
+            && matches!(op.name, "strategy.preview" | "runner.list")
+        {
+            // A missing, legacy or invalid strategy is still the more useful answer.
+            pacer_config::strategy::load_strategy(&ctx.pacer_home)?;
+            return Err(op_slice::unavailable_until(
+                op.name,
+                format!(
+                    "{} needs usage readings, which arrive with the status slice (S1.5)",
+                    op.name
+                ),
+            ));
+        }
         let parts = broker_sync.ok_or_else(|| {
             CoreError::new(
                 pacer_foundation::api::Code::Unavailable,
@@ -254,17 +265,6 @@ pub async fn call_native(
         match op.name {
             "task.list" => session_ops::task_list(ctx, params, probe).await?,
             _ => unreachable!("needs_session_probe"),
-        }
-    } else if needs_config_host_bridge(op.name) {
-        let parts = config_host_sync.ok_or_else(|| {
-            CoreError::new(
-                pacer_foundation::api::Code::Unavailable,
-                "config host bridge unavailable",
-            )
-        })?;
-        match op.name {
-            "config.get" => config_get_ops::config_get(ctx, params, parts.await?).await?,
-            _ => unreachable!("needs_config_host_bridge"),
         }
     } else if needs_host_read_bridge(op.name) {
         let parts = host_read_bridge
@@ -348,7 +348,9 @@ pub async fn call_native(
     } else {
         (op.call)(ctx, params).await?
     };
-    if config_writes::syncs_endpoints(op.name)
+    // The post-write sync is skipped exactly when the pre-check waived it (core off), so a door
+    // that always supplies the sink cannot report failure for a write that already happened.
+    if config_writes::endpoint_sync_required(op.name)
         && let Some(sync) = endpoint_sync
     {
         sync.await.map_err(|mut error| {

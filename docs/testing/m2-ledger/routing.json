@@ -17,7 +17,7 @@
       "name": "routing.set",
       "status": "native",
       "slice": "P2-C",
-      "reason": "Native document effects retain the private TypeScript endpoint-plugin synchronization bridge before publishing config changes. Host YAML mutations share the same bridge."
+      "reason": "Native document effects. The private endpoint-plugin synchronization runs after the write when a core is expected; core-off it is waived (nothing to sync), so a committed write never answers failure. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "routing.status",

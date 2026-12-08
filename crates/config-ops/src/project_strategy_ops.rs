@@ -1,14 +1,9 @@
 //! Native repository executor overrides (`src/core/project-strategies.ts`,
 //! `src/config/project-strategies.ts`). Absolute checkout paths resolve and register through
-//! `pacer-repos` git identity. An unusual registry, a strategy that `strategy_load` leaves to
-//! TypeScript (YAML syntax or I/O error, a YAML shape Bun reads differently, or an active name
-//! `path.join` resolves elsewhere), and a policy file that is neither a regular file nor a
-//! directory keep TypeScript's reading and error text. Those inputs stay forwarded.
+//! `pacer-repos` git identity. A policy file that is neither a regular file nor a directory is
+//! refused rather than read.
 #![allow(clippy::result_large_err)]
-use crate::{
-    repo_registry_ops::{params_object, received},
-    strategy_load,
-};
+use crate::repo_registry_ops::{params_object, received};
 use pacer_config::{project_messaging::project_key, strategy::load_strategy};
 use pacer_foundation::{
     Ctx,
@@ -26,21 +21,8 @@ use std::path::Path;
 const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 const FILE: &str = "project-strategies.json";
 
-pub fn project_strategy_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    if !op.starts_with("project.strategy.") {
-        return false;
-    }
-    // An absolute checkout path registers the repository.
-    let registers = params["repo"]
-        .as_str()
-        .is_some_and(|repo| Path::new(repo).is_absolute());
-    repo_registry::registry_needs_core(&ctx.pacer_home, registers)
-        || strategy_load::native_load(&ctx.pacer_home).is_none()
-        || policy_file_needs_core(&ctx.pacer_home)
-}
-
-/// A FIFO or device would block or read differently; regular files and directories read alike.
-fn policy_file_needs_core(home: &Path) -> bool {
+/// A FIFO or device would block the read; regular files and directories read alike.
+fn policy_file_unreadable(home: &Path) -> bool {
     std::fs::metadata(home.join(FILE)).is_ok_and(|meta| !meta.is_file() && !meta.is_dir())
 }
 
@@ -160,6 +142,13 @@ fn invalid(message: impl Into<String>) -> CoreError {
 }
 
 fn policies(ctx: &Ctx) -> Result<Value, CoreError> {
+    if policy_file_unreadable(&ctx.pacer_home) {
+        return Err(
+            invalid("project-strategies.json must be a regular file").hint(
+                "Repair project-strategies.json before delegating; no global fallback was used.",
+            ),
+        );
+    }
     read_project_strategies(&ctx.pacer_home).map_err(|AdmissionError(message)| {
         let hint = if message.starts_with("Cannot read") {
             "Check project-strategies.json permissions before delegating."
@@ -170,10 +159,10 @@ fn policies(ctx: &Ctx) -> Result<Value, CoreError> {
     })
 }
 
-/// `loadStrategy` throws a plain `Error`, which `toApiError` reports as `internal`.
+/// The active strategy; one that does not load is `invalid_input` (with the migration hint for
+/// the legacy schema).
 fn strategy(ctx: &Ctx) -> Result<Value, CoreError> {
-    load_strategy(&ctx.pacer_home)
-        .map_err(|error| CoreError::new(Code::Internal, error.to_string()))
+    Ok(load_strategy(&ctx.pacer_home)?)
 }
 
 /// `String(value)` for the scalars a runner holds.

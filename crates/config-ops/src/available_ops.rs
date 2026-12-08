@@ -11,7 +11,6 @@ use pacer_foundation::{
 use pacer_models::{PROTOTYPE_KEYS, available_needs_core, available_reply};
 use serde_json::Value;
 
-const FORWARDED: &str = "executor.models.available requires the forwarded operation";
 const OP: &str = "executor.models.available";
 
 pub fn executor_models_available(ctx: &Ctx, params: Value) -> OpFuture<'_> {
@@ -37,7 +36,7 @@ pub fn executor_models_available(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             refresh,
         )
         .await
-        .ok_or_else(|| CoreError::new(Code::Unavailable, FORWARDED))
+        .ok_or_else(|| crate::config_writes::models_unavailable(OP))
     })
 }
 

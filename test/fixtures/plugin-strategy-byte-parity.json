@@ -2,8 +2,8 @@
   {
     "name": "0-enable",
     "op": "enable",
-    "before": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n  disabled:\n    - other\n",
-    "after": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n",
+    "before": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n  disabled:\n    - other\n",
+    "after": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n",
     "grant": {
       "version": "1.0.0",
       "capabilities": [],
@@ -19,8 +19,8 @@
   {
     "name": "1-disable",
     "op": "disable",
-    "before": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n",
-    "after": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n    - fx-ui\n",
+    "before": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n",
+    "after": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n    - fx-ui\n",
     "grant": {
       "version": "1.0.0",
       "capabilities": [],
@@ -37,8 +37,8 @@
   {
     "name": "2-remove",
     "op": "remove",
-    "before": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n    - fx-ui\n",
-    "after": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n  disabled:\n    - other\n",
+    "before": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n    - fx-ui\n",
+    "after": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n  disabled:\n    - other\n",
     "grant": {
       "version": "1.0.0",
       "capabilities": [],
@@ -54,8 +54,8 @@
   {
     "name": "3-enable",
     "op": "enable",
-    "before": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n  disabled:\n    - other\n  # trailing plugin comment\n",
-    "after": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n  # trailing plugin comment\n",
+    "before": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n  disabled:\n    - other\n  # trailing plugin comment\n",
+    "after": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n  # trailing plugin comment\n",
     "grant": {
       "version": "1.0.0",
       "capabilities": [],
@@ -71,8 +71,8 @@
   {
     "name": "4-disable",
     "op": "disable",
-    "before": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n  # trailing plugin comment\n",
-    "after": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n    - fx-ui\n  # trailing plugin comment\n",
+    "before": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n  # trailing plugin comment\n",
+    "after": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n    - fx-ui\n  # trailing plugin comment\n",
     "grant": {
       "version": "1.0.0",
       "capabilities": [],
@@ -89,8 +89,8 @@
   {
     "name": "5-remove",
     "op": "remove",
-    "before": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n    - fx-ui\n  # trailing plugin comment\n",
-    "after": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n  disabled:\n    - other\n  # trailing plugin comment\n",
+    "before": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n    fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true }\n  disabled:\n    - other\n    - fx-ui\n  # trailing plugin comment\n",
+    "after": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    other:\n      version: 1.0.0\n      capabilities: []\n  disabled:\n    - other\n  # trailing plugin comment\n",
     "grant": {
       "version": "1.0.0",
       "capabilities": [],
@@ -106,8 +106,8 @@
   {
     "name": "6-enable",
     "op": "enable",
-    "before": "planner: claude-code\nproviders:\n  claude-code: {}\n",
-    "after": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } } }\n",
+    "before": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\n",
+    "after": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } } }\n",
     "grant": {
       "version": "1.0.0",
       "capabilities": [],
@@ -121,8 +121,8 @@
   {
     "name": "7-disable",
     "op": "disable",
-    "before": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } } }\n",
-    "after": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } }, disabled: [ fx-ui ] }\n",
+    "before": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } } }\n",
+    "after": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } }, disabled: [ fx-ui ] }\n",
     "grant": {
       "version": "1.0.0",
       "capabilities": [],
@@ -138,8 +138,8 @@
   {
     "name": "8-remove",
     "op": "remove",
-    "before": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } }, disabled: [ fx-ui ] }\n",
-    "after": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins: { installed: {  }, disabled: [] }\n",
+    "before": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } }, disabled: [ fx-ui ] }\n",
+    "after": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins: { installed: {  }, disabled: [] }\n",
     "grant": {
       "version": "1.0.0",
       "capabilities": [],
@@ -153,8 +153,8 @@
   {
     "name": "9-enable",
     "op": "enable",
-    "before": "planner: claude-code\nproviders:\n  claude-code: {}\n# trailing document comment\n",
-    "after": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } } }\n# trailing document comment\n",
+    "before": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\n# trailing document comment\n",
+    "after": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } } }\n# trailing document comment\n",
     "grant": {
       "version": "1.0.0",
       "capabilities": [],
@@ -168,8 +168,8 @@
   {
     "name": "10-disable",
     "op": "disable",
-    "before": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } } }\n# trailing document comment\n",
-    "after": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } }, disabled: [ fx-ui ] }\n# trailing document comment\n",
+    "before": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } } }\n# trailing document comment\n",
+    "after": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } }, disabled: [ fx-ui ] }\n# trailing document comment\n",
     "grant": {
       "version": "1.0.0",
       "capabilities": [],
@@ -185,8 +185,8 @@
   {
     "name": "11-remove",
     "op": "remove",
-    "before": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } }, disabled: [ fx-ui ] }\n# trailing document comment\n",
-    "after": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins: { installed: {  }, disabled: [] }\n# trailing document comment\n",
+    "before": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [], surfaces: [ activity ], policy: true } }, disabled: [ fx-ui ] }\n# trailing document comment\n",
+    "after": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins: { installed: {  }, disabled: [] }\n# trailing document comment\n",
     "grant": {
       "version": "1.0.0",
       "capabilities": [],
@@ -200,8 +200,8 @@
   {
     "name": "public-enable-grant-order",
     "op": "enable",
-    "before": "planner: claude-code\nproviders:\n  claude-code: {}\n# keep me\n",
-    "after": "planner: claude-code\nproviders:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [ config.get ], surfaces: [ activity, panelTabs, settings, status ], policy: false } } }\n# keep me\n",
+    "before": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\n# keep me\n",
+    "after": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins: { installed: { fx-ui: { version: 1.0.0, capabilities: [ config.get ], surfaces: [ activity, panelTabs, settings, status ], policy: false } } }\n# keep me\n",
     "grant": {
       "version": "1.0.0",
       "capabilities": [
