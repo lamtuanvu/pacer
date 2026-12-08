@@ -478,6 +478,17 @@ fn log_scan_matches_the_typescript_globs() {
         home.join(".codex/sessions/x/loop"),
     )
     .unwrap();
+    // A symlinked file that matches the pattern is skipped (Bun.Glob).
+    std::os::unix::fs::symlink(
+        home.join(".claude/projects/p/a.jsonl"),
+        home.join(".claude/projects/p/link.jsonl"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(
+        home.join(".codex/sessions/rollout-top.jsonl"),
+        home.join(".codex/sessions/x/rollout-link.jsonl"),
+    )
+    .unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(build_activity(&ctx, 28.0, 0.2, false)).unwrap();
     assert_eq!(

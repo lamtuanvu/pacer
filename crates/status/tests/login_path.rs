@@ -377,3 +377,123 @@ fn timeout_kills_the_whole_process_group() {
         "background profile process {pid} survived the timeout"
     );
 }
+
+/// A job-control shell profile-free: `zsh -f -i`, standing in for the user's
+/// `-l -i` login shell. Records `pid pgid tty` of the shell to `$REC`, then
+/// runs the fixed command.
+fn zsh_fake_shell(record: &Path) -> Option<tempfile::TempDir> {
+    let zsh = std::env::var_os("PATH")?
+        .to_string_lossy()
+        .split(':')
+        .map(|d| Path::new(d).join("zsh"))
+        .find(|p| p.is_file())?;
+    let d = tempfile::tempdir().unwrap();
+    let script = format!(
+        "#!/bin/sh\nps -o pid=,pgid=,tty= -p $$ > {rec}\nprev=\"\"\nfor a in \"$@\"; do\n  if [ \"$prev\" = \"-c\" ]; then exec {zsh} -f -i -c \"$a\"; fi\n  prev=\"$a\"\ndone\n",
+        rec = record.display(),
+        zsh = zsh.display()
+    );
+    let path = d.path().join("fake");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Some(d)
+}
+
+/// Child entry point, run by the parent under `script(1)` so that it has a
+/// controlling terminal. Only does something when re-exec'd.
+#[test]
+#[ignore]
+fn child_tty_warm() {
+    let Ok(dir) = std::env::var("B12_CHILD_SHELL_DIR") else {
+        return;
+    };
+    let record = std::path::PathBuf::from(std::env::var("B12_CHILD_RECORD").unwrap());
+    assert!(
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/tty")
+            .is_ok(),
+        "the test process must have a controlling terminal"
+    );
+    let cwd = tempfile::tempdir().unwrap();
+    let marker = format!("{}/bin", cwd.path().display());
+    let mut env = HashMap::new();
+    env.insert("SHELL".to_string(), format!("{dir}/fake"));
+    env.insert("PATH".to_string(), format!("/usr/bin:/bin:{marker}"));
+    env.insert("PACER_LOGIN_ENV".to_string(), "on".to_string());
+    let lp = LoginPaths::new();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let started = std::time::Instant::now();
+    rt.block_on(lp.warm(&env, cwd.path()));
+    let took = started.elapsed();
+    assert!(
+        took < std::time::Duration::from_secs(4),
+        "an interactive shell must not stop on the terminal (took {took:?})"
+    );
+    let path = lp
+        .cached(&env, cwd.path())
+        .expect("the login PATH must be captured under a terminal");
+    assert!(path.contains(&marker), "composed PATH: {path}");
+    let rec = std::fs::read_to_string(&record).unwrap();
+    let f: Vec<&str> = rec.split_whitespace().collect();
+    assert_eq!(f.len(), 3, "record: {rec:?}");
+    assert_eq!(f[0], f[1], "the shell leads its own group and session");
+    assert!(
+        f[2].starts_with('?'),
+        "the shell has no controlling terminal, got {:?}",
+        f[2]
+    );
+    println!("TTY_CHILD_OK");
+}
+
+/// The service may run in a terminal (`pacer serve`). The login shell must
+/// then be in its own session, as TypeScript's `detached: true` gives, or
+/// `zsh -i` calls `tcsetpgrp` as a background group, stops on SIGTTOU and is
+/// killed at 5 s with the failure cached.
+#[test]
+fn warm_succeeds_when_the_service_has_a_controlling_terminal() {
+    let Some(script) = [
+        "/usr/bin/script",
+        "/bin/script",
+        "/usr/bin/util-linux-script",
+    ]
+    .iter()
+    .map(Path::new)
+    .find(|p| p.is_file()) else {
+        eprintln!("SKIPPED: script(1) not found");
+        return;
+    };
+    let rec_dir = tempfile::tempdir().unwrap();
+    let record = rec_dir.path().join("record");
+    let Some(dir) = zsh_fake_shell(&record) else {
+        eprintln!("SKIPPED: zsh not found");
+        return;
+    };
+    let exe = std::env::current_exe().unwrap();
+    let mut cmd = std::process::Command::new(script);
+    if cfg!(target_os = "macos") {
+        cmd.args(["-q", "/dev/null"]).arg(&exe);
+        cmd.args(["child_tty_warm", "--exact", "--nocapture", "--ignored"]);
+    } else {
+        cmd.args(["-qec"])
+            .arg(format!(
+                "{} child_tty_warm --exact --nocapture --ignored",
+                exe.display()
+            ))
+            .arg("/dev/null");
+    }
+    let out = cmd
+        .env("B12_CHILD_SHELL_DIR", dir.path())
+        .env("B12_CHILD_RECORD", &record)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("TTY_CHILD_OK"),
+        "child failed: {:?}\nstdout: {text}\nstderr: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

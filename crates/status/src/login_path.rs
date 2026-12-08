@@ -155,17 +155,59 @@ fn compose_path(service: &HashMap<String, String>, login: &HashMap<String, Strin
     env.get("PATH").cloned().unwrap_or_default()
 }
 
-/// Kills the login shell's whole process group (`killTree(-pid)` in
-/// process.ts) when dropped while armed: on timeout, overflow, error and when
-/// the future is cancelled. Disarmed after a clean exit.
+/// `POSIX_SPAWN_SETSID`: the child calls `setsid()` before exec. The `libc`
+/// crate only defines it for Linux; Darwin's `<spawn.h>` value is 0x0400.
+#[cfg(target_os = "linux")]
+const SPAWN_SETSID: nix::libc::c_int = nix::libc::POSIX_SPAWN_SETSID as nix::libc::c_int;
+#[cfg(target_vendor = "apple")]
+const SPAWN_SETSID: nix::libc::c_int = 0x0400;
+
+/// The shell's child pid, which is also its session id and process group id
+/// (`setsid`), while it has not been reaped. Owned by one place so that a
+/// signal is only ever sent to a group whose leader is still unreaped: a
+/// zombie leader keeps the pid from being reused.
 struct GroupKill {
-    pgid: Option<nix::unistd::Pid>,
+    leader: Mutex<Option<nix::unistd::Pid>>,
 }
 
 impl GroupKill {
+    fn new(pid: nix::unistd::Pid) -> Self {
+        Self {
+            leader: Mutex::new(Some(pid)),
+        }
+    }
+
+    /// Non-blocking reap. True once the leader has exited and been reaped
+    /// (the group is disarmed under the same lock `kill` takes).
+    fn try_reap(&self) -> bool {
+        use nix::sys::wait::{WaitPidFlag, waitpid};
+        let mut leader = self.leader.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(pid) = *leader else {
+            return true;
+        };
+        match waitpid(pid, Some(WaitPidFlag::WNOHANG)) {
+            Ok(nix::sys::wait::WaitStatus::StillAlive) => false,
+            Err(nix::errno::Errno::EINTR) => false,
+            _ => {
+                *leader = None;
+                true
+            }
+        }
+    }
+
+    /// `killTree(-pid)`: SIGKILL the whole group, then reap the leader off
+    /// the async threads. No-op once disarmed.
     fn kill(&self) {
-        if let Some(pgid) = self.pgid {
-            let _ = nix::sys::signal::killpg(pgid, nix::sys::signal::Signal::SIGKILL);
+        let pid = self
+            .leader
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(pid) = pid {
+            let _ = nix::sys::signal::killpg(pid, nix::sys::signal::Signal::SIGKILL);
+            std::thread::spawn(move || {
+                let _ = nix::sys::wait::waitpid(pid, None);
+            });
         }
     }
 }
@@ -176,47 +218,120 @@ impl Drop for GroupKill {
     }
 }
 
+fn cstring(s: impl Into<Vec<u8>>) -> Result<std::ffi::CString, String> {
+    std::ffi::CString::new(s).map_err(|_| "the login shell environment contains a NUL".to_string())
+}
+
+/// Start `/bin/sh -c 'cd "$1" && exec "$@"' sh CWD SHELL -l -i -c COMMAND` in
+/// a NEW SESSION through `posix_spawn(POSIX_SPAWN_SETSID)`: no controlling
+/// terminal, so an interactive shell never starts job control (it would
+/// `tcsetpgrp` on `/dev/tty` and stop on SIGTTOU when the service itself runs
+/// in a terminal). TypeScript gets the same from `detached: true`. The
+/// workspace forbids `unsafe`, so `pre_exec` + `setsid` is out; `posix_spawn`
+/// has no chdir action, hence the `cd` in the wrapper. stdin and stderr are
+/// `/dev/null`, stdout is the returned pipe, the environment is exactly
+/// `env`. Returns the child pid and the read end.
+fn spawn_in_new_session(
+    shell: &Path,
+    cwd: &Path,
+    env: &HashMap<String, String>,
+) -> Result<(nix::unistd::Pid, std::os::fd::OwnedFd), String> {
+    use nix::spawn::{PosixSpawnAttr, PosixSpawnFileActions, PosixSpawnFlags, posix_spawn};
+    use nix::sys::signal::{SigSet, Signal};
+    use std::os::fd::{AsRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    let fail = |what: &str, e: &dyn std::fmt::Display| {
+        format!("the login shell could not be started: {what}: {e}")
+    };
+    let devnull = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/null")
+        .map_err(|e| fail("/dev/null", &e))?;
+    let (reader, writer) = std::io::pipe().map_err(|e| fail("pipe", &e))?;
+    let (reader, writer): (OwnedFd, OwnedFd) = (reader.into(), writer.into());
+    let mut actions = PosixSpawnFileActions::init().map_err(|e| fail("file actions", &e))?;
+    actions
+        .add_dup2(devnull.as_raw_fd(), 0)
+        .and_then(|()| actions.add_dup2(writer.as_raw_fd(), 1))
+        .and_then(|()| actions.add_dup2(devnull.as_raw_fd(), 2))
+        .map_err(|e| fail("file actions", &e))?;
+    let mut attr = PosixSpawnAttr::init().map_err(|e| fail("attributes", &e))?;
+    // Like std's Command: default signal dispositions and an empty mask.
+    let mut default = SigSet::empty();
+    for sig in [
+        Signal::SIGPIPE,
+        Signal::SIGHUP,
+        Signal::SIGINT,
+        Signal::SIGQUIT,
+        Signal::SIGTERM,
+    ] {
+        default.add(sig);
+    }
+    attr.set_sigdefault(&default)
+        .map_err(|e| fail("attributes", &e))?;
+    attr.set_sigmask(&SigSet::empty())
+        .map_err(|e| fail("attributes", &e))?;
+    attr.set_flags(
+        PosixSpawnFlags::POSIX_SPAWN_SETSIGDEF
+            | PosixSpawnFlags::POSIX_SPAWN_SETSIGMASK
+            | PosixSpawnFlags::from_bits_retain(SPAWN_SETSID),
+    )
+    .map_err(|e| fail("attributes", &e))?;
+    let sh = c"/bin/sh";
+    let args = [
+        cstring("sh")?,
+        cstring("-c")?,
+        cstring(r#"cd -- "$1" || exit 126; shift; exec "$@""#)?,
+        cstring("sh")?,
+        cstring(cwd.as_os_str().as_bytes())?,
+        cstring(shell.as_os_str().as_bytes())?,
+        cstring("-l")?,
+        cstring("-i")?,
+        cstring("-c")?,
+        cstring(COMMAND)?,
+    ];
+    let envp = env
+        .iter()
+        .map(|(k, v)| cstring(format!("{k}={v}")))
+        .collect::<Result<Vec<_>, _>>()?;
+    let pid =
+        posix_spawn(sh, &actions, &attr, &args, &envp).map_err(|e| fail("posix_spawn", &e))?;
+    drop(writer);
+    Ok((pid, reader))
+}
+
 /// Run the login shell and learn the PATH it would set (the `capture`
-/// reduced to the composed PATH). `tokio::process::Command` with stdin
-/// `/dev/null`, stdout piped and capped at 4 MiB, stderr discarded (profile
-/// output must not reach the service log), its own process group, and one 5 s
-/// deadline that covers the read and the exit.
+/// reduced to the composed PATH). stdin `/dev/null`, stdout piped and capped
+/// at 4 MiB, stderr discarded (profile output must not reach the service
+/// log), its own session (and so process group), and one 5 s deadline that
+/// covers the read and the exit.
 async fn capture(
     shell: &Path,
     spawn_env: &HashMap<String, String>,
     cwd: &Path,
 ) -> Result<String, String> {
-    let mut command = tokio::process::Command::new(shell);
-    command
-        .args(["-l", "-i", "-c", COMMAND])
-        .current_dir(cwd)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .process_group(0)
-        .kill_on_drop(true)
-        .env_clear()
-        .env("PWD", cwd);
-    for (k, v) in spawn_env {
-        command.env(k, v);
-    }
-    let mut child = command
-        .spawn()
+    use nix::fcntl::{FcntlArg, OFlag, fcntl};
+    let mut env: HashMap<String, String> = HashMap::new();
+    env.insert("PWD".to_string(), cwd.to_string_lossy().into_owned());
+    env.extend(spawn_env.iter().map(|(k, v)| (k.clone(), v.clone())));
+    let (pid, reader) = spawn_in_new_session(shell, cwd, &env)?;
+    let group = GroupKill::new(pid);
+    let stdout = fcntl(&reader, FcntlArg::F_SETFL(OFlag::O_NONBLOCK))
+        .map_err(std::io::Error::from)
+        .and_then(|_| tokio::net::unix::pipe::Receiver::from_owned_fd(reader))
         .map_err(|e| format!("the login shell could not be started: {e}"))?;
-    let mut group = GroupKill {
-        pgid: child.id().map(|id| nix::unistd::Pid::from_raw(id as i32)),
-    };
-    let stdout = child.stdout.take();
     let run = async {
+        use tokio::io::AsyncReadExt;
         let mut buf: Vec<u8> = Vec::new();
-        if let Some(mut s) = stdout {
-            use tokio::io::AsyncReadExt;
-            let mut limited = (&mut s).take((MAX_STDOUT + 1) as u64);
-            let _ = limited.read_to_end(&mut buf).await;
-        }
+        let mut stdout = stdout;
+        let mut limited = (&mut stdout).take((MAX_STDOUT + 1) as u64);
+        let _ = limited.read_to_end(&mut buf).await;
         let overflow = buf.len() > MAX_STDOUT;
         if !overflow {
-            let _ = child.wait().await;
+            while !group.try_reap() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
         }
         (buf, overflow)
     };
@@ -234,8 +349,7 @@ async fn capture(
         group.kill();
         return Err("the login shell printed too much output".to_string());
     }
-    // A clean exit: the group is done, nothing left to kill.
-    group.pgid = None;
+    // A clean exit: the leader is reaped and the group disarmed.
     let text = String::from_utf8_lossy(&out);
     match parse_login_env(&text) {
         Some(login) => Ok(compose_path(spawn_env, &login)),

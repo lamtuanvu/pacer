@@ -125,10 +125,19 @@ fn push_if_recent(path: PathBuf, since: f64, out: &mut Vec<LogFile>) {
     }
 }
 
+#[derive(PartialEq)]
+enum Kind {
+    Dir,
+    File,
+    Other,
+}
+
 /// Entries of `dir` that a non-dot glob (`Bun.Glob`, `dot: false`) visits:
-/// names not starting with `.`, with whether the entry is a real directory
-/// (symlinked directories are not followed, `followSymlinks: false`).
-fn glob_entries(dir: &Path) -> Vec<(PathBuf, String, bool)> {
+/// names not starting with `.`, with the entry's own kind: `Kind::Dir` for a
+/// real directory (symlinked directories are not followed,
+/// `followSymlinks: false`), `Kind::File` for a regular file (a symlink to a
+/// file is skipped, as `Bun.Glob` does), `Kind::Other` otherwise.
+fn glob_entries(dir: &Path) -> Vec<(PathBuf, String, Kind)> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -139,20 +148,24 @@ fn glob_entries(dir: &Path) -> Vec<(PathBuf, String, bool)> {
             if name.starts_with('.') {
                 return None;
             }
-            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
-            Some((e.path(), name, is_dir))
+            let kind = match e.file_type() {
+                Ok(t) if t.is_dir() => Kind::Dir,
+                Ok(t) if t.is_file() => Kind::File,
+                _ => Kind::Other,
+            };
+            Some((e.path(), name, kind))
         })
         .collect()
 }
 
 /// `projects/*/*.jsonl` under `~/.claude`: exactly two levels.
 fn claude_files(projects: &Path, since: f64, out: &mut Vec<LogFile>) {
-    for (dir, _, is_dir) in glob_entries(projects) {
-        if !is_dir {
+    for (dir, _, kind) in glob_entries(projects) {
+        if kind != Kind::Dir {
             continue;
         }
-        for (path, name, is_dir) in glob_entries(&dir) {
-            if !is_dir && name.ends_with(".jsonl") {
+        for (path, name, kind) in glob_entries(&dir) {
+            if kind == Kind::File && name.ends_with(".jsonl") {
                 push_if_recent(path, since, out);
             }
         }
@@ -162,10 +175,10 @@ fn claude_files(projects: &Path, since: f64, out: &mut Vec<LogFile>) {
 /// `**/rollout-*.jsonl` under `~/.codex/sessions`: any depth, real
 /// directories only, so symlink loops are never entered.
 fn codex_files(dir: &Path, since: f64, out: &mut Vec<LogFile>) {
-    for (path, name, is_dir) in glob_entries(dir) {
-        if is_dir {
+    for (path, name, kind) in glob_entries(dir) {
+        if kind == Kind::Dir {
             codex_files(&path, since, out);
-        } else if name.starts_with("rollout-") && name.ends_with(".jsonl") {
+        } else if kind == Kind::File && name.starts_with("rollout-") && name.ends_with(".jsonl") {
             push_if_recent(path, since, out);
         }
     }
@@ -545,9 +558,7 @@ pub async fn rebuild_activity(ctx: &Ctx) -> Result<Value, CoreError> {
     built
 }
 
-/// In-process replacement for `backgroundRebuild` (activity.ts:207-229): runs
-/// the rebuild on a blocking thread (no `pacer _activity` child), then
-/// releases the lock held by the caller.
+/// Clears the running flag when the rebuild ends, and the lock if it panics.
 struct RebuildGuard {
     rebuilds: Arc<ActivityRebuilds>,
     ctx: Ctx,
@@ -562,6 +573,9 @@ impl Drop for RebuildGuard {
     }
 }
 
+/// In-process replacement for `backgroundRebuild` (activity.ts:207-229): runs
+/// the rebuild on a blocking thread (no `pacer _activity` child), then
+/// releases the lock held by the caller.
 pub struct ActivityRebuilds {
     running: AtomicBool,
 }
