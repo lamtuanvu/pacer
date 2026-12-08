@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { Database } from "bun:sqlite";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { OpDef, OpDeps } from "./ops";
 import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
@@ -48,6 +48,13 @@ const COMMENTS_FILE = "comments.json";
 
 export const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
 
+
+/** The platform absolute-path rule. The package schema only pre-checks the syntax (it cannot import node:path); this is the check that counts, with main's error shape (invalid_input, "<field>: must be an absolute path"). */
+const requireAbsolute = <P extends z.ZodTypeAny>(schema: P, field: string): P =>
+  schema.superRefine((v, c) => {
+    const p = (v as Record<string, unknown>)[field];
+    if (typeof p === "string" && !isAbsolute(p)) c.addIssue({ code: "custom", path: [field], message: "must be an absolute path" });
+  }) as unknown as P;
 
 const INDEX_FILE = "canvas.json";
 const DEFAULT_ASSETS = "system";
@@ -552,7 +559,7 @@ export const canvasOps: Record<string, OpDef> = {
       return { projects: projects.map(p => summary(ctx, p)) };
     },
   }),
-  "canvas.project.open": op({ ...OP_SCHEMAS["canvas.project.open"],
+  "canvas.project.open": op({ ...OP_SCHEMAS["canvas.project.open"], params: requireAbsolute(OP_SCHEMAS["canvas.project.open"].params, "path"),
     handler: async (ctx, p) => {
       assertCanvasPathAllowed(ctx, p.path);
       let root: string;
@@ -566,7 +573,7 @@ export const canvasOps: Record<string, OpDef> = {
       return settled(ctx, requireProject(ctx, project.id), project.id);
     },
   }),
-  "canvas.project.create": op({ ...OP_SCHEMAS["canvas.project.create"],
+  "canvas.project.create": op({ ...OP_SCHEMAS["canvas.project.create"], params: requireAbsolute(OP_SCHEMAS["canvas.project.create"].params, "path"),
     handler: async (ctx, p) => {
       assertCanvasPathAllowed(ctx, p.path);
       const target = realOrAncestor(p.path);
@@ -617,7 +624,7 @@ export const canvasOps: Record<string, OpDef> = {
       return { closed: true };
     },
   }),
-  "canvas.project.export": op({ ...OP_SCHEMAS["canvas.project.export"],
+  "canvas.project.export": op({ ...OP_SCHEMAS["canvas.project.export"], params: requireAbsolute(OP_SCHEMAS["canvas.project.export"].params, "out"),
     handler: (ctx, p, deps) => {
       const access = requireProjectFiles(ctx, p.id);
       assertCanvasPathAllowed(ctx, p.out);
