@@ -23,7 +23,7 @@ function shell(search: string, early: [string, unknown][] = []) {
         const tag = selector.startsWith("#") ? html.match(new RegExp(`<[^>]+id="${selector.slice(1)}"[^>]*>`))?.[0] || "" : "";
         const listeners = new Map<string, () => void>();
         const element: any = {
-          append, tag: tag.match(/^<(\w+)/)?.[1] || "",
+          append, before: append, tag: tag.match(/^<(\w+)/)?.[1] || "",
           hidden: /\bhidden\b/.test(tag), checked: /\bchecked\b/.test(tag), disabled: /\bdisabled\b/.test(tag),
           href: tag.match(/href="([^"]*)"/)?.[1] || "", value: "", textContent: "", breaks: 0, attributes: new Map<string, string>(),
           setAttribute(name: string, value: string) { element.attributes.set(name, value); },
@@ -750,7 +750,9 @@ test("the service pages show the app's update state, and offer only the download
   expect(page.element("#app-update-status").textContent).toContain("couldn't reach the update server");
   expect(page.element("#app-update-status").textContent).not.toContain("reqwest");
   expect(page.element("#install-latest").hidden).toBe(false);
-  expect(page.element("#install-latest").className).toBe("button");
+  // On the sign-in page the install stays the one primary; it is also the update's retry.
+  expect(page.element("#install-latest").className).toBe("button primary");
+  expect(page.element("#retry-service").className).toBe("button");
   page.send("renderAppUpdate", state({ phase: "failed", failure: { kind: "permission", message: "x" } }));
   expect(page.element("#install-latest").hidden).toBe(true);
   page.send("renderAppUpdate", state({ phase: "unsupported", location: "translocated" }));
@@ -759,12 +761,48 @@ test("the service pages show the app's update state, and offer only the download
   expect(page.element("#download-latest").hidden).toBe(false);
   page.send("renderAppUpdate", state({ phase: "upToDate" }));
   expect(page.element("#app-update-status").textContent).toBe("pacer 1.0.0 is the latest version.");
+  // The previous updater's progress pages offer the download only, and say nothing else.
+  for (const phase of ["idle", "available", "failed", "upToDate"]) {
+    const progress = shell("?state=installing");
+    progress.send("renderAppUpdate", state({ phase, version: "1.2.0" }));
+    expect(progress.element("#app-update-status").textContent).toBe("If this doesn't finish, download the latest version.");
+  }
   // Leaving for a page that is not a failure hides it; coming back shows the last state.
   page.render({ page: "starting" });
   expect(page.element("#app-update").hidden).toBe(true);
   page.render({ page: "protocol" });
   expect(page.element("#app-update").hidden).toBe(false);
   expect(page.element("#app-update-status").textContent).toBe("pacer 1.0.0 is the latest version.");
+});
+
+test("each service page has exactly one primary action in view", () => {
+  // The fake document only knows elements by id, so read each button's section from the markup.
+  const section = (id: string) => id === "retry-service" ? "app-update" : id === "report-issue" ? "" : [...html.matchAll(/<section id="([^"]+)"[\s\S]*?<\/section>/g)].find(match => match[0].includes(`id="${id}"`))![1]!;
+  const primaries = (page: ReturnType<typeof shell>) => ["install-latest", "retry-service", "continue-old-service", "report-issue", "download"].filter(id => {
+    const element = page.element(`#${id}`);
+    if (id !== "report-issue" && page.element(`#${section(id)}`).hidden) return false;
+    const initial = html.match(new RegExp(`id="${id}" class="([^"]*)"`))?.[1] || "";
+    return !element.hidden && (element.className || initial) === "button primary";
+  });
+  // "Try again" joins the update's own action row rather than a row of its own.
+  expect(script).toContain("document.querySelector('#download-latest').before(retry)");
+  const state = (patch: Record<string, unknown>) => ({ phase: "idle", current: "1.0.0", version: null, received: 0, total: null, failure: null, location: null, ...patch });
+  for (const phase of ["idle", "available", "upToDate", "failed"]) {
+    const page = shell("?state=stuck");
+    page.send("renderAppUpdate", state({ phase, version: "1.2.0" }));
+    expect(primaries(page)).toEqual(["install-latest"]);
+  }
+  const blocked = shell("?state=stuck");
+  blocked.send("renderAppUpdate", state({ phase: "downloading", version: "1.2.0" }));
+  expect(primaries(blocked)).toEqual(["retry-service"]);
+  for (const [name, own] of [["outdatedService", "continue-old-service"], ["takeoverFailed", "report-issue"], ["incomplete", "download"]]) {
+    const page = shell(`?state=${name}`);
+    page.send("renderAppUpdate", state({}));
+    expect(primaries(page)).toEqual([own!]);
+    if (name === "incomplete") continue;
+    page.send("renderAppUpdate", state({ phase: "available", version: "1.2.0" }));
+    expect(primaries(page)).toEqual(["install-latest"]);
+  }
 });
 
 test("an update state sent before the deferred shell script runs is shown once the document loads", () => {

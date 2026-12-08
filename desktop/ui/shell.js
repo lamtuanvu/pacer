@@ -90,17 +90,14 @@ reportActions.className = 'actions actions--center';
 reportActions.hidden = true;
 reportActions.append(report);
 document.querySelector('main').append(reportActions);
+// "Try again" shares the update's action row, so the page has one group of actions.
 const retry = document.createElement('a');
 retry.id = 'retry-service';
 retry.textContent = 'Try again';
 retry.href = 'tauri://localhost/action/retry-service';
 retry.className = 'button primary';
 retry.hidden = true;
-const retryActions = document.createElement('div');
-retryActions.className = 'actions actions--center';
-retryActions.hidden = true;
-retryActions.append(retry);
-document.querySelector('main').append(retryActions);
+document.querySelector('#download-latest').before(retry);
 const progress = ['installing', 'rollingBack', 'takeoverProgress'];
 const pathChoice = document.querySelector('#path');
 const pathRow = document.querySelector('#path-row');
@@ -151,7 +148,7 @@ function renderShell(detail) {
   // The compact tray popover cannot open external links, so it shows no dead action.
   report.hidden = reportActions.hidden = permission || detail.page !== 'takeoverFailed' || compact;
   // Actions run only from the main window, so the tray popover shows none.
-  retry.hidden = retryActions.hidden = permission || detail.page !== 'stuck' || compact;
+  retry.hidden = permission || detail.page !== 'stuck' || compact;
   // Starting and update progress pages spin; permission and error pages ask for something.
   document.querySelector('#spinner').hidden = permission || (Boolean(pages[detail.page]) && !progress.includes(detail.page));
   shownPage = permission ? null : detail.page;
@@ -174,8 +171,12 @@ const updatePlaces = {
 };
 let shownPage = null;
 let appUpdate = null;
-function updateStatus(state) {
+function updateStatus(state, downloadOnly) {
   const version = state.version || 'the update';
+  // With only the download offered, say nothing about installing or retrying from this page.
+  if (downloadOnly && state.phase !== 'downloading' && state.phase !== 'installing') {
+    return "If this doesn't finish, download the latest version.";
+  }
   switch (state.phase) {
     case 'unsupported': return updatePlaces[state.location] || "This build can't update itself. Download the latest version to update.";
     case 'idle': return `This is pacer ${state.current}. Install the latest version to check for a newer one and install it.`;
@@ -204,11 +205,18 @@ function renderUpdateSection() {
     || (phase === 'failed' && state.failure?.kind === 'permission')));
   const installLatest = document.querySelector('#install-latest');
   installLatest.hidden = !install;
-  installLatest.className = phase === 'available' ? 'button primary' : 'button';
+  // One primary per page (UI-14). Beside "Try again", the install is it; elsewhere it takes over
+  // from the page's own action once a newer version is known.
+  const installPrimary = install && !section.hidden && shownPage !== 'incomplete'
+    && (shownPage === 'stuck' || phase === 'available');
+  installLatest.className = installPrimary ? 'button primary' : 'button';
+  for (const id of ['#retry-service', '#continue-old-service', '#report-issue']) {
+    document.querySelector(id).className = installPrimary ? 'button' : 'button primary';
+  }
   // The page for an incomplete copy has its own download button.
   document.querySelector('#download-latest').hidden = shownPage === 'incomplete';
   const status = document.querySelector('#app-update-status');
-  status.textContent = state ? updateStatus(state) : '';
+  status.textContent = state ? updateStatus(state, downloadOnly) : '';
   status.hidden = !status.textContent;
 }
 function renderAppUpdate(state) {

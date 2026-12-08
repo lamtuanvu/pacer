@@ -16,8 +16,8 @@ The app checks for a new version shortly after it starts and then every six
 hours. **Settings → Updates** shows the installed version, the state of the
 update, the service version and **Check for updates**.
 
-When a version is available, choose **Install** *version* in Settings, or
-**Restart to update** on the notice. The app then:
+When a version is available, choose **Install** *version* in Settings or on the
+notice. The app then:
 
 1. downloads the package and checks its signature against the update key built
    into the app;
@@ -78,7 +78,7 @@ so nothing is paused.
 
 **Install updates automatically** in **Settings → Updates** is on by default. A
 found update installs when the app window is not in use (hidden, or not the
-focused window). While you are using the window, the app shows **Update ready**
+focused window). While you are using the window, the app shows **Update available**
 and looks again every few minutes. Turn the switch off to install only when you
 ask.
 

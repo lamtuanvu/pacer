@@ -94,7 +94,7 @@ export function UpdatesSection({ initialData, initialConfig }: { initialData?: U
   const app = useAppUpdate();
   // A shell with its own updater (ADR 0034) owns this section; the service-driven update below is for older shells.
   if (platform.desktop && !app.loaded) return null;
-  if (platform.desktop && app.state) return <><ServiceBuildGuidance diagnostic={state.desktopBuildDiagnostic} connected={state.connected} serviceVersion={serviceVersion}/><AppUpdateSection update={app.state} serviceVersion={serviceVersion} set={app.set} initialConfig={initialConfig}/></>;
+  if (platform.desktop && app.state) return <><ServiceBuildGuidance appUpdates diagnostic={state.desktopBuildDiagnostic} connected={state.connected} serviceVersion={serviceVersion}/><AppUpdateSection update={app.state} serviceVersion={serviceVersion} set={app.set} initialConfig={initialConfig}/></>;
   return <>{platform.desktop && <ServiceBuildGuidance diagnostic={state.desktopBuildDiagnostic} connected={state.connected} serviceVersion={serviceVersion}/>} {updates?.length ? <DesktopUpdates updates={updates} serviceVersion={serviceVersion} initialConfig={initialConfig}/> : <LegacyUpdatesSection initialData={initialData} initialConfig={initialConfig}/>}</>;
 }
 function DesktopUpdates({ updates, serviceVersion, initialConfig }: { updates: UpdateStatus[]; serviceVersion?: string | null; initialConfig?: ConfigData }) {

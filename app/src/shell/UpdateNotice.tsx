@@ -6,14 +6,18 @@ import { useDialogs } from "../ds/useDialogs";
 import { ErrorMessage, useTaskContext } from "../screens/task-shared";
 import { useAppUpdate } from "../screens/settings/AppUpdate";
 import { runAppUpdate } from "../data/desktop";
+import { appUpdateView, type AppUpdateState } from "../../../src/view-model/app-update";
 import { platform } from "../platform";
 
 /** The app's own updater (ADR 0034): one click installs, and it is never refused. */
-function AppUpdateNotice({ version, hidden, set }: { version: string; hidden: boolean; set(next: import("../data/desktop").AppUpdateState | null): void }) {
+export function AppUpdateNotice({ update, hidden, set }: { update: AppUpdateState & { version: string }; hidden: boolean; set(next: AppUpdateState | null): void }) {
   const [dismissed, setDismissed] = useState<string | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState<unknown>();
+  const { version } = update;
   if (hidden || dismissed === version) return null;
+  // The same state and action words as Settings and the tray (UI-10).
+  const view = appUpdateView(update);
   const restoreFocus = () => document.getElementById("main-content")?.focus();
-  return <UpdateNoticeCard key={version} version={version} busy={busy} detail="Restart when you’re ready. Running tasks pause and resume after the update." restart={() => {
+  return <UpdateNoticeCard key={version} version={version} busy={busy} title={view.label} action={view.primary!} detail="Installing restarts the app. Running tasks pause and resume after the update." restart={() => {
     setBusy(true); setError(undefined);
     void runAppUpdate("install").then(set, setError).finally(() => setBusy(false));
   }} later={() => { setDismissed(version); setError(undefined); restoreFocus(); }}><ErrorMessage error={error}/></UpdateNoticeCard>;
@@ -24,7 +28,7 @@ export function UpdateNotice({ hidden = false }: { hidden?: boolean }) {
   const app = useAppUpdate();
   if (platform.desktop && !app.loaded) return null;
   // A shell with its own updater owns the notice; the service-driven one below is for older shells.
-  if (app.state) return app.state.phase === "available" && app.state.version ? <AppUpdateNotice version={app.state.version} hidden={hidden} set={app.set}/> : null;
+  if (app.state) return app.state.phase === "available" && app.state.version ? <AppUpdateNotice update={{ ...app.state, version: app.state.version }} hidden={hidden} set={app.set}/> : null;
   return <ServiceUpdateNotice hidden={hidden}/>;
 }
 function ServiceUpdateNotice({ hidden }: { hidden: boolean }) {

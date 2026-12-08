@@ -1329,10 +1329,10 @@ pub(crate) fn abandon_maintenance(app: &AppHandle) {
 /// Ends every kind of maintenance. The caller holds the episode lock, so a `maintenance`
 /// arriving meanwhile starts a new episode after this instead of being wiped by it.
 ///
-/// Lock order: the connection's own adoption lock (its reader calls
-/// `begin_connection_maintenance` holding it), then `shell.native` (session end holds it
-/// while reading a connection's plan), then the episode lock `connection_maintenance`, then
-/// the leaves `shell.adoption` and `shell.relaunch`. While the episode lock is held nothing
+/// Lock order: `shell.native` (session end holds it while reading a connection's plan),
+/// then the connection's own adoption lock (its reader calls
+/// `begin_connection_maintenance` holding it), then the episode lock
+/// `connection_maintenance`, then the leaves `shell.adoption` and `shell.relaunch`. While the episode lock is held nothing
 /// takes `shell.native`, a connection's lock or `helper_launch`: read those first.
 /// The connection in `shell.native` is never dropped here: it may hold an adoption plan
 /// that session end moves into `shell.adoption`.

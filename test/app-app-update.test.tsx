@@ -4,6 +4,7 @@ import { TaskContext } from "../app/src/screens/task-shared";
 import { initialState } from "../app/src/data/store";
 import { emptySnapshot } from "../src/link/envelope";
 import { AppUpdateSection, followSettingsAppUpdate } from "../app/src/screens/settings/AppUpdate";
+import { AppUpdateNotice } from "../app/src/shell/UpdateNotice";
 import { SettingsGeneral } from "../app/src/screens/settings/General";
 import { settingsAttention } from "../app/src/settings-pages";
 import { desktopUpdateIndicator } from "../src/view-model/updates";
@@ -47,6 +48,26 @@ test("an available update shows one install button and the release notes", () =>
   expect(html).toContain("What's new in 1.1.0");
   expect(html).not.toContain("Download the latest version");
   expect(html).not.toContain("Try again");
+});
+
+test("the notice uses the same words as Settings for an available update", () => {
+  const html = renderToString(<AppUpdateNotice update={{ ...base, phase: "available", version: "1.1.0" }} hidden={false} set={() => {}}/>);
+  expect(html).toContain("Update available · 1.1.0");
+  expect(html).toContain("Install 1.1.0");
+  expect(html).not.toContain("Update ready");
+  expect(html).not.toContain("Restart to update");
+});
+
+test("a locked channel says why, and only the buttons are marked busy", () => {
+  const checking = render({ ...base, phase: "checking" });
+  expect(checking).toContain("You can change the channel after this check finishes.");
+  const downloading = render({ ...base, phase: "downloading", version: "1.1.0" });
+  expect(downloading).toContain("You can change the channel after this update finishes.");
+  expect(downloading.match(/<div[^>]*aria-busy[^>]*>/)![0]).toContain("u3-actions");
+  // The card that holds the polite status is never busy, so the phase is announced.
+  expect(downloading.match(/<div[^>]*u3-desktop-update[^>]*>/)![0]).not.toContain("aria-busy");
+  expect(downloading).toMatch(/<div[^>]*role="status"[^>]*>Downloading update</);
+  expect(render(base)).not.toContain("You can change the channel");
 });
 
 test("a failed update always shows the way out, and a read-only folder offers only the download", () => {

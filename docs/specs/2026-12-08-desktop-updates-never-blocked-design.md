@@ -36,7 +36,7 @@ Failures and what the user gets in Settings (the service failure pages offer "In
 
 "Download the latest version" opens the release's `.dmg` page in the browser. The app never asks for administrator rights.
 
-Automatic behavior: with "Install updates automatically" on (default), a found update installs when the window is not in use. Otherwise the app shows "Update ready" and the user can install at any time. Running work is paused and resumed (part 4), so it is never a reason to wait. A manual install is never refused.
+Automatic behavior: with "Install updates automatically" on (default), a found update installs when the window is not in use. Otherwise the app shows "Update available" and the user can install at any time. Running work is paused and resumed (part 4), so it is never a reason to wait. A manual install is never refused.
 
 ### 2. Service: converge to this app
 

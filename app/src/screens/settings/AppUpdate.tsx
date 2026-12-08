@@ -63,13 +63,14 @@ export function AppUpdateSection({ update, serviceVersion, set, initialConfig, i
   const card = (running: number) => {
     const view = appUpdateView(update, running);
     const target = update.version && update.version !== update.current ? ` → ${update.version}` : "";
-    return <div className="u3-desktop-update" role="group" aria-label={`pacer ${update.current}`} aria-busy={view.busy || sending} ref={group} tabIndex={-1}>
+    return <div className="u3-desktop-update" role="group" aria-label={`pacer ${update.current}`} ref={group} tabIndex={-1}>
       <div className="u3-row"><strong>pacer · {update.current}{target}</strong><StatusPill status={view}/></div>
-      <div role="status" aria-live="polite"><span className="sr-only">{view.label}</span></div>
+      {/* Out of the grid flow, and never inside a busy subtree, so each phase is announced. */}
+      <div className="sr-only" role="status" aria-live="polite">{view.label}</div>
       <p>{view.detail}</p>
       {update.checkedAt !== null && <p className="u3-muted">{`Last checked ${time(update.checkedAt / 1000)}`}</p>}
       {update.notes && update.version && <Disclosure summary={`What's new in ${update.version}`}><p className="u3-release-notes">{update.notes}</p></Disclosure>}
-      <div className="u3-actions">
+      <div className="u3-actions" aria-busy={view.busy || sending}>
         {view.action && <Button key={view.action} variant="primary" aria-disabled={sending} onClick={() => void run(view.action!)}>{view.primary}</Button>}
         {view.download && <Button aria-disabled={sending} onClick={() => void run("download_page")}>Download the latest version</Button>}
         <TextAction size="caption" href={update.downloadPage}>Release notes</TextAction>
@@ -79,6 +80,9 @@ export function AppUpdateSection({ update, serviceVersion, set, initialConfig, i
   };
   const supported = update.phase !== "unsupported";
   const working = update.phase === "checking" || update.phase === "downloading" || update.phase === "installing";
+  const channelReason = !working ? undefined : update.phase === "checking"
+    ? "You can change the channel after this check finishes."
+    : "You can change the channel after this update finishes.";
   // The setting is pacer's own (`update_channel`); a saved change asks for a check, without moving focus.
   const checkChannel = () => void runAppUpdate("check").then(set, setError);
   return <section id="updates" className="pc-preferences-section" aria-labelledby="updates-h">
@@ -90,7 +94,7 @@ export function AppUpdateSection({ update, serviceVersion, set, initialConfig, i
       <SettingRow variant="board" label="Install updates automatically" description="When the window isn't in use. Running tasks pause and resume.">
         <Switch checked={update.auto} disabled={sending} onChange={event => { const auto = event.currentTarget.checked; void send(() => configureAppUpdate({ auto })); }}/>
       </SettingRow>
-      <UpdateChannel installed={update.current} initialData={initialConfig} disabled={sending || working} onSaved={checkChannel}/>
+      <UpdateChannel installed={update.current} initialData={initialConfig} disabled={sending || working} disabledReason={channelReason} onSaved={checkChannel}/>
     </>}
   </section>;
 }
