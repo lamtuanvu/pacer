@@ -170,7 +170,10 @@ async fn core_off_answer(path: &str, response: Response) -> Response {
     }
     // A native handler whose bridge to the core found none answers 503 `unavailable` in its own
     // words; keep them and add the slice that will own the op.
+    // A bridge notes its own attempt where it finds no core; an op outside the table is the one
+    // case the edge cannot tell, so it prints the line itself rather than lose the skip.
     let Some(slice) = op.and_then(crate::native::op_slice::slice_of) else {
+        pacer_foundation::core_off::note_skipped(op.unwrap_or(path));
         return response;
     };
     let (parts, body) = response.into_parts();
@@ -189,7 +192,6 @@ async fn core_off_answer(path: &str, response: Response) -> Response {
             value["error"]["data"] = serde_json::json!({});
         }
         value["error"]["data"]["slice"] = serde_json::json!(slice);
-        pacer_foundation::core_off::note_skipped(op.unwrap_or(path));
         let mut answer = json_headers((parts.status, axum::Json(value)).into_response());
         for (name, header) in &parts.headers {
             if name != "content-type" && name != "content-length" {

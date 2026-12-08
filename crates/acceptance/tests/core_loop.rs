@@ -49,7 +49,6 @@ fn core_off_native_op_answers_over_http_and_stdio() {
 fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
     let mut sb = off();
     sb.allow_core_reach("workflow.list");
-    sb.allow_core_reach("host.list");
     sb.allow_core_reach("_internal.host-read.parts");
     let service = sb.serve();
     let reply = sb.http(&service, "workflow.list", json!({}));
@@ -213,15 +212,16 @@ fn core_off_msg_send_does_not_pass_silently_when_a_core_effect_is_skipped() {
         reply.body
     );
     assert!(
-        sb.wait_until(Duration::from_secs(5), || {
-            sb.core_skips()
-                .iter()
-                .any(|what| what.contains("msg bridge notify"))
-        }),
+        sb.wait_until(Duration::from_secs(5), || { !sb.core_skips().is_empty() }),
         "no skip line: {:?}",
         sb.core_skips()
     );
-    sb.allow_core_reach("msg bridge notify");
+    // One attempt, one line, named by the bridge that found no core.
+    assert_eq!(
+        sb.core_skips(),
+        vec!["bridge pacer_core_bridge::msg_write_sync".to_owned()]
+    );
+    sb.allow_core_reach("bridge pacer_core_bridge::msg_write_sync");
 }
 
 #[test]
@@ -251,8 +251,48 @@ fn core_off_stdio_msg_send_reports_the_skipped_effect_too() {
         "{reply}"
     );
     drop(rpc);
-    sb.allow_core_reach("msg bridge notify");
-    sb.allow_core_reach("_internal");
+    sb.allow_core_reach("_internal.msg.effects");
+}
+
+#[test]
+fn an_allowance_is_the_whole_skip_text_not_a_substring() {
+    let mut sb = off();
+    sb.allow_core_reach("workflow"); // a prefix of `workflow.list`: must not match it
+    let service = sb.serve();
+    let reply = sb.http(&service, "workflow.list", json!({}));
+    assert_eq!(reply.status, 503, "{}", reply.body);
+    drop(service);
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
+    assert!(dropped.is_err(), "a substring allowance let the skip pass");
+}
+
+#[test]
+fn a_dot_allowance_does_not_allow_everything() {
+    let mut sb = off();
+    sb.allow_core_reach(".");
+    let service = sb.serve();
+    sb.http(&service, "workflow.list", json!({}));
+    drop(service);
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
+    assert!(dropped.is_err(), "`.` allowed an unrelated skip");
+}
+
+#[test]
+fn an_empty_allowance_panics() {
+    let mut sb = off();
+    for what in ["", "  "] {
+        let tried =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sb.allow_core_reach(what)));
+        assert!(tried.is_err(), "{what:?} was accepted");
+    }
+}
+
+#[test]
+fn an_allowance_that_matched_nothing_fails_the_sandbox_on_drop() {
+    let mut sb = off();
+    sb.allow_core_reach("workflow.list");
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
+    assert!(dropped.is_err(), "a stale allowance went unnoticed");
 }
 
 #[test]

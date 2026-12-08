@@ -25,7 +25,8 @@ pub async fn http(target: Option<(u16, String)>, alias: Option<&str>) -> Result<
         rt::TokioExecutor,
     };
     let run = async {
-        let (port, token) = target.ok_or_else(|| unavailable("pacer core is restarting"))?;
+        let (port, token) = target
+            .ok_or_else(|| unavailable(pacer_foundation::core_off::no_target(module_path!())))?;
         let body = alias
             .map(|a| json!({"alias": a}))
             .unwrap_or_else(|| json!({}));

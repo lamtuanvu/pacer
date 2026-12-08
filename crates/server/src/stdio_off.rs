@@ -18,6 +18,8 @@ use tokio::{
     task::JoinHandle,
 };
 
+const MAX_REMEMBERED: usize = 1024;
+
 static METHODS: std::sync::Mutex<Option<HashMap<String, String>>> = std::sync::Mutex::new(None);
 
 fn key(id: &Value) -> String {
@@ -31,9 +33,13 @@ pub(crate) fn remember(id: &Value, method: &str) {
         return;
     }
     let mut methods = METHODS.lock().unwrap_or_else(|e| e.into_inner());
-    methods
-        .get_or_insert_with(HashMap::new)
-        .insert(key(id), method.to_owned());
+    let methods = methods.get_or_insert_with(HashMap::new);
+    // Entries leave when their answer is enriched; requests answered natively never do, so the
+    // map is bounded: past the cap the oldest knowledge is dropped wholesale.
+    if methods.len() >= MAX_REMEMBERED {
+        methods.clear();
+    }
+    methods.insert(key(id), method.to_owned());
 }
 
 /// Core-off: an `unavailable` answer with no data gets `data.slice` of the op it answers,
@@ -52,7 +58,7 @@ pub(crate) fn enrich(id: &Value, error: CoreError) -> CoreError {
             if error.code == Code::Unavailable
                 && error.data.as_ref().is_none_or(|d| !d.contains_key("slice")) =>
         {
-            pacer_foundation::core_off::note_skipped(&method);
+            // The sink already noted the bridge request this answer stands for.
             let mut enriched = error;
             if let Some(slice) = crate::native::op_slice::slice_of(&method) {
                 // Beside whatever data the handler gave; never in place of it.

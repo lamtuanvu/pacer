@@ -353,7 +353,15 @@ impl Sandbox {
 
     /// Declares that this scenario expects the core-off attempt `what` (an op, an effect or a
     /// route): the skip line for it no longer fails the sandbox on drop.
+    ///
+    /// `what` must equal the whole text after the skip prefix (for example `workflow.list` or
+    /// `_internal.host-read.parts`); it is never a substring match. An empty string panics, and an
+    /// allowance that no skip line matched fails the sandbox on drop, so it cannot go stale.
     pub fn allow_core_reach(&mut self, what: &str) {
+        assert!(
+            !what.trim().is_empty(),
+            "allow_core_reach needs the exact text of the skip it allows"
+        );
         self.allowed_skips.push(what.to_owned());
     }
 
@@ -610,20 +618,25 @@ impl Drop for Sandbox {
                 self.marker.display()
             );
         }
-        let unexpected: Vec<String> = self
-            .core_skips()
-            .into_iter()
-            .filter(|what| {
-                !self
-                    .allowed_skips
-                    .iter()
-                    .any(|ok| what.contains(ok.as_str()))
-            })
+        let skips = self.core_skips();
+        let unexpected: Vec<&String> = skips
+            .iter()
+            .filter(|what| !self.allowed_skips.contains(what))
             .collect();
         assert!(
             unexpected.is_empty(),
             "core-off run tried to reach the TypeScript core and the scenario did not allow it \
              (`allow_core_reach`): {unexpected:?}"
+        );
+        let unused: Vec<&String> = self
+            .allowed_skips
+            .iter()
+            .filter(|ok| !skips.contains(ok))
+            .collect();
+        assert!(
+            unused.is_empty(),
+            "the scenario allowed core-off skips that never happened (`allow_core_reach`): \
+             {unused:?}; seen: {skips:?}"
         );
     }
 }

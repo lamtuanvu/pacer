@@ -42,7 +42,8 @@ async fn http_within(
         rt::TokioExecutor,
     };
     let run = async {
-        let (port, token) = target.ok_or_else(|| unavailable("pacer core is restarting"))?;
+        let (port, token) = target
+            .ok_or_else(|| unavailable(pacer_foundation::core_off::no_target(module_path!())))?;
         let request = axum::http::Request::builder()
             .method("POST")
             .uri(format!("http://127.0.0.1:{port}/_internal/dispatch-parts"))

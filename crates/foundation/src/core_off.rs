@@ -26,3 +26,14 @@ pub fn note_skipped(what: &str) {
         eprintln!("{SKIP_PREFIX}{what}");
     }
 }
+
+/// What a bridge says when it finds no core to talk to.
+pub const NO_TARGET_MESSAGE: &str = "pacer core is restarting";
+
+/// A bridge found no core target: records the attempt (once, at the source, as `bridge <site>`)
+/// and returns the message the bridge fails with. Put it where the `None` target is turned into
+/// an error so a new bridge cannot forget the skip line.
+pub fn no_target(site: &str) -> &'static str {
+    note_skipped(&format!("bridge {site}"));
+    NO_TARGET_MESSAGE
+}

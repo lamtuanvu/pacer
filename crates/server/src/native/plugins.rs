@@ -277,9 +277,12 @@ impl Service {
                 )
                 .await;
         }
-        let (ipc, generation) = core
-            .await
-            .ok_or_else(|| CoreError::new(Code::Unavailable, "pacer core is restarting"))?;
+        let (ipc, generation) = core.await.ok_or_else(|| {
+            CoreError::new(
+                Code::Unavailable,
+                pacer_foundation::core_off::NO_TARGET_MESSAGE,
+            )
+        })?;
         let mut runtime = Owner {
             ipc,
             entries: vec![],

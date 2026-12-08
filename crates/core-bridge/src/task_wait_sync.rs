@@ -32,7 +32,8 @@ pub async fn http_probe(target: Option<(u16, String)>, id: &str) -> Result<Value
         rt::TokioExecutor,
     };
     let run = async {
-        let (port, token) = target.ok_or_else(|| unavailable("pacer core is restarting"))?;
+        let (port, token) = target
+            .ok_or_else(|| unavailable(pacer_foundation::core_off::no_target(module_path!())))?;
         let body = json!({"id": id});
         let request = axum::http::Request::builder()
             .method("POST")

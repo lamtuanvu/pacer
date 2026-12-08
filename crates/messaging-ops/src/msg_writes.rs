@@ -59,7 +59,6 @@ impl Bridge for Tracking<'_> {
         Box::pin(async move {
             let result = inner.await;
             if result.is_err() {
-                pacer_foundation::core_off::note_skipped(&format!("msg bridge {kind}"));
                 failed.push(kind);
             }
             result
