@@ -70,6 +70,7 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
         ("GET", "/app/missing.js", bearer, "404"),
         ("GET", "/app/missing.js/", bearer, "404"),
         ("GET", "/v3/attachments", bearer, "404"),
+        ("GET", "/v2/hello", bearer, "502"),
         (
             "GET",
             "/v3/tasks/one/session",
@@ -291,6 +292,7 @@ async fn public_listener_forwards_to_available_core() {
         "/v3/runs/run_aaaaaaaaaa/artifacts/art_aaaaaaaaaa",
         "200",
     )] {
+        // Run artifacts have no native handler yet, so they still reach Core.
         let response = request(port, "GET", path, "Authorization: Bearer token\r\n").await;
         assert!(
             response.starts_with(&format!("HTTP/1.1 {status}")),
