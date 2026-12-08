@@ -937,11 +937,17 @@ mod service_restart_tests {
             assert!(page.allows_shell_action(ShellAction::InstallLatest), "{state}");
             assert!(page.allows_shell_action(ShellAction::Download), "{state}");
         }
-        for state in ["stuck", "protocol", "foreign", "outdatedService", "sessionExpired", "unavailable", "startFailed"] {
+        for state in ["stuck", "protocol", "foreign", "outdatedService", "sessionExpired", "unavailable", "startFailed", "takeoverFailed", "install"] {
             assert!(SERVICE_FAILURE_PAGES.contains(&state), "{state}");
         }
+        // The previous updater's progress pages offer the download, never a second update.
+        for state in DOWNLOAD_ONLY_PAGES {
+            page.shell_state(state);
+            assert!(page.allows_shell_action(ShellAction::Download), "{state}");
+            assert!(!page.allows_shell_action(ShellAction::InstallLatest), "{state}");
+        }
         // Pages that are not failures keep their own actions only.
-        for state in ["starting", "welcome", "consent", "existing", "relink", "permission", "takeover", "installing"] {
+        for state in ["starting", "welcome", "consent", "existing", "relink", "permission", "takeover", "takeoverProgress"] {
             page.shell_state(state);
             assert!(!page.allows_shell_action(ShellAction::InstallLatest), "{state}");
             assert!(!page.allows_shell_action(ShellAction::Download), "{state}");
@@ -1096,7 +1102,7 @@ pub const LATEST_RELEASE_URL: &str = "https://github.com/lamtuanvu/pacer/release
 
 /// Bundled pages shown when the service is down, unusable or not this app's. Each offers
 /// the app's own update and the download, which need no service (ADR 0034 decision 4).
-pub const SERVICE_FAILURE_PAGES: [&str; 11] = [
+pub const SERVICE_FAILURE_PAGES: [&str; 13] = [
     "stuck",
     "unavailable",
     "startFailed",
@@ -1108,7 +1114,15 @@ pub const SERVICE_FAILURE_PAGES: [&str; 11] = [
     "unverifiedService",
     "foreign",
     "incomplete",
+    // The takeover could not put the previous service back; it holds the app until a fix ships.
+    "takeoverFailed",
+    // The command-line tool is missing.
+    "install",
 ];
+
+/// The previous updater's progress pages, which an older service can still show. An update is
+/// not started under a step that may still be running, but the download is always offered.
+pub const DOWNLOAD_ONLY_PAGES: [&str; 2] = ["installing", "rollingBack"];
 
 /// An old helper's launch keeps the app in maintenance at most this long.
 pub const LAUNCH_MAINTENANCE_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
@@ -1204,6 +1218,8 @@ impl MainPage {
             | (Some("stuck"),ShellAction::RetryService))
             || (matches!(action, ShellAction::Download | ShellAction::InstallLatest)
                 && self.shell_state.as_deref().is_some_and(|page| SERVICE_FAILURE_PAGES.contains(&page)))
+            || (action == ShellAction::Download
+                && self.shell_state.as_deref().is_some_and(|page| DOWNLOAD_ONLY_PAGES.contains(&page)))
     }
     pub fn in_shell_state(&self, state: &str) -> bool { self.shell_state.as_deref()==Some(state) }
     pub fn takeover_page(&self) -> Option<TakeoverPage> {
@@ -4627,7 +4643,8 @@ mod bundled_navigation_tests {
     fn shell_actions_require_the_offering_overlay() {
         let mut page=MainPage::default();page.finished(Url::parse("tauri://localhost/").unwrap());
         for (state,action) in [("welcome",ShellAction::Begin),("consent",ShellAction::Consent{path:true}),("existing",ShellAction::UseApp),("existing",ShellAction::KeepMine),("relink",ShellAction::Relink),("incomplete",ShellAction::Download),("outdatedService",ShellAction::ContinueOldService)] {
-            for other in ["connected","welcome","consent","existing","install","permission","starting"] {
+            // "install" (the missing command-line tool) offers the download too: it is a failure page.
+            for other in ["connected","welcome","consent","existing","takeoverProgress","permission","starting"] {
                 page.shell_state(other);
                 assert_eq!(page.allows_shell_action(action),other==state,"{other}: {action:?}");
             }

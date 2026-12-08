@@ -159,7 +159,9 @@ function renderShell(detail) {
 }
 // The app's own updater (ADR 0034) needs no service. These pages are shown while the service is
 // down, unusable or not this app's, so each offers the latest version (logic::SERVICE_FAILURE_PAGES).
-const updatePages = ['stuck', 'unavailable', 'startFailed', 'sessionExpired', 'protocol', 'oldService', 'oldApp', 'outdatedService', 'unverifiedService', 'foreign', 'incomplete'];
+const updatePages = ['stuck', 'unavailable', 'startFailed', 'sessionExpired', 'protocol', 'oldService', 'oldApp', 'outdatedService', 'unverifiedService', 'foreign', 'incomplete', 'takeoverFailed', 'install'];
+// The previous updater's progress pages may still be running a step: download only (logic::DOWNLOAD_ONLY_PAGES).
+const downloadOnlyPages = ['installing', 'rollingBack'];
 const updateFailures = {
   network: "pacer couldn't reach the update server. Check your connection, then try again.",
   signature: "The download didn't pass its signature check, so it was not installed. Try again, or download the latest version.",
@@ -191,13 +193,15 @@ function updateStatus(state) {
 }
 function renderUpdateSection() {
   const section = document.querySelector('#app-update');
-  // Actions run only from the main window, so the tray popover shows none.
-  section.hidden = compact || !updatePages.includes(shownPage);
+  // The tray popover shows it too: before the app first reaches the service, the tray has only
+  // this shell, and the native side runs these two actions from it as well.
+  const downloadOnly = downloadOnlyPages.includes(shownPage);
+  section.hidden = !(updatePages.includes(shownPage) || downloadOnly);
   const state = appUpdate;
   const phase = state?.phase;
   // A folder the app cannot write to, or a step already running, leaves only the download.
-  const install = !state || !(phase === 'unsupported' || phase === 'downloading' || phase === 'installing'
-    || (phase === 'failed' && state.failure?.kind === 'permission'));
+  const install = !downloadOnly && (!state || !(phase === 'unsupported' || phase === 'downloading' || phase === 'installing'
+    || (phase === 'failed' && state.failure?.kind === 'permission')));
   const installLatest = document.querySelector('#install-latest');
   installLatest.hidden = !install;
   installLatest.className = phase === 'available' ? 'button primary' : 'button';

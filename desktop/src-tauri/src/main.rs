@@ -483,6 +483,7 @@ fn create_tray_window(app: &AppHandle, _origin: &str) -> Result<(), String> {
             if payload.event()==tauri::webview::PageLoadEvent::Finished {
                 *loaded.lock().unwrap()=Some(payload.url().clone());
                 render_diagnosis_in(window.app_handle(),&["tray"]);
+                render_app_update_in(window.app_handle(),&["tray"]);
             }
         })
         .on_navigation(move |url| {
@@ -728,10 +729,9 @@ fn shell_action(app: &AppHandle, url: &Url, current: Option<&Url>, main: bool) -
             return true;
         }
         if matches!(action, logic::ShellAction::InstallLatest | logic::ShellAction::Download) {
-            // Only the main window's bundled page shows these, on the pages that offer them.
-            if !(main
-                && bundled
-                && app.state::<Shell>().main_page.lock().unwrap().allows_shell_action(action))
+            // Only the bundled shell (the main window's, or the tray popover's while the
+            // service is down) shows these, on the pages that offer them.
+            if !(bundled && app.state::<Shell>().main_page.lock().unwrap().allows_shell_action(action))
             {
                 return true;
             }
@@ -812,17 +812,24 @@ fn render_diagnosis_in(app: &AppHandle, labels: &[&str]) {
         }
     }
 }
-/// Hands the app's own update state to the bundled shell in the main window, so a page
-/// shown while the service is down offers the update (ADR 0034).
+/// Hands the app's own update state to the bundled shell in the main window and the tray
+/// popover, so a page shown while the service is down offers the update (ADR 0034).
 pub(crate) fn render_app_update(app: &AppHandle) {
+    render_app_update_in(app, &["main", "tray"]);
+}
+fn render_app_update_in(app: &AppHandle, labels: &[&str]) {
     let Some(updates) = app.try_state::<app_update::AppUpdate>() else { return };
     let Ok(json) = serde_json::to_string(&updates.state()) else { return };
-    if app.state::<Shell>().main_page.lock().unwrap().current().is_none() {
-        return;
-    }
-    if let Some(window) = app.get_webview_window("main") {
-        if window.url().is_ok_and(|url| shell_url(&url)) {
-            let _ = window.eval(logic::shell_delivery("renderAppUpdate", &json));
+    for label in labels.iter().copied() {
+        // The tray popover gets it again when its page finishes loading; a delivery before
+        // the shell script runs is queued by `shell_delivery`.
+        if label == "main" && app.state::<Shell>().main_page.lock().unwrap().current().is_none() {
+            continue;
+        }
+        if let Some(window) = app.get_webview_window(label) {
+            if window.url().is_ok_and(|url| shell_url(&url)) {
+                let _ = window.eval(logic::shell_delivery("renderAppUpdate", &json));
+            }
         }
     }
 }
@@ -1275,14 +1282,21 @@ fn schedule_relaunch(app: &AppHandle, bundle: &std::path::Path) {
 }
 /// The update replaced this bundle: restart into it.
 /// While an old helper's launch is being verified the relaunch waits, as `watch_bundle`
-/// does: the helper owns this process until its launch ends.
+/// does: the helper owns this process until its launch ends. The wait is bounded whatever
+/// set maintenance: the new bundle is on disk and work is paused, so it never waits forever.
 pub(crate) fn relaunch_replaced_bundle(app: &AppHandle) {
     if maintenance_launch(app) {
         desktop_log!("pacer update: relaunch waits for the previous version's update to finish");
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            while maintenance_launch(&app) {
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let ended = app_update::wait_out_maintenance(
+                || maintenance_launch(&app),
+                std::time::Duration::from_secs(1),
+                logic::LAUNCH_MAINTENANCE_LIMIT,
+            )
+            .await;
+            if !ended {
+                desktop_log!("pacer update: maintenance did not end in time; relaunching anyway");
             }
             relaunch_now(&app);
         });

@@ -25,7 +25,7 @@ The install action needs no service, so the app's service-failure pages offer it
 
 State is held in memory only: `idle`, `checking`, `upToDate`, `available`, `downloading` (with progress), `installing`, `failed`. Nothing is written to `PACER_HOME`. A relaunch starts again from `idle`.
 
-Failures and what the user gets:
+Failures and what the user gets in Settings (the service failure pages offer "Install the latest version" as the retry):
 
 | Failure | Shown | Actions |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ The app compares the service with itself:
 | Answering, version differs from the app | `service install` |
 | Answering, same version | nothing |
 
-`service install` is the bundled CLI's existing command: it writes the registration, reloads the job and waits for health. The new service then resumes paused work (part 4). It is idempotent. The app runs it at most once every 20 s and backs off to 5 min after three failures; the failure text goes to the diagnostics page with "Try again".
+`service install` is the bundled CLI's existing command: it writes the registration, reloads the job and waits for health. The new service then resumes paused work (part 4). It is idempotent. The app runs it at most once every 20 s and backs off to 5 min after three failures; the failure text goes to the service failure page, which offers "Install the latest version" and "Download the latest version" (the sign-in page also has "Try again").
 
 A reinstall restarts running agents, so reinstalls for a refused sign-in wait 5, then 15, then 30 minutes each. A successful sign-in resets the wait, and "Try again" clears it.
 

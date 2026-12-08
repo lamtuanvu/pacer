@@ -1649,7 +1649,12 @@ fn record_native_update_error(shell: &Shell, error: pacer_desktop::ota::OtaError
 /// The app takes the record for its own path, so the service keeps following it.
 fn reclaim_moved_app(pacer_home: &Path) {
     let Some(bundled) = bundled_binary() else { return };
-    match crate::service_sync::reclaim_moved(pacer_home, &bundled, std::time::SystemTime::now()) {
+    match crate::service_sync::reclaim_moved(
+        pacer_home,
+        &bundled,
+        crate::app_update::location(),
+        std::time::SystemTime::now(),
+    ) {
         Ok(true) => desktop_log!("pacer lifecycle: the app moved; it owns the installation at its new place"),
         Ok(false) => {}
         Err(error) => desktop_log!("pacer lifecycle: could not record the moved app as the owner: {error}"),
@@ -1734,6 +1739,10 @@ pub(crate) async fn resume_work_after_failed_update() {
 /// Unloads the old updater's recovery jobs and deletes its transaction folders and
 /// records. Their contents are never read: old state must not decide anything.
 pub(crate) async fn clear_old_updater_leftovers(pacer_home: &Path) {
+    // Installations whose recovery job did not unload: their folder and job file stay, so
+    // the next launch derives the job's label again and retries.
+    #[allow(unused_mut)]
+    let mut keep: Vec<String> = Vec::new();
     #[cfg(target_os = "macos")]
     {
         extern "C" {
@@ -1751,25 +1760,35 @@ pub(crate) async fn clear_old_updater_leftovers(pacer_home: &Path) {
         let owned = crate::service_sync::recovery_prefixes(pacer_home);
         #[cfg(not(feature = "ota-fixture"))]
         let prefixes: Vec<&str> = owned.iter().map(String::as_str).collect();
-        if let Ok(output) = manager_output("/bin/launchctl", &["list".into()]).await {
+        let listed = manager_output("/bin/launchctl", &["list".into()]).await;
+        if listed.is_err() {
+            // Unknown whether any job is loaded: delete nothing it could be found by.
+            desktop_log!("pacer lifecycle: could not list launchd jobs; old update state stays until the next launch");
+            return;
+        }
+        if let Ok(output) = listed {
             let listing = String::from_utf8_lossy(&output.stdout);
             for label in crate::service_sync::recovery_labels(&listing, &prefixes) {
                 let target = format!("gui/{uid}/{label}");
                 let gone = manager_output("/bin/launchctl", &["bootout".into(), target]).await;
-                desktop_log!(
-                    "pacer lifecycle: removed old update recovery job {label}: {}",
-                    gone.is_ok_and(|output| output.status.success())
-                );
+                let gone = gone.is_ok_and(|output| output.status.success());
+                desktop_log!("pacer lifecycle: removed old update recovery job {label}: {gone}");
+                if !gone {
+                    if let Some(id) = crate::service_sync::label_installation(&label) {
+                        keep.push(id.to_owned());
+                    }
+                }
             }
         }
         if let Some(home) = std::env::var_os("HOME") {
             let agents = PathBuf::from(home).join("Library/LaunchAgents");
-            for path in crate::service_sync::recovery_plists(&agents, &prefixes) {
+            let plists = crate::service_sync::recovery_plists(&agents, &prefixes);
+            for path in crate::service_sync::without_installations(plists, &keep) {
                 let _ = crate::service_sync::remove(&path);
             }
         }
     }
-    for path in crate::service_sync::leftover_paths(pacer_home) {
+    for path in crate::service_sync::without_installations(crate::service_sync::leftover_paths(pacer_home), &keep) {
         match crate::service_sync::remove(&path) {
             Ok(()) => desktop_log!("pacer lifecycle: removed old update state {}", path.display()),
             Err(error) => desktop_log!("pacer lifecycle: could not remove old update state: {error}"),

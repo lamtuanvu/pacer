@@ -702,7 +702,7 @@ test("every page shown while the service is down offers the app's own update and
   const label = (id: string) => html.match(new RegExp(`id="${id}"[^>]*>([^<]*)<`))?.[1];
   expect(label("install-latest")).toBe("Install the latest version");
   expect(label("download-latest")).toBe("Download the latest version");
-  for (const state of ["stuck", "unavailable", "startFailed", "sessionExpired", "protocol", "oldService", "oldApp", "outdatedService", "unverifiedService", "foreign"]) {
+  for (const state of ["stuck", "unavailable", "startFailed", "sessionExpired", "protocol", "oldService", "oldApp", "outdatedService", "unverifiedService", "foreign", "takeoverFailed", "install"]) {
     const page = shell(`?state=${state}`);
     expect(page.element("#app-update").hidden).toBe(false);
     expect(page.element("#install-latest").hidden).toBe(false);
@@ -714,11 +714,24 @@ test("every page shown while the service is down offers the app's own update and
   const incomplete = shell("?state=incomplete");
   expect(incomplete.element("#app-update").hidden).toBe(false);
   expect(incomplete.element("#download-latest").hidden).toBe(true);
-  for (const state of ["starting", "welcome", "consent", "existing", "relink", "install", "takeover", "installing"]) {
+  for (const state of ["starting", "welcome", "consent", "existing", "relink", "takeover", "takeoverProgress"]) {
     expect(shell(`?state=${state}`).element("#app-update").hidden).toBe(true);
   }
-  // The tray popover runs no actions, and a permission prompt asks only for permission.
-  expect(shell("?state=stuck&compact=1").element("#app-update").hidden).toBe(true);
+  // The previous updater's progress pages may still be running a step: the download only.
+  for (const state of ["installing", "rollingBack"]) {
+    const page = shell(`?state=${state}`);
+    expect(page.element("#app-update").hidden).toBe(false);
+    expect(page.element("#install-latest").hidden).toBe(true);
+    expect(page.element("#download-latest").hidden).toBe(false);
+  }
+  // The tray popover offers the update too: before the app first reaches the service it shows
+  // only this shell. A permission prompt asks only for permission.
+  const tray = shell("?state=stuck&compact=1");
+  expect(tray.element("#app-update").hidden).toBe(false);
+  expect(tray.element("#install-latest").hidden).toBe(false);
+  tray.send("renderAppUpdate", { phase: "available", current: "1.0.0", version: "1.2.0", received: 0, total: null, failure: null, location: null });
+  expect(tray.element("#app-update-status").textContent).toContain("1.2.0 is available");
+  expect(shell("?state=starting&compact=1").element("#app-update").hidden).toBe(true);
   expect(shell("?state=stuck&prompt=1").element("#app-update").hidden).toBe(true);
 });
 
@@ -767,5 +780,9 @@ test("the native shell gates the update actions to the pages the bundled shell s
   const native = logic.match(/pub const SERVICE_FAILURE_PAGES: \[&str; \d+\] = \[([\s\S]*?)\];/)![1]!.match(/"(\w+)"/g)!.map(s => s.slice(1, -1));
   const bundled = js.match(/const updatePages = \[([^\]]*)\]/)![1]!.match(/'(\w+)'/g)!.map(s => s.slice(1, -1));
   expect(bundled.sort()).toEqual(native.sort());
+  expect(native).toContain("takeoverFailed");
+  const nativeDownload = logic.match(/pub const DOWNLOAD_ONLY_PAGES: \[&str; \d+\] = \[([^\]]*)\]/)![1]!.match(/"(\w+)"/g)!.map(s => s.slice(1, -1));
+  const bundledDownload = js.match(/const downloadOnlyPages = \[([^\]]*)\]/)![1]!.match(/'(\w+)'/g)!.map(s => s.slice(1, -1));
+  expect(bundledDownload.sort()).toEqual(nativeDownload.sort());
   expect(logic).toContain('"/action/install-latest" => Some(ShellAction::InstallLatest)');
 });

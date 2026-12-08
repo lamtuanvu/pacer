@@ -33,11 +33,36 @@ fn bundle_cli(path: &Path) -> bool {
         && bundle.and_then(Path::extension).is_some_and(|ext| ext == "app")
 }
 
+/// `/Volumes/<name>/...` whose volume is not mounted now: the path may come back.
+fn on_unmounted_volume(path: &Path) -> bool {
+    use std::path::Component;
+    let mut parts = path.components();
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(Component::RootDir), Some(Component::Normal(volumes)), Some(Component::Normal(name)))
+            if volumes == "Volumes" =>
+        {
+            !Path::new("/Volumes").join(name).exists()
+        }
+        _ => false,
+    }
+}
+
 /// The user moved the app. When the recorded owner is the desktop app and the CLI it names
 /// no longer exists, this app (a desktop bundle's CLI) takes the record for its own path and
 /// returns true. A record whose CLI still exists belongs to another copy of the app: it is
-/// left alone.
-pub fn reclaim_moved(pacer_home: &Path, bundled_cli: &Path, now: std::time::SystemTime) -> Result<bool, String> {
+/// left alone. So is a record on an external volume that is only unmounted.
+/// A copy that runs translocated or from a read-only volume (`location` is set) never takes
+/// the record: its path does not last, as the service side also refuses
+/// (`native-service-owner.ts`).
+pub fn reclaim_moved(
+    pacer_home: &Path,
+    bundled_cli: &Path,
+    location: Option<crate::app_update::Location>,
+    now: std::time::SystemTime,
+) -> Result<bool, String> {
+    if location.is_some() || bundled_cli.components().any(|part| part.as_os_str() == "AppTranslocation") {
+        return Ok(false);
+    }
     let Some(record) = crate::owner::read_owner(pacer_home) else {
         return Ok(false);
     };
@@ -45,6 +70,7 @@ pub fn reclaim_moved(pacer_home: &Path, bundled_cli: &Path, now: std::time::Syst
     if record.owner != "desktop"
         || recorded == bundled_cli
         || std::fs::symlink_metadata(recorded).is_ok()
+        || on_unmounted_volume(recorded)
         || !bundle_cli(bundled_cli)
         || !bundled_cli.is_file()
     {
@@ -108,6 +134,28 @@ pub fn leftover_paths(pacer_home: &Path) -> Vec<PathBuf> {
     paths
 }
 
+/// The installation id in a recovery job label `com.pacer.update.<id>.<rest>`.
+pub fn label_installation(label: &str) -> Option<&str> {
+    let id = label.strip_prefix(RECOVERY_PREFIXES[0])?.split('.').next()?;
+    (id.len() == 64 && installation_entry(id)).then_some(id)
+}
+
+/// `paths` without the folders, records and job files of `keep`: installations whose
+/// recovery job could not be unloaded keep them, so the next launch finds the job again.
+pub fn without_installations(paths: Vec<PathBuf>, keep: &[String]) -> Vec<PathBuf> {
+    paths
+        .into_iter()
+        .filter(|path| {
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+            !keep.iter().any(|id| {
+                name == id.as_str()
+                    || name.strip_suffix(".json") == Some(id.as_str())
+                    || name.starts_with(&format!("{}{id}.", RECOVERY_PREFIXES[0]))
+            })
+        })
+        .collect()
+}
+
 /// Recovery job files the old updater published under `~/Library/LaunchAgents`.
 pub fn recovery_plists(launch_agents: &Path, prefixes: &[&str]) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(launch_agents)
@@ -165,27 +213,84 @@ mod tests {
         // The record names the old place, which no longer exists: the user moved the app.
         crate::owner::write_owner(home.path(), "desktop", &cli("Old/pacer.app"), SystemTime::now()).unwrap();
         assert!(!owns(home.path(), &moved));
-        assert_eq!(reclaim_moved(home.path(), &moved, SystemTime::now()), Ok(true));
+        assert_eq!(reclaim_moved(home.path(), &moved, None, SystemTime::now()), Ok(true));
         assert!(owns(home.path(), &moved));
-        assert_eq!(reclaim_moved(home.path(), &moved, SystemTime::now()), Ok(false), "already the owner");
+        assert_eq!(reclaim_moved(home.path(), &moved, None, SystemTime::now()), Ok(false), "already the owner");
 
         // Two apps: the recorded one still exists, so this copy takes nothing.
         let other = cli("Other/pacer.app");
         std::fs::create_dir_all(other.parent().unwrap()).unwrap();
         std::fs::write(&other, b"").unwrap();
-        assert_eq!(reclaim_moved(home.path(), &other, SystemTime::now()), Ok(false));
+        assert_eq!(reclaim_moved(home.path(), &other, None, SystemTime::now()), Ok(false));
         assert!(owns(home.path(), &moved));
 
         // A CLI owner, or a CLI outside an app bundle, is never replaced.
         crate::owner::write_owner(home.path(), "cli", &cli("Gone/pacer.app"), SystemTime::now()).unwrap();
-        assert_eq!(reclaim_moved(home.path(), &moved, SystemTime::now()), Ok(false));
+        assert_eq!(reclaim_moved(home.path(), &moved, None, SystemTime::now()), Ok(false));
         crate::owner::write_owner(home.path(), "desktop", &cli("Gone/pacer.app"), SystemTime::now()).unwrap();
         let loose = home.path().join("bin/pacer");
         std::fs::create_dir_all(loose.parent().unwrap()).unwrap();
         std::fs::write(&loose, b"").unwrap();
-        assert_eq!(reclaim_moved(home.path(), &loose, SystemTime::now()), Ok(false));
+        assert_eq!(reclaim_moved(home.path(), &loose, None, SystemTime::now()), Ok(false));
         let missing = tempfile::tempdir().unwrap();
-        assert_eq!(reclaim_moved(missing.path(), &moved, SystemTime::now()), Ok(false), "no record");
+        assert_eq!(reclaim_moved(missing.path(), &moved, None, SystemTime::now()), Ok(false), "no record");
+    }
+
+    #[test]
+    fn a_translocated_or_read_only_copy_and_an_unmounted_owner_are_not_reclaimed() {
+        use crate::app_update::Location;
+        let home = tempfile::tempdir().unwrap();
+        let cli = |app: &str| home.path().join(app).join("Contents/Resources/pacer");
+        let gone = cli("Old/pacer.app");
+        crate::owner::write_owner(home.path(), "desktop", &gone, SystemTime::now()).unwrap();
+        for app in ["Downloads/pacer.app", "AppTranslocation/ABC/d/pacer.app"] {
+            let copy = cli(app);
+            std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            std::fs::write(&copy, b"").unwrap();
+        }
+        let translocated = cli("AppTranslocation/ABC/d/pacer.app");
+        assert_eq!(reclaim_moved(home.path(), &translocated, None, SystemTime::now()), Ok(false));
+        let copy = cli("Downloads/pacer.app");
+        for location in [Location::Translocated, Location::ReadOnly] {
+            assert_eq!(reclaim_moved(home.path(), &copy, Some(location), SystemTime::now()), Ok(false));
+        }
+        // The owner is on an external volume that is not mounted: it may come back.
+        let unmounted = Path::new("/Volumes/pacer-test-volume-that-is-not-mounted/pacer.app/Contents/Resources/pacer");
+        assert!(on_unmounted_volume(unmounted));
+        assert!(!on_unmounted_volume(&gone), "not under /Volumes");
+        crate::owner::write_owner(home.path(), "desktop", unmounted, SystemTime::now()).unwrap();
+        assert_eq!(reclaim_moved(home.path(), &copy, None, SystemTime::now()), Ok(false));
+        // A gone owner on a normal path is reclaimed by a copy that is placed to stay.
+        crate::owner::write_owner(home.path(), "desktop", &gone, SystemTime::now()).unwrap();
+        assert_eq!(reclaim_moved(home.path(), &copy, None, SystemTime::now()), Ok(true));
+    }
+
+    #[test]
+    fn an_installation_whose_job_stays_loaded_keeps_its_folder_until_the_next_launch() {
+        let ours = "a".repeat(64);
+        let other = "c".repeat(64);
+        let label = format!("com.pacer.update.{ours}.recovery");
+        assert_eq!(label_installation(&label), Some(ours.as_str()));
+        assert_eq!(label_installation("com.pacer.update.short.recovery"), None);
+        assert_eq!(label_installation("com.pacer.takeover-recovery.x"), None);
+        let home = Path::new("/pacer-home/desktop-updates");
+        let paths = vec![
+            home.join("native").join(&ours),
+            home.join(format!("{ours}.json")),
+            home.join("native").join(&other),
+            home.join(format!("{other}.json")),
+            PathBuf::from(format!("/agents/com.pacer.update.{ours}.recovery.plist")),
+            PathBuf::from(format!("/agents/com.pacer.update.{other}.recovery.plist")),
+        ];
+        let kept = without_installations(paths, &[ours.clone()]);
+        assert_eq!(
+            kept,
+            vec![
+                home.join("native").join(&other),
+                home.join(format!("{other}.json")),
+                PathBuf::from(format!("/agents/com.pacer.update.{other}.recovery.plist")),
+            ]
+        );
     }
 
     #[test]

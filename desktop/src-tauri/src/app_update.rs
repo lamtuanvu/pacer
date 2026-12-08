@@ -44,6 +44,11 @@ pub struct Timing {
     pub download_cap: Duration,
     /// How often an install waiting for an old helper's launch looks again.
     pub maintenance_poll: Duration,
+    /// An install waits for maintenance at most this long, whatever started it; then it goes on.
+    pub maintenance_limit: Duration,
+    /// With automatic installs on, a failed update is tried again this long after each failure,
+    /// once per entry; then the regular check takes over.
+    pub failure_retry: [Duration; 2],
 }
 impl Default for Timing {
     fn default() -> Self {
@@ -54,6 +59,8 @@ impl Default for Timing {
             stall: Duration::from_secs(60),
             download_cap: Duration::from_secs(30 * 60),
             maintenance_poll: Duration::from_secs(1),
+            maintenance_limit: crate::logic::LAUNCH_MAINTENANCE_LIMIT,
+            failure_retry: [Duration::from_secs(5 * 60), Duration::from_secs(30 * 60)],
         }
     }
 }
@@ -608,12 +615,13 @@ async fn install<H: Host>(host: &H, offer: H::Offer) {
         }
     };
     emit_change(host, |state| state.phase = Phase::Installing);
-    // An old version's helper is still verifying this launch: never swap the bundle under
-    // it. The wait ends with that launch, at most three minutes after it started.
+    // An old version's helper is still verifying this launch, or the service asked for
+    // maintenance: do not swap the bundle under it. The wait is bounded whatever set
+    // maintenance, so a helper or adoption that never says `resume` cannot hold the update.
     if host.maintenance() {
         desktop_log!("pacer update: waiting for the previous version's update to finish");
-        while host.maintenance() {
-            tokio::time::sleep(updates.timing.maintenance_poll).await;
+        if !wait_out_maintenance(|| host.maintenance(), updates.timing.maintenance_poll, updates.timing.maintenance_limit).await {
+            desktop_log!("pacer update: maintenance did not end in time; installing {version} anyway");
         }
     }
     host.pause_work().await;
@@ -628,6 +636,19 @@ async fn install<H: Host>(host: &H, offer: H::Offer) {
             host.resume_work().await;
         }
     }
+}
+
+/// Waits while `maintenance()` holds, at most `limit`. Returns whether maintenance ended
+/// by itself; `false` means the limit passed and the caller goes on regardless.
+pub async fn wait_out_maintenance(maintenance: impl Fn() -> bool, poll: Duration, limit: Duration) -> bool {
+    let started = std::time::Instant::now();
+    while maintenance() {
+        if started.elapsed() >= limit {
+            return false;
+        }
+        tokio::time::sleep(poll).await;
+    }
+    true
 }
 
 /// Holds `busy` for one run. However the run ends, including a panic or a cancelled task,
@@ -707,7 +728,8 @@ fn automatic<H: Host>(host: &H) -> bool {
 }
 
 /// Checks shortly after launch and then every six hours. While an update is on offer it
-/// looks again every five minutes for a moment when the window is not in use.
+/// looks again every five minutes for a moment when the window is not in use. With
+/// automatic installs on, a failed update is tried again after five, then thirty minutes.
 pub fn watch<H: Host>(host: Arc<H>) {
     if !host.updates().supported() {
         return;
@@ -717,14 +739,35 @@ pub fn watch<H: Host>(host: Arc<H>) {
         let timing = runner.updates().timing;
         tokio::time::sleep(timing.first_check).await;
         let mut since_check = timing.check_every;
+        // Retries made for the current run of failures, and the time since the last attempt.
+        let mut retries = 0usize;
+        let mut since_failure = Duration::ZERO;
         loop {
-            let pending = runner.updates().state().phase == Phase::Available;
-            if since_check >= timing.check_every || (pending && automatic(&*runner)) {
+            let state = runner.updates().state();
+            let pending = state.phase == Phase::Available;
+            let failed = state.phase == Phase::Failed
+                && state.failure.as_ref().is_some_and(|failure| failure.kind != FailureKind::Permission);
+            if !failed && !matches!(state.phase, Phase::Checking | Phase::Downloading | Phase::Installing) {
+                retries = 0;
+                since_failure = Duration::ZERO;
+            }
+            let retry = failed
+                && state.auto
+                && timing.failure_retry.get(retries).is_some_and(|after| since_failure >= *after);
+            if since_check >= timing.check_every || (pending && automatic(&*runner)) || retry {
+                if retry {
+                    desktop_log!("pacer update: trying the failed update again");
+                    retries += 1;
+                }
+                since_failure = Duration::ZERO;
                 since_check = Duration::ZERO;
                 start(&runner, Want::Automatic);
             }
             tokio::time::sleep(timing.auto_retry).await;
             since_check += timing.auto_retry;
+            if failed {
+                since_failure += timing.auto_retry;
+            }
         }
     }));
 }
@@ -1160,6 +1203,8 @@ mod tests {
             stall: Duration::from_secs(5),
             download_cap: Duration::from_secs(10),
             maintenance_poll: Duration::from_millis(5),
+            maintenance_limit: Duration::from_secs(5),
+            failure_retry: [Duration::from_secs(3600); 2],
         }
     }
 
@@ -1356,6 +1401,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn maintenance_that_never_ends_does_not_hold_the_install() {
+        let host = fake(Timing { maintenance_limit: Duration::from_millis(80), ..quick() });
+        // Set by the connection (a `maintenance` message) and never followed by `resume`.
+        host.maintenance.store(true, Ordering::SeqCst);
+        start(&host, Want::Install);
+        until("the relaunch", || host.relaunches.load(Ordering::SeqCst) == 1).await;
+        assert_eq!(host.installs.load(Ordering::SeqCst), 1);
+        assert_eq!(host.pauses.load(Ordering::SeqCst), 1);
+        until("the run to end", || idle(&host)).await;
+    }
+
+    #[tokio::test]
+    async fn the_maintenance_wait_is_bounded() {
+        let started = std::time::Instant::now();
+        assert!(!wait_out_maintenance(|| true, Duration::from_millis(5), Duration::from_millis(40)).await);
+        assert!(started.elapsed() >= Duration::from_millis(40));
+        assert!(wait_out_maintenance(|| false, Duration::from_millis(5), Duration::from_secs(60)).await);
+    }
+
+    #[tokio::test]
     async fn the_timer_installs_only_when_the_window_is_not_in_use() {
         let host = fake(quick());
         host.window.store(true, Ordering::SeqCst);
@@ -1364,6 +1429,36 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(60)).await;
         assert_eq!(host.installs.load(Ordering::SeqCst), 0);
         host.window.store(false, Ordering::SeqCst);
+        until("the relaunch", || host.relaunches.load(Ordering::SeqCst) == 1).await;
+    }
+
+    #[tokio::test]
+    async fn a_failed_automatic_update_is_tried_again_soon_and_then_left_to_the_regular_check() {
+        let host = fake(Timing {
+            stall: Duration::from_millis(20),
+            failure_retry: [Duration::from_millis(40), Duration::from_millis(80)],
+            ..quick()
+        });
+        *host.fetch.lock().unwrap() = Fetch::Stall;
+        watch(host.clone());
+        until("the first failure", || idle(&host) && host.updates.state().phase == Phase::Failed).await;
+        until("two retries", || host.finds.load(Ordering::SeqCst) == 3 && idle(&host)).await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(host.finds.load(Ordering::SeqCst), 3, "no third retry before the regular check");
+        assert_eq!(host.installs.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_retry_after_a_failed_download_installs_once_the_network_is_back() {
+        let host = fake(Timing {
+            stall: Duration::from_millis(20),
+            failure_retry: [Duration::from_millis(40), Duration::from_millis(80)],
+            ..quick()
+        });
+        *host.fetch.lock().unwrap() = Fetch::Stall;
+        watch(host.clone());
+        until("the first failure", || idle(&host) && host.updates.state().phase == Phase::Failed).await;
+        *host.fetch.lock().unwrap() = Fetch::Bytes;
         until("the relaunch", || host.relaunches.load(Ordering::SeqCst) == 1).await;
     }
 

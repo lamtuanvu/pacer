@@ -36,17 +36,22 @@ service. The relaunch keeps a custom `PACER_HOME` or `PACER_PORT`.
 
 The tray popover keeps showing an available update after the service stops
 answering. A popover opened before the app first reached the service shows the
-service page instead, and the menu-bar item marks an update only while it is
-showing the service's status.
+service page, with the same update actions as the window on the pages that have
+them. The menu-bar item marks an update only while it is showing the service's
+status.
 
 ### When the service is not working
 
 The update needs no service. The pages the app shows when it cannot start, reach,
-sign in to or use the service, or the service belongs to another installation,
-offer **Install the latest version** and **Download the latest version**. Only the
-download is offered while a download or install is already running, or when the
-app cannot replace itself. These actions are in the main window, not the tray
-popover, and the setup, permission and service replacement pages do not have them.
+sign in to or use the service, the service belongs to another installation, the
+command-line tool is missing, or a service replacement could not be undone
+(**Service replacement needs attention**), offer **Install the latest version**
+and **Download the latest version**. Install the latest version is also the retry
+after a failed update. Only the download is offered while a download or install
+is already running, when the app cannot replace itself, and on the previous
+updater's **Installing update** and **Restoring the previous version** pages.
+The setup, permission and service replacement decision pages do not have them.
+**Try again** for the service itself is on the sign-in page.
 
 When the app owns the installation and `pacer service install` fails, it checks
 for a newer release at once, at most once every five minutes, instead of waiting
