@@ -129,6 +129,7 @@ fn forward_override_removes_only_selected_native_ops() {
         "assistant.conversation",
         "assistant.turn",
         "assistant.delete",
+        "assistant.fork",
         "assistant.card.record",
         "assistant.card.refresh",
         "account.list",
@@ -196,6 +197,12 @@ fn forward_override_removes_only_selected_native_ops() {
     assert!(
         registry("assistant.cancel")
             .get("assistant.cancel")
+            .is_none()
+    );
+    assert!(registry("").get("assistant.summarise").is_some());
+    assert!(
+        registry("assistant.summarise")
+            .get("assistant.summarise")
             .is_none()
     );
     // `assistant.tool` is served by the TypeScript core: only it holds a live turn's tool context.
@@ -535,6 +542,7 @@ fn service_registers_plugin_reads_and_mutations_with_individual_fallbacks() {
         "assistant.conversation",
         "assistant.turn",
         "assistant.delete",
+        "assistant.fork",
         "assistant.card.record",
         "assistant.card.refresh",
     ] {

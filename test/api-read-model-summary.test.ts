@@ -9,6 +9,7 @@ import { record } from "./read-model-helpers";
 import { apiTask } from "../src/api/read-model/tasks";
 import { liveSnapshot, liveV2Snapshot } from "../src/api/events";
 import { emptySnapshot } from "../src/link/envelope";
+import { createTask, updateTask } from "../src/tasks/store";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
@@ -155,6 +156,11 @@ test("machine snapshot capacity counts local runs across executors and excludes 
  // Stub the machine readers here: relying on another test's cleanup fails when shards reorder tests.
  setMachineReaders({pressure:()=>1,load:()=>({avg1:0,cores:1})});
  const tasks=[record('running',1,{executor:'codex'}),record('running',2,{executor:'cursor'}),record('running',3,{executor:'codex@devbox'}),record('queued',4)].map(t=>apiTask(ctx,t));
+ // Capacity counts the running records in the store, so seed them there too.
+ for(const executor of ['codex','cursor','codex@devbox']){
+  const made=createTask(ctx,{brief:{goal:'work',repo:ctx.home},kind:null,requestedExecutor:null,timeoutS:60});
+  updateTask(ctx,made.id,t=>{t.state='running';t.executor=executor;});
+ }
  const model=buildReadModel(ctx,{status:st,strategy:s,tasks,hosts:Object.values(s.hosts),setup:{checkedAt:ctx.now,complete:true,ready:true,items:[]}});
  expect(model.machine.arch).toBe(process.arch);
  expect(model.machine.os).toMatch(process.platform === "darwin" ? /^macOS [\d.]+$/ : new RegExp(`^${process.platform}$`));

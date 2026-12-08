@@ -13,7 +13,8 @@ test("REPO-7: every documentation page names the running-work behaviour", async 
   expect(read("docs/install.md")).toContain("KillMode=process");
   expect(read("docs/install.md")).toContain("pacer service uninstall --stop-work");
   expect(read("docs/install.md")).toContain("first upgrade into this version");
-  expect(read("docs/desktop-updates.md")).toContain("Desktop updates still wait for running work");
+  expect(read("docs/desktop-updates.md")).toContain("### Open work");
+  expect(read("docs/desktop-updates.md")).toContain("Pacer does not stop work to make an update proceed");
   expect(read("docs/testing/live-validation.md")).toContain("## Service upgrade with running work");
   for (const scenario of ["upgrade-headless", "upgrade-interactive", "upgrade-strict", "upgrade-terminal", "upgrade-first-hop", "upgrade-rollback", "upgrade-install"]) expect(read("docs/testing/live-validation.md")).toContain(scenario);
   expect(read("docs/testing/ci-selection.md")).toContain("Linux service restart keeps running work");

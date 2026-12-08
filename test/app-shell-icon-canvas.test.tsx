@@ -6,7 +6,7 @@ const icon = (name:IconName) => renderToString(<Icon name={name}/>);
 
 test("activity icons match the canvas with the adopted Workspace replacement",async()=>{
  const board = await Bun.file("docs/design/project/ActivityBar.dc.html").text();
- const names: Record<string,IconName> = {dispatch:"activity-dispatch",needs:"needs-you",tasks:"task-checklist",insights:"activity-insights",terminal:"activity-terminal"};
+ const names: Record<string,IconName> = {dispatch:"activity-dispatch",needs:"needs-you",tasks:"task-checklist",insights:"activity-insights",terminal:"activity-terminal",canvas:"activity-canvas"};
  for (const match of board.matchAll(/id: '([^']+)'[^\n]+d: '([^']+)'/g)) {
   const html=icon(names[match[1]!]!);
   expect(html).toContain(`d="${match[1] === "terminal" ? "M3 4h18v16H3zM9 4v16M9 12h12" : match[2]}"`);

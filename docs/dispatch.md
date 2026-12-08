@@ -101,10 +101,10 @@ Managed work also retains the tier choice in its decision history.
 
 ## Agents and their models (Settings → Dispatcher → Agents)
 
-**Settings → Dispatcher** has four tabs, each its own route: **Overview**
-(`#/settings/dispatcher`), **Agents** (`#/settings/agents`, optionally
-`?agent=<runner id>`), **Who can run what** (`#/settings/rules`) and **Profiles**
-(`#/settings/profiles`). The former Agents, Accounts and Model matrix pages are
+**Settings → Dispatcher** has three tabs. **Overview** opens at
+`#/settings/dispatcher`, **Agents** at `#/settings/agents` (optionally with
+`?agent=<runner id>`), and **Who can run what** at `#/settings/rules`.
+Saved profiles live on **Who can run what**. Old `#/settings/profiles` links open that page. The former Agents, Accounts and Model matrix pages are
 the Agents tab now; their old links (`#/settings/executors`, `#/settings/accounts`,
 `#/settings/models`) redirect there and keep the selected agent.
 
@@ -175,7 +175,13 @@ the planner.
 
 ## Configure the choice ladder
 
-In the app, open **Settings → Dispatcher**. **Overview** starts with **Right now**: one sentence on where simple, standard and complex work goes (for example, complex tasks going to the planner through the tier fallback, which covers complex tasks only), what that costs, and one action that opens the right agent. Only agents in the default list count; an agent outside it is marked in the table. Below it, the difficulty strip shows the size each difficulty needs and the agents that can take it; **Model size for each difficulty** sets the tier targets (harder tasks never get a smaller model); **Agents and models** lists each agent's declared models and sizes and the model it would run for each difficulty, with filters and Refresh all. **Try a task** opens the read-only route explanation. Sizes are what you declared; Pacer never guesses one. **Who can run what** shows how many agents in the **default list** can take work and why the others cannot, the default list itself (ordered; drag or use the move buttons), **By task kind** lists, **Repository lists** (a repository's own list replaces the default list and stays in place when profiles change) and **How Pacer chooses** (a capable model with spare capacity, then a usable fallback; if nobody fits, the task waits). Lists save into the active profile; **Edit choice method** saves and activates a new named profile. **Profiles** lists the saved profiles and shows what switching to one changes (planner, planner reserve, default and task-kind lists, pacing, choice method, model sizes, planner fallback and each agent's models) and what stays; switching changes them together, running tasks keep their agent. Older Settings → Routing and Settings → Strategies links open Dispatcher. Any local executor holding a valid work grant can ask Pacer to delegate child work; the configured planner is the default for new sessions.
+In the app, open **Settings → Dispatcher**. **Overview** starts with **Right now**: one sentence on where simple, standard and complex work goes (for example, complex tasks going to the planner through the tier fallback, which covers complex tasks only), what that costs, and one action that opens the right agent. Only agents in the default list count; an agent outside it is marked in the table. Below it, the difficulty strip shows the size each difficulty needs and the agents that can take it; **Model size for each difficulty** sets the tier targets (harder tasks never get a smaller model); **Agents and models** lists each agent's declared models and sizes and the model it would run for each difficulty, with filters and Refresh all. **Try a task** opens the read-only route explanation. Sizes are what you declared; Pacer never guesses one.
+
+**Who can run what** starts with the active profile, the readiness of every agent in the saved default list, and the planner’s weekly usage when available. A repository’s own list wins, followed by the first matching task-kind list, then the default list. Repositories with the same order share a row. Choose a repository to edit its list individually. Repository lists keep their configured order. For profile lists, the pacing policy ranks eligible agents before the choice method considers model fit and capacity. The planner normally stays out of delegated work and can enter through the complex-task model-tier fallback.
+
+Edit the profile lists, pacing policy and reserve in one draft. **Save to** applies those edits. **Save as new profile** saves a copy and leaves the current profile active. Use a new profile for capacity-step changes. **Switch profile** compares a saved profile inline before switching. Running tasks keep their agent and repository lists persist. **Try a task** shows the selected list and the service’s decision without starting a task.
+
+Older Settings → Routing and Settings → Strategies links open Dispatcher. Any local executor holding a valid work grant can ask Pacer to delegate child work; the configured planner is the default for new sessions.
 
 ```yaml
 planner: claude-code

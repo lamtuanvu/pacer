@@ -10,11 +10,14 @@ import { isObj, parseTs } from "../util";
 export function captureClaudeStreamUsage(ctx: Ctx, account: AccountCfg, stdout: string): boolean {
   if (account.kind !== "claude") return false;
   const windows: Record<string, {used_percentage: number; resets_at: number | null}> = {};
+  // unifiedWindows is the server's full window list; a bare rateLimitType event names only one window.
+  let unifiedList = false;
   for (const line of stdout.split("\n")) {
     let event: unknown;
     try { event = JSON.parse(line); } catch { continue; }
     if (!isObj(event) || event.type !== "rate_limit_event" || !isObj(event.rate_limit_info)) continue;
     const info = event.rate_limit_info;
+    if (isObj(info.unifiedWindows) && isObj(info.unifiedWindows.seven_day)) unifiedList = true;
     const unified = isObj(info.unifiedWindows) ? info.unifiedWindows : {};
     for (const name of ["seven_day", "five_hour"]) {
       const window = unified[name] ?? (info.rateLimitType === name ? info : undefined);
@@ -26,7 +29,9 @@ export function captureClaudeStreamUsage(ctx: Ctx, account: AccountCfg, stdout: 
   }
   // Do not replace a complete account snapshot with incomplete telemetry or
   // make an older, missing window look fresh by borrowing this timestamp.
-  if (!windows.seven_day || !windows.five_hour) return false;
+  // Since Claude Code 2.1.332 the unified list carries no five_hour window, so a
+  // unified list with seven_day is complete; a lone single-window event is not.
+  if (!windows.seven_day || (!unifiedList && !windows.five_hour)) return false;
   const path = claudeCacheFile(ctx, account), dir = dirname(path);
   mkdirSync(dir, {recursive: true, mode: 0o700});
   chmodSync(dir, 0o700);

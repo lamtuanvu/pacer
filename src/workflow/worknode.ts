@@ -212,6 +212,8 @@ export interface StartStepTaskInput {
   priority?: number;
   worktree?: DelegateInput["worktree"];
   worktree_reason?: DelegateInput["worktree_reason"];
+  /** Present only when the step declares `needs`. */
+  toolRoute?: DelegateInput["toolRoute"];
 }
 
 type DelegateFn = (ctx: Ctx, input: DelegateInput, spawn?: SpawnRunner) => Promise<TaskRecord>;
@@ -248,6 +250,7 @@ export async function startStepTask(
     ...(dispatch ? { dispatch } : {}),
     ...(input.worktree ? { worktree: input.worktree } : {}),
     ...(input.worktree_reason ? { worktree_reason: input.worktree_reason } : {}),
+    ...(input.toolRoute ? { toolRoute: input.toolRoute } : {}),
   }, spawn);
 }
 

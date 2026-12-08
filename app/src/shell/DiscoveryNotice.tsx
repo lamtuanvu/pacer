@@ -88,7 +88,8 @@ export function DiscoveryNotice({ hidden = false }: { hidden?: boolean }) {
         : { label: action, op: "discovery.network.set", params: { network: network!.key, advertise: action === "allow", expect_rev: network!.rev } });
       if (outcome.status === "error") { setError(new Error(`${outcome.message}${outcome.hint ? ` · ${outcome.hint}` : ""}`)); return; }
       setDismissed(previous => new Set([...previous, prompt]));
-      document.getElementById("main-content")?.focus();
+      // The notice takes its focused button with it. A reader who has opened the assistant meanwhile keeps their place there.
+      if (!document.activeElement?.closest('.pc-aurora[data-state="open"]')) document.getElementById("main-content")?.focus();
       if (action !== "pair" || outcome.status !== "done") return;
       const pairing = (runner.result(key) as { pairing?: { handedOver: boolean; plugin?: string } } | undefined)?.pairing;
       if (pairing?.handedOver) notifications?.notify({ key: "discovery:pair", tone: "success", title: `Pairing started in ${pairing.plugin ?? "a plugin"}` });

@@ -1,4 +1,4 @@
-import type { AccountCfg } from "../config/accounts";
+import type { AccountCfg, RunnerCfg } from "../config/accounts";
 import { loadStrategy } from "../config/strategy";
 import { startJob, type Job } from "../jobs/registry";
 import type { Ctx } from "../types";
@@ -8,14 +8,18 @@ import { probeClaudeUsage } from "../usage/claude-probe";
 import { redactEndpointError } from "../endpoints/state";
 import { CoreError } from "./errors";
 
+/** Metered spend is read per model; keep in step with crates/account-ops METERED_WITHOUT_MODEL. */
+export const METERED_WITHOUT_MODEL = "No executor on this account has a model yet, so it has no spend to check.";
 export interface AccountUsageCapability {
   action: "probe" | "refresh" | "unsupported" | "unmetered";
   consentRequired: boolean;
   description: string;
 }
-export function accountUsageCapability(account: AccountCfg): AccountUsageCapability {
+export function accountUsageCapability(account: AccountCfg, runners: RunnerCfg[] = []): AccountUsageCapability {
   if (account.usage === "unmetered") return {action: "unmetered", consentRequired: false, description: "Unmetered. This account has no quota to check."};
   if (account.kind === "claude" && account.usage === "quota") return {action: "probe", consentRequired: true, description: "Runs a small Claude Code task using this account’s quota to collect new usage telemetry."};
+  // Metered spend is read per model; with no model there is nothing to read, which is not a failure.
+  if (account.usage === "metered" && !account.model && (!runners.length || runners.some(r => !r.model))) return {action: "unsupported", consentRequired: false, description: METERED_WITHOUT_MODEL};
   if (usageRefreshCapability(account) !== "unavailable") return {action: "refresh", consentRequired: false, description: "Reads the provider’s available usage source. Old observations remain historical."};
   return {action: "unsupported", consentRequired: false, description: "Only limit hits are observable for this account. A current quota balance is unavailable."};
 }
@@ -29,7 +33,7 @@ export interface AccountUsageCheckDeps {
 export async function checkAccountUsage(ctx: Ctx, name: string, consent = false, deps: AccountUsageCheckDeps = {}): Promise<Job> {
   const strategy = loadStrategy(ctx), account = strategy.accounts[name];
   if (!account) throw new CoreError("invalid_input", `Unknown account ${name}`);
-  const capability = accountUsageCapability(account);
+  const capability = accountUsageCapability(account, Object.values(strategy.runners).filter(r => r.account === name));
   if (capability.action === "unsupported" || capability.action === "unmetered") throw new CoreError("not_allowed", capability.description);
   if (capability.consentRequired && !consent) throw new CoreError("not_allowed", "This usage check consumes account quota. Confirm Run usage check to continue.");
   return startJob(ctx, "account.usage.check", name, ["Check usage"], async step => {

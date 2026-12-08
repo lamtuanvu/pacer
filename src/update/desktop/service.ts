@@ -2,11 +2,13 @@ import {createAdoptionRuntime,type AdoptionNative} from "./adoption-service";
 import {readAdoption,listAdoptions} from "./adoption-store";
 import {adoptionPending} from "./adoption-state";
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { readdirSync } from "node:fs";
 import { CoreError } from "../../core/errors";
 import type { Ctx } from "../../types";
 import { publish } from "../../link/publish";
 import { compareVersions } from "../version";
+import { defaultPauseDeps, hasPaused, resumePaused, type PauseDeps } from "./pause";
 import { updateChannel } from "../channel";
 import * as admission from "./admission";
 import { ownProcessIdentity, sameProcess, type ProcessIdentity } from "./process-identity";
@@ -48,6 +50,8 @@ export interface DesktopUpdateDeps {
   publish?: (status: UpdateStatus) => Promise<void>;
   /** The native commit signal: ask older runners to hand over once (ADR 2026-11-25 point 4). */
   handover?: (ctx: Ctx) => Promise<{ summary: string }>;
+  /** Pause/resume of work that cannot survive an update (never wait forever). */
+  pause?: PauseDeps;
 }
 export interface DesktopUpdateRuntime {
   status(installationId: string): UpdateStatus;
@@ -127,6 +131,8 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   const checkRetries = new Map<string, { count: number; retryAt: number }>();
   /** Transactions whose commit already asked older runners to hand over in this service. */
   const handedOver = new Set<string>();
+  const pauseDeps = deps.pause ?? defaultPauseDeps;
+  let resuming = false;
   const handover = deps.handover ?? (async (c: Ctx) => {
     const { sharedHandover, triggerHandover } = await import("../../tasks/handover-service");
     return sharedHandover(() => triggerHandover(c), "commit");
@@ -472,15 +478,46 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
       }
     } finally { if (active.get(id) === operation) active.delete(id); }
   };
+  const storedInstallationIds = (c: Ctx): string[] => {
+    let names: string[] = [];
+    try { names = readdirSync(join(c.pacerHome, "desktop-updates")); } catch { return []; }
+    return names.filter(name => name.endsWith(".json")).map(name => name.slice(0, -5))
+      .filter(id => { try { readUpdate(c, id); return true; } catch { return false; } });
+  };
+  /** Resume tasks paused for an update once no installation has one in flight (committed, rolled back or cancelled). */
+  const resumeWhenSettled = async () => {
+    // Only work an earlier version paused: 0.21.1 to 0.21.4 stopped tasks after two minutes of waiting.
+    if (resuming || !hasPaused(ctx()) || admission.admissionReserved(ctx())) return;
+    // Stored records count too: a service restarted without its desktop still resumes.
+    for (const id of new Set([...known.keys(), ...storedInstallationIds(ctx())])) {
+      if (active.has(id) || pendingPhase(record(id))) return;
+      const adopted = readAdoption(ctx(), id);
+      if (adopted && adoptionPending(adopted)) return;
+    }
+    resuming = true;
+    try { await resumePaused(ctx(), pauseDeps); } finally { resuming = false; }
+  };
   const advanceWaiting = async (id: string) => {
     let value = record(id);
     if (value.phase !== "waiting" || !value.transactionId) return;
     const tx = value.transactionId, session = liveSession(id);
+    // The target is already installed (by hand or another path): nothing is left to wait for.
+    const installed = session?.installation ?? installation(id);
+    if (value.candidate && compareVersions(value.candidate.version, installed.version) <= 0) {
+      persist(cancelRestart(value)); waitingSessions.delete(tx);
+      await release(id, tx);
+      const released = record(id);
+      if (released.transactionId === tx && released.phase === "ready") persist({ ...released, transactionId: null });
+      refreshStaleCandidate(id);
+      return;
+    }
     if (!session || value.requesterBootId !== clock.bootId() || value.requestedBy !== session.desktopClientId || waitingSessions.get(tx) !== session.sessionId) { revokeWaiting(id); return; }
     await native.reverify(session);
     if (!isCurrent(session) || stopped) { revokeWaiting(id); return; }
-    const survivors = admission.survivorSupport(installation(id).version, value.candidate?.version);
-    const reservation = installation(id).ownership === "attached" ? { reserved: true, blockers: [] } : await gate.reserveIdle(ctx(), tx, { survivors, target: value.candidate?.version });
+    // Wait for all open work. Nothing runs through the swap: the installer deletes the replaced bundle, after which
+    // macOS cannot identify a process started from it and the helper's later checks fail. Nothing is stopped
+    // automatically either: that lost and corrupted tasks and workflows.
+    const reservation = installation(id).ownership === "attached" ? { reserved: true, blockers: [] } : await gate.reserveIdle(ctx(), tx, { survivors: false, target: value.candidate?.version });
     value = record(id);
     if (value.phase !== "waiting" || value.transactionId !== tx || !isCurrent(session) || stopped) {
       if (reservation.reserved) await release(id, tx);
@@ -526,6 +563,14 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
       track(id, install(id, session, true));
     } else if (value.transactionId && (value.phase === "ready" && !value.requestId || value.phase === "error" && value.error?.code === "pre_handoff" || value.phase === "complete" || value.phase === "restored")) {
       await release(id, value.transactionId);
+      // A ready or never-started transaction whose target is already installed (by hand) is
+      // stale: forget it so the candidate and its error clear instead of showing as a failure.
+      const released = record(id), installed = session.installation;
+      if (released.transactionId === value.transactionId && released.candidate && compareVersions(released.candidate.version, installed.version) <= 0
+        && (released.phase === "ready" && !released.requestId || released.phase === "error" && released.error?.code === "pre_handoff")) {
+        persist({ ...released, transactionId: null });
+        refreshStaleCandidate(id);
+      }
     }
     initialized.add(id);
     coordinationErrors.delete(id);
@@ -652,6 +697,7 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
           } catch { failed(id); }
         }
         for (const id of pendingPublications.keys()) emit(id);
+        await resumeWhenSettled();
       } catch { runtimeError = true; }
       finally { ticking = false; if (!stopped) cancelTimer = schedule(tickSoon, 1000); }
     },

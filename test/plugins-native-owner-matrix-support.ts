@@ -165,11 +165,13 @@ export const STATUS_AGES = /observed \d+[smhd] ago|\(pace \d+%, \d+ active-h lef
 export function maskClockValues(text: string) {
   return text.replace(CLOCK_KEYS, '"$1":"<clock>"').replace(BACKUP_STAMP, "pacer-bak-<clock>").replace(STATUS_AGES, "<age>");
 }
+/** Assistant journal items are named after their turn (`turn-…:q`); mask the turn, keeping which item it is. */
+export const JOURNAL_ITEM_IDS = /"id":"turn-[0-9a-f-]+:/g;
 /** Eligibility reasons cite evidence facts by the same clock-hashed ids; mask each, keeping the count. */
 export const EVIDENCE_REFS = /"evidenceIds":\[([^\]]*)\]/g;
 
 export function maskProcessAndRecordIds(text: string) {
-  return text.replace(IDENTITY_KEYS, '"$1":"<id>"').replace(GENERATED_IDS, '"id":"<id>"')
+  return text.replace(IDENTITY_KEYS, '"$1":"<id>"').replace(GENERATED_IDS, '"id":"<id>"').replace(JOURNAL_ITEM_IDS, '"id":"<id>:')
     .replace(EVIDENCE_REFS, (_, refs: string) => `"evidenceIds":[${refs.replace(/"[0-9a-f]{24}"/g, '"<id>"')}]`);
 }
 /** Normalized reply text: the same envelope bytes once clock values and generated ids are masked. */

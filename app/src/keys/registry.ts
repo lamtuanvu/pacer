@@ -5,6 +5,8 @@ export interface KeyInput {
   key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey?: boolean;
   target: unknown; preventDefault(): void; defaultPrevented?: boolean;
 }
+/** Shortcuts that start with a modifier, which are never the start of typing. */
+const APP_WIDE = /^(Alt-)?(Mod|Meta|Ctrl)-/;
 const NOT_TEXT_INPUTS = new Set(["checkbox", "radio", "button", "submit", "reset", "range", "color", "file"]);
 /** Single keys must not fire while someone is typing. Duck-typed so it works on DOM elements and test doubles alike. */
 function isTextTarget(target: unknown): boolean {
@@ -22,12 +24,21 @@ export function createKeyRegistry(opts: { controlActive: () => boolean; blocked?
   const listeners = new Set<() => void>();
   const notify = () => { for (const listener of listeners) listener(); };
   let scope: string | null = null, pending: { keys: string; at: number } | null = null;
-  const active = () => shortcuts.filter(s => (s.scope === "global" || s.scope === scope) && (!opts.controlActive() || s.allowInControl));
+  const claims: ((target: unknown) => boolean)[] = [];
+  const shortcutsIn = (claimed: boolean) => shortcuts.filter(s => (s.scope === "global" || (s.scope === scope && !claimed)) && (!claimed || APP_WIDE.test(s.keys)) && (!opts.controlActive() || s.allowInControl));
   return {
     register(shortcut: Shortcut): () => void {
       shortcuts.push(shortcut);
       notify();
       return () => { const at = shortcuts.indexOf(shortcut); if (at >= 0) { shortcuts.splice(at, 1); notify(); } };
+    },
+    /**
+     * Claims the keyboard for a surface laid over the page. While `owns` is true for a key's target, plain keys, Escape and
+     * the page's shortcuts do not run; the app-wide modifier shortcuts (⌘K, Ctrl-J) do. Returns the release.
+     */
+    claim(owns: (target: unknown) => boolean): () => void {
+      claims.push(owns);
+      return () => { const at = claims.indexOf(owns); if (at >= 0) claims.splice(at, 1); };
     },
     subscribe(listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener); }; },
     setScope(next: string | null) { scope = next; pending = null; },
@@ -35,6 +46,10 @@ export function createKeyRegistry(opts: { controlActive: () => boolean; blocked?
     list: (): Shortcut[] => [...shortcuts],
     handle(e: KeyInput): boolean {
       if (e.defaultPrevented || opts.blocked?.()) return false;
+      const claimed = claims.some(owns => owns(e.target));
+      const active = () => shortcutsIn(claimed);
+      // A sequence never spans the page and the surface over it.
+      if (claimed) pending = null;
       if (e.altKey) {
         const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
         const match = mod && !e.shiftKey ? active().find(s => s.keys === `Alt-Mod-${e.key.toLowerCase()}`) : undefined;
