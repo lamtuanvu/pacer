@@ -1,9 +1,9 @@
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { AccountCfg } from "../config/accounts";
 import type { HostCfg } from "../config/hosts";
 import { defaultAccountFolder, recordedDefaultFolder } from "../exec/account-folder";
-import { readJson } from "../fsutil";
 import { orcaAccountHome } from "../orca/accounts";
 import type { Ctx, UsageReading } from "../types";
 import { readLedger, type LedgerAgent, type LedgerOwner } from "./ledger";
@@ -24,11 +24,35 @@ const expand = (ctx: Pick<Ctx, "home">, path: string): string => resolve(path.re
 export function claudeLoginOwner(ctx: Pick<Ctx, "home">, folder: string, named = false): LedgerOwner | null {
   const dir = expand(ctx, folder);
   const file = !named && dir === resolve(ctx.home, ".claude") ? join(ctx.home, ".claude.json") : join(dir, ".claude.json");
-  const account = readJson<{ oauthAccount?: { accountUuid?: unknown; organizationUuid?: unknown } }>(file)?.oauthAccount;
-  if (!account || typeof account !== "object") return null;
-  const { accountUuid, organizationUuid } = account;
-  if (typeof accountUuid !== "string" || !accountUuid || typeof organizationUuid !== "string" || !organizationUuid) return null;
-  return { kind: "login", id: ownerId(["claude", accountUuid, organizationUuid]) };
+  let text: string;
+  try { text = readFileSync(file, "utf8"); } catch { return null; }
+  const ids = recordedLoginIds(text);
+  return ids ? { kind: "login", id: ownerId(["claude", ...ids]) } : null;
+}
+
+/**
+ * The account id and organisation id Claude Code recorded for the signed-in login. The file
+ * can be hundreds of KB, is read on every status line, and holds things pacer has no business
+ * loading, so it is not parsed: only the login object's two id strings are picked out of the text.
+ */
+function recordedLoginIds(text: string): [string, string] | null {
+  const key = text.indexOf('"oauthAccount"');
+  const open = key < 0 ? -1 : text.indexOf("{", key);
+  if (open < 0 || !/^"\s*:\s*$/.test(text.slice(key + '"oauthAccount'.length, open))) return null;
+  // Find the end of the login object, skipping braces inside strings.
+  let depth = 0, end = -1, quoted = false;
+  for (let i = open; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) { if (c === "\\") i++; else if (c === '"') quoted = false; continue; }
+    if (c === '"') quoted = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) { end = i; break; }
+  }
+  if (end < 0) return null;
+  const body = text.slice(open, end + 1);
+  const pick = (name: string) => new RegExp(`"${name}"\\s*:\\s*"([^"\\\\]{1,200})"`).exec(body)?.[1];
+  const account = pick("accountUuid"), organization = pick("organizationUuid");
+  return account && organization ? [account, organization] : null;
 }
 
 /**

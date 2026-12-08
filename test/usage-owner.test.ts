@@ -179,3 +179,23 @@ test("an account pacer names the folder for is owned by the login recorded insid
   writeFileSync(join(ctx.pacerHome, "state", "default-account-folders.json"), JSON.stringify({ claude: base }));
   expect(claudeAccountOwner(ctx, account())).toEqual(claudeLoginOwner(ctx, base, true)!);
 });
+
+test("the login ids are picked out of the login object only, however the file is laid out", () => {
+  const ctx = fakeCtx({ now: NOW });
+  const folder = join(ctx.home, "profiles", "layout");
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, ".claude.json");
+  const compact = { oauthAccount: { ...LOGIN_A }, other: 1 };
+  writeFileSync(file, JSON.stringify(compact));
+  const expected = claudeLoginOwner(ctx, folder)!;
+  // Pretty-printed, with nested objects and braces inside strings before the ids.
+  writeFileSync(file, JSON.stringify({ first: "}{", oauthAccount: { flags: { a: { b: "}" } }, displayName: "x } y", ...LOGIN_A }, later: { accountUuid: "acct-zzzz", organizationUuid: "org-zzzz" } }, null, 2));
+  expect(claudeLoginOwner(ctx, folder)).toEqual(expected);
+  // Ids outside the login object are not the login.
+  writeFileSync(file, JSON.stringify({ cache: LOGIN_A, oauthAccount: { displayName: "x" } }));
+  expect(claudeLoginOwner(ctx, folder)).toBeNull();
+  writeFileSync(file, JSON.stringify({ cache: LOGIN_A, oauthAccount: null }));
+  expect(claudeLoginOwner(ctx, folder)).toBeNull();
+  writeFileSync(file, '{"oauthAccount": {"accountUuid": "acct-aaaa"');
+  expect(claudeLoginOwner(ctx, folder)).toBeNull();
+});
