@@ -49,8 +49,10 @@ pub struct Timing {
     pub maintenance_limit: Duration,
     /// While that transaction still looks alive the wait goes on, but never past this.
     pub maintenance_hard_limit: Duration,
-    /// With automatic installs on, a failed update is tried again this long after each failure,
-    /// once per entry; then the regular check takes over.
+    /// With automatic installs on, a failed update is tried again at least this long after each
+    /// failure, once per entry; then the regular check takes over. The wait is counted in
+    /// `auto_retry` ticks from the first tick that sees the failure, so a retry can come up to
+    /// one tick later than the entry says.
     pub failure_retry: [Duration; 2],
 }
 impl Default for Timing {
