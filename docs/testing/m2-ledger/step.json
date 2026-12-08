@@ -1,0 +1,25 @@
+{
+  "area": "step",
+  "operations": [
+    {
+      "name": "step.artifact",
+      "status": "forwarded",
+      "reason": "Attach a file from the step task's worktree or evidence directory (`storeArtifact`); executor own-step or live run grant."
+    },
+    {
+      "name": "step.result",
+      "status": "forwarded",
+      "reason": "`recordStepResult` validates against the step's declared schema and writes the `workflow_steps` result; the caller must be the delegated task's executor (`requireAskingExecutor`) or a live run-grant orchestrator whose turn owns the step (`requireStepResultCaller`)."
+    },
+    {
+      "name": "step.retry",
+      "status": "forwarded",
+      "reason": "Grant op: start a new attempt of a failed step (`retryFailedStep`)."
+    },
+    {
+      "name": "step.skip",
+      "status": "forwarded",
+      "reason": "Grant op: mark a failed step done as `{ skipped: true }` and advance (`skipFailedStep`)."
+    }
+  ]
+}

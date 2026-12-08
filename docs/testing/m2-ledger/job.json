@@ -1,0 +1,23 @@
+{
+  "area": "job",
+  "operations": [
+    {
+      "name": "job.cancel",
+      "status": "selective",
+      "slice": "M2",
+      "reason": "`pacer-task-ops::job_ops` reads `state/jobs/<id>.json` with the `pacer-lifecycle::jobs` helpers: id validation, `list` pruning of expired jobs and ICU-sorted output. `cancel` marks a running job `endedAt` and writes the file privately; the TypeScript job owner polls its file, so the write cancels across processes. Rust then publishes the redacted `job` entity event (`redactEndpointError` and email redaction). Job files whose shapes the TypeScript reader treats differently (non-object JSON, non-number `startedAt` or `endedAt`, unreadable directory) forward. Parity: `test/native-job-strategy-setup-parity.test.ts`."
+    },
+    {
+      "name": "job.get",
+      "status": "selective",
+      "slice": "M2",
+      "reason": "`pacer-task-ops::job_ops` reads `state/jobs/<id>.json` with the `pacer-lifecycle::jobs` helpers: id validation, `list` pruning of expired jobs and ICU-sorted output. `cancel` marks a running job `endedAt` and writes the file privately; the TypeScript job owner polls its file, so the write cancels across processes. Rust then publishes the redacted `job` entity event (`redactEndpointError` and email redaction). Job files whose shapes the TypeScript reader treats differently (non-object JSON, non-number `startedAt` or `endedAt`, unreadable directory) forward. Parity: `test/native-job-strategy-setup-parity.test.ts`."
+    },
+    {
+      "name": "job.list",
+      "status": "selective",
+      "slice": "M2",
+      "reason": "`pacer-task-ops::job_ops` reads `state/jobs/<id>.json` with the `pacer-lifecycle::jobs` helpers: id validation, `list` pruning of expired jobs and ICU-sorted output. `cancel` marks a running job `endedAt` and writes the file privately; the TypeScript job owner polls its file, so the write cancels across processes. Rust then publishes the redacted `job` entity event (`redactEndpointError` and email redaction). Job files whose shapes the TypeScript reader treats differently (non-object JSON, non-number `startedAt` or `endedAt`, unreadable directory) forward. Parity: `test/native-job-strategy-setup-parity.test.ts`."
+    }
+  ]
+}

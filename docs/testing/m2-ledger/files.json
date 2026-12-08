@@ -1,0 +1,11 @@
+{
+  "area": "files",
+  "operations": [
+    {
+      "name": "files.search",
+      "status": "native",
+      "slice": "P8",
+      "reason": "`pacer-lifecycle::files_search` owns the whole operation with no Core bridge: zod-equivalent validation, the executor/work-grant refusal (`isExecutorSession` including Orca worktree names from the active strategy), the read-only registry listing with its own stale-while-revalidate path probe, bounded `git ls-files` / running-task `git diff --name-only` with the scrubbed git environment, 5 s listing caches, UTF-16 matching/ranking, and symlink-safe sizes. The path probe starts cold per process, so a missing repository reads as `error` until a probe has seen it, as on a fresh TypeScript core. When several running tasks change one path, `changedBy` follows task id order (TypeScript follows git completion order). The registry is always read natively, including the shapes `repo.list` forwards, so `files.search` searches fewer or none of their repositories: entries TypeScript fails on with a `TypeError` (a `null` entry, a non-string `key`) and relative entry paths are skipped; a registry with lone surrogates or nesting past the depth limit lists nothing; a NaN-inconsistent `lastUsed` order is left unsorted, which can change which repositories survive the repository limit; a FIFO registry lists nothing where TypeScript hangs. `test/files-search-parity.test.ts` compares both runtimes byte for byte. `PACER_FORWARD_OPS` remains the escape hatch."
+    }
+  ]
+}

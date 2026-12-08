@@ -1,0 +1,47 @@
+{
+  "area": "strategy",
+  "operations": [
+    {
+      "name": "strategy.build",
+      "status": "native",
+      "slice": "M2",
+      "reason": "Rust (`pacer-config-ops::strategy_build_ops`) validates params with Zod issue text, loads the planner and base strategy, owns the prompt template, `request_id` idempotency under the `strategy-build-<id>` lock, the intent and prompt files under `link/sessions` (atomic 0600 writes, seven-day cleanup) and the `strategy-build` alert. Two effects stay on Core through the setup effects bridge (`/_internal/setup-effects`, `_internal.setup.effects`): `status_text` renders `renderText(computeStatus)` from in-process status caches and plugin readings, and `strategy_terminal` opens the terminal (desktop work admission, `openInTerminal`, the app's built-in PTY for cookie callers). Core builds the agent argv (`strategyArgv`, including cursor-agent `--trust`) from the prompt file Rust wrote and validated IDs, never from a caller-supplied command. Forwarded while `PACER_WORK_GRANT` is set. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "strategy.list",
+      "status": "native",
+      "slice": "P2-B",
+      "reason": "`src/api/ops.ts` remains the reference and forward fallback via `PACER_FORWARD_OPS`; reads reuse `pacer-config` `list_strategy_reads` / `show_strategy`."
+    },
+    {
+      "name": "strategy.preview",
+      "status": "selective",
+      "slice": "M2",
+      "reason": "`pacer-config::strategy_write::preview_draft` applies the draft to the current `strategy.yaml` text without writing, then reports the Bun YAML bytes, schema problems and `summary`. `pacer-config-ops::strategy_preview_ops` ranks each strategy with `usage_broker::routing_status` over its own usage-broker rows: it sends the draft as the additive `draft` param of `/_internal/status-broker-parts` / `_internal.status-broker.parts` (M2 wave 4), and Core runs `preview`'s two read-only `computeStatus` calls, which share one readings map, and returns `{current, draft}` rows (`errors` instead of `draft` when the draft's status fails). So a valid draft that changes provider inputs (`planner`, accounts, runners or `providers` through another source strategy, or pacing thresholds and reserve) stays native. A missing or schema-invalid current strategy answers natively with `invalid_input`, the `loadStrategy` message and the `strategyAction` hint. Other current strategies also forward: one whose load error carries Bun or Node text (a YAML syntax error, including an empty document, or an I/O error such as a directory, an unreadable or a non-UTF-8 file), and one whose `active` name `path.join` resolves to a different path (`.`, `..`, repeated separators, or an absolute name, which Rust's `Path::join` would read outside the home). One whose text Bun's YAML reader reads, or may read, differently forwards too: tabs, document markers after the first line, merge keys, `__proto__` keys, anchors, or block or tag indicators next to flow collections. The same text check applies to the draft's listed source strategy. Parity: `test/native-job-strategy-setup-parity.test.ts` and `test/native-project-strategy-parity.test.ts`, whose YAML corpus covers both sides of that check."
+    },
+    {
+      "name": "strategy.remove",
+      "status": "native",
+      "slice": "P2-C",
+      "reason": "`src/api/ops.ts` remains the reference and forward fallback; native effects use `pacer-config` and the P3-B publisher."
+    },
+    {
+      "name": "strategy.save",
+      "status": "native",
+      "slice": "P2-C",
+      "reason": "`src/api/ops.ts` remains the reference and forward fallback; native effects use `pacer-config` and the P3-B publisher."
+    },
+    {
+      "name": "strategy.show",
+      "status": "native",
+      "slice": "P2-B",
+      "reason": "`src/api/ops.ts` remains the reference and forward fallback via `PACER_FORWARD_OPS`; reads reuse `pacer-config` `list_strategy_reads` / `show_strategy`."
+    },
+    {
+      "name": "strategy.use",
+      "status": "native",
+      "slice": "P2-C",
+      "reason": "`src/api/ops.ts` remains the reference and forward fallback; native effects use `pacer-config` and the P3-B publisher."
+    }
+  ]
+}

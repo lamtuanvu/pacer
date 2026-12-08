@@ -1,0 +1,17 @@
+{
+  "area": "delegation",
+  "operations": [
+    {
+      "name": "delegation.pause",
+      "status": "native",
+      "slice": "P5",
+      "reason": "`pacer-engine::pause` writes `state/pause.json`, publishes the `pause` event, appends activity, then publishes the `delegation` config area. No usage broker. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "delegation.resume",
+      "status": "native",
+      "slice": "P5",
+      "reason": "`pacer-engine::pause` writes `state/pause.json`, publishes the `pause` event, appends activity, then publishes the `delegation` config area. No usage broker. `PACER_FORWARD_OPS` remains the escape hatch."
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "area": "workflow",
+  "operations": [
+    {
+      "name": "workflow.add",
+      "status": "forwarded",
+      "reason": "`addDefinition` writes an immutable `workflow_defs` version in the task store; same id@version with different source is TS's `conflict`."
+    },
+    {
+      "name": "workflow.list",
+      "status": "forwarded",
+      "reason": "Reads `workflow_defs` rows through `listDefinitions`."
+    },
+    {
+      "name": "workflow.validate",
+      "status": "forwarded",
+      "reason": "`src/api/ops-workflow.ts` parses and structurally validates the file text over `src/workflow/parse.ts` and `src/workflow/validate.ts`; no stored state."
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "area": "version",
+  "operations": [
+    {
+      "name": "version.get",
+      "status": "native",
+      "slice": "P9",
+      "reason": "Package and protocol metadata from `PACER_BUILD_VERSION` / workspace `package.json` and the frozen v3 protocol string. Login-service install/running status remains on `service.status`. `PACER_FORWARD_OPS` remains the escape hatch."
+    }
+  ]
+}

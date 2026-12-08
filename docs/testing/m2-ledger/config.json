@@ -1,0 +1,17 @@
+{
+  "area": "config",
+  "operations": [
+    {
+      "name": "config.get",
+      "status": "native",
+      "slice": "P2",
+      "reason": "Pure keys/sources via `pacer_config::settings::get_settings`; Core supplies filtered terminal choices, machine guard/slots and planner candidates through `/_internal/config-host-parts` (serve) or `_internal.config-host.parts` (stdio, sealed by the door's config-sync key). TypeScript still owns terminal detection, slot sampling and planner discovery. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "config.set",
+      "status": "selective",
+      "slice": "P2-E",
+      "reason": "All keys use `pacer_config::settings::set_setting` plus the P3-B publisher, with the per-process in-flight key guard. Planner refusals, planner with `integrations: \"skip\"`, an unchanged planner with `install`, backend refusals, backend `direct` and any backend value with `PACER_BACKEND` set are native. Residual forwarding: a changed planner with `integrations: \"install\"` (integration install and rollback, wave 10) and backend `orca` without `PACER_BACKEND` (Orca readiness probe, wave 3). The in-flight guard is per front-door process and does not span native and forwarded edits (the TypeScript core keeps its own `pendingEdits`); each side's file-changed check still prevents silent overwrites. If the planner changes between the forward decision and the native write, the native reply is TypeScript's `conflict` \"Strategy changed during edit\". HTTP bodies serde_json rejects (a BOM, unpaired surrogate escapes, invalid UTF-8, numbers past the f64 range) are forwarded unchanged through `forwards_undecodable_body`, as stdio already forwards such lines. `PACER_FORWARD_OPS` remains the escape hatch."
+    }
+  ]
+}

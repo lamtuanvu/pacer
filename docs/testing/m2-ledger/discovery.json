@@ -1,0 +1,35 @@
+{
+  "area": "discovery",
+  "operations": [
+    {
+      "name": "discovery.list",
+      "status": "selective",
+      "slice": "M2",
+      "reason": "`pacer-discovery-ops::network` ports `currentNetwork` (`src/discovery/network.ts`): the darwin `route`/`arp`/`ipconfig`/`networksetup` and Linux `ip`/`nmcli` probes bounded to three seconds, the `pacer-network/v2` key digest, and the per-process last-network fallback and 10-minute sighting memory for continuation. `pacer-discovery-ops::network_ops` owns the `readState` merge, the corrupt-file warning, network/alias lookup, the found-machine list (cap 100) and the radio availability clock (30 seconds since the last `/_internal/discovery/config` contact recorded by the Rust front door). The server composes the advertised machine name from `pacer-machine-identity`. State files TypeScript would trip over (non-object network entries, non-list aliases, found machines without numeric `lastSeen` or string `discoveryId`) or that do not parse as JSON selectively forward. Residual: Rust and TypeScript each keep their own sighting memory, so the first probe after a front-door restart cannot continue an entry a TypeScript probe saw. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "discovery.network.get",
+      "status": "selective",
+      "slice": "M2",
+      "reason": "`pacer-discovery-ops::network` ports `currentNetwork` (`src/discovery/network.ts`): the darwin `route`/`arp`/`ipconfig`/`networksetup` and Linux `ip`/`nmcli` probes bounded to three seconds, the `pacer-network/v2` key digest, and the per-process last-network fallback and 10-minute sighting memory for continuation. `pacer-discovery-ops::network_ops` owns the `readState` merge, the corrupt-file warning, network/alias lookup, the found-machine list (cap 100) and the radio availability clock (30 seconds since the last `/_internal/discovery/config` contact recorded by the Rust front door). The server composes the advertised machine name from `pacer-machine-identity`. State files TypeScript would trip over (non-object network entries, non-list aliases, found machines without numeric `lastSeen` or string `discoveryId`) or that do not parse as JSON selectively forward. Residual: Rust and TypeScript each keep their own sighting memory, so the first probe after a front-door restart cannot continue an entry a TypeScript probe saw. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "discovery.network.set",
+      "status": "selective",
+      "slice": "M2",
+      "reason": "Same probe and state ownership as `discovery.network.get`: the locked (`discovery` lock) `networksRev` check, label/advertise update or new entry with a fresh base32 `discoveryId`, `JSON.stringify(…, null, 2)` bytes through the private atomic writer, then the `discovery` config publication and the `network.get` result. Forwards on the same state shapes as the reads."
+    },
+    {
+      "name": "discovery.respond",
+      "status": "selective",
+      "slice": "P8 discovery writes",
+      "reason": "Rust owns the locked (`discovery` lock) read-modify-write of `discovery/state.json`: the `readState` merge and fail-closed corrupt documents, `networksRev` conflict, `rev`/`networksRev` bumps, `JSON.stringify(…, null, 2)` bytes through the private atomic writer, then the `discovery` config publication. `respond` handles `later` (wall-clock seconds plus 7 days), `ignore` and `mute-network`. `respond` `pair` (pairing plugin hand-over) and state files Rust cannot rewrite byte-for-byte (unreadable or unparsable text, non-integer or unsafe numbers, array-index or `__proto__` keys, non-object `networks`/`silenced`/`seen`, non-number revisions, odd found-machine or network entries) selectively forward to TypeScript. Executor refusal stays in the CLI caller policy, as for TypeScript API callers. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "discovery.set",
+      "status": "selective",
+      "slice": "P8 discovery writes",
+      "reason": "Rust owns the locked (`discovery` lock) read-modify-write of `discovery/state.json`: the `readState` merge and fail-closed corrupt documents, `networksRev` conflict, `rev`/`networksRev` bumps, `JSON.stringify(…, null, 2)` bytes through the private atomic writer, then the `discovery` config publication. `respond` handles `later` (wall-clock seconds plus 7 days), `ignore` and `mute-network`. `respond` `pair` (pairing plugin hand-over) and state files Rust cannot rewrite byte-for-byte (unreadable or unparsable text, non-integer or unsafe numbers, array-index or `__proto__` keys, non-object `networks`/`silenced`/`seen`, non-number revisions, odd found-machine or network entries) selectively forward to TypeScript. Executor refusal stays in the CLI caller policy, as for TypeScript API callers. `PACER_FORWARD_OPS` remains the escape hatch."
+    }
+  ]
+}

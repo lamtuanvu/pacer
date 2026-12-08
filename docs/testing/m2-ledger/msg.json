@@ -1,0 +1,53 @@
+{
+  "area": "msg",
+  "operations": [
+    {
+      "name": "msg.close",
+      "status": "selective",
+      "slice": "M2 message writes",
+      "reason": "Rust checks parent, tree-origin or human authorization (`parentOf`, `rootOf` over `work_nodes` and task origins) and sets `msgClosed` on the task record (locked update, `rev` + 1); no review verdict. The best-effort `autoCleanTask` worktree release selectively forwards through the existing task auto-clean bridge (`/_internal/task-auto-clean`, `_internal.task-auto-clean`). Parity: `test/native-msg-writes-parity.test.ts`."
+    },
+    {
+      "name": "msg.confirm",
+      "status": "selective",
+      "slice": "M2 message writes",
+      "reason": "Human-only (stdio callers are never human); Rust releases the held message (`confirmHeld`) and delivers it: `pull` natively for a non-task recipient, otherwise the `deliver` effect through the Core bridge as in `msg.send`. Parity: `test/native-msg-writes-parity.test.ts`."
+    },
+    {
+      "name": "msg.inbox",
+      "status": "selective",
+      "slice": "P6",
+      "reason": "`pacer_store::messages` reads the `messages` table and work/task parent links in `tasks.db` (`store.inbox`, `store.thread`); Rust resolves the caller participant as `callerParticipant` does (executor env or own-worktree cwd, app cookie, planner env, bearer plus valid `X-Pacer-Session`, `external:local`) and applies the `assertCanRead` root check for `msg.log`. Work-grant and enforcement-token callers, and Orca worktree cwds outside an executor session, selectively forward to TypeScript (`authorizeWorkOperation`, Orca workspace probe). `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "msg.log",
+      "status": "selective",
+      "slice": "P6",
+      "reason": "`pacer_store::messages` reads the `messages` table and work/task parent links in `tasks.db` (`store.inbox`, `store.thread`); Rust resolves the caller participant as `callerParticipant` does (executor env or own-worktree cwd, app cookie, planner env, bearer plus valid `X-Pacer-Session`, `external:local`) and applies the `assertCanRead` root check for `msg.log`. Work-grant and enforcement-token callers, and Orca worktree cwds outside an executor session, selectively forward to TypeScript (`authorizeWorkOperation`, Orca workspace probe). `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "msg.policy",
+      "status": "selective",
+      "slice": "P6",
+      "reason": "`pacer-messaging-ops::policy` computes `effectivePolicy` (the strategy messaging section via `pacer_config::strategy::load_strategy`, Zod defaults when the strategy is missing or invalid, rules normalized to schema key order; then the root task's `messaging` override, the repository's `project-messaging.json` entry, global rules and the default rules) and `checkSend` for a hypothetical send (relation, top position, rule matching including grants, repo and executor conditions, the per-minute cap over `messages`, and `confirm` holds), reporting refusals as `check: {decision: \"deny\", error}`. The op takes no repository path, so no repo resolution is forwarded. Work-grant and enforcement-token callers selectively forward (`authorizeWorkOperation`), as does an unreadable or invalid `project-messaging.json`, because its `projectError` carries Node and Zod details only the TypeScript reader produces. Accepted residual: a task-store failure during the check is an op-level `internal` error, as for the native message reads, where TypeScript reports `String(e)` inside `check`. Parity: `test/native-msg-policy-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "msg.read",
+      "status": "selective",
+      "slice": "P6",
+      "reason": "Same caller resolution and forwards as `msg.inbox`; Rust marks receipts read in one immediate transaction (`store.markRead`, millisecond `read_at`). `human` callers selectively forward because TypeScript publishes task and attention events for read receipts (`publishTaskMessages`). `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "msg.send",
+      "status": "selective",
+      "slice": "M2 message writes",
+      "reason": "`pacer-messaging-ops::msg_writes` owns `sendMessage` up to the turn: Zod params, the nudge, answer and empty-body (`trim`) refusals, caller resolution as `msg.inbox`, the request-id retry with its fingerprint (`byRequest`, `msg_request_mismatch`), `assertOpen` (closed node; cleaned worktree through `turnCapable` and `headlessTurnPath` over the strategy runners), `checkSend` (`policy::verdict` with UTF-8 bytes and its hints), the insert (`insertMessage`: millisecond `m-` ids and `createdAt`, `held` or `pending`), `recordAnswer` and its undo on the task record (only when the open question text and timestamp match the answered message), question receipts and the non-human `entity` outbox event. Effects use the private Core bridge (`/_internal/msg-effects` over HTTP, `_internal.msg.effects` sealed by the stdio sync key): `deliver` to a task recipient (project-policy admission, `beginTurn`, `spawnRunner`), and `notifyMessage` for a message to or from the human (`publishTaskMessages`). Non-task recipients are `pull` natively. Answer requests with a string `reply_to` and duplicate redeliveries of stored answers with a `reply_to` forward before native effects because Core owns live-session delivery and retry state. Native answer handling remains reachable for incoming answers without a string `reply_to` and stored answers without a `reply_to`; validation or the stored-message checks determine their outcome. Work-grant, enforcement-token and Orca-worktree callers forward through `msg_stays_forwarded`. Residuals: a Core bridge failure during delivery returns `unavailable` after the message is stored. The recorded answer stays when the task record shows the turn was started or queued (`pendingTurn`, or state `queued` or `running`), since a lost bridge reply can follow either; otherwise the question reopens. A retry with the same `request_id` redelivers a still-pending message and otherwise reports it as a duplicate. Over stdio the bridge call runs in the request loop (as `task.review` and `task.stop` do), so later lines on that connection wait for delivery admission. A store without `work_nodes` reads as unmanaged where `getWork` would create the dispatch tables. Parity: `test/native-msg-writes-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "msg.wait",
+      "status": "selective",
+      "slice": "M2 message writes",
+      "reason": "Rust polls the persisted `messages` table every 500 ms until `timeout_s` (default 600, max 3000), applies the `reply_to` filter (the reply itself, or the recipient's later report, answer or question), marks the hits read with wall-clock millisecond receipts and returns the current rows. Over stdio the first check runs as the request arrives, as in TypeScript, and a blocking wait runs beside the request loop so later requests on the connection are answered; EOF drains open waits. A human caller (HTTP cookie or TUI session only) publishes its receipts through the Core bridge (`publishTaskMessages`). Same forwards as `msg.inbox`. Parity: `test/native-msg-writes-parity.test.ts`."
+    }
+  ]
+}

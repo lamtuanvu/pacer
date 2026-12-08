@@ -1,0 +1,17 @@
+{
+  "area": "update",
+  "operations": [
+    {
+      "name": "update.apply",
+      "status": "selective",
+      "slice": "M2 service and agent",
+      "reason": "`pacer-update::apply` owns the `parseOpParams` refusals (executor upgrade refusal, then the enforcement identity) and the empty schema. A valid request sends one `{kind: \"apply\"}` effect over HTTP through the Core effects bridge (`/_internal/update-effects`, no deadline), where Core runs the install-method preflight (package-manager and source installs are refused) and starts the shared `update.apply` job (download, verify, replace, refresh integrations, restart; `applyUpdate` in `src/api/ops.ts`). Work-grant callers and a task worktree as the process directory selectively forward. Over stdio the refusals are answered natively and an admitted request is forwarded unchanged to the Core child. Parity: `test/native-install-apply-parity.test.ts` (refusals, schema and the preflight refusal through the bridge); end to end: `test/native-install-apply-e2e.test.ts`, including a preflight held past the shortened test-ops bridge deadline that still answers with the job."
+    },
+    {
+      "name": "update.check",
+      "status": "selective",
+      "slice": "M2 service and agent",
+      "reason": "`pacer-update` owns the release feed check: enforcement refusal, `force` validation, the `update_check: false` opt-out, the cached feed read (`PACER_RELEASE_BASE`) and the cache write. A cached `latest` that is an array forwards, because only TypeScript reproduces its `String(array)` coercion. `PACER_FORWARD_OPS` remains the escape hatch."
+    }
+  ]
+}

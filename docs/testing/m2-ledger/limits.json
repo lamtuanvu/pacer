@@ -1,0 +1,23 @@
+{
+  "area": "limits",
+  "operations": [
+    {
+      "name": "limits.check",
+      "status": "native",
+      "slice": "P5c",
+      "reason": "Row projection via `pacer_engine::usage_broker::limits_check` once Core supplies `accounts` + `providers` through `/_internal/status-broker-parts` (serve) or `_internal.status-broker.parts` (stdio, sealed by the door's config-sync key). TypeScript still owns `computeStatus` / plugin readings. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "limits.refresh",
+      "status": "selective",
+      "slice": "M2 service and agent",
+      "reason": "`pacer-config-ops::limits_refresh_ops` owns the enforcement refusal, the Zod `account` issue text, the `Unknown account` error with its hint and the reply for accounts without a refresh source (`usageRefreshCapability` is `unavailable`: reactive, unmetered and unknown usage), which `refreshAccountUsage` answers as `unsupported` before any usage read. With no `account`, rows follow `Object.keys` order (integer-index names first). Any account a provider command, Ark CLI or passive Claude log must read selectively forwards, because those reads run the usage plugins and the per-process pending and automatic-throttle maps; an unloadable strategy and `Object.prototype` names (`constructor`, `__proto__`, ...) also forward. Residual: a native reply does not call the HTTP `usageRefreshDone` status rebuild; nothing it reports changed usage. Parity: `test/native-agent-limits-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "limits.report",
+      "status": "native",
+      "slice": "P5",
+      "reason": "Resolves the runner through `pacer-config`, marks `exhausted.json` + evidence via `pacer-engine::exhausted` (manual). No publish."
+    }
+  ]
+}

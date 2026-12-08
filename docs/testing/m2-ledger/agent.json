@@ -1,0 +1,35 @@
+{
+  "area": "agent",
+  "operations": [
+    {
+      "name": "agent.connect",
+      "status": "selective",
+      "slice": "M2 agent",
+      "reason": "`pacer_install::agent_ops` owns the `parseOpParams` refusals (`PACER_ROLE=executor` refusal, then the assistant-grant and enforcement identities) and the Zod issues byte-identically: `agent.connect` is `{agent, consent?, preview_revision?}` (checking `consent` and `preview_revision` when present), `agent.disconnect` is `{agent}`, stripping unknown keys like `consent` unvalidated. Both then forward the admitted request to Core: the consent-gated file writes and recorded undo (`setup.agentConnect`, `agentDisconnect`) come from the planner plugin (`planner.preview` and install capabilities, ARCH-12) through the TypeScript plugin host and install transaction. Over HTTP an admitted request crosses the Core effects bridge (`/_internal/agent-effects`, `{\"kind\":\"connect\"|\"disconnect\",\"params\":<original>}`, no deadline); over stdio it is forwarded unchanged. Work-grant callers and a pacer or Orca task worktree as the process directory selectively forward. Parity: `test/native-agent-parity.test.ts`; end to end: `test/native-agent-e2e.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "agent.detect",
+      "status": "selective",
+      "slice": "M2 service and agent",
+      "reason": "`pacer-install` owns the host half of `detectAgents`: the Zod `host` issue text, the enforcement refusal, the `AGENT_BINS` probe on the service `PATH` and the hour-long `cache/agent-detect-<sha256>.json` read keyed by `JSON.stringify([binaries, PATH, host])`; a fresh entry is answered natively. A miss, an expired or future entry, an entry without `rows`, or a relative process `PATH` entry selectively forwards, because interpreting the agent CLIs is the planner plugin's `planner.detect` capability (ARCH-12) in the TypeScript plugin host, which also writes the cache. Residual: if the entry disappears between the forward decision and the handler, the reply is `unavailable` with a retry hint. Parity: `test/native-agent-limits-parity.test.ts`."
+    },
+    {
+      "name": "agent.disconnect",
+      "status": "selective",
+      "slice": "M2 agent",
+      "reason": "`pacer_install::agent_ops` owns the `parseOpParams` refusals (`PACER_ROLE=executor` refusal, then the assistant-grant and enforcement identities) and the Zod issues byte-identically: `agent.connect` is `{agent, consent?, preview_revision?}` (checking `consent` and `preview_revision` when present), `agent.disconnect` is `{agent}`, stripping unknown keys like `consent` unvalidated. Both then forward the admitted request to Core: the consent-gated file writes and recorded undo (`setup.agentConnect`, `agentDisconnect`) come from the planner plugin (`planner.preview` and install capabilities, ARCH-12) through the TypeScript plugin host and install transaction. Over HTTP an admitted request crosses the Core effects bridge (`/_internal/agent-effects`, `{\"kind\":\"connect\"|\"disconnect\",\"params\":<original>}`, no deadline); over stdio it is forwarded unchanged. Work-grant callers and a pacer or Orca task worktree as the process directory selectively forward. Parity: `test/native-agent-parity.test.ts`; end to end: `test/native-agent-e2e.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "agent.preview",
+      "status": "selective",
+      "slice": "M2 agent",
+      "reason": "`pacer_install::agent_ops` owns the `parseOpParams` refusals (this op skips the executor check) and the `{agent}` Zod issue, byte-identically with TypeScript's `z.object({agent})`, which strips unknown keys like `consent` unvalidated, then forwards the admitted request to the planner plugin in Core: the preview is `planner.preview`'s file plan, which has no host fallback (ARCH-12) and lives only in the TypeScript plugin host. Over HTTP an admitted request crosses the private Core effects bridge (`/_internal/agent-effects`, `{\"request\":{\"kind\":\"preview\",\"params\":<original>}}`, no front-door deadline); over stdio it is forwarded unchanged to the Core child. Work-grant callers and a pacer or Orca task worktree as the process directory selectively forward. Parity: `test/native-agent-parity.test.ts`; end to end: `test/native-agent-e2e.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "agent.undo",
+      "status": "selective",
+      "slice": "M2 agent",
+      "reason": "`pacer_install::agent_ops` owns the `parseOpParams` refusals (`PACER_ROLE=executor` refusal, then the assistant-grant and enforcement identities) and the same Zod issues byte-identically, then forwards the admitted request to Core: undo restores the files changed by the most recent connect from its recorded snapshot and shares the planner-plugin install transaction with `agent.connect` (`setup.agentUndo`), which only the TypeScript plugin host runs. Over HTTP an admitted request crosses the Core effects bridge (`/_internal/agent-effects`, `{\"kind\":\"undo\",\"params\":<original>}`, no deadline); over stdio it is forwarded unchanged. Work-grant callers and a pacer or Orca task worktree as the process directory selectively forward. Parity: `test/native-agent-parity.test.ts`; end to end: `test/native-agent-e2e.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+    }
+  ]
+}

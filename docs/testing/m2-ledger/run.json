@@ -1,0 +1,80 @@
+{
+  "area": "run",
+  "operations": [
+    {
+      "name": "run.answer",
+      "status": "forwarded",
+      "reason": "`answerHumanStep` settles a waiting human step at `expect_rev` and advances the run's edges."
+    },
+    {
+      "name": "run.choose",
+      "status": "forwarded",
+      "reason": "Grant op: start a child run for a `choose_workflow` step."
+    },
+    {
+      "name": "run.cleanup",
+      "status": "forwarded",
+      "reason": "Person-only local cleanup (`cleanupRun`); never touches remotes."
+    },
+    {
+      "name": "run.decide",
+      "status": "forwarded",
+      "reason": "Grant op: answer an `auto` human step when auto mode is on; never a `must` step."
+    },
+    {
+      "name": "run.get",
+      "status": "forwarded",
+      "reason": "Reads the `workflow_runs` row and its `workflow_steps` instances."
+    },
+    {
+      "name": "run.list",
+      "status": "forwarded",
+      "reason": "Reads `workflow_runs`, optionally filtered by status."
+    },
+    {
+      "name": "run.publish",
+      "status": "forwarded",
+      "reason": "Gated push + `gh pr create` (`publishRun`); person or live run grant for this run."
+    },
+    {
+      "name": "run.retry_orchestrator",
+      "status": "forwarded",
+      "reason": "Person-only: clear a blocked orchestrator after repeated failures so the next tick can start a turn."
+    },
+    {
+      "name": "run.set_auto",
+      "status": "forwarded",
+      "reason": "Person-only auto mode and strict_steps overrides (`src/workflow/auto.ts`)."
+    },
+    {
+      "name": "run.set_budget",
+      "status": "forwarded",
+      "reason": "Person-only per-run orchestrator/message budgets (`src/workflow/budget.ts`)."
+    },
+    {
+      "name": "run.set_planner",
+      "status": "forwarded",
+      "reason": "Queues a planner switch for the next turn; recorded as a decision. Clears a non-budget orchestrator block."
+    },
+    {
+      "name": "run.start",
+      "status": "forwarded",
+      "reason": "`startRun` in `src/workflow/engine.ts` creates the `workflow_runs` row and delegates the entry step as an ordinary task; executor sessions are refused (`assertCallerCanInvoke`)."
+    },
+    {
+      "name": "run.stop",
+      "status": "forwarded",
+      "reason": "`stopRun` stops running step tasks through the `task.stop` op path and marks the run stopped at `expect_rev`."
+    },
+    {
+      "name": "run.submit_graph",
+      "status": "forwarded",
+      "reason": "Grant op: submit a generated graph for a waiting `generate` step (`submitGraph`); validation errors count toward retries."
+    },
+    {
+      "name": "run.sync_base",
+      "status": "forwarded",
+      "reason": "Merge the base tip into the run branch (`syncBase`); person or live run grant for this run."
+    }
+  ]
+}

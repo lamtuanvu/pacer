@@ -1,0 +1,59 @@
+{
+  "area": "account",
+  "operations": [
+    {
+      "name": "account.add",
+      "status": "selective",
+      "slice": "M2 accounts",
+      "reason": "Managed endpoints (`src/core/endpoints.ts` `save`): `account.add` with `kind: endpoint` and `test: false`, `account.edit` and `account.adopt` without `test: true`, all without a `key` param. Rust owns the name, usage and key-source checks, the connection, budget, quota source, OpenCode runner models and the `opencode#<name>` runner and default route in one validated strategy edit, the `endpoints/state.json` reset (private atomic write), `adoptEndpoint`'s read of the external provider's `baseURL` and model ids from `~/.config/opencode/opencode.json` (never `options.apiKey`), and the reply row with key presence (`env:`, `file`, and `security find-generic-password` without `-w` for `keychain`; no key is read). Errors are redacted as `redactEndpointMessage` does. Claude, Codex, Orca and `source: opencode` adds (their reply embeds the plugin usage row of `account.list`), key writes, test tasks, malformed params, prototype-key names, an unloadable strategy, an unreadable or non-JSON `state.json`, and external provider files with non-object `models` or prototype-key providers forward. Residual: the endpoint-plugin sync runs after the endpoint state write and keychain presence check, where TypeScript synced right after the strategy edit."
+    },
+    {
+      "name": "account.adopt",
+      "status": "selective",
+      "slice": "M2 accounts",
+      "reason": "Managed endpoints (`src/core/endpoints.ts` `save`): `account.add` with `kind: endpoint` and `test: false`, `account.edit` and `account.adopt` without `test: true`, all without a `key` param. Rust owns the name, usage and key-source checks, the connection, budget, quota source, OpenCode runner models and the `opencode#<name>` runner and default route in one validated strategy edit, the `endpoints/state.json` reset (private atomic write), `adoptEndpoint`'s read of the external provider's `baseURL` and model ids from `~/.config/opencode/opencode.json` (never `options.apiKey`), and the reply row with key presence (`env:`, `file`, and `security find-generic-password` without `-w` for `keychain`; no key is read). Errors are redacted as `redactEndpointMessage` does. Claude, Codex, Orca and `source: opencode` adds (their reply embeds the plugin usage row of `account.list`), key writes, test tasks, malformed params, prototype-key names, an unloadable strategy, an unreadable or non-JSON `state.json`, and external provider files with non-object `models` or prototype-key providers forward. Residual: the endpoint-plugin sync runs after the endpoint state write and keychain presence check, where TypeScript synced right after the strategy edit."
+    },
+    {
+      "name": "account.edit",
+      "status": "selective",
+      "slice": "M2 accounts",
+      "reason": "Managed endpoints (`src/core/endpoints.ts` `save`): `account.add` with `kind: endpoint` and `test: false`, `account.edit` and `account.adopt` without `test: true`, all without a `key` param. Rust owns the name, usage and key-source checks, the connection, budget, quota source, OpenCode runner models and the `opencode#<name>` runner and default route in one validated strategy edit, the `endpoints/state.json` reset (private atomic write), `adoptEndpoint`'s read of the external provider's `baseURL` and model ids from `~/.config/opencode/opencode.json` (never `options.apiKey`), and the reply row with key presence (`env:`, `file`, and `security find-generic-password` without `-w` for `keychain`; no key is read). Errors are redacted as `redactEndpointMessage` does. Claude, Codex, Orca and `source: opencode` adds (their reply embeds the plugin usage row of `account.list`), key writes, test tasks, malformed params, prototype-key names, an unloadable strategy, an unreadable or non-JSON `state.json`, and external provider files with non-object `models` or prototype-key providers forward. Residual: the endpoint-plugin sync runs after the endpoint state write and keychain presence check, where TypeScript synced right after the strategy edit."
+    },
+    {
+      "name": "account.list",
+      "status": "selective",
+      "slice": "M2 accounts",
+      "reason": "`pacer-account-ops::account_list_ops` composes every row of `accounts.list` (`src/core/accounts.ts`): the loaded account fields in `AccountCfg` order and `Object.keys` account order, the sorted `runners` and `executors`, the planner and in-use `locked` text, `folder` (`accountFolder`, including Orca homes), `runnable`, `usageCheck` (`accountUsageCapability` over `pacer_engine::usage_refresh`), the Claude and Codex `signin_command` with `shq` quoting, and the `publicValue` email redaction. The reads that need the TypeScript plugin host, the Orca CLI or login probes come from a fixed Core bridge (`/_internal/account-list-parts` over HTTP, `_internal.account-list.parts` sealed by the stdio sync key, `src/api/account-list-bridge.ts`): per account the Orca label, the sign-in state (`accountSignIn`, `accountAuthFailure`), the `readAccountUsage` reading with `markFreshness`, and the `endpointRow` fields. TypeScript `list` reads the same parts through `accountListPart`. Params that are not an object, work-grant callers (the bridge refuses them) and strategy files TypeScript reports in its own parser's words forward; an enforcement identity is refused natively. The bridge returns the exact strategy text (with its path and name) its parts were read against (`loadStrategySnapshot`), and Rust composes the rows by parsing that text (`pacer_config::strategy::parse_strategy`), never its own read of the file, so a concurrent edit or same-name recreate cannot mix two snapshots; parts that do not cover the parsed accounts are refused as an invalid bridge response. Parity: `test/native-account-list-parity.test.ts` (stdio and HTTP). `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "account.models",
+      "status": "selective",
+      "slice": "M2 accounts",
+      "reason": "`pacer-account-ops` refuses natively when the named account is not a configured endpoint, when `account.models` has no base URL, and when an `env:` or `file` key source has no key (unset variable, missing or empty key file). Model discovery (supplied or stored key, including every `keychain` source) and the endpoint test task in a temporary git repo forward."
+    },
+    {
+      "name": "account.remove",
+      "status": "selective",
+      "slice": "M2 accounts",
+      "reason": "`pacer-account-ops` owns `accounts.remove` (`src/core/accounts.ts`): legacy strategy migration, `unknown account` and `in use` refusals, the `deletionHome` checks (pacer-managed source, symlinked, root, protected and shared folders, including other accounts' Orca and pacer homes), the `accounts` mapping removal in one validated strategy edit, evidence retirement (`state/evidence/<identity>.json` under the `evidence-<identity>` lock, the SHA-256 identity of `accountEvidenceScope` with ICU-collated host rows) and the home deletion. The `accounts` config publication and the endpoint-plugin sync follow as for `runner.set`. Malformed params, prototype-key names and strategy files TypeScript reports in its own parser's words forward. Residual: the endpoint-plugin sync runs after the evidence retirement and home deletion, where TypeScript synced right after the strategy edit."
+    },
+    {
+      "name": "account.signin",
+      "status": "selective",
+      "slice": "M2 accounts",
+      "reason": "`pacer-account-ops::account_list_ops` refuses natively as `accounts.signin` does before it opens the login: `unknown account` (`invalid_input`), an account kind without a supported login and an Orca account whose folder is missing (`not_allowed`). Opening the login in a terminal, tmux, Orca or built-in target (or returning the headless command) and the ten-minute usage refresh after it forward, as do the interactive account-add and init flows, params outside the `{name, target?, request_id?}` branch (Zod issue text), prototype-key names and unloadable strategies. An enforcement identity is refused natively. Parity: `test/native-account-list-parity.test.ts`."
+    },
+    {
+      "name": "account.test",
+      "status": "selective",
+      "slice": "M2 accounts",
+      "reason": "`pacer-account-ops` refuses natively when the named account is not a configured endpoint, when `account.models` has no base URL, and when an `env:` or `file` key source has no key (unset variable, missing or empty key file). Model discovery (supplied or stored key, including every `keychain` source) and the endpoint test task in a temporary git repo forward."
+    },
+    {
+      "name": "account.usage.check",
+      "status": "selective",
+      "slice": "M2 accounts",
+      "reason": "`pacer-account-ops` refuses natively with `accountUsageCapability`'s outcomes: unknown accounts, unmetered accounts, accounts whose usage cannot be refreshed (`pacer_engine::usage_refresh::refresh_capability`), and Claude quota probes without consent. Starting the usage job (probe or refresh through plugin/CLI readers and `usageRefreshDone`) forwards."
+    }
+  ]
+}

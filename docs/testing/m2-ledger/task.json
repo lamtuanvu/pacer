@@ -1,0 +1,136 @@
+{
+  "area": "task",
+  "operations": [
+    {
+      "name": "task.answer",
+      "status": "selective",
+      "reason": "`pacer-task-ops::task_delegation_ops::admit` decides each request once on stdio and HTTP. Rust answers the enforcement-identity refusal (before the params are read), the Zod issues in schema key order with code-point lengths, and the executor refusals. `task.retry` and `task.answer` also answer an id that cannot name a task when the store proves it is not managed work, and `task.answer` the 2000 UTF-16 unit text check. `task.retry_all` replies natively when no id can name a task, skipping each one as TypeScript does. Residuals, forwarded unchanged so Core sees the caller's own body and auth: repository resolution, plugin policy, `prepareDelegate` admission (the P6f `delegate_admission` library is not yet the runtime path), work grants, messaging turns, `_run` spawn and supervision; managed work; a well-formed task id, because `retryTask` takes a desktop-update work lease that can refuse before the task is found missing; `base` (runs `git check-ref-format`) and `messaging` (own schema); fractional, exponent or unsafe numbers and HTTP bodies serde_json rejects; assistant-grant and work-grant callers; and any store Rust cannot read. Parity: `test/native-task-delegation-parity.test.ts` and `cargo test -p pacer-task-ops task_delegation`. `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (Selective)"
+    },
+    {
+      "name": "task.ask",
+      "status": "selective",
+      "reason": "`pacer-task-ops::task_delegation_ops` answers the enforcement-identity refusal, the Zod issues, `requireAskingExecutor`, the malformed id, the 1000 UTF-16 unit text check, and from the task record the unknown task, already-asked and not-running refusals. Those task-record refusals read the store unlocked (same class as the P6c/P6d store-only slices). Residual: a question that can be recorded is forwarded unchanged, because Core writes it under its `ask-{id}` lock, inserts the parent message and notifies. A store Rust cannot read is forwarded too. Parity: `test/native-task-delegation-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (Selective)"
+    },
+    {
+      "name": "task.attach",
+      "status": "selective",
+      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: live session viewers, session-host metadata, takeover and hand-back stay in Core (`src/session/service.ts`, `src/session/takeover.ts`). `task.hand_back` receives the caller identity through the bridge. The native vt100 replay gate remains **NO-GO**. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (Selective)"
+    },
+    {
+      "name": "task.delegate",
+      "status": "selective",
+      "reason": "`pacer-task-ops::task_delegation_ops::admit` decides each request once on stdio and HTTP. Rust answers the enforcement-identity refusal (before the params are read), the Zod issues in schema key order with code-point lengths, and the executor refusals. `task.retry` and `task.answer` also answer an id that cannot name a task when the store proves it is not managed work, and `task.answer` the 2000 UTF-16 unit text check. `task.retry_all` replies natively when no id can name a task, skipping each one as TypeScript does. Residuals, forwarded unchanged so Core sees the caller's own body and auth: repository resolution, plugin policy, `prepareDelegate` admission (the P6f `delegate_admission` library is not yet the runtime path), work grants, messaging turns, `_run` spawn and supervision; managed work; a well-formed task id, because `retryTask` takes a desktop-update work lease that can refuse before the task is found missing; `base` (runs `git check-ref-format`) and `messaging` (own schema); fractional, exponent or unsafe numbers and HTTP bodies serde_json rejects; assistant-grant and work-grant callers; and any store Rust cannot read. Parity: `test/native-task-delegation-parity.test.ts` and `cargo test -p pacer-task-ops task_delegation`. `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (Selective)"
+    },
+    {
+      "name": "task.diff",
+      "status": "native",
+      "slice": "P3-D",
+      "reason": "`pacer-lifecycle::task_diff` mirrors `src/tasks/diff.ts` git argv (`--literal-pathspecs`, merge-base, `-z` name-status/numstat, snapshot `diff.json` fallback, patch caps). Native serve/stdio runs git via `CommandGit`; TypeScript remains the forward fallback via `PACER_FORWARD_OPS`. Path-probe `markPathUnreachable` stays TypeScript-only until a git-read bridge is needed on macOS serve."
+    },
+    {
+      "name": "task.dismiss",
+      "status": "native",
+      "slice": "P3-D",
+      "reason": "`pacer-lifecycle::dismiss_tasks` + P3-B activity/task publication; Core supplies `autoCleanTask` through `/_internal/task-auto-clean` / `_internal.task-auto-clean` (stdio, sealed by the door's config-sync key). TypeScript remains the forward fallback via `PACER_FORWARD_OPS`."
+    },
+    {
+      "name": "task.get",
+      "status": "native",
+      "slice": "P3",
+      "reason": "Composed via `pacer_read_model::task_detail` plus Core enrichment through `/_internal/task-read-parts` / `_internal.task-read.parts` (session probe, git diffstat/branch, tokens, retry options, dispatch `work` / `managedSkip`, agent-check acceptance gating, activity timeline tail). TypeScript still owns git, usage broker reads and session lifecycle. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "task.hand_back",
+      "status": "selective",
+      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: live session viewers, session-host metadata, takeover and hand-back stay in Core (`src/session/service.ts`, `src/session/takeover.ts`). `task.hand_back` receives the caller identity through the bridge. The native vt100 replay gate remains **NO-GO**. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (Selective)"
+    },
+    {
+      "name": "task.list",
+      "status": "native",
+      "slice": "P3",
+      "reason": "Composed via `pacer_read_model::tasks::task_list_page` once Core supplies active sessions and runner liveness through `/_internal/session-probe-parts` (serve) or `_internal.session-probe.parts` (stdio, sealed by the door's config-sync key). TypeScript still owns session lifecycle and `pidAlive`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "task.log",
+      "status": "native",
+      "reason": "`src/api/ops.ts` is the forward fallback; `src/api/http.ts` uses it for follow mode SSE."
+    },
+    {
+      "name": "task.prune",
+      "status": "native",
+      "slice": "P3-D",
+      "reason": "Shared `TaskStore` retention helpers; TypeScript remains the forward fallback via `PACER_FORWARD_OPS`."
+    },
+    {
+      "name": "task.request_review",
+      "status": "native",
+      "slice": "P6",
+      "reason": "Store-only handoff note via `pacer-lifecycle::request_review` + read-model `api_tasks` projection. No runner, plugin, messaging or supervision. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "task.restore",
+      "status": "native",
+      "slice": "P3-D",
+      "reason": "Shared `TaskStore` retention helpers; TypeScript remains the forward fallback via `PACER_FORWARD_OPS`."
+    },
+    {
+      "name": "task.retry",
+      "status": "selective",
+      "reason": "`pacer-task-ops::task_delegation_ops::admit` decides each request once on stdio and HTTP. Rust answers the enforcement-identity refusal (before the params are read), the Zod issues in schema key order with code-point lengths, and the executor refusals. `task.retry` and `task.answer` also answer an id that cannot name a task when the store proves it is not managed work, and `task.answer` the 2000 UTF-16 unit text check. `task.retry_all` replies natively when no id can name a task, skipping each one as TypeScript does. Residuals, forwarded unchanged so Core sees the caller's own body and auth: repository resolution, plugin policy, `prepareDelegate` admission (the P6f `delegate_admission` library is not yet the runtime path), work grants, messaging turns, `_run` spawn and supervision; managed work; a well-formed task id, because `retryTask` takes a desktop-update work lease that can refuse before the task is found missing; `base` (runs `git check-ref-format`) and `messaging` (own schema); fractional, exponent or unsafe numbers and HTTP bodies serde_json rejects; assistant-grant and work-grant callers; and any store Rust cannot read. Parity: `test/native-task-delegation-parity.test.ts` and `cargo test -p pacer-task-ops task_delegation`. `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (Selective)"
+    },
+    {
+      "name": "task.retry_all",
+      "status": "selective",
+      "reason": "`pacer-task-ops::task_delegation_ops::admit` decides each request once on stdio and HTTP. Rust answers the enforcement-identity refusal (before the params are read), the Zod issues in schema key order with code-point lengths, and the executor refusals. `task.retry` and `task.answer` also answer an id that cannot name a task when the store proves it is not managed work, and `task.answer` the 2000 UTF-16 unit text check. `task.retry_all` replies natively when no id can name a task, skipping each one as TypeScript does. Residuals, forwarded unchanged so Core sees the caller's own body and auth: repository resolution, plugin policy, `prepareDelegate` admission (the P6f `delegate_admission` library is not yet the runtime path), work grants, messaging turns, `_run` spawn and supervision; managed work; a well-formed task id, because `retryTask` takes a desktop-update work lease that can refuse before the task is found missing; `base` (runs `git check-ref-format`) and `messaging` (own schema); fractional, exponent or unsafe numbers and HTTP bodies serde_json rejects; assistant-grant and work-grant callers; and any store Rust cannot read. Parity: `test/native-task-delegation-parity.test.ts` and `cargo test -p pacer-task-ops task_delegation`. `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (Selective)"
+    },
+    {
+      "name": "task.retry_options",
+      "status": "selective",
+      "slice": "P5d, M2 wave 4",
+      "reason": "`pacer_read_model::retry::retry_options` reproduces `optionsFor` in Rust. It ranks the project selection (configured order) or the task's routing rule with `status::rank_route`, builds executor rows with `capacity::executors_without_ctx`, drops the executor that ran and picks the row, ranking or fallback reason; a selected executor the ranking excludes is `down` for the exclusion's reason. The repository is the stored `task.repo`, else the registered checkout of `brief.repo`, else an unverified identity that a strict policy refuses before any status read. Live `providers` come from the P5c bridge (`/_internal/status-broker-parts` / `_internal.status-broker.parts`), fetched only after the task resolves. Forwards when `project-strategies.json` is not a regular file Rust reads and validates, when the repository registry needs Core, when any runner has a `host` (remote eligibility probes), or when Rust does not load the strategy as Bun does (`strategy_load::native_load` is not `Ok`, checked before the host runners). `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "task.review",
+      "status": "selective",
+      "slice": "P6",
+      "reason": "Rust `record_review_verdict` owns accept/reject store CAS + task outbox publication; Core supplies labels, verdict activity and `autoCleanTask` through `/_internal/task-review-probe` / `/_internal/task-review-effects` (stdio `_internal.task-review.probe` / `.effects`, sealed by the door's config-sync key). Selectively forwards for `send_back`/`retry`, managed work, closed-mode policy plugins, agent-session gates, and accept of a workflow step whose run already has a branch (so TypeScript can merge into the run branch before the verdict; probe reason `run branch`, via read-only `stepTaskNeedsRunBranchMerge`). `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "task.send",
+      "status": "selective",
+      "slice": "M2",
+      "reason": "`pacer-task-ops::task_send_ops` owns `send` (`src/session/send.ts`) up to the live worker: the enforcement-identity refusal (`authorizeWorkOperation`, before the params are read), Zod params (code-point lengths, every issue in schema order), the executor refusal (`isExecutorSession` as `task.review`), `isTaskId`, the 1–4000 UTF-16 unit text check, then under the shared `task-{id}` lock that TypeScript's `withTaskLock` takes, the unknown task, `checkRev` (conflict with the projected task) and the waiting-question and not-running conflicts. The caller is `callerIdentity`: over HTTP the validated `X-Pacer-Client` and `X-Pacer-Client-Instance` headers, over stdio the CLI's `USER` and terminal session. Work-grant callers are forwarded, as for every operation. Core keeps what needs its backend plugins: a send that passes the record checks goes through the private bridge (`/_internal/task-send` over HTTP, `_internal.task-send` sealed by the stdio sync key), which applies `authorizeWorkOperation` again and runs the whole TypeScript `send` with the caller Rust named. That rechecks every refusal under the lock, decides the live worker and the 60-second driving lease there, claims the lease, delivers into the Orca worker or built-in PTY, gives the lease back on failure and records the timeline entry. The result is the TypeScript task record. MCP `task_send` stays in-process TypeScript. Residual: over stdio the bridge call runs in the request loop, as for `task.stop`. Parity: `test/native-task-send-parity.test.ts`, including enforcement identities with valid and invalid params and refusals decided while another process holds the task lock. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "task.session",
+      "status": "selective",
+      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: live session viewers, session-host metadata, takeover and hand-back stay in Core (`src/session/service.ts`, `src/session/takeover.ts`). `task.hand_back` receives the caller identity through the bridge. The native vt100 replay gate remains **NO-GO**. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (Selective)"
+    },
+    {
+      "name": "task.stop",
+      "status": "selective",
+      "slice": "P6",
+      "reason": "Rust `record_task_stop` owns store CAS + task outbox publication; Core supplies runner liveness, signal/host stop, live-worker release and settle activity through `/_internal/task-stop-probe` / `/_internal/task-stop-effects` (stdio `_internal.task-stop.probe` / `.effects`, sealed by the door's config-sync key). Selectively forwards when the probe reports managed work or a live agent session / pending checks (same as TypeScript `stopWork` / agent-session gates). `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "task.takeover",
+      "status": "selective",
+      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: live session viewers, session-host metadata, takeover and hand-back stay in Core (`src/session/service.ts`, `src/session/takeover.ts`). `task.hand_back` receives the caller identity through the bridge. The native vt100 replay gate remains **NO-GO**. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (Selective)"
+    },
+    {
+      "name": "task.wait",
+      "status": "selective",
+      "slice": "P6",
+      "reason": "When `task_wait_settled` already holds (Core `taskWaitProbe`: terminal state without agent-session or pending-check holds), Rust returns the summarized task immediately via `summarize_api_task`. Active tasks forward for queue drain, runner supervision and agent waits (`/_internal/task-wait-probe`, stdio `_internal.task-wait.probe`, sealed by the door's config-sync key). `PACER_FORWARD_OPS` remains the escape hatch."
+    }
+  ]
+}
