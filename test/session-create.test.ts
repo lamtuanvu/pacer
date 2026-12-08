@@ -5,7 +5,7 @@ import {
   storeAttachment,
   resolveAttachments,
 } from "../src/attachments/store";
-import { fakeCtx, gitRepo, realRun, withLoginIndicators } from "./helpers";
+import { fakeCtx, gitRepo, realRun, tmpDir, withLoginIndicators } from "./helpers";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { readTask, createTask, updateTask } from "../src/tasks/store";
@@ -249,4 +249,22 @@ test("conversation API accepts a configured named executor identity", async () =
     executor:"opencode#local",workspace:{mode:"current",path:repo},attachments:[],
   },{spawnRunner:()=>process.pid}) as {task_id:string};
   expect(readTask(ctx,result.task_id)?.requestedExecutor).toBe("opencode#local");
+});
+
+test("startRun refuses PTY sessions when PACER_SESSION_HOST is unset", async () => {
+  const { startRun } = await import("../src/supervisor/run");
+  const prev = process.env.PACER_SESSION_HOST;
+  delete process.env.PACER_SESSION_HOST;
+  try {
+    const dir = tmpDir();
+    expect(startRun({
+      dir,
+      cwd: dir,
+      env: {},
+      session: "interactive",
+      argv: ["/bin/sh", "-c", "exit 0"],
+    })).toEqual({ error: "session host unavailable: run through pacer" });
+  } finally {
+    if (prev !== undefined) process.env.PACER_SESSION_HOST = prev;
+  }
 });

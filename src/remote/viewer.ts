@@ -3,7 +3,7 @@ import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HostCfg } from "../config/hosts";
 import type { Ctx } from "../types";
-import { socketPath } from "../session/host";
+import { socketPath } from "../session/socket-path";
 import { FrameType, WireDecoder, wire } from "../session/framing";
 import { pluginRegistry } from "../plugins";
 import { issueConfiguredHostReadFrom } from "../plugins/host-read-from-issuer";

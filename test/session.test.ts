@@ -3,7 +3,6 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { encodeHeader, encodeRecord, decodeLog, WireDecoder, wire, FrameType } from "../src/session/framing";
-import { SecretMasker } from "../src/session/masking";
 import { Recording, replayRecording } from "../src/session/recording";
 import { validateExecution } from "../src/config/execution";
 import { startRun, readRun, readOutput, stopRun } from "../src/supervisor/run";
@@ -21,13 +20,6 @@ test("recording codec recovers a torn frame and socket codec handles arbitrary s
   expect(frames).toHaveLength(1);
   expect(JSON.parse(frames[0].data.toString())).toEqual({ outputOffset: 5 });
   expect(() => decoder.push(Buffer.from([1, 255, 255, 255, 255]))).toThrow();
-});
-test("masking is byte safe across every boundary, overlaps and flush", () => {
-  const input = Buffer.from("你好 token-123456789 token-1234567890 end");
-  for (let split = 0; split <= input.length; split++) {
-    const mask = new SecretMasker(["token-123456789", "token-1234567890", "short"]);
-    expect(Buffer.concat([mask.push(input.subarray(0, split)), mask.push(input.subarray(split)), mask.flush()]).toString()).toBe("你好 **** **** end");
-  }
 });
 test("execution sessions are opt-in with bounded recording settings", () => {
   expect(validateExecution({}).session).toBeUndefined();
@@ -227,20 +219,6 @@ test("local direct run layout selects PTY only when its strategy opts in", async
   }finally{rmSync(home,{recursive:true,force:true});}
 },10000);
 
-test("masking passes through buffers without secrets and handles 1 MiB bursts quickly", () => {
-  const input = Buffer.alloc(1024 * 1024, 120);
-  expect(new SecretMasker([]).push(input)).toBe(input);
-  for (const secrets of [[], [SAMPLE_MASK, SAMPLE_MASK+"4"]]) {
-    const mask = new SecretMasker(secrets);
-    const started = performance.now();
-    const burst=mask.push(input);
-    expect(input.length-burst.length).toBe(secrets.length ? (SAMPLE_MASK+"4").length-1 : 0);
-    const output = Buffer.concat([burst, mask.push(Buffer.from(SAMPLE_MASK.slice(0,-2))), mask.push(Buffer.from(SAMPLE_MASK.slice(-2)+"4!")), mask.flush()]);
-    expect(performance.now() - started).toBeLessThan(500);
-    expect(output.toString()).toBe(input.toString() + (secrets.length ? "****!" : `${SAMPLE_MASK}4!`));
-  }
-});
-
 test("PTY redraws without newlines keep watchdog activity fresh", async () => {
   const dir = temp(); let pid:number|undefined;
   try {
@@ -272,25 +250,6 @@ test.skipIf(!canInspectProcesses)("PTY stop kills the separate child group after
   }
 },10000);
 
-for (const fault of ["callback", "exception", "rejection"] as const) {
-  test(`host ${fault} fault disables recording while the child finishes`, async () => {
-    const dir=temp();
-    writeFileSync(join(dir,"session.json"),JSON.stringify({pacerHome:join(dir,"home"),cwd:dir,argv:["/bin/sh","-c",'printf first; sleep 1; echo survived > survived; printf last; exit 7']}));
-    const host=Bun.spawn([process.execPath,new URL("./fixtures/session/fault-runner.ts",import.meta.url).pathname],{env:{...process.env,FAULT_KIND:fault,FAULT_MARKER:join(dir,"fault"),SESSION_DIR:dir},stdout:"ignore",stderr:"ignore"});
-    try {
-      expect(await host.exited).toBe(7);
-      expect(existsSync(join(dir,"fault"))).toBe(true);
-      expect(readFileSync(join(dir,"session.host"),"utf8")).toBe("builtin");
-      expect(readFileSync(join(dir,"survived"),"utf8").trim()).toBe("survived");
-      expect(readRun(dir).exit).toBe(7);
-      const output=Buffer.concat(decodeLog(readFileSync(join(dir,"session.log"))).frames.filter(f=>f.type===1).map(f=>f.data)).toString();
-      expect(output).not.toContain("last");
-      expect(readOutput(dir).stdout).not.toContain("last");
-    } finally {host.kill();rmSync(dir,{recursive:true,force:true});}
-  },10000);
-}
-
-
 test("attach selects a remote task's local mirror and replays it offline", async()=>{
   const home=temp(),ctx=makeCtx({pacerHome:home});
   const {attachDirectory,attachSession}=await import("../src/session/attach");
@@ -308,9 +267,7 @@ test("attach selects a remote task's local mirror and replays it offline", async
 });
 
 import * as targets from "../src/session/targets";
-import { ViewerHub } from "../src/session/viewers";
 import { viewerMessageFrames } from "../src/session/framing";
-import { EventEmitter } from "node:events";
 import type { Socket } from "node:net";
 
 for (const [setting, expected] of [
@@ -329,55 +286,6 @@ test("AppleScript strings escape quotes and backslashes without JSON escapes", (
   }
 });
 
-// Only the OS socket boundary is replaced; framing, admission and queues stay real.
-class ViewerSocket extends EventEmitter {
-  destroyed=false; writableLength=0; frames:Buffer[]=[];
-  write(bytes:Buffer){this.frames.push(bytes);return true;}
-  end(bytes:Buffer,done?:()=>void){this.write(bytes);this.destroy();done?.();return this;}
-  destroy(){if(!this.destroyed){this.destroyed=true;this.emit("close");}return this;}
-  hello(client="cli",label="cli") {this.emit("data",wire(FrameType.hello,{v:1,client,label}));}
-}
-function viewerFixture(enqueue:(fn:()=>void)=>void=fn=>fn()) {
-  const markers:string[]=[],counts:number[]=[],sockets:ViewerSocket[]=[];
-  const hub=new ViewerHub(()=>wire(FrameType.snapshot,{viewers:hub.size}),()=>null,enqueue,
-    (event,label)=>markers.push(`${event}:${label}`),n=>counts.push(n));
-  const connect=()=>{const s=new ViewerSocket();sockets.push(s);hub.add(s as unknown as Socket);return s;};
-  return {hub,markers,counts,connect};
-}
-test("app labels retain the bridge-assigned client in attach and detach markers", () => {
-  const {hub,connect,markers}=viewerFixture(),socket=connect();
-  try {
-    for(const bytes of viewerMessageFrames(JSON.stringify({type:"hello",v:1,client:"cli",label:"cli"})))socket.emit("data",bytes);
-    socket.destroy();
-    expect(markers).toEqual(["attach:app:cli","detach:app:cli"]);
-  } finally {hub.destroy();}
-});
-test("pending connections never consume viewer slots or appear in snapshots", () => {
-  const {hub,connect,counts}=viewerFixture();
-  try {
-    const pending=Array.from({length:17},connect);
-    expect(hub.size).toBe(0);expect(counts).toEqual([]);
-    const joined=Array.from({length:16},()=>{const s=connect();s.hello();return s;});
-    expect(hub.size).toBe(16);
-    expect(JSON.parse(new WireDecoder().push(joined[0].frames[0])[0].data.toString()).viewers).toBe(1);
-    const extra=connect();extra.hello();expect(extra.destroyed).toBe(true);
-    expect(hub.size).toBe(16);
-    joined[0].destroy();pending[0].hello();expect(hub.size).toBe(16);
-  } finally {hub.destroy();}
-});
-test("a connection without hello is closed after five seconds", async () => {
-  const {hub,connect,markers}=viewerFixture(),pending=connect(),joined=connect();joined.hello();
-  const queue:(()=>void)[]=[],delayed=viewerFixture(fn=>queue.push(fn)),waiting=delayed.connect();waiting.hello();
-  try {
-    await Bun.sleep(5100);
-    expect(pending.destroyed).toBe(true);expect(joined.destroyed).toBe(false);
-    expect(hub.size).toBe(1);expect(markers).toEqual(["attach:cli:cli"]);
-    // A valid hello received in time survives a busy recording queue.
-    expect(waiting.destroyed).toBe(false);expect(delayed.hub.size).toBe(0);
-    for(const fn of queue.splice(0))fn();expect(delayed.hub.size).toBe(1);
-  } finally {hub.destroy();delayed.hub.destroy();}
-},7000);
-
 test("auto terminal settings resolve to a detected terminal instead of an auto executable", async () => {
   const {terminalSetting}=await import("../src/session/service");
   const dir=temp(),ctx=makeCtx({pacerHome:dir,env:{DISPLAY:":0",TERM_PROGRAM:"kitty"}});
@@ -385,49 +293,6 @@ test("auto terminal settings resolve to a detected terminal instead of an auto e
     writeFileSync(join(dir,"strategy.yaml"),"planner: claude-code\nproviders: {claude-code: {}, codex: {}}\nterminal: {open: auto}\n");
     expect(terminalSetting(ctx)).toBe("kitty");
   } finally {rmSync(dir,{recursive:true,force:true});}
-});
-
-function controlFrames(socket:ViewerSocket) {
-  return socket.frames.flatMap(b=>new WireDecoder().push(b)).filter(f=>f.type===FrameType.control).map(f=>JSON.parse(f.data.toString()));
-}
-test("one controller, force takeover, release and disconnect are labeled and immediate", () => {
-  const {hub,connect,markers}=viewerFixture(),a=connect(),b=connect();
-  const frame=(s:ViewerSocket,type:number,body:unknown={})=>s.emit('data',wire(type,body));
-  try {
-    a.hello('cli','one');b.hello('app','two');
-    frame(a,FrameType.take);
-    expect(controlFrames(a).at(-1)).toMatchObject({controller:'cli:one',you:true});
-    frame(b,FrameType.take);
-    expect(controlFrames(b).at(-1)).toMatchObject({controller:'cli:one',you:false});
-    frame(b,FrameType.take,{force:true});
-    expect(controlFrames(a).at(-1)).toMatchObject({controller:'app:two',you:false,reason:'taken'});
-    frame(a,FrameType.release);
-    expect(hub.controller).toBe('app:two');
-    frame(b,FrameType.release);
-    expect(hub.controller).toBeNull();
-    frame(a,FrameType.take);a.destroy();
-    expect(controlFrames(b).at(-1)).toMatchObject({controller:null,you:false,reason:'disconnected'});
-    expect(markers).toEqual(['attach:cli:one','attach:app:two','control-taken:cli:one','control-released:cli:one','control-taken:app:two','control-released:app:two','control-taken:cli:one','control-released:cli:one','detach:cli:one']);
-  } finally {hub.destroy();}
-});
-test("controller-only input and size use the queued identity even for pipelined hello", () => {
-  const queued:(()=>void)[]=[],inputs:string[]=[],sizes:unknown[]=[];
-  const hub=new ViewerHub(()=>wire(FrameType.snapshot,{}),()=>null,fn=>queued.push(fn),()=>{},()=>{}, {
-    input:bytes=>inputs.push(bytes.toString()),resize:(cols,rows)=>sizes.push([cols,rows]),
-  });
-  const a=new ViewerSocket(),b=new ViewerSocket();hub.add(a as unknown as Socket);hub.add(b as unknown as Socket);
-  const frame=(s:ViewerSocket,type:number,body:unknown={})=>s.emit('data',wire(type,body));
-  try {
-    frame(a,FrameType.take);a.hello();b.hello();
-    frame(b,FrameType.input,Buffer.from('ignored'));frame(b,FrameType.size,{cols:1,rows:1});
-    frame(a,FrameType.take);frame(a,FrameType.input,Buffer.from('hello'));frame(a,FrameType.size,{cols:90,rows:30});
-    for(const fn of queued.splice(0))fn();
-    expect(inputs).toEqual(['hello']);expect(sizes).toEqual([[90,30]]);
-    for(const body of [{cols:0,rows:20},{cols:90.5,rows:20},{cols:65536,rows:20},{cols:1001,rows:20},{cols:90,rows:501}])frame(a,FrameType.size,body);
-    frame(a,FrameType.release);frame(a,FrameType.size,{cols:80,rows:20});
-    for(const fn of queued.splice(0))fn();
-    expect(sizes).toEqual([[90,30]]);
-  } finally {hub.destroy();}
 });
 
 test.skipIf(!canBindSocket)("a 1.1 client's take on a 1.2 host makes it active: its size applies, others' sizes wait, and the last size survives", async () => {
@@ -580,29 +445,6 @@ test('WebSocket app clients relay control and binary input unchanged',()=>{
   }
   const input=wire(FrameType.input,Buffer.from([0,3,29,255]));
   expect(viewerMessageFrames(input)).toEqual([input]);
-  const {hub,connect}=viewerFixture(),socket=connect();
-  try{
-    for(const bytes of viewerMessageFrames(JSON.stringify({type:'hello',v:1,client:'cli',label:'browser'})))socket.emit('data',bytes);
-    for(const bytes of viewerMessageFrames(JSON.stringify({type:'take'})))socket.emit('data',bytes);
-    expect(controlFrames(socket).at(-1)).toMatchObject({controller:'app:browser',you:true});
-  }finally{hub.destroy();}
-});
-
-test('a forced takeover drops the old controller input and size immediately',()=>{
-  const input:string[]=[],sizes:number[]=[],hub=new ViewerHub(()=>wire(FrameType.snapshot,{}),()=>null,fn=>fn(),()=>{},()=>{}, {
-    input:b=>input.push(b.toString()),resize:cols=>sizes.push(cols),
-  });
-  const a=new ViewerSocket(),b=new ViewerSocket();hub.add(a as unknown as Socket);hub.add(b as unknown as Socket);a.hello('cli','first');b.hello('app','second');
-  const frame=(s:ViewerSocket,type:number,body:unknown={})=>s.emit('data',wire(type,body));
-  try{
-    frame(a,FrameType.take);frame(a,FrameType.take);expect(controlFrames(a).at(-1)?.you).toBe(true);
-    frame(b,FrameType.take,{force:true});
-    frame(a,FrameType.input,Buffer.from('old'));frame(a,FrameType.size,{cols:80,rows:24});
-    frame(b,FrameType.input,Buffer.from('new'));frame(b,FrameType.size,{cols:90,rows:30});
-    expect(input).toEqual(['new']);expect(sizes).toEqual([90]);
-    b.destroy();frame(a,FrameType.input,Buffer.from('released'));expect(input).toEqual(['new']);
-    frame(a,FrameType.take);expect(hub.controller).toBe('cli:first');
-  }finally{hub.destroy();}
 });
 
 test('task CLI progress shows the active controller label',async()=>{
@@ -624,25 +466,6 @@ test('task CLI progress shows the active controller label',async()=>{
   }finally{rmSync(home,{recursive:true,force:true});}
 });
 
-test('resync restores controller identity after slow viewer queue overflow',()=>{
-  class SlowSocket extends ViewerSocket {
-    blocked=false;
-    override write(bytes:Buffer){super.write(bytes);return !this.blocked;}
-  }
-  const hub=new ViewerHub(()=>wire(FrameType.snapshot,{controller:hub.controller}),()=>null,fn=>fn());
-  const slow=new SlowSocket(),other=new ViewerSocket();hub.add(slow as unknown as Socket);hub.add(other as unknown as Socket);
-  try{
-    slow.hello('cli','slow');other.hello('app','new');slow.emit('data',wire(FrameType.take,{}));
-    slow.blocked=true;
-    for(let i=0;i<18;i++)hub.broadcast(wire(FrameType.output,Buffer.alloc(65536)));
-    other.emit('data',wire(FrameType.take,{force:true}));
-    slow.blocked=false;slow.emit('drain');
-    const decoded=new WireDecoder().push(Buffer.concat(slow.frames));
-    expect(decoded.some(f=>f.type===FrameType.resync)).toBe(true);
-    expect(JSON.parse(decoded.filter(f=>f.type===FrameType.control).at(-1)!.data.toString())).toMatchObject({controller:'app:new',you:false});
-  }finally{hub.destroy();}
-});
-
 test('read-only attach ignores terminal replies across all chunk boundaries',()=>{
   for(const reply of ['\x1b[?62;22c','\x1b[12;3R','\x1b[<0;99;113M','\x1b[I','\x1b[O','\x1b]qcc\x07','\x1b]qcc\x1b\\','\x1bPqc\x1b\\','\x1bOq','\x1bOc']){
     for(let split=0;split<=reply.length;split++){
@@ -653,18 +476,6 @@ test('read-only attach ignores terminal replies across all chunk boundaries',()=
       keys.push(Buffer.from('c'));expect(sent).toHaveLength(1);
       expect(keys.push(Buffer.from('q'))).toBe(true);
     }
-  }
-});
-
-test('ending and destroying a hub publish controller null',async()=>{
-  for(const action of ['end','destroy'] as const){
-    const states:(string|null)[]=[],hub=new ViewerHub(()=>wire(FrameType.snapshot,{}),()=>null,fn=>fn(),()=>{},(_n,c)=>states.push(c));
-    class DelayedClose extends ViewerSocket {
-      override destroy(){this.destroyed=true;return this;}
-      override end(bytes:Buffer,done?:()=>void){this.write(bytes);this.destroyed=true;done?.();return this;}
-    }
-    const peer=new DelayedClose();hub.add(peer as unknown as Socket);peer.hello();peer.emit('data',wire(FrameType.take,{}));
-    await hub[action](0);expect(hub.controller).toBeNull();expect(states.at(-1)).toBeNull();hub.destroy();
   }
 });
 
@@ -687,40 +498,11 @@ test('attach asks before forcing a refused take and accepts only y',()=>{
   expect(prompts).toEqual([]);
 });
 
-test.skipIf(!canBindSocket)('control survives recording failure, including new viewers',async()=>{
-  const dir=temp(),sockets:Socket[]=[];
-  const script=`import { Recording } from ${JSON.stringify(new URL('../src/session/recording.ts',import.meta.url).pathname)};
-import { sessionHost } from ${JSON.stringify(new URL('../src/session/host.ts',import.meta.url).pathname)};
-import { writeFileSync } from 'node:fs';
-const output=Recording.prototype.output;
-Recording.prototype.output=async function(data){if(Buffer.from(data).includes(Buffer.from('FAIL'))){writeFileSync(${JSON.stringify(join(dir,'failed'))},'');throw Error('disk failed');}return output.call(this,data);};
-process.exit(await sessionHost(${JSON.stringify(dir)}));`;
-  writeFileSync(join(dir,'session.json'),JSON.stringify({pacerHome:join(dir,'home'),cwd:dir,argv:['/bin/sh','-c','exec </dev/tty; echo READY; sleep 0.3; echo FAIL; read line; echo "$line" > received; sleep 30']}));
-  const host=Bun.spawn([process.execPath,'-e',script],{cwd:dir,stdout:'ignore',stderr:'ignore'});
-  try{
-    const {sessionSocket}=await import('../src/session/service');
-    const connect=async(label:string)=>{
-      const socket=createConnection(sessionSocket(dir)),decoder=new WireDecoder(),frames:{type:number;data:Buffer}[]=[];sockets.push(socket);
-      socket.on('data',b=>frames.push(...decoder.push(Buffer.from(b))));
-      await new Promise<void>((resolve,reject)=>{socket.once('connect',resolve);socket.once('error',reject);});
-      socket.write(wire(FrameType.hello,{v:1,label}));await until(()=>frames.some(f=>f.type===FrameType.snapshot));return {socket,frames};
-    };
-    await until(()=>existsSync(sessionSocket(dir)));const a=await connect('before');
-    await until(()=>existsSync(join(dir,'failed')));await Bun.sleep(30);
-    a.socket.write(wire(FrameType.take,{}));
-    await until(()=>a.frames.some(f=>f.type===FrameType.control&&JSON.parse(f.data.toString()).you));
-    const taken=statSync(join(dir,'session.activity')).mtimeMs;
-    await Bun.sleep(30);a.socket.write(wire(FrameType.input,Buffer.from('hello\n')));
-    await until(()=>existsSync(join(dir,'received')));expect(readFileSync(join(dir,'received'),'utf8')).toBe('hello\n');
-    expect(statSync(join(dir,'session.activity')).mtimeMs).toBeGreaterThan(taken);
-    a.socket.write(wire(FrameType.size,{cols:91,rows:29}));
-    await until(()=>JSON.parse(readFileSync(join(dir,'session.state'),'utf8')).cols===91);
-    a.socket.write(wire(FrameType.release,{}));
-    await until(()=>JSON.parse(readFileSync(join(dir,'session.state'),'utf8')).controller===null);
-    const b=await connect('after');b.socket.write(wire(FrameType.take,{}));
-    await until(()=>b.frames.some(f=>f.type===FrameType.control&&JSON.parse(f.data.toString()).you));
-  }finally{for(const socket of sockets)socket.destroy();host.kill('SIGTERM');await host.exited;rmSync(dir,{recursive:true,force:true});}
-},10000);
+test('CLI viewer displays the server refusal reason before detaching',async()=>{
+  const {renderSessionFrame}=await import('../src/session/attach');const errors:string[]=[];
+  expect(renderSessionFrame(FrameType.exit,Buffer.from(JSON.stringify({code:1,reason:'Session already has 16 viewers'})),{write(){},isTTY:false} as any,{write(s:string){errors.push(s);}} as any)).toBe(true);
+  expect(errors.join('')).toContain('Session already has 16 viewers');
+});
 
 test("interactive PTY keeps stdin attached to the terminal", async () => {
   const dir = temp();

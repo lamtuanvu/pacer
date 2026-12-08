@@ -3,13 +3,10 @@ import { id } from "@pacer/protocol-schema/client/op-schemas/session";
 import { agentSessionOps } from "./ops-agent-sessions";
 import { z } from "zod";
 import type { OpDef } from "./ops";
-import { sessionInfo, openSession } from "../session/service";
-import { handBackTask, takeoverTask } from "../session/takeover";
-import { callerIdentity } from "../session/send";
+import { sessionInfo } from "../session/service";
 import { createConversation, requireConversation } from "../session/create";
 import { prepareSession } from "../session/capabilities";
 import {
-  createDraft,
   listAttachments,
   claimAttachments,
   resolveAttachments,
@@ -20,13 +17,15 @@ import { withWork } from "../update/desktop/admission";
 import { readTask, withTaskLock, updateTask } from "../tasks/store";
 import { CoreError } from "../core/errors";
 import { pidAlive } from "../link/store";
-import { readSessionFile } from "../session/files";
 
 const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
+const unavailable = () => {
+  throw new CoreError("unavailable", "session read operations run in the pacer front door");
+};
 export const sessionOps: Record<string, OpDef> = {
   ...agentSessionOps,
-  "session.file.read": op({ ...OP_SCHEMAS["session.file.read"], handler: (ctx, p) => readSessionFile(ctx, p) }),
-  "session.draft.create": op({ ...OP_SCHEMAS["session.draft.create"], handler: (ctx) => createDraft(ctx) }),
+  "session.file.read": op({ ...OP_SCHEMAS["session.file.read"], handler: () => unavailable() }),
+  "session.draft.create": op({ ...OP_SCHEMAS["session.draft.create"], handler: () => unavailable() }),
   "session.prepare": op({ ...OP_SCHEMAS["session.prepare"], handler: (ctx, p) => prepareSession(ctx, p) }),
   "session.create": op({ ...OP_SCHEMAS["session.create"], handler: (ctx, p, deps) =>
       createConversation(ctx, p, { spawnRunner: deps.spawnRunner }) }),
@@ -154,10 +153,10 @@ export const sessionOps: Record<string, OpDef> = {
         phase: "live",
       });
     } }),
-  "task.takeover": op({ ...OP_SCHEMAS["task.takeover"], handler: (ctx, p) => takeoverTask(ctx, p.id) }),
-  "task.hand_back": op({ ...OP_SCHEMAS["task.hand_back"], handler: (ctx, p, deps) => handBackTask(ctx, p.id, callerIdentity(ctx, deps.client, deps.clientInstance)) }),
-  "task.session": op({ ...OP_SCHEMAS["task.session"], handler: (ctx, p) => sessionInfo(ctx, p.id) }),
-  "task.attach": op({ ...OP_SCHEMAS["task.attach"], handler: (ctx, p) => openSession(ctx, p.id, p.target) }),
+  "task.takeover": op({ ...OP_SCHEMAS["task.takeover"], handler: () => unavailable() }),
+  "task.hand_back": op({ ...OP_SCHEMAS["task.hand_back"], handler: () => unavailable() }),
+  "task.session": op({ ...OP_SCHEMAS["task.session"], handler: () => unavailable() }),
+  "task.attach": op({ ...OP_SCHEMAS["task.attach"], handler: () => unavailable() }),
 };
 
 function ctxWithId(ctx: import("../types").Ctx, p: { id: string }) {

@@ -48,6 +48,11 @@ pub fn main(argv: Vec<String>) -> i32 {
         }
     };
     let env: HashMap<String, String> = std::env::vars().collect();
+    if let Some(cmd) = args.first().map(String::as_str)
+        && matches!(cmd, "_session" | "_session-hook")
+    {
+        return dispatch_session(cmd, &args[1..], &env, version);
+    }
     if args.first().is_some_and(|arg| arg == "self-repair") {
         let base = match args {
             [_] => env
@@ -151,6 +156,66 @@ pub fn main(argv: Vec<String>) -> i32 {
                 1
             }
         }
+    }
+}
+
+fn is_non_empty(env: &HashMap<String, String>, key: &str) -> bool {
+    env.get(key).is_some_and(|v| !v.is_empty())
+}
+
+fn is_session_attempt_plumbing(cmd: &str, rest: &[String], env: &HashMap<String, String>) -> bool {
+    if cmd == "_session" {
+        return rest.len() == 1
+            && std::path::Path::new(&rest[0]).is_absolute()
+            && env
+                .get("PACER_ADMISSION_DIR")
+                .is_some_and(|d| d == &rest[0])
+            && is_non_empty(env, "PACER_ADMISSION_SESSION");
+    }
+    cmd == "_session-hook"
+        && is_non_empty(env, "PACER_RUN_DIR")
+        && is_non_empty(env, "PACER_REPORT_TOKEN")
+}
+
+fn dispatch_session(
+    cmd: &str,
+    rest: &[String],
+    env: &HashMap<String, String>,
+    version: &str,
+) -> i32 {
+    let orchestrator = env.get("PACER_ROLE").is_some_and(|v| v == "orchestrator")
+        || is_non_empty(env, "PACER_RUN_GRANT");
+    let exempt = is_session_attempt_plumbing(cmd, rest, env);
+    if is_non_empty(env, "PACER_WORK_GRANT") && !exempt {
+        eprintln!("pacer: work grants only allow scoped dispatch commands");
+        return 2;
+    }
+    if is_non_empty(env, "PACER_ASSISTANT_GRANT") {
+        eprintln!("pacer: an assistant grant only allows the MCP server");
+        return 2;
+    }
+    if !exempt && orchestrator {
+        eprintln!(
+            "pacer: orchestrator role only allows review, stop, step result|skip|retry|artifact, run decide|choose|submit-graph|sync|publish, answer, question, ask --type ..."
+        );
+        return 2;
+    }
+    match cmd {
+        "_session" => {
+            if rest.len() != 1 {
+                eprintln!("usage: pacer _session <run-dir>");
+                return 2;
+            }
+            pacer_session_host::host::run_blocking(&rest[0], env.clone(), version)
+        }
+        "_session-hook" => {
+            if rest.len() != 1 {
+                eprintln!("usage: pacer _session-hook <run-dir>");
+                return 2;
+            }
+            pacer_session_host::hook::run_blocking(&rest[0], env)
+        }
+        _ => 2,
     }
 }
 

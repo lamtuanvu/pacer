@@ -29,7 +29,6 @@ pub(crate) mod service;
 pub(crate) mod session;
 pub(crate) mod status;
 pub(crate) mod strategy;
-pub(crate) mod terminal;
 pub(crate) mod workflow;
 
 use pacer_foundation::Ctx;
@@ -58,7 +57,6 @@ static AREAS: &[(&str, AreaFn)] = &[
     ("strategy", strategy::stays_forwarded),
     ("session", session::stays_forwarded),
     ("client", client::stays_forwarded),
-    ("terminal", terminal::stays_forwarded),
 ];
 
 /// Whether `op` with `params` stays forwarded to the TypeScript core. Both the

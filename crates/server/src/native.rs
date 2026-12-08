@@ -55,7 +55,6 @@ pub mod plugins;
 use pacer_config_ops::project_messaging_ops;
 use pacer_config_ops::repo_ops;
 use pacer_config_ops::runner_ops;
-pub(crate) use pacer_core_bridge::session_sync;
 pub(crate) use pacer_core_bridge::setup_effects_sync;
 pub(crate) use pacer_task_ops::session_ops;
 pub(crate) mod setup_doctor_sync;
@@ -73,11 +72,9 @@ use pacer_task_ops::task_review_ops;
 pub(crate) use pacer_task_ops::task_send_ops;
 pub(crate) mod assistant_turn_sync;
 pub(crate) mod task_send_sync;
-pub(crate) mod terminal_sync;
 pub(crate) use pacer_core_bridge::task_stop_sync;
 pub(crate) use pacer_core_bridge::task_wait_sync;
 use pacer_task_ops::task_stop_ops;
-pub(crate) use pacer_task_ops::terminal_ops;
 
 pub use assistant_ops::assistant_stays_forwarded;
 pub(crate) use config_get_ops::needs_config_host_bridge;
@@ -103,15 +100,14 @@ pub use planning_ops::planning_stays_forwarded;
 pub(crate) use project_messaging_ops::project_messaging_stays_forwarded;
 pub(crate) use repo_ops::repo_remove_stays_forwarded;
 
+/// Re-exports that preserve the forward names for the per-area modules in [`forward`]
+/// (the M3 gate counts the `*_stays_forwarded` names, and `config_ops_diff`
+/// uses them as public API). The HTTP and stdio doors call [`forward::stays_forwarded`].
 pub use forward::job::stays_forwarded as job_strategy_setup_stays_forwarded;
 pub use forward::repo::repo_registry_stays_forwarded;
 pub use forward::runner::stays_forwarded as runner_attention_stays_forwarded;
 pub use forward::service::stays_forwarded as service_agent_stays_forwarded;
 pub use forward::strategy::stays_forwarded as strategy_settings_stays_forwarded;
-/// Re-exports that preserve the forward names for the per-area modules in [`forward`]
-/// (the M3 gate counts the `*_stays_forwarded` names, and `config_ops_diff`
-/// uses them as public API). The HTTP and stdio doors call [`forward::stays_forwarded`].
-pub use forward::terminal::stays_forwarded as terminal_stays_forwarded;
 pub(crate) use session_ops::needs_session_probe;
 pub(crate) use snapshot_get_ops::needs_snapshot_bridge;
 pub(crate) use status_ops::needs_usage_broker;
@@ -264,13 +260,8 @@ pub async fn call_native(
             _ => unreachable!("needs_snapshot_bridge"),
         }
     } else if needs_session_probe(op.name) {
-        let parts = session_sync.ok_or_else(|| {
-            CoreError::new(
-                pacer_foundation::api::Code::Unavailable,
-                "session probe bridge unavailable",
-            )
-        })?;
-        let probe = session_ops::parse_probe_parts(parts.await?)?;
+        let _ = session_sync;
+        let probe = session_ops::native_session_probe_parts(ctx)?;
         match op.name {
             "task.list" => session_ops::task_list(ctx, params, probe).await?,
             _ => unreachable!("needs_session_probe"),

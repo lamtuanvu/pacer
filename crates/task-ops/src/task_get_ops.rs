@@ -7,7 +7,7 @@ use pacer_read_model::task_detail::task_detail_by_id;
 use pacer_store::TaskStore;
 use serde_json::{Map, Value};
 
-use super::session_ops::{SessionProbeParts, parse_probe_parts};
+use super::session_ops::{SessionProbeParts, native_session_probe_parts};
 
 pub fn needs_task_read_bridge(op: &str) -> bool {
     matches!(op, "task.get")
@@ -78,7 +78,7 @@ pub fn task_get_stub(_: &Ctx, _: Value) -> pacer_foundation::api::OpFuture<'_> {
 
 pub async fn task_get(ctx: &Ctx, params: Value, read_parts: Value) -> Result<Value, CoreError> {
     let id = parse_id(&params)?;
-    let probe = parse_probe_parts(read_parts.clone())?;
+    let probe = native_session_probe_parts(ctx)?;
     let enrichment = read_parts.get("enrichment").cloned().unwrap_or(Value::Null);
     let omit = enrichment
         .get("omitResultAcceptance")

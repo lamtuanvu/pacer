@@ -14,7 +14,24 @@ import { machineGuardState } from "../engine/machine";
 import { serviceInstalled } from "../service";
 import { PROTOCOL_VERSION } from "./protocol";
 import { readModelContext, serviceNotifiers } from "./read-model";
-import { sessionProbeParts } from "./session-probe-bridge";
+import { activeAgentSessions, agentSessionsRevision } from "../session/agents-state";
+import { pidAlive } from "../link/store";
+import { listTasksWhere } from "../tasks/store";
+
+function sessionProbeParts(ctx: Ctx) {
+  const active = activeAgentSessions(ctx).map(session => ({
+    task_id: session.task_id,
+    executor: session.executor,
+  }));
+  const alivePids = [
+    ...new Set(
+      listTasksWhere(ctx, { states: ["queued", "running"] })
+        .map(task => task.runnerPid)
+        .filter((pid): pid is number => pid != null && pidAlive(pid)),
+    ),
+  ];
+  return { revision: agentSessionsRevision(ctx), active, alivePids };
+}
 import type { Ctx } from "../types";
 
 const machineOS = (() => {

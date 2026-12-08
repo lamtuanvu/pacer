@@ -438,8 +438,64 @@ impl WorkLease {
         })
     }
 
+    /// Marks a pending launch as started (`markLaunchStartedSync` in admission.ts).
+    pub fn mark_launch_started(&self) -> Result<(), BrokerError> {
+        mutate(&self.home, |s, _| {
+            let lease = s
+                .leases
+                .iter_mut()
+                .find(|l| l.id == self.id && l.owner == self.owner)
+                .ok_or_else(denied)?;
+            if lease.state != state::Phase::Pending {
+                return Err(denied());
+            }
+            lease.set_launched(true);
+            Ok(())
+        })
+    }
+
+    /// Drops a lease only when it is still pending, owned, and not launched
+    /// (`finishUnlaunchedWorkSync` in admission.ts).
+    pub fn finish_unlaunched(&self) -> Result<(), BrokerError> {
+        mutate(&self.home, |s, _| {
+            s.leases.retain(|lease| {
+                lease.id != self.id
+                    || lease.owner != self.owner
+                    || lease.launched == Some(true)
+                    || lease.state != state::Phase::Pending
+            });
+            Ok(())
+        })
+    }
+
+    pub fn mark_survivor(&self) -> Result<(), BrokerError> {
+        mutate(&self.home, |s, _| {
+            if let Some(lease) = s
+                .leases
+                .iter_mut()
+                .find(|l| l.id == self.id && l.owner == self.owner)
+                && lease.process.is_some()
+                && lease.orca.is_none()
+                && lease.remote.is_none()
+            {
+                lease.survivor = true;
+            }
+            Ok(())
+        })
+    }
+
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    pub fn current_process_identity() -> Option<(u64, String, String)> {
+        own_process_identity().map(|id| {
+            (
+                id.pid,
+                String::from_utf16_lossy(&id.boot_id),
+                String::from_utf16_lossy(&id.birth),
+            )
+        })
     }
 
     pub fn complete_remote(

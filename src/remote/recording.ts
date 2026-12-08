@@ -4,7 +4,7 @@ import { Recording } from "../session/recording";
 import { PlainText } from "../session/plain";
 import { encodeHeader } from "../session/framing";
 import { Screen, type Checkpoint } from "../session/screen";
-import { sessionSecrets } from "../session/host";
+import { sessionSecrets } from "../session/socket-path";
 import type { Ctx } from "../types";
 
 /** util-linux wraps the output log with one header and one trailer line. */

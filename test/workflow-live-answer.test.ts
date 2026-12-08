@@ -19,7 +19,7 @@ import { sendMessage } from "../src/messaging/send";
 import { analyzeLiveness, buildSnapshot } from "../src/messaging/liveness";
 import * as store from "../src/messaging/store";
 import { FrameType, wire } from "../src/session/framing";
-import { ViewerHub, type DeliveryTiming } from "../src/session/viewers";
+import { ViewerHub, type DeliveryTiming } from "./fixtures/session/viewer-hub";
 import { addDefinition, getRun, stepsOfRun, workflowDatabase } from "../src/workflow/store";
 import { recordStepResult, startRun, stopRun, type EngineDeps } from "../src/workflow/engine";
 import { advanceRuns } from "../src/workflow/tick";

@@ -16,7 +16,7 @@ import { readRun, type RunState } from "../src/supervisor/run";
 import { sendMessage } from "../src/messaging/send";
 import { liveTick, typeIntoSession, PACER_CONTROLLER } from "../src/messaging/live";
 import { FrameType, wire } from "../src/session/framing";
-import { ViewerHub, type DeliveryTiming } from "../src/session/viewers";
+import { ViewerHub, type DeliveryTiming } from "./fixtures/session/viewer-hub";
 import { createConnection } from "node:net";
 import * as store from "../src/messaging/store";
 

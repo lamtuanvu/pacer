@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { FrameType, WireDecoder, wire } from "../src/session/framing";
-import { ViewerHub } from "../src/session/viewers";
+import { ViewerHub } from "./fixtures/session/viewer-hub";
 
 // These are TypeScript reference observations for the future native session host.
 class Peer extends EventEmitter {

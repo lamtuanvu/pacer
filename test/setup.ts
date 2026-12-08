@@ -78,6 +78,11 @@ delete process.env.PACER_TASK_ID;
 // Bundled plugin children must run this source tree, never an installed pacer the shell points at.
 delete process.env.PACER_BIN;
 delete process.env.PACER_CORE_ARGV;
+// Run PTY sessions through the native host binary when built and not overridden by the caller.
+const builtPacer = resolve(import.meta.dir, "..", "target", "debug", "pacer");
+if (!process.env.PACER_SESSION_HOST && existsSync(builtPacer)) {
+  process.env.PACER_SESSION_HOST = builtPacer;
+}
 // A planner shell may point Claude at a real account folder; Claude trust grants follow it.
 delete process.env.CLAUDE_CONFIG_DIR;
 // Executor launches would otherwise run the developer's real login shell; tests opt in with fakes.

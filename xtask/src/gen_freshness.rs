@@ -24,11 +24,11 @@ pub fn target() -> (PathBuf, PathBuf) {
 pub fn f64_targets(root: &Path) -> [(PathBuf, PathBuf); 2] {
     [
         (
-            root.join("src/usage/freshness.constants.json"),
+            root.join("packages/view-model/src/usage/freshness.constants.json"),
             root.join("crates/status/src/freshness_generated.rs"),
         ),
         (
-            root.join("src/usage/freshness.constants.json"),
+            root.join("packages/view-model/src/usage/freshness.constants.json"),
             root.join("crates/engine/src/freshness_generated.rs"),
         ),
     ]

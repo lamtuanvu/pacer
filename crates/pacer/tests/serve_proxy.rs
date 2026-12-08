@@ -174,7 +174,7 @@ import {createTask} from './src/tasks/store';
 import {createServer} from 'node:net';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {socketPath} from './src/session/host';
+import {socketPath} from './src/session/socket-path';
 import {WireDecoder,wire} from './src/session/framing';
 import {makeCtx} from './src/ctx';
 const ctx=makeCtx();

@@ -20,9 +20,13 @@ pacer-store = { path = "../store" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-read-model = { path = "../read-model" }
 pacer-sessions = { path = "../sessions" }
+pacer-session-ops = { path = "../session-ops" }
 chrono-tz = { version = "0.10.4", default-features = false, features = ["std"] }
 rand = "0.9"
 sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["signal"] }
 
 [dev-dependencies]
 rusqlite = { version = "0.41", features = ["bundled"] }

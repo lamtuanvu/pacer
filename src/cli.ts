@@ -22,12 +22,11 @@ import { doctor as setupDoctor } from "./core/setup";
 import { readTask } from "./tasks/store";
 import { pageVisibleTasks } from "./workflow/task-page";
 import { connectClient } from "./api/client";
-import { reportCommand, reportDestination, agentHook } from "./session/reports";
+import { reportCommand } from "./session/reports";
 import { openSession, sessionInfo } from "./session/service";
 import { handBackTask, takeoverTask } from "./session/takeover";
-import { sessionHost } from "./session/host";
 import { attachDirectory, attachSession } from "./session/attach";
-import { viewerName } from "./session/viewers";
+import { viewerName } from "./session/protocol";
 import { createInterface } from "node:readline/promises";
 import { plannerSessionStatus } from "./install/role";
 import type { AgentId } from "./config/accounts";
@@ -53,7 +52,7 @@ import { use as switchStrategy } from "./strategy/service";
 import { hookInput, plannerPolicyApplies } from "./install/role";
 import { io } from "./install/stdin";
 import { pruneUndoSnapshotsAtStartup } from "./install/undo-store";
-import { isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { EXTRA_COMMANDS, findCommand } from "./commands/index";
 import type { Result } from "./commands/types";
 import { GUARD_PLANNERS } from "./guard/guard";
@@ -474,15 +473,11 @@ function isStructuredAsk(args: string[]): boolean {
 }
 
 /**
- * Pacer's own re-entries from an agent launch environment, which carries the agent's scoped grant. These conditions
- * only compare variables the caller controls, so they authorize nothing; each command checks its own proof. The
- * session host must claim the unguessable admission lease `startRun` created (the host removes it before the agent
- * starts), and the session hook and `report` must present their attempt's report token (`reportDestination`).
+ * Only `report` still enters the TypeScript CLI as attempt plumbing (`reportDestination`), since `_session` and
+ * `_session-hook` run natively in `pacer-session-host`.
  */
-function isAttemptPlumbing(cmd: string, args: string[], ctx: Ctx): boolean {
-  if (cmd === "_session") return args.length === 1 && isAbsolute(args[0]!) &&
-    ctx.env.PACER_ADMISSION_DIR === args[0] && !!ctx.env.PACER_ADMISSION_SESSION;
-  return (cmd === "_session-hook" || cmd === "report") && !!ctx.env.PACER_RUN_DIR && !!ctx.env.PACER_REPORT_TOKEN;
+function isAttemptPlumbing(cmd: string, _args: string[], ctx: Ctx): boolean {
+  return cmd === "report" && !!ctx.env.PACER_RUN_DIR && !!ctx.env.PACER_REPORT_TOKEN;
 }
 
 /**
@@ -955,18 +950,6 @@ function isParticipantRead(cmd: string, args: string[], ctx: Ctx): boolean {
       }
     }
     case "report": return reportCommand(rest, ctx);
-    case "_session-hook":
-      if (rest.length !== 1) return {code: 2, out: "", err: "usage: pacer _session-hook <run-dir>"};
-      try {
-        const {dir, source} = reportDestination(ctx);
-        if (source !== "agent" || (await import("node:fs")).realpathSync(rest[0]) !== dir) throw Error("invalid hook destination");
-        agentHook(dir, JSON.parse(await Bun.stdin.text()));
-        return {code: 0, out: "", err: ""};
-      } catch (e) { return {code: 2, out: "", err: explain(e)}; }
-    case "_session":
-      if(rest.length!==1) return {code:2,out:"",err:"usage: pacer _session <run-dir>"};
-      try {return {code:await sessionHost(rest[0]),out:"",err:""};}
-      catch(e) {return {code:2,out:"",err:explain(e)};}
     case "takeover": {
       const {opts,pos}=parseFlags(rest,["no-attach"]);
       if(pos.length!==1 || Object.keys(opts).some(k=>k!=="no-attach")) return {code:2,out:"",err:"usage: pacer takeover <task-id> [--no-attach]"};

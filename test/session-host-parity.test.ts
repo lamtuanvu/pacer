@@ -3,7 +3,6 @@ import { chmodSync, readFileSync, mkdtempSync, readdirSync, rmSync, renameSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeLog, encodeHeader, encodeRecord, wire, WireDecoder } from "../src/session/framing";
-import { SecretMasker } from "../src/session/masking";
 import { Recording, readRecording } from "../src/session/recording";
 import { Screen } from "../src/session/screen";
 import { PlainText } from "../src/session/plain";
@@ -53,9 +52,7 @@ test("TS record timestamps, wire cap and consecutive frames match captured limit
   expect(view(decoder.push(Buffer.concat([wire(1,Buffer.from("a")),wire(2,Buffer.from("b"))])))).toEqual([{type:1,data:"61"},{type:2,data:"62"}]);
 });
 
-test("TS masking and recorded artifacts match capture", async () => {
-  const mask = new SecretMasker(["sensitive-secret","short","sensitive-secret"]);
-  expect([mask.push(Buffer.from("before sen")).toString(),mask.push(Buffer.from("sitive-secret after")).toString(),mask.flush().toString()]).toEqual(golden.masked);
+test("TS recording artifacts match capture", async () => {
   const dir = mkdtempSync(join(tmpdir(),"pacer-session-parity-"));
   try {
     const recording = new Recording(dir,{capBytes:400});
@@ -65,15 +62,6 @@ test("TS masking and recorded artifacts match capture", async () => {
     expect(view(decodeLog(readFileSync(join(dir,"session.log"))).frames)).toEqual(golden.live.frames);
     expect(view(readRecording(dir).frames)).toEqual(golden.live.readFrames);
   } finally { rmSync(dir,{recursive:true,force:true}); }
-});
-
-test("TS masking chooses the longest overlap across every byte split", () => {
-  const input=Buffer.from(golden.overlap.inputHex,"hex");
-  for(let split=0;split<=input.length;split++) {
-    const mask=new SecretMasker(golden.overlap.secrets);
-    const out=Buffer.concat([mask.push(input.subarray(0,split)),mask.push(input.subarray(split)),mask.flush()]);
-    expect(out.toString("hex")).toBe(golden.overlap.expectedHex);
-  }
 });
 
 test("TS screen checkpoint snapshot matches captured serialize bytes", async () => {
@@ -132,15 +120,11 @@ test("seeded TS plain transcript corpus stays fixed", () => {
   }
 });
 
-test("seeded TS malformed-log and streaming-mask corpus stays fixed", () => {
+test("seeded TS malformed-log corpus stays fixed", () => {
   for(const row of corpus.logs) {
     const bytes=Buffer.from(row.hex,"hex");
     if(row.error) expect(()=>decodeLog(bytes)).toThrow(row.error);
     else {const decoded=decodeLog(bytes);expect({validBytes:decoded.validBytes,types:decoded.frames.map(f=>f.type)}).toEqual(row.result);}
-  }
-  for(const row of corpus.masking) {
-    const mask=new SecretMasker(row.secrets);
-    expect([...row.chunks.map((c:string)=>mask.push(Buffer.from(c)).toString("hex")),mask.flush().toString("hex")]).toEqual(row.out);
   }
 });
 

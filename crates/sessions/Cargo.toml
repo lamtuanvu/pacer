@@ -14,6 +14,7 @@ thiserror.workspace = true
 tempfile = "3"
 pacer-foundation = { path = "../foundation" }
 pacer-store = { path = "../store" }
+sha2 = "0.10"
 rusqlite = { version = "0.41", features = ["bundled"] }
 tokio.workspace = true
 

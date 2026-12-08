@@ -1,9 +1,7 @@
 //! Native `terminal.list`, `terminal.create`, `terminal.rename` and `terminal.close`
 //! (`src/api/ops-terminal.ts`, `src/terminal/workspace.ts`). Rust owns parameter validation, the
-//! executor refusal, idempotent reservations, revision checks and the registry files under the
-//! shared `terminal-registry` lock. Core keeps what only it can do, through the [`TerminalBridge`]:
-//! the account's login shell, session liveness and starting or stopping the session host.
-//! Registry files JavaScript reads differently from this module forward ([`stays_forwarded`]).
+//! executor refusal, idempotent reservations, revision checks, the registry files under the
+//! shared `terminal-registry` lock, and session-host effects through `pacer_session_ops::terminals`.
 #![allow(clippy::result_large_err)]
 use pacer_foundation::{
     Ctx,
@@ -17,127 +15,30 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
 
-use super::files_search_ops::providers;
+use pacer_config::strategy::load_strategy;
+
+use crate::terminals::{
+    NativeParts, canonical_directory, live_terminal_count, new_id, read_reservations_raw,
+    read_stored, reservation_get, reservation_set, root, shell_argv, write_stored,
+};
+
+pub(crate) fn providers(ctx: &Ctx) -> Vec<String> {
+    load_strategy(&ctx.pacer_home)
+        .ok()
+        .and_then(|s| {
+            s.get("providers")?
+                .as_object()
+                .map(|m| m.keys().cloned().collect())
+        })
+        .unwrap_or_default()
+}
 
 const LOCK: &str = "terminal-registry";
 const MAX_LIVE: u64 = 16;
 const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 const TITLE_RANGE: &str = "Terminal title must be 1\u{2013}80 characters";
 const CHANGED: &str = "Terminal changed; refresh and try again";
-/// Inherited `Object.prototype` names: `reservations[id]` finds these on an object without the key.
-const INHERITED: [&str; 12] = [
-    "__proto__",
-    "__defineGetter__",
-    "__defineSetter__",
-    "__lookupGetter__",
-    "__lookupSetter__",
-    "constructor",
-    "hasOwnProperty",
-    "isPrototypeOf",
-    "propertyIsEnumerable",
-    "toLocaleString",
-    "toString",
-    "valueOf",
-];
-
-/// One Core read or effect per call; requests are `{"kind": ...}` objects
-/// (`src/api/terminal-parts-bridge.ts`).
-pub trait TerminalBridge: Send {
-    fn parts(&mut self, request: Value) -> OpFuture<'_>;
-}
-
-/// Ops a front door dispatches through [`call`] with a Core bridge.
-pub fn uses_bridge(op: &str) -> bool {
-    matches!(
-        op,
-        "terminal.list" | "terminal.create" | "terminal.rename" | "terminal.close"
-    )
-}
-
-/// Registry entry for ops that run only through [`call`].
-pub fn terminal_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
-    Box::pin(async {
-        Err(CoreError::new(
-            Code::Unavailable,
-            "terminal bridge unavailable",
-        ))
-    })
-}
-
-fn root(ctx: &Ctx) -> PathBuf {
-    ctx.pacer_home.join("terminals")
-}
-
-fn terminal_id(id: &str) -> bool {
-    id.len() == 36
-        && id
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'-'))
-}
-
-/// Text the bridge's serde decoding cannot carry back from Core: an escaped surrogate, or JSON
-/// nested too deeply for the quoted codec.
-fn needs_core(bytes: &[u8]) -> bool {
-    let escaped = bytes
-        .windows(3)
-        .any(|w| w[0] == b'\\' && w[1] == b'u' && matches!(w[2], b'd' | b'D'));
-    escaped || matches!(quoted::parse_file(bytes), Err(e) if e == quoted::NESTING_FALLBACK)
-}
-
-fn record_needs_core(ctx: &Ctx, id: &str) -> bool {
-    terminal_id(id)
-        && fs::read(root(ctx).join(id).join("record.json")).is_ok_and(|bytes| needs_core(&bytes))
-}
-
-/// The reservation file as JavaScript's `JSON.parse` sees it; unreadable or invalid reads as `{}`.
-fn reservations(ctx: &Ctx) -> Result<Map<String, Value>, ()> {
-    let Ok(bytes) = fs::read(root(ctx).join("requests.json")) else {
-        return Ok(Map::new());
-    };
-    if needs_core(&bytes) {
-        return Err(());
-    }
-    match quoted::parse_file(&bytes) {
-        Ok(Value::Object(map)) => Ok(map),
-        Ok(_) => Err(()),
-        Err(_) => Ok(Map::new()),
-    }
-}
-
-fn well_formed(entry: &Value) -> bool {
-    entry["payload"].is_string() && entry["id"].as_str().is_some()
-}
-
-/// Registry state TypeScript handles in ways this module does not reproduce: a reservation file
-/// that is not an object of reservations (property reads of arrays and strings, the `TypeError` of
-/// `null`), and records holding text the bridge cannot decode.
-pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    match op {
-        "terminal.list" => fs::read_dir(root(ctx)).is_ok_and(|entries| {
-            entries
-                .flatten()
-                .any(|entry| record_needs_core(ctx, &entry.file_name().to_string_lossy()))
-        }),
-        "terminal.rename" | "terminal.close" => params["id"]
-            .as_str()
-            .is_some_and(|id| record_needs_core(ctx, id)),
-        "terminal.create" => {
-            let Ok(map) = reservations(ctx) else {
-                return true;
-            };
-            params["request_id"]
-                .as_str()
-                .and_then(|id| map.get(id))
-                .is_some_and(|entry| {
-                    !well_formed(entry)
-                        || entry["id"]
-                            .as_str()
-                            .is_some_and(|id| record_needs_core(ctx, id))
-                })
-        }
-        _ => false,
-    }
-}
+use crate::terminals::INHERITED;
 
 fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::new(Code::InvalidInput, message)
@@ -368,29 +269,6 @@ fn require_human(ctx: &Ctx) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// `readStored`: every failure, a closed record included, is the same refusal.
-fn read_stored(ctx: &Ctx, id: &str) -> Result<Map<String, Value>, CoreError> {
-    let missing = || invalid("Terminal not found");
-    if !terminal_id(id) {
-        return Err(missing());
-    }
-    let bytes = fs::read(root(ctx).join(id).join("record.json")).map_err(|_| missing())?;
-    match quoted::parse_file(&bytes) {
-        Ok(Value::Object(record))
-            if record.get("id").and_then(Value::as_str) == Some(id)
-                && record.get("state").and_then(Value::as_str) != Some("closed") =>
-        {
-            Ok(record)
-        }
-        _ => Err(missing()),
-    }
-}
-
-fn write_stored(ctx: &Ctx, id: &str, record: &Map<String, Value>) -> Result<(), CoreError> {
-    let text = quoted::stringify(&Value::Object(record.clone()));
-    write_private(&root(ctx).join(id).join("record.json"), text.as_bytes()).map_err(internal)
-}
-
 fn matches_revision(record: &Map<String, Value>, expect: f64) -> bool {
     record.get("rev").and_then(Value::as_f64) == Some(expect)
 }
@@ -403,19 +281,7 @@ fn locked(error: pacer_foundation::lock::LockError) -> CoreError {
     internal(error)
 }
 
-async fn present(bridge: &mut dyn TerminalBridge, id: &str) -> Result<Value, CoreError> {
-    bridge
-        .parts(json!({"kind": "terminal.present", "id": id}))
-        .await
-}
-
-async fn rename(
-    ctx: &Ctx,
-    id: &str,
-    title: &str,
-    expect: f64,
-    bridge: &mut dyn TerminalBridge,
-) -> Result<Value, CoreError> {
+async fn rename(ctx: &Ctx, id: &str, title: &str, expect: f64) -> Result<Value, CoreError> {
     with_lock_async(ctx, LOCK, LockOptions::default(), || async move {
         let mut stored = read_stored(ctx, id)?;
         let next = js_semantics::trim(title);
@@ -428,7 +294,7 @@ async fn rename(
         stored.insert("title".into(), quoted::from_utf8(json!(next)));
         advance(&mut stored, expect);
         write_stored(ctx, id, &stored)?;
-        let presented = present(bridge, id).await?;
+        let presented = NativeParts::present(ctx, id)?;
         publish_terminal(
             ctx,
             id,
@@ -441,20 +307,13 @@ async fn rename(
     .map_err(locked)?
 }
 
-async fn close(
-    ctx: &Ctx,
-    id: &str,
-    expect: f64,
-    bridge: &mut dyn TerminalBridge,
-) -> Result<Value, CoreError> {
+async fn close(ctx: &Ctx, id: &str, expect: f64) -> Result<Value, CoreError> {
     with_lock_async(ctx, LOCK, LockOptions::default(), || async move {
         let mut stored = read_stored(ctx, id)?;
         if !matches_revision(&stored, expect) {
             return Err(CoreError::new(Code::Conflict, CHANGED));
         }
-        bridge
-            .parts(json!({"kind": "terminal.stop", "id": id}))
-            .await?;
+        NativeParts::stop(ctx, id).await?;
         stored.insert("state".into(), json!("closed"));
         advance(&mut stored, expect);
         write_stored(ctx, id, &stored)?;
@@ -463,40 +322,6 @@ async fn close(
     })
     .await
     .map_err(locked)?
-}
-
-/// `canonicalDirectory`.
-fn canonical_directory(path: &str) -> Result<String, CoreError> {
-    if !path.starts_with('/') {
-        return Err(invalid("Terminal folder must be absolute"));
-    }
-    fs::canonicalize(path)
-        .ok()
-        .filter(|resolved| resolved.is_dir())
-        .map(|resolved| resolved.to_string_lossy().into_owned())
-        .ok_or_else(|| invalid("Terminal folder is unavailable"))
-}
-
-/// `basename` of the shell path: its last segment, ignoring trailing slashes.
-fn basename(path: &str) -> &str {
-    path.trim_end_matches('/').rsplit('/').next().unwrap_or("")
-}
-
-fn new_id() -> String {
-    let mut b: [u8; 16] = rand::random();
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let hex = |range: std::ops::Range<usize>| -> String {
-        b[range].iter().map(|byte| format!("{byte:02x}")).collect()
-    };
-    format!(
-        "{}-{}-{}-{}-{}",
-        hex(0..4),
-        hex(4..6),
-        hex(6..8),
-        hex(8..10),
-        hex(10..16)
-    )
 }
 
 fn ensure_root(ctx: &Ctx) -> Result<PathBuf, CoreError> {
@@ -511,13 +336,11 @@ fn ensure_root(ctx: &Ctx) -> Result<PathBuf, CoreError> {
     Ok(path)
 }
 
-/// Answers a repeated request from its reservation, or `None` when `request_id` is new.
 async fn replay(
     ctx: &Ctx,
     request_id: &str,
     payload: &str,
-    known: &Map<String, Value>,
-    bridge: &mut dyn TerminalBridge,
+    reservations: &Value,
 ) -> Result<Option<Value>, CoreError> {
     let reused = || {
         CoreError::new(
@@ -525,7 +348,9 @@ async fn replay(
             "Terminal request ID was used with different details",
         )
     };
-    let Some(prior) = known.get(request_id) else {
+    let prior =
+        reservation_get(reservations, request_id).map_err(|error| internal(error.message()))?;
+    let Some(prior) = prior else {
         return if INHERITED.contains(&request_id) {
             Err(reused())
         } else {
@@ -547,32 +372,25 @@ async fn replay(
             None => refused,
         });
     }
-    present(bridge, id).await.map(Some)
+    Ok(Some(NativeParts::present(ctx, id)?))
 }
 
-async fn create(
-    ctx: &Ctx,
-    request_id: &str,
-    cwd: Option<&str>,
-    bridge: &mut dyn TerminalBridge,
-) -> Result<Value, CoreError> {
-    let shell = bridge.parts(json!({"kind": "terminal.shell"})).await?;
-    let argv: Vec<String> = shell["argv"]
-        .as_array()
-        .map(|argv| {
-            argv.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+async fn create(ctx: &Ctx, request_id: &str, cwd: Option<&str>) -> Result<Value, CoreError> {
+    let argv = shell_argv(ctx);
     let Some(program) = argv.first() else {
         return Err(CoreError::new(
             Code::Unavailable,
             "invalid terminal bridge response",
         ));
     };
-    let title = js_semantics::trim(basename(program)).to_owned();
+    let title = js_semantics::trim(
+        program
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or(""),
+    )
+    .to_owned();
     if title.is_empty() || js_semantics::utf16_len(&title) > 80 {
         return Err(invalid(TITLE_RANGE));
     }
@@ -588,13 +406,11 @@ async fn create(
         .collect();
     with_lock_async(ctx, LOCK, LockOptions::default(), || async move {
         let base = ensure_root(ctx)?;
-        // The door checked the shape before taking this lock; a file replaced since reads as empty.
-        let mut known = reservations(ctx).unwrap_or_default();
-        if let Some(reply) = replay(ctx, request_id, &payload, &known, bridge).await? {
+        let reservations = read_reservations_raw(ctx).unwrap_or_else(|_| json!({}));
+        if let Some(reply) = replay(ctx, request_id, &payload, &reservations).await? {
             return Ok(reply);
         }
-        let live = bridge.parts(json!({"kind": "terminal.live"})).await?;
-        if live["live"].as_u64().unwrap_or(0) >= MAX_LIVE {
+        if live_terminal_count(ctx) >= MAX_LIVE as usize {
             return Err(CoreError::new(
                 Code::NotAllowed,
                 "Too many live terminals; close one before opening another",
@@ -613,21 +429,21 @@ async fn create(
             return Err(internal("terminal record is not an object"));
         };
         write_stored(ctx, &id, &record)?;
-        known.insert(request_id.to_owned(), json!({"payload": payload, "id": id}));
-        let text = quoted::stringify(&Value::Object(known));
+        let updated = reservation_set(
+            &reservations,
+            request_id,
+            json!({"payload": payload, "id": id}),
+        )
+        .map_err(|error| internal(error.message()))?;
+        let text = quoted::stringify(&updated);
         write_private(&base.join("requests.json"), text.as_bytes()).map_err(internal)?;
-        let started = bridge
-            .parts(json!({"kind": "terminal.start", "id": id}))
-            .await;
-        let failure = match &started {
-            Ok(reply) => reply["error"].as_str().map(str::to_owned),
-            Err(error) => Some(error.message.clone()),
-        };
+        let started = NativeParts::start(ctx, &id)?;
+        let failure = started["error"].as_str().map(str::to_owned);
         if let Some(error) = failure {
             record.insert("state".into(), json!("failed"));
             record.insert("error".into(), quoted::from_utf8(json!(error)));
             write_stored(ctx, &id, &record)?;
-            if let Ok(presented) = present(bridge, &id).await {
+            if let Ok(presented) = NativeParts::present(ctx, &id) {
                 publish_terminal(
                     ctx,
                     &id,
@@ -635,12 +451,11 @@ async fn create(
                     &present_marker(&record, &presented),
                 );
             }
-            started?;
             return Err(CoreError::new(Code::NotAllowed, "Could not start terminal").hint(error));
         }
         record.insert("state".into(), json!("running"));
         write_stored(ctx, &id, &record)?;
-        let presented = present(bridge, &id).await?;
+        let presented = NativeParts::present(ctx, &id)?;
         publish_terminal(
             ctx,
             &id,
@@ -653,14 +468,30 @@ async fn create(
     .map_err(locked)?
 }
 
+fn dispatch<'a>(ctx: &'a Ctx, name: &'static str, params: Value) -> OpFuture<'a> {
+    let ctx = ctx.clone();
+    Box::pin(async move { call(&ctx, name, params).await })
+}
+
+pub fn terminal_list<'a>(ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
+    dispatch(ctx, "terminal.list", params)
+}
+
+pub fn terminal_create<'a>(ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
+    dispatch(ctx, "terminal.create", params)
+}
+
+pub fn terminal_rename<'a>(ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
+    dispatch(ctx, "terminal.rename", params)
+}
+
+pub fn terminal_close<'a>(ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
+    dispatch(ctx, "terminal.close", params)
+}
+
 /// Runs one `terminal.*` operation: the enforcement-identity refusal first (before the params, as
 /// `authorizeWorkOperation` in `parseOpParams`), Zod's parameter issues next, then the executor refusal.
-pub async fn call(
-    ctx: &Ctx,
-    op: &str,
-    params: Value,
-    bridge: &mut dyn TerminalBridge,
-) -> Result<Value, CoreError> {
+pub async fn call(ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError> {
     if let Some(identity) = ctx.env.get("PACER_ASSISTANT_GRANT")
         && !identity.is_empty()
     {
@@ -704,7 +535,7 @@ pub async fn call(
         "terminal.list" => {
             parse(&params, &[], Vec::new())?;
             require_human(ctx)?;
-            bridge.parts(json!({"kind": "terminal.list"})).await
+            NativeParts::list(ctx).await
         }
         "terminal.create" => {
             let input = parse(
@@ -714,20 +545,20 @@ pub async fn call(
             )?;
             require_human(ctx)?;
             let cwd = input.get("cwd").and_then(Value::as_str);
-            create(ctx, &text(&input, "request_id"), cwd, bridge).await
+            create(ctx, &text(&input, "request_id"), cwd).await
         }
         "terminal.rename" => {
             let shape = ["id", "title", "expect_rev"];
             let input = parse(&params, &shape, revision_fields(&params, true))?;
             require_human(ctx)?;
             let (id, title) = (text(&input, "id"), text(&input, "title"));
-            rename(ctx, &id, &title, revision(&input), bridge).await
+            rename(ctx, &id, &title, revision(&input)).await
         }
         "terminal.close" => {
             let shape = ["id", "expect_rev"];
             let input = parse(&params, &shape, revision_fields(&params, false))?;
             require_human(ctx)?;
-            close(ctx, &text(&input, "id"), revision(&input), bridge).await
+            close(ctx, &text(&input, "id"), revision(&input)).await
         }
         _ => Err(CoreError::new(Code::UnknownOp, "unknown operation")),
     }
@@ -738,13 +569,6 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use std::collections::HashMap;
-
-    struct Recorder;
-    impl TerminalBridge for Recorder {
-        fn parts(&mut self, request: Value) -> OpFuture<'_> {
-            Box::pin(async move { Ok(json!({"kind": request["kind"]})) })
-        }
-    }
 
     fn ctx(dir: &tempfile::TempDir, env: &[(&str, &str)]) -> Ctx {
         let env = env
@@ -765,7 +589,7 @@ mod tests {
         op: &str,
         params: Value,
     ) -> Result<Value, CoreError> {
-        call(&ctx(dir, env), op, params, &mut Recorder).await
+        call(&ctx(dir, env), op, params).await
     }
 
     #[tokio::test]
@@ -835,26 +659,6 @@ mod tests {
         assert_eq!(listed.code, Code::InvalidInput);
     }
 
-    struct EventBridge;
-    impl TerminalBridge for EventBridge {
-        fn parts(&mut self, request: Value) -> OpFuture<'_> {
-            Box::pin(async move {
-                match request["kind"].as_str() {
-                    Some("terminal.shell") => Ok(json!({"argv": ["/bin/sh", "-l"]})),
-                    Some("terminal.present") => Ok(json!({
-                        "id": request["id"], "kind": "shell", "title": "shell", "rev": 1,
-                        "live": true, "exit": null, "cwd": "/", "createdAt": 1,
-                        "cols": 120, "rows": 40, "attach": {"ws": "/v3/terminals/x/session"}
-                    })),
-                    Some("terminal.live") => Ok(json!({"live": 0})),
-                    Some("terminal.start") => Ok(json!({"pid": 1})),
-                    Some("terminal.stop") => Ok(json!({"stopped": true})),
-                    _ => Ok(json!({})),
-                }
-            })
-        }
-    }
-
     /// The marker is the on-disk baseline the TypeScript liveness pump reads; its format must
     /// stay in sync with `src/terminal/workspace.ts`.
     fn marker(c: &Ctx, id: &str) -> Value {
@@ -866,68 +670,51 @@ mod tests {
     async fn create_rename_and_close_publish_terminal_entity_events() {
         let dir = tempfile::tempdir().unwrap();
         let c = ctx(&dir, &[]);
-        let mut bridge = EventBridge;
-        call(
-            &c,
-            "terminal.create",
-            json!({"request_id": "events", "kind": "shell", "cwd": "/"}),
-            &mut bridge,
-        )
-        .await
-        .unwrap();
-        let id = fs::read_dir(c.pacer_home.join("terminals"))
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .find(|name| terminal_id(name))
+        let id = "11111111-1111-4111-8111-111111111111";
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(c.pacer_home.join("terminals").join(id))
             .unwrap();
-        let events = pacer_store::read_outbox_since(&c, 0.0).unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0]["envelope"]["type"], "entity");
-        assert_eq!(events[0]["envelope"]["data"]["kind"], "terminal");
-        assert_eq!(events[0]["envelope"]["data"]["id"], id);
-        assert!(events[0]["envelope"]["data"]["value"].is_object());
-        assert_eq!(
-            marker(&c, &id),
-            json!({"live": true, "exit": Value::Null, "rev": 1})
-        );
+        write_stored(
+            &c,
+            id,
+            &serde_json::from_value(json!({
+                "id": id, "kind": "shell", "title": "shell", "cwd": "/", "createdAt": 1, "rev": 1, "state": "running"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
 
         call(
             &c,
             "terminal.rename",
             json!({"id": id, "title": "Renamed", "expect_rev": 1}),
-            &mut bridge,
         )
         .await
         .unwrap();
         let events = pacer_store::read_outbox_since(&c, 0.0).unwrap();
-        assert_eq!(events.len(), 2);
-        assert_eq!(events[1]["envelope"]["data"]["kind"], "terminal");
-        assert_eq!(events[1]["envelope"]["data"]["id"], id);
-        assert_eq!(events[1]["envelope"]["data"]["value"]["title"], "shell"); // the bridge's presentation
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["envelope"]["data"]["kind"], "terminal");
+        assert_eq!(events[0]["envelope"]["data"]["id"], id);
         assert_eq!(
-            marker(&c, &id),
-            json!({"live": true, "exit": Value::Null, "rev": 2})
+            marker(&c, id),
+            json!({"live": false, "exit": Value::Null, "rev": 2})
         );
 
-        call(
-            &c,
-            "terminal.close",
-            json!({"id": id, "expect_rev": 2}),
-            &mut bridge,
-        )
-        .await
-        .unwrap();
+        call(&c, "terminal.close", json!({"id": id, "expect_rev": 2}))
+            .await
+            .unwrap();
         let events = pacer_store::read_outbox_since(&c, 0.0).unwrap();
-        assert_eq!(events.len(), 3);
+        assert_eq!(events.len(), 2);
         assert_eq!(
-            events[2]["envelope"]["data"],
+            events[1]["envelope"]["data"],
             json!({"kind": "terminal", "id": id, "removed": true})
         );
-        assert_eq!(marker(&c, &id), json!({"removed": true}));
+        assert_eq!(marker(&c, id), json!({"removed": true}));
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
-            fs::metadata(marker_path(&c, &id))
+            fs::metadata(marker_path(&c, id))
                 .unwrap()
                 .permissions()
                 .mode()

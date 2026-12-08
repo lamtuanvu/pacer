@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hostSupported, hostOlder, hostVersionView, negotiate, parseVersions, readSessionVersion, SESSION_PROTOCOL, writeSessionVersion } from "../src/session/protocol";
-import { ViewerHub } from "../src/session/viewers";
+import { ViewerHub } from "./fixtures/session/viewer-hub";
 import { FrameType, WireDecoder, wire, socketFrameMessage, viewerMessageFrames } from "../src/session/framing";
 import { startRun } from "../src/supervisor/run";
 import { pruneTaskSessions } from "../src/session/retention";

@@ -182,3 +182,18 @@ fn compare_versions(a: &ParsedVersion<'_>, b: &ParsedVersion<'_>) -> std::cmp::O
         }
     }
 }
+
+pub fn write_session_version(
+    dir: &Path,
+    pacer: &str,
+    identity: Option<ProcessIdentity>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let doc = SessionVersion {
+        pacer: pacer.to_owned(),
+        versions: SESSION_PROTOCOL,
+        identity,
+    };
+    let bytes = serde_json::to_vec(&doc).map_err(std::io::Error::other)?;
+    crate::files::atomic_replace_with(&dir.join("session.version"), |file| file.write_all(&bytes))
+}

@@ -350,3 +350,84 @@ fn reconciliation_fence_blocks_begin_and_claim_like_ts() {
     db.execute_batch("PRAGMA user_version = 0;").unwrap();
     assert!(WorkLease::begin(&home.0, "unversioned-fence", "no").is_err());
 }
+
+#[test]
+fn mark_survivor_sets_class_survivor_only_for_owned_local_process_lease() {
+    let home = Home::new();
+
+    // Owned claimed local lease receives class = "survivor" when process identity exists.
+    let local = WorkLease::begin(&home.0, "local-1", "Executor session").unwrap();
+    assert!(local.claim().unwrap());
+    local.mark_survivor().unwrap();
+    let state = home.state();
+    let row = state["leases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == local.id())
+        .unwrap();
+    if cfg!(any(target_os = "macos", target_os = "linux")) {
+        assert_eq!(row["class"], "survivor");
+    }
+
+    // Remote and Orca leases stay non-survivor even after mark_survivor.
+    let remote = WorkLease::begin(&home.0, "remote-1", "Remote session").unwrap();
+    assert!(remote.claim().unwrap());
+    remote.attach_remote("/tmp/run", "box", "/r").unwrap();
+    remote.mark_survivor().unwrap();
+
+    let orca = WorkLease::begin(&home.0, "orca-1", "Orca session").unwrap();
+    assert!(orca.claim().unwrap());
+    orca.bind_orca("d1", None, None).unwrap();
+    orca.mark_survivor().unwrap();
+
+    let state = home.state();
+    for id in [remote.id(), orca.id()] {
+        let row = state["leases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["id"] == id)
+            .unwrap();
+        assert!(row.get("class").is_none());
+    }
+    local.finish().unwrap();
+    remote.finish().unwrap();
+    orca.finish().unwrap();
+}
+
+#[test]
+fn operation_blocker_begin_and_claim() {
+    let home = Home::new();
+    let lease = begin_blocker(
+        &home.0,
+        Blocker {
+            kind: BlockerKind::Operation,
+            id: uuid::Uuid::new_v4().to_string(),
+            label: "Opening terminal".into(),
+        },
+    )
+    .unwrap();
+    assert!(lease.claim().unwrap());
+    lease.finish().unwrap();
+}
+
+#[test]
+fn mark_launch_started_and_finish_unlaunched_follow_typescript_rules() {
+    let home = Home::new();
+    let lease = WorkLease::begin(&home.0, "session-block", "Sign in").unwrap();
+    lease.mark_launch_started().unwrap();
+    let state = home.state();
+    assert_eq!(state["leases"][0]["launched"], true);
+    assert_eq!(state["leases"].as_array().unwrap().len(), 1);
+
+    let pending = WorkLease::begin(&home.0, "session-2", "Other").unwrap();
+    pending.finish_unlaunched().unwrap();
+    assert_eq!(home.state()["leases"].as_array().unwrap().len(), 1);
+
+    lease.mark_launch_started().unwrap();
+    lease.finish_unlaunched().unwrap();
+    assert_eq!(home.state()["leases"].as_array().unwrap().len(), 1);
+    lease.finish().unwrap();
+    assert!(home.state()["leases"].as_array().unwrap().is_empty());
+}

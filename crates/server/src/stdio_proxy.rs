@@ -352,11 +352,21 @@ async fn forward_input<
                     continue;
                 }
                 if crate::native::session_lifecycle_ops::uses_admission(op.name) {
-                    use crate::native::session_lifecycle_ops::{Admission, admit};
+                    use crate::native::session_lifecycle_ops::{
+                        Admission, AdmitExtras, admit_with,
+                    };
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
                     // An admitted request is forwarded unchanged: the Core child answers
                     // forwarded requests concurrently, and a session start can take minutes.
-                    let result = match admit(&request_ctx, op.name, &params) {
+                    let hand_back_by = (op.name == "task.hand_back").then(|| {
+                        crate::native::task_send_ops::caller_identity(
+                            &request_ctx,
+                            request.get("client").and_then(Value::as_str),
+                            request.get("clientInstance").and_then(Value::as_str),
+                        )
+                    });
+                    let extras = AdmitExtras { hand_back_by };
+                    let result = match admit_with(&request_ctx, op.name, &params, &extras) {
                         Ok(Admission::Core) => {
                             core.write_all(&line).await?;
                             core.flush().await?;
@@ -481,26 +491,6 @@ async fn forward_input<
                             .await
                         }
                     };
-                    if let Some(id) = request.get("id") {
-                        write_line(out, &rpc_line(id, result)?).await?;
-                    }
-                    continue;
-                }
-                if crate::native::terminal_ops::uses_bridge(op.name) {
-                    crate::native::msg_write_sync::trace(op.name, request.get("id"));
-                    let mut bridge = crate::native::terminal_sync::StdioBridge {
-                        core: &mut core,
-                        prefix: sync.0,
-                        key: sync.1,
-                        replies: &mut *sync.2,
-                    };
-                    let result = crate::native::terminal_ops::call(
-                        &request_ctx,
-                        op.name,
-                        params,
-                        &mut bridge,
-                    )
-                    .await;
                     if let Some(id) = request.get("id") {
                         write_line(out, &rpc_line(id, result)?).await?;
                     }
@@ -992,10 +982,7 @@ async fn forward_input<
                         request.get("id"),
                         None,
                         None,
-                        Some(Box::pin(crate::native::session_sync::stdio(
-                            &mut core, sync.0, sync.1, sync.2,
-                        ))
-                            as pacer_foundation::api::OpFuture<'_>),
+                        None,
                         None,
                         None,
                         None,

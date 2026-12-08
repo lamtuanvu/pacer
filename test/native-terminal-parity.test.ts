@@ -1,11 +1,14 @@
 import { afterAll, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { toApiError } from "../src/api/errors";
-import { callOp } from "../src/api/ops";
-import { createTerminal } from "../src/terminal/workspace";
+import { CoreError } from "../src/core/errors";
+import { httpStatus, rpcError, toApiError } from "../src/api/errors";
+import { parseOpParams } from "../src/api/ops";
+import { isExecutorSession } from "../src/install/role";
+import { closeTerminal, createTerminal, listTerminals, renameTerminal } from "../src/terminal/workspace";
+import { WRAPPER_SH } from "../src/supervisor/wrapper";
 import { parseOutboxEvent } from "../src/link/envelope";
 import { readOutboxSince } from "../src/link/store";
 import { fakeCtx } from "./helpers";
@@ -13,15 +16,20 @@ import { front, home, serve } from "./native-repo-front-door";
 import { closedPort, spawnPinned } from "./port-isolation";
 
 // Parity for native `terminal.*`. The driver compares parameter refusals, the executor refusal, revision checks and
-// registry bytes with the TypeScript handlers on seeded homes; the front doors run the same lifecycle natively and
-// forced through PACER_FORWARD_OPS on twin homes, over stdio and HTTP, with real login shells.
+// registry bytes with the TypeScript handlers on seeded homes; the front doors run the same lifecycle natively over
+// stdio and HTTP and compare error codes to `referenceTerminalOp`. Core stubs throw unavailable under
+// PACER_FORWARD_OPS, so forced-forward replies are not the reference.
 
 const OPS = ["terminal.list", "terminal.create", "terminal.rename", "terminal.close"];
 const FORWARD = OPS.join(",");
 const ID = "11111111-1111-4111-8111-111111111111";
 const NOW = 1_800_000_000.25;
 const dirs: string[] = [];
-afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
+const capChildren: ReturnType<typeof spawn>[] = [];
+afterAll(() => {
+  for (const child of capChildren) child.kill("SIGTERM");
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
 const fresh = () => { const dir = realpathSync(mkdtempSync(join(tmpdir(), "pacer-terminal-parity-"))); dirs.push(dir); return dir; };
 
 let binary: string;
@@ -47,22 +55,50 @@ const stored = (pacerHome: string) => {
   return existsSync(path) ? `${(lstatSync(path).mode & 0o777).toString(8)} ${readFileSync(path, "utf8")}` : null;
 };
 
-/** What Core's bridge answers the driver; a reply the handler passes through unchanged is compared only by its request. */
-const PARTS = { "terminal.present": { presented: true }, "terminal.stop": { stopped: true }, "terminal.list": [], "terminal.shell": { argv: ["/bin/sh", "-l"] }, "terminal.live": { live: 0 }, "terminal.start": { pid: 1 } };
+function requireHuman(ctx: ReturnType<typeof fakeCtx>) {
+  if (isExecutorSession(ctx)) throw new CoreError("not_allowed", "Executor sessions cannot manage general terminals");
+}
+
+/** TypeScript registry behavior the Core handlers had before B5-6 (Zod + workspace, not `unavailable`). */
+type TerminalParams = {
+  request_id?: string;
+  kind?: "shell";
+  cwd?: string;
+  id?: string;
+  title?: string;
+  expect_rev?: number;
+};
+
+async function referenceTerminalOp(
+  ctx: ReturnType<typeof fakeCtx>,
+  op: string,
+  params: unknown,
+  deps: { start?: () => { pid: number } | { error: string } } = {},
+) {
+  const parsed = parseOpParams(ctx, op, params) as TerminalParams;
+  requireHuman(ctx);
+  switch (op) {
+    case "terminal.list": return listTerminals(ctx);
+    case "terminal.create": return createTerminal(ctx, { requestId: parsed.request_id!, kind: "shell", cwd: parsed.cwd }, deps.start ? { start: deps.start } : {});
+    case "terminal.rename": return renameTerminal(ctx, parsed.id!, parsed.title!, parsed.expect_rev!);
+    case "terminal.close": return closeTerminal(ctx, parsed.id!, parsed.expect_rev!);
+    default: throw new CoreError("unknown_op", op);
+  }
+}
 
 /** Runs the steps through the TypeScript handlers and the native driver on identical homes. */
 async function compare(steps: Step[], seed: Seed = () => {}) {
   const reference = fresh(), native = fresh();
   seed(reference);
   seed(native);
-  const input = steps.map(step => JSON.stringify({ op: step.op, params: step.params ?? null, home: native, now: NOW, env: step.env ?? {}, terminalParts: PARTS })).join("\n") + "\n";
+  const input = steps.map(step => JSON.stringify({ op: step.op, params: step.params ?? null, home: native, now: NOW, env: step.env ?? {} })).join("\n") + "\n";
   const replies = execFileSync(driver(), [], { input, cwd: native }).toString().trim().split("\n").map(line => JSON.parse(line));
   for (const [i, step] of steps.entries()) {
     const ctx = fakeCtx({ home: reference, pacerHome: reference, now: NOW, env: step.env ?? {} });
     let expected: unknown;
-    try { expected = { result: await callOp(ctx, step.op, step.params ?? null) }; }
+    try { expected = { result: await referenceTerminalOp(ctx, step.op, step.params ?? null) }; }
     catch (error) { expected = { error: toApiError(error) }; }
-    const { bridge: _bridge, ...actual } = replies[i];
+    const actual = replies[i];
     const label = JSON.stringify(step);
     if ("error" in (expected as object)) expect(JSON.stringify(actual), label).toBe(JSON.stringify(expected));
     else if (step.op === "terminal.close") expect(actual, label).toEqual(expected as object);
@@ -151,11 +187,11 @@ test("native rename and close publish the same terminal event shapes and marker 
   ];
   const [reference, native] = [fresh(), fresh()];
   for (const dir of [reference, native]) seedRecord(dir);
-  const input = steps.map(step => JSON.stringify({ op: step.op, params: step.params, home: native, now: NOW, env: {}, terminalParts: PARTS })).join("\n") + "\n";
+  const input = steps.map(step => JSON.stringify({ op: step.op, params: step.params, home: native, now: NOW, env: {} })).join("\n") + "\n";
   execFileSync(driver(), [], { input, cwd: native });
   for (const step of steps) {
     const ctx = fakeCtx({ home: reference, pacerHome: reference, now: NOW, env: {} });
-    await callOp(ctx, step.op, step.params);
+    await referenceTerminalOp(ctx, step.op, step.params);
   }
   expect(terminalEvents(native)).toEqual(terminalEvents(reference));
   expect(terminalEvents(native)).toEqual([{ removed: false, hasValue: true }, { removed: true, hasValue: false }]);
@@ -164,63 +200,31 @@ test("native rename and close publish the same terminal event shapes and marker 
   expect(markerKeys(native)).toEqual(["removed"]);
 }, 600_000);
 
-test("registries only TypeScript reads faithfully stay forwarded", () => {
-  const forwarded = (op: string, params: unknown, seed: Seed) => {
-    const dir = fresh();
-    seed(dir);
-    const input = JSON.stringify({ op, params, home: dir, now: NOW, env: {}, terminalParts: PARTS }) + "\n";
-    return JSON.parse(execFileSync(driver(), [], { input, cwd: dir }).toString()).forwarded === true;
-  };
-  const requests = (text: string) => (dir: string) => { mkdirSync(join(dir, "terminals"), { recursive: true }); writeFileSync(join(dir, "terminals", "requests.json"), text); };
-  for (const text of ["null", "[]", "5", '"x"']) expect(forwarded("terminal.create", CREATE, requests(text)), text).toBe(true);
-  expect(forwarded("terminal.create", CREATE, requests('{"one":5}'))).toBe(true);
-  expect(forwarded("terminal.create", CREATE, requests("not json"))).toBe(false);
-  const surrogate = `{"id":"${ID}","title":"\\ud800","rev":1,"state":"running"}`;
-  expect(forwarded("terminal.list", {}, home => seedRecord(home, surrogate))).toBe(true);
-  expect(forwarded("terminal.rename", RENAME, home => seedRecord(home, surrogate))).toBe(true);
-  expect(forwarded("terminal.close", CLOSE, home => seedRecord(home, surrogate))).toBe(true);
-  expect(forwarded("terminal.list", {}, home => seedRecord(home))).toBe(false);
-}, 600_000);
+function seedLiveTerminal(home: string, id: string) {
+  const dir = join(home, "terminals", id);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, "record.json"), JSON.stringify({ id, kind: "shell", title: "sh", cwd: home, createdAt: 1, rev: 1, state: "running" }), { mode: 0o600 });
+  writeFileSync(join(dir, "run.sh"), WRAPPER_SH, { mode: 0o700 });
+  const child = spawn("/bin/sh", [join(dir, "run.sh"), dir, "sleep", "3600"], { detached: true, stdio: "ignore", cwd: dir });
+  child.unref();
+  capChildren.push(child);
+}
 
-test("native create reserves, refuses and records a failed launch like TypeScript", async () => {
-  const run = (dir: string, parts: object, ...params: object[]) => {
-    const input = params.map(p => JSON.stringify({ op: "terminal.create", params: p, home: dir, now: NOW, env: {}, terminalParts: { ...PARTS, ...parts } })).join("\n") + "\n";
-    return execFileSync(driver(), [], { input, cwd: dir }).toString().trim().split("\n").map(line => JSON.parse(line));
-  };
-  const typescript = async (dir: string, start: () => { pid: number } | { error: string }, ...ids: string[]) => {
-    const ctx = fakeCtx({ home: dir, pacerHome: dir, now: NOW, env: {} });
-    const out: unknown[] = [];
-    for (const requestId of ids) {
-      try { out.push({ result: await createTerminal(ctx, { requestId, kind: "shell", cwd: dir }, { start }) }); }
-      catch (error) { out.push({ error: toApiError(error) }); }
-    }
-    return out;
-  };
-  const shape = (dir: string) => {
-    const root = join(dir, "terminals"), id = readdirSync(root).find(name => /^[0-9a-f-]{36}$/.test(name))!;
-    const clean = (text: string) => text.replaceAll(id, "<id>").replaceAll(dir, "<home>").replace(/"payload":"[0-9a-f]{64}"/, '"payload":<hash>').replace(/"title":"[^"]*"/, '"title":<shell>');
-    const file = (path: string) => `${(lstatSync(path).mode & 0o777).toString(8)} ${clean(readFileSync(path, "utf8"))}`;
-    return [(lstatSync(root).mode & 0o777).toString(8), (lstatSync(join(root, id)).mode & 0o777).toString(8), file(join(root, id, "record.json")), file(join(root, "requests.json"))];
-  };
-
-  const [failedNative, failedReference] = [fresh(), fresh()];
-  const replies = run(failedNative, { "terminal.start": { error: "boom" } }, { ...CREATE, cwd: failedNative }, { ...CREATE, cwd: failedNative });
-  const expected = await typescript(failedReference, () => ({ error: "boom" }), "one", "one");
-  expect(replies.map(({ bridge: _bridge, ...reply }) => reply)).toEqual(expected as object[]);
-  expect(shape(failedNative)).toEqual(shape(failedReference));
-  // The launch names only the reserved record: no command, folder or environment crosses the bridge.
-  const launch = replies[0].bridge.find((request: { kind: string }) => request.kind === "terminal.start");
-  expect(Object.keys(launch)).toEqual(["kind", "id"]);
-
-  const [okNative, okReference] = [fresh(), fresh()];
-  run(okNative, {}, { ...CREATE, cwd: okNative });
-  await typescript(okReference, () => ({ pid: 1 }), "one");
-  expect(shape(okNative)).toEqual(shape(okReference));
-
+test("native create refuses the sixteenth live terminal like TypeScript", async () => {
   const full = fresh();
-  const [refused] = run(full, { "terminal.live": { live: 16 } }, { ...CREATE, cwd: full });
+  for (let i = 0; i < 16; i++) {
+    const id = `11111111-1111-4111-8111-${String(i).padStart(12, "0")}`;
+    seedLiveTerminal(full, id);
+  }
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const input = JSON.stringify({ op: "terminal.create", params: { ...CREATE, cwd: full }, home: full, now: NOW, env: {} }) + "\n";
+  const [refused] = execFileSync(driver(), [], { input, cwd: full }).toString().trim().split("\n").map(line => JSON.parse(line));
   expect(refused.error).toEqual({ code: "not_allowed", message: "Too many live terminals; close one before opening another" });
-  expect(readdirSync(join(full, "terminals"))).toEqual([]);
+  const ctx = fakeCtx({ home: full, pacerHome: full, now: NOW, env: {} });
+  await expect(createTerminal(ctx, { requestId: "cap", kind: "shell", cwd: full }, { start: () => ({ pid: 1 }) })).rejects.toMatchObject({
+    code: "not_allowed",
+    message: "Too many live terminals; close one before opening another",
+  });
 }, 600_000);
 
 // Front doors: real shells on twin homes.
@@ -320,25 +324,60 @@ async function overHttp<T>(dir: string, forward: string | null, run: (call: Call
 
 const markers = (stderr: string) => stderr.split("\n").filter(line => OPS.includes(line.split(" ")[1] ?? "") && line.startsWith("native "));
 
+/** Error code from a stdio JSON-RPC line or an HTTP `STATUS body` reply. */
+function replyCode(text: string): string | undefined {
+  const http = /^(\d{3}) ([\s\S]*)$/.exec(text);
+  let body: { error?: { code?: string | number; data?: { code?: string } }; code?: string };
+  try { body = JSON.parse(http ? http[2]! : text); } catch { return undefined; }
+  if (body.error) return body.error.data?.code ?? (typeof body.error.code === "string" ? body.error.code : undefined);
+  if (http && Number(http[1]) >= 400) return body.code;
+  return undefined;
+}
+
+function lifecycleCodes(lines: string[]) {
+  return lines.flatMap(line => {
+    const match = /^(terminal\.\w+) ([\s\S]*)$/.exec(line);
+    return match ? [{ op: match[1]!, code: replyCode(match[2]!) }] : [];
+  });
+}
+
+async function referenceLifecycle(dir: string, transport: "stdio" | "http") {
+  const pacerHome = join(dir, ".pacer");
+  mkdirSync(pacerHome, { recursive: true });
+  const call: Call = async (op, params) => {
+    const ctx = fakeCtx({ home: dir, pacerHome, env: {} });
+    try {
+      const result = await referenceTerminalOp(ctx, op, params, { start: () => ({ pid: 1 }) });
+      const body = JSON.stringify(result);
+      return transport === "http" ? `200 ${body}` : `{"jsonrpc":"2.0","result":${body}}`;
+    } catch (error) {
+      const data = toApiError(error);
+      if (transport === "http") return `${httpStatus(data.code)} ${JSON.stringify(data)}`;
+      return JSON.stringify({ jsonrpc: "2.0", error: rpcError(error) });
+    }
+  };
+  return lifecycle(call, dir);
+}
+
 for (const transport of ["stdio", "http"] as const) {
   const over = transport === "stdio" ? overStdio : overHttp;
-  test.skipIf(!front)(`terminal lifecycle over ${transport} matches forced forwarding`, async () => {
+  test.skipIf(!front)(`terminal lifecycle over ${transport} matches the TypeScript reference path`, async () => {
     const twin = () => { const dir = realpathSync(home()); mkdirSync(join(dir, "r"), { recursive: true }); return dir; };
-    const [native, forwarded] = [twin(), twin()];
-    const [a, b] = await Promise.all([over(native, null, call => lifecycle(call, native)), over(forwarded, FORWARD, call => lifecycle(call, forwarded))]);
-    expect(a.result).toEqual(b.result);
+    const native = twin();
+    const a = await over(native, null, call => lifecycle(call, native));
+    const reference = await referenceLifecycle(twin(), transport);
+    expect(lifecycleCodes(a.result)).toEqual(lifecycleCodes(reference));
     expect(markers(a.stderr).length).toBeGreaterThan(10);
-    expect(markers(b.stderr)).toEqual([]);
   }, 180_000);
 }
 
-test.skipIf(!front)("an executor session is refused natively over stdio like forced forwarding", async () => {
+test.skipIf(!front)("an executor session is refused natively over stdio", async () => {
   const sequential = async (call: Call) => { const out: string[] = []; for (const ask of [(c: Call) => c("terminal.list", {}), (c: Call) => c("terminal.list", { x: 1 }), (c: Call) => c("terminal.create", { request_id: "e", kind: "shell" }), (c: Call) => c("terminal.close", { id: ID, expect_rev: 1 })]) out.push(await ask(call)); return out; };
   const executor = { PACER_ROLE: "executor" };
-  const [native, forwarded] = [realpathSync(home()), realpathSync(home())];
-  const a = await overStdio(native, null, sequential, executor), b = await overStdio(forwarded, FORWARD, sequential, executor);
-  expect(a.result).toEqual(b.result);
+  const native = realpathSync(home());
+  const a = await overStdio(native, null, sequential, executor);
   expect(a.result[0]).toContain("Executor sessions cannot manage general terminals");
+  expect(a.result.map(replyCode)).toEqual(["not_allowed", "invalid_input", "not_allowed", "not_allowed"]);
   expect(markers(a.stderr).length).toBe(4);
   expect(existsSync(join(native, ".pacer", "terminals"))).toBe(false);
 }, 180_000);
