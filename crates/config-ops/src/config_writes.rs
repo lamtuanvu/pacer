@@ -14,12 +14,13 @@ use pacer_foundation::{
 use pacer_models::Validation;
 use serde_json::{Value, json};
 
-pub use super::config_set_ops::config_set_stays_forwarded;
-
 pub(crate) const STRATEGY_HINT: &str =
     "Use strategy.list to choose a strategy and strategy.preview to validate a draft.";
 #[allow(clippy::result_large_err)]
 fn error(op: &str, error: StrategyError) -> CoreError {
+    if matches!(error, StrategyError::Legacy(_)) {
+        return error.into();
+    }
     let message = error.to_string();
     let settings_conflict = op.starts_with("runner.settings.")
         && (message == "Executor settings changed elsewhere."
@@ -116,6 +117,22 @@ pub fn syncs_endpoints(op: &str) -> bool {
     )
 }
 
+/// Whether `op` must reach the endpoint plugin bridge to complete. The S1 config ops sync it
+/// when a core is attached and otherwise have nothing to sync.
+pub fn endpoint_sync_required(op: &str) -> bool {
+    syncs_endpoints(op)
+        && !matches!(
+            op,
+            "runner.set"
+                | "runner.reorder"
+                | "runner.remove"
+                | "routing.set"
+                | "runner.models.set"
+                | "runner.models.set_many"
+                | "dispatch.tierTargets.set"
+        )
+}
+
 #[allow(clippy::result_large_err)]
 pub fn finish(ctx: &Ctx, op: &str, result: &Value) -> Result<(), CoreError> {
     if op == "strategy.use" {
@@ -180,8 +197,7 @@ async fn set_runner(ctx: &Ctx, id: &str, p: &Value) -> Result<Value, CoreError> 
     let home = &ctx.pacer_home;
     let mut unverified = None;
     if let Some(model) = p["model"].as_str() {
-        let strategy =
-            load_strategy(home).map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
+        let strategy = load_strategy(home)?;
         match crate::runner_ops::model_check(ctx, &strategy, id, model).await {
             Validation::NotReached => {}
             Validation::Accepted(warning) => unverified = warning,
@@ -214,7 +230,7 @@ fn run<'a>(ctx: &'a Ctx, op: &'static str, params: Value) -> OpFuture<'a> {
         let id = p["id"].as_str().unwrap_or("");
         let home = &ctx.pacer_home;
         if matches!(op, "runner.set" | "runner.reorder" | "routing.set") {
-            load_strategy(home).map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
+            load_strategy(home)?;
         }
         let result = match op {
             "strategy.list" => list_strategy_reads(home),

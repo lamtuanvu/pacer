@@ -17,7 +17,7 @@ use pacer_foundation::{
 use pacer_models::{
     AvailableModels, Listing, Refusal,
     declarations::{array_bounds, at, issue, model_declarations, received, string},
-    listing, listing_needs_core, model_declaration_warnings, provider_name, validate_runner_models,
+    listing, model_declaration_warnings, provider_name, validate_runner_models,
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -57,7 +57,7 @@ fn internal(message: impl Into<String>) -> CoreError {
 }
 
 fn load_error(error: StrategyError) -> CoreError {
-    internal(error.to_string())
+    error.into()
 }
 
 fn read(path: &Path) -> Result<String, CoreError> {
@@ -426,29 +426,6 @@ pub fn runner_models_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 }
 pub fn runner_models_set_many(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     run(ctx, "runner.models.set_many", params)
-}
-
-/// A save whose runners only TypeScript can list (discovery the front door
-/// cannot run as Core does, or a cache or catalog shape only TypeScript
-/// serves) forwards whole, before the lock: TypeScript lists every runner first.
-pub fn runner_models_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    if !matches!(op, "runner.models.set" | "runner.models.set_many") {
-        return false;
-    }
-    let Ok(p) = parse(op, params.clone()) else {
-        return false;
-    };
-    let Ok(strategy) = load_strategy(&ctx.pacer_home) else {
-        return true;
-    };
-    p.entries.iter().any(|entry| {
-        resolve(&strategy, &entry.id).is_some_and(|runner| {
-            let id = runner["id"].as_str().unwrap_or(&entry.id);
-            listing_needs_core(&ctx.pacer_home, ctx.now, &strategy, id)
-                || resets_endpoint_state(&strategy, runner, &entry.default)
-                    && !pacer_account_ops::endpoint_states_writable(ctx)
-        })
-    })
 }
 
 /// A new default for an OpenCode or connection account's runner makes its saved

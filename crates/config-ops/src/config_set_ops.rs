@@ -1,10 +1,11 @@
-//! Native `config.set`: TypeScript `config.ts` `set` without planner integration
-//! installs (wave 10) or Orca readiness probes (wave 3), which stay forwarded.
+//! Native `config.set`. A planner change that would install integrations is `unavailable`
+//! until the installer lands (S2). `execution.backend orca` is written without probing whether
+//! Orca is running: there is no native probe yet, so the readiness note is not produced.
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
 use pacer_config::{
-    settings::{self, PLANNER_INSTALL_FORWARDED, SetOptions},
+    settings::{self, SetOptions},
     strategy::{load_strategy, strategy_path},
 };
 use pacer_foundation::{
@@ -47,24 +48,6 @@ fn backend_env(ctx: &Ctx) -> Option<&str> {
         .filter(|env| !env.is_empty())
 }
 
-/// Planner changes that would install integrations and `execution.backend=orca`
-/// without `PACER_BACKEND` stay on the TypeScript `config.set` path.
-pub fn config_set_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
-    let Ok(p) = super::config_params::parse("config.set", params.clone()) else {
-        return false;
-    };
-    match p["key"].as_str() {
-        Some("execution.backend") => p["value"] == "orca" && backend_env(ctx).is_none(),
-        Some("planner") if p["integrations"] == "install" => {
-            let Ok((path, name)) = strategy_path(&ctx.pacer_home) else {
-                return false;
-            };
-            matches!(write(ctx, &path, &name, &p), Err(e) if e.message == PLANNER_INSTALL_FORWARDED)
-        }
-        _ => false,
-    }
-}
-
 fn write(
     ctx: &Ctx,
     path: &std::path::Path,
@@ -103,15 +86,7 @@ pub(crate) fn config_set(ctx: &Ctx, p: &Value) -> Result<Value, CoreError> {
                 .hint("Refresh and retry."),
         );
     };
-    let mut result = write(ctx, &path, &name, p).map_err(|e| {
-        // The predicate saw an unchanged planner; the strategy changed since.
-        if e.message == PLANNER_INSTALL_FORWARDED {
-            CoreError::new(Code::Conflict, "Strategy changed during edit")
-                .hint("Refresh and retry.")
-        } else {
-            super::config_writes::settings_error(e)
-        }
-    })?;
+    let mut result = write(ctx, &path, &name, p).map_err(super::config_writes::settings_error)?;
     // Match the TypeScript op handler: notes stay internal.
     if let Some(obj) = result.as_object_mut() {
         obj.remove("notes");

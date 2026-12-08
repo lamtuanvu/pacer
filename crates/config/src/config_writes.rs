@@ -2,7 +2,7 @@
 
 use crate::{
     doc::StrategyDoc,
-    strategy::{StrategyError, load_strategy, migrate_strategy, strategy_path},
+    strategy::{StrategyError, load_strategy, strategy_path},
     write::atomic_strategy_write,
 };
 use serde_json::{Value, json};
@@ -16,30 +16,18 @@ fn selected_settings_match(home: &Path, path: &Path, before: &str) -> bool {
         && fs::read_to_string(path).is_ok_and(|current| current == before)
 }
 
+/// Loads the selected strategy and checks it did not change meanwhile. A legacy `providers:`
+/// file is refused by the load (R7a); nothing is converted, so the result is always `None`.
 pub fn ensure_migrated(home: &Path) -> Result<Option<Value>, StrategyError> {
     let (path, _) = strategy_path(home)?;
     let before = fs::read_to_string(&path)?;
-    let strategy = load_strategy(home)?;
+    load_strategy(home)?;
     if !selected_settings_match(home, &path, &before) {
         return Err(StrategyError::Other(
             "Your settings changed while they were being updated. Try again.".into(),
         ));
     }
-    if strategy["legacy"] != true {
-        return Ok(None);
-    }
-    let migration = migrate_strategy(&path, Some(&before))?;
-    if !strategy_path(home).is_ok_and(|(selected, _)| selected == path) {
-        return Err(StrategyError::Other(
-            "Your settings changed while they were being updated. Try again.".into(),
-        ));
-    }
-    if !migration.changed {
-        return Ok(None);
-    }
-    Ok(Some(
-        json!({"changed":true,"backup":migration.backup,"summary":migration.summary}),
-    ))
+    Ok(None)
 }
 
 pub fn edit(

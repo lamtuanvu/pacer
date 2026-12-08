@@ -1,11 +1,8 @@
-//! Strategy reads and legacy migration. This module does not register API ops.
+//! Strategy reads. This module does not register API ops.
 
-use crate::{
-    doc::{StrategyDoc, parse_value, parse_yaml_value},
-    write::atomic_strategy_write,
-};
+use crate::doc::parse_yaml_value;
 use pacer_foundation::js_semantics::JsTrim;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -21,10 +18,43 @@ pub enum StrategyError {
         problems: Vec<String>,
         message: String,
     },
+    /// A legacy `providers:` strategy (R7a): refused, never converted.
+    #[error("invalid strategy {}:\n  - {LEGACY_PROBLEM}", .0.display())]
+    Legacy(PathBuf),
     #[error("{0}")]
     Other(String),
     #[error(transparent)]
     Io(#[from] io::Error),
+}
+
+/// What a legacy `providers:` strategy fails with.
+pub const LEGACY_PROBLEM: &str = "the legacy `providers:` schema is no longer supported";
+/// The hint that goes with it (R7a).
+pub const LEGACY_HINT: &str =
+    "Run `pacer config migrate` with the last TypeScript release, then retry.";
+
+impl StrategyError {
+    /// The hint an operation reply carries for this error, if it has one.
+    pub fn hint(&self) -> Option<&'static str> {
+        matches!(self, Self::Legacy(_)).then_some(LEGACY_HINT)
+    }
+}
+
+/// A strategy that does not load is the caller's input to fix (`invalid_input`, with the
+/// migration hint for the legacy schema); a missing file or an I/O failure is internal.
+impl From<StrategyError> for pacer_foundation::api::CoreError {
+    fn from(error: StrategyError) -> Self {
+        use pacer_foundation::api::Code;
+        let code = match error {
+            StrategyError::Legacy(_) | StrategyError::Invalid { .. } => Code::InvalidInput,
+            _ => Code::Internal,
+        };
+        let out = Self::new(code, error.to_string());
+        match error.hint() {
+            Some(hint) => out.hint(hint),
+            None => out,
+        }
+    }
 }
 
 pub(crate) fn invalid(path: &Path, problems: Vec<String>) -> StrategyError {
@@ -38,9 +68,6 @@ pub(crate) fn invalid(path: &Path, problems: Vec<String>) -> StrategyError {
         problems,
         message,
     }
-}
-pub(crate) fn string(value: &Value) -> String {
-    crate::yaml_value::Value::from(value).string()
 }
 pub fn validate_strategy(raw: &Value, path: &Path, name: &str) -> Result<Value, StrategyError> {
     validate_yaml_strategy(&crate::yaml_value::Value::from(raw), path, name)
@@ -210,230 +237,4 @@ pub fn list_strategy_reads(home: &Path) -> Result<Value, StrategyError> {
     }
     }
     Ok(json!(out))
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MigrationResult {
-    pub changed: bool,
-    pub backup: Option<PathBuf>,
-    pub summary: Vec<String>,
-}
-
-pub fn migration_lines(path: &Path, result: &MigrationResult) -> Vec<String> {
-    if !result.changed {
-        return Vec::new();
-    }
-    let quote = |value: &Path| format!("'{}'", value.to_string_lossy().replace('\'', "'\"'\"'"));
-    let Some(backup) = result.backup.as_deref() else {
-        return result.summary.clone();
-    };
-    let mut lines = result.summary.clone();
-    lines.push(format!("Backup: {}", backup.display()));
-    lines.push(format!("Restore: cp {} {}", quote(backup), quote(path)));
-    lines
-}
-
-/// `text.replace(/[ \t]+(?=\r?$)/gm, "")`: blanks before any JavaScript line terminator.
-fn strip_trailing_blanks(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut blanks = String::new();
-    for c in text.chars() {
-        if c == ' ' || c == '\t' {
-            blanks.push(c);
-            continue;
-        }
-        if !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
-            out.push_str(&blanks);
-        }
-        blanks.clear();
-        out.push(c);
-    }
-    out
-}
-
-pub fn migrate_strategy(
-    path: &Path,
-    expected: Option<&str>,
-) -> Result<MigrationResult, StrategyError> {
-    let before = fs::read_to_string(path)?;
-    if expected.is_some_and(|e| e != before) {
-        return Err(StrategyError::Other(
-            "strategy changed during migration; retry".into(),
-        ));
-    }
-    let raw =
-        parse_value(&before).map_err(|e| invalid(path, vec![format!("YAML syntax error: {e}")]))?;
-    let strategy = validate_yaml_strategy(
-        &parse_yaml_value(&before)
-            .map_err(|e| invalid(path, vec![format!("YAML syntax error: {e}")]))?,
-        path,
-        "default",
-    )?;
-    if strategy["legacy"] == false {
-        return Ok(MigrationResult {
-            changed: false,
-            backup: None,
-            summary: vec![],
-        });
-    }
-    let mut doc = StrategyDoc::new(&before);
-    let kinds = strategy["accounts"]
-        .as_object()
-        .map(|all| {
-            all.iter()
-                .map(|(id, c)| (id.clone(), c["kind"].clone()))
-                .collect::<Map<_, _>>()
-        })
-        .unwrap_or_default();
-    doc.migrate_provider_kinds(&Value::Object(kinds))
-        .map_err(|e| StrategyError::Other(e.to_string()))?;
-    doc.rename_key(&[json!("providers")], "accounts")
-        .map_err(|e| StrategyError::Other(e.to_string()))?;
-    if let Some(all) = strategy["accounts"].as_object() {
-        for (id, c) in all {
-            if raw["providers"].get(id).is_none() {
-                doc.set_in(
-                    &[json!("accounts"), json!(id)],
-                    &json!({"kind":c["kind"],"usage":c["usage"]}),
-                )
-                .map_err(|e| StrategyError::Other(e.to_string()))?;
-            }
-        }
-    }
-    let planner = strategy["planner"]["agent"].as_str().unwrap_or("");
-    doc.set_in(&[json!("planner")], &json!(planner))
-        .map_err(|e| StrategyError::Other(e.to_string()))?;
-    if raw.get("pacing").and_then(|p| p.get("order")).is_none() {
-        doc.set_in(
-            &[json!("pacing"), json!("order")],
-            &strategy["pacing"]["order"],
-        )
-        .map_err(|e| StrategyError::Other(e.to_string()))?;
-    }
-    if raw.get("routing").is_none() {
-        let route = strategy["routing"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|r| {
-                if r["kinds"].is_null() {
-                    json!({"default":r["executors"]})
-                } else {
-                    json!({"kinds":r["kinds"],"executors":r["executors"]})
-                }
-            })
-            .collect::<Vec<_>>();
-        doc.set_in(&[json!("routing")], &json!(route))
-            .map_err(|e| StrategyError::Other(e.to_string()))?;
-    }
-    let canonical = |value: &Value| {
-        let id = string(value);
-        strategy["runnerAliases"]
-            .get(&id)
-            .and_then(Value::as_str)
-            .unwrap_or(&id)
-            .to_owned()
-    };
-    if let Some(order) = raw
-        .get("pacing")
-        .and_then(|v| v.get("order"))
-        .and_then(Value::as_array)
-    {
-        for (i, id) in order.iter().enumerate() {
-            let resolved = canonical(id);
-            if id != "opencode" && resolved != string(id) {
-                doc.set_in(
-                    &[json!("pacing"), json!("order"), json!(i)],
-                    &json!(resolved),
-                )
-                .map_err(|e| StrategyError::Other(e.to_string()))?;
-            }
-        }
-    }
-    if let Some(rules) = raw.get("routing").and_then(Value::as_array) {
-        for (i, rule) in rules.iter().enumerate() {
-            let key = if rule.get("default").is_some_and(Value::is_array) {
-                "default"
-            } else {
-                "executors"
-            };
-            if let Some(ids) = rule.get(key).and_then(Value::as_array) {
-                for (j, id) in ids.iter().enumerate() {
-                    let resolved = canonical(id);
-                    if resolved != string(id) {
-                        doc.set_in(
-                            &[json!("routing"), json!(i), json!(key), json!(j)],
-                            &json!(resolved),
-                        )
-                        .map_err(|e| StrategyError::Other(e.to_string()))?;
-                    }
-                }
-            }
-        }
-    }
-    let mut referenced = std::collections::HashSet::new();
-    for route in strategy["routing"].as_array().into_iter().flatten() {
-        for id in route["executors"].as_array().into_iter().flatten() {
-            if let Some(id) = id.as_str() {
-                referenced.insert(id.to_owned());
-            }
-        }
-    }
-    referenced.insert(planner.to_owned());
-    let mut unreferenced = Map::new();
-    if let Some(all) = strategy["runners"].as_object() {
-        for id in all.keys() {
-            if !referenced.contains(id) {
-                unreferenced.insert(id.clone(), json!({}));
-            }
-        }
-    }
-    if !unreferenced.is_empty() {
-        doc.set_in(&[json!("runners")], &Value::Object(unreferenced))
-            .map_err(|e| StrategyError::Other(e.to_string()))?;
-    }
-    let after = strip_trailing_blanks(doc.as_str());
-    let parsed = parse_yaml_value(&after).map_err(|e| StrategyError::Other(e.to_string()))?;
-    validate_yaml_strategy(&parsed, path, "default")?;
-    let backup = PathBuf::from(format!("{}.pre-accounts.bak", path.display()));
-    if backup.exists() {
-        if fs::read_to_string(&backup)? != before {
-            return Err(StrategyError::Other(format!(
-                "migration backup already exists: {}; preserve or move it before retrying",
-                backup.display()
-            )));
-        }
-    } else {
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        use std::io::Write;
-        options.open(&backup)?.write_all(before.as_bytes())?;
-    }
-    if fs::read_to_string(path)? != before {
-        return Err(StrategyError::Other(
-            "strategy changed during migration; retry".into(),
-        ));
-    }
-    atomic_strategy_write(path, &after)?;
-    Ok(MigrationResult {
-        changed: true,
-        backup: Some(backup),
-        summary: vec![
-            format!(
-                "Migrated providers to {} accounts and {} runners.",
-                strategy["accounts"].as_object().map_or(0, Map::len),
-                strategy["runners"].as_object().map_or(0, Map::len)
-            ),
-            format!(
-                "Planner: {planner} on {}; pacing order and routing preserved.",
-                strategy["planner"]["account"].as_str().unwrap_or("")
-            ),
-        ],
-    })
 }

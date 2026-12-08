@@ -158,16 +158,16 @@ fn schema_keys(prefix: &[&str]) -> Option<&'static [&'static str]> {
     match prefix {
         [] => Some(&[
             "planner",
-            "providers",
+            "accounts",
             "dispatch",
             "pacing",
             "routing",
             "execution",
             "classifier",
         ]),
-        ["providers"] => Some(&["*"]),
-        ["providers", _] => Some(&[
-            "via",
+        ["accounts"] => Some(&["*"]),
+        ["accounts", _] => Some(&[
+            "kind",
             "model",
             "usage",
             "allow_paid",
@@ -175,7 +175,7 @@ fn schema_keys(prefix: &[&str]) -> Option<&'static [&'static str]> {
             "quota_source",
             "budget",
         ]),
-        ["providers", _, "budget"] => Some(&["weekly_tokens"]),
+        ["accounts", _, "budget"] => Some(&["weekly_tokens"]),
         ["pacing"] => Some(&[
             "policy",
             "order",

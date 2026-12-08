@@ -85,7 +85,10 @@ impl SettingsError {
 }
 impl From<StrategyError> for SettingsError {
     fn from(error: StrategyError) -> Self {
-        Self::invalid(error.to_string())
+        Self {
+            hint: error.hint(),
+            ..Self::invalid(error.to_string())
+        }
     }
 }
 impl From<crate::doc::EditError> for SettingsError {
@@ -206,8 +209,8 @@ fn parse_setting(
             fail("execution.launch_mode must be interactive or headless")
         }
         "update_channel" if !UPDATE_CHANNELS.contains(&s) => fail(UPDATE_CHANNEL_ERROR),
-        "execution.backend" if !["orca", "direct"].contains(&s) => {
-            fail("execution.backend must be orca or direct")
+        "execution.backend" if !["auto", "orca", "direct"].contains(&s) => {
+            fail("execution.backend must be auto, orca or direct")
         }
         "terminal.app" if !["Terminal", "iTerm", "Ghostty"].contains(&s) => {
             fail("terminal.app must be Terminal, iTerm or Ghostty")
@@ -292,12 +295,13 @@ fn effective(s: &Value, raw: &Value) -> Map<String, Value> {
     ] {
         out.insert(key.into(), fallback(s["execution"].get(field), default));
     }
+    // FIX2: `auto` is shown as it is; TypeScript collapsed it to `direct`.
     out.insert(
         "execution.backend".into(),
-        json!(if js_string(&s["execution"]["backend"]) == "orca" {
-            "orca"
-        } else {
-            "direct"
+        json!(match js_string(&s["execution"]["backend"]).as_str() {
+            "orca" => "orca",
+            "direct" => "direct",
+            _ => "auto",
         }),
     );
     out.insert("task_retention_days".into(), s["taskRetentionDays"].clone());
@@ -384,7 +388,6 @@ pub fn get_settings(
         path,
         name,
     )?;
-    crate::settings_execution::validate(&crate::doc::parse_yaml_value(&before)?["execution"])?;
     let values = effective(&strategy, &raw);
     let mut keys = Map::new();
     for key in CONFIG_KEYS {
@@ -464,9 +467,10 @@ pub struct SetOptions<'a> {
     pub backend_env: Option<&'a str>,
 }
 
-/// The refusal for a planner change that would install integrations; the
-/// native front door forwards those requests before reaching this helper.
-pub const PLANNER_INSTALL_FORWARDED: &str = "planner requires the forwarded config.set operation";
+/// The refusal for a planner change that would install integrations. The installer is S2's, so
+/// until it lands the change is refused instead of half done (`integrations: "skip"` still works).
+pub const PLANNER_INSTALL_UNAVAILABLE: &str =
+    "changing the planner with integrations: \"install\" is not available in this build yet";
 const BACKEND_OVERRIDE_HINT: &str = "PACER_BACKEND overrides the saved task backend setting.";
 
 /// Pure settings file effect, without event publication or host integrations.
@@ -516,7 +520,6 @@ fn set(
         path,
         name,
     )?;
-    crate::settings_execution::validate(&crate::doc::parse_yaml_value(&before)?["execution"])?;
     let previous = effective(&strategy, &raw)
         .get(key)
         .cloned()
@@ -573,7 +576,7 @@ fn set(
         {
             return Err(SettingsError {
                 code: "unavailable",
-                message: PLANNER_INSTALL_FORWARDED.into(),
+                message: PLANNER_INSTALL_UNAVAILABLE.into(),
                 hint: None,
             });
         }

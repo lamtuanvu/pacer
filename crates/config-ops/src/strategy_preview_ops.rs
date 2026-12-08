@@ -2,13 +2,11 @@
 //! serializes and validates the draft, then ranks each strategy over the usage-broker
 //! rows TypeScript computed for it: the bridge runs `preview`'s two read-only
 //! `computeStatus` calls, which share one readings map, and returns `{current, draft}`
-//! parts. A base strategy `strategy_load` leaves to TypeScript forwards, as does a
-//! draft source whose YAML Bun may read differently or that Rust cannot read. A
-//! missing or schema-invalid base strategy fails natively.
+//! parts. A missing, legacy or schema-invalid base strategy fails natively.
 #![allow(clippy::result_large_err)]
 use crate::config_writes::STRATEGY_HINT;
 use pacer_config::{
-    strategy::{list_strategies, load_strategy},
+    strategy::load_strategy,
     strategy_write::{DraftPreview, preview_draft},
 };
 use pacer_engine::usage_broker;
@@ -30,37 +28,6 @@ fn enforcement(ctx: &Ctx) -> Result<(), CoreError> {
         ));
     }
     Ok(())
-}
-
-/// Inputs whose preview only TypeScript reproduces. Invalid params stay native.
-pub fn strategy_preview_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
-    let Ok(params) = crate::config_params::parse("strategy.preview", params.clone()) else {
-        return false;
-    };
-    // A base strategy that fails natively answers before the draft is read.
-    match crate::strategy_load::native_load(&ctx.pacer_home) {
-        None => return true,
-        Some(Err(_)) => return false,
-        Some(Ok(_)) => {}
-    }
-    // Only a listed strategy is read; any other source fails as unknown before reading.
-    let source = params["draft"]["from"].as_str().unwrap_or("default");
-    let listed =
-        list_strategies(&ctx.pacer_home).is_ok_and(|names| names.iter().any(|n| n == source));
-    let path = if source == "default" {
-        ctx.pacer_home.join("strategy.yaml")
-    } else {
-        ctx.pacer_home
-            .join("strategies")
-            .join(format!("{source}.yaml"))
-    };
-    if listed && crate::strategy_load::text_may_differ(&path) {
-        return true;
-    }
-    matches!(
-        preview_draft(&ctx.pacer_home, &params["draft"]),
-        DraftPreview::Unreadable
-    )
 }
 
 /// The usage-broker params `strategy.preview` sends: its draft, for `preview`'s statuses.
@@ -111,8 +78,9 @@ pub async fn strategy_preview(
     enforcement(ctx)?;
     let params = crate::config_params::parse("strategy.preview", params)?;
     // `strategyAction` turns the plain `loadStrategy` error into `invalid_input` with its hint.
-    let current = load_strategy(&ctx.pacer_home).map_err(|error| {
-        CoreError::new(Code::InvalidInput, error.to_string()).hint(STRATEGY_HINT)
+    let current = load_strategy(&ctx.pacer_home).map_err(|error| match error.hint() {
+        Some(_) => error.into(),
+        None => CoreError::new(Code::InvalidInput, error.to_string()).hint(STRATEGY_HINT),
     })?;
     let preview = preview_draft(&ctx.pacer_home, &params["draft"]);
     let parts = parts.await?;

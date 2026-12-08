@@ -690,14 +690,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             } else {
                 None
             };
-            let config_host_sync = if crate::native::needs_config_host_bridge(op.name) {
-                state.core.target().await.map(|target| {
-                    Box::pin(crate::native::config_host_sync::http(Some(target)))
-                        as pacer_foundation::api::OpFuture<'_>
-                })
-            } else {
-                None
-            };
             let snapshot_sync = if crate::native::needs_snapshot_bridge(op.name) {
                 state.core.target().await.map(|target| {
                     let parts = Box::pin(crate::native::snapshot_sync::http(Some(target)))
@@ -857,7 +849,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 broker_sync,
                 session_sync,
                 task_read_sync,
-                config_host_sync,
                 snapshot_sync,
                 task_clean_sync,
                 host_read_sync,
