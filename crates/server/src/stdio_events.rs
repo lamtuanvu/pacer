@@ -98,10 +98,7 @@ pub struct StdioEvents {
 }
 
 impl StdioEvents {
-    pub fn start<W: AsyncWrite + Unpin + Send + 'static>(
-        out: Arc<Mutex<W>>,
-        ctx: Ctx,
-    ) -> Self {
+    pub fn start<W: AsyncWrite + Unpin + Send + 'static>(out: Arc<Mutex<W>>, ctx: Ctx) -> Self {
         let (tx, rx) = watch::channel(None);
         let task = tokio::spawn(poll(out, ctx, tx.clone(), rx));
         Self { tx, task }
@@ -110,7 +107,12 @@ impl StdioEvents {
     /// Validate `since` like `src/api/stdio.ts:345-356`, then arm the poller.
     /// The reply's `last` comes from a replay of `since`; the poller's cursor
     /// stays at `since` until its first tick, as TypeScript's `setInterval` does.
-    pub fn subscribe(&self, ctx: &Ctx, protocol: u8, params: Option<&Value>) -> Result<Value, CoreError> {
+    pub fn subscribe(
+        &self,
+        ctx: &Ctx,
+        protocol: u8,
+        params: Option<&Value>,
+    ) -> Result<Value, CoreError> {
         // TypeScript's `r.params ?? {}` accepts a missing or null params member.
         let empty = json!({});
         let params = params.filter(|value| !value.is_null()).unwrap_or(&empty);
@@ -125,12 +127,23 @@ impl StdioEvents {
                 .ok_or_else(|| invalid("since must be a non-negative integer"))?,
             Some(_) => return Err(invalid("since must be a non-negative integer")),
         };
-        let mut store = TaskStore::open(&ctx.pacer_home).map_err(|error| internal(error.to_string()))?;
-        let batch = events_since(&ctx.at_now(), since, protocol, &mut store, local_zone(ctx), &pid_alive)
-            .map_err(|error| internal(error.to_string()))?;
+        let mut store =
+            TaskStore::open(&ctx.pacer_home).map_err(|error| internal(error.to_string()))?;
+        let batch = events_since(
+            &ctx.at_now(),
+            since,
+            protocol,
+            &mut store,
+            local_zone(ctx),
+            &pid_alive,
+        )
+        .map_err(|error| internal(error.to_string()))?;
         let last = batch["last"].clone();
         self.tx
-            .send(Some(Cursor { last: since, protocol }))
+            .send(Some(Cursor {
+                last: since,
+                protocol,
+            }))
             .map_err(|_| CoreError::new(Code::Unavailable, "event subscription closed"))?;
         Ok(json!({"subscribed": true, "last": last}))
     }
@@ -154,10 +167,9 @@ async fn poll<W: AsyncWrite + Unpin>(
     tx: watch::Sender<Option<Cursor>>,
     mut rx: watch::Receiver<Option<Cursor>>,
 ) {
-    let mut store = match TaskStore::open(&ctx.pacer_home) {
-        Ok(store) => store,
-        Err(_) => return,
-    };
+    // Opened on the first armed tick: opening creates `state/tasks.db`, and a
+    // connection that never subscribes must leave the home as TypeScript does.
+    let mut store: Option<TaskStore> = None;
     loop {
         tokio::select! {
             changed = rx.changed() => {
@@ -174,7 +186,24 @@ async fn poll<W: AsyncWrite + Unpin>(
             continue;
         };
         let now = ctx.at_now();
-        let batch = match events_since(&now, cursor.last, cursor.protocol, &mut store, local_zone(&now), &pid_alive) {
+        let store = match &mut store {
+            Some(store) => store,
+            None => match TaskStore::open(&ctx.pacer_home) {
+                Ok(opened) => store.insert(opened),
+                Err(_) => {
+                    let _ = tx.send(None);
+                    continue;
+                }
+            },
+        };
+        let batch = match events_since(
+            &now,
+            cursor.last,
+            cursor.protocol,
+            store,
+            local_zone(&now),
+            &pid_alive,
+        ) {
             Ok(batch) => batch,
             Err(_) => {
                 let _ = tx.send(None);
@@ -199,7 +228,10 @@ async fn poll<W: AsyncWrite + Unpin>(
         if let Some(last) = batch["last"].as_f64()
             && last != cursor.last
         {
-            let _ = tx.send(Some(Cursor { last, protocol: cursor.protocol }));
+            let _ = tx.send(Some(Cursor {
+                last,
+                protocol: cursor.protocol,
+            }));
         }
     }
 }

@@ -214,10 +214,11 @@ pub(crate) fn session_exchange(ctx: &Ctx) -> axum::response::Response {
             let cookie = format!(
                 "pacer_session={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
             );
-            response.headers_mut().insert(
-                "set-cookie",
-                axum::http::HeaderValue::from_str(&cookie).unwrap(),
-            );
+            // The session is 64 hex characters, so the cookie is always a valid value.
+            let Ok(cookie) = axum::http::HeaderValue::from_str(&cookie) else {
+                return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            };
+            response.headers_mut().insert("set-cookie", cookie);
             response
         }
         Err(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response(),

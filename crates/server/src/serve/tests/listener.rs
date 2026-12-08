@@ -288,10 +288,7 @@ async fn public_listener_forwards_to_available_core() {
         .await
         .unwrap();
     });
-    for (path, status) in [(
-        "/v3/runs/run_aaaaaaaaaa/artifacts/art_aaaaaaaaaa",
-        "200",
-    )] {
+    for (path, status) in [("/v3/runs/run_aaaaaaaaaa/artifacts/art_aaaaaaaaaa", "200")] {
         // Run artifacts have no native handler yet, so they still reach Core.
         let response = request(port, "GET", path, "Authorization: Bearer token\r\n").await;
         assert!(

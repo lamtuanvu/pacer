@@ -72,10 +72,10 @@ fn escape_html(value: &str) -> String {
 
 fn app_headers(response: &mut Response, csp: &str) {
     let headers = response.headers_mut();
-    headers.insert(
-        "content-security-policy",
-        HeaderValue::from_str(csp).expect("CSP is ASCII"),
-    );
+    // Both policies are ASCII built from constants and a base64 digest.
+    if let Ok(csp) = HeaderValue::from_str(csp) {
+        headers.insert("content-security-policy", csp);
+    }
     headers.insert(
         "x-content-type-options",
         HeaderValue::from_static("nosniff"),
@@ -122,10 +122,14 @@ pub fn hop_page(session: &str) -> Response {
         "pacer_session={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}",
         super::sessions::SESSION_SECONDS as u64
     );
-    response.headers_mut().insert(
-        "set-cookie",
-        HeaderValue::from_str(&cookie).expect("cookie is ASCII"),
-    );
+    // A session is 64 hex characters. Should that ever change, fail closed: a
+    // sign-in page without its cookie would only loop back to "Session ended".
+    let Ok(cookie) = HeaderValue::from_str(&cookie) else {
+        let mut failed = Response::new(Body::empty());
+        *failed.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+        return failed;
+    };
+    response.headers_mut().insert("set-cookie", cookie);
     response
 }
 

@@ -16,13 +16,6 @@ use tokio::{
     sync::Mutex,
 };
 
-/// Generated from the TypeScript hello bodies; the parity test catches drift.
-/// Two fields are never in the generated file. `pacer` changes with every
-/// release, so it is package.json's version, which the TypeScript hello reports
-/// too (`pkg.version`), even when the build was given another one. The v3
-/// body's `coreBuild` describes the running core, so it comes from the core
-/// itself, once per connection.
-
 async fn write_line<W: AsyncWrite + Unpin>(out: &Mutex<W>, line: &[u8]) -> io::Result<()> {
     let mut out = out.lock().await;
     out.write_all(line).await?;
@@ -1233,7 +1226,7 @@ async fn forward_input<
                     continue;
                 }
                 "subscribe" => {
-                    let result = events.subscribe(&ctx, protocol, request.get("params"));
+                    let result = events.subscribe(ctx, protocol, request.get("params"));
                     if let Some(id) = id {
                         write_line(out, &rpc_line(id, result)?).await?;
                     }

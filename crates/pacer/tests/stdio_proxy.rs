@@ -538,10 +538,10 @@ impl Interactive {
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let line = line.unwrap();
-                if let Ok(value) = serde_json::from_str::<Value>(&line) {
-                    if tx.send(value).is_err() {
-                        break;
-                    }
+                if let Ok(value) = serde_json::from_str::<Value>(&line)
+                    && tx.send(value).is_err()
+                {
+                    break;
                 }
             }
         });
@@ -622,20 +622,32 @@ fn subscribe_streams_events_without_core_and_stops_at_eof() {
     // Keep stdin open: a timer that was not cleared would replay the event at 500 ms.
     assert!(
         session
-            .wait_for(|line| line["method"] == "event", Duration::from_millis(1200))
+            .wait_for(
+                |line| line["method"] == "event",
+                Duration::from_millis(1200)
+            )
             .is_none(),
         "a duplicate event arrived while the subscription was live"
     );
     let (lines, stderr, code) = session.drain();
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(
-        lines.iter().filter(|line| line["method"] == "event").count(),
+        lines
+            .iter()
+            .filter(|line| line["method"] == "event")
+            .count(),
         0,
         "an event arrived after EOF cleared the timer"
     );
     let recorded = fs::read_to_string(&record).unwrap_or_default();
-    assert!(!recorded.contains("\"subscribe\""), "subscribe reached Core: {recorded}");
-    assert!(!recorded.contains("\"snapshot\""), "snapshot reached Core: {recorded}");
+    assert!(
+        !recorded.contains("\"subscribe\""),
+        "subscribe reached Core: {recorded}"
+    );
+    assert!(
+        !recorded.contains("\"snapshot\""),
+        "snapshot reached Core: {recorded}"
+    );
 }
 
 #[test]
@@ -644,7 +656,11 @@ fn subscribe_rejects_a_negative_since_like_typescript() {
     let (core, record) = recording_core(home.path(), &snapshot_parts());
     let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hello\",\"params\":{\"protocol\":3}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"subscribe\",\"params\":{\"since\":-1}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"subscribe\",\"params\":{\"since\":1.5}}\n".to_vec();
     let output = exchange(proxy(&core, home.path()), input);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let lines: Vec<Value> = output
         .stdout
         .split(|byte| *byte == b'\n')
@@ -655,10 +671,16 @@ fn subscribe_rejects_a_negative_since_like_typescript() {
         let reply = lines.iter().find(|line| line["id"] == id).unwrap();
         assert_eq!(reply["error"]["code"], -32602, "{reply}");
         assert_eq!(reply["error"]["data"]["code"], "invalid_input", "{reply}");
-        assert_eq!(reply["error"]["message"], "since must be a non-negative integer", "{reply}");
+        assert_eq!(
+            reply["error"]["message"], "since must be a non-negative integer",
+            "{reply}"
+        );
     }
     let recorded = fs::read_to_string(&record).unwrap_or_default();
-    assert!(!recorded.contains("\"subscribe\""), "subscribe reached Core: {recorded}");
+    assert!(
+        !recorded.contains("\"subscribe\""),
+        "subscribe reached Core: {recorded}"
+    );
 }
 
 #[test]
@@ -667,7 +689,11 @@ fn subscribe_without_params_defaults_to_zero_like_typescript() {
     let (core, record) = recording_core(home.path(), &snapshot_parts());
     let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hello\",\"params\":{\"protocol\":3}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"subscribe\"}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"subscribe\",\"params\":null}\n".to_vec();
     let output = exchange(proxy(&core, home.path()), input);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let lines: Vec<Value> = output
         .stdout
         .split(|byte| *byte == b'\n')
@@ -680,7 +706,10 @@ fn subscribe_without_params_defaults_to_zero_like_typescript() {
         assert_eq!(reply["result"]["last"], 3_000_000_000_000.0, "{reply}");
     }
     let recorded = fs::read_to_string(&record).unwrap_or_default();
-    assert!(!recorded.contains("\"subscribe\""), "subscribe reached Core: {recorded}");
+    assert!(
+        !recorded.contains("\"subscribe\""),
+        "subscribe reached Core: {recorded}"
+    );
 }
 
 #[test]
@@ -701,7 +730,10 @@ fn hello_resets_the_subscription() {
     session.send(json!({"jsonrpc":"2.0","id":3,"method":"hello","params":{"protocol":2}}));
     assert!(
         session
-            .wait_for(|line| line["method"] == "event", Duration::from_millis(1200))
+            .wait_for(
+                |line| line["method"] == "event",
+                Duration::from_millis(1200)
+            )
             .is_none(),
         "hello did not stop the event timer"
     );
@@ -722,7 +754,11 @@ fn snapshot_v2_and_v3_shapes() {
     let (core, record) = recording_core(home.path(), &snapshot_parts());
     let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hello\",\"params\":{\"protocol\":3}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"snapshot\"}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"hello\",\"params\":{\"protocol\":2}}\n{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"snapshot\"}\n".to_vec();
     let output = exchange(proxy(&core, home.path()), input);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let lines: Vec<Value> = output
         .stdout
         .split(|byte| *byte == b'\n')
@@ -732,12 +768,18 @@ fn snapshot_v2_and_v3_shapes() {
     let v3 = lines.iter().find(|line| line["id"] == 2).unwrap();
     assert_eq!(v3["result"]["protocol"], "3.0.0", "{v3}");
     assert!(v3["result"]["snapshot"]["runs"].is_array(), "{v3}");
-    assert!(v3["result"]["snapshot"]["desktopUpdates"].is_array(), "{v3}");
+    assert!(
+        v3["result"]["snapshot"]["desktopUpdates"].is_array(),
+        "{v3}"
+    );
     let v2 = lines.iter().find(|line| line["id"] == 4).unwrap();
     assert_eq!(v2["result"]["protocol"], "2.8.0", "{v2}");
     assert!(v2["result"]["snapshot"].get("runs").is_none(), "{v2}");
     let recorded = fs::read_to_string(&record).unwrap_or_default();
-    assert!(!recorded.contains("\"snapshot\""), "snapshot reached Core: {recorded}");
+    assert!(
+        !recorded.contains("\"snapshot\""),
+        "snapshot reached Core: {recorded}"
+    );
     assert_eq!(
         recorded.matches("_internal.snapshot-probe.parts").count(),
         2,

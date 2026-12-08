@@ -52,7 +52,7 @@ impl ReadCache {
     pub(crate) async fn get(&self, build: SnapshotBuild) -> Option<Value> {
         let mut inner = self.inner.lock().await;
         if let Some(value) = inner.value.clone() {
-            let stale = inner.built_at.map_or(true, |at| at.elapsed() >= MAX_AGE);
+            let stale = inner.built_at.is_none_or(|at| at.elapsed() >= MAX_AGE);
             if stale && inner.pending.is_none() {
                 inner.pending = Some(self.spawn_refresh(build));
             }
