@@ -4,10 +4,22 @@
 //! synchronous prefix of a builder cannot delay a warm read. A rebuild that
 //! fails never discards a value that was successfully built; only a cold
 //! failure (no value at all) surfaces as `None` to the route.
+use pacer_foundation::api::CoreError;
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
+
+/// Replace the `status` of a Core snapshot wire body (`{ protocol, seq, snapshot }`)
+/// with the service's native status. An error from the cache keeps Core's value:
+/// the front door never turns a snapshot Core could build into an error.
+pub(crate) fn overlay_status(body: &mut Value, status: Result<Value, CoreError>) {
+    if let (Ok(status), Some(snapshot)) = (status, body.get_mut("snapshot"))
+        && let Some(map) = snapshot.as_object_mut()
+    {
+        map.insert("status".into(), status);
+    }
+}
 
 /// The maximum age before a cached value is marked stale and rebuilt.
 pub(crate) const MAX_AGE: Duration = Duration::from_secs(1);
@@ -130,6 +142,24 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn overlay_status_replaces_the_status_and_keeps_core_on_an_error() {
+        let mut body = serde_json::json!({"protocol": "3.0.0", "seq": 1, "snapshot": {"status": {"from": "core"}}});
+        overlay_status(&mut body, Ok(serde_json::json!({"from": "native"})));
+        assert_eq!(body["snapshot"]["status"]["from"], "native");
+        overlay_status(
+            &mut body,
+            Err(pacer_foundation::api::CoreError::new(
+                pacer_foundation::api::Code::Unavailable,
+                "status is warming up",
+            )),
+        );
+        assert_eq!(body["snapshot"]["status"]["from"], "native");
+        let mut starting = serde_json::json!({"snapshot": {"service": {"starting": true}}});
+        overlay_status(&mut starting, Ok(serde_json::json!({"from": "native"})));
+        assert_eq!(starting["snapshot"]["status"]["from"], "native");
+    }
 
     fn counting(calls: &Arc<AtomicUsize>, delay_ms: u64) -> SnapshotBuild {
         let calls = calls.clone();

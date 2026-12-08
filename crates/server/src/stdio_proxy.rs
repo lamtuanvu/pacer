@@ -116,6 +116,9 @@ async fn forward_input<
     events: &StdioEvents,
     scoped_work: bool,
 ) -> io::Result<()> {
+    // One native status runtime for the connection: usage reads and registry
+    // entries go through the stdio door's plugin link, not the sealed TS route.
+    let status = crate::native::status_runtime::stdio_runtime(plugins.link.clone());
     let mut line = Vec::new();
     let mut protocol = 2;
     // `msg.wait` blocks for minutes; the core answers other requests meanwhile, so waits run beside the loop.
@@ -433,9 +436,12 @@ async fn forward_input<
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
                     let mut bridge = crate::native::dispatch_preview_sync::StdioBridge {
                         core: &mut core,
+                        frames: &mut plugins.frames,
                         prefix: sync.0,
                         key: sync.1,
                         replies: &mut *sync.2,
+                        ctx: request_ctx.clone(),
+                        status: std::sync::Arc::clone(&status),
                     };
                     let result = crate::native::preview_ops::dispatch_preview(
                         &request_ctx,
@@ -843,18 +849,16 @@ async fn forward_input<
                 }
                 let result = if crate::native::needs_usage_broker(op.name) {
                     let broker_params = crate::native::usage_broker_params(op.name, &params);
-                    call_native(
+                    let status_op = call_native(
                         &request_ctx,
                         op,
                         params,
                         request.get("id"),
                         None,
-                        Some(Box::pin(crate::native::status_sync::stdio(
-                            &mut core,
-                            sync.0,
-                            sync.1,
+                        Some(Box::pin(crate::native::status_runtime::broker_parts(
+                            &status,
+                            request_ctx.clone(),
                             broker_params,
-                            sync.2,
                         ))
                             as pacer_foundation::api::OpFuture<'_>),
                         None,
@@ -869,8 +873,14 @@ async fn forward_input<
                         None,
                         None,
                         None,
+                    );
+                    crate::native::status_runtime::pump_frames(
+                        status_op,
+                        &mut plugins.frames,
+                        &mut core,
                     )
                     .await
+                    .unwrap_or_else(pump_failed)
                 } else if crate::native::needs_task_read_bridge(op.name) {
                     let task_id = params
                         .get("id")
@@ -932,30 +942,48 @@ async fn forward_input<
                         Err(error) => Err(error),
                     }
                 } else if crate::native::needs_snapshot_bridge(op.name) {
-                    call_native(
-                        &request_ctx,
-                        op,
-                        params,
-                        request.get("id"),
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        Some(Box::pin(crate::native::snapshot_sync::stdio(
-                            &mut core, sync.0, sync.1, sync.2,
-                        ))
-                            as pacer_foundation::api::OpFuture<'_>),
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
+                    // Send the probe first so the reply future no longer borrows
+                    // `core`: the native status computation makes plugin calls,
+                    // and the loop must keep pumping core frames while it waits.
+                    let sent =
+                        crate::native::snapshot_sync::stdio_send(&mut core, sync.0, sync.1).await;
+                    let snapshot_op = match sent {
+                        Ok(id) => Box::pin(call_native(
+                            &request_ctx,
+                            op,
+                            params,
+                            request.get("id"),
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            Some(crate::native::status_runtime::with_native_status(
+                                &status,
+                                request_ctx.clone(),
+                                Box::pin(crate::native::snapshot_sync::stdio_reply(sync.2, id))
+                                    as pacer_foundation::api::OpFuture<'_>,
+                            )
+                                as pacer_foundation::api::OpFuture<'_>),
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                        )) as pacer_foundation::api::OpFuture<'_>,
+                        Err(error) => Box::pin(async move { Err(error) })
+                            as pacer_foundation::api::OpFuture<'_>,
+                    };
+                    crate::native::status_runtime::pump_frames(
+                        snapshot_op,
+                        &mut plugins.frames,
+                        &mut core,
                     )
                     .await
+                    .unwrap_or_else(pump_failed)
                 } else if crate::native::needs_session_probe(op.name) {
                     call_native(
                         &request_ctx,
@@ -1393,6 +1421,12 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
     events.stop().await;
     ownership.finish().await;
     code
+}
+
+/// A status frame pump that failed on the door's own I/O answers as `internal`.
+#[allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
+fn pump_failed(error: impl std::fmt::Display) -> Result<Value, CoreError> {
+    Err(CoreError::new(Code::Internal, error.to_string()))
 }
 
 #[cfg(test)]

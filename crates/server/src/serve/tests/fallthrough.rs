@@ -34,6 +34,10 @@ async fn front_door_without_core() -> (
     let port = socket.local_addr().unwrap().port();
     let state = Arc::new(Listener {
         core: core.clone(),
+        status: crate::native::status_runtime::serve_runtime(core.clone()),
+        status_cache: pacer_status::cache::StatusCache::new(
+            crate::native::status_runtime::serve_runtime(core.clone()),
+        ),
         heartbeat: Arc::new(heartbeat::Heartbeat::new()),
         ctx,
         port,

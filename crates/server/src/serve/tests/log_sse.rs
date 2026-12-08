@@ -33,6 +33,10 @@ async fn listener_with_core(
     let port = socket.local_addr().unwrap().port();
     let ctx = Ctx::with(home.into(), home.into(), Default::default(), 1000.0);
     let state = Arc::new(Listener {
+        status: crate::native::status_runtime::serve_runtime(core.clone()),
+        status_cache: pacer_status::cache::StatusCache::new(
+            crate::native::status_runtime::serve_runtime(core.clone()),
+        ),
         core,
         heartbeat: Arc::new(heartbeat::Heartbeat::new()),
         ctx,

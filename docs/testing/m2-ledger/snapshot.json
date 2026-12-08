@@ -5,7 +5,7 @@
       "name": "snapshot.get",
       "status": "native",
       "slice": "P8",
-      "reason": "Composed via `pacer_read_model::ReadModel::snapshot` once Core supplies setup, policy, machine guard samples, service row, desktop updates, pairing eligibility, session probe and live `computeStatus` through `/_internal/snapshot-probe-parts` / `_internal.snapshot-probe.parts` (stdio, sealed by the door's config-sync key). TypeScript still owns setup probes, plugin policy, discovery pairing, status warming and session lifecycle. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "Composed via `pacer_read_model::ReadModel::snapshot` once Core supplies setup, policy, machine guard samples, service row, desktop updates, pairing eligibility and session probe through `/_internal/snapshot-probe-parts` / `_internal.snapshot-probe.parts` (stdio, sealed by the door's config-sync key), now with `{status:false}` so TypeScript skips `computeStatus`. The front door adds a read-only native status via `status_runtime::with_native_status`, reusing the read model's 60 s cached status (`statusCached: true`) while it is fresh. TypeScript still owns setup probes, plugin policy, discovery pairing, status warming and session lifecycle. `PACER_FORWARD_OPS` remains the escape hatch."
     }
   ]
 }

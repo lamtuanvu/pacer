@@ -82,8 +82,13 @@ async fn listener(home: &std::path::Path, env: HashMap<String, String>) -> (u16,
         .unwrap();
     let port = socket.local_addr().unwrap().port();
     let ctx = Ctx::with(home.into(), home.into(), env, 1000.0);
+    let core = Arc::new(core_child::CoreChild::unavailable());
     let state = Arc::new(Listener {
-        core: Arc::new(core_child::CoreChild::unavailable()),
+        core: core.clone(),
+        status: crate::native::status_runtime::serve_runtime(core.clone()),
+        status_cache: pacer_status::cache::StatusCache::new(
+            crate::native::status_runtime::serve_runtime(core.clone()),
+        ),
         heartbeat: Arc::new(heartbeat::Heartbeat::new()),
         ctx,
         port,

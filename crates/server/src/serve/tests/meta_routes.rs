@@ -42,6 +42,10 @@ async fn listener(dir: &tempfile::TempDir, core: Arc<core_child::CoreChild>) -> 
         .unwrap();
     let port = socket.local_addr().unwrap().port();
     let state = Arc::new(Listener {
+        status: crate::native::status_runtime::serve_runtime(core.clone()),
+        status_cache: pacer_status::cache::StatusCache::new(
+            crate::native::status_runtime::serve_runtime(core.clone()),
+        ),
         core,
         heartbeat: Arc::new(heartbeat::Heartbeat::new()),
         ctx,

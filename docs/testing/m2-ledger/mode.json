@@ -6,7 +6,7 @@
       "status": "selective",
       "slice": "P5, M2 wave 4",
       "route": "Native (P5, M2 wave 4)",
-      "reason": "Explicit `until` is native. Without `until`, Rust (`pacer-config-ops::engine_ops::mode_hold`) reads the planner account's `resetsAt` from the usage-broker parts (`/_internal/status-broker-parts` / `_internal.status-broker.parts`), else holds for seven days, and writes the same `state/mode-hold.json` bytes; a past reset is refused with TypeScript's text. Params follow the Zod schema (issue order, `null` reads as `{}`). Integral `until` values are written without a fraction; one of 2^64 or more forwards, since `JSON.stringify` writes it in full (below 1e21) or as `1e+N`, which a serde_json number cannot. Otherwise forwards only when `until` is omitted and Rust cannot load the strategy as Bun would (`strategy_load::native_load`). `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "Explicit `until` is native. Without `until`, Rust (`pacer-config-ops::engine_ops::mode_hold`) reads the planner account's `resetsAt` from status parts from `pacer-status` (native `computeStatus`), else holds for seven days, and writes the same `state/mode-hold.json` bytes; a past reset is refused with TypeScript's text. Params follow the Zod schema (issue order, `null` reads as `{}`). Integral `until` values are written without a fraction; one of 2^64 or more forwards, since `JSON.stringify` writes it in full (below 1e21) or as `1e+N`, which a serde_json number cannot. Otherwise forwards only when `until` is omitted and Rust cannot load the strategy as Bun would (`strategy_load::native_load`). `PACER_FORWARD_OPS` remains the escape hatch."
     },
     {
       "name": "mode.release",

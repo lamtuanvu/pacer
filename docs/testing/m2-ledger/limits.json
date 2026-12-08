@@ -5,7 +5,7 @@
       "name": "limits.check",
       "status": "native",
       "slice": "P5c",
-      "reason": "Row projection via `pacer_engine::usage_broker::limits_check` once Core supplies `accounts` + `providers` through `/_internal/status-broker-parts` (serve) or `_internal.status-broker.parts` (stdio, sealed by the door's config-sync key). TypeScript still owns `computeStatus` / plugin readings. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "Row projection via `pacer_engine::usage_broker::limits_check` over `accounts` + `providers` from status parts from `pacer-status` (native `computeStatus`), which also owns the usage reads and refresh. `PACER_FORWARD_OPS` remains the escape hatch."
     },
     {
       "name": "limits.refresh",

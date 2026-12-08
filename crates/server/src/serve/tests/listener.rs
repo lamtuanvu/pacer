@@ -31,6 +31,10 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
     let code = app_codes::create(&ctx.at_now()).unwrap();
     let state = Arc::new(Listener {
         core: core.clone(),
+        status: crate::native::status_runtime::serve_runtime(core.clone()),
+        status_cache: pacer_status::cache::StatusCache::new(
+            crate::native::status_runtime::serve_runtime(core.clone()),
+        ),
         heartbeat: Arc::new(heartbeat::Heartbeat::new()),
         ctx,
         port,
@@ -164,6 +168,10 @@ async fn host_effects_bridge_to_core_over_http() {
     .unwrap();
     let state = Arc::new(Listener {
         core: core.clone(),
+        status: crate::native::status_runtime::serve_runtime(core.clone()),
+        status_cache: pacer_status::cache::StatusCache::new(
+            crate::native::status_runtime::serve_runtime(core.clone()),
+        ),
         heartbeat: Arc::new(heartbeat::Heartbeat::new()),
         ctx,
         port,
@@ -266,6 +274,10 @@ async fn public_listener_forwards_to_available_core() {
     let port = socket.local_addr().unwrap().port();
     let state = Arc::new(Listener {
         core: core.clone(),
+        status: crate::native::status_runtime::serve_runtime(core.clone()),
+        status_cache: pacer_status::cache::StatusCache::new(
+            crate::native::status_runtime::serve_runtime(core.clone()),
+        ),
         heartbeat: Arc::new(heartbeat::Heartbeat::new()),
         ctx,
         port,
@@ -370,6 +382,10 @@ async fn v2_responses_carry_deprecation_headers_and_v3_does_not() {
         .unwrap();
     let port = socket.local_addr().unwrap().port();
     let state = Arc::new(Listener {
+        status: crate::native::status_runtime::serve_runtime(core.clone()),
+        status_cache: pacer_status::cache::StatusCache::new(
+            crate::native::status_runtime::serve_runtime(core.clone()),
+        ),
         core,
         heartbeat: Arc::new(heartbeat::Heartbeat::new()),
         ctx,
@@ -470,6 +486,10 @@ async fn attachments_upload_list_download_and_delete_with_the_core_stopped() {
     let port = socket.local_addr().unwrap().port();
     let state = Arc::new(Listener {
         core: core.clone(),
+        status: crate::native::status_runtime::serve_runtime(core.clone()),
+        status_cache: pacer_status::cache::StatusCache::new(
+            crate::native::status_runtime::serve_runtime(core.clone()),
+        ),
         heartbeat: Arc::new(heartbeat::Heartbeat::new()),
         ctx,
         port,
@@ -590,6 +610,10 @@ async fn work_grant_scoped_serve_never_answers_meta_routes_natively() {
     let port = socket.local_addr().unwrap().port();
     let state = Arc::new(Listener {
         core: core.clone(),
+        status: crate::native::status_runtime::serve_runtime(core.clone()),
+        status_cache: pacer_status::cache::StatusCache::new(
+            crate::native::status_runtime::serve_runtime(core.clone()),
+        ),
         heartbeat: Arc::new(heartbeat::Heartbeat::new()),
         ctx,
         port,

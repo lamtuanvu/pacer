@@ -11,7 +11,7 @@
       "name": "runner.block",
       "status": "native",
       "slice": "M2",
-      "reason": "`pacer-config-ops::runner_ops` owns `blocked.json` (manual blocks, JS-stringified bytes through the private writer) and composes `runner.list` rows from blocks, `broken.json` and the provider eligibility the usage-broker bridge (`/_internal/status-broker-parts`, stdio `_internal.status-broker.parts`) supplies, as `listRunners` does (`src/core/runners.ts`, `src/executors/blocked.ts`, `src/exec/broken.ts`). `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "`pacer-config-ops::runner_ops` owns `blocked.json` (manual blocks, JS-stringified bytes through the private writer) and composes `runner.list` rows from blocks, `broken.json` and the provider eligibility status parts from `pacer-status` (native `computeStatus`) supply, as `listRunners` does (`src/core/runners.ts`, `src/executors/blocked.ts`, `src/exec/broken.ts`). `PACER_FORWARD_OPS` remains the escape hatch."
     },
     {
       "name": "runner.check",
@@ -23,7 +23,7 @@
       "name": "runner.list",
       "status": "native",
       "slice": "M2",
-      "reason": "`pacer-config-ops::runner_ops` owns `blocked.json` (manual blocks, JS-stringified bytes through the private writer) and composes `runner.list` rows from blocks, `broken.json` and the provider eligibility the usage-broker bridge (`/_internal/status-broker-parts`, stdio `_internal.status-broker.parts`) supplies, as `listRunners` does (`src/core/runners.ts`, `src/executors/blocked.ts`, `src/exec/broken.ts`). `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "`pacer-config-ops::runner_ops` owns `blocked.json` (manual blocks, JS-stringified bytes through the private writer) and composes `runner.list` rows from blocks, `broken.json` and the provider eligibility status parts from `pacer-status` (native `computeStatus`) supply, as `listRunners` does (`src/core/runners.ts`, `src/executors/blocked.ts`, `src/exec/broken.ts`). `PACER_FORWARD_OPS` remains the escape hatch."
     },
     {
       "name": "runner.models.get",
@@ -77,7 +77,7 @@
       "name": "runner.unblock",
       "status": "native",
       "slice": "M2",
-      "reason": "`pacer-config-ops::runner_ops` owns `blocked.json` (manual blocks, JS-stringified bytes through the private writer) and composes `runner.list` rows from blocks, `broken.json` and the provider eligibility the usage-broker bridge (`/_internal/status-broker-parts`, stdio `_internal.status-broker.parts`) supplies, as `listRunners` does (`src/core/runners.ts`, `src/executors/blocked.ts`, `src/exec/broken.ts`). `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "`pacer-config-ops::runner_ops` owns `blocked.json` (manual blocks, JS-stringified bytes through the private writer) and composes `runner.list` rows from blocks, `broken.json` and the provider eligibility status parts from `pacer-status` (native `computeStatus`) supply, as `listRunners` does (`src/core/runners.ts`, `src/executors/blocked.ts`, `src/exec/broken.ts`). `PACER_FORWARD_OPS` remains the escape hatch."
     }
   ]
 }

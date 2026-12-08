@@ -52,7 +52,7 @@ export interface AccountStatus {
 export type { Status } from "@pacer/view-model/wire/engine";
 import type { Status } from "@pacer/view-model/wire/engine";
 
-/** The computeStatus parts native status ops compose with (`_internal.status-broker.parts`). */
+/** The computeStatus parts native status ops compose with. */
 export const statusBrokerParts = (status: Status) => ({
   accounts: status.accounts, providers: status.providers, policy: status.policy, calendarPace: status.calendarPace,
   ...(status.warnings ? { warnings: status.warnings } : {}),

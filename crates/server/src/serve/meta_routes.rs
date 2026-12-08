@@ -129,13 +129,26 @@ pub(super) async fn hello_route(
 /// A snapshot builder that reads the live snapshot from the current core
 /// generation over loopback. Returns `None` when no core is reachable, letting
 /// the cache serve stale or the route report `starting`.
+///
+/// With a `status` cache (the v3 route of a serving listener), the snapshot's
+/// `status` is the service's own native status rather than the one Core
+/// computed (B12-8, `src/serve/http.ts` `status`). A status the cache cannot
+/// yet give (still warming up, or its last refresh failed) leaves Core's value.
 pub(crate) fn snapshot_build(
     core: Arc<super::core_child::CoreChild>,
     version: u8,
+    status: Option<Arc<pacer_status::cache::StatusCache>>,
 ) -> SnapshotBuild {
     Box::new(move || {
         let core = core.clone();
-        Box::pin(async move { fetch_core_snapshot(&core, version).await })
+        let status = status.clone();
+        Box::pin(async move {
+            let mut body = fetch_core_snapshot(&core, version).await?;
+            if let Some(status) = status.as_deref() {
+                super::read_cache::overlay_status(&mut body, status.get().await);
+            }
+            Some(body)
+        })
     })
 }
 
@@ -190,7 +203,11 @@ pub(super) async fn snapshot_route(
     _ctx: &Ctx,
     version: u8,
 ) -> axum::response::Response {
-    let build = snapshot_build(Arc::clone(&state.core), version);
+    let build = snapshot_build(
+        Arc::clone(&state.core),
+        version,
+        (version == 3).then(|| Arc::clone(&state.status_cache)),
+    );
     let body = state
         .snapshot
         .get(build)
