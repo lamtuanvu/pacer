@@ -68,7 +68,7 @@ test("allowed: the system step creates its project in its worktree, and the vari
   expect(id).toMatch(/^cnv_/);
   writeFileSync(join(folder, "canvas.json"), JSON.stringify({ v: 1, name: "Sign in", boards: [{ id: "home-a", file: "home-a.html", title: "Home A", x: 0, y: 0, w: 400, h: 300, status: "draft" }] }));
   writeFileSync(join(folder, "home-a.html"), "<h1>a</h1>");
-  for (const argv of [["boards", id], ["board", "get", id, "home-a"], ["board", "set", id, "home-a", "--title", "Home, variant A"], ["findings", id, "--board", "home-a"], ["open", folder]]) {
+  for (const argv of [["show", id], ["boards", id], ["board", "get", id, "home-a"], ["board", "set", id, "home-a", "--title", "Home, variant A"], ["findings", id, "--board", "home-a"], ["open", folder]]) {
     const r = await main(["canvas", ...argv], worker);
     expect({ argv, err: r.err, code: r.code }).toEqual({ argv, err: "", code: 0 });
   }
@@ -113,7 +113,7 @@ test("refused: other projects, person-only canvas operations and everything outs
   for (const argv of [["canvas", "list"], ["canvas", "enable", "design", "--yes"], ["canvas", "disable", "design"], ["canvas", "kinds"],
     ["canvas", "start", "design", "--brief", "x"], ["canvas", "close", id], ["canvas", "comment", id, "a", "hi"], ["canvas", "send", id],
     ["canvas", "board", "remove", id, "a"], ["canvas", "restore", id, "a", "0".repeat(64)], ["canvas", "export", id, "--out", worktree],
-    ["canvas", "set", id, "--send-mode", "immediate"], ["canvas", "resolve", "thr_x"], ["canvas", "show", id], ["canvas"]]) {
+    ["canvas", "set", id, "--send-mode", "immediate"], ["canvas", "resolve", "thr_x"], ["canvas", "revisions", id, "a"], ["canvas"]]) {
     await refused(argv, CLI_REFUSAL);
   }
   // Through `pacer api call` the service refuses them too.
@@ -121,4 +121,103 @@ test("refused: other projects, person-only canvas operations and everything outs
     const r = await main(["api", "call", op, "--params", JSON.stringify(params)], worker);
     expect({ op, code: r.code === 0 ? 0 : "refused" }).toEqual({ op, code: "refused" });
   }
+});
+
+test("a grant client's wait outlives the 15 s default: `canvas wait --timeout 60` is still open at 20 s", async () => {
+  const ctx = fakeCtx();
+  let aborted = false, asked: { auth: string | null; path: string; body: unknown } | null = null;
+  let release!: () => void;
+  const held = new Promise<void>(r => { release = r; });
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, async fetch(req) {
+    const { pathname } = new URL(req.url);
+    if (pathname === "/health") return new Response("ok", { headers: { "x-pacer": "1" } });
+    asked = { auth: req.headers.get("authorization"), path: pathname, body: await req.json() };
+    req.signal.addEventListener("abort", () => { aborted = true; });
+    await held;
+    return Response.json({ result: { threads: [], hand_over: null, timedOut: true } });
+  } });
+  try {
+    const grant = `pwg_${"a".repeat(64)}`;
+    const worker: Ctx = { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_PORT: String(server.port), PACER_WORK_GRANT: grant } };
+    const waiting = main(["canvas", "wait", "cnv_x", "--lease", "L", "--timeout", "60"], worker);
+    await Bun.sleep(20_000);
+    expect(asked).toMatchObject({ auth: `Bearer ${grant}`, path: "/v3/ops/canvas.comment.wait", body: { id: "cnv_x", lease: "L", timeout_s: 60 } });
+    expect(aborted).toBe(false);
+    release();
+    const done = await waiting;
+    expect(done.err).toBe("");
+    expect(done.out).toBe("no comments");
+  } finally { release(); server.stop(true); }
+}, 40_000);
+
+test("refused through the CLI under strict grants: other threads, a foreign lease, other views, a picture outside the worktree, plugin tools", async () => {
+  const { ctx, worker, worktree } = await stepWorker();
+  const folder = join(worktree, "design/x");
+  const id = json((await main(["canvas", "create", folder, "--name", "X", "--json"], worker)).out).project.id;
+  writeFileSync(join(folder, "canvas.json"), JSON.stringify({ v: 1, name: "X", boards: [{ id: "a", file: "a.html", title: "A", x: 0, y: 0, w: 400, h: 300, status: "draft" }] }));
+  writeFileSync(join(folder, "a.html"), "<h1>a</h1>");
+  // The person's other project, with a thread the person wrote and sent; a planner session holds a lease on it.
+  const elsewhere = join(realpathSync(tmpDir()), "design/other");
+  mkdirSync(elsewhere, { recursive: true });
+  writeFileSync(join(elsewhere, "canvas.json"), JSON.stringify({ v: 1, name: "Other", boards: [{ id: "o", file: "o.html", title: "O", x: 0, y: 0, w: 400, h: 300, status: "draft" }] }));
+  writeFileSync(join(elsewhere, "o.html"), "<h1>o</h1>");
+  const HUMAN = { participant: "human" };
+  const other = (await callOp(ctx, "canvas.project.open", { path: elsewhere }, HUMAN) as { project: { id: string } }).project.id;
+  const thread = (await callOp(ctx, "canvas.comment.add", { id: other, anchor: { board: "o", view: "base", file: "o.html", selector: "h1", boardX: 1, boardY: 1 }, text: "Bigger" }, HUMAN) as { thread: { id: string } }).thread.id;
+  const planner: Ctx = { ...ctx, env: { ...ctx.env, CLAUDECODE: "1" } };
+  const foreign = (await callOp(planner, "canvas.attach", { id: other }) as { attachment: { lease: string } }).attachment.lease;
+  const mine = (JSON.parse((await main(["canvas", "attach", id, "--json"], worker)).out) as { attachment: { lease: string } }).attachment.lease;
+
+  const refused = async (argv: string[]) => {
+    const r = await main(argv, worker);
+    expect({ argv, code: r.code === 0 ? 0 : "refused" }).toEqual({ argv, code: "refused" });
+    return r.err;
+  };
+  // Another thread: the person's, on a project outside the worktree, with or without this step's own lease.
+  await refused(["canvas", "reply", thread, "--lease", mine, "--", "done"]);
+  await refused(["canvas", "addressed", thread, "--revision", "0".repeat(64)]);
+  // A lease that is not this step's: the planner's on the other project, and the planner's on this one.
+  await refused(["canvas", "wait", other, "--lease", foreign, "--timeout", "1"]);
+  await refused(["canvas", "comments", other, "--lease", foreign]);
+  await refused(["canvas", "wait", id, "--lease", foreign, "--timeout", "1"]);
+  // Another task's view of this project, and the person's other project.
+  for (const argv of [["board", "get", id, "a", "--view", "task:t-other"], ["findings", id, "--view", "task:t-other"], ["findings", other], ["check", other], ["board", "get", other, "o"]]) {
+    expect(await refused(["canvas", ...argv])).toMatch(/own worktree|unknown|not_allowed|not found/i);
+  }
+  // A picture written outside the worktree is refused before anything is asked of the service.
+  expect(await refused(["canvas", "screenshot", id, "a", "--out", join(realpathSync(tmpDir()), "shot.png")])).toMatch(/inside your own worktree/);
+  // Plugin tools. Allowing them, and anything orchestrator-only, stays refused before anything is sent. A plugin tool call
+  // itself reaches the plugin as an `executor` caller scoped to this task, the same surface `pacer x` and the grant's
+  // MCP server already had (not widened here; the maintainer's no-plugin-tools decision is flagged for a ruling).
+  mkdirSync(ctx.pacerHome, { recursive: true });
+  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\nproviders: {claude-code: {}}\n");
+  await callOp(ctx, "canvas.kind.enable", { kind: "design" }, HUMAN);
+  for (const [op, params] of [["plugin.tool.allow", { id: "pacer-design", allow: true }], ["plugin.enable", { id: "pacer-design" }], ["plugin.disable", { id: "pacer-design" }]] as const) {
+    const r = await main(["api", "call", op, "--params", JSON.stringify(params)], worker);
+    expect({ op, code: r.code === 0 ? 0 : "refused", err: r.err }).toMatchObject({ op, code: "refused", err: expect.stringContaining("PACER_ROLE=executor") });
+  }
+  const tool = await main(["api", "call", "plugin.tool.call", "--params", JSON.stringify({ plugin: "pacer-design", tool: "check", input: {} })], worker);
+  expect(JSON.parse(tool.out)).toMatchObject({ plugin: "pacer-design", isError: true });
+});
+
+test("pacer api call with a run grant (prg_) goes straight to the operation: no hello, which the front doors refuse it", async () => {
+  const ctx = fakeCtx();
+  const paths: string[] = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    const { pathname } = new URL(req.url);
+    paths.push(`${req.method} ${pathname}`);
+    if (!(req.method === "POST" && pathname.startsWith("/v3/ops/"))) return new Response("forbidden\n", { status: 403 });
+    return Response.json({ result: { run: { id: "run_x" } } });
+  } });
+  try {
+    const orchestrator: Ctx = { ...ctx, env: { ...ctx.env, PACER_ROLE: "orchestrator", PACER_PORT: String(server.port), PACER_RUN_GRANT: `prg_${"b".repeat(64)}` } };
+    const got = await main(["api", "call", "run.get", "--params", JSON.stringify({ id: "run_x" })], orchestrator);
+    expect(got.err).toBe("");
+    expect(got.code).toBe(0);
+    expect(paths).toEqual(["POST /v3/ops/run.get"]);
+    // The client still refuses what the run grant never allows, before anything is sent.
+    const refused = await main(["api", "call", "task.delegate", "--params", JSON.stringify({ goal: "x" })], orchestrator);
+    expect(refused.code).not.toBe(0);
+    expect(paths).toEqual(["POST /v3/ops/run.get"]);
+  } finally { server.stop(true); }
 });

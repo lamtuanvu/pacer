@@ -77,7 +77,8 @@ async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps:
  * from this process's environment, which a service handling a forwarded call would not see, and a lease
  * belongs to the participant that attached. The person is the caller only from a terminal that is neither
  * an executor nor a planner session, and never with a lease, which only agents hold; an agent environment is its
- * own participant, which the person-only operations refuse.
+ * own participant, which the person-only operations refuse. Under a work grant they go to the service instead, on
+ * the grant, which names its task there (as the MCP canvas tools do); a wait keeps its connection for its timeout plus 30 s.
  */
 async function local(ctx: Ctx, op: string, params: Record<string, unknown>, deps: CanvasDeps): Promise<any> {
   deps.onCall?.(op, params);
@@ -85,7 +86,8 @@ async function local(ctx: Ctx, op: string, params: Record<string, unknown>, deps
   // A work grant names its holder to the service, as the MCP canvas tools send it: a strict step (grant and enforcement
   // credential) is refused these operations in this process, and the service answers them for the grant's own task.
   if (ctx.env.PACER_WORK_GRANT && ctx.env.PACER_API !== "inprocess") {
-    const client = await connectClient(ctx, { protocol: 3, opDeps: deps });
+    const waitS = op === "canvas.comment.wait" ? (typeof params.timeout_s === "number" ? params.timeout_s : 600) : undefined;
+    const client = await connectClient(ctx, { protocol: 3, opDeps: deps, ...(waitS !== undefined ? { timeoutMs: (waitS + 30) * 1000 } : {}) });
     try { return await client.call(op, params); } finally { client.close(); }
   }
   return callOp(ctx, op, params, { spawnRunner, ...deps, participant: params.lease !== undefined ? undefined : localHuman(ctx, deps.isTTY ?? !!process.stdin.isTTY) });

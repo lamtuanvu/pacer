@@ -514,7 +514,7 @@ function isStepReport(cmd: string, args: string[]): boolean {
  * restoring, export, project settings or kinds). The service still decides each call: approving a board and overriding
  * findings stay the person's, and a project outside the worktree is refused. Any other canvas command stays refused here.
  */
-const GRANT_CANVAS_COMMANDS = new Set(["open", "create", "boards", "findings", "check", "screenshot", "attach", "detach", "comments", "reply", "addressed", "wait"]);
+const GRANT_CANVAS_COMMANDS = new Set(["open", "create", "show", "boards", "findings", "check", "screenshot", "attach", "detach", "comments", "reply", "addressed", "wait"]);
 function isGrantCanvasCommand(cmd: string, args: string[]): boolean {
   if (cmd !== "canvas") return false;
   const [sub, action] = args;
