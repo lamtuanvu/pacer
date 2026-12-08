@@ -19,6 +19,10 @@ mod log_sse;
 #[cfg(test)]
 #[path = "tests/log_sse.rs"]
 mod log_sse_tests;
+pub mod meta_routes;
+#[cfg(test)]
+#[path = "tests/meta_routes.rs"]
+mod meta_routes_tests;
 #[cfg(target_os = "macos")]
 mod native_bootstrap;
 #[cfg(target_os = "macos")]
@@ -35,6 +39,7 @@ pub mod native_listener;
 #[cfg(target_os = "macos")]
 pub mod native_trust;
 pub mod proxy;
+mod read_cache;
 mod session_ws;
 #[cfg(test)]
 #[path = "tests/session_ws.rs"]
@@ -54,6 +59,7 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, Registry},
 };
+use pacer_status::compute::StatusRuntime;
 use serde_json::Value;
 use std::{collections::HashMap, io, sync::Arc};
 // Bun's HTTP listener joins Cookie fields with semicolon-space; Fetch joins
@@ -78,6 +84,7 @@ fn header_value(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
 
 struct Listener {
     core: Arc<core_child::CoreChild>,
+    status: Arc<StatusRuntime>,
     heartbeat: Arc<heartbeat::Heartbeat>,
     ctx: Ctx,
     port: u16,
@@ -87,6 +94,11 @@ struct Listener {
     plugins: crate::native::plugins::Service,
     forward_log_follow: bool,
     forward_events: bool,
+    core_build: Arc<meta_routes::CoreBuild>,
+    snapshot_cache: Arc<read_cache::ReadCache>,
+    forward_hello: bool,
+    forward_snapshot: bool,
+    forward_session_exchange: bool,
 }
 async fn forward_plugin_read(
     state: &Listener,
@@ -351,6 +363,8 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             crate::native::msg_write_sync::trace(op.name, None);
             let mut bridge = crate::native::dispatch_preview_sync::HttpBridge {
                 target: state.core.target().await,
+                ctx: ctx.clone(),
+                status: Arc::clone(&state.status),
             };
             let result =
                 crate::native::preview_ops::dispatch_preview(&ctx, op.name, params, &mut bridge);
@@ -568,12 +582,11 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             });
             let broker_sync = if crate::native::needs_usage_broker(op.name) {
                 let broker_params = crate::native::usage_broker_params(op.name, &params);
-                state.core.target().await.map(|target| {
-                    Box::pin(crate::native::status_sync::http(
-                        Some(target),
-                        broker_params,
-                    )) as pacer_foundation::api::OpFuture<'_>
-                })
+                Some(Box::pin(crate::native::status_runtime::broker_parts(
+                    &state.status,
+                    ctx.clone(),
+                    broker_params,
+                )) as pacer_foundation::api::OpFuture<'_>)
             } else {
                 None
             };
@@ -786,6 +799,11 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             // Mutations must not replay after a native prepare/effect path.
             return forward_plugin_read(&state, parts, bytes, auth).await;
         }
+        if matches!(op.name, "mode.hold" | "mode.release") && result.is_ok() {
+            // The mode just changed; the snapshot's status is stale until it is
+            // rebuilt (src/serve/http.ts).
+            let _ = state.snapshot_cache.refresh_after_pending().await;
+        }
         return match result {
             Ok(result) if plugin => {
                 plugin_json(StatusCode::OK, serde_json::json!({"result":result}))
@@ -861,6 +879,10 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
         )
         .await;
     }
+    if let Some(response) = meta_routes::route(&state, &ctx, req.uri().path(), &req.method()).await
+    {
+        return response;
+    }
     if let Some(response) = app_assets::route(&req) {
         return response;
     }
@@ -925,6 +947,15 @@ pub async fn run_serve(
     let forward_events = forward
         .split(',')
         .any(|name| js_trim::js_trim(name) == "*" || js_trim::js_trim(name) == "http.events");
+    let forward_hello = forward
+        .split(',')
+        .any(|name| js_trim::js_trim(name) == "*" || js_trim::js_trim(name) == "http.hello");
+    let forward_snapshot = forward
+        .split(',')
+        .any(|name| js_trim::js_trim(name) == "*" || js_trim::js_trim(name) == "http.snapshot");
+    let forward_session_exchange = forward.split(',').any(|name| {
+        js_trim::js_trim(name) == "*" || js_trim::js_trim(name) == "http.session_exchange"
+    });
     let token = auth::ensure_token(&ctx)?;
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     let port = listener.local_addr()?.port();
@@ -954,6 +985,7 @@ pub async fn run_serve(
         println!("{}", serde_json::json!({"port":port}));
     }
     crate::core_process::record_serve(&env);
+    let core_build = Arc::new(meta_routes::CoreBuild::from_core(&core, &env));
     #[cfg(target_os = "macos")]
     let core = Arc::new(match &native {
         Some(native) => core_child::CoreChild::spawn_native(core, env, owner_key, native.clone()),
@@ -976,6 +1008,14 @@ pub async fn run_serve(
             link,
         ));
     }
+    let status = crate::native::status_runtime::serve_runtime(core.clone());
+    // One service-owned status cache: its timer refreshes status every 60 s,
+    // and the snapshot read cache takes status from it rather than from Core.
+    let status_cache = crate::native::status_runtime::status_cache(&status);
+    let status_ctx = {
+        let base = ctx.clone();
+        move || base.at_now()
+    };
     let beats = Arc::new(heartbeat::Heartbeat::new());
     let probe = tokio::spawn(heartbeat::run(core.clone(), beats.clone()));
     let radio = discovery::Radio::spawn(
@@ -985,8 +1025,11 @@ pub async fn run_serve(
             disabled: std::env::var("PACER_DISCOVERY").as_deref() == Ok("off"),
         },
     );
+    let snapshot_cache =
+        meta_routes::snapshot_cache_with_status(core.clone(), ctx.clone(), status_cache.clone());
     let state = Arc::new(Listener {
         core,
+        status,
         heartbeat: beats,
         ctx,
         port,
@@ -996,6 +1039,11 @@ pub async fn run_serve(
         plugins,
         forward_log_follow,
         forward_events,
+        core_build,
+        snapshot_cache,
+        forward_hello,
+        forward_snapshot,
+        forward_session_exchange,
     });
     let app = Router::new()
         .fallback(any(handle))
@@ -1008,6 +1056,10 @@ pub async fn run_serve(
             })
             .await
     });
+    // Start the 60 s status refresher once the listener is up. The first tick
+    // is immediate, so a cold reader either waits up to 300 ms or answers
+    // "starting" rather than holding the request open.
+    let status_timer = status_cache.start(status_ctx);
     #[cfg(target_os = "macos")]
     let native_shutdown = async {
         match &native {
@@ -1022,6 +1074,8 @@ pub async fn run_serve(
     // Stop long-lived SSE/WebSocket connections as well as accepting new ones.
     server.abort();
     let _ = server.await;
+    state.snapshot_cache.stop();
+    status_timer.abort();
     probe.abort();
     // Withdraw the advert with goodbye packets before the core stops.
     radio.stop().await;

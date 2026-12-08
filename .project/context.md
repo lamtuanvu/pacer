@@ -36,6 +36,7 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | `crates/screen` | `pacer-screen`: the native terminal screen (xterm.js 6 compatible parser, buffers, reflow, UnicodeV6 widths, replay serializer), measured by `scripts/replay-gate`; no dependencies; layer 2, target ≤ 5,000 LOC ([ADR 0032](../docs/decisions/0032-native-terminal-screen.md)) |
 | `crates/models` | `pacer-models`: runner model listings and the `runner.set` model check (OpenCode listing cache, endpoint connection models, closest-model suggestions); OpenCode discovery lands here in M2 wave 4; layer 4 |
 | `crates/dispatch` | `pacer-dispatch`: the dispatch decision library (model inventory, candidates, decision hash, tier choice, ladder engine, read-only task store view, status-cache observations, learned fit, reason codes and the route explanation builders); library only, used by `pacer-dispatch-ops`; layer 6 |
+| `crates/status` | `pacer-status`: live status for the native cutover (evidence reconcile/merge, freshness, usage reads and refresh, the usage store, activity profile and service status cache); library only; layer 6 |
 | `crates/client-control-protocol` | `pacer-client-control-protocol`: generated agent discovery and connected-page control types, split under CRATE-3 |
 | `crates/desktop-protocol` | `pacer-desktop-protocol`: generated desktop capture and update operation types, split under CRATE-3 |
 | `crates/limits-protocol` | `pacer-limits-protocol`: generated limits operation types, split under CRATE-3 |

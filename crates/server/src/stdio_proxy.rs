@@ -1,5 +1,6 @@
 use crate::core_secrets::{self, CoreSecrets};
 use crate::native::{call_native, service_registry};
+use crate::serve::meta_routes::{CoreBuild, hello_body};
 use crate::stdio_plugins::{self, Done, Line, Ownership, PluginLink};
 use pacer_foundation::{
     Ctx,
@@ -13,73 +14,6 @@ use tokio::{
     signal::unix::{SignalKind, signal},
     sync::Mutex,
 };
-
-/// Generated from the TypeScript hello bodies; the parity test catches drift.
-/// Two fields are never in the generated file. `pacer` changes with every
-/// release, so it is package.json's version, which the TypeScript hello reports
-/// too (`pkg.version`), even when the build was given another one. The v3
-/// body's `coreBuild` describes the running core, so it comes from the core
-/// itself, once per connection.
-fn hello_body(version: u8, core_build: Option<&Value>) -> io::Result<Value> {
-    let bodies: Value = serde_json::from_str(include_str!("stdio_hello.json"))?;
-    let Value::Object(fields) = &bodies[if version == 3 { "v3" } else { "v2" }] else {
-        return Err(io::Error::other("stdio_hello.json has no hello body"));
-    };
-    let mut ordered = serde_json::Map::new();
-    if let (3, Some(build)) = (version, core_build) {
-        ordered.insert("coreBuild".into(), build.clone());
-    }
-    for (key, value) in fields {
-        ordered.insert(key.clone(), value.clone());
-        // TypeScript sends `pacer` right after the protocol versions.
-        if key == if version == 3 { "previous" } else { "protocol" } {
-            ordered.insert("pacer".into(), env!("PACER_PACKAGE_VERSION").into());
-        }
-    }
-    Ok(Value::Object(ordered))
-}
-
-/// The core's build descriptor, read with `--pacer-component-descriptor` on first use.
-struct CoreBuild<'a> {
-    /// The core answers hello itself (scoped work or a forwarding override).
-    forward_hello: bool,
-    program: &'a str,
-    prefix: &'a [String],
-    env: &'a HashMap<String, String>,
-    value: tokio::sync::OnceCell<Option<Value>>,
-}
-impl CoreBuild<'_> {
-    async fn get(&self) -> Option<&Value> {
-        self.value
-            .get_or_init(|| async {
-                // A hung core must not hold hello and every request behind it.
-                let output = tokio::time::timeout(
-                    std::time::Duration::from_secs(2),
-                    Command::new(self.program)
-                        .args(self.prefix)
-                        .arg("--pacer-component-descriptor")
-                        .envs(self.env)
-                        .env_remove(core_secrets::ANNOUNCE_ENV)
-                        .stdin(Stdio::null())
-                        .stderr(Stdio::inherit())
-                        .kill_on_drop(true)
-                        .output(),
-                )
-                .await;
-                match output {
-                    Ok(Ok(output)) if output.status.success() => {
-                        serde_json::from_slice::<Value>(&output.stdout).ok()
-                    }
-                    _ => {
-                        eprintln!("pacer: core build descriptor unavailable");
-                        None
-                    }
-                }
-            })
-            .await
-            .as_ref()
-    }
-}
 
 fn hello_version(params: Option<&Value>) -> Result<u8, &'static str> {
     let params = params.filter(|value| !value.is_null());
@@ -191,9 +125,13 @@ async fn forward_input<
     ctx: &Ctx,
     registry: &Registry<'_>,
     sync: (&str, &str, &mut tokio::sync::mpsc::UnboundedReceiver<Value>),
-    core_build: &CoreBuild<'_>,
+    core_build: &CoreBuild,
+    forward_hello: bool,
     plugins: &mut Plugins,
 ) -> io::Result<()> {
+    // One native status runtime for the connection: usage reads and registry
+    // entries go through the stdio door's plugin link, not the sealed TS route.
+    let status = crate::native::status_runtime::stdio_runtime(plugins.link.clone());
     let mut line = Vec::new();
     let mut protocol = 2;
     // `msg.wait` blocks for minutes; the core answers other requests meanwhile, so waits run beside the loop.
@@ -256,7 +194,7 @@ async fn forward_input<
             && valid
             && let Some(request) = request.as_ref()
         {
-            if core_build.forward_hello || !native_id {
+            if forward_hello || !native_id {
                 if let Ok(version) = hello_version(request.get("params")) {
                     protocol = version;
                 }
@@ -555,9 +493,12 @@ async fn forward_input<
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
                     let mut bridge = crate::native::dispatch_preview_sync::StdioBridge {
                         core: &mut core,
+                        frames: &mut plugins.frames,
                         prefix: sync.0,
                         key: sync.1,
                         replies: &mut *sync.2,
+                        ctx: request_ctx.clone(),
+                        status: std::sync::Arc::clone(&status),
                     };
                     let result = crate::native::preview_ops::dispatch_preview(
                         &request_ctx,
@@ -965,18 +906,16 @@ async fn forward_input<
                 }
                 let result = if crate::native::needs_usage_broker(op.name) {
                     let broker_params = crate::native::usage_broker_params(op.name, &params);
-                    call_native(
+                    let status_op = call_native(
                         &request_ctx,
                         op,
                         params,
                         request.get("id"),
                         None,
-                        Some(Box::pin(crate::native::status_sync::stdio(
-                            &mut core,
-                            sync.0,
-                            sync.1,
+                        Some(Box::pin(crate::native::status_runtime::broker_parts(
+                            &status,
+                            request_ctx.clone(),
                             broker_params,
-                            sync.2,
                         ))
                             as pacer_foundation::api::OpFuture<'_>),
                         None,
@@ -991,8 +930,14 @@ async fn forward_input<
                         None,
                         None,
                         None,
+                    );
+                    crate::native::status_runtime::pump_frames(
+                        status_op,
+                        &mut plugins.frames,
+                        &mut core,
                     )
                     .await
+                    .unwrap_or_else(|error| Err(CoreError::new(Code::Internal, error.to_string())))
                 } else if crate::native::needs_task_read_bridge(op.name) {
                     let task_id = params
                         .get("id")
@@ -1368,13 +1313,7 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
     let sync_id = hex::encode(rand::random::<[u8; 32]>());
     let sync_key = hex::encode(rand::random::<[u8; 32]>());
     let (sync_tx, mut sync_rx) = tokio::sync::mpsc::unbounded_channel();
-    let core_build = CoreBuild {
-        forward_hello,
-        program,
-        prefix,
-        env: &env,
-        value: tokio::sync::OnceCell::new(),
-    };
+    let core_build = CoreBuild::new(Some(program.clone()), prefix.to_vec(), env.clone());
     let mut ctx = Ctx::from_env();
     // Only the HTTP front door may assert how a message caller authenticated.
     ctx.env.remove(crate::native::msg_ops::CALLER_AUTH_ENV);
@@ -1438,6 +1377,7 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
             &registry,
             (&sync_id, &sync_key, &mut sync_rx),
             &core_build,
+            forward_hello,
             &mut plugins,
         );
         let outgoing = forward_output(BufReader::new(output), &out, &sync_id, sync_tx, &link);

@@ -1,4 +1,5 @@
 pub(crate) mod agent_apply_sync;
+pub(crate) mod extension_calls;
 use pacer_assistant_ops::assistant_ops;
 use pacer_config_ops::config_get_ops;
 use pacer_foundation::{
@@ -76,7 +77,7 @@ pub(crate) use pacer_task_ops::session_ops;
 pub(crate) mod setup_doctor_sync;
 use pacer_config_ops::setup_ops;
 pub(crate) use pacer_core_bridge::snapshot_sync;
-pub(crate) use pacer_core_bridge::status_sync;
+pub(crate) mod status_runtime;
 pub(crate) use pacer_core_bridge::task_clean_sync;
 pub(crate) use pacer_core_bridge::task_read_sync;
 pub(crate) use pacer_core_bridge::task_review_sync;
