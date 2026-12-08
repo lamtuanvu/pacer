@@ -43,6 +43,9 @@ export function localAccountFolder(ctx: Ctx, account: AccountCfg): string | null
   return folder ? expand(ctx, folder) : null;
 }
 
+/** The account's Codex folder on a host as configured there; Codex's own default when none is declared. */
+export const remoteCodexFolder = (host: HostCfg, account: AccountCfg): string => host.accounts[account.name]?.home ?? "~/.codex";
+
 export const codexFolderOwner = (host: string | null, folder: string): LedgerOwner =>
   ({ kind: "folder", id: ownerId(["codex", host ?? "local", folder]) });
 
@@ -65,8 +68,7 @@ export function accountOwners(ctx: Ctx, account: AccountCfg, hosts: Record<strin
     const folder = localAccountFolder(ctx, account);
     if (folder) owners.push({ agent: "codex", owner: codexFolderOwner(null, folder), host: null });
     for (const host of Object.values(hosts).sort((a, b) => a.alias.localeCompare(b.alias))) {
-      const home = host.accounts[account.name]?.home;
-      if (home !== undefined) owners.push({ agent: "codex", owner: codexFolderOwner(host.alias, home), host: host.alias });
+      owners.push({ agent: "codex", owner: codexFolderOwner(host.alias, remoteCodexFolder(host, account)), host: host.alias });
     }
     return owners;
   }

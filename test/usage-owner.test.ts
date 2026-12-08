@@ -114,6 +114,9 @@ test("a Codex account uses the newest of its local and host folders", () => {
   const owners = accountOwners(ctx, codex, hosts);
   expect(owners.map(o => [o.agent, o.owner.kind, o.host])).toEqual([["codex", "folder", null], ["codex", "folder", "box"]]);
   expect(owners[1].owner).toEqual(codexFolderOwner("box", "/srv/codex"));
+  // A host that declares no folder for the account uses Codex's own default there.
+  expect(accountOwners(ctx, codex, { bare: { alias: "bare", ssh: "bare", repos: {}, maxTasks: 1, accounts: {} } })[1].owner)
+    .toEqual(codexFolderOwner("bare", "~/.codex"));
   expect(owners[0].owner.id).not.toBe(owners[1].owner.id);
   writeLedger(ctx, "codex", owners[0].owner, { capturedAt: NOW - 50, source: "session-log", windows: [weekly(10)] });
   writeLedger(ctx, "codex", owners[1].owner, { capturedAt: NOW - 20, source: "session-log", windows: [weekly(60)] });
