@@ -1,27 +1,35 @@
 #!/usr/bin/env bun
 // Counts the TypeScript and bridge dependencies that M3 still has to remove, with file:line evidence.
 // Missing source files count as zero, so the gate keeps working after the TypeScript core is deleted.
-// `--ratchet` compares the counts with scripts/gate/m3-baseline.json and fails when a row rises.
+// `--ratchet --against <ref>` measures the merge-base of HEAD and <ref> the same way and fails when a ratcheted
+// row is higher on HEAD. There is no baseline file: lower needs no update, a deliberate raise needs a
+// `M3-Ratchet-Raise: <row> <n> <reason>` trailer on a commit in base..HEAD.
 // The forwarding row is structural, not name based: see scripts/gate/forward-terms.ts.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Glob } from "bun";
-import { forwardTerms } from "./forward-terms";
+import { forwardTerms, GateError, unclassifiedSinks } from "./forward-terms";
 
 export type RowId =
-  | "selective" | "forward_terms" | "proxy_forward" | "internal_http" | "internal_stdio"
+  | "selective" | "forward_terms" | "forward_unclassified" | "proxy_forward" | "internal_http" | "internal_stdio"
   | "stdio_ts_methods" | "core_bridge_sync" | "exec_core" | "cli_case" | "cli_extra"
   | "core_child_spawn" | "bundled_ts" | "app_src_imports" | "consumer_src_imports"
   | "build_rs_src" | "release_pacer_core" | "ts_service_timers" | "catalog_unregistered" | "src_ts_lines";
 
-/** `key` identifies a hit in the baseline (default `file  text`); `weight` is its share of the count (default 1). */
+/** `key` identifies a hit in a diff (default `file  text`); `weight` is its share of the count (default 1). */
 export interface Hit { file: string; line: number; text: string; key?: string; weight?: number }
-export interface Row { id: RowId; label: string; count: number; hits: Hit[] }
+/** `absent`: the tree has none of the row's inputs. `error`: a gate input is broken; the row is not a count. */
+export interface Row { id: RowId; label: string; count: number; hits: Hit[]; absent?: boolean; error?: string }
+
+/** TypeScript rows are reported but only ratcheted with `--ratchet-ts` (a maintainer decision is pending). */
+export const TS_ROWS: RowId[] = ["src_ts_lines", "catalog_unregistered"];
 
 const LABELS: Record<RowId, string> = {
   selective: "Selective operations in the M2 ledger",
-  forward_terms: "router terms that hand an operation to TypeScript",
+  forward_terms: "router terms that hand an operation to TypeScript (omissions listed below the table)",
+  forward_unclassified: "forward and Core-unavailable sites in crates/server outside the two doors",
   proxy_forward: "proxy::forward call sites in Rust",
   internal_http: "distinct /_internal HTTP routes in src/serve/http.ts",
   internal_stdio: "distinct _internal stdio methods in src/api/stdio.ts",
@@ -42,7 +50,7 @@ const LABELS: Record<RowId, string> = {
 };
 
 const ROW_IDS: RowId[] = [
-  "selective", "forward_terms", "proxy_forward", "internal_http", "internal_stdio",
+  "selective", "forward_terms", "forward_unclassified", "proxy_forward", "internal_http", "internal_stdio",
   "stdio_ts_methods", "core_bridge_sync", "exec_core", "cli_case", "cli_extra",
   "core_child_spawn", "bundled_ts", "app_src_imports", "consumer_src_imports",
   "build_rs_src", "release_pacer_core", "ts_service_timers", "catalog_unregistered", "src_ts_lines",
@@ -50,12 +58,21 @@ const ROW_IDS: RowId[] = [
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const LEDGER = "docs/testing/m2-ledger.md";
-export const BASELINE = "scripts/gate/m3-baseline.json";
+const LEDGER_DIR = "docs/testing/m2-ledger";
 
-interface Counted { hits: Hit[]; count: number }
+/** What `forward_terms` does not count; printed under the report table. */
+export const FORWARD_TERMS_NOTE =
+  "`forward_terms` counts the guards of the HTTP and stdio routers only. It does not count scoped_work, AuthKind::Task, "
+  + "AuthKind::Preview, forward_events, forward_log_follow, PACER_FORWARD_OPS, the app-page and unknown-route fallbacks, "
+  + "or the `*_bridge` and HttpEffects bridges. Sites outside the two doors are the `forward_unclassified` row.";
+
+interface Counted { hits: Hit[]; count: number; absent?: boolean }
 interface Named extends Hit { name: string }
 
 const perHit = (hits: Hit[]): Counted => ({ hits, count: hits.length });
+const absent = (): Counted => ({ hits: [], count: 0, absent: true });
+/** Per-hit counts, absent when the glob matched no file at all. */
+const perFileHit = (hits: Hit[], filesSeen: number): Counted => (filesSeen === 0 ? absent() : perHit(hits));
 function distinctByName(named: Named[]): Counted {
   const seen = new Set<string>();
   const hits: Hit[] = [];
@@ -123,10 +140,36 @@ export function selectiveDeclared(root: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** Counts the `Selective operations:` list itself; the stated figure is checked by `selectiveMismatch`. */
+const hasLedgerDir = (root: string) => existsSync(join(root, LEDGER_DIR)) && statSync(join(root, LEDGER_DIR)).isDirectory();
+
+/**
+ * Selective operations. With the generated layout (`docs/testing/m2-ledger/*.json`, one file per area) it counts
+ * `"status": "selective"` operations; otherwise it counts the `Selective operations:` line of m2-ledger.md,
+ * whose stated figure is checked by `selectiveMismatch`.
+ */
 function selective(root: string): Counted {
+  if (hasLedgerDir(root)) {
+    const hits: Hit[] = [];
+    for (const name of readdirSync(join(root, LEDGER_DIR)).filter(f => f.endsWith(".json")).sort()) {
+      const file = `${LEDGER_DIR}/${name}`;
+      const source = readFileSync(join(root, file), "utf8");
+      let doc: { operations?: unknown };
+      try { doc = JSON.parse(source) as { operations?: unknown }; } catch (error) {
+        throw new GateError(`selective: ${file} is not valid JSON (${(error as Error).message})`);
+      }
+      if (!Array.isArray(doc.operations)) throw new GateError(`selective: ${file} has no operations array`);
+      const lines = source.split("\n");
+      for (const op of doc.operations as { name?: unknown; status?: unknown }[]) {
+        if (op.status !== "selective") continue;
+        const label = String(op.name);
+        const index = lines.findIndex(line => line.includes(`"name": ${JSON.stringify(label)}`));
+        hits.push({ file, line: index + 1, text: label });
+      }
+    }
+    return perHit(hits);
+  }
   const source = readText(root, LEDGER);
-  if (source === null) return perHit([]);
+  if (source === null) return absent();
   const hits: Hit[] = [];
   eachLine(source, (line, n) => {
     if (!line.startsWith("Selective operations:")) return;
@@ -136,23 +179,30 @@ function selective(root: string): Counted {
 }
 
 function forwardTermsRow(root: string): Counted {
+  if (!existsSync(join(root, "crates/server"))) return absent();
   return perHit(forwardTerms(root, rustNonTest).map(({ key, file, line, text }) => ({ key, file, line, text: `${key}  ${text}` })));
+}
+
+function forwardUnclassified(root: string): Counted {
+  if (!existsSync(join(root, "crates/server/src"))) return absent();
+  return perHit(unclassifiedSinks(root, rustNonTest).map(({ file, line, text }) => ({ file, line, text })));
 }
 
 function proxyForward(root: string): Counted {
   const hits: Hit[] = [];
-  for (const { file, text } of rustFiles(root, "crates/**/src/**/*.rs")) {
+  const files = rustFiles(root, "crates/**/src/**/*.rs");
+  for (const { file, text } of files) {
     eachLine(text, (line, n) => {
       for (const _ of line.matchAll(/proxy::forward\(/g)) hits.push({ file, line: n, text: line.trim() });
     });
   }
-  return perHit(hits);
+  return perFileHit(hits, files.length);
 }
 
 function internalHttp(root: string): Counted {
   const file = "src/serve/http.ts";
   const source = readText(root, file);
-  if (source === null) return perHit([]);
+  if (source === null) return absent();
   const named: Named[] = [];
   eachLine(source, (line, n) => {
     for (const m of line.matchAll(/["'`](\/_internal\/[a-z0-9\/_.-]+)/g)) {
@@ -165,7 +215,7 @@ function internalHttp(root: string): Counted {
 function internalStdio(root: string): Counted {
   const file = "src/api/stdio.ts";
   const source = readText(root, file);
-  if (source === null) return perHit([]);
+  if (source === null) return absent();
   const named: Named[] = [];
   eachLine(source, (line, n) => {
     for (const m of line.matchAll(/["'`](_internal\.[a-z0-9_.-]+)["'`]/g)) {
@@ -178,7 +228,7 @@ function internalStdio(root: string): Counted {
 function stdioTsMethods(root: string): Counted {
   const file = "src/api/stdio.ts";
   const source = readText(root, file);
-  if (source === null) return perHit([]);
+  if (source === null) return absent();
   const hits: Hit[] = [];
   eachLine(source, (line, n) => {
     for (const _ of line.matchAll(/case\s+"(snapshot|subscribe)"\s*:/g)) hits.push({ file, line: n, text: line.trim() });
@@ -187,27 +237,29 @@ function stdioTsMethods(root: string): Counted {
 }
 
 function coreBridgeSync(root: string): Counted {
+  if (!existsSync(join(root, "crates/core-bridge/src"))) return absent();
   const hits = listFiles(root, ["crates/core-bridge/src/*_sync.rs"]).map(file => ({ file, line: 1, text: file.split("/").pop()! }));
   return perHit(hits);
 }
 
 function execCore(root: string): Counted {
   const hits: Hit[] = [];
-  for (const { file, text } of rustFiles(root, "crates/cli/src/**/*.rs")) {
+  const files = rustFiles(root, "crates/cli/src/**/*.rs");
+  for (const { file, text } of files) {
     eachLine(text, (line, n) => {
       for (const _ of line.matchAll(/(?<!fn\s)\bexec_core\(/g)) hits.push({ file, line: n, text: line.trim() });
     });
   }
-  return perHit(hits);
+  return perFileHit(hits, files.length);
 }
 
 function cliCase(root: string): Counted {
   const file = "src/cli.ts";
   const source = readText(root, file);
-  if (source === null) return perHit([]);
+  if (source === null) return absent();
   const lines = source.split("\n");
   const start = lines.findIndex(line => /^\s*switch \(cmd\) \{/.test(line));
-  if (start < 0) return perHit([]);
+  if (start < 0) return absent();
   const hits: Hit[] = [];
   lines.forEach((line, index) => {
     if (index <= start) return;
@@ -219,7 +271,7 @@ function cliCase(root: string): Counted {
 function cliExtra(root: string): Counted {
   const index = "src/commands/index.ts";
   const source = readText(root, index);
-  if (source === null) return perHit([]);
+  if (source === null) return absent();
   const files = [index];
   for (const m of source.matchAll(/from\s+["'](\.\/[^"']+)["']/g)) {
     const base = join("src/commands", m[1]!.replace(/\.ts$/, ""));
@@ -240,18 +292,19 @@ function cliExtra(root: string): Counted {
 
 function coreChildSpawn(root: string): Counted {
   const hits: Hit[] = [];
-  for (const { file, text } of rustFiles(root, "crates/**/src/**/*.rs")) {
+  const files = rustFiles(root, "crates/**/src/**/*.rs");
+  for (const { file, text } of files) {
     eachLine(text, (line, n) => {
       for (const _ of line.matchAll(/CoreChild::spawn(?:_native)?\(/g)) hits.push({ file, line: n, text: line.trim() });
     });
   }
-  return perHit(hits);
+  return perFileHit(hits, files.length);
 }
 
 function bundledTs(root: string): Counted {
   const file = "plugins/bundled.ts";
   const source = readText(root, file);
-  if (source === null) return perHit([]);
+  if (source === null) return absent();
   const hits: Hit[] = [];
   eachLine(source, (line, n) => {
     for (const _ of line.matchAll(/main:\s*\(\)\s*=>\s*import\(/g)) hits.push({ file, line: n, text: line.trim() });
@@ -265,7 +318,8 @@ const IMPORT_SPECIFIER = /(?:\bfrom|\bimport\s*\(|^\s*import)\s*["']([^"']+)["']
 /** One hit per file: the first line whose import specifier reaches into src/. */
 function fileImportsSrc(root: string, patterns: string[]): Counted {
   const hits: Hit[] = [];
-  for (const file of listFiles(root, patterns)) {
+  const all = listFiles(root, patterns);
+  for (const file of all) {
     if (file.startsWith("app/dist/")) continue;
     const source = readText(root, file) ?? "";
     let found: Hit | null = null;
@@ -277,7 +331,7 @@ function fileImportsSrc(root: string, patterns: string[]): Counted {
     });
     if (found) hits.push(found);
   }
-  return perHit(hits);
+  return perFileHit(hits, all.length);
 }
 
 function appSrcImports(root: string): Counted {
@@ -290,12 +344,13 @@ function consumerSrcImports(root: string): Counted {
 
 function buildRsSrc(root: string): Counted {
   const hits: Hit[] = [];
-  for (const file of listFiles(root, ["crates/*/build.rs"])) {
+  const builds = listFiles(root, ["crates/*/build.rs"]);
+  for (const file of builds) {
     eachLine(readText(root, file) ?? "", (line, n) => {
       if (line.includes("src/") && !line.trim().startsWith("#[path")) hits.push({ file, line: n, text: line.trim() });
     });
   }
-  return perHit(hits);
+  return perFileHit(hits, builds.length);
 }
 
 function releasePacerCore(root: string): Counted {
@@ -308,13 +363,13 @@ function releasePacerCore(root: string): Counted {
       if (line.includes("pacer-core")) hits.push({ file, line: n, text: line.trim() });
     });
   }
-  return perHit(hits);
+  return perFileHit(hits, files.length);
 }
 
 function tsServiceTimers(root: string): Counted {
   const file = "src/serve/http.ts";
   const source = readText(root, file);
-  if (source === null) return perHit([]);
+  if (source === null) return absent();
   const hits: Hit[] = [];
   eachLine(source, (line, n) => {
     for (const _ of line.matchAll(/setInterval\(|new Worker\(/g)) hits.push({ file, line: n, text: line.trim() });
@@ -342,9 +397,9 @@ function nativeNames(root: string): Set<string> {
 /** v3 operations in the hello catalog that no Rust registration names: they reach TypeScript whole. */
 function catalogUnregistered(root: string): Counted {
   const source = readText(root, CATALOG);
-  if (source === null) return perHit([]);
+  if (source === null) return absent();
   const ops: unknown = (JSON.parse(source) as { v3?: { ops?: unknown } }).v3?.ops;
-  if (!Array.isArray(ops)) return perHit([]);
+  if (!Array.isArray(ops)) return absent();
   const native = nativeNames(root);
   const lines = source.split("\n");
   const hits: Hit[] = [];
@@ -356,22 +411,24 @@ function catalogUnregistered(root: string): Counted {
   return perHit(hits);
 }
 
-/** One hit per file, weighted by its line count (a final line without a newline counts). */
+/** One hit per file, weighted by its line count (a final line without a newline counts). Generated files are skipped. */
 function srcTsLines(root: string): Counted {
   const hits: Hit[] = [];
   let count = 0;
-  for (const file of listFiles(root, ["src/**/*.ts"])) {
+  const files = listFiles(root, ["src/**/*.ts"]).filter(file => !file.endsWith(".generated.ts"));
+  for (const file of files) {
     const text = readText(root, file) ?? "";
     const lines = text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
     count += lines;
     hits.push({ file, line: 1, text: `${lines} lines`, key: file, weight: lines });
   }
-  return { hits, count };
+  return files.length === 0 ? absent() : { hits, count };
 }
 
 const COUNTERS: Record<RowId, (root: string) => Counted> = {
   selective,
   forward_terms: forwardTermsRow,
+  forward_unclassified: forwardUnclassified,
   proxy_forward: proxyForward,
   internal_http: internalHttp,
   internal_stdio: internalStdio,
@@ -391,21 +448,29 @@ const COUNTERS: Record<RowId, (root: string) => Counted> = {
   src_ts_lines: srcTsLines,
 };
 
-/** Pure apart from reading files under `root`; missing files count 0. */
+/** Pure apart from reading files under `root`; missing inputs count 0 (`absent`), broken ones set `error`. */
 export function collect(root: string): Row[] {
   return ROW_IDS.map(id => {
-    const counted = COUNTERS[id](root);
-    return { id, label: LABELS[id], count: counted.count, hits: counted.hits };
+    try {
+      const counted = COUNTERS[id](root);
+      return { id, label: LABELS[id], count: counted.count, hits: counted.hits, ...(counted.absent ? { absent: true } : {}) };
+    } catch (error) {
+      if (!(error instanceof GateError)) throw error;
+      return { id, label: LABELS[id], count: 0, hits: [], error: error.message };
+    }
   });
 }
 
-/** Markdown table `| Row | Count |`, then with `verbose` one `file:line  text` list per row. */
+/** Markdown table `| Row | Count |`, a note on what `forward_terms` omits, then with `verbose` one `file:line  text` list per row. */
 export function renderReport(rows: Row[], verbose: boolean): string {
   const lines = [
     "| Row | Count |",
     "| --- | ---: |",
-    ...rows.map(row => `| \`${row.id}\` ${row.label} | ${row.count} |`),
+    ...rows.map(row => `| \`${row.id}\` ${row.label} | ${row.error ? "ERROR" : row.count} |`),
+    "",
+    FORWARD_TERMS_NOTE,
   ];
+  for (const row of rows) if (row.error) lines.push("", `ERROR \`${row.id}\`: ${row.error}`);
   if (verbose) {
     for (const row of rows) {
       if (row.hits.length === 0) continue;
@@ -416,9 +481,6 @@ export function renderReport(rows: Row[], verbose: boolean): string {
   return lines.join("\n") + "\n";
 }
 
-export interface BaselineRow { count: number; hits: Record<string, number> }
-export interface Baseline { note: string; rows: Partial<Record<RowId, BaselineRow>> }
-
 const hitKey = (hit: Hit) => hit.key ?? `${hit.file}  ${hit.text}`;
 
 function weights(hits: Hit[]): Record<string, number> {
@@ -427,65 +489,119 @@ function weights(hits: Hit[]): Record<string, number> {
   return out;
 }
 
-/** The baseline for `rows`: counts plus per-key weights, keys sorted so diffs stay small. */
-export function toBaseline(rows: Row[]): Baseline {
-  const out: Baseline = {
-    note: "M3 ratchet baseline. gate:m3 --ratchet fails when a row rises above it. Lower it with gate:m3 --write-baseline; raise it only with a named owner.",
-    rows: {},
-  };
-  for (const row of rows) {
-    const w = weights(row.hits);
-    out.rows[row.id] = { count: row.count, hits: Object.fromEntries(Object.keys(w).sort().map(k => [k, w[k]!])) };
-  }
-  return out;
-}
-
-/** The figure the ledger states disagrees with its list: a message, or null when they agree or either is absent. */
+/** The figure the ledger states disagrees with its list: a message, or null when they agree, either is absent, or the ledger is the generated directory. */
 export function selectiveMismatch(root: string, rows: Row[]): string | null {
+  if (hasLedgerDir(root)) return null;
   const declared = selectiveDeclared(root);
   const listed = rows.find(row => row.id === "selective")?.count ?? 0;
   if (declared === null || declared === listed) return null;
   return `${LEDGER} states Selective: **${declared}** but its Selective operations list holds ${listed}`;
 }
 
-/** Compares `rows` with `baseline`. Returns the messages and whether the ratchet fails. */
-export function ratchet(rows: Row[], baseline: Baseline, root: string): { failed: boolean; lines: string[] } {
+export interface Raise { row: RowId; max: number; reason: string }
+
+/** `M3-Ratchet-Raise: <row> <n> <reason>` trailers in commit messages; unknown rows and missing reasons are ignored. */
+export function parseRaises(messages: string): Raise[] {
+  const out: Raise[] = [];
+  for (const m of messages.matchAll(/^M3-Ratchet-Raise:[ \t]+([a-z_]+)[ \t]+(\d+)[ \t]+(\S.*?)[ \t]*$/gm)) {
+    if (ROW_IDS.includes(m[1] as RowId)) out.push({ row: m[1] as RowId, max: Number(m[2]), reason: m[3]! });
+  }
+  return out;
+}
+
+export interface RatchetOptions { raises?: Raise[]; includeTs?: boolean }
+
+/** Per-hit growth of `row` over `base`, as `+` diagnostic lines (the last hits of a key whose multiplicity rose). */
+function growth(row: Row, base: Row): string[] {
+  const lines: string[] = [];
+  const now = weights(row.hits);
+  const before = weights(base.hits);
+  const seen = new Map<string, number>();
+  for (const hit of row.hits) {
+    const key = hitKey(hit);
+    const grew = (now[key] ?? 0) - (before[key] ?? 0);
+    if (grew <= 0) continue;
+    if (hit.weight !== undefined) { lines.push(`  + ${hit.file}: +${grew} (${hit.text})`); continue; }
+    const index = (seen.get(key) ?? 0) + 1;
+    seen.set(key, index);
+    if (index > (before[key] ?? 0)) lines.push(`  + ${hit.file}:${hit.line}  ${hit.text}`);
+  }
+  return lines;
+}
+
+/**
+ * Compares `head` with `base` row by row, with no slack: a ratcheted row fails when it is higher on head.
+ * A row the base tree cannot measure (`absent` or `error`) is reported as not comparable. A raise trailer allows
+ * its row to rise by at most `max`. Per-hit growth is printed as diagnostics only.
+ */
+export function compareRows(head: Row[], base: Row[], root: string, options: RatchetOptions = {}): { failed: boolean; lines: string[] } {
   const lines: string[] = [];
   let failed = false;
-  for (const row of rows) {
-    const base = baseline.rows[row.id];
-    if (!base) {
-      failed = true;
-      lines.push(`FAIL \`${row.id}\`: no baseline; run bun run gate:m3 --write-baseline and commit ${BASELINE}`);
+  const raises = options.raises ?? [];
+  for (const row of head) {
+    if (row.error) { failed = true; lines.push(`FAIL \`${row.id}\`: ${row.error}`); continue; }
+    const before = base.find(r => r.id === row.id);
+    const exempt = TS_ROWS.includes(row.id) && !options.includeTs;
+    if (!before || before.error || before.absent) {
+      if (row.absent) continue;
+      lines.push(`not comparable \`${row.id}\`: ${row.count} on HEAD, ${before?.error ? `base is broken (${before.error})` : "the base tree lacks its inputs"}`);
       continue;
     }
-    if (row.count > base.count) {
-      failed = true;
-      lines.push(`FAIL \`${row.id}\` ${row.label}: ${row.count} > baseline ${base.count} (+${row.count - base.count})`);
-      const now = weights(row.hits);
-      const seen = new Map<string, number>();
-      for (const hit of row.hits) {
-        const key = hitKey(hit);
-        const grew = (now[key] ?? 0) - (base.hits[key] ?? 0);
-        if (grew <= 0) continue;
-        if (hit.weight !== undefined) { lines.push(`  + ${hit.file}: +${grew} (${hit.text})`); continue; }
-        // Report the last `grew` hits of a key whose multiplicity rose.
-        const index = (seen.get(key) ?? 0) + 1;
-        seen.set(key, index);
-        if (index > (base.hits[key] ?? 0)) lines.push(`  + ${hit.file}:${hit.line}  ${hit.text}`);
-      }
-    } else if (row.count < base.count) {
-      lines.push(`lower \`${row.id}\`: ${row.count} < baseline ${base.count}; run bun run gate:m3 --write-baseline and commit ${BASELINE}`);
+    if (exempt) { lines.push(`reported \`${row.id}\`: ${row.count} (base ${before.count}), not ratcheted`); continue; }
+    if (row.count <= before.count) {
+      if (row.count < before.count) lines.push(`lower \`${row.id}\`: ${row.count} < base ${before.count}; nothing to update`);
+      continue;
     }
+    const rise = row.count - before.count;
+    const allowed = raises.filter(r => r.row === row.id);
+    const max = allowed.reduce((sum, r) => sum + r.max, 0);
+    if (rise <= max) {
+      lines.push(`accepted raise \`${row.id}\`: +${rise} of at most ${max} (${allowed.map(r => r.reason).join("; ")})`);
+    } else {
+      failed = true;
+      lines.push(`FAIL \`${row.id}\` ${row.label}: ${row.count} > base ${before.count} (+${rise}${max > 0 ? `, raise trailers allow +${max}` : ""})`);
+    }
+    lines.push(...growth(row, before));
   }
-  const mismatch = selectiveMismatch(root, rows);
+  const mismatch = selectiveMismatch(root, head);
   if (mismatch) { failed = true; lines.push(`FAIL \`selective\`: ${mismatch}`); }
-  lines.push(failed ? "ratchet: FAILED" : `ratchet: ok, ${rows.length} rows at or below ${BASELINE}`);
+  lines.push(failed ? "ratchet: FAILED" : "ratchet: ok");
   return { failed, lines };
 }
 
-const MODES = ["--report", "--check", "--json", "--ratchet", "--write-baseline"];
-const USAGE = "usage: bun scripts/gate/m3.ts [--report | --check | --json | --ratchet | --write-baseline] [--verbose] [--root <dir>] [--baseline <file>]";
+function git(root: string, args: string[]): { ok: boolean; out: string; err: string } {
+  const r = Bun.spawnSync(["git", "-C", root, ...args], { stdout: "pipe", stderr: "pipe" });
+  return { ok: r.exitCode === 0, out: r.stdout.toString().trim(), err: r.stderr.toString().trim() };
+}
+
+/** Measures the merge-base of HEAD and `ref` and compares; returns the exit code. */
+function ratchetAgainst(root: string, ref: string, rows: Row[], options: RatchetOptions): number {
+  const mergeBase = git(root, ["merge-base", "HEAD", ref]);
+  if (!mergeBase.ok || mergeBase.out === "") {
+    console.error(`gate:m3 --ratchet: no merge-base of HEAD and ${ref} (${mergeBase.err || "unknown ref"}); fetch the base with full history`);
+    return 2;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "m3-base-"));
+  try {
+    const archive = Bun.spawnSync(["git", "-C", root, "archive", mergeBase.out], { stdout: "pipe", stderr: "pipe" });
+    if (archive.exitCode !== 0) { console.error(`gate:m3 --ratchet: git archive failed: ${archive.stderr.toString().trim()}`); return 2; }
+    const untar = Bun.spawnSync(["tar", "-x", "-C", dir], { stdin: archive.stdout, stderr: "pipe" });
+    if (untar.exitCode !== 0) { console.error(`gate:m3 --ratchet: tar failed: ${untar.stderr.toString().trim()}`); return 2; }
+    const base = collect(dir);
+    const messages = git(root, ["log", "--format=%B", `${mergeBase.out}..HEAD`]);
+    const raises = parseRaises(messages.out);
+    const result = compareRows(rows, base, root, { ...options, raises });
+    console.log(`base: ${mergeBase.out} (merge-base of HEAD and ${ref})`);
+    console.log(result.lines.join("\n"));
+    return result.failed ? 1 : 0;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const MODES = ["--report", "--check", "--json", "--ratchet"];
+const FLAGS = ["--verbose", "--ratchet-ts"];
+const USAGE = "usage: bun scripts/gate/m3.ts [--report | --check | --json | --ratchet --against <ref> [--ratchet-ts]] [--verbose] [--root <dir>]";
 
 /** Removes `flag <value>` from argv; `value` is null when the flag is absent and undefined when its value is missing. */
 function takeValue(argv: string[], flag: string): { rest: string[]; value: string | null | undefined } {
@@ -497,34 +613,30 @@ function takeValue(argv: string[], flag: string): { rest: string[]; value: strin
 }
 
 /**
- * argv: `--report` (default) | `--check` | `--json` | `--ratchet` | `--write-baseline`, `--verbose`,
- * `--root <dir>`, `--baseline <file>` (default `<root>/scripts/gate/m3-baseline.json`). Returns the exit code.
+ * argv: `--report` (default) | `--check` | `--json` | `--ratchet --against <ref>` (`--ratchet-ts` also ratchets the
+ * TypeScript rows), `--verbose`, `--root <dir>`. Returns the exit code; a row in error always makes it non-zero.
  */
 export function main(argv: string[]): number {
   const root = takeValue(argv, "--root");
-  const base = takeValue(root.rest, "--baseline");
-  if (root.value === undefined || base.value === undefined) { console.error(USAGE); return 2; }
-  const rest = base.rest;
+  const against = takeValue(root.rest, "--against");
+  if (root.value === undefined || against.value === undefined) { console.error(USAGE); return 2; }
+  const rest = against.rest;
   const modes = rest.filter(arg => MODES.includes(arg));
-  if (modes.length > 1 || rest.some(arg => arg !== "--verbose" && !MODES.includes(arg))) { console.error(USAGE); return 2; }
+  if (modes.length > 1 || rest.some(arg => !FLAGS.includes(arg) && !MODES.includes(arg))) { console.error(USAGE); return 2; }
+  const mode = modes[0] ?? "--report";
+  if ((mode === "--ratchet") !== (against.value !== null) || (rest.includes("--ratchet-ts") && mode !== "--ratchet")) {
+    console.error(USAGE);
+    return 2;
+  }
 
   const rootDir = root.value !== null ? resolve(root.value) : REPO_ROOT;
-  const baselinePath = base.value !== null ? resolve(base.value) : join(rootDir, BASELINE);
   const rows = collect(rootDir);
-  const mode = modes[0] ?? "--report";
-  if (mode === "--json") {
-    console.log(JSON.stringify(rows, null, 2));
-  } else if (mode === "--write-baseline") {
-    writeFileSync(baselinePath, JSON.stringify(toBaseline(rows), null, 2) + "\n");
-    console.log(`wrote ${baselinePath}`);
-  } else if (mode === "--ratchet") {
-    if (!existsSync(baselinePath)) { console.error(`gate:m3 --ratchet: missing baseline ${baselinePath}`); return 2; }
-    const result = ratchet(rows, JSON.parse(readFileSync(baselinePath, "utf8")) as Baseline, rootDir);
-    console.log(result.lines.join("\n"));
-    return result.failed ? 1 : 0;
-  } else {
-    console.log(renderReport(rows, rest.includes("--verbose")));
+  if (mode === "--ratchet") {
+    return ratchetAgainst(rootDir, against.value!, rows, { includeTs: rest.includes("--ratchet-ts") });
   }
+  if (mode === "--json") console.log(JSON.stringify(rows, null, 2));
+  else console.log(renderReport(rows, rest.includes("--verbose")));
+  if (rows.some(row => row.error)) return 1;
   return mode === "--check" && rows.some(row => row.count !== 0) ? 1 : 0;
 }
 

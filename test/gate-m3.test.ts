@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { tmpDir } from "./helpers";
 import { maskRust } from "../scripts/gate/forward-terms";
 import {
-  collect, main, ratchet, renderReport, rustNonTest, selectiveDeclared, selectiveMismatch, toBaseline, type RowId,
+  collect, compareRows, main, parseRaises, renderReport, rustNonTest, selectiveDeclared, selectiveMismatch, type RowId,
 } from "../scripts/gate/m3";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "gate-m3");
@@ -19,6 +19,7 @@ function tree(files: Record<string, string>): string {
   return root;
 }
 const count = (root: string, id: RowId) => collect(root).find(row => row.id === id)!.count;
+const rowOf = (root: string, id: RowId) => collect(root).find(row => row.id === id)!;
 const keys = (root: string) => collect(root).find(row => row.id === "forward_terms")!.hits.map(hit => hit.key).sort();
 
 /** A temp copy of a fixture layout with `edit` applied to every file's text. */
@@ -45,6 +46,7 @@ const CASES: [RowId, Record<string, string>, number][] = [
   ["selective", { "docs/testing/m2-ledger.md": "x\nSelective operations: `a.b`, `c.d`, `e`.\n" }, 3],
   ["forward_terms", {
     "crates/server/src/serve/mod.rs": "fn h(){ if crate::native::a_gate(&c) || crate::native::b_gate(&c) || crate::native::a_gate(&c) { return proxy::forward(r); } }\n#[cfg(test)]\nmod tests { fn t(){ if c_gate() { proxy::forward(r); } } }\n",
+    "crates/server/src/stdio_proxy.rs": "fn f(){ core.write_all(&line); }\n",
   }, 2],
   ["proxy_forward", {
     "crates/server/src/serve/mod.rs": "proxy::forward(a);\nproxy::forward(b);\n#[cfg(test)]\n#[path = \"tests/x.rs\"]\nmod x_tests;\n",
@@ -178,7 +180,7 @@ test("forward_terms rises when a door gains a term", () => {
 
 test("forward_terms counts the stdio fall-through gate on its own", () => {
   const root = layout("inline");
-  writeFileSync(join(root, "crates/server/src/serve/mod.rs"), "");
+  writeFileSync(join(root, "crates/server/src/serve/mod.rs"), "fn h() { proxy::forward(r) }\n");
   expect(keys(root)).toEqual([
     "a_ops::a_stays_forwarded", "b_ops::b_check", "config_writes::config_set_stays_forwarded", "session_ops::Admission::Core",
   ]);
@@ -217,53 +219,210 @@ test("selective counts the list and detects a stated figure that disagrees", () 
   expect(selectiveMismatch(disagree, collect(disagree))).toContain("162");
 });
 
+test("selective counts status selective across the generated ledger directory", () => {
+  const area = (name: string, statuses: string[]) => JSON.stringify({
+    area: name,
+    operations: statuses.map((status, i) => ({ name: `${name}.op${i}`, status, slice: "P1", reason: "r" })),
+  }, null, 2);
+  const root = tree({
+    "docs/testing/m2-ledger/a.json": area("a", ["native", "selective", "selective"]),
+    "docs/testing/m2-ledger/b.json": area("b", ["selective", "native"]),
+    "docs/testing/m2-ledger/notes.txt": "selective",
+    "docs/testing/m2-ledger.md": "Selective: **99**.\n\nSelective operations: `x`.\n",
+  });
+  const row = rowOf(root, "selective");
+  expect(row.count).toBe(3);
+  expect(row.hits.map(h => h.text)).toEqual(["a.op1", "a.op2", "b.op0"]);
+  expect(row.hits[0]).toMatchObject({ file: "docs/testing/m2-ledger/a.json", line: 11 });
+  expect(selectiveMismatch(root, collect(root))).toBeNull();
+  const broken = tree({ "docs/testing/m2-ledger/a.json": "{" });
+  expect(rowOf(broken, "selective").error).toContain("not valid JSON");
+});
+
 test("the repository ledger states the same Selective figure as its list", () => {
   expect(selectiveMismatch(REPO, collect(REPO))).toBeNull();
 });
 
-test("--ratchet passes at the baseline, fails above it with the new hits, and reminds when lower", () => {
-  const files = { "src/serve/http.ts": "setInterval(a, 1);\n", "src/a.ts": "x\n" };
-  const root = tree(files);
-  const baseline = toBaseline(collect(root));
-  expect(ratchet(collect(root), baseline, root).failed).toBe(false);
+test("the repository counts forward terms and has no row in error", () => {
+  const rows = collect(REPO);
+  expect(rows.find(r => r.id === "forward_terms")!.count).toBeGreaterThan(0);
+  expect(rows.filter(r => r.error).map(r => r.error)).toEqual([]);
+});
 
-  const higher = tree({ ...files, "src/serve/http.ts": "setInterval(a, 1);\nnew Worker(u);\n", "src/a.ts": "x\ny\n" });
-  const up = ratchet(collect(higher), baseline, higher);
+// Loud failure: a door that cannot be read is an error, never a lower count.
+const FWD = "fn h(){ if crate::native::a_gate(&c) { return proxy::forward(r); } }\n";
+const STDIO = "async fn f(){ if !crate::native::b_gate(&c) { foo(); } core.write_all(&line).await?; }\n";
+const doors = (mod: string, stdio: string, extra: Record<string, string> = {}) => tree({
+  "crates/server/src/serve/mod.rs": mod, "crates/server/src/stdio_proxy.rs": stdio, ...extra,
+});
+
+test("forward_terms is an error when a door file is missing from a tree with crates/server", () => {
+  const root = tree({ "crates/server/src/serve/mod.rs": FWD });
+  const row = rowOf(root, "forward_terms");
+  expect(row.error).toContain("crates/server/src/stdio_proxy.rs");
+  expect(main(["--report", "--root", root])).toBe(1);
+  expect(rowOf(tree({}), "forward_terms").error).toBeUndefined();
+});
+
+test("forward_terms is an error when a door yields no sinks, as after moving a router out", () => {
+  const moved = doors("// everything moved to serve/router.rs\n", STDIO, { "crates/server/src/serve/router.rs": FWD });
+  expect(rowOf(moved, "forward_terms").error).toContain("crates/server/src/serve/mod.rs");
+  expect(main(["--check", "--root", moved])).toBe(1);
+  expect(rowOf(doors(FWD, "// moved\n"), "forward_terms").error).toContain("stdio_proxy.rs");
+});
+
+test("forward_terms counts proxy aliases (use ... as fwd) like the plain call", () => {
+  const plain = doors(FWD + "fn g(){ if crate::native::c_gate(&c) { proxy::forward(r) } }\n", STDIO);
+  const aliased = doors(
+    "use crate::serve::proxy::forward as fwd;\n" + FWD.replace("proxy::forward", "fwd") + "fn g(){ if crate::native::c_gate(&c) { fwd(r) } }\n",
+    STDIO,
+  );
+  expect(count(plain, "forward_terms")).toBe(3);
+  expect(count(aliased, "forward_terms")).toBe(3);
+  const moduleAlias = doors("use crate::serve::proxy as p;\n" + FWD.replace("proxy::forward", "p::forward"), STDIO);
+  expect(count(moduleAlias, "forward_terms")).toBe(2);
+});
+
+test("forward_terms counts a renamed stdio child (child.write_all) and a sliced line the same", () => {
+  const base = count(doors(FWD, STDIO), "forward_terms");
+  expect(count(doors(FWD, STDIO.replace("core.write_all(&line)", "child.write_all(&line)")), "forward_terms")).toBe(base);
+  expect(count(doors(FWD, STDIO.replace("core.write_all(&line)", "core.write_all(&line[..])")), "forward_terms")).toBe(base);
+});
+
+test("forward_unclassified lists sinks outside the doors and rises when a forward moves out", () => {
+  const home = doors(FWD, STDIO);
+  expect(count(home, "forward_unclassified")).toBe(0);
+  const outside = doors(FWD, STDIO, {
+    "crates/server/src/serve/log_sse.rs": "async fn a(){ proxy::forward(x).await; }\nfn b(){ return proxy::unavailable(false); }\n",
+    "crates/server/src/serve/tests/t.rs": "fn t(){ proxy::forward(x); }\n",
+    "crates/server/src/serve/other.rs": "#[cfg(test)]\nmod t { fn x(){ proxy::forward(y); } }\n",
+  });
+  const row = rowOf(outside, "forward_unclassified");
+  expect(row.count).toBe(2);
+  expect(row.hits.map(h => `${h.file}:${h.line}`)).toEqual(["crates/server/src/serve/log_sse.rs:1", "crates/server/src/serve/log_sse.rs:2"]);
+  // Moving part of the router to another file lowers forward_terms but raises forward_unclassified.
+  const split = doors(FWD, STDIO, { "crates/server/src/serve/router.rs": "use super::proxy::forward as fwd;\nfn g(){ fwd(r) }\n" });
+  expect(count(split, "forward_unclassified")).toBe(1);
+});
+
+test("--ratchet needs --against, and --against needs --ratchet", () => {
+  const root = tree({});
+  expect(main(["--ratchet", "--root", root])).toBe(2);
+  expect(main(["--report", "--against", "main", "--root", root])).toBe(2);
+  expect(main(["--ratchet", "--against"])).toBe(2);
+  expect(main(["--report", "--ratchet-ts", "--root", root])).toBe(2);
+  expect(main(["--ratchet", "--baseline", "x.json", "--against", "main"])).toBe(2);
+});
+
+const row = (id: RowId, count: number, extra: object = {}) => ({ id, label: id, count, hits: [], ...extra });
+
+test("compareRows fails on any rise, passes on equal or lower, and reports per-hit growth", () => {
+  const hit = (n: number, text: string) => ({ file: "src/serve/http.ts", line: n, text });
+  const base = [{ ...row("ts_service_timers", 1), hits: [hit(1, "setInterval(a, 1);")] }];
+  const same = compareRows(base, base, tmpDir());
+  expect(same.failed).toBe(false);
+  const up = compareRows([{ ...row("ts_service_timers", 2), hits: [hit(1, "setInterval(a, 1);"), hit(2, "new Worker(u);")] }], base, tmpDir());
   expect(up.failed).toBe(true);
   expect(up.lines.join("\n")).toContain("FAIL `ts_service_timers`");
   expect(up.lines.join("\n")).toContain("src/serve/http.ts:2  new Worker(u);");
   expect(up.lines.join("\n")).not.toContain("src/serve/http.ts:1");
-  expect(up.lines.join("\n")).toContain("src/a.ts: +1");
-
-  const lower = tree({ "src/a.ts": "x\n" });
-  const down = ratchet(collect(lower), baseline, lower);
+  const dup = compareRows([{ ...row("ts_service_timers", 2), hits: [hit(1, "setInterval(a, 1);"), hit(2, "setInterval(a, 1);")] }], base, tmpDir());
+  expect(dup.lines.filter(l => l.startsWith("  + "))).toEqual(["  + src/serve/http.ts:2  setInterval(a, 1);"]);
+  const down = compareRows([row("ts_service_timers", 0)], base, tmpDir());
   expect(down.failed).toBe(false);
   expect(down.lines.join("\n")).toContain("lower `ts_service_timers`");
 });
 
-test("--ratchet counts a repeated hit line by multiplicity", () => {
-  const one = tree({ "src/serve/http.ts": "setInterval(a, 1);\n" });
-  const baseline = toBaseline(collect(one));
-  const two = tree({ "src/serve/http.ts": "setInterval(a, 1);\nsetInterval(a, 1);\n" });
-  const result = ratchet(collect(two), baseline, two);
-  expect(result.failed).toBe(true);
-  const timers = result.lines.filter(line => /^  \+ src\/serve\/http\.ts:\d/.test(line));
-  expect(timers).toEqual(["  + src/serve/http.ts:2  setInterval(a, 1);"]);
+test("compareRows accepts a raise up to its trailer, reports TS rows, and skips rows the base cannot measure", () => {
+  const raise = [{ row: "exec_core" as RowId, max: 2, reason: "new subcommand" }];
+  const base = [row("exec_core", 1)];
+  const ok = compareRows([row("exec_core", 3)], base, tmpDir(), { raises: raise });
+  expect(ok.failed).toBe(false);
+  expect(ok.lines.join("\n")).toContain("accepted raise `exec_core`: +2 of at most 2 (new subcommand)");
+  expect(compareRows([row("exec_core", 4)], base, tmpDir(), { raises: raise }).failed).toBe(true);
+  expect(compareRows([row("exec_core", 2)], base, tmpDir(), { raises: [{ ...raise[0]!, row: "cli_case" }] }).failed).toBe(true);
+
+  const ts = [row("src_ts_lines", 10)];
+  const grown = [row("src_ts_lines", 12)];
+  expect(compareRows(grown, ts, tmpDir()).failed).toBe(false);
+  expect(compareRows(grown, ts, tmpDir()).lines.join("\n")).toContain("reported `src_ts_lines`: 12 (base 10), not ratcheted");
+  expect(compareRows(grown, ts, tmpDir(), { includeTs: true }).failed).toBe(true);
+
+  const absent = compareRows([row("exec_core", 5)], [row("exec_core", 0, { absent: true })], tmpDir());
+  expect(absent.failed).toBe(false);
+  expect(absent.lines.join("\n")).toContain("not comparable `exec_core`");
+  expect(compareRows([row("exec_core", 0, { error: "door missing" })], base, tmpDir()).failed).toBe(true);
 });
 
-test("--ratchet and --write-baseline through main, with --root and --baseline", () => {
-  const root = tree({ "src/serve/http.ts": "setInterval(a, 1);\n" });
-  const file = join(tmpDir(), "baseline.json");
-  expect(main(["--ratchet", "--root", root, "--baseline", file])).toBe(2);
-  expect(main(["--write-baseline", "--root", root, "--baseline", file])).toBe(0);
-  expect(main(["--ratchet", "--root", root, "--baseline", file])).toBe(0);
-  writeFileSync(join(root, "src/serve/http.ts"), "setInterval(a, 1);\nsetInterval(b, 1);\n");
-  expect(main(["--ratchet", "--root", root, "--baseline", file])).toBe(1);
-  expect(main(["--ratchet", "--baseline"])).toBe(2);
-  expect(main(["--ratchet", "--report"])).toBe(2);
+test("parseRaises reads trailers with a row, a number and a reason", () => {
+  const log = "feat: x\n\nbody\n\nM3-Ratchet-Raise: exec_core 2 new subcommand needs it\nSigned-off-by: A <a@example.invalid>\n\nM3-Ratchet-Raise: nope 1 unknown row\nM3-Ratchet-Raise: cli_case 3\n";
+  expect(parseRaises(log)).toEqual([{ row: "exec_core", max: 2, reason: "new subcommand needs it" }]);
 });
 
-test("the committed baseline covers every row", () => {
-  const baseline = JSON.parse(readFileSync(join(REPO, "scripts/gate/m3-baseline.json"), "utf8"));
-  for (const row of collect(tree({}))) expect(baseline.rows[row.id]).toBeDefined();
+test("src_ts_lines skips generated files", () => {
+  expect(count(tree({ "src/a.ts": "a\n", "src/app/assets.generated.ts": "x\ny\nz\n" }), "src_ts_lines")).toBe(1);
+});
+
+test("the report footer says what forward_terms does not count", () => {
+  const text = renderReport(collect(tree({})), false);
+  for (const term of ["scoped_work", "AuthKind::Task", "Preview", "forward_events", "forward_log_follow", "PACER_FORWARD_OPS", "HttpEffects"]) {
+    expect(text).toContain(term);
+  }
+});
+
+// git-backed --ratchet --against, in a throwaway repository.
+function git(root: string, ...args: string[]): string {
+  const r = Bun.spawnSync(["git", "-C", root, ...args], {
+    stdout: "pipe", stderr: "pipe",
+    env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+  });
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+  return r.stdout.toString().trim();
+}
+function commit(root: string, message: string, files: Record<string, string | null>): void {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    if (text === null) rmSync(join(root, path), { force: true });
+    else writeFileSync(join(root, path), text);
+  }
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", message);
+}
+function repo(): string {
+  const root = tmpDir();
+  git(root, "init", "-q", "-b", "main");
+  commit(root, "base", { "src/serve/http.ts": "setInterval(a, 1);\n" });
+  git(root, "checkout", "-q", "-b", "topic");
+  return root;
+}
+
+test("--ratchet --against compares HEAD with the merge-base", () => {
+  const root = repo();
+  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(0);
+  commit(root, "more timers", { "src/serve/http.ts": "setInterval(a, 1);\nnew Worker(u);\n" });
+  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(1);
+  commit(root, "fewer timers\n\nSigned-off-by: t <t@example.invalid>", { "src/serve/http.ts": "setInterval(a, 1);\n" });
+  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(0);
+  commit(root, "none", { "src/serve/http.ts": null });
+  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(0);
+  expect(main(["--ratchet", "--against", "nope", "--root", root])).toBe(2);
+});
+
+test("--ratchet --against honours an M3-Ratchet-Raise trailer in the range", () => {
+  const root = repo();
+  commit(root, "feat: x\n\nM3-Ratchet-Raise: ts_service_timers 1 a new timer is the point of this change", {
+    "src/serve/http.ts": "setInterval(a, 1);\nnew Worker(u);\n",
+  });
+  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(0);
+  commit(root, "another", { "src/serve/http.ts": "setInterval(a, 1);\nnew Worker(u);\nnew Worker(v);\n" });
+  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(1);
+});
+
+test("--ratchet --against fails on a door error and ignores TS rows unless --ratchet-ts", () => {
+  const root = repo();
+  commit(root, "ts grows", { "src/a.ts": "a\nb\n" });
+  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(0);
+  expect(main(["--ratchet", "--ratchet-ts", "--against", "main", "--root", root])).toBe(1);
+  commit(root, "half a router", { "crates/server/src/serve/mod.rs": FWD });
+  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(1);
 });

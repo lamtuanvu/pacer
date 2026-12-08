@@ -32,11 +32,20 @@
 //    (`config_writes::config_set_stays_forwarded`), so the two doors count a shared predicate once.
 //    Renaming a predicate changes its key but not the count; adding a term anywhere raises it.
 //
+// 7. Loud failure. When crates/server exists, a missing door file or a door without any sink is an error
+//    (GateError), not a lower count. Sinks outside the two doors are listed by `unclassifiedSinks` and
+//    ratcheted as `forward_unclassified`, so moving a forward elsewhere cannot make the count fall.
+//    Not counted at all: scoped_work, AuthKind::Task, Preview, forward_events, forward_log_follow,
+//    PACER_FORWARD_OPS, the app-page and unknown-route fallbacks, and the `*_bridge`/HttpEffects bridges.
+//
 // Known limits: merging two leaf predicates into one function in another crate lowers the count
 // (review catches that, the ratchet cannot); generic code in a guard that is not a predicate still
 // counts, which errs towards a higher count.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+
+/** A gate input is missing or unreadable: the row is an error, never a lower count. */
+export class GateError extends Error {}
 
 export interface Term { key: string; file: string; line: number; text: string }
 
@@ -45,7 +54,66 @@ const EXPAND = (rel: string) =>
   rel === "crates/server/src/native.rs"
   || rel === "crates/server/src/native/forward.rs"
   || rel.startsWith("crates/server/src/native/forward/");
-const SINKS = [/\bproxy::forward\s*\(/g, /\bproxy::unavailable\s*\(/g, /\bcore\.write_all\(\s*&line\s*\)/g];
+const SERVER = "crates/server";
+const SERVER_SRC = `${SERVER}/src`;
+
+/**
+ * Sink patterns of one file: `proxy::forward(`, `proxy::unavailable(`, any `<receiver>.write_all(&line..)`
+ * (the raw stdio line to the Core child, whatever the child is called), and the aliases the file's own
+ * `use` declarations give them (`use proxy::forward as fwd`, `use crate::serve::proxy as p`).
+ */
+function sinkPatterns(uses: Uses[], stdio: boolean): RegExp[] {
+  const patterns = [/\bproxy::(?:forward|unavailable)\s*\(/g];
+  if (stdio) patterns.push(/\b[A-Za-z_]\w*\s*\.\s*write_all\(\s*&line\b/g);
+  for (const u of uses) {
+    for (const [name, path] of Object.entries(u.names)) {
+      const last = path[path.length - 1];
+      const prev = path[path.length - 2];
+      if (prev === "proxy" && (last === "forward" || last === "unavailable")) {
+        patterns.push(new RegExp(`(?<![\\w:.])(?<!\\bfn\\s)${name}\\s*\\(`, "g"));
+      } else if (last === "proxy" && name !== "proxy") {
+        patterns.push(new RegExp(`(?<![\\w:.])${name}::(?:forward|unavailable)\\s*\\(`, "g"));
+      }
+    }
+  }
+  return patterns;
+}
+
+function sinkOffsets(text: string, patterns: RegExp[]): number[] {
+  const found = new Set<number>();
+  for (const re of patterns) for (const m of text.matchAll(re)) found.add(m.index!);
+  return [...found].sort((a, b) => a - b);
+}
+
+/**
+ * Forward and Core-unavailable call sites under crates/server/src outside the two doors, `proxy` aliases
+ * included. They hand a request to TypeScript without a door reading the guard, so the count is ratcheted
+ * on its own (`forward_unclassified`): moving a forward out of a door raises it instead of lowering
+ * `forward_terms`. Empty when the tree has no crates/server.
+ */
+export function unclassifiedSinks(root: string, strip: (s: string) => string): Term[] {
+  const base = join(root, SERVER_SRC);
+  if (!existsSync(base)) return [];
+  const out: Term[] = [];
+  const files = (readdirSync(base, { recursive: true }) as string[])
+    .map(f => f.split("\\").join("/"))
+    .filter(f => f.endsWith(".rs") && !f.split("/").includes("tests") && !/(^|\/)tests\.rs$/.test(f))
+    .map(f => `${SERVER_SRC}/${f}`)
+    .filter(rel => !DOORS.includes(rel))
+    .sort();
+  for (const rel of files) {
+    const original = readFileSync(join(root, rel), "utf8");
+    const text = maskRust(strip(original));
+    const lines = original.split("\n");
+    const parsed = parse(rel, text);
+    for (const at of sinkOffsets(text, sinkPatterns(parseUses(text), false))) {
+      const line = lineOf(parsed, at);
+      const code = (lines[line - 1] ?? "").trim();
+      out.push({ key: `${rel}:${line}`, file: rel, line, text: code });
+    }
+  }
+  return out;
+}
 const IF_HEADER = /^\s*(?:else\s+|return\s+|let\s+[^=]+=\s*)?if\b/;
 const KEYWORDS = new Set([
   "if", "match", "while", "for", "loop", "return", "let", "in", "as", "fn", "move", "async", "await", "else",
@@ -482,12 +550,18 @@ export function forwardTerms(root: string, strip: (s: string) => string): Term[]
     return "unguarded";
   };
 
+  const strict = existsSync(join(root, SERVER));
   for (const rel of DOORS) {
     const file = tree.file(rel);
-    if (!file) continue;
+    if (!file) {
+      if (strict) throw new GateError(`forward_terms: door ${rel} is missing from a tree that has ${SERVER}; the count would read lower, not zero`);
+      continue;
+    }
     const { text, pairs } = file.parsed;
-    const sinks: number[] = [];
-    for (const re of SINKS) for (const m of text.matchAll(re)) sinks.push(m.index!);
+    const sinks = sinkOffsets(text, sinkPatterns(file.uses, rel.endsWith("stdio_proxy.rs")));
+    if (strict && sinks.length === 0) {
+      throw new GateError(`forward_terms: door ${rel} has no forward sink (proxy::forward, proxy::unavailable or write_all(&line)); the router moved or the sink patterns no longer match it`);
+    }
     // Local wrappers: functions of this door whose sinks are all unguarded, so each call is a sink.
     const wrappers = new Set<string>();
     for (let changed = true; changed;) {
