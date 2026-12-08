@@ -1,6 +1,6 @@
 // Comment anchors (phase 2). The types and the pure locator live here so the thread store
 // (comments.ts), the host that answers lookups from the rendered frame, and the app share one
-// definition. This module imports only zod and types: no node imports.
+// definition. This module imports only the protocol-schema anchor definitions and types: no node imports.
 import { anchorSchema, SELECTOR_MAX, TEXT_MAX, type Anchor, type ElementHit } from "@pacer/protocol-schema/client/params/canvas";
 export { anchorSchema, SELECTOR_MAX, TEXT_MAX, type Anchor, type ElementHit };
 
