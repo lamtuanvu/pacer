@@ -20,6 +20,7 @@ import { SettingRow } from "../../ds/SettingRow";
 import { Feedback, ResourceState, time, useOperation, useResource, useSettingsStyles } from "./shared";
 import { ServiceBuildGuidance } from "./ServiceBuildGuidance";
 import { RunningWork } from "./RunningWork";
+import { AppUpdateSection, useAppUpdate } from "./AppUpdate";
 
 /** Offers a line break after each `/`, so long paths wrap between segments rather than mid-name. */
 function PathText({ path }: { path: string }) {
@@ -90,6 +91,10 @@ export function UpdatesSection({ initialData, initialConfig }: { initialData?: U
   const { state } = useTaskContext();
   const updates = state.snapshot?.desktopUpdates;
   const serviceVersion = state.version ?? initialData?.current;
+  const app = useAppUpdate();
+  // A shell with its own updater (ADR 0034) owns this section; the service-driven update below is for older shells.
+  if (platform.desktop && !app.loaded) return null;
+  if (platform.desktop && app.state) return <><ServiceBuildGuidance diagnostic={state.desktopBuildDiagnostic} connected={state.connected} serviceVersion={serviceVersion}/><AppUpdateSection update={app.state} serviceVersion={serviceVersion} set={app.set}/></>;
   return <>{platform.desktop && <ServiceBuildGuidance diagnostic={state.desktopBuildDiagnostic} connected={state.connected} serviceVersion={serviceVersion}/>} {updates?.length ? <DesktopUpdates updates={updates} serviceVersion={serviceVersion} initialConfig={initialConfig}/> : <LegacyUpdatesSection initialData={initialData} initialConfig={initialConfig}/>}</>;
 }
 function DesktopUpdates({ updates, serviceVersion, initialConfig }: { updates: UpdateStatus[]; serviceVersion?: string | null; initialConfig?: ConfigData }) {
