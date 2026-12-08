@@ -4,7 +4,6 @@ afterUsageFixture(cleanupUsageFixtures);
 import { expect, test } from "bun:test";
 import { readByteplus as originalByteplus } from "../src/usage/byteplus";
 import { readMetered as originalMetered } from "../src/usage/metered";
-import { readClaude as originalClaude, claudeCachePaths } from "../src/usage/claude";
 import { cachedFetch } from "../src/usage/cache";
 
 import { writeFile, mkdir } from "node:fs/promises";
@@ -56,19 +55,20 @@ test("plugin metered preserves dollar/token budgets, incomplete errors and faile
   expect(await metered.readMetered(context(ctx), cfg, true)).toEqual(await originalMetered(ctx, cfg, true));
 }, 15000);
 
-test("plugin Claude uses host-selected files, newest nonfuture snapshot, and source metadata", async () => {
+test("plugin Claude parser reads the files it is handed: newest nonfuture snapshot, with its source", async () => {
+  // The host no longer hands Claude files to the plugin (ADR 0035); the parser stays for plugin protocol compatibility.
   expect(typeof claude.readClaude).toBe("function");
   const ctx = fakeCtx({ now });
-  const paths = claudeCachePaths(ctx);
+  const paths = [join(ctx.pacerHome, "cache", "a.json"), join(ctx.pacerHome, "cache", "b.json")];
   const pluginCtx = { ...context(ctx), resources: { claudeFiles: paths } };
-  expect(await claude.readClaude(pluginCtx)).toEqual(await originalClaude(ctx));
+  expect(await claude.readClaude(pluginCtx)).toMatchObject({ windows: [], capturedAt: null });
   for (const [index, captured_at] of [[0, now - 10], [1, now - 5]] as const) {
     await mkdir(dirname(paths[index]), { recursive: true });
     await writeFile(paths[index], JSON.stringify({ captured_at, source: index ? "session-log" : "status-line", seven_day: { used_percentage: 20 }, five_hour: { used_percentage: 5 } }));
   }
-  expect(await claude.readClaude(pluginCtx)).toEqual(await originalClaude(ctx));
+  expect(await claude.readClaude(pluginCtx)).toMatchObject({ capturedAt: now - 5, source: "session-log", windows: [{ name: "weekly", usedPct: 20 }, { name: "5h", usedPct: 5 }] });
   await writeFile(paths[1], JSON.stringify({ captured_at: now + 1 }));
-  expect(await claude.readClaude(pluginCtx)).toEqual(await originalClaude(ctx));
+  expect(await claude.readClaude(pluginCtx)).toMatchObject({ capturedAt: now - 10, source: "status-line" });
 });
 
 import { readCodex as originalCodex } from "../src/usage/codex";

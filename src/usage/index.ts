@@ -7,7 +7,6 @@ import type { Ctx, UsageReading } from "../types";
 import { usageAdapter } from "./adapter";
 export type { RefreshCapability } from "./adapter";
 import { recordAuthReading } from "./auth";
-import { cachedRemoteUsage } from "../remote/usage";
 import { raisedByPacer } from "../core/errors";
 import { USAGE_MEMO_S, markFreshness } from "./freshness";
 import { loadStrategy } from "../config/strategy";
@@ -123,13 +122,12 @@ export async function readAccountUsage(ctx: Ctx, account: AccountCfg, runners: R
   }
   const collected = await readAccountUsageUnrecorded(ctx, account, runners, refresh, false, hosts);
   if (collected.source === "reactive" || collected.source === "unmetered") { const { collectedAt: _asked, ...contract } = collected; return contract; }
-  const local = collected.remoteHost ? (collected.alternatives ?? []).find(r => !r.remoteHost) ?? collected : collected;
-  const recorded = recordInLedger(ctx, account, local, refresh);
+  const recorded = recordInLedger(ctx, account, collected, refresh);
   const filed = readAccountLedger(ctx, account, hosts);
   // A read-only context (a strategy preview) files nothing; it shows what the source just said when that is newer.
-  if (!recorded && ctx.readOnly && !local.error && !local.stale && local.capturedAt !== null && local.capturedAt <= ctx.now
-    && local.capturedAt > (filed.capturedAt ?? -Infinity)) {
-    const { alternatives: _alternatives, collectedAt: _asked, ...unfiled } = local;
+  if (!recorded && ctx.readOnly && !collected.error && !collected.stale && collected.capturedAt !== null && collected.capturedAt <= ctx.now
+    && collected.capturedAt > (filed.capturedAt ?? -Infinity)) {
+    const { alternatives: _alternatives, collectedAt: _asked, ...unfiled } = collected;
     return unfiled;
   }
   // A source that reports windows without saying when (a log line with no timestamp) cannot be
@@ -176,11 +174,8 @@ async function readAccountUsageUnrecorded(ctx: Ctx, account: AccountCfg, runners
   // Orca is never a usage source; a legacy usage_source: orca reads natively (claude/codex) or reactively.
   if (account.usageSource === "orca" && account.kind !== "claude" && account.kind !== "codex") cfg.usage = "reactive";
   if (account.usage !== "metered") {
-    const local = await cachedBase(ctx, cfg, account, refresh, cacheOnly, hosts);
-    const remote = account.kind === "codex" && account.usage === "quota" ? cachedRemoteUsage(ctx, account, hosts) : null;
-    if (!remote) return local;
-    const remoteNewer = remote.capturedAt != null && (local.capturedAt === null || remote.capturedAt > local.capturedAt);
-    return remoteNewer ? { ...remote, alternatives: [...(remote.alternatives ?? []), local] } : { ...local, alternatives: [...(local.alternatives ?? []), remote] };
+    // A Codex account's folders on hosts file their own readings when a host is probed; the ledger read joins them.
+    return cachedBase(ctx, cfg, account, refresh, cacheOnly, hosts);
   }
   const models = [...new Set(runners.map(r => r.model))];
   const readings = await Promise.all(models.map(model => cachedBase(ctx, { ...cfg, model }, account, refresh, cacheOnly, hosts)));

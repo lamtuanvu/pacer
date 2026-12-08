@@ -219,7 +219,7 @@ Plugins. To disconnect a single agent, use
 
 pacer sends no telemetry. Its budget and activity readers use these local sources:
 
-- Claude rate-limit caches: `~/.pacer/cache/claude-rate-limits.json` and `~/.claude/state/budget/claude.json` (the newest available file).
+- Claude rate limits: the figures Claude Code hands to pacer's status line and prints in the event stream of a run pacer started. pacer saves them under `~/.pacer/usage/`, once per signed-in login. To tell logins apart it reads two id fields (account and organisation) from Claude Code's own `.claude.json`; it uses no credential and makes no provider call of its own.
 - Codex rate limits: tails of recent `~/.codex/sessions/**/rollout-*.jsonl` files.
 - Active-hour learning: timestamps extracted from `~/.claude/projects/*/*.jsonl` and Codex rollout logs over the last 28 days. The files themselves are read locally, including their other contents; the activity profile retains hour counts.
 - pacer's own strategy, caches, limit/block marks, task records, executor output logs, decision logs, installation manifests and local link/service state under `~/.pacer` (or `PACER_HOME`).

@@ -181,7 +181,8 @@ function state(w: World) {
     // Job file names are random ids; order the masked records instead.
     jobs: jsonDir(join(w.pacerHome, "state", "jobs")).map(([, job]) => mask(JSON.stringify(job))).sort(),
     hostChecks: read(join(w.pacerHome, "state", "host-checks.json")),
-    usage: jsonDir(join(w.pacerHome, "cache", "remote-usage")),
+    // Usage readings filed in the ledger; file names are owner ids, so the records are ordered instead.
+    usage: jsonDir(join(w.pacerHome, "usage", "codex")).map(([, reading]) => JSON.stringify(reading)).sort(),
     strategy: readFileSync(join(w.pacerHome, "strategy.yaml"), "utf8"),
     host: tree(w.hostHome),
     checkout: hostCheckout(w),

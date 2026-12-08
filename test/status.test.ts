@@ -5,7 +5,6 @@ import { chmodSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { validateStrategy } from "../src/config/strategy";
 import { binaryFor, computeStatus, displayName } from "../src/engine/status";
-import { claudeCachePaths } from "../src/usage/claude";
 import { markExhausted } from "../src/usage/reactive";
 import type { RunFn } from "../src/types";
 import { fakeCtx, localTs, tmpDir } from "./helpers";

@@ -61,6 +61,21 @@ test("the pre-ledger usage store is removed", () => {
   removeLegacyUsageStore(ctx);
 });
 
+test("the pre-ledger Claude caches and the remote Codex cache are deleted at start; other cache files stay", () => {
+  const { ctx } = setup();
+  const cache = join(ctx.pacerHome, "cache");
+  mkdirSync(join(cache, "remote-usage"), { recursive: true });
+  const old = ["claude-rate-limits.json", "claude-rate-limits.work.json", "claude-rate-limits.a%20b.json", join("remote-usage", "codex.json")];
+  const kept = ["arkcli-usage-plan.json", "claude-rate-limits.json.9.tmp", "claude-rate-limits-notes.txt"];
+  for (const name of [...old, ...kept]) writeFileSync(join(cache, name), "{}");
+  removeLegacyUsageStore({ ...ctx, readOnly: true });
+  for (const name of old) expect(existsSync(join(cache, name))).toBe(true);
+  removeLegacyUsageStore(ctx);
+  for (const name of old) expect(existsSync(join(cache, name))).toBe(false);
+  expect(existsSync(join(cache, "remote-usage"))).toBe(false);
+  for (const name of kept) expect(existsSync(join(cache, name))).toBe(true);
+});
+
 test("account.list says where each reading lives without exposing an owner id", async () => {
   const { list } = await import("../src/core/accounts");
   const { ctx } = setup();
