@@ -27,6 +27,29 @@ export interface Finding {
   overridden?: true;
 }
 
+/**
+ * One finding as a person reads it: a rule on an element that fires in both themes is one row that lists both
+ * ("light, dark"). Every count a person sees ("3 blocking") counts rows, in the CLI and in the app; the stored findings
+ * stay one per theme, which is what a plugin gave and what a stale-content check compares.
+ */
+export type FindingRow = Finding & { themes: ("light" | "dark")[] };
+const THEME_ORDER = ["light", "dark"] as const;
+/** The identity of a row: everything about a finding except its theme and id. */
+export const rowKey = (f: Finding): string => JSON.stringify([f.view, f.board, f.plugin, f.rule, f.severity, f.message, f.selector ?? "", f.viewport ?? ""]);
+/** Merges findings that differ only in theme; the first of each keeps its id, order is kept. */
+export function groupFindings(list: readonly Finding[]): FindingRow[] {
+  const rows = new Map<string, FindingRow>();
+  for (const f of list) {
+    const key = rowKey(f), row = rows.get(key);
+    if (!row) rows.set(key, { ...f, themes: f.theme ? [f.theme] : [] });
+    else {
+      if (f.theme && !row.themes.includes(f.theme)) row.themes = THEME_ORDER.filter(t => t === f.theme || row.themes.includes(t));
+      if (f.overridden) row.overridden = true;
+    }
+  }
+  return [...rows.values()];
+}
+
 /** What a run decided for one finding, before it has an id. */
 export type FindingDraft = Omit<Finding, "id" | "projectId" | "board" | "view" | "hash">;
 
@@ -83,16 +106,17 @@ export function replaceFindings(ctx: Ctx, projectId: string, view: string, board
 /**
  * Drops the findings, check record and override of one board in one view; of a board in every view when no view is
  * given; or of a whole project. A board can be gone from one view (a task's copy was accepted or put back) while the
- * base board stays, so the caller names the view it lost. Returns the boards that had findings.
+ * base board stays, so the caller names the view it lost. `keepOverrides` leaves the person's overrides: they are bound
+ * to content, so they hold again if the same content is checked later (the kind was turned off and on). Returns the boards that had findings.
  */
-export function forgetFindings(ctx: Ctx, projectId: string, board?: string, view?: string): { view: string; board: string }[] {
+export function forgetFindings(ctx: Ctx, projectId: string, board?: string, view?: string, o: { keepOverrides?: boolean } = {}): { view: string; board: string }[] {
   const db = canvasDatabase(ctx);
   return db.transaction(() => {
     const had = db.query<{ view: string; board: string }, [string]>("SELECT DISTINCT view, board FROM canvas_findings WHERE project_id = ?").all(projectId)
       .filter(r => (board === undefined || r.board === board) && (view === undefined || r.view === view));
     const where = ["project_id = ?", ...(board === undefined ? [] : ["board = ?"]), ...(view === undefined ? [] : ["view = ?"])].join(" AND ");
     const args = [projectId, ...(board === undefined ? [] : [board]), ...(view === undefined ? [] : [view])];
-    for (const table of ["canvas_findings", "canvas_checks", "canvas_finding_overrides"]) db.query(`DELETE FROM ${table} WHERE ${where}`).run(...args);
+    for (const table of o.keepOverrides ? ["canvas_findings", "canvas_checks"] : ["canvas_findings", "canvas_checks", "canvas_finding_overrides"]) db.query(`DELETE FROM ${table} WHERE ${where}`).run(...args);
     return had;
   }).immediate();
 }
@@ -163,7 +187,7 @@ export function setChecksApply(ctx: Ctx, projectId: string, applies: boolean): v
 }
 
 /**
- * What a scan needs to show a board's status: the blocking findings open for the board's current content (none once a
+ * What a scan needs to show a board's status: the blocking findings open for the board's current content, counted as rows (a finding in both themes is one; none once a
  * person overrode exactly this content), and whether the board waits for a check. Read once per scan; `keyOf` is the
  * report key of a board as it is now and is only asked for boards that were checked.
  */
@@ -184,7 +208,7 @@ export function readGate(ctx: Ctx, projectId: string, keyOf: (view: string, file
   };
   const blocks = new Map<string, number>();
   for (const r of db.query<{ view: string; board: string; hash: string; n: number }, [string]>(
-    "SELECT view, board, hash, COUNT(*) AS n FROM canvas_findings WHERE project_id = ? AND severity = 'block' GROUP BY view, board, hash").all(projectId))
+    "SELECT view, board, hash, COUNT(DISTINCT json_array(plugin, rule, message, COALESCE(selector, ''), COALESCE(viewport, ''))) AS n FROM canvas_findings WHERE project_id = ? AND severity = 'block' GROUP BY view, board, hash").all(projectId))
     blocks.set(JSON.stringify([r.view, r.board, r.hash]), r.n);
   if (!blocks.size) return { open: () => 0, unchecked };
   const overridden = new Set(db.query<{ view: string; board: string; key: string }, [string]>("SELECT view, board, key FROM canvas_finding_overrides WHERE project_id = ?").all(projectId).map(r => JSON.stringify([r.view, r.board, r.key])));
