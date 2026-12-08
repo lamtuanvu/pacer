@@ -4430,11 +4430,16 @@ browserTest("assistant_escape_collapses_the_full_view_before_closing_and_the_siz
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pacer.assistant.view")!).expanded)).toBe(true);
     await page.keyboard.press("Meta+j");
     await column(page).waitFor();
+    await focused(page, 'input[aria-label="Ask pacer"]');
     expect(await isFull(page)).toBe(true);
     // ⇧⌘E on a closed sheet opens it expanded.
-    await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector(".pc-aurora--max"));
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector(".pc-aurora")?.getAttribute("data-state") === "closed");
     await page.keyboard.press("Meta+Shift+e");
     await column(page).waitFor();
+    await focused(page, 'input[aria-label="Ask pacer"]');
   });
 }, 40_000);
 

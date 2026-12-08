@@ -60,6 +60,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask, narrow = false
   const layer = useRef<HTMLDivElement>(null);
   // `#/assistant` opens the full view: the sheet, expanded. Leaving the address leaves it.
   const onPage = route.name === "assistant", onPageRef = useRef(onPage); onPageRef.current = onPage;
+  const narrowRef = useRef(narrow); narrowRef.current = narrow;
   /** The face on screen: what "in the assistant" means for focus and keys. Sheet and full view are one element. */
   const surface = layer;
   // Where Collapse and Close return from `#/assistant`: the last page that was not the full view.
@@ -185,17 +186,19 @@ export function useAssistant({ route, repo, repoLabel, onNewTask, narrow = false
   const focusEntry = () => surface.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
   /** Leaves `#/assistant` for the page the user was on, with the sheet left open or closed. */
   const leavePage = (to: "sheet" | "closed") => { leaving.current = to; location.hash = back.current; };
-  const close = useCallback(() => { if (onPageRef.current) leavePage("closed"); else setOpen(false); }, []);
+  // `fullRef` is also set at once by every change of size, so keys pressed within one frame see the new size.
+  const fullRef = useRef(false);
+  const close = useCallback(() => { fullRef.current = false; if (onPageRef.current) leavePage("closed"); else setOpen(false); }, []);
   // On `#/assistant` the shortcut that opens the sheet closes the full view, as it closes the sheet; a request to open it goes to the composer.
   const toggle = useCallback((next?: boolean) => {
     if (!onPageRef.current) { setOpen(o => next ?? !o); return; }
     if (next === true) focusEntry(); else leavePage("closed");
   }, []);
   /** Expand: the sheet becomes the full view in place, with no change of address. Opening a closed sheet opens it expanded. */
-  const expand = useCallback(() => { assistantView.set({ expanded: true }); setOpen(true); }, []);
+  const expand = useCallback(() => { fullRef.current = !narrowRef.current; assistantView.set({ expanded: true }); setOpen(true); }, []);
   /** Collapse: the full view becomes the sheet. From `#/assistant`, over the page the user came from. */
-  const collapse = useCallback(() => { assistantView.set({ expanded: false }); setOpen(true); if (onPageRef.current) leavePage("sheet"); }, []);
-  const fullRef = useRef(false); fullRef.current = open && expanded && !narrow;
+  const collapse = useCallback(() => { fullRef.current = false; assistantView.set({ expanded: false }); setOpen(true); if (onPageRef.current) leavePage("sheet"); }, []);
+  fullRef.current = open && expanded && !narrow;
   const toggleSize = useCallback(() => { if (fullRef.current) collapse(); else expand(); }, [collapse, expand]);
   /** Escape collapses the full view first; the next one closes the sheet. */
   const escape = useCallback(() => { if (fullRef.current) collapse(); else close(); }, [collapse, close]);
