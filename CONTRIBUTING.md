@@ -32,6 +32,25 @@ Follow the Rust code rules in [.project/rules/rust.md](.project/rules/rust.md) a
 
 Discuss significant changes in an issue first. Keep pull requests focused, explain the behavior changed, link relevant issues and describe validation. Use a Conventional Commit PR title, for example `fix: handle missing usage readings` or `docs: clarify executor setup`. PRs are squash merged; the PR title becomes the commit on `main`.
 
+## The M3 ratchet
+
+CI runs `bun scripts/gate/m3.ts --ratchet --against <base>` on every pull request and push to main. It measures the
+TypeScript and bridge dependencies M3 removes (see `bun run gate:m3 --report`) on the merge-base tree and on your
+branch with the same code, and fails when a ratcheted row is higher on your branch. Lower or equal is fine and
+needs no file update. A failure lists the new hits as `file:line`; `forward_terms` and `forward_unclassified` count
+the places where a router hands an operation to TypeScript, so moving a forward into a helper or another file
+raises one of them. An ERROR row means a gate input is missing or unreadable, which is never a lower count.
+
+If a change must raise a row on purpose, add a git trailer to a commit in the pull request:
+
+```text
+M3-Ratchet-Raise: <row> <n> <reason>
+```
+
+`<row>` is the row id, `<n>` is an integer from 1 to 50 (the most the row may rise, summed over trailers) and the
+reason is mandatory; the gate prints every accepted raise. The TypeScript rows `src_ts_lines` and
+`catalog_unregistered` are reported but not ratcheted yet.
+
 ## Developer Certificate of Origin
 
 Every contribution commit must have a DCO sign-off:

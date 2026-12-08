@@ -59,12 +59,15 @@ const ROW_IDS: RowId[] = [
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const LEDGER = "docs/testing/m2-ledger.md";
 const LEDGER_DIR = "docs/testing/m2-ledger";
+/** The statuses the generated ledger files use (case-sensitive); anything else is an error, not a skipped operation. */
+const LEDGER_STATUSES = ["native", "forwarded", "selective"];
 
 /** What `forward_terms` does not count; printed under the report table. */
 export const FORWARD_TERMS_NOTE =
   "`forward_terms` counts the guards of the HTTP and stdio routers only. It does not count scoped_work, AuthKind::Task, "
   + "AuthKind::Preview, forward_events, forward_log_follow, PACER_FORWARD_OPS, the app-page and unknown-route fallbacks, "
-  + "or the `*_bridge` and HttpEffects bridges. Sites outside the two doors are the `forward_unclassified` row.";
+  + "or the `*_bridge` and HttpEffects bridges. Sites outside the two doors are the `forward_unclassified` row. "
+  + "Function pointers, `pub use` re-exports and functions whose name is defined twice are not followed.";
 
 interface Counted { hits: Hit[]; count: number; absent?: boolean }
 interface Named extends Hit { name: string }
@@ -150,7 +153,9 @@ const hasLedgerDir = (root: string) => existsSync(join(root, LEDGER_DIR)) && sta
 function selective(root: string): Counted {
   if (hasLedgerDir(root)) {
     const hits: Hit[] = [];
-    for (const name of readdirSync(join(root, LEDGER_DIR)).filter(f => f.endsWith(".json")).sort()) {
+    const names = readdirSync(join(root, LEDGER_DIR)).filter(f => f.endsWith(".json")).sort();
+    if (names.length === 0) throw new GateError(`selective: ${LEDGER_DIR}/ exists but holds no *.json area files`);
+    for (const name of names) {
       const file = `${LEDGER_DIR}/${name}`;
       const source = readFileSync(join(root, file), "utf8");
       let doc: { operations?: unknown };
@@ -160,6 +165,9 @@ function selective(root: string): Counted {
       if (!Array.isArray(doc.operations)) throw new GateError(`selective: ${file} has no operations array`);
       const lines = source.split("\n");
       for (const op of doc.operations as { name?: unknown; status?: unknown }[]) {
+        if (typeof op.status !== "string" || !LEDGER_STATUSES.includes(op.status)) {
+          throw new GateError(`selective: ${file} has operation ${String(op.name)} with unknown status ${JSON.stringify(op.status)}; expected one of ${LEDGER_STATUSES.join(", ")}`);
+        }
         if (op.status !== "selective") continue;
         const label = String(op.name);
         const index = lines.findIndex(line => line.includes(`"name": ${JSON.stringify(label)}`));
@@ -500,11 +508,17 @@ export function selectiveMismatch(root: string, rows: Row[]): string | null {
 
 export interface Raise { row: RowId; max: number; reason: string }
 
-/** `M3-Ratchet-Raise: <row> <n> <reason>` trailers in commit messages; unknown rows and missing reasons are ignored. */
-export function parseRaises(messages: string): Raise[] {
+/**
+ * Values of `M3-Ratchet-Raise:` git trailers, one per line (`git log --format=%(trailers:key=M3-Ratchet-Raise,valueonly,unfold)`),
+ * each `<row> <n> <reason>` with n an integer from 1 to 50. Unknown rows, bad numbers and missing reasons are ignored.
+ */
+export function parseRaises(values: string): Raise[] {
   const out: Raise[] = [];
-  for (const m of messages.matchAll(/^M3-Ratchet-Raise:[ \t]+([a-z_]+)[ \t]+(\d+)[ \t]+(\S.*?)[ \t]*$/gm)) {
-    if (ROW_IDS.includes(m[1] as RowId)) out.push({ row: m[1] as RowId, max: Number(m[2]), reason: m[3]! });
+  for (const line of values.split("\n")) {
+    const m = /^\s*([a-z_]+)[ \t]+(\d+)[ \t]+(\S.*?)\s*$/.exec(line);
+    if (!m || !ROW_IDS.includes(m[1] as RowId)) continue;
+    const max = Number(m[2]);
+    if (max >= 1 && max <= 50) out.push({ row: m[1] as RowId, max, reason: m[3]! });
   }
   return out;
 }
@@ -542,6 +556,11 @@ export function compareRows(head: Row[], base: Row[], root: string, options: Rat
     if (row.error) { failed = true; lines.push(`FAIL \`${row.id}\`: ${row.error}`); continue; }
     const before = base.find(r => r.id === row.id);
     const exempt = TS_ROWS.includes(row.id) && !options.includeTs;
+    if (row.id === "selective" && row.absent && before && !before.absent && !before.error) {
+      failed = true;
+      lines.push("FAIL `selective`: the ledger inputs exist on the base and are missing on HEAD; that is not a lower count");
+      continue;
+    }
     if (!before || before.error || before.absent) {
       if (row.absent) continue;
       lines.push(`not comparable \`${row.id}\`: ${row.count} on HEAD, ${before?.error ? `base is broken (${before.error})` : "the base tree lacks its inputs"}`);
@@ -562,6 +581,10 @@ export function compareRows(head: Row[], base: Row[], root: string, options: Rat
       lines.push(`FAIL \`${row.id}\` ${row.label}: ${row.count} > base ${before.count} (+${rise}${max > 0 ? `, raise trailers allow +${max}` : ""})`);
     }
     lines.push(...growth(row, before));
+  }
+  for (const id of new Set(raises.map(r => r.row))) {
+    const mine = raises.filter(r => r.row === id);
+    lines.push(`raise trailers \`${id}\`: cumulative +${mine.reduce((sum, r) => sum + r.max, 0)} allowed (${mine.map(r => `${r.max}: ${r.reason}`).join("; ")})`);
   }
   const mismatch = selectiveMismatch(root, head);
   if (mismatch) { failed = true; lines.push(`FAIL \`selective\`: ${mismatch}`); }
@@ -588,8 +611,8 @@ function ratchetAgainst(root: string, ref: string, rows: Row[], options: Ratchet
     const untar = Bun.spawnSync(["tar", "-x", "-C", dir], { stdin: archive.stdout, stderr: "pipe" });
     if (untar.exitCode !== 0) { console.error(`gate:m3 --ratchet: tar failed: ${untar.stderr.toString().trim()}`); return 2; }
     const base = collect(dir);
-    const messages = git(root, ["log", "--format=%B", `${mergeBase.out}..HEAD`]);
-    const raises = parseRaises(messages.out);
+    const trailers = git(root, ["log", "--format=%(trailers:key=M3-Ratchet-Raise,valueonly,unfold)", `${mergeBase.out}..HEAD`]);
+    const raises = parseRaises(trailers.out);
     const result = compareRows(rows, base, root, { ...options, raises });
     console.log(`base: ${mergeBase.out} (merge-base of HEAD and ${ref})`);
     console.log(result.lines.join("\n"));

@@ -5,10 +5,16 @@
 // 1. Doors. Only the two operation routers are read: crates/server/src/serve/mod.rs (HTTP) and
 //    crates/server/src/stdio_proxy.rs (stdio). `#[cfg(test)]` items, comments and string literals are
 //    blanked first, keeping offsets, so braces and parentheses can be matched.
-// 2. Sinks. A sink is a place where the request leaves for TypeScript: `proxy::forward(`,
-//    `proxy::unavailable(` (Core is required but not running), `core.write_all(&line)` (the raw stdio
-//    line goes to the Core child), and any call to a function of the same door whose body holds a sink
-//    (for example `forward_plugin_read`).
+// 2. Sinks. A primitive sink is a place where the request leaves for TypeScript: `proxy::forward(`,
+//    `proxy::unavailable(` (Core is required but not running; `use .. as` aliases of `proxy` and of both
+//    functions included; inside serve/proxy.rs its own unqualified helpers), and in `stdio*.rs` files every
+//    `.write_all(` on the Core writer, whatever the buffer expression is. The Core writer is told from the
+//    output side by its binding: `out`, `output`, `stdout`, `stderr` and `let x = ..lock()` bindings are
+//    output, every other receiver is Core; if none is Core the gate errors. A sink function is a fn, method
+//    or `macro_rules!` of any server-crate file that holds a primitive, or a call of another sink function,
+//    on a path no guard names (a fixed point, matched by name: `f(`, `x::f(`, `.f(`, `f!(`). Every call of a
+//    sink function in a door is a sink there. A name defined more than once in the crate never propagates
+//    (it cannot be told from std and tokio functions such as `spawn` or `drop`).
 // 3. Guards. From each sink the enclosing blocks are walked outwards. The first guard that names
 //    something decides the hand-off: an `if`/`else if` condition, a `match` arm pattern with its `if`
 //    guard, or for `else` the condition it negates. A guard that names nothing (`Ok(())`,
@@ -33,8 +39,10 @@
 //    Renaming a predicate changes its key but not the count; adding a term anywhere raises it.
 //
 // 7. Loud failure. When crates/server exists, a missing door file or a door without any sink is an error
-//    (GateError), not a lower count. Sinks outside the two doors are listed by `unclassifiedSinks` and
-//    ratcheted as `forward_unclassified`, so moving a forward elsewhere cannot make the count fall.
+//    (GateError), not a lower count. Sinks outside the two doors (primitives and calls of sink functions)
+//    are listed by `unclassifiedSinks` and ratcheted as `forward_unclassified`, so moving a forward
+//    elsewhere cannot make the count fall. Not followed: function pointers (`.fallback(handle)`), `pub use`
+//    re-exports, duplicate function names, Core writes outside `stdio*.rs` files.
 //    Not counted at all: scoped_work, AuthKind::Task, Preview, forward_events, forward_log_follow,
 //    PACER_FORWARD_OPS, the app-page and unknown-route fallbacks, and the `*_bridge`/HttpEffects bridges.
 //
@@ -57,68 +65,106 @@ const EXPAND = (rel: string) =>
 const SERVER = "crates/server";
 const SERVER_SRC = `${SERVER}/src`;
 
+const IF_HEADER = /^\s*(?:else\s+|return\s+|let\s+[^=]+=\s*)?if\b/;
+const KEYWORDS = new Set([
+  "if", "match", "while", "for", "loop", "return", "let", "in", "as", "fn", "move", "async", "await", "else",
+  "mut", "ref", "where", "impl", "dyn", "unsafe", "box",
+]);
+const isStdioFile = (rel: string) => /(^|\/)stdio[^/]*\.rs$/.test(rel);
+const isProxyFile = (rel: string) => rel === `${SERVER_SRC}/serve/proxy.rs`;
+const OUTPUT_WRITERS = new Set(["out", "output", "stdout", "stderr"]);
+const PRIMITIVES = new Set(["forward", "unavailable"]);
+
+/** Server-crate `.rs` files outside tests directories, as paths relative to the root. */
+function serverFiles(root: string): string[] {
+  const base = join(root, SERVER_SRC);
+  const found = existsSync(base)
+    ? (readdirSync(base, { recursive: true }) as string[])
+        .map(f => f.split("\\").join("/"))
+        .filter(f => f.endsWith(".rs") && !f.split("/").includes("tests") && !/(^|\/)tests\.rs$/.test(f))
+        .map(f => `${SERVER_SRC}/${f}`)
+    : [];
+  return [...new Set([...found, ...DOORS.filter(d => existsSync(join(root, d)))])].sort();
+}
+
+interface Def { name: string; open: number; close: number }
+
+/** fn, method and `macro_rules!` bodies of a file. */
+function defsOf(p: Parsed): Def[] {
+  const defs: Def[] = [];
+  for (const m of p.text.matchAll(/\bfn\s+([A-Za-z_]\w*)\s*[<(]/g)) {
+    const open = bodyAfter(p, m.index! + m[0].length - 1);
+    const close = open < 0 ? undefined : p.pairs.get(open);
+    if (close !== undefined) defs.push({ name: m[1]!, open, close });
+  }
+  for (const m of p.text.matchAll(/\bmacro_rules!\s+([A-Za-z_]\w*)\s*([{(\[])/g)) {
+    const open = m.index! + m[0].length - 1;
+    const close = p.pairs.get(open);
+    if (close !== undefined) defs.push({ name: m[1]!, open, close });
+  }
+  return defs;
+}
+
+/** The innermost def whose body holds `at`. */
+function defAt(defs: Def[], at: number): Def | undefined {
+  let best: Def | undefined;
+  for (const d of defs) if (d.open < at && at < d.close && (!best || d.open > best.open)) best = d;
+  return best;
+}
+
 /**
- * Sink patterns of one file: `proxy::forward(`, `proxy::unavailable(`, any `<receiver>.write_all(&line..)`
- * (the raw stdio line to the Core child, whatever the child is called), and the aliases the file's own
- * `use` declarations give them (`use proxy::forward as fwd`, `use crate::serve::proxy as p`).
+ * Primitive sinks of a file: `proxy::forward(` and `proxy::unavailable(` with their `use` aliases; inside
+ * serve/proxy.rs the unqualified calls of its own helpers; in `stdio*.rs` files every `.write_all(` on a
+ * writer that is not the output side (a `let x = ..lock()` binding or `out`, `output`, `stdout`, `stderr`),
+ * whatever its argument is. Returns the offsets and the number of `.write_all(` calls seen.
  */
-function sinkPatterns(uses: Uses[], stdio: boolean): RegExp[] {
+function primitiveSites(rel: string, file: SourceFile, defs: Def[]): { sites: number[]; writes: number } {
+  const text = file.parsed.text;
+  const found = new Set<number>();
   const patterns = [/\bproxy::(?:forward|unavailable)\s*\(/g];
-  if (stdio) patterns.push(/\b[A-Za-z_]\w*\s*\.\s*write_all\(\s*&line\b/g);
-  for (const u of uses) {
+  for (const u of file.uses) {
     for (const [name, path] of Object.entries(u.names)) {
       const last = path[path.length - 1];
       const prev = path[path.length - 2];
-      if (prev === "proxy" && (last === "forward" || last === "unavailable")) {
+      if (prev === "proxy" && PRIMITIVES.has(last!)) {
         patterns.push(new RegExp(`(?<![\\w:.])(?<!\\bfn\\s)${name}\\s*\\(`, "g"));
       } else if (last === "proxy" && name !== "proxy") {
         patterns.push(new RegExp(`(?<![\\w:.])${name}::(?:forward|unavailable)\\s*\\(`, "g"));
       }
     }
   }
-  return patterns;
-}
-
-function sinkOffsets(text: string, patterns: RegExp[]): number[] {
-  const found = new Set<number>();
-  for (const re of patterns) for (const m of text.matchAll(re)) found.add(m.index!);
-  return [...found].sort((a, b) => a - b);
-}
-
-/**
- * Forward and Core-unavailable call sites under crates/server/src outside the two doors, `proxy` aliases
- * included. They hand a request to TypeScript without a door reading the guard, so the count is ratcheted
- * on its own (`forward_unclassified`): moving a forward out of a door raises it instead of lowering
- * `forward_terms`. Empty when the tree has no crates/server.
- */
-export function unclassifiedSinks(root: string, strip: (s: string) => string): Term[] {
-  const base = join(root, SERVER_SRC);
-  if (!existsSync(base)) return [];
-  const out: Term[] = [];
-  const files = (readdirSync(base, { recursive: true }) as string[])
-    .map(f => f.split("\\").join("/"))
-    .filter(f => f.endsWith(".rs") && !f.split("/").includes("tests") && !/(^|\/)tests\.rs$/.test(f))
-    .map(f => `${SERVER_SRC}/${f}`)
-    .filter(rel => !DOORS.includes(rel))
-    .sort();
-  for (const rel of files) {
-    const original = readFileSync(join(root, rel), "utf8");
-    const text = maskRust(strip(original));
-    const lines = original.split("\n");
-    const parsed = parse(rel, text);
-    for (const at of sinkOffsets(text, sinkPatterns(parseUses(text), false))) {
-      const line = lineOf(parsed, at);
-      const code = (lines[line - 1] ?? "").trim();
-      out.push({ key: `${rel}:${line}`, file: rel, line, text: code });
+  if (isProxyFile(rel)) patterns.push(/(?<![\w:.])(?<!\bfn\s)(?:forward|unavailable)\s*\(/g);
+  for (const re of patterns) {
+    for (const m of text.matchAll(re)) {
+      const owner = defAt(defs, m.index!);
+      if (isProxyFile(rel) && owner && PRIMITIVES.has(owner.name)) continue;
+      found.add(m.index!);
     }
   }
-  return out;
+  let writes = 0;
+  if (isStdioFile(rel)) {
+    const locked = new Set<string>();
+    for (const m of text.matchAll(/\blet\s+(?:mut\s+)?(\w+)\s*=\s*[^;]*\.lock\(\)/g)) locked.add(m[1]!);
+    for (const m of text.matchAll(/\b([A-Za-z_]\w*)\s*\.\s*write_all\s*\(/g)) {
+      writes++;
+      if (!OUTPUT_WRITERS.has(m[1]!) && !locked.has(m[1]!)) found.add(m.index!);
+    }
+  }
+  return { sites: [...found].sort((a, b) => a - b), writes };
 }
-const IF_HEADER = /^\s*(?:else\s+|return\s+|let\s+[^=]+=\s*)?if\b/;
-const KEYWORDS = new Set([
-  "if", "match", "while", "for", "loop", "return", "let", "in", "as", "fn", "move", "async", "await", "else",
-  "mut", "ref", "where", "impl", "dyn", "unsafe", "box",
-]);
+
+/** Calls of any of `names` in a file (free, path, method and macro calls), outside the recursion of a def of that name. */
+function callSites(file: SourceFile, defs: Def[], names: Set<string>): number[] {
+  const found = new Set<number>();
+  for (const name of names) {
+    const re = new RegExp(`(?<![\\w])(?<!\\bfn\\s+)${name}\\s*(?:!\\s*[({\\[]|(?:::<[^>(]*>\\s*)?\\()`, "g");
+    for (const m of file.parsed.text.matchAll(re)) {
+      if (defAt(defs, m.index!)?.name === name) continue;
+      found.add(m.index!);
+    }
+  }
+  return [...found].sort((a, b) => a - b);
+}
 
 /** Blanks comments, string and char literals with spaces, keeping newlines and offsets. Exported for the test. */
 export function maskRust(source: string): string {
@@ -330,18 +376,25 @@ class Tree {
   }
 }
 
+/** Offset of the `{` of the fn whose header match ends at `headerEnd` (the `(` or `<` after the name), or -1 for a declaration. */
+function bodyAfter(p: Parsed, headerEnd: number): number {
+  let depth = 0;
+  for (let i = headerEnd; i < p.text.length; i++) {
+    const c = p.text[i];
+    if (c === "(" || c === "[" || c === "<") depth++;
+    else if (c === ")" || c === "]" || (c === ">" && p.text[i - 1] !== "-")) depth--;
+    else if (c === ";" && depth === 0) return -1;
+    else if (c === "{" && depth <= 0) return i;
+  }
+  return -1;
+}
+
 /** Body of `fn name` in a file: the offset of its `{`, or -1. */
 function fnBody(p: Parsed, name: string): number {
   const re = new RegExp(`\\bfn\\s+${name}\\s*[<(]`, "g");
   for (const m of p.text.matchAll(re)) {
-    let depth = 0;
-    for (let i = m.index! + m[0].length - 1; i < p.text.length; i++) {
-      const c = p.text[i];
-      if (c === "(" || c === "[" || c === "<") depth++;
-      else if (c === ")" || c === "]" || (c === ">" && p.text[i - 1] !== "-")) depth--;
-      else if (c === ";" && depth === 0) break;
-      else if (c === "{" && depth <= 0) return i;
-    }
+    const open = bodyAfter(p, m.index! + m[0].length - 1);
+    if (open >= 0) return open;
   }
   return -1;
 }
@@ -406,7 +459,7 @@ function negatedTerms(text: string, from: number, to: number): Found[] {
 
 const keyOf = (segments: string[]) => segments.slice(-2).join("::");
 
-export function forwardTerms(root: string, strip: (s: string) => string): Term[] {
+function analyze(root: string, strip: (s: string) => string): { terms: Term[]; unclassified: Term[] } {
   const tree = new Tree(root, strip);
   const terms = new Map<string, Term>();
   const visiting = new Set<string>();
@@ -551,36 +604,52 @@ export function forwardTerms(root: string, strip: (s: string) => string): Term[]
   };
 
   const strict = existsSync(join(root, SERVER));
+  const doorFiles = new Map<string, SourceFile>();
   for (const rel of DOORS) {
     const file = tree.file(rel);
-    if (!file) {
-      if (strict) throw new GateError(`forward_terms: door ${rel} is missing from a tree that has ${SERVER}; the count would read lower, not zero`);
-      continue;
+    if (file) doorFiles.set(rel, file);
+    else if (strict) throw new GateError(`forward_terms: door ${rel} is missing from a tree that has ${SERVER}; the count would read lower, not zero`);
+  }
+
+  // Sink functions: a fn, method or macro_rules! of the server crate that reaches Core on a path no guard names,
+  // either through a primitive sink or by calling another sink function. Matched by name (a fixed point).
+  const all = serverFiles(root).map(rel => tree.file(rel)).filter((f): f is SourceFile => f !== null);
+  const info = new Map<string, { file: SourceFile; defs: Def[]; prims: number[] }>();
+  for (const file of all) {
+    const rel = file.parsed.rel;
+    const defs = defsOf(file.parsed);
+    const { sites, writes } = primitiveSites(rel, file, defs);
+    if (strict && DOORS.includes(rel) && isStdioFile(rel) && writes > 0 && sites.length === 0) {
+      throw new GateError(`forward_terms: ${rel} writes to a writer but none of them is identified as the Core writer (only out, output, stdout, stderr and lock() bindings are the output side)`);
     }
-    const { text, pairs } = file.parsed;
-    const sinks = sinkOffsets(text, sinkPatterns(file.uses, rel.endsWith("stdio_proxy.rs")));
-    if (strict && sinks.length === 0) {
-      throw new GateError(`forward_terms: door ${rel} has no forward sink (proxy::forward, proxy::unavailable or write_all(&line)); the router moved or the sink patterns no longer match it`);
-    }
-    // Local wrappers: functions of this door whose sinks are all unguarded, so each call is a sink.
-    const wrappers = new Set<string>();
-    for (let changed = true; changed;) {
-      changed = false;
-      for (const m of text.matchAll(/\bfn\s+([a-z_][a-z0-9_]*)\s*[<(]/g)) {
-        const name = m[1]!;
-        if (wrappers.has(name)) continue;
-        const open = fnBody(file.parsed, name);
-        if (open < 0) continue;
-        const close = pairs.get(open)!;
-        const inside = sinks.filter(s => s > open && s < close).map(s => walk(file, s, false));
-        if (!inside.includes("unguarded") || inside.includes("guarded")) continue;
-        wrappers.add(name);
-        changed = true;
-        for (const call of text.matchAll(new RegExp(`(?<![\\w.:])${name}\\s*\\(`, "g"))) {
-          const fnDecl = /\bfn\s+$/.test(text.slice(Math.max(0, call.index! - 4), call.index!));
-          if (!fnDecl && !sinks.includes(call.index!)) sinks.push(call.index!);
-        }
+    info.set(rel, { file, defs, prims: sites });
+  }
+  // A name defined more than once (`spawn`, `drain`, `drop`, ...) cannot be told apart from the std and tokio
+  // functions it shares it with, so it never propagates: its own primitives still count where they are.
+  const defCount = new Map<string, number>();
+  for (const { defs } of info.values()) for (const d of defs) defCount.set(d.name, (defCount.get(d.name) ?? 0) + 1);
+  const sinkNames = new Set<string>();
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const { file, defs, prims } of info.values()) {
+      const calls = callSites(file, defs, sinkNames);
+      for (const def of defs) {
+        if (sinkNames.has(def.name) || PRIMITIVES.has(def.name) || defCount.get(def.name)! > 1) continue;
+        const inside = [...prims, ...calls].filter(at => defAt(defs, at) === def);
+        if (inside.some(at => walk(file, at, false) === "unguarded")) { sinkNames.add(def.name); changed = true; }
       }
+    }
+  }
+  const sitesOf = (rel: string): number[] => {
+    const { file, defs, prims } = info.get(rel)!;
+    return [...new Set([...prims, ...callSites(file, defs, sinkNames)])].sort((x, y) => x - y);
+  };
+
+  for (const [rel, file] of doorFiles) {
+    const { text, pairs } = file.parsed;
+    const sinks = sitesOf(rel);
+    if (strict && sinks.length === 0) {
+      throw new GateError(`forward_terms: door ${rel} has no forward sink (proxy::forward, proxy::unavailable, a Core write, or a call of a function that holds one); the router moved or the sink model no longer matches it`);
     }
     for (const sink of sinks) walk(file, sink, true);
     // Fall-through gates: `if !a && !b { .. }` without `else`, then a sink in an enclosing block.
@@ -600,5 +669,27 @@ export function forwardTerms(root: string, strip: (s: string) => string): Term[]
     }
   }
 
-  return [...terms.values()].sort((a, b) => a.key.localeCompare(b.key));
+  const unclassified: Term[] = [];
+  for (const rel of info.keys()) {
+    if (DOORS.includes(rel)) continue;
+    const { file } = info.get(rel)!;
+    for (const at of sitesOf(rel)) {
+      const line = lineOf(file.parsed, at);
+      unclassified.push({ key: `${rel}:${line}`, file: rel, line, text: (originals(rel)[line - 1] ?? "").trim() });
+    }
+  }
+  return { terms: [...terms.values()].sort((a, b) => a.key.localeCompare(b.key)), unclassified };
+}
+
+/** The `forward_terms` row: guard terms of the two doors. */
+export function forwardTerms(root: string, strip: (s: string) => string): Term[] {
+  return analyze(root, strip).terms;
+}
+
+/**
+ * Sink sites outside the two doors (primitives and calls of sink functions); empty without crates/server.
+ * They are ratcheted as `forward_unclassified`, so a forward moved out of a door raises a number.
+ */
+export function unclassifiedSinks(root: string, strip: (s: string) => string): Term[] {
+  return existsSync(join(root, SERVER_SRC)) ? analyze(root, strip).unclassified : [];
 }

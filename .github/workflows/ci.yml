@@ -55,7 +55,6 @@ jobs:
       - name: Check out repository with the base history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.merged && github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
           fetch-depth: 0
       - name: Set up Bun
@@ -413,7 +412,7 @@ jobs:
   test-result:
     name: Test (${{ matrix.os }})
     # Rust is part of the required per-OS result: a PR whose Rust job fails can't merge.
-    needs: [changes, checks, test, macos-tests, rust]
+    needs: [changes, checks, test, macos-tests, rust, m3-ratchet]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     strategy:
@@ -430,8 +429,16 @@ jobs:
           MACOS_RESULT: ${{ needs.macos-tests.result }}
           RUST_SELECTED: ${{ needs.changes.outputs.rust }}
           RUST_RESULT: ${{ needs.rust.result }}
+          M3_RESULT: ${{ needs.m3-ratchet.result }}
+          EVENT: ${{ github.event_name }}
         run: |
           test "$CHANGES_RESULT" = success
+          # The M3 ratchet has no path filter, so docs-only changes are measured; it is skipped on other events.
+          if test "$EVENT" = pull_request || test "$EVENT" = push; then
+            test "$M3_RESULT" = success
+          else
+            test "$M3_RESULT" = skipped
+          fi
           test "$TEST_RESULT" = success
           if test "$RUST_SELECTED" = true; then
             test "$RUST_RESULT" = success

@@ -305,6 +305,64 @@ test("forward_unclassified lists sinks outside the doors and rises when a forwar
   expect(count(split, "forward_unclassified")).toBe(1);
 });
 
+// Dedupe refactors must not read lower: sink functions are followed wherever they live.
+const total = (root: string) => count(root, "forward_terms") + count(root, "forward_unclassified");
+const HTTP = "async fn h(){ if crate::native::forwards_undecodable_body(&c) { return proxy::forward(r).await; } }\n";
+const PROXY = "pub fn unavailable(a: bool) {}\npub async fn forward(r: R) {}\n";
+const stdioWith = (write: string, extra = "") => [
+  "async fn f(){",
+  "  match crate::native::admit(&c) {",
+  `    Ok(crate::native::Admission::Core) => { ${write}; core.flush().await?; }`,
+  "    _ => {}",
+  "  }",
+  "  if !crate::native::b_gate(&c) { foo(); }",
+  "  core.write_all(&line).await?;",
+  "}",
+  extra,
+].join("\n");
+const PUT = "async fn put(core: &mut W, bytes: &[u8]) { core.write_all(&bytes).await.ok(); }\n";
+
+test("stdio dedupe refactors keep the count: helper, bare buffer, helper in another file, renamed buffer", () => {
+  const base = total(doors(HTTP, stdioWith("core.write_all(&line).await?")));
+  expect(base).toBeGreaterThan(2);
+  const helper = doors(HTTP, stdioWith("put(&mut core, &line).await?", PUT));
+  expect(total(helper)).toBeGreaterThanOrEqual(base);
+  expect(total(doors(HTTP, stdioWith("core.write_all(line).await?")))).toBeGreaterThanOrEqual(base);
+  expect(total(doors(HTTP, stdioWith("core.write_all(&raw).await?")))).toBeGreaterThanOrEqual(base);
+  const moved = doors(HTTP, stdioWith("put(&mut core, &line).await?"), { "crates/server/src/stdio_core.rs": PUT });
+  expect(total(moved)).toBeGreaterThanOrEqual(base);
+  expect(count(moved, "forward_unclassified")).toBe(1);
+  // The Core writer is told from the output side by its binding, not by the buffer's name.
+  const out = stdioWith("out.write_all(&line).await?");
+  expect(count(doors(HTTP, out), "forward_terms")).toBeLessThan(count(doors(HTTP, stdioWith("core.write_all(&line).await?")), "forward_terms"));
+});
+
+test("HTTP dedupe refactors keep the count: proxy helper, method, macro and a helper file", () => {
+  const base = total(doors(HTTP, STDIO, { "crates/server/src/serve/proxy.rs": PROXY }));
+  expect(base).toBeGreaterThan(1);
+  const withProxy = (mod: string, extra: Record<string, string> = {}, proxy = PROXY) =>
+    doors(mod, STDIO, { "crates/server/src/serve/proxy.rs": proxy, ...extra });
+  const gate = "if crate::native::forwards_undecodable_body(&c) { return CALL; }";
+  const call = (c: string, defs = "") => `async fn h(){ ${gate.replace("CALL", c)} }\n${defs}`;
+  const viaProxy = withProxy(call("proxy::forward_core(r).await"), {}, PROXY + "pub async fn forward_core(r: R) { unavailable(false); forward(r).await }\n");
+  expect(total(viaProxy)).toBeGreaterThanOrEqual(base);
+  const viaMethod = withProxy(call("self.forward_to_core(r).await", "impl Listener { async fn forward_to_core(&self, r: R) { proxy::forward(r).await } }\n"));
+  expect(total(viaMethod)).toBeGreaterThanOrEqual(base);
+  const viaMacro = withProxy(call("fwd!(r)", "macro_rules! fwd { ($r:expr) => { proxy::forward($r).await }; }\n"));
+  expect(total(viaMacro)).toBeGreaterThanOrEqual(base);
+  const door = "async fn forward_plugin_read(r: R) { proxy::forward(r).await }\n";
+  const viaFile = withProxy(call("helper::go(r).await", door), { "crates/server/src/serve/helper.rs": "async fn go(r: R) { super::forward_plugin_read(r).await }\n" });
+  expect(total(viaFile)).toBeGreaterThanOrEqual(base);
+  // A call from a file outside the doors is an unclassified site, not a lost one.
+  const outside = withProxy(HTTP + door, { "crates/server/src/serve/helper.rs": "fn go(r: R) { forward_plugin_read(r) }\n" });
+  expect(count(outside, "forward_unclassified")).toBe(1);
+});
+
+test("a stdio door whose Core writer cannot be identified is an error", () => {
+  const root = doors(HTTP, "async fn f(){ out.write_all(&line).await; let mut w = o.lock().await; w.write_all(&line).await; }\n");
+  expect(rowOf(root, "forward_terms").error).toContain("stdio_proxy.rs");
+});
+
 test("--ratchet needs --against, and --against needs --ratchet", () => {
   const root = tree({});
   expect(main(["--ratchet", "--root", root])).toBe(2);
@@ -354,9 +412,25 @@ test("compareRows accepts a raise up to its trailer, reports TS rows, and skips 
   expect(compareRows([row("exec_core", 0, { error: "door missing" })], base, tmpDir()).failed).toBe(true);
 });
 
-test("parseRaises reads trailers with a row, a number and a reason", () => {
-  const log = "feat: x\n\nbody\n\nM3-Ratchet-Raise: exec_core 2 new subcommand needs it\nSigned-off-by: A <a@example.invalid>\n\nM3-Ratchet-Raise: nope 1 unknown row\nM3-Ratchet-Raise: cli_case 3\n";
-  expect(parseRaises(log)).toEqual([{ row: "exec_core", max: 2, reason: "new subcommand needs it" }]);
+test("parseRaises reads trailer values with a row, a number from 1 to 50 and a reason", () => {
+  const values = "exec_core 2 new subcommand needs it\n\nnope 1 unknown row\ncli_case 3\ncli_case 0 zero\ncli_case 51 too many\ncli_case 50 the limit\n";
+  expect(parseRaises(values)).toEqual([
+    { row: "exec_core", max: 2, reason: "new subcommand needs it" },
+    { row: "cli_case", max: 50, reason: "the limit" },
+  ]);
+});
+
+test("selective is an error for an empty ledger directory and for an unknown status", () => {
+  const empty = tree({ "docs/testing/m2-ledger/README.md": "x" });
+  expect(rowOf(empty, "selective").error).toContain("no *.json");
+  const odd = tree({ "docs/testing/m2-ledger/a.json": JSON.stringify({ area: "a", operations: [{ name: "a.x", status: "Selective" }] }) });
+  expect(rowOf(odd, "selective").error).toContain("unknown status");
+});
+
+test("compareRows fails when the selective inputs vanish from HEAD", () => {
+  const gone = compareRows([row("selective", 0, { absent: true })], [row("selective", 5)], tmpDir());
+  expect(gone.failed).toBe(true);
+  expect(compareRows([row("exec_core", 0, { absent: true })], [row("exec_core", 5)], tmpDir()).failed).toBe(false);
 });
 
 test("src_ts_lines skips generated files", () => {
@@ -415,6 +489,14 @@ test("--ratchet --against honours an M3-Ratchet-Raise trailer in the range", () 
   });
   expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(0);
   commit(root, "another", { "src/serve/http.ts": "setInterval(a, 1);\nnew Worker(u);\nnew Worker(v);\n" });
+  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(1);
+});
+
+test("--ratchet --against ignores a raise line that is not in the trailer block", () => {
+  const root = repo();
+  commit(root, "feat: x\n\nM3-Ratchet-Raise: ts_service_timers 1 inside the body\n\nmore prose after it", {
+    "src/serve/http.ts": "setInterval(a, 1);\nnew Worker(u);\n",
+  });
   expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(1);
 });
 
