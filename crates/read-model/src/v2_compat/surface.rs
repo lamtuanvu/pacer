@@ -222,6 +222,8 @@ pub const V3_ONLY_OPS: &[&str] = &[
     "agent.undo",
 ];
 pub const V2_PROTOCOL: &str = "2.8.0";
+/// The release that removes `/v2` (src/api/deprecation.ts, crates/server/src/serve/deprecation.rs).
+pub const V2_REMOVAL_RELEASE: &str = "0.23.0";
 pub const V2_EVENT_TYPES: &[&str] = &[
     "budget",
     "task",
@@ -242,7 +244,7 @@ pub const V2_EVENT_TYPES: &[&str] = &[
 ];
 
 pub fn hello(input: &Value) -> Value {
-    let mut out = object_without(input, &["previous", "coreBuild"]);
+    let mut out = object_without(input, &["previous", "previousRemovedIn", "coreBuild"]);
     out["protocol"] = json!(V2_PROTOCOL);
     out["ops"] = Value::Array(
         input["ops"]
@@ -254,6 +256,7 @@ pub fn hello(input: &Value) -> Value {
             .collect(),
     );
     out["events"] = json!(V2_EVENT_TYPES);
+    out["removedIn"] = json!(V2_REMOVAL_RELEASE);
     out
 }
 
