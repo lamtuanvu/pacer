@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { front, service, tsOwner } from "./native-plugin-ops-service";
 
@@ -478,4 +478,156 @@ test.skipIf(!front)("default serve lets TypeScript consumers start plugin childr
     expect(doctor.result.reports[0].ok, JSON.stringify(doctor)).toBe(true);
     expect(existsSync(join(s.state, "run", "host.sock"))).toBe(false);
   } finally { await s.stop(); }
+}, 60000);
+
+test.skipIf(!front)("native enable and remove keep the same tool consent as TypeScript", async () => {
+  const results: unknown[][] = [];
+  for (const forward of ["", "*"]) {
+    const s = await service(forward, "absolute", tsOwner), seen: unknown[] = [];
+    const optIns = join(s.state, "plugin-tools.json");
+    const opt = (text: string) => writeFileSync(optIns, text, { mode: 0o600 });
+    const manifest = (tools: string[], commands: string[]) => writeFileSync(join(s.plugin, "pacer-plugin.json"), JSON.stringify({
+      ...JSON.parse(readFileSync(join(s.plugin, "pacer-plugin.json"), "utf8")), host: ">=1.13.0", contributes: {
+        mcpTools: tools.map(name => ({ name, description: "d", inputSchema: { type: "object" } })),
+        commands: commands.map(name => ({ name, summary: "s" })),
+      },
+    }));
+    const enable = async (grant?: boolean) => { seen.push(await s.post("plugin.enable", { id: "fx-ui", ...(grant ? { grant } : {}) })); };
+    const keep = () => { seen.push(readFileSync(optIns, "utf8"), statSync(optIns).mode & 0o777, readFileSync(join(s.state, "strategy.yaml"), "utf8")); };
+    const stale = '{"v":1,"planner":["fx-other","fx-ui"]}\n', kept = '{"v":1,"planner":["fx-other"]}\n';
+    try {
+      manifest(["echo"], ["count"]);
+      opt(stale);
+      await enable();
+      expect(seen[0]).toMatchObject({ result: { state: "needs_grant", mcpTools: ["echo"], commands: ["count"] } });
+      expect(readFileSync(optIns, "utf8")).toBe(stale);
+      await enable(true);
+      expect(readFileSync(optIns, "utf8")).toBe(kept);
+      keep();
+      opt(stale);
+      for (const [tools, commands] of [[["more", "echo"], ["count"]], [["echo"], ["sort", "count"]]] as const) {
+        manifest([...tools], [...commands]);
+        seen.push((await s.post("plugin.list", {})).result.plugins.find((plugin: any) => plugin.id === "fx-ui"));
+        await enable();
+        expect(seen.at(-1)).toMatchObject({ result: { state: "needs_grant" } });
+        await enable(true);
+        keep();
+      }
+      manifest([], ["count"]);
+      await enable();
+      keep();
+      expect(readFileSync(optIns, "utf8")).toBe(stale);
+      seen.push(await s.post("plugin.remove", { id: "fx-ui" }));
+      expect(seen.at(-1)).toEqual({ result: { id: "fx-ui", removed: true } });
+      keep();
+      expect(readFileSync(optIns, "utf8")).toBe(kept);
+    } finally {
+      const logs = await s.stop();
+      if (!forward) for (const op of ["plugin.enable", "plugin.remove"]) expect(logs).toContain(`native ${op}`);
+    }
+    results.push(seen);
+  }
+  expect(results[0]).toEqual(results[1]);
+}, 60000);
+
+test.skipIf(!front)("native enable asks for plugin skills by name exactly as TypeScript does", async () => {
+  const results: unknown[][] = [];
+  for (const forward of ["", "*"]) {
+    const s = await service(forward, "absolute", tsOwner), seen: unknown[] = [];
+    const manifest = (skills: string[]) => writeFileSync(join(s.plugin, "pacer-plugin.json"), JSON.stringify({
+      ...JSON.parse(readFileSync(join(s.plugin, "pacer-plugin.json"), "utf8")), host: ">=1.13.0", contributes: {
+        agentSkill: { skills: skills.map(name => ({ name, description: "d", file: `${name}.md` })) },
+      },
+    }));
+    const enable = async (grant?: boolean) => { seen.push(await s.post("plugin.enable", { id: "fx-ui", ...(grant ? { grant } : {}) })); };
+    const keep = () => { seen.push(readFileSync(join(s.state, "strategy.yaml"), "utf8")); };
+    try {
+      manifest(["review", "design"]);
+      await enable();
+      expect(seen[0]).toMatchObject({ result: { state: "needs_grant", agentSkills: ["design", "review"] } });
+      await enable(true);
+      keep();
+      expect(seen.at(-1)).toContain("agentSkills");
+      // The text is taken at enable, natively as in TypeScript (the front door tells Core the plugin changed).
+      expect(existsSync(join(s.state, "plugin-skills", "fx-ui.json"))).toBe(true);
+      // A new skill asks again; one fewer does not, and the shorter list is recorded.
+      manifest(["design", "more", "review"]);
+      await enable();
+      expect(seen.at(-1)).toMatchObject({ result: { state: "needs_grant", agentSkills: ["design", "more", "review"] } });
+      await enable(true);
+      keep();
+      manifest(["design"]);
+      await enable();
+      expect(seen.at(-1)).toMatchObject({ result: { state: "idle" } });
+      keep();
+      expect(seen.at(-1)).toContain("agentSkills");
+    } finally {
+      const logs = await s.stop();
+      if (!forward) expect(logs).toContain("native plugin.enable");
+    }
+    results.push(seen);
+  }
+  expect(results[0]).toEqual(results[1]);
+}, 60000);
+
+test.skipIf(!front)("native enable asks for a canvas check by kind exactly as TypeScript does", async () => {
+  const results: unknown[][] = [];
+  for (const forward of ["", "*"]) {
+    const s = await service(forward, "absolute", tsOwner), seen: unknown[] = [];
+    const manifest = (kind: string | null) => writeFileSync(join(s.plugin, "pacer-plugin.json"), JSON.stringify({
+      ...JSON.parse(readFileSync(join(s.plugin, "pacer-plugin.json"), "utf8")), host: ">=1.13.0",
+      contributes: kind ? { canvasCheck: { kind: { id: kind, title: "Kind" } } } : {},
+    }));
+    const enable = async (grant?: boolean) => { seen.push(await s.post("plugin.enable", { id: "fx-ui", ...(grant ? { grant } : {}) })); };
+    const keep = () => { seen.push(readFileSync(join(s.state, "strategy.yaml"), "utf8")); };
+    try {
+      manifest(null);
+      await enable(true);
+      // An update that adds a check to a plugin that was enabled without one asks again.
+      manifest("design");
+      await enable();
+      expect(seen.at(-1)).toMatchObject({ result: { state: "needs_grant", canvasChecks: ["design"] } });
+      await enable(true);
+      keep();
+      expect(seen.at(-1)).toContain("canvasChecks");
+      manifest("other");
+      await enable();
+      expect(seen.at(-1)).toMatchObject({ result: { state: "needs_grant", canvasChecks: ["other"] } });
+    } finally {
+      const logs = await s.stop();
+      if (!forward) expect(logs).toContain("native plugin.enable");
+    }
+    results.push(seen);
+  }
+  expect(results[0]).toEqual(results[1]);
+}, 60000);
+
+test.skipIf(!front)("native enable shows the notes about plugin skills exactly as TypeScript does, and still succeeds", async () => {
+  const results: unknown[] = [];
+  for (const forward of ["", "*"]) {
+    const s = await service(forward, "absolute", tsOwner);
+    try {
+      writeFileSync(join(s.plugin, "pacer-plugin.json"), JSON.stringify({
+        ...JSON.parse(readFileSync(join(s.plugin, "pacer-plugin.json"), "utf8")), host: ">=1.13.0", contributes: {
+          agentSkill: { skills: [{ name: "design", description: "d", file: "design.md" }] },
+        },
+      }));
+      writeFileSync(join(s.plugin, "design.md"), "# design\n");
+      // Without a writable place for the taken text, the person is told, and the plugin is enabled all the same.
+      writeFileSync(join(s.state, "plugin-skills"), "in the way");
+      await s.post("plugin.enable", { id: "fx-ui" });
+      const enabled = await s.post("plugin.enable", { id: "fx-ui", grant: true }) as { result: { state: string; skillNotes?: string[] } };
+      expect(enabled.result.state).toBe("idle");
+      expect(enabled.result.skillNotes?.length).toBeGreaterThan(1);
+      expect(enabled.result.skillNotes!.join("\n")).toContain("enable the plugin again");
+      const here = [s.state, realpathSync(s.state)];
+      results.push(JSON.parse(here.reduce((text, path) => text.split(path).join("<home>"), JSON.stringify(enabled))));
+      rmSync(join(s.state, "plugin-skills"));
+      const fine = await s.post("plugin.enable", { id: "fx-ui", grant: true }) as { result: { skillNotes?: string[] } };
+      expect(fine.result.skillNotes).toBeUndefined();
+    } finally {
+      await s.stop();
+    }
+  }
+  expect(results[0]).toEqual(results[1]);
 }, 60000);

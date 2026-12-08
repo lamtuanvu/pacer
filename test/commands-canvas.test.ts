@@ -4,12 +4,13 @@ import { dirname, join } from "node:path";
 import { callOp } from "../src/api/ops";
 import type { ProjectState } from "../src/canvas/scan";
 import { findCommand } from "../src/commands";
+import { replaceFindings, withIds } from "../src/canvas/findings";
 import { canvasCmd } from "../src/commands/canvas";
 import type { Ctx } from "../src/types";
 import { fakeCtx, tmpDir } from "./helpers";
 import { createTask, updateTask } from "../src/tasks/store";
 
-const USAGE_TEXT = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>] | set <id> --send-mode batch|immediate | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
+const USAGE_TEXT = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved [--override-findings]] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | findings <id> [--board <b>] [--view <view>] [--severity block|warn|info] | check <id> [--board <b>] [--view <view>] | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>] | set <id> [--send-mode batch|immediate] [--forget-check-kinds] | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
 const HUMAN = { participant: "human" };
 const entry = (id: string, extra: Record<string, unknown> = {}) => ({ id, file: `${id}.html`, title: id.toUpperCase(), x: 0, y: 0, w: 400, h: 300, status: "draft", ...extra });
 
@@ -420,4 +421,24 @@ test("screenshot: the service takes it, --out gets a copy, and bad flags are ref
     reply = () => Response.json({ error: { code: "unavailable", message: "no_renderer", hint: "Install one." } }, { status: 503 });
     expect((await canvasCmd(["screenshot", id, "a"], live)).err).toBe("pacer: no_renderer: Install one.");
   } finally { server.stop(true); }
+});
+
+test("findings: lists them one line each with control sequences removed; check needs the service; the override flag needs a status", async () => {
+  const { ctx, id } = await fixture();
+  expect(await canvasCmd(["findings", id], ctx)).toMatchObject({ code: 0, out: "no findings" });
+  const hash = ((await callOp(ctx, "canvas.project.get", { id }, HUMAN)) as ProjectState).boards.find(b => b.id === "a")!.hash!;
+  replaceFindings(ctx, id, "base", "a", withIds(id, "base", "a", hash, [{ plugin: "fx", rule: "r1", severity: "block", message: "bad \u001b[2Jcolour\nsecond line", selector: "#x" }]));
+  const out = (await canvasCmd(["findings", id, "--board", "a"], ctx)).out;
+  // One line per finding, after the line that says a plugin wrote them.
+  expect(out.split("\n").length).toBe(2);
+  expect(out.split("\n")[0]).toContain("plugin fx, not from pacer or the user");
+  expect(out).toContain("block");
+  expect(out).toContain("fx:r1");
+  expect(out).not.toContain("\u001b");
+  const json = JSON.parse((await canvasCmd(["findings", id, "--severity", "block", "--json"], ctx)).out);
+  expect(json.findings.length).toBe(1);
+  expect((await canvasCmd(["findings", id, "--severity", "loud"], ctx)).err).toBe(`pacer: ${USAGE_TEXT}`);
+  expect(await canvasCmd(["check", id], ctx)).toMatchObject({ code: 2, err: expect.stringContaining("requires a running service") });
+  expect((await canvasCmd(["board", "set", id, "a", "--override-findings"], ctx)).err).toBe(`pacer: ${USAGE_TEXT}`);
+  expect((await canvasCmd(["board", "set", id, "a", "--status", "draft", "--override-findings"], ctx)).err).toBe(`pacer: ${USAGE_TEXT}`);
 });

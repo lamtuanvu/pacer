@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { PlanSkill } from "@pacer/plugin/install";
 import type { PlannerBuilder } from "./types";
 
 export const PACER_SKILL = `---
@@ -77,4 +78,68 @@ export async function installSkill(
     () => PACER_SKILL,
     [],
   );
+  await installPluginSkills(tx, dir);
+}
+
+/** The installed folder name: the host builds it from two plugin id grammar names; check it again before it is a path. */
+const SKILL_FOLDER = /^[a-z0-9][a-z0-9-]{1,63}$/;
+/** Never a plugin's: that folder is pacer's own skill. */
+const RESERVED = "pacer";
+
+/**
+ * A plugin skill file in the harness's native form (a skill folder with front matter). Name and description come from
+ * a plugin: the name is a checked folder name and the description is one line inside a double-quoted YAML string, so
+ * neither can add a key, a line or a second document to the front matter.
+ */
+export function renderPluginSkill(skill: PlanSkill): string {
+  const line = skill.description
+    // Controls, line and paragraph separators become one space; a lone surrogate becomes U+FFFD.
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+    .toWellFormed()
+    .trim() || skill.installedName;
+  const body = skill.body.replace(/^\uFEFF/, "");
+  return `---\nname: ${skill.installedName}\ndescription: ${JSON.stringify(line)}\n---\n\n<!-- Installed by pacer from the plugin ${skill.plugin}. -->\n\n${body}${body.endsWith("\n") ? "" : "\n"}`;
+}
+
+/** Where a plugin skill is installed under a harness's skill folder, or null when its name is not a usable folder name. */
+export function pluginSkillPaths(dir: string, skill: PlanSkill): string | null {
+  const name = skill.installedName;
+  return SKILL_FOLDER.test(name) && SKILL_FOLDER.test(skill.plugin) && name !== RESERVED ? join(dir, "skills", name, "SKILL.md") : null;
+}
+
+/** The recorded skill files this module wrote under `dir`: `<dir>/skills/<name>/SKILL.md`, never the pacer skill. */
+function recordedPluginSkills(tx: PlannerBuilder, dir: string): string[] {
+  const root = join(dir, "skills") + "/";
+  return tx.record.files
+    .map(file => file.path)
+    .filter(path => {
+      const rest = path.startsWith(root) ? path.slice(root.length).split("/") : [];
+      return rest.length === 2 && rest[1] === "SKILL.md" && rest[0] !== RESERVED && SKILL_FOLDER.test(rest[0]!);
+    });
+}
+
+/**
+ * Plugin skills next to the pacer skill. Each is written only where nothing of the person's is: a file that exists
+ * and that pacer did not write is kept. A recorded file whose plugin is no longer in the list goes away unless the
+ * person edited it. Without a list (`env.skills` absent) nothing is written or removed.
+ */
+export async function installPluginSkills(tx: PlannerBuilder, dir: string): Promise<void> {
+  const skills = tx.env.skills;
+  if (!skills) return;
+  const wanted = new Set<string>();
+  // Names the host holds in place (a plugin whose taken text it cannot read): not written, never retired. Only a
+  // well-formed name counts, and pacer's own skill is never one.
+  for (const name of tx.env.skillsKeep ?? []) {
+    if (SKILL_FOLDER.test(name) && name !== RESERVED) wanted.add(join(dir, "skills", name, "SKILL.md"));
+  }
+  for (const skill of skills) {
+    const path = pluginSkillPaths(dir, skill);
+    if (!path || wanted.has(path)) {
+      tx.notes.push(`skipped skill ${JSON.stringify(skill.installedName.slice(0, 80))} of plugin ${JSON.stringify(skill.plugin.slice(0, 80))}: not a usable skill name`);
+      continue;
+    }
+    wanted.add(path);
+    await tx.createIfAbsent(path, renderPluginSkill(skill));
+  }
+  for (const path of recordedPluginSkills(tx, dir)) if (!wanted.has(path)) await tx.removeOwned(path);
 }

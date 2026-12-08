@@ -1,4 +1,4 @@
-use crate::{Host, PluginError, wire};
+use crate::{Host, PluginError, host::too_large, wire};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc, time::Instant};
@@ -49,16 +49,17 @@ pub struct Progress {
 }
 
 impl Progress {
+    /// Report progress on this call. Data over the 1 MiB frame limit is not sent: the host would drop it.
     pub fn send(&self, data: Value) {
-        let _ = self.out.send(wire::notification(
-            "$/progress",
-            json!({"id": self.id, "data": data}),
-        ));
+        self.notify("$/progress", json!({"id": self.id, "data": data}));
     }
 
-    /// Send a plugin → host notification (for example `assistant.delta`).
+    /// Send a plugin → host notification (for example `assistant.delta`), unless it is over the 1 MiB frame limit.
     pub fn notify(&self, method: &str, params: Value) {
-        let _ = self.out.send(wire::notification(method, params));
+        let line = wire::notification(method, params);
+        if wire::fits(&line) {
+            let _ = self.out.send(line);
+        }
     }
 }
 
@@ -120,6 +121,33 @@ impl Plugin {
             + 'static,
     {
         self.handle_typed("workflow.definitions", f)
+    }
+
+    /// Typed `mcpTool.call` handler (host ≥ 1.13.0). The manifest contributes `mcpTools`.
+    pub fn mcp_tool_call<F, Fut>(self, f: F) -> Self
+    where
+        F: Fn(crate::types::McpToolCallParams, Ctx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<crate::types::McpToolCallResult, PluginError>> + Send + 'static,
+    {
+        self.handle_typed("mcpTool.call", f)
+    }
+
+    /// Typed `command.run` handler (host ≥ 1.13.0). The manifest contributes `commands`.
+    pub fn command_run<F, Fut>(self, f: F) -> Self
+    where
+        F: Fn(crate::types::CommandRunParams, Ctx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<crate::types::CommandRunResult, PluginError>> + Send + 'static,
+    {
+        self.handle_typed("command.run", f)
+    }
+
+    /// Typed `canvas.check` handler (host ≥ 1.13.0). The manifest contributes `canvasCheck`.
+    pub fn canvas_check<F, Fut>(self, f: F) -> Self
+    where
+        F: Fn(crate::types::CanvasCheckParams, Ctx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<crate::types::CanvasCheckResult, PluginError>> + Send + 'static,
+    {
+        self.handle_typed("canvas.check", f)
     }
 
     pub async fn serve<R, W>(self, input: R, mut output: W) -> std::io::Result<()>
@@ -218,10 +246,14 @@ impl Plugin {
                                 Ok(json!({"ok":true, "uptimeS":started.elapsed().as_secs_f64()}))
                             }
                         };
-                        let line = match result {
+                        let mut line = match result {
                             Ok(value) => wire::result(&id, value),
                             Err(e) => wire::error(&id, -32000, &e.message, e.data()),
                         };
+                        if !wire::fits(&line) {
+                            let e = too_large();
+                            line = wire::error(&id, -32000, &e.message, e.data());
+                        }
                         let _ = out.send(line);
                         inflight.lock().await.remove(&key);
                     });

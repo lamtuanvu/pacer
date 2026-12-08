@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { MethodDef } from "./protocol";
+import { plannerSkills, plannerSkillsKeep } from "./agent-skill-protocol";
 
 export const PLANNER_INSTALL_FEATURE = "plannerInstallTransactions";
 const path = z.string().min(1).max(4096);
@@ -45,6 +46,10 @@ const env = z
     configEnv: z.record(z.string(), z.string()).optional(),
     mode: z.enum(["connect", "reconcile"]).optional(),
     skillFolder: path.optional(),
+    /** Skills enabled plugins contribute (protocol 1.13.0); the host has read and bounded each body. */
+    skills: plannerSkills.optional(),
+    /** Installed names of skills the host holds in place: not written, not removed. Sent only when a plugin is held. */
+    skillsKeep: plannerSkillsKeep.optional(),
   })
   .strict();
 export const plannerInstallParams = z

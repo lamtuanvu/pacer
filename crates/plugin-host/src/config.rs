@@ -41,6 +41,14 @@ pub struct PluginGrant {
     pub capabilities: Vec<String>,
     #[serde(default)]
     pub surfaces: Vec<String>,
+    #[serde(default, rename = "mcpTools")]
+    pub mcp_tools: Vec<String>,
+    #[serde(default)]
+    pub commands: Vec<String>,
+    #[serde(default, rename = "agentSkills")]
+    pub agent_skills: Vec<String>,
+    #[serde(default, rename = "canvasChecks")]
+    pub canvas_checks: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub policy: Option<bool>,
 }
@@ -54,8 +62,8 @@ impl PluginsConfig {
         let Some(grant) = self.installed.get(manifest.id.as_str()) else {
             return false;
         };
-        // The TS registry checks capability names and UI surface kinds; version is
-        // retained as audit data but is not part of coverage.
+        // The TS registry checks capability names, UI surface kinds and the names of tools,
+        // commands and skills; version is retained as audit data but is not part of coverage.
         if !manifest.capabilities.iter().all(|capability| {
             grant
                 .capabilities
@@ -67,6 +75,31 @@ impl PluginsConfig {
         let Ok(value) = serde_json::to_value(&manifest.contributes) else {
             return false;
         };
+        for (point, granted) in [
+            ("mcpTools", &grant.mcp_tools),
+            ("commands", &grant.commands),
+        ] {
+            let mut names = value[point].as_array().into_iter().flatten();
+            if !names.all(|item| granted.iter().any(|name| item["name"] == name.as_str())) {
+                return false;
+            }
+        }
+        let skills = value["agentSkill"]["skills"]
+            .as_array()
+            .into_iter()
+            .flatten();
+        if !skills.into_iter().all(|item| {
+            grant
+                .agent_skills
+                .iter()
+                .any(|name| item["name"] == name.as_str())
+        }) {
+            return false;
+        }
+        let kind = value["canvasCheck"]["kind"]["id"].as_str();
+        if kind.is_some_and(|kind| !grant.canvas_checks.iter().any(|name| name == kind)) {
+            return false;
+        }
         let Some(ui) = value.get("ui").and_then(Value::as_object) else {
             return true;
         };
@@ -97,5 +130,79 @@ mod tests {
         )
         .unwrap();
         assert!(configured.grant_covers(&manifest));
+    }
+
+    #[test]
+    fn a_grant_covers_tools_and_commands_by_name() {
+        let manifest = parse_manifest(serde_json::json!({"id":"fx-good","version":"1.0.0","publisher":"fixture","host":">=1.13.0","contributes":{"mcpTools":[{"name":"echo","description":"d","inputSchema":{"type":"object"}}],"commands":[{"name":"count","summary":"s"}]}})).unwrap();
+        for (grant, covers) in [
+            (serde_json::json!({}), false),
+            (serde_json::json!({"mcpTools":["echo"]}), false),
+            (
+                serde_json::json!({"mcpTools":["other"],"commands":["count"]}),
+                false,
+            ),
+            (
+                serde_json::json!({"mcpTools":["echo"],"commands":["count"]}),
+                true,
+            ),
+            (
+                serde_json::json!({"mcpTools":["echo","old"],"commands":["count"]}),
+                true,
+            ),
+        ] {
+            let mut grant = grant;
+            grant["version"] = "1.0.0".into();
+            grant["capabilities"] = serde_json::json!([]);
+            let configured: PluginsConfig =
+                serde_json::from_value(serde_json::json!({"installed":{"fx-good":grant}})).unwrap();
+            assert_eq!(configured.grant_covers(&manifest), covers, "{grant}");
+        }
+    }
+
+    #[test]
+    fn a_grant_covers_skills_by_name() {
+        let manifest = parse_manifest(serde_json::json!({"id":"fx-good","version":"1.0.0","publisher":"fixture","host":">=1.13.0","contributes":{"agentSkill":{"skills":[{"name":"design","description":"d","file":"design.md"},{"name":"review","description":"d","file":"review.md"}]}}})).unwrap();
+        for (names, covers) in [
+            (serde_json::json!([]), false),
+            (serde_json::json!(["design"]), false),
+            (serde_json::json!(["design", "other"]), false),
+            (serde_json::json!(["design", "review"]), true),
+            (serde_json::json!(["design", "review", "old"]), true),
+        ] {
+            let grant =
+                serde_json::json!({"version":"1.0.0","capabilities":[],"agentSkills":names});
+            let configured: PluginsConfig =
+                serde_json::from_value(serde_json::json!({"installed":{"fx-good":grant}})).unwrap();
+            assert_eq!(configured.grant_covers(&manifest), covers, "{names}");
+        }
+        // No grant field at all covers no skill.
+        let bare: PluginsConfig = serde_json::from_value(
+            serde_json::json!({"installed":{"fx-good":{"version":"1.0.0","capabilities":[]}}}),
+        )
+        .unwrap();
+        assert!(!bare.grant_covers(&manifest));
+    }
+
+    #[test]
+    fn a_grant_covers_canvas_checks_by_kind() {
+        let manifest = parse_manifest(serde_json::json!({"id":"fx-good","version":"1.0.0","publisher":"fixture","host":">=1.13.0","contributes":{"canvasCheck":{"kind":{"id":"design","title":"Design"}}}})).unwrap();
+        for (names, covers) in [
+            (serde_json::json!([]), false),
+            (serde_json::json!(["other"]), false),
+            (serde_json::json!(["design"]), true),
+            (serde_json::json!(["design", "old"]), true),
+        ] {
+            let grant =
+                serde_json::json!({"version":"1.0.0","capabilities":[],"canvasChecks":names});
+            let configured: PluginsConfig =
+                serde_json::from_value(serde_json::json!({"installed":{"fx-good":grant}})).unwrap();
+            assert_eq!(configured.grant_covers(&manifest), covers, "{names}");
+        }
+        let bare: PluginsConfig = serde_json::from_value(
+            serde_json::json!({"installed":{"fx-good":{"version":"1.0.0","capabilities":[]}}}),
+        )
+        .unwrap();
+        assert!(!bare.grant_covers(&manifest));
     }
 }

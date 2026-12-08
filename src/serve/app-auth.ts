@@ -3,9 +3,12 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import type { Ctx } from "../types";
 
-type RecordEntry = { hash: string; expiresAt: number };
+/** `terminal` marks a session made for one call from a terminal: short, and never slid to a month. */
+type RecordEntry = { hash: string; expiresAt: number; terminal?: true };
 type Store = "codes" | "sessions";
 export const SESSION_SECONDS = 30 * 86400;
+/** A terminal's call is one call: its session is good for two minutes and renewed by use, so a long call's later requests are not cut off. */
+export const TERMINAL_SESSION_SECONDS = 120;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export function safeEqual(a: string, b: string): boolean {
@@ -36,14 +39,15 @@ function write(ctx: Ctx, store: Store, records: RecordEntry[]): void {
   } finally { rmSync(temp, { force: true }); }
 }
 
-function create(ctx: Ctx, store: Store, seconds: number): string {
+function create(ctx: Ctx, store: Store, seconds: number, terminal = false): string {
   const value = randomBytes(32).toString("hex");
-  write(ctx, store, [...read(ctx, store), { hash: hash(value), expiresAt: ctx.now + seconds }]);
+  write(ctx, store, [...read(ctx, store), { hash: hash(value), expiresAt: ctx.now + seconds, ...(terminal ? { terminal: true as const } : {}) }]);
   return value;
 }
 
 export const createCode = (ctx: Ctx): string => create(ctx, "codes", 60);
-export const createSession = (ctx: Ctx): string => create(ctx, "sessions", SESSION_SECONDS);
+export const createSession = (ctx: Ctx, o: { terminal?: boolean } = {}): string =>
+  o.terminal ? create(ctx, "sessions", TERMINAL_SESSION_SECONDS, true) : create(ctx, "sessions", SESSION_SECONDS);
 
 export function redeemCode(ctx: Ctx, code: string): boolean {
   const records = read(ctx, "codes"), digest = hash(code);
@@ -58,8 +62,21 @@ export function checkSession(ctx: Ctx, value: string): boolean {
   const records = read(ctx, "sessions"), digest = hash(value);
   const record = records.find(r => safeEqual(r.hash, digest));
   if (!record) return false;
+  if (record.terminal) {
+    // Renewed by use, for two minutes at a time and at most every minute.
+    if (record.expiresAt - ctx.now < TERMINAL_SESSION_SECONDS / 2) { record.expiresAt = ctx.now + TERMINAL_SESSION_SECONDS; write(ctx, "sessions", records); }
+    return true;
+  }
   // Slide the expiry at most once a day so ordinary requests don't rewrite the file.
   if (record.expiresAt - ctx.now < SESSION_SECONDS - 86400) { record.expiresAt = ctx.now + SESSION_SECONDS; write(ctx, "sessions", records); }
+  return true;
+}
+
+/** Ends one session (a terminal's own, when its call is done); false when it was not there. */
+export function endSession(ctx: Ctx, value: string): boolean {
+  const digest = hash(value), records = read(ctx, "sessions"), kept = records.filter(r => !safeEqual(r.hash, digest));
+  if (kept.length === records.length) return false;
+  write(ctx, "sessions", kept);
   return true;
 }
 

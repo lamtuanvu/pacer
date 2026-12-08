@@ -1871,6 +1871,7 @@ version = "0.7.0"
 dependencies = [
  "pacer-plugin-agent-session-protocol",
  "pacer-plugin-assistant-protocol",
+ "pacer-plugin-contribution-protocol",
  "pacer-plugin-decision-protocol",
  "pacer-plugin-exec-protocol",
  "pacer-plugin-hosts-protocol",
@@ -1920,6 +1921,16 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "pacer-plugin-contribution-protocol"
+version = "0.1.0"
+dependencies = [
+ "regress",
+ "serde",
+ "serde_json",
  "uuid",
 ]
 

@@ -1,0 +1,14 @@
+{
+  "id": "fx-tools",
+  "version": "1.0.0",
+  "publisher": "pacer-conformance",
+  "host": ">=1.13.0",
+  "entry": "main.ts",
+  "capabilities": [],
+  "contributes": {
+    "mcpTools": [{ "name": "echo", "description": "Echo the input", "inputSchema": { "type": "object" } }],
+    "commands": [{ "name": "echo", "summary": "Echo the arguments" }],
+    "canvasCheck": { "kind": { "id": "fx-kind", "title": "Fixture kind" } },
+    "agentSkill": { "skills": [{ "name": "echo", "description": "Use the echo tool", "file": "skills/echo.md" }] }
+  }
+}

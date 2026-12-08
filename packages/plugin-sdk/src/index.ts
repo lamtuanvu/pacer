@@ -7,11 +7,19 @@ import {POLICY_REDACTION_METADATA_FEATURE} from "./policy";
 import { createFileSystem } from "./fs";
 import { createHttp, type Request as HttpRequest, type Response as HttpResponse } from "./http";
 import { createHosts } from "./hosts";
+import { createTrees } from "./trees";
+export type { Tree, TreeEntry, TreeListPage } from "./trees";
 export type { HostFetchInput } from "./hosts";
 export type { AgentIdentityInput, AgentIdentityPlan, AttachmentMetadata, AttachmentRef, AgentVersion, AgentSessionCapabilities, AgentDelegationControl, AgentSessionPrepare, AgentSessionLaunch, AgentAttachmentInput, AgentAttachmentDelivery } from "./agent-session";
 export type {HostRunnerScript,HostRunnerSession,HostRunnerRequest,HostRunnerRunInput,HostRunnerRunResult,HostRunnerFetchResult} from "./host-runner";
 export { executorAvailableHandler } from "./executor";
 export type { ExecutorAvailableInput, ExecutorAvailableResult, ExecutorAvailableHandler, ExecutorOrcaRunInput, ExecutorOrcaDisposition } from "./executor";
+export { mcpToolCall, commandRun, canvasCheck } from "./contributions";
+export type {
+  PluginCaller, McpToolDeclaration, CommandDeclaration, CanvasCheckDeclaration, AgentSkillDeclaration,
+  McpToolCallParams, McpToolCallResult, McpToolCallHandler, CommandRunParams, CommandRunResult, CommandRunHandler,
+  CanvasViewport, CanvasTheme, CanvasCheckParams, CanvasFinding, CanvasCheckResult, CanvasCheckHandler,
+} from "./contributions";
 export { workflowDefinitions } from "./workflow";
 export type {
   WorkflowDefinitionsParams, WorkflowDefinitionEntry, WorkflowDefinitionsResult, WorkflowDefinitionsHandler,
@@ -19,7 +27,8 @@ export type {
 
 export interface PluginManifest {
   id: string; version: string; publisher: string; host: string;
-  contributes?: Record<string, Record<string, unknown>>;
+  /** `mcpTools` and `commands` are arrays (protocol 1.13.0); every other contribution is an object. */
+  contributes?: Record<string, Record<string, unknown> | unknown[]>;
   capabilities?: { name: string; scopes?: string[] }[];
   entry?: string; reentrant?: boolean; tier?: "free" | "commercial";
 }
@@ -28,6 +37,8 @@ export interface HostClient extends ObservationClient {
   fs: ReturnType<typeof createFileSystem>;
   /** Present in the current SDK runtime; optional for older mock/SDK clients. */
   hosts?: ReturnType<typeof createHosts>;
+  /** Directory trees granted to the current call (`fs.tree`, host >= 1.13.0). Present in the current SDK runtime. */
+  trees?: ReturnType<typeof createTrees>;
   http(request:HttpRequest):Promise<HttpResponse>;
   secrets: { present(ref:string):Promise<boolean> };
   call<T = unknown>(method: string, params?: unknown): Promise<T>;
@@ -78,7 +89,7 @@ export class PluginError extends Error {
   }
 }
 
-export const PROTOCOL = "1.12.0";
+export const PROTOCOL = "1.13.0";
 const HELLO = "plugin.hello", CANCEL = "$/cancel";
 type Json = Record<string, unknown>;
 
@@ -220,6 +231,7 @@ export async function serve(o: ServeOptions): Promise<void> {
         negotiated:()=>negotiatedFeatures.has("fileWriteChunks"),
         fits:(method,params)=>Buffer.byteLength(JSON.stringify({jsonrpc:"2.0",id:`p${nextId}`,method,params,...(meta?{_meta:meta}:{})})+"\n")<=1048576}),
       hosts: createHosts(call),
+      trees: createTrees(call),
       http: createHttp({call, cleanupCall:(method,params)=>call(method,params,true), signal,
         negotiated:()=>negotiatedFeatures.has("httpBodyChunks"),
         fits:(method,params)=>Buffer.byteLength(JSON.stringify({jsonrpc:"2.0",id:`p${nextId}`,method,params,...(meta?{_meta:meta}:{})})+"\n")<=1048576}),

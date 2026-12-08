@@ -8,8 +8,11 @@ export const WORKFLOW_DEFINITIONS_DEADLINE_MS = 10_000;
 /** At most one workflow per page. */
 export const WORKFLOW_DEFINITIONS_PAGE_SIZE = 1;
 
-const workflowName = z.string().min(1).max(64).regex(
-  /^[a-z0-9][a-z0-9_-]*$/,
+/** Workflow names: lowercase letters, digits, hyphens and underscores, 1-64 characters. */
+export const WORKFLOW_NAME_GRAMMAR = /^[a-z0-9][a-z0-9_-]*$/;
+export const WORKFLOW_NAME_MAX = 64;
+const workflowName = z.string().min(1).max(WORKFLOW_NAME_MAX).regex(
+  WORKFLOW_NAME_GRAMMAR,
   "workflow name is lowercase letters, digits, hyphens and underscores",
 );
 

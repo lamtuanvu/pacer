@@ -13,7 +13,7 @@ import { routes } from "../../router";
 import { ErrorMessage } from "../task-shared";
 import { useResource, Feedback } from "./shared";
 import { usePluginToggle } from "./Plugins";
-import { pluginIcon, pluginAdditions, capabilityWords, isNativeSiblingMissing, pluginCardTone, pluginPresentation, pluginStatus } from "./plugin-presentation";
+import { pluginIcon, pluginAdditions, capabilityWords, accessWords, isNativeSiblingMissing, pluginCardTone, pluginPresentation, pluginStatus } from "./plugin-presentation";
 import { usePluginSettingsStyles } from "./plugin-styles";
 import { PageHead } from "../../shell/slots";
 const places = [["Settings pages", "Listed under Extend, marked “plugin”"], ["Activity bar", "Icons under Plugins on the left"], ["Side panels", "Sections on the left, tabs on the right"], ["Routing engines", "A choice method in Dispatcher"], ["Usage readers", "Budgets for more agents"]];
@@ -36,13 +36,13 @@ export function PluginsPage({ initialData, initialSurfaces }: { initialData?: {p
       {!resource.data && !resource.error && <Skeleton layout="settings" label="Loading plugins…"/>}<ErrorMessage error={resource.error}/>
       {resource.data?.plugins.length === 0 && <p>No plugins installed.</p>}
       {resource.data?.plugins.map(plugin => {
-        const presentation = pluginPresentation(plugin), adds = pluginAdditions(plugin), may = capabilityWords(plugin), page = plugin.enabled && surfaces.some(s => s.plugin === plugin.id && s.surface === "settings" && s.visible);
+        const presentation = pluginPresentation(plugin), adds = pluginAdditions(plugin), may = accessWords(plugin), page = plugin.enabled && surfaces.some(s => s.plugin === plugin.id && s.surface === "settings" && s.visible);
         const status = pluginStatus(plugin), cardTone = pluginCardTone(plugin), missingNative = isNativeSiblingMissing(plugin);
         return <article key={plugin.id} className={`pc-plugin-card${cardTone === "bad" ? " pc-plugin-card--bad" : cardTone === "attention" ? " pc-plugin-card--attention" : ""}`} aria-label={presentation.name}>
           <span className="pc-plugin-card__icon" aria-hidden="true"><Icon name={pluginIcon(plugin.id,surfaces ?? [])}/></span>
           <div className="pc-plugin-card__copy"><div className="pc-plugin-card__name"><b>{presentation.name}</b><span className="pc-settings-board__caption">{[plugin.version, plugin.publisher].filter(Boolean).join(" · ")}</span>{plugin.bundled && <Pill tone="neutral">Built in</Pill>}{status && <Pill tone={status.tone}>{status.label}</Pill>}</div>
             {presentation.description && <p className="pc-plugin-card__description">{presentation.description}</p>}
-            {plugin.error && <span className={missingNative ? "pc-settings-board__caption" : "pc-plugin-card__error"}>{plugin.error}</span>}
+            {plugin.state === "needs_grant" ? <span className="pc-settings-board__caption">Needs your permission before it can run; turning it on lists what it asks for.</span> : plugin.error && <span className={missingNative ? "pc-settings-board__caption" : "pc-plugin-card__error"}>{plugin.error}</span>}
             {<div className="pc-plugin-tags"><span className="pc-settings-board__caption">Adds</span>{!adds.length && <span className="pc-plugin-tag">No additional views</span>}{adds.map(text => <span key={text} className="pc-plugin-tag">{text}</span>)}</div>}
             {<div className="pc-plugin-tags"><span className="pc-settings-board__caption">May</span>{!may.length && <span className="pc-plugin-tag pc-plugin-tag--outlined">No additional access</span>}{may.map(text => <span key={text} className="pc-plugin-tag pc-plugin-tag--outlined">{text}</span>)}</div>}
             {reports[plugin.id] && <p role="status">{reports[plugin.id]}</p>}

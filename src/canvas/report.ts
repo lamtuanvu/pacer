@@ -2,26 +2,22 @@
 // PACER_HOME/canvas/reports (0600 in 0700 directories, SEC-7) for later checks. The request goes over client control as an
 // internal action (nobody can make one through client.control.request); the report comes back over its own upload route,
 // because an operation's body may not be that large (SEC-4). Runs in the service's main thread, where the pages connect.
-import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
-import { dirname, join, posix } from "node:path";
+import { readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { clientControl, type ReportAction } from "../clients/control";
 import { CoreError } from "../core/errors";
 import { writeJsonAtomic } from "../fsutil";
 import { publish } from "../link/publish";
 import type { Ctx } from "../types";
-import { readIndexFile, resolveInProject } from "./files";
+import { keyer } from "./report-key";
 import { forgetStored, pruneBytes } from "./stored";
 import { layoutReportSchema, REPORT_MAX_BYTES, REPORT_TIMEOUT_MS, REPORT_UNCLAIMED_MS, reportUploadSchema, type LayoutReport } from "./report-schema";
 import { projectState, type BoardState } from "./scan";
-import { getProject, viewIndex } from "./store";
+import { getProject } from "./store";
 import { BASE_VIEW } from "./views";
 
 export { REPORT_MAX_BYTES, REPORT_MAX_ELEMENTS, REPORT_TIMEOUT_MS, type LayoutReport, type ReportElement } from "./report-schema";
 
-/** Part of every report's key: raise it when the same board would be reported differently. */
-const REPORT_VERSION = 1;
-const ASSET_FILES_MAX = 10_000;
 /** Stored reports (and screenshots) per board; the oldest go first. */
 const KEEP = 24;
 
@@ -31,31 +27,6 @@ export interface ReportOptions { view?: string; viewport: Viewport; theme: Theme
 
 export const unavailable = (reason: "no_renderer" | "timeout" | "report_failed" | "screenshot_failed", hint: string) => new CoreError("unavailable", reason, hint, { reason });
 
-/** What the shared files of a view look like now: each file's identity, size and change times, so a change always shows. */
-function assetsDigest(root: string, dirs: Iterable<string>): string {
-  const digest = createHash("sha256");
-  let files = 0;
-  const walk = (dir: string, rel: string) => {
-    let names: string[];
-    try { names = readdirSync(dir).sort(); } catch { return; }
-    for (const name of names) {
-      const path = join(dir, name), st = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-      if (st?.isDirectory()) walk(path, `${rel}/${name}`);
-      else if (st?.isFile()) {
-        if (++files > ASSET_FILES_MAX) throw new CoreError("too_large", `a board render is limited to projects with ${ASSET_FILES_MAX} shared files`);
-        digest.update(JSON.stringify([`${rel}/${name}`, ...[st.ino, st.size, st.mtimeNs, st.ctimeNs].map(String)]));
-      }
-    }
-  };
-  for (const name of dirs) {
-    const rel = posix.normalize(name.replace(/\\/g, "/")).replace(/\/+$/, "");
-    if (!rel || rel === ".") continue; // never served (canvas-preview-routes.ts)
-    let dir: string;
-    try { dir = resolveInProject(root, rel); } catch { continue; }
-    walk(dir, rel);
-  }
-  return digest.digest("hex");
-}
 
 /** A board as it is now, and the key of its reports: its content and everything else that decides how it renders. */
 export function reportKey(ctx: Ctx, projectId: string, board: string, view: string = BASE_VIEW): { key: string; board: BoardState & { hash: string }; token: string } {
@@ -64,9 +35,7 @@ export function reportKey(ctx: Ctx, projectId: string, board: string, view: stri
   const found = state.boards.find(b => b.id === board && b.view === view), root = state.views.find(v => v.view === view)?.root;
   if (!found || !root) throw new CoreError("not_found", `unknown board ${board} in view ${view}`);
   if (found.hash === null) throw new CoreError("invalid_input", `${found.file} is ${found.problem === "too_large" ? "too large" : "missing"}, so it has no layout`);
-  const read = readIndexFile(root), index = read.ok ? read.index : viewIndex(ctx, projectId, view);
-  const assets = assetsDigest(root, new Set([index?.assets ?? "system", "system"]));
-  const key = createHash("sha256").update(JSON.stringify([REPORT_VERSION, found.file, found.hash, assets])).digest("hex");
+  const key = keyer(ctx, projectId, v => state.views.find(x => x.view === v)?.root)(view, found.file, found.hash);
   return { key, board: found as BoardState & { hash: string }, token: state.project.token };
 }
 
@@ -124,6 +93,9 @@ export async function requestReport(ctx: Ctx, projectId: string, board: string, 
   }
   return made;
 }
+
+/** How many pages that show this project's canvas are connected, as far as is known. */
+export const connectedPages = (ctx: Ctx, projectId: string): number => clientControl(ctx.pacerHome).reportPages(projectId).length;
 
 function render(ctx: Ctx, job: Pending, timeoutMs: number, unclaimedMs: number): Promise<{ path: string; report: LayoutReport }> {
   const broker = clientControl(ctx.pacerHome), start = Date.now(), project = job.projectId;

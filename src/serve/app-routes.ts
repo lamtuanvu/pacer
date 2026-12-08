@@ -3,7 +3,7 @@ import tokens from "../../app/src/ds/tokens.css" with { type: "text" };
 import { extname } from "node:path";
 import { APP_FILES } from "../app/assets.generated";
 import type { Ctx } from "../types";
-import { createSession, redeemCode, SESSION_SECONDS } from "./app-auth";
+import { createSession, redeemCode, SESSION_SECONDS, TERMINAL_SESSION_SECONDS } from "./app-auth";
 
 export const APP_HEADERS = {
   "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -40,8 +40,8 @@ export function appPage(message: string, status: number): Response {
 }
 
 /** Shared cookie policy for the browser code flow and desktop bearer exchange. */
-export function sessionCookie(ctx: Ctx): string {
-  return `pacer_session=${createSession(ctx)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}`;
+export function sessionCookie(ctx: Ctx, o: { terminal?: boolean } = {}): string {
+  return `pacer_session=${createSession(ctx, o)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${o.terminal ? TERMINAL_SESSION_SECONDS : SESSION_SECONDS}`;
 }
 
 /** Authentication is enforced by the HTTP server before static routes are called. */

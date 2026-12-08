@@ -146,7 +146,7 @@ function runLoops(): void {
   loop("canvas", 15_000, 1500, c => canvasDeliveryTick(c, spawn));
   // Design canvas: board file changes become revisions and entity events.
   // A publish report with errors makes the watcher re-emit the change on its next scan.
-  canvasWatcher = startCanvasWatcher(fresh, events => publish(fresh(), events));
+  canvasWatcher = startCanvasWatcher(fresh, events => publish(fresh(), events), project => report({ type: "canvas", project }));
 }
 
 type WorkerMessage = WorkerInit | { type: "stop" };

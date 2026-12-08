@@ -26,7 +26,17 @@ export interface WriteNative {
   renameAt(from: number, old: string, to: number, name: string): void;
   linkAt(from: number, old: string, to: number, name: string): void;
   unlinkAt(fd: number, name: string | Uint8Array, directory: boolean): void;
+  /** Inode and link count of a name, looked up in one call without following a link. */
+  statAt(fd: number, name: string): { ino: bigint; links: number };
   entries(fd: number): Iterable<Buffer>;
+  /** Entries with their `d_type`; 0 when the file system does not report one. */
+  dirents(fd: number): Iterable<{ name: Buffer; type: number }>;
+}
+/** The libc functions that differ by platform. On Intel Macs the plain names use the old 32-bit inode layouts. */
+export function libcNames(platform: string, arch: string): { fdopendir: string; readdir: string; stat: string } {
+  const suffix = platform === "darwin" && arch === "x64" ? "$INODE64" : "";
+  // `statx` has one layout on every Linux architecture, and older glibc exports no `fstatat`.
+  return { fdopendir: `fdopendir${suffix}`, readdir: `readdir${suffix}`, stat: platform === "darwin" ? `fstatat${suffix}` : "statx" };
 }
 let cached: WriteNative | undefined;
 export function writeNative(): WriteNative {
@@ -63,6 +73,7 @@ export function writeNative(): WriteNative {
       "system descriptor library unavailable",
     );
   const errnoName = mac ? "__error" : "__errno_location";
+  const names = libcNames(process.platform, process.arch);
   const lib = dlopen(path, {
     openat: { args: [F.i32, F.ptr, F.i32, F.u32], returns: F.i32 },
     mkdirat: { args: [F.i32, F.ptr, F.u32], returns: F.i32 },
@@ -70,8 +81,8 @@ export function writeNative(): WriteNative {
     linkat: { args: [F.i32, F.ptr, F.i32, F.ptr, F.i32], returns: F.i32 },
     unlinkat: { args: [F.i32, F.ptr, F.i32], returns: F.i32 },
     dup: { args: [F.i32], returns: F.i32 },
-    fdopendir: { args: [F.i32], returns: F.ptr },
-    readdir: { args: [F.ptr], returns: F.ptr },
+    [names.fdopendir]: { args: [F.i32], returns: F.ptr },
+    [names.readdir]: { args: [F.ptr], returns: F.ptr },
     closedir: { args: [F.ptr], returns: F.i32 },
     close: { args: [F.i32], returns: F.i32 },
     [errnoName]: { args: [], returns: F.ptr },
@@ -84,6 +95,18 @@ export function writeNative(): WriteNative {
   const checked = (r: number) => {
     if (r < 0) fail();
     return r;
+  };
+  // Bound on first use: a libc without it still serves every other call.
+  let statLib: any;
+  const statSymbol = (): any => {
+    try {
+      statLib ??= dlopen(path, { [names.stat]: mac
+        ? { args: [F.i32, F.ptr, F.ptr, F.i32], returns: F.i32 }
+        : { args: [F.i32, F.ptr, F.i32, F.u32, F.ptr], returns: F.i32 } });
+    } catch {
+      throw new CoreError("capability_denied", "system file lookup unavailable");
+    }
+    return statLib.symbols[names.stat];
   };
   cached = {
     openAt(fd, name, flags, mode = 0) {
@@ -109,9 +132,19 @@ export function writeNative(): WriteNative {
         sys.unlinkat(fd, ptr(bytes), directory ? (mac ? 0x80 : 0x200) : 0),
       );
     },
+    statAt(fd, name) {
+      const bytes = cstr(name), out = Buffer.alloc(256), call = statSymbol();
+      // AT_SYMLINK_NOFOLLOW; statx also takes the basic-fields mask.
+      checked(mac ? call(fd, ptr(bytes), ptr(out), 0x20) : call(fd, ptr(bytes), 0x100, 0x7ff, ptr(out)));
+      return mac ? { ino: out.readBigUInt64LE(8), links: out.readUInt16LE(6) }
+        : { ino: out.readBigUInt64LE(32), links: out.readUInt32LE(16) };
+    },
     *entries(fd) {
+      for (const { name } of this.dirents(fd)) yield name;
+    },
+    *dirents(fd) {
       const duplicate = checked(sys.dup(fd));
-      const directory = sys.fdopendir(duplicate);
+      const directory = sys[names.fdopendir](duplicate);
       if (!directory) {
         const error = errno()[0];
         if (sys.close(duplicate) < 0)
@@ -122,7 +155,7 @@ export function writeNative(): WriteNative {
       try {
         for (;;) {
           errno()[0] = 0;
-          const entry = sys.readdir(directory);
+          const entry = sys[names.readdir](directory);
           if (!entry) {
             if (errno()[0]) fail();
             break;
@@ -140,7 +173,7 @@ export function writeNative(): WriteNative {
             throw new CoreError("capability_denied", "invalid directory name");
           const name = Buffer.from(bytes.subarray(0, end));
           if (!name.equals(Buffer.from(".")) && !name.equals(Buffer.from("..")))
-            yield name;
+            yield { name, type: header.getUint8(offset - 1) };
         }
       } finally {
         if (sys.closedir(directory) < 0)

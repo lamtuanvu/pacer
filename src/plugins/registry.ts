@@ -15,21 +15,27 @@ import { prepareHttpAuthority } from "./http-authority";
 import { spawn as nodeSpawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, normalize } from "node:path";
 import { appendActivity } from "../activity/log";
 import { CoreError } from "../core/errors";
 import { publish } from "../link/publish";
 import type { Ctx } from "../types";
 import { forgetSettings, readPluginSettings } from "./settings";
+import { GRANT_NAME_LISTS } from "../config/strategy";
 import { type PluginGrant, pluginsConfig, setPluginDisabled, setPluginGrant } from "./config";
 import { answerCapability, appendPluginLog } from "./host";
+import { setPlannerTools } from "./tool-consent";
+import { TOOL_METHODS } from "./tools-protocol";
+import type { AgentSkillContribution } from "./agent-skill-protocol";
 import { forwardAssistantDelta } from "../assistant/delta";
 import { answersTurn, openAssistantTurn, type AssistantToolTurn } from "../assistant/turn-tools";
 import { hostRangeAccepts, readManifestFile } from "./manifest";
 import { prepareStateAuthority } from "./usage-state";
 import { prepareWriteAuthority } from "./capability-write";
 import { prepareFilesystemAuthority } from "./capability-fs";
+import { prepareTreeAuthority } from "./capability-tree";
+import { TREE_METHODS } from "./tree-protocol";
 import { minimalEnvironment, prepareSpawnAuthority } from "./capability-spawn";
 import { CallAdmission, SESSION_STREAM_SLOTS, SerialCalls } from "./admission";
 import { CallAuthority, createCallAuthority, type CallResources, type HostOperationResource } from "./authority";
@@ -41,7 +47,7 @@ import { PluginProcess, type CapabilityTransport, type SpawnSpec } from "./proce
 import { ResultStaging } from "./result-staging";
 import { MAX_LINE_BYTES } from "./lines";
 import { PLANNER_INSTALL_FEATURE } from "./planner-protocol";
-import { EXTENSION_METHODS, HELLO_METHOD, NOTIFICATIONS, uiOf, parseViewDocument, parseStatusItemDocument, type ViewDocument, PLUGIN_ID, PLUGIN_PROTOCOL_MAJOR, PLUGIN_PROTOCOL_VERSION, type PluginManifest, type PluginState, helloResult, RESULT_CHUNK_METHOD, resultChunkParams, chunkedResult } from "./protocol";
+import { EXTENSION_METHODS, methodPoint, HELLO_METHOD, NOTIFICATIONS, uiOf, parseViewDocument, parseStatusItemDocument, type ViewDocument, PLUGIN_ID, PLUGIN_PROTOCOL_MAJOR, PLUGIN_PROTOCOL_VERSION, type PluginManifest, type PluginState, helloResult, RESULT_CHUNK_METHOD, resultChunkParams, chunkedResult } from "./protocol";
 import { workflowDefinitionsReplyFits } from "./workflow-protocol";
 import type { BundledPlugin } from "./types";
 import { inspectBundledNativeExecutable, nativeSiblingRefusal } from "./native-bundled";
@@ -115,6 +121,8 @@ const NATIVE_PLANNER_COMMAND_METHODS = ["capability.planner.run", "capability.pr
 const NATIVE_PLANNER_PRIOR_METHOD = "capability.planner.readPriorRange";
 /** Issued file writes stay with Core's write broker; oversized chunked writes are not carried. */
 const NATIVE_WRITE_METHODS = ["capability.fs.write", "capability.fs.mkdir", "capability.fs.remove"];
+/** A call's directory trees stay pinned in Core, which answers every request for them. */
+const NATIVE_TREE_METHODS = Object.keys(TREE_METHODS);
 /** Core holds the Orca attempt session, so every Orca effect of an attempt call is answered by Core. */
 const NATIVE_ORCA_METHODS = Object.keys(ORCA_CAPABILITY_METHODS);
 /** A detached stop, inspection or remote stop grant stays in Core, which consumes it once as flag-off does. */
@@ -134,16 +142,33 @@ export function surfaceKinds(m: PluginManifest | null): SurfaceKind[] {
   const ui = m ? uiOf(m) : null;
   return ui ? KINDS.filter(k => ui[k].length > 0) : [];
 }
+/** Contribution points whose value is an object; `mcpTools` and `commands` are lists and need their own selection. */
+type ObjectContributionPoint = Exclude<keyof PluginManifest["contributes"], "mcpTools" | "commands">;
+
 /** Workflow names a manifest contributes (consent covers each name; adding one asks again). */
 export function workflowNames(m: PluginManifest | null): string[] {
   const raw = m?.contributes.workflow;
   return raw ? Object.keys(raw).sort() : [];
 }
+/**
+ * Names a manifest contributes that the grant lists one by one. Only a new name asks again: a changed description or
+ * schema gives a plugin no more say than the results its tools already return, and asking at every edit teaches people
+ * to agree unread.
+ */
+export function consentNames(m: PluginManifest | null): Record<typeof GRANT_NAME_LISTS[number], string[]> {
+  const names = (list: readonly { name: string }[] | undefined) => (list ?? []).map(item => item.name).sort();
+  const kind = m?.contributes.canvasCheck?.kind.id;
+  return { workflows: workflowNames(m), mcpTools: names(m?.contributes.mcpTools), commands: names(m?.contributes.commands), agentSkills: names(m?.contributes.agentSkill?.skills), canvasChecks: kind ? [kind] : [] };
+}
+/** The lists that name something. */
+const namedLists = (names: ReturnType<typeof consentNames>) =>
+  Object.fromEntries(GRANT_NAME_LISTS.filter(field => names[field].length).map(field => [field, names[field]])) as Partial<typeof names>;
+const CONSENT_WORDS = { workflows: "workflow", mcpTools: "tool", commands: "command", agentSkills: "skill", canvasChecks: "design checks of canvas kind" };
 const grantCovers = (m: PluginManifest, g: PluginGrant | null | undefined) =>
   g != null
   && m.capabilities.every(c => g.capabilities.includes(c.name))
   && surfaceKinds(m).every(k => (g.surfaces ?? []).includes(k))
-  && workflowNames(m).every(name => (g.workflows ?? []).includes(name));
+  && GRANT_NAME_LISTS.every(field => consentNames(m)[field].every(name => (g[field] ?? []).includes(name)));
 /**
  * The native owner pins commands by absolute argv[0] and matches plugin spawns by
  * its file name, so a bare name must resolve to a path ending in that name. A
@@ -174,10 +199,27 @@ interface Entry {
   authorities: Map<string, CallAuthority>;
   readOwner?:ReadOwner;subscription?:EventSubscription;observationFingerprint?:string;processObservationFingerprint?:string;
   crashes: number[]; nextStartAt: number; stopping: boolean;
+  /** The reset marker (see `resetMarker`) when this entry went `failing`: another process's later `enable` changes it. */
+  failedAtReset?: string | null | undefined;
   invalidatedAt: number; invalidatePending: string | null | undefined; invalidateTimer?: ReturnType<typeof setTimeout>; lastInvalidLog: Map<string, number>; renders: Map<string, number[]>; actions: number[]; inflight: Set<string>; cache: Map<string, { document: ViewDocument; at: number; ttlS: number }>;
   plannerFingerprint?:string;plannerRetirement?:Promise<void>;plannerGenerationFailure?:unknown;
   generation?: ClassifierGeneration; processGeneration?: ClassifierGeneration;
   generationTail?: Promise<void>; generationFailure?: unknown; retiringGeneration?: boolean;
+}
+/** A tool or command result within the protocol's shape and serialized-size limits, on either host. */
+function checkedToolResult<T>(ctx: Ctx, id: string, method: string, result: unknown): T {
+  const checked = TOOL_METHODS[method]!.result.safeParse(result);
+  if (checked.success) return checked.data as T;
+  const issue = checked.error.issues[0];
+  const reason = `${issue?.path.join(".") || "result"}: ${issue?.message ?? "invalid"}`;
+  appendPluginLog(ctx, id, "stderr", `invalid ${method} result: ${reason}`);
+  throw new CoreError("plugin_refused", `plugin ${id} returned an invalid ${method} result (${reason})`);
+}
+/** A plugin process serves every later caller, so it never keeps the work grant of the call that started it. */
+function withoutCallerGrant(ctx: Ctx): Ctx {
+  if (!ctx.env.PACER_WORK_GRANT) return ctx;
+  const { PACER_WORK_GRANT: _grant, PACER_ROLE: _role, PACER_TASK_ID: _task, ...env } = ctx.env;
+  return { ...ctx, env };
 }
 function freezeSnapshot<T>(value: T): T {
   if (value !== null && typeof value === "object") {
@@ -189,6 +231,33 @@ function freezeSnapshot<T>(value: T): T {
 const ENABLED: ReadonlySet<PluginState> = new Set(["idle", "starting", "ready"]);
 const MAX_CACHE_ENTRIES = 64;
 const CRASH_WINDOW_S = 60, CRASH_LIMIT = 3, MAX_BACKOFF_MS = 30_000, HELLO_DEADLINE_MS = 10_000;
+
+/**
+ * `enable` is the person's reset of a failing plugin, and the CLI runs it in its own process, whose registry is not the
+ * service's. A successful enable writes a new marker here; the registry that holds the plugin `failing` sees the marker
+ * change at its next refresh and resets it. A marker that did not change resets nothing, so refreshes and polls never do.
+ */
+const resetMarkerPath = (ctx: Ctx, id: string) => join(ctx.pacerHome, "plugin-resets", id);
+/** The marker's value; `null` when there is none (a missing file); `undefined` when it cannot be read, which resets nothing. */
+function resetMarker(ctx: Ctx, id: string): string | null | undefined {
+  const path = resetMarkerPath(ctx, id);
+  try {
+    if (!lstatSync(path).isFile()) return undefined; // a link or anything else at the path is not a marker
+    return readFileSync(path, "utf8");
+  } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined; }
+}
+/** A temporary file and a rename, so a link at the path is replaced, never followed (SEC-7). Throws when the marker cannot be written. */
+function writeResetMarker(ctx: Ctx, id: string): void {
+  const path = resetMarkerPath(ctx, id), tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    mkdirSync(join(ctx.pacerHome, "plugin-resets"), { recursive: true, mode: 0o700 });
+    writeFileSync(tmp, randomUUID(), { flag: "wx", mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (error) {
+    try { rmSync(tmp, { force: true }); } catch { /* nothing to remove */ }
+    throw new CoreError("unavailable", `plugin ${id} was enabled here, but the service could not be told to reset it: ${error instanceof Error ? error.message : String(error)}`, "Enable it again, or enable it in the app.");
+  }
+}
 
 export class PluginRegistry {
   private readonly hostLeases = new HostLeaseBroker({ validate: (lease, authority) => this.validateHostLease(lease, authority) });
@@ -1684,6 +1753,7 @@ export class PluginRegistry {
   private setState(ctx: Ctx, e: Entry, state: PluginState, error: string | null = null): void {
     if (e.state === state && e.error === error) return;
     e.state = state; e.error = error;
+    if (state === "failing") e.failedAtReset = resetMarker(ctx, e.id);
     if (state === "disabled" || state === "needs_grant" || state === "refused" || state === "failing") { e.cache.clear(); e.nativeUiRevision++; }
     if (ctx.readOnly) return; // Passive usage must not create durable plugin event storage.
     // A transient `starting` is never published: it is immediately followed by `ready`,
@@ -1717,6 +1787,11 @@ export class PluginRegistry {
     const seen = new Set<string>();
     const apply = (e: Entry, refusal: string | null, grant: PluginGrant | null) => {
       seen.add(e.id);
+      // Another process enabled it since it began failing: that is the person's reset.
+      // With the native plugin host the Rust owner keeps its own failing mark, which only an enable through the service clears: a
+      // marker written by another process must not make Core think the plugin can answer while the owner refuses it.
+      const marker = e.state === "failing" && !ctx.env.PACER_HOST_SOCKET ? resetMarker(ctx, e.id) : undefined;
+      if (marker !== undefined && e.failedAtReset !== undefined && marker !== e.failedAtReset) { e.crashes = []; e.nextStartAt = 0; e.state = "idle"; }
       if (refusal) { this.retireObservations(e);void this.stop(e); this.setState(ctx, e, "refused", refusal); return; }
       const m = e.manifest!;
       if(Object.hasOwn(m.contributes,"policy")||m.capabilities.some(c=>c.name==="tasks.read"||c.name==="events.subscribe")) {
@@ -1745,7 +1820,7 @@ export class PluginRegistry {
         const parts = [
           ...m.capabilities.map(c => c.name),
           ...surfaceKinds(m).map(k => `${k} surfaces`),
-          ...workflowNames(m).map(name => `workflow ${name}`),
+          ...GRANT_NAME_LISTS.flatMap(field => consentNames(m)[field].map(name => `${CONSENT_WORDS[field]} ${name}`)),
         ];
         this.retireObservations(e); void this.stop(e);
         this.setState(ctx, e, "needs_grant", `needs a grant for ${parts.join(", ") || "no capabilities"}`);
@@ -1988,6 +2063,9 @@ export class PluginRegistry {
     e.crashes = []; e.nextStartAt = 0;
     if (e.state === "failing") e.state = "idle";
     this.refresh(ctx);
+    // The native door's enable reaches Core here; the service's registry (another process) resets at its next refresh.
+    // Written last, so a failed write does not skip the refresh.
+    writeResetMarker(ctx, id);
   }
 
   /**
@@ -2050,6 +2128,30 @@ export class PluginRegistry {
     return this.entries.get(id)?.manifest ?? null;
   }
 
+  /** The manifests of the plugins that can be called now, by id. */
+  enabledManifests(ctx: Ctx): PluginManifest[] {
+    this.refresh(ctx);
+    return [...this.entries.values()].filter(e => ENABLED.has(e.state) && e.manifest).map(e => e.manifest!).sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  /**
+   * The plugins that check canvas boards, and whether each can be asked now. One that is `failing` (it kept exiting) or
+   * needs a grant it was given before (an update added to it) is still a checker that cannot answer: content can bring
+   * the first about, so it must not read as "no check plugin". A disabled, removed or refused one is a person's doing
+   * (or a change to pacer's own folder) and is not listed.
+   */
+  canvasCheckers(ctx: Ctx): { manifest: PluginManifest; unable: PluginState | null }[] {
+    this.refresh(ctx);
+    const granted = pluginsConfig(ctx).installed;
+    const out: { manifest: PluginManifest; unable: PluginState | null }[] = [];
+    for (const e of [...this.entries.values()].sort((a, b) => a.id.localeCompare(b.id))) {
+      if (!e.manifest?.contributes.canvasCheck) continue;
+      if (ENABLED.has(e.state)) out.push({ manifest: e.manifest, unable: null });
+      else if (e.state === "failing" || (e.state === "needs_grant" && granted[e.id])) out.push({ manifest: e.manifest, unable: e.state });
+    }
+    return out;
+  }
+
   list(ctx: Ctx): PluginInfo[] {
     this.refresh(ctx);
     const cfg = pluginsConfig(ctx);
@@ -2059,6 +2161,15 @@ export class PluginRegistry {
       enabled: ENABLED.has(e.state) || e.state === "failing", state: e.state, contributes: Object.keys(e.manifest?.contributes ?? {}),
       capabilities: e.manifest?.capabilities ?? [], grant: cfg.installed[e.id] ?? null, error: e.error, pid: e.process?.pid ?? null,
     }));
+  }
+
+  /** The skills enabled plugins contribute, with where each body is read. Starts nothing. */
+  agentSkillSources(ctx: Ctx): { id: string; version: string; bundled: boolean; skills: AgentSkillContribution["skills"]; dir: string | null; files?: Readonly<Record<string, string>> }[] {
+    this.refresh(ctx);
+    return [...this.entries.values()]
+      .filter(e => e.manifest?.contributes.agentSkill && (ENABLED.has(e.state) || e.state === "failing"))
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map(e => ({ id: e.id, version: e.manifest!.version, bundled: e.bundled, skills: e.manifest!.contributes.agentSkill!.skills, dir: e.dir, files: e.bundled ? this.deps.bundled.find(b => b.manifest.id === e.id)?.files : undefined }));
   }
 
   private counts(e: Entry): Record<SurfaceKind, number> {
@@ -2103,7 +2214,7 @@ export class PluginRegistry {
   }
 
   /** Deterministic enabled contribution selection; canonical bundles precede installed providers. */
-  find(ctx: Ctx, point: keyof PluginManifest["contributes"], predicate: (contribution: Record<string, unknown>) => boolean): string | null {
+  find(ctx: Ctx, point: ObjectContributionPoint, predicate: (contribution: Record<string, unknown>) => boolean): string | null {
     this.refresh(ctx);
     const candidates = [...this.entries.values()].filter(entry => ENABLED.has(entry.state) && entry.manifest
       && Object.hasOwn(entry.manifest.contributes, point));
@@ -2112,7 +2223,7 @@ export class PluginRegistry {
   }
 
   /** Fan-out providers use lexical id order, independent of bundle preference. */
-  findAll(ctx: Ctx, point: keyof PluginManifest["contributes"], predicate: (contribution: Record<string, unknown>) => boolean = () => true): string[] {
+  findAll(ctx: Ctx, point: ObjectContributionPoint, predicate: (contribution: Record<string, unknown>) => boolean = () => true): string[] {
     this.refresh(ctx);
     return [...this.entries.values()].filter(entry => ENABLED.has(entry.state) && entry.manifest
       && Object.hasOwn(entry.manifest.contributes, point) && predicate(entry.manifest.contributes[point] ?? {}))
@@ -2140,7 +2251,7 @@ export class PluginRegistry {
   private async start(ctx: Ctx, e: Entry, deadlineAt = Infinity, signal?: AbortSignal, generation?: ClassifierGeneration): Promise<PluginProcess> {
     // A process outlives its launching request; each pending call owns its signal separately.
     const {operation:_operation,...processCtx}=ctx;
-    ctx=processCtx;
+    ctx=withoutCallerGrant(processCtx);
     // Flag-on serve: ProcessOwner supervises children. Refuse a second live owner.
     if (ctx.env.PACER_HOST_SOCKET) {
       throw new CoreError("plugin_unavailable", "native process owner supervises plugin children");
@@ -2467,7 +2578,7 @@ export class PluginRegistry {
     const executorAttempt = method === "executor.run" || method === "executor.stop" || method === "executor.sessionState";
     const executorBounded = method === "executor.stop" || method === "executor.sessionState";
     if((hostRunner || executorAvailable || executorBounded) && requested === 0 && !ownerBoundStream) throw new CoreError("invalid_input", "staged plugin calls require a finite deadline");
-    const capped = method === "usage.read" || boundedObservation || hostRunner || executorAvailable || executorBounded || method.startsWith("ui.") || method.startsWith("assistant.");
+    const capped = method === "usage.read" || boundedObservation || hostRunner || executorAvailable || executorBounded || method.startsWith("ui.") || method.startsWith("assistant.") || Object.hasOwn(TOOL_METHODS, method);
     const duration = ownerBoundStream ? 0 : capped ? requested === 0 ? def.deadlineMs : Math.min(requested, def.deadlineMs) : requested;
     if ((options.resources || credentialBindings !== undefined || (classifier && method === "classifier.ask")) && duration === 0 && !ownerBoundStream) throw new CoreError("invalid_input", "scoped capabilities require a finite deadline");
     const deadlineAt = duration === 0 ? Infinity : startedAt + duration;
@@ -2516,7 +2627,7 @@ export class PluginRegistry {
         if(observationFingerprint!==e.observationFingerprint)throw new CoreError("plugin_unavailable","observation generation changed before request");
         if (generation && (e.retiringGeneration || e.generation?.fingerprint !== generation.fingerprint || e.process !== proc)) throw new CoreError("plugin_unavailable", "classifier configuration generation changed before request");
         const manifest = generation?.manifest ?? e.manifest!;
-        const point = method.split(".")[0]!;
+        const point = methodPoint(method);
         if (!e.served.includes(point)) throw new CoreError("plugin_unavailable", `plugin ${id} does not serve ${point}`);
         if (signal.aborted || Date.now() >= deadlineAt) throw new CoreError("plugin_timeout", "plugin call expired before request");
         if (options.expectedProcess && (e.process !== proc || !proc.alive))
@@ -2549,6 +2660,7 @@ export class PluginRegistry {
             if (credentialBindings !== undefined) prepareCredentialBindings(authority, credentialBindings);
             await prepareFilesystemAuthority(authority);
             if (authority.resources.writes?.length) await prepareWriteAuthority(authority);
+            prepareTreeAuthority(authority);
             await prepareStateAuthority(authority);
             prepareSpawnAuthority(authority);
             prepareBundleStageAuthority(authority);
@@ -2616,6 +2728,7 @@ export class PluginRegistry {
             if (!checked.success) { appendPluginLog(ctx, id, "stderr", `invalid ${method} result: ${checked.error.issues[0]?.path.join(".") || "result"}`); throw new CoreError("invalid_input", `plugin ${id} returned an invalid ${method} result`); }
             return checked.data as T;
           }
+          if (Object.hasOwn(TOOL_METHODS, method)) return checkedToolResult<T>(ctx, id, method, result);
           return result;
         } finally {
           closeAssistantTurn?.();
@@ -2646,7 +2759,8 @@ export class PluginRegistry {
       throw new CoreError("plugin_unavailable", `${method} needs hosts resources, which the native process owner bridge does not serve`);
     const { orcaAttempt, orcaLive, detachedStop, detachedInspect, remoteStop } = issued ?? {};
     const writes = issued?.writes?.length ? issued.writes : undefined;
-    const point = method.split(".")[0]!;
+    const trees = issued?.trees?.length ? issued.trees : undefined;
+    const point = methodPoint(method);
     // Mirrors the flag-off admission checks (line ~2349): a grant revocation or planner config
     // change during this call must fail it before Core (in withPlannerInstall) commits writes.
     const checkPlannerGeneration = async (): Promise<void> => {
@@ -2683,7 +2797,7 @@ export class PluginRegistry {
         const chunked = method === "usage.read" || effects;
         const scopedCoreMethods = [...(issued?.stores.length ? NATIVE_USAGE_STATE_METHODS : []), ...(lease || logReads ? NATIVE_CORE_READ_METHODS : []),
           ...(effects ? NATIVE_PLANNER_COMMAND_METHODS : []), ...(chunked ? [RESULT_CHUNK_METHOD] : []),
-          ...(writes ? NATIVE_WRITE_METHODS : []), ...(orcaAttempt || orcaLive ? NATIVE_ORCA_METHODS : []),
+          ...(writes ? NATIVE_WRITE_METHODS : []), ...(trees ? NATIVE_TREE_METHODS : []), ...(orcaAttempt || orcaLive ? NATIVE_ORCA_METHODS : []),
           ...(detachedStop ? [NATIVE_DETACHED_STOP_METHOD] : []), ...(detachedInspect ? [NATIVE_DETACHED_INSPECT_METHOD] : []),
           ...(remoteStop ? [NATIVE_REMOTE_STOP_METHOD] : [])];
         // The assistant's endpoint key and machine signatures need no owning call (`answerCapability`), so Core answers
@@ -2694,7 +2808,7 @@ export class PluginRegistry {
           ...(assistantTurn && declares("assistant.tool") ? ["capability.assistant.tool"] : []),
           "capability.identity.sign"];
         const local = scopedCoreMethods.length || assistantTurn ? createCallAuthority(ctx, { reads: logReads ? issued!.reads : [], commands: [], stores: issued?.stores ?? [],
-          ...(writes ? { writes } : {}), ...(orcaAttempt ? { orcaAttempt } : {}), ...(orcaLive ? { orcaLive } : {}),
+          ...(writes ? { writes } : {}), ...(trees ? { trees } : {}), ...(orcaAttempt ? { orcaAttempt } : {}), ...(orcaLive ? { orcaLive } : {}),
           ...(detachedStop ? { detachedStop } : {}), ...(detachedInspect ? { detachedInspect } : {}),
           ...(remoteStop ? { remoteStop } : {}) }, {
           deadlineMs: deadlineAt, signal, accountHome: options.accountHome,
@@ -2795,6 +2909,7 @@ export class PluginRegistry {
           }
           if (logReads) await prepareFilesystemAuthority(local!);
           if (writes) await prepareWriteAuthority(local!);
+          if (trees) prepareTreeAuthority(local!);
           if (issued?.stores.length) await prepareStateAuthority(local!);
           try {
             reply = await callNativeOwner(socket, call, bridgeSignal, onRequest, local?.signal, writeLogs);
@@ -2851,6 +2966,7 @@ export class PluginRegistry {
           if (!checked.success) { appendPluginLog(ctx, e.id, "stderr", `invalid ${method} result: ${checked.error.issues[0]?.path.join(".") || "result"}`); throw new CoreError("invalid_input", `plugin ${e.id} returned an invalid ${method} result`); }
           return checked.data as T;
         }
+        if (Object.hasOwn(TOOL_METHODS, method)) return checkedToolResult<T>(ctx, e.id, method, value);
         if (method === "workflow.definitions") {
           const checked = def.result.safeParse(value);
           if (!checked.success) {
@@ -2870,7 +2986,23 @@ export class PluginRegistry {
     }, options.signal);
   }
 
-  async enable(ctx: Ctx, id: string, grant: boolean): Promise<{ id: string; state: PluginState; needs?: string[]; surfaces?: SurfaceKind[]; workflows?: string[] }> {
+  /**
+   * Skills are text in the person's own harness folders; a failed refresh must not undo enabling, disabling or removing.
+   * Returns what the person should be told: a harness that failed, and files kept or left as they are. `taking` is
+   * true when the plugin was just enabled: that is when its skill text is taken.
+   */
+  private async syncSkills(ctx: Ctx, id: string, taking = false): Promise<string[]> {
+    try {
+      const { syncPluginSkills } = await import("../install/plugin-skills");
+      return (await syncPluginSkills(ctx, id, { taking })).notes;
+    } catch (error) {
+      const line = `skills were not updated: ${error instanceof Error ? error.message : String(error)}`;
+      appendPluginLog(ctx, id, "skills", line);
+      return [line];
+    }
+  }
+
+  async enable(ctx: Ctx, id: string, grant: boolean): Promise<{ id: string; state: PluginState; needs?: string[]; surfaces?: SurfaceKind[]; workflows?: string[]; mcpTools?: string[]; commands?: string[]; agentSkills?: string[]; canvasChecks?: string[]; skillNotes?: string[] }> {
     this.refresh(ctx);
     const e = this.findEntry(ctx, id);
     if (e.state === "refused") throw new CoreError("plugin_refused", `plugin ${id} cannot be enabled: ${e.error}`);
@@ -2878,24 +3010,25 @@ export class PluginRegistry {
     const needs = m.capabilities.map(c => c.name);
     const current = pluginsConfig(ctx).installed[id];
     const surfaces = surfaceKinds(m);
-    const workflows = workflowNames(m);
+    const names = consentNames(m);
     const covered = e.bundled || grantCovers(m, current);
     if (!covered && !grant) {
       return {
         id, state: "needs_grant", needs,
         ...(surfaces.length ? { surfaces } : {}),
-        ...(workflows.length ? { workflows } : {}),
+        ...namedLists(names),
       };
     }
     const policy = Object.hasOwn(m.contributes, "policy");
-    const recordedWorkflows = [...(current?.workflows ?? [])].sort().join("\0");
-    const nextWorkflows = workflows.join("\0");
-    // Adding a workflow name fails grantCovers (asks again). Removing a name keeps coverage
+    const renamed = GRANT_NAME_LISTS.some(field => [...(current?.[field] ?? [])].sort().join("\0") !== names[field].join("\0"));
+    // Adding a name fails grantCovers (asks again). Removing a name keeps coverage
     // and re-records the shorter list without prompting (D12).
-    if (!e.bundled && (!covered || current?.version !== m.version || current?.policy !== policy || recordedWorkflows !== nextWorkflows)) {
+    if (!e.bundled && (!covered || current?.version !== m.version || current?.policy !== policy || renamed)) {
+      // A first grant is for a plugin the person has allowed nothing yet, whatever one of the same id left behind.
+      if (!current) await setPlannerTools(ctx, id, false);
       await setPluginGrant(ctx, id, {
         version: m.version, capabilities: needs, surfaces, policy,
-        ...(workflows.length ? { workflows } : {}),
+        ...namedLists(names),
       });
     }
     await setPluginDisabled(ctx, id, false);
@@ -2908,10 +3041,14 @@ export class PluginRegistry {
         appendPluginLog(ctx, id, "workflow", error instanceof Error ? error.message : String(error));
       });
     }
-    return { id, state: e.state };
+    const skillNotes = await this.syncSkills(ctx, id, true);
+    // Last, so a service that sees the marker sees an enable that is done. With the native host the owner takes no marker
+    // (`refresh` ignores it), so a marker that cannot be written is nothing to report.
+    try { writeResetMarker(ctx, id); } catch (error) { if (!ctx.env.PACER_HOST_SOCKET) throw error; }
+    return { id, state: e.state, ...(skillNotes.length ? { skillNotes } : {}) };
   }
 
-  async disable(ctx: Ctx, id: string): Promise<{ id: string; state: PluginState }> {
+  async disable(ctx: Ctx, id: string): Promise<{ id: string; state: PluginState; skillNotes?: string[] }> {
     const e = this.findEntry(ctx, id);
     if (e.state === "refused") throw new CoreError("plugin_refused", `plugin ${id} is refused: ${e.error}`);
     await setPluginDisabled(ctx, id, true);
@@ -2919,13 +3056,15 @@ export class PluginRegistry {
     disablePluginWorkflows(ctx, id);
     await this.stop(e);
     this.refresh(ctx);
-    return { id, state: e.state };
+    const skillNotes = await this.syncSkills(ctx, id);
+    return { id, state: e.state, ...(skillNotes.length ? { skillNotes } : {}) };
   }
 
-  async remove(ctx: Ctx, id: string): Promise<{ id: string; removed: true }> {
+  async remove(ctx: Ctx, id: string): Promise<{ id: string; removed: true; skillNotes?: string[] }> {
     const e = this.findEntry(ctx, id);
     if (e.bundled) throw new CoreError("not_allowed", `plugin ${id} is bundled with pacer and cannot be removed`, "Use plugin.disable instead.");
     await this.stop(e);
+    await setPlannerTools(ctx, id, false);
     const { disablePluginWorkflows } = await import("../workflow/plugin-sync");
     disablePluginWorkflows(ctx, id);
     rmSync(e.dir!, { recursive: true, force: true });
@@ -2933,7 +3072,8 @@ export class PluginRegistry {
     await setPluginDisabled(ctx, id, false);
     await forgetSettings(ctx, id);
     this.refresh(ctx);
-    return { id, removed: true };
+    const skillNotes = await this.syncSkills(ctx, id);
+    return { id, removed: true, ...(skillNotes.length ? { skillNotes } : {}) };
   }
 
   async doctor(ctx: Ctx, id?: string): Promise<DoctorReport[]> {

@@ -22387,7 +22387,7 @@
         }
       },
       "plugin.enable": {
-        "description": "Enable a plugin. An installed plugin without a matching grant returns needs_grant with its capability set (and any UI surfaces or contributed workflow names) until called with grant: true.",
+        "description": "Enable a plugin. An installed plugin without a matching grant returns needs_grant with its capability set (and any UI surfaces or contributed workflow, tool, command and skill names) until called with grant: true.",
         "params": {
           "$schema": "https://json-schema.org/draft/2020-12/schema",
           "type": "object",
@@ -29438,6 +29438,12 @@
     "canvas.comment.wait",
     "canvas.board.report",
     "canvas.board.screenshot",
+    "canvas.finding.list",
+    "canvas.check.run",
+    "plugin.tool.list",
+    "plugin.tool.call",
+    "plugin.command.run",
+    "plugin.tool.allow",
     "session.agent.list",
     "session.agent.get",
     "session.agent.create",

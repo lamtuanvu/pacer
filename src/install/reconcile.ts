@@ -15,6 +15,8 @@ export interface IntegrationResult {
   state: "current" | "refreshed" | "conflict" | "failed";
   detail?: string;
   hint?: string;
+  /** What the installer said about a plugin skill file it kept or left as you changed it. */
+  notes?: string[];
   /** The CoreError code when pacer itself raised the assessment's error; a plugin's error reply has none. */
   code?: string;
 }
@@ -43,7 +45,7 @@ async function assess(
     );
   if (!id) throw Error(`planner plugin unavailable: ${agent}`);
   let state: IntegrationResult["state"] = "current";
-  await withPlannerInstall(env, agent, {
+  const report = await withPlannerInstall(env, agent, {
     pluginId: id,
     files: plannerSelectedSources(ctx, agent, env.folder!),
     roots: [env.folder!, ...(env.skillFolder ? [env.skillFolder] : [])],
@@ -127,7 +129,9 @@ async function assess(
       plan.record.integration = { schema: 1, fingerprint };
     },
   });
-  return { target: key, state };
+  // Only what the installer said about a plugin's skill files (kept, left as changed): other notes stay out of the result.
+  const skillNotes = (report.notes ?? []).filter(note => /\/skills\/(?!pacer\/)|plugin skill/i.test(note));
+  return { target: key, state, ...(skillNotes.length ? { notes: skillNotes } : {}) };
 }
 /** Ordinary planner.plan read authority; no file settlement or command borrow. */
 export async function integrationFreshness(

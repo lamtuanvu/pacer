@@ -8,7 +8,7 @@
 use crate::{
     config::{edit_config, read_config},
     public::Entry,
-    settings, ui,
+    settings, tool_consent, ui,
 };
 use pacer_foundation::{
     Ctx,
@@ -31,6 +31,21 @@ pub const MUTATION_OPERATIONS: &[&str] = &[
     "plugin.settings.set",
     "plugin.install",
 ];
+/// What Core said about the plugin skill files it kept, left or could not update, as `skillNotes`: at most 16 lines of
+/// text, and absent when there are none, so an answer without notes is exactly what it always was.
+fn with_skill_notes(mut answer: Value, changed: &Value) -> Value {
+    let notes: Vec<&str> = changed["skillNotes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .take(16)
+        .collect();
+    if !notes.is_empty() {
+        answer["skillNotes"] = json!(notes);
+    }
+    answer
+}
 /// Process-owner effects required by mutations; not implemented by the HTTP read adapter.
 pub trait MutationRuntime: Send {
     fn refresh(&mut self, ctx: &Ctx) -> Result<Vec<Entry>, CoreError>;
@@ -354,7 +369,13 @@ impl MutationOperations {
                     .map(|a| a.iter().map(|c| c["name"].clone()).collect::<Vec<_>>())
                     .unwrap_or_default();
                 let surfaces = e.kinds();
-                let workflows = e.workflows();
+                let named = [
+                    ("workflows", e.workflows()),
+                    ("mcpTools", e.names("mcpTools")),
+                    ("commands", e.names("commands")),
+                    ("agentSkills", e.skill_names()),
+                    ("canvasChecks", e.canvas_check_names()),
+                ];
                 let covered = e.bundled
                     || (!current.is_null()
                         && needs.iter().all(|n| {
@@ -367,55 +388,60 @@ impl MutationOperations {
                                 .as_array()
                                 .is_some_and(|a| a.contains(&json!(k)))
                         })
-                        && workflows.iter().all(|name| {
-                            current["workflows"]
-                                .as_array()
-                                .is_some_and(|a| a.contains(&json!(name)))
+                        && named.iter().all(|(field, names)| {
+                            names.iter().all(|name| {
+                                current[*field]
+                                    .as_array()
+                                    .is_some_and(|a| a.contains(&json!(name)))
+                            })
                         }));
                 if !covered && p["grant"] != true {
                     let mut out = json!({"id":id,"state":"needs_grant","needs":needs});
                     if !surfaces.is_empty() {
                         out["surfaces"] = json!(surfaces);
                     }
-                    if !workflows.is_empty() {
-                        out["workflows"] = json!(workflows);
+                    for (field, names) in named.iter().filter(|(_, names)| !names.is_empty()) {
+                        out[*field] = json!(names);
                     }
                     return Ok(out);
                 }
                 let policy = m["contributes"].get("policy").is_some();
-                let recorded_workflows = current["workflows"]
-                    .as_array()
-                    .map(|a| {
-                        let mut names = a
-                            .iter()
-                            .filter_map(|v| v.as_str().map(str::to_owned))
-                            .collect::<Vec<_>>();
-                        names.sort();
-                        names.join("\0")
-                    })
-                    .unwrap_or_default();
-                let next_workflows = workflows.join("\0");
+                let renamed = named.iter().any(|(field, names)| {
+                    let mut recorded: Vec<&str> = current[*field]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    recorded.sort_unstable();
+                    recorded != names.iter().map(String::as_str).collect::<Vec<_>>()
+                });
                 if !e.bundled
                     && (!covered
                         || current["version"] != m["version"]
                         || current["policy"] != policy
-                        || recorded_workflows != next_workflows)
+                        || renamed)
                 {
+                    // A first grant is for a plugin the person has allowed nothing yet,
+                    // whatever one of the same id left behind.
+                    if current.is_null() {
+                        tool_consent::forget(ctx, id)?;
+                    }
                     let mut grant = json!({"version":m["version"],"capabilities":needs});
                     if !surfaces.is_empty() {
                         grant["surfaces"] = json!(surfaces);
                     }
                     grant["policy"] = json!(policy);
-                    if !workflows.is_empty() {
-                        grant["workflows"] = json!(workflows);
+                    for (field, names) in named.iter().filter(|(_, names)| !names.is_empty()) {
+                        grant[*field] = json!(names);
                     }
                     edit_config(ctx, id, None, Some(Some(grant)))?;
                 }
                 edit_config(ctx, id, Some(false), None)?;
                 runtime.reset(id);
-                runtime.changed(ctx, id, false).await?;
+                let changed = runtime.changed(ctx, id, false).await?;
                 let e = find(&runtime.refresh(ctx)?, id)?;
-                Ok(json!({"id":id,"state":e.state}))
+                Ok(with_skill_notes(json!({"id":id,"state":e.state}), &changed))
             }
             "plugin.disable" => {
                 if e.state == "refused" {
@@ -430,8 +456,11 @@ impl MutationOperations {
                 edit_config(ctx, id, Some(true), None)?;
                 runtime.stop(ctx, id).await?;
                 self.invalidate(id, None);
-                runtime.changed(ctx, id, false).await?;
-                Ok(json!({"id":id,"state":find(&runtime.refresh(ctx)?,id)?.state}))
+                let changed = runtime.changed(ctx, id, false).await?;
+                Ok(with_skill_notes(
+                    json!({"id":id,"state":find(&runtime.refresh(ctx)?,id)?.state}),
+                    &changed,
+                ))
             }
             "plugin.remove" => {
                 if e.bundled {
@@ -442,6 +471,7 @@ impl MutationOperations {
                     .hint("Use plugin.disable instead."));
                 }
                 runtime.stop(ctx, id).await?;
+                tool_consent::forget(ctx, id)?;
                 let root = std::fs::canonicalize(ctx.pacer_home.join("plugins"))
                     .map_err(crate::private::error)?;
                 crate::private::parents(&root)?;
@@ -462,8 +492,8 @@ impl MutationOperations {
                 edit_config(ctx, id, Some(false), None)?;
                 settings::forget(ctx, id)?;
                 self.ui().remove(id);
-                runtime.changed(ctx, id, false).await?;
-                Ok(json!({"id":id,"removed":true}))
+                let changed = runtime.changed(ctx, id, false).await?;
+                Ok(with_skill_notes(json!({"id":id,"removed":true}), &changed))
             }
             "plugin.settings.set" => {
                 let page = page(&e)?;
