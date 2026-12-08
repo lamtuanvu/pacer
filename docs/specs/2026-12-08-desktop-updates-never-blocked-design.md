@@ -8,7 +8,7 @@ Status: Proposed with [ADR 0034](../decisions/0034-desktop-updates-never-blocked
 
 A macOS desktop install always reaches the latest release. No earlier failure, running task, service state or leftover file can prevent it. When a step fails, the app says what failed and offers a retry and a manual download.
 
-## The three parts
+## The four parts
 
 ### 1. Update: swap the bundle and relaunch
 
@@ -32,7 +32,7 @@ Failures and what the user gets:
 
 "Download the latest version" opens the release's `.dmg` page in the browser. The app never asks for administrator rights.
 
-Automatic behavior: with "Install updates automatically" on (default), a found update installs when no task or session is running. If work is running the app shows "Update ready" and the user can install at any time; running work is not stopped (part 2). Automatic install is a convenience; a manual install is never refused.
+Automatic behavior: with "Install updates automatically" on (default), a found update installs when the window is not in use. Otherwise the app shows "Update ready" and the user can install at any time. Running work is paused and resumed (part 4), so it is never a reason to wait. A manual install is never refused.
 
 ### 2. Service: converge to this app
 
@@ -48,7 +48,7 @@ The app compares the service with itself:
 | Answering, version differs from the app | `service install` |
 | Answering, same version | nothing |
 
-`service install` is the bundled CLI's existing command: it writes the registration, reloads the job, waits for health and asks the new service to hand running work over. It is idempotent. The app runs it at most once every 20 s and backs off to 5 min after three failures; the failure text goes to the diagnostics page with "Try again".
+`service install` is the bundled CLI's existing command: it writes the registration, reloads the job and waits for health. The new service then resumes paused work (part 4). It is idempotent. The app runs it at most once every 20 s and backs off to 5 min after three failures; the failure text goes to the diagnostics page with "Try again".
 
 Nothing else gates this step: no update journal, reservation, identity handshake or maintenance flag. When the owner is the CLI or another pacer home, the app does not touch the service, as today.
 
@@ -66,9 +66,34 @@ The service, on start, releases any desktop-update admission reservation and res
 
 The "Recovery needs attention" page is removed.
 
+### 4. Running work: pause, update, resume
+
+Every agent pacer runs can resume a session in a folder, and pacer already records each task's session id and worktree and has a resume launcher per agent (`src/exec/launch.ts`, the path `pacer msg send` uses). The update uses that and nothing else. It does not hand live processes from one service to another.
+
+1. **Pause.** Before the swap the app asks the service to pause. For each running task and interactive session the service marks it `paused for update` and stops its agent. The session id and worktree are already on record.
+2. **Update.** Parts 1 and 2.
+3. **Resume.** The new service starts each paused task again with the agent's own resume command, in the same session and worktree, with the note "pacer was updated; continue where you left off". A resume is not a retry: it does not count against the attempt limit and does not start a fresh prompt.
+
+Two rules keep this from blocking:
+
+- **The pause has a time limit.** The app waits at most 15 seconds for the service to report that work is paused, then updates anyway. An agent that was still running is stopped when the service restarts; its session is on disk, so it is resumed like the rest.
+- **One rule on service start.** A task or session that should be running and has no live agent is resumed from its recorded session. This is the same code after an update, a service crash or a reboot, and it works when the old service was already dead and could not pause anything.
+
+| Agent | Resume |
+| --- | --- |
+| Claude Code, Codex, Cursor, Grok, OpenCode | Native session resume |
+| Antigravity | No headless resume today: the conversation is replayed into a fresh session, as `pacer msg send` does |
+| Runners on a remote host | Run on that host and are not stopped by a local update; the new service reattaches its view of them (to verify) |
+
+Workflow runs are a set of tasks plus an orchestrator turn. Their tasks pause and resume as above; the orchestrator resumes its stored session on its next turn, as it does today.
+
+A session that cannot be resumed (the agent reports the session is gone) fails the task with that reason and a "Retry" action. It is never silently restarted from the top.
+
+This replaces the 2026-12-06 pause, which stopped tasks and retried them with a fresh prompt.
+
 ## What the user sees
 
-- Settings › Updates on the desktop shows the app version, the update state and one primary action ("Check now", "Install 1.2.3", "Try again"), the automatic-install switch, the channel, and a "Download the latest version" link. With running work it adds "2 tasks keep running through the update."
+- Settings › Updates on the desktop shows the app version, the update state and one primary action ("Check now", "Install 1.2.3", "Try again"), the automatic-install switch, the channel, and a "Download the latest version" link. With running work it adds "2 tasks pause and resume after the update."
 - The shell's update notice and the tray use the same state.
 - The service row shows the service version; it follows the app.
 
@@ -87,8 +112,9 @@ The release publishes `stable-2.json` and `nightly-2.json` next to the existing 
 
 ## Testing
 
-- Unit: the update state machine with a fake updater; the service-sync decision table; cleanup on a temp home.
+- Unit: the update state machine with a fake updater; the service-sync decision table; cleanup on a temp home; pause marks and the resume-on-start rule.
 - Live (fixture bundle, sandbox home, own launchd label): build A and B; update A to B through the app; repeat with the service unloaded, the service killed, a running task, a stuck old reservation and `RecoveryFailed` journal, a corrupted download, and a read-only app folder. Each run ends on B with a healthy service, or with the documented failure screen and a working retry.
+- Running work: for each agent with native resume, start a task, update mid-run, and confirm the same session continues in the same worktree and the attempt count is unchanged. Repeat with the service killed instead of paused, and with an interactive session.
 - An old-version update into the bridge build, to prove the old updater can install it.
 
 ## Not in scope
