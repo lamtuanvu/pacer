@@ -3,7 +3,7 @@
 // HEURISTIC, REPORTED ONLY. This is a name-matched text heuristic over Rust source, not a parser. It is known to
 // undercount on duplicate fn names, glob imports of `proxy` (`use proxy::*`) and Core writers bound via `.lock()`,
 // so `forward_terms` and `forward_unclassified` are not ratcheted in CI (`--ratchet-heuristic` ratchets them).
-// The enforced forwarding measures are the `selective` and `proxy_forward` rows of scripts/gate/m3.ts.
+// The enforced forwarding measure is the `selective` row of scripts/gate/m3.ts (`proxy_forward` is a heuristic too).
 //
 // Method (the `forward_terms` row of scripts/gate/m3.ts):
 //

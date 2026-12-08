@@ -39,16 +39,20 @@ TypeScript and bridge dependencies M3 removes (see `bun run gate:m3 --report`) o
 branch with the same code, and fails when an enforced row is higher on your branch. Lower or equal is fine and
 needs no file update. A failure lists the new hits as `file:line`.
 
-Enforced rows (printed at the top of the output): `selective`, `proxy_forward`, `internal_http`, `internal_stdio`,
+Enforced rows (printed at the top of the output): `selective`, `internal_http`, `internal_stdio`,
 `stdio_ts_methods`, `core_bridge_sync`, `exec_core`, `cli_case`, `cli_extra`, `core_child_spawn`, `bundled_ts`,
 `app_src_imports`, `consumer_src_imports`, `build_rs_src`, `release_pacer_core`, `ts_service_timers`. An ERROR row
 means a gate input is missing or unreadable (for example the two ledger layouts disagree), never a lower count.
 
-Reported only, never failing: `forward_terms` and `forward_unclassified` (a name-matched Rust text heuristic that is
-known to undercount on duplicate function names, glob imports of `proxy` and Core writers bound via `.lock()`; ratchet
-them with `--ratchet-heuristic`), and the TypeScript rows `src_ts_lines` and `catalog_unregistered` (`--ratchet-ts`).
-
-`proxy_forward` counts the call form `proxy::forward(`; importing `forward`, aliasing or globbing `proxy`, wrapping `forward` in proxy.rs or naming it in a `macro_rules!` is an ERROR, so call it as `proxy::forward(` at each site. A helper fn that holds a `proxy::forward(` site adds one for each caller beyond its first (closures are not followed), and a helper whose name is defined twice and is called is an ERROR: rename it.
+Reported for visibility, never failing: the three code-level forwarding rows `forward_terms`, `forward_unclassified`
+and `proxy_forward`, which are name-matched text heuristics (`--ratchet-heuristic` ratchets them), and the
+TypeScript rows `src_ts_lines` and `catalog_unregistered` (`--ratchet-ts`). Known undercounts of the heuristics:
+duplicate function names, glob imports, Core writers bound via `.lock()`, wrappers of wrappers, closures, function
+pointers and functions named `handle`. `proxy_forward` counts the call form `proxy::forward(`; importing `forward`,
+aliasing or globbing `proxy`, wrapping `forward` in proxy.rs or naming it in a `macro_rules!` is an ERROR (a warning
+unless ratcheted), and a helper holding a site adds one per caller beyond its first. The enforced forwarding measure is
+`selective` from the M2 ledger; a behavioural ratchet keyed on the router's area table and forwarding golden is the
+planned replacement once the router split lands.
 
 If a change must raise an enforced row on purpose, put a trailer in a commit message in the pull request:
 

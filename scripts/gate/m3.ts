@@ -27,16 +27,18 @@ export interface Row { id: RowId; label: string; count: number; hits: Hit[]; abs
 export const TS_ROWS: RowId[] = ["src_ts_lines", "catalog_unregistered"];
 /**
  * Rows measured by a Rust text heuristic (name-matched; known to undercount on duplicate fn names, glob imports of
- * `proxy` and Core writers bound via `.lock()`). Reported, not ratcheted, unless `--ratchet-heuristic`.
- * The enforced forwarding measures are `selective` and `proxy_forward`.
+ * `proxy`, Core writers bound via `.lock()`, wrappers of wrappers, closures, fn pointers and fns named `handle`).
+ * Reported for visibility, not ratcheted, unless `--ratchet-heuristic`. The enforced forwarding measure is
+ * `selective` from the M2 ledger; a behavioural ratchet keyed on the router's area table and forwarding golden is
+ * the planned replacement once the router split lands.
  */
-export const HEURISTIC_ROWS: RowId[] = ["forward_terms", "forward_unclassified"];
+export const HEURISTIC_ROWS: RowId[] = ["forward_terms", "forward_unclassified", "proxy_forward"];
 
 const LABELS: Record<RowId, string> = {
   selective: "Selective operations in the M2 ledger",
   forward_terms: "HEURISTIC, reported only: router terms that hand an operation to TypeScript (omissions listed below the table)",
   forward_unclassified: "HEURISTIC, reported only: forward and Core-unavailable sites in crates/server outside the two doors",
-  proxy_forward: "proxy::forward( call sites in Rust, plus callers beyond the first of each fn holding one (closures are not followed)",
+  proxy_forward: "HEURISTIC, reported only: proxy::forward( call sites in Rust, plus callers beyond the first of each fn holding one (closures are not followed)",
   internal_http: "distinct /_internal HTTP routes in src/serve/http.ts",
   internal_stdio: "distinct _internal stdio methods in src/api/stdio.ts",
   stdio_ts_methods: "stdio snapshot and subscribe answered in TypeScript",
@@ -73,11 +75,11 @@ export const FORWARD_TERMS_NOTE =
   "`forward_terms` counts the guards of the HTTP and stdio routers only. It does not count scoped_work, AuthKind::Task, "
   + "AuthKind::Preview, forward_events, forward_log_follow, PACER_FORWARD_OPS, the app-page and unknown-route fallbacks, "
   + "or the `*_bridge` and HttpEffects bridges. Sites outside the two doors are the `forward_unclassified` row. "
-  + "Function pointers, `pub use` re-exports and functions whose name is defined twice are not followed. "
-  + "Both forwarding rows are a name-matched text heuristic, known to undercount on duplicate fn names, glob imports of `proxy` "
-  + "and Core writers bound via `.lock()`: they are reported, not ratcheted (`--ratchet-heuristic` ratchets them). "
-  + "The enforced forwarding measures are `selective` and `proxy_forward`. "
-  + "`proxy_forward` follows wrapper fns by name (callers beyond the first count); closures and the ambiguous route handler `handle` are not followed.";
+  + "All three code-level forwarding rows (`forward_terms`, `forward_unclassified`, `proxy_forward`) are name-matched text heuristics, "
+  + "reported for visibility and not enforced (`--ratchet-heuristic` ratchets them). Known undercounts: duplicate fn names, glob imports, "
+  + "Core writers bound via `.lock()`, wrappers of wrappers, closures, fn pointers, `pub use` re-exports and fns named `handle`. "
+  + "The enforced forwarding measure is `selective` from the M2 ledger; a behavioural ratchet keyed on the router's area table "
+  + "and forwarding golden is the planned replacement once the router split lands.";
 
 interface Counted { hits: Hit[]; count: number; absent?: boolean }
 interface Named extends Hit { name: string }
@@ -313,7 +315,7 @@ function proxyForward(root: string): Counted {
     for (const { masked, defs } of scanned) {
       for (const m of masked.matchAll(re)) if (innermost(defs, m.index!)?.name !== name) callers++;
     }
-    if (AMBIGUOUS_WRAPPERS.has(name)) continue;
+    if (AMBIGUOUS_WRAPPERS.has(name) && where.file === "crates/server/src/serve/mod.rs") continue;
     if (callers > 0 && (defCount.get(name) ?? 0) > 1) {
       throw new GateError(`proxy_forward: fn ${name} holds a proxy::forward( site, is defined more than once and has ${callers} caller(s); rename so the gate can count its callers`);
     }

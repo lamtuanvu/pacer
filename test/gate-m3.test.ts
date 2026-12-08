@@ -401,12 +401,25 @@ test("proxy_forward is an error for a wrapper of forward in proxy.rs and for a m
   expect(rowOf(fine, "proxy_forward").error).toBeUndefined();
 });
 
-test("a new forward through an aliased import cannot hide: the row errors and --ratchet fails", () => {
+test("a new forward through an aliased import: the row errors, a warning unless --ratchet-heuristic", () => {
   const root = repo();
   commit(root, "doors", { "crates/server/src/serve/mod.rs": SITE });
   git(root, "branch", "-f", "main", "HEAD");
   commit(root, "hidden forward", { "crates/server/src/serve/mod.rs": SITE + "use proxy::forward as send_core;\nasync fn g(){ send_core(r).await }\n" });
-  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(1);
+  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(0);
+  expect(main(["--ratchet", "--ratchet-heuristic", "--against", "main", "--root", root])).toBe(1);
+});
+
+test("proxy_forward rising does not fail --ratchet but fails with --ratchet-heuristic; the enforced list has 15 rows", () => {
+  const root = repo();
+  commit(root, "site", { "crates/server/src/serve/mod.rs": SITE });
+  git(root, "branch", "-f", "main", "HEAD");
+  commit(root, "more", { "crates/server/src/serve/mod.rs": SITE + "async fn g(){ proxy::forward(r).await }\n" });
+  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(0);
+  expect(main(["--ratchet", "--ratchet-heuristic", "--against", "main", "--root", root])).toBe(1);
+  const lines = compareRows(collect(tree({})), collect(tree({})), tmpDir()).lines;
+  expect(lines[0]).toStartWith("ratcheted rows (15):");
+  expect(lines[0]).not.toContain("proxy_forward");
 });
 
 test("proxy_forward follows wrapper fns: nine callers read as nine sites, a new caller raises it, one caller adds nothing", () => {
