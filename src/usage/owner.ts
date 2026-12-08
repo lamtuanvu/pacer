@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { join, resolve } from "node:path";
 import type { AccountCfg } from "../config/accounts";
 import type { HostCfg } from "../config/hosts";
@@ -8,7 +8,11 @@ import { orcaAccountHome } from "../orca/accounts";
 import type { Ctx, UsageReading } from "../types";
 import { readLedger, type LedgerAgent, type LedgerOwner } from "./ledger";
 
-const ownerId = (parts: unknown[]): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+/**
+ * An opaque file name for an owner. The inputs are identifiers (an account id, a folder path),
+ * not secrets; the keyed digest only keeps them out of file names and listings.
+ */
+const ownerId = (parts: unknown[]): string => createHmac("sha256", "pacer-usage-ledger-owner").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
 const expand = (ctx: Pick<Ctx, "home">, path: string): string => resolve(path.replace(/^~(?=\/|$)/, ctx.home));
 
 /**
