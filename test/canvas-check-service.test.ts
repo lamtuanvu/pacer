@@ -31,3 +31,22 @@ test("a running service checks an open project by itself and reports the finding
     expect(found.some(f => f.plugin === "pacer")).toBe(true);
   } finally { server.stop(); await shutdownPlugins(ctx); }
 }, 30_000);
+
+test("the check scheduler creates no canvas table, and takes no write lock, in a home that never used the canvas", async () => {
+  const ctx = checkHome();
+  const { taskDatabase } = await import("../src/tasks/store");
+  const { startCanvasChecks } = await import("../src/canvas/check-schedule");
+  const db = taskDatabase(ctx);
+  const tables = () => db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE name LIKE 'canvas_%'").all();
+  const before = tables();
+  // A writer holds the store: a scheduler pass that took a write lock would wait on it, and stall this thread for the busy timeout.
+  const writer = new (await import("bun:sqlite")).Database(join(ctx.pacerHome, "state/tasks.db"));
+  writer.exec("BEGIN IMMEDIATE");
+  const scheduler = startCanvasChecks(() => ctx, { pollMs: 20 });
+  try {
+    const started = performance.now();
+    await Bun.sleep(150);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(tables()).toEqual(before);
+  } finally { scheduler.stop(); writer.exec("ROLLBACK"); writer.close(); }
+});

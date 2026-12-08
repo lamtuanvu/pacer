@@ -44,6 +44,16 @@ export function resetCanvasSchemaReadyForTests(): void {
   ready = new WeakSet();
 }
 
+/**
+ * Whether any canvas project was ever recorded, answered by a read that creates nothing and takes no write lock. The
+ * service asks this on a timer; `canvasDatabase` runs its DDL in a write transaction, which would create the canvas
+ * tables in every home that never used the canvas and wait on whoever holds the writer, in the service's main thread.
+ */
+export function canvasInUse(ctx: Ctx): boolean {
+  const db = taskDatabase(ctx);
+  return ready.has(db) || db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'canvas_projects'").get() !== null;
+}
+
 export function canvasDatabase(ctx: Ctx): Database {
   const db = taskDatabase(ctx);
   if (ready.has(db)) return db;

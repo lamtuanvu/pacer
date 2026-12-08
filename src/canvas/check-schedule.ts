@@ -9,7 +9,7 @@ import { checkRecords, setChecksApply, storedBoards } from "./findings";
 import { connectedPages } from "./report";
 import { keyer } from "./report-key";
 import { projectState } from "./scan";
-import { canvasDatabase, getProject, listProjects } from "./store";
+import { canvasDatabase, canvasInUse, getProject, listProjects } from "./store";
 import { onCanvasChanged } from "./watch";
 
 export const CHECK_DEBOUNCE_MS = 400;
@@ -121,9 +121,9 @@ export function startCanvasChecks(getCtx: () => Ctx, opts: { debounceMs?: number
 
   const poll = setInterval(() => {
     if (stopped) return;
-    try { for (const p of listProjects(getCtx())) if (!timers.has(p.id)) poke(p.id); } catch { /* retried next time */ }
+    try { const ctx = getCtx(); if (canvasInUse(ctx)) for (const p of listProjects(ctx)) if (!timers.has(p.id)) poke(p.id); } catch { /* retried next time */ }
   }, pollMs);
-  const first = setTimeout(() => { try { for (const p of listProjects(getCtx())) poke(p.id); } catch { /* the poll tries again */ } }, 0);
+  const first = setTimeout(() => { try { const ctx = getCtx(); if (canvasInUse(ctx)) for (const p of listProjects(ctx)) poke(p.id); } catch { /* the poll tries again */ } }, 0);
   const off = onCanvasChanged((_ctx, projectId) => poke(projectId));
 
   return {
