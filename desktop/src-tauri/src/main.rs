@@ -1373,6 +1373,7 @@ fn main() {
             ipc_transport::assistant_turn_stream,
             ipc_transport::task_log_follow,
             ipc_transport::attachment_upload,
+            ipc_transport::canvas_report_upload,
             ipc_transport::attachment_list,
             ipc_transport::attachment_read,
             ipc_transport::attachment_delete,

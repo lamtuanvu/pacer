@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getWork } from "../dispatch/work";
 import type { Ctx } from "../types";
 import type { Redactor } from "./redact";
+import { executorLabel, taskStatus } from "../view-model/words";
 import type { ActionCard } from "./types";
 
 const id = z.string().min(1).max(128);
@@ -25,11 +26,37 @@ export const proposalSchema = z.object({ op: z.string().max(64), params: z.recor
 export type Proposal = z.infer<typeof proposalSchema>;
 
 /** Read access to the task a card concerns. Injected in tests. */
-export interface CardDeps { task(ctx: Ctx, id: string): { rev: number; title: string; state: string } | null; managed?(ctx: Ctx, id: string): boolean }
+export interface CardDeps { task(ctx: Ctx, id: string): { rev: number; title: string; state: string; executor?: string } | null; managed?(ctx: Ctx, id: string): boolean }
 
 export type CardResult = { ok: true; card: ActionCard } | { ok: false; note: string };
 
-const short = (title: string) => title.length > 60 ? `${title.slice(0, 57)}…` : title;
+/** What each task op does, in words that are true of that op whatever its arguments. */
+export const CHANGES = {
+  retry: "Starts a new attempt in the same worktree when it still exists.",
+  stop: "Stops the task and the work under it.",
+  answer: "Sends the answer below to the executor working on the task.",
+} as const;
+
+/** Redacted first, then cut: a secret is never clipped into something the redactor no longer recognises. One line. */
+function line(redactor: Redactor, text: string, max = 80): string {
+  const one = redactor.text(text).replace(/[\u0000-\u001f\u007f\u2028\u2029\s]+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
+/**
+ * The rows and question a task card shows. Everything comes from the task's own record and fixed copy for the op; the
+ * model chose only the op and the id. "Runs on" appears only for an op that acts on the executor now working the task.
+ */
+export function describe(redactor: Redactor, kind: keyof typeof CHANGES, task: { title: string; state: string; executor?: string }, taskId: string): Pick<ActionCard, "facts" | "question" | "subject"> {
+  const subject = line(redactor, task.title || taskId, 60);
+  const active = task.state === "running" || task.state === "needs_input";
+  const agent = kind !== "retry" && active && task.executor ? line(redactor, executorLabel(task.executor), 40) : null;
+  const question = kind === "retry" ? `Retry ${subject}?` : kind === "stop" ? `Stop ${subject}${agent ? ` on ${agent}` : ""}?` : `Answer ${agent ?? "the executor"} on ${subject}?`;
+  return {
+    subject, question,
+    facts: [{ label: "Task", value: `${subject} · ${taskStatus({ state: task.state }).label}` }, ...(agent ? [{ label: "Runs on", value: agent }] : []), { label: "Changes", value: CHANGES[kind] }],
+  };
+}
 
 /** Builds a card from a proposal. The title and summary come from the op and its params, never from the model. */
 export function buildCard(ctx: Ctx, proposal: Proposal, deps: CardDeps, redactor: Redactor): CardResult {
@@ -66,13 +93,13 @@ export function buildCard(ctx: Ctx, proposal: Proposal, deps: CardDeps, redactor
   if (!task) return { ok: false, note: `A proposed ${kind} action was dropped: there is no task ${redactor.text(taskId).slice(0, 40)}.` };
   const managed = (deps.managed ?? ((c, t) => !!getWork(c, t)))(ctx, taskId);
   const real = `${managed ? "dispatch" : "task"}.${kind}`;
-  const name = short(redactor.text(task.title || taskId));
+  const name = line(redactor, task.title || taskId, 60);
   if (kind === "retry") {
     // Only managed work takes feedback; a plain task retry would silently drop it, so the card does not offer it.
     const feedback = managed && p.feedback ? redactor.text(String(p.feedback)) : undefined;
-    return { ok: true, card: { id: cardId, op: real as ActionCard["op"], params: { id: taskId, expect_rev: task.rev, ...(feedback ? { feedback } : {}) }, title: "Retry task", summary: `Retry “${name}” as a new attempt in the same worktree, on the executor pacer routes it to.`, editable: managed ? [{ name: "feedback", label: "Feedback for the new attempt", value: feedback ?? "" }] : [], why: why_, state: "pending" } };
+    return { ok: true, card: { id: cardId, op: real as ActionCard["op"], params: { id: taskId, expect_rev: task.rev, ...(feedback ? { feedback } : {}) }, title: "Retry task", summary: `Retry “${name}” as a new attempt in the same worktree when it still exists, on the executor pacer routes it to.`, ...describe(redactor, "retry", task, taskId), editable: managed ? [{ name: "feedback", label: "Feedback for the new attempt", value: feedback ?? "" }] : [], why: why_, state: "pending" } };
   }
-  if (kind === "stop") return { ok: true, card: { id: cardId, op: real as ActionCard["op"], params: { id: taskId, expect_rev: task.rev }, title: "Stop task", summary: `Stop “${name}” and the work under it.`, editable: [], why: why_, state: "pending" } };
+  if (kind === "stop") return { ok: true, card: { id: cardId, op: real as ActionCard["op"], params: { id: taskId, expect_rev: task.rev }, title: "Stop task", summary: `Stop “${name}” and the work under it.`, ...describe(redactor, "stop", task, taskId), editable: [], why: why_, state: "pending" } };
   const text = redactor.text(String(p.text));
-  return { ok: true, card: { id: cardId, op: real as ActionCard["op"], params: { id: taskId, expect_rev: task.rev, text }, title: "Answer the executor", summary: `Send this answer to the executor working on “${name}”. You can edit it first.`, editable: [{ name: "text", label: "Answer", value: text }], why: why_, state: "pending" } };
+  return { ok: true, card: { id: cardId, op: real as ActionCard["op"], params: { id: taskId, expect_rev: task.rev, text }, title: "Answer the executor", summary: `Send this answer to the executor working on “${name}”. You can edit it first.`, ...describe(redactor, "answer", task, taskId), editable: [{ name: "text", label: "Answer", value: text }], why: why_, state: "pending" } };
 }

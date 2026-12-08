@@ -138,6 +138,10 @@ Answers contain 1–2000 characters. `--json` prints the returned
 separator: `pacer answer <task-id> -- "--flag off"` treats `--flag off` as the answer,
 not as options. Answering twice or answering a task that is
 not waiting for input returns a conflict. `pacer stop <id>` closes a waiting question.
+Messages already waiting for the task, pacer's nudges and other tasks' run-end reports
+do not close the question: they are delivered with the answer, or after the retry's run
+if the task, or its answer, becomes a retry. A message sent to the waiting task with `pacer msg send` resumes it
+at once without an answer and closes the question.
 API clients use `task.answer { id, text, expect_rev? }`; MCP planners use
 `task_answer { task_id, text, expect_rev? }`. Both return `{ task, retry }`. Task summaries (including MCP `task_status`)
 include the question, its timestamp and any recorded answer.
@@ -200,6 +204,8 @@ JSON contracts:
 The task summary matches MCP task_status; delegate keeps returning the full task record.
 The text form of `pacer tasks` and `pacer tasks <id>` shows `executor · account · model` for the in-flight attempt, else the latest one.
 
+`pacer tasks` omits workflow run step tasks (a workflow step, its retry, or work it delegated) and engine-owned tasks (`orchestrate` and `workflow-root`). `--include-run-steps` adds the step tasks and still omits engine-owned tasks. `--all` includes archived ordinary records; step tasks stay omitted unless `--include-run-steps` is also set. `pacer tasks <id>` shows a step or an engine-owned task by id, including an archived record.
+
 When `--executor` names an executor that cannot run (for example signed out,
 blocked, out of quota or at its limit), pacer keeps its fallback behavior and
 runs the next eligible executor, but records it: `executorFallback` (task record)
@@ -237,6 +243,62 @@ Claude Code and Codex planner installs include `SessionStart`, `PreToolUse`,
 the default Stop hook can block a planner twice for the same message set. Set
 `messaging.hooks.stop` to `inject_only` or `off` to opt out of blocking. Hooks
 do not mark messages read; answer or mark them read after handling them.
+
+## Design canvas
+
+`pacer canvas` manages design canvas projects (a folder with `canvas.json` and
+standard HTML boards) and does everything the canvas screen does except show the
+picture. Every subcommand accepts `--json`; paths are resolved to absolute paths.
+
+```
+pacer canvas list
+pacer canvas open <path>
+pacer canvas create <path> --name <name>
+pacer canvas show <id>
+pacer canvas boards <id>
+pacer canvas board get <id> <board> [--view <view>]
+pacer canvas board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none]
+pacer canvas board remove <id> <board>
+pacer canvas revisions <id> <board>
+pacer canvas restore <id> <board> <hash>
+pacer canvas export <id> --out <dir>
+pacer canvas close <id>
+pacer canvas screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>]
+pacer canvas set <id> --send-mode batch|immediate
+pacer canvas attach <id> [--view <view>] [--lease <lease>]
+pacer canvas detach <id> --lease <lease> [--view <view>]
+pacer canvas comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>]
+pacer canvas reply <thread> <text> [--lease <lease>]
+pacer canvas addressed <thread> --revision <hash>
+pacer canvas resolve <thread>
+pacer canvas reopen <thread>
+pacer canvas comment <id> <board> <text> [--at <x>,<y>] [--view <view>]
+pacer canvas send <id> [--new-agent] [--view <view>]
+pacer canvas wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>]
+```
+
+`show` prints one line per board: id, status, view, problem (`-` when none) and title.
+Writes read the project's current revision first and send it as `expect_rev`, so a
+concurrent change returns `conflict`. Setting `approved` is for the person.
+
+`screenshot` needs a running service (an executor takes it in its own process, under its worktree's scope) and Chrome, Chromium, Edge or Brave on its machine;
+`PACER_CANVAS_BROWSER`, in the service's environment, names a browser's program elsewhere. It
+shows the board at its own size, or `--viewport`, in a browser with no network, and prints
+the path of the PNG, or copies it to `--out`. Without a browser it fails with `no_renderer`.
+
+The comment subcommands and `export` run in the calling process, so the caller's
+identity is its own environment. `set`, `comment`, `send`, `resolve` and `reopen`
+are the person's and work only from a terminal outside executor and planner
+sessions; an agent pacer recognizes by its environment does not count as the person
+even in a terminal, and neither does a call with a lease. An agent attaches, which prints a lease; `wait`, `comments` and `reply`
+take it with `--lease`. `wait` returns the comments with a `hand_over`; pass it back
+as `--confirm` on the next wait, before editing, or list or reply with the lease.
+`comments <id> --lease <lease>` (the MCP `canvas_comments_list` with the lease)
+confirms the comments it lists without blocking; `wait --confirm` also waits for new
+comments. Unconfirmed comments come back. Text that looks like a flag, such as a reply
+of `--json`, goes after a bare `--`: `pacer canvas reply <thread> --lease <lease> -- <text>`. Keep the lease private. The MCP tools
+`canvas_attach`, `canvas_comments_wait`, `canvas_comments_list`,
+`canvas_comment_reply` and `canvas_comment_addressed` do the same for agent sessions.
 
 ## Setup
 

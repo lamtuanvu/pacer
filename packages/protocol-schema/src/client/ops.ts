@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { agentSessionsOps } from "./op-schemas/agent-sessions";
 import { assistantOps } from "./op-schemas/assistant";
+import { canvasOps } from "./op-schemas/canvas";
 import { clientControlOps } from "./op-schemas/client-control";
 import { coreOps } from "./op-schemas/core";
 import { desktopOps } from "./op-schemas/desktop";
@@ -18,6 +19,7 @@ export type { OpSchema } from "./op-schemas/types";
 export const OP_SCHEMAS = {
   ...agentSessionsOps,
   ...assistantOps,
+  ...canvasOps,
   ...clientControlOps,
   ...coreOps,
   ...desktopOps,
@@ -36,6 +38,6 @@ export type OpName = keyof typeof OP_SCHEMAS;
 export function opJsonSchemas(): Record<string, { description: string; params: unknown }> {
   return Object.fromEntries(Object.keys(OP_SCHEMAS).sort().map(name => {
     const def = OP_SCHEMAS[name as OpName];
-    return [name, { description: def.description, params: z.toJSONSchema(def.params) }];
+    return [name, { description: def.description, params: JSON.parse(JSON.stringify(z.toJSONSchema(def.params))) }];
   }));
 }

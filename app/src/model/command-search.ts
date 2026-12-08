@@ -1,4 +1,5 @@
 import type { FilesSearchResult, RepoScanState } from "../../../src/core/files-search";
+import { visibleOnOrdinarySurface } from "@pacer/view-model/workflow/ordinary-visibility";
 import type { ClientSnapshot, ClientTask } from "@pacer/view-model/snapshot";
 import { agentInfo } from "@pacer/view-model/agents";
 import { ago, elapsed } from "@pacer/view-model/time";
@@ -53,7 +54,7 @@ export function snapshotItems(snapshot: ClientSnapshot | null, now: number): Men
   if (!snapshot) return [];
   const items: MenuItem[] = [];
   for (const task of snapshot.tasks) {
-    if (task.archived) continue;
+    if (task.archived || !visibleOnOrdinarySurface(task)) continue;
     const status = taskStatus(task);
     const executor = task.executor ? executorLabel(task.executor, snapshot.accounts) : null;
     items.push({

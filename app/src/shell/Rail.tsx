@@ -12,7 +12,7 @@ import { primaryFor, routes, type Route, type RouteTarget } from "../router";
 import { TaskContext } from "../screens/task-shared";
 
 type RailItem = {
-  name: "insights" | "dispatch" | "review" | "sessions" | "runs";
+  name: "insights" | "dispatch" | "review" | "sessions" | "runs" | "canvas";
   label: string;
   to: RouteTarget;
   icon: IconName;
@@ -26,6 +26,7 @@ const ITEMS: RailItem[] = [
   { name: "runs", label: "Runs", to: routes.runs(), icon: "activity-runs", count: (_c, snapshot) => runsBadgeCount(snapshot?.attention), words: "questions", tone: "warn" },
   { name: "sessions", label: "Tasks", to: routes.tasks(), icon: "task-checklist", count: () => 0, words: "running", tone: "info" },
   { name: "insights", label: "Insights", to: routes.insights(), icon: "activity-insights", count: () => 0, words: "", tone: "info" },
+  { name: "canvas", label: "Canvas", to: routes.canvas(), icon: "activity-canvas", count: () => 0, words: "", tone: "info" },
 ];
 const SETTINGS = new Set(["settings", "hosts", "add-executor"]);
 const EXECUTOR_PROBLEMS = new Set(["failing", "down", "blocked", "exhausted"]);
@@ -41,7 +42,8 @@ export function Rail({ route, counts, narrow = false, settingsAttention: attenti
   const showSetup = checklist ? !checklist.ready : setupOpen;
   const settingsLabel = attention ? `Settings, ${attention} ${attention === 1 ? "agent needs" : "agents need"} attention` : "Settings";
   return <nav className={narrow ? "pc-bottom-bar" : "pc-rail"} aria-label="pacer">
-    {ITEMS.map(item => {
+    {/* Canvas is a desktop surface: rail-only, like the Workspace; the command menu reaches it everywhere. */}
+    {ITEMS.filter(item => !(narrow && item.name === "canvas")).map(item => {
       const n = counts && !(narrow && item.name === "sessions") ? item.count(counts, snapshot) : 0;
       const words = item.words && n === 1 && item.words.endsWith("s") ? item.words.slice(0, -1) : item.words;
       const label = n > 0 ? `${item.label}, ${n} ${words}` : item.label;

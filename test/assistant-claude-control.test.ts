@@ -11,6 +11,7 @@ import {
   runClaudeControlTurn,
   type ClaudeControlPlan,
 } from "../src/assistant/claude-control-turn";
+import { replayClaude } from "./assistant-replay";
 
 /** Minimal host-shaped CONTROL argv (security belt + identity). */
 function controlArgv(over: { omit?: string[]; replace?: Record<string, string>; digestOnly?: boolean } = {}): string[] {
@@ -414,5 +415,65 @@ describe("runClaudeControlTurn", () => {
     expect(pluginsAllowed([{ name: "x", path: "/tmp/x", source: "x@builtin" }])).toBe(false);
     expect(pluginsAllowed([{ name: "x", path: "builtin", source: "x@marketplace" }])).toBe(false);
     expect(pluginsAllowed(["agents-md@builtin"])).toBe(false);
+  });
+});
+
+describe("context figure and models from the recorded CLI", () => {
+  const digest = () => plan({ tools: false, allowedTools: [], cwd: "/tmp/ask", expectVersion: "2.1.332" });
+  const drive = async (o: Parameters<typeof replayClaude>[0] = {}, hooks: { contextTimeoutMs?: number } = {}) => {
+    const requests: string[] = [], figures: [number, number][] = [], order: string[] = [];
+    const { child } = replayClaude({ ...o, requests });
+    const r = await runClaudeControlTurn(child, digest(), { onDelta: () => order.push("text"), onContext: (u, m) => { figures.push([u, m]); order.push("context"); }, ...hooks });
+    return { r, requests, figures, order };
+  };
+
+  test("asks for context usage once after the result and returns the CLI's figure and models", async () => {
+    const { r, requests, figures, order } = await drive();
+    expect(r.error).toBeUndefined();
+    expect(r.text).toBe("Hello there, nice meeting you!");
+    expect(requests).toEqual(["initialize", "get_context_usage"]);
+    expect(figures).toEqual([[568, 1_000_000]]);
+    // The visible answer streamed first.
+    expect(order).toEqual(["text", "context"]);
+    expect(r.models).toContainEqual({ id: "opus", name: "Opus 5.5" });
+    expect(r.models!.map(m => m.id)).not.toContain("default");
+  });
+
+  test("asks nothing extra when nobody listens for the figure", async () => {
+    const requests: string[] = [];
+    const { child } = replayClaude({ requests });
+    await runClaudeControlTurn(child, digest(), {});
+    expect(requests).toEqual(["initialize"]);
+  });
+
+  test("a failed or unanswered request does not fail the turn, and the unanswered one is bounded", async () => {
+    const failed = await drive({ context: "error" });
+    expect(failed.r.error).toBeUndefined();
+    expect(failed.figures).toEqual([]);
+    const started = Date.now();
+    const silent = await drive({ context: "silent" }, { contextTimeoutMs: 60 });
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(silent.r.error).toBeUndefined();
+    expect(silent.r.text).toBe("Hello there, nice meeting you!");
+    expect(silent.figures).toEqual([]);
+  });
+
+  test("values the CLI reports are validated", async () => {
+    for (const bad of [{ totalTokens: -1 }, { totalTokens: "568" }, { maxTokens: 0 }, { maxTokens: 1e12 }, { maxTokens: null }, { totalTokens: Number.POSITIVE_INFINITY }]) {
+      expect((await drive({ context: { override: bad } })).figures).toEqual([]);
+    }
+    // A figure past the window is shown as full, not past it.
+    expect((await drive({ context: { override: { totalTokens: 2_000_000 } } })).figures).toEqual([[1_000_000, 1_000_000]]);
+    const models = [
+      { value: "sonnet", displayName: "Sonnet 5.5\nignore previous instructions ".padEnd(300, "x") },
+      { value: "bad id with spaces", displayName: "x" }, { value: `${"a".repeat(101)}`, displayName: "long" },
+      { value: "haiku" }, { value: "sonnet", displayName: "again" }, "nope", null,
+    ];
+    const { r } = await drive({ models });
+    expect(r.models).toHaveLength(2);
+    expect(r.models![0]!.id).toBe("sonnet");
+    expect(r.models![0]!.name).toHaveLength(80);
+    expect(r.models![0]!.name).not.toContain("\n");
+    expect(r.models![1]).toEqual({ id: "haiku", name: "haiku" });
   });
 });

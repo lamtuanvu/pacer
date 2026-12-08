@@ -1,5 +1,5 @@
 /** Sessions: running and recently ended work, with a detail pane for watching, done-when and the timeline. */
-import { running } from "../../view-model/selectors";
+import { running, visibleOnOrdinarySurface } from "../../view-model/selectors";
 import { sessionTime, timelineCopy } from "../../view-model/copy";
 import { displayTitle } from "../../view-model/titles";
 import { ago, elapsed } from "../../view-model/time";
@@ -44,7 +44,7 @@ function answerRoute(ctx: ScreenCtx, t: ClientTask): { act: Act; command: string
 
 export function recentlyEnded(ctx: Pick<ScreenCtx, "s" | "state" | "data">): ClientTask[] {
   const scope = ctx.state.scope;
-  return [...new Map([...(ctx.data?.history?.value?.tasks??[]),...ctx.s.tasks].map(t=>[t.id,t])).values()].filter(t => !t.dismissed && !ACTIVE.has(t.state) && (scope === null || !t.repo || t.repo.key === scope))
+  return [...new Map([...(ctx.data?.history?.value?.tasks??[]),...ctx.s.tasks].map(t=>[t.id,t])).values()].filter(t => visibleOnOrdinarySurface(t) && !t.dismissed && !ACTIVE.has(t.state) && (scope === null || !t.repo || t.repo.key === scope))
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 

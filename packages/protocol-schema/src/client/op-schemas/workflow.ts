@@ -16,9 +16,9 @@ const status = z.enum(["running", "waiting", "done", "failed", "stopped"]);
 const source = z.string().min(1).max(256 * 1024);
 
 export const workflowOps = {
-  "workflow.validate": schema({ description: "Validate a workflow file's text without storing it. Returns every error at once with its path.", params: z.object({ source }) }),
+  "workflow.validate": schema({ description: "Validate a workflow file's text without storing it. Returns every error at once with its path. A resolved run participant may validate.", params: z.object({ source }) }),
   "workflow.add": schema({ description: "Install a workflow version from its file text. The same id@version with identical text is a no-op; different text is a conflict.", params: z.object({ source }) }),
-  "workflow.list": schema({ description: "Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled.", params: z.object({}) }),
+  "workflow.list": schema({ description: "Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled. A resolved run participant may list them.", params: z.object({}) }),
   "run.start": schema({ description: "Start a run of an installed workflow for one brief and repository; the entry step becomes an ordinary task. Pass workflow `auto` to start the configured router (strategy workflows.router, default pacer-dev/router).", params: z.object({
       workflow: workflowRef,
       repo: z.string().min(1).max(4096),
@@ -27,8 +27,8 @@ export const workflowOps = {
       priority: z.enum(RUN_PRIORITIES).optional(),
       publish: z.literal("draft").optional(),
     }) }),
-  "run.get": schema({ description: "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, or a live run grant for its own run (expect_rev for sync/publish).", params: z.object({ id: runId }) }),
-  "run.list": schema({ description: "Runs, oldest first, optionally filtered by status.", params: z.object({ status: status.optional() }) }),
+  "run.get": schema({ description: "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. A step whose task recorded a tool route includes additive `routing` `{ chosen, why, missing, qualified }`. Person, a live run grant (own tree), or a resolved run participant. Another run is included only when the reader's messaging policy and that run's tree or project policy both allow run_peer. The project key is the one stored on the run at creation (`projectKey`, or `unresolved`). The read uses only that stored key and does not probe the checkout. An unresolved reader or destination, including a run with no stored key, is denied fail-closed instead of the global rules; the error stays `unknown run <id>` with hint `Cross-run read denied: project identity is unresolved`. The decision log is included only for the person.", params: z.object({ id: runId }) }),
+  "run.list": schema({ description: "Runs, oldest first, optionally filtered by status. A resolved run participant sees runs in their own tree, and a foreign run only when both their messaging policy and that run's tree or project policy allow run_peer. The decision uses the project key stored at creation. An unresolved reader or destination is omitted (fail closed) instead of using global rules. List and get use the same decision, and neither probes a repository.", params: z.object({ status: status.optional() }) }),
   "run.answer": schema({ description: "Answer a waiting human step or approve/revise a generated graph. Requires the run's current rev.", params: z.object({
       id: runId,
       step: z.string().min(1).max(128),

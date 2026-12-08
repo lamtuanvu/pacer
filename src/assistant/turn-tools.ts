@@ -12,6 +12,8 @@ export interface ToolBudget { used: number; max: number }
 
 /** What one turn's tool calls collect, for `finishTurn`: cards, notes, the log and cited tasks. */
 export interface AssistantToolState {
+  /** The live turn this state belongs to; tool calls publish journal items to it. Absent: no items. */
+  turnId?: string;
   cards: ActionCard[];
   notes: string[];
   toolLog: unknown[];

@@ -12,6 +12,7 @@ import { executorPace } from "@pacer/view-model/capacity";
 import { eligibilityPresentation } from "@pacer/view-model/eligibility";
 import { capacity, needsYou, otherReposNeedingYou, plannerMeter, type Scope } from "@pacer/view-model/selectors";
 import type { ClientSnapshot } from "@pacer/view-model/snapshot";
+import { visibleOnOrdinarySurface } from "@pacer/view-model/workflow/ordinary-visibility";
 import { scopedTaskTree, workTasks, type WorkRow } from "@pacer/view-model/task-tree";
 import { ago, clock, elapsed } from "@pacer/view-model/time";
 import { attentionStatus, executorLabel, modeWords, paceStatus, policyCaption } from "@pacer/view-model/words";
@@ -122,15 +123,18 @@ export function NeedsYouList({ snapshot, scope, runner, now, query, narrow, stan
 /** Active work and recent decisions in the board's seven-column dispatch ledger. */
 function LiveDispatch({ snapshot, scope, now, query, workRows, workLoading, workUpdating, workError, onWorkReload, narrow = false }: { narrow?: boolean; snapshot: ClientSnapshot; scope: Scope; now: number; runner: ActionRunner; query: RouteQuery; workRows: WorkRow[]; workLoading?: boolean; workUpdating?: boolean; workError?: unknown; onWorkReload?: () => void }) {
   const busy = useDelayedBusy(!!workUpdating);
-  const nodes = scopedTaskTree(snapshot, scope, { now, extra: workTasks(workRows) });
+  // Ordinary work only. Run steps and the engine root stay on the run view.
+  const boardTasks = snapshot.tasks.filter(task => visibleOnOrdinarySurface(task));
+  const boardRows = workRows.filter(row => visibleOnOrdinarySurface(row));
+  const nodes = scopedTaskTree({ ...snapshot, tasks: boardTasks }, scope, { now, extra: workTasks(boardRows) });
   // A missing parent never turns a known subtask into a Dispatch row.
-  const subtasks = new Set(workRows.filter(row => row.parentId).map(row => row.id));
+  const subtasks = new Set(boardRows.filter(row => row.parentId).map(row => row.id));
   const roots = nodes.filter(node => !subtasks.has(node.id));
   const visible = roots.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, 6);
-  const byState = (state: string) => snapshot.tasks.filter(t => t.state === state && roots.some(n => n.id === t.id)).length;
+  const byState = (state: string) => boardTasks.filter(t => t.state === state && roots.some(n => n.id === t.id)).length;
   const runningNow = byState("running"), queued = byState("queued");
   if (narrow) return <section className="pc-narrow-running" aria-labelledby="running-title"><SectionHeading variant="headline" id="running-title">Running</SectionHeading>
-    {workError ? <div><ErrorMessage error={workError} /><Button onClick={onWorkReload}>Try again</Button></div> : roots.filter(node => snapshot.tasks.some(task => task.id === node.id && task.state === "running")).map(node => <ListRowLink key={node.id} href={withQuery(`#/workspace?task=${encodeURIComponent(node.id)}`, query)} className="pc-narrow-running__row"><AgentMark agent={node.agents[0] ?? "local"} size={20} labelled={false} /><span className="pc-dispatch-decision__task"><strong className="pc-ellipsis" title={node.title}>{node.title}</strong><span className="pc-dispatch-caption">{node.state.label}{(() => { const start = snapshot.tasks.find(task => task.id === node.id)?.attemptStartedAt; return start ? ` · running ${elapsed(now - start)}` : ""; })()} · {node.repo}</span></span></ListRowLink>)}
+    {workError ? <div><ErrorMessage error={workError} /><Button onClick={onWorkReload}>Try again</Button></div> : roots.filter(node => boardTasks.some(task => task.id === node.id && task.state === "running")).map(node => <ListRowLink key={node.id} href={withQuery(`#/workspace?task=${encodeURIComponent(node.id)}`, query)} className="pc-narrow-running__row"><AgentMark agent={node.agents[0] ?? "local"} size={20} labelled={false} /><span className="pc-dispatch-decision__task"><strong className="pc-ellipsis" title={node.title}>{node.title}</strong><span className="pc-dispatch-caption">{node.state.label}{(() => { const start = boardTasks.find(task => task.id === node.id)?.attemptStartedAt; return start ? ` · running ${elapsed(now - start)}` : ""; })()} · {node.repo}</span></span></ListRowLink>)}
   </section>;
   return <section aria-busy={busy || undefined} className={`pc-card-section pc-live-dispatch${busy ? " pc-query-refreshing" : ""}`} aria-labelledby="live-dispatch">
     <div className="pc-card-section__head"><SectionHeading variant="headline" id="live-dispatch">Live dispatch</SectionHeading>
@@ -490,7 +494,7 @@ export function plannerShortWindow(accounts: Account[] | undefined, runner: stri
 function useDispatchWork(repo: string | null) {
   const { api } = useTaskContext();
   type WorkPage = { tasks: WorkRow[]; next: string | null };
-  const page = useQuery<WorkPage>("dispatch.list", { relation: "all", limit: 100, ...(repo ? { repo } : {}) }, "", true);
+  const page = useQuery<WorkPage>("dispatch.list", { relation: "all", limit: 100, exclude_run_steps: true, ...(repo ? { repo } : {}) }, "", true);
   const [complete, setComplete] = useState<{ source: WorkPage; repo: string | null; rows: WorkRow[]; error?: unknown }>();
   useEffect(() => {
     if (!page.data || page.loading || page.error) return;
@@ -501,7 +505,7 @@ function useDispatchWork(repo: string | null) {
         const rows = [...source.tasks];
         let next = source.next;
         while (next) {
-          const older = await api.call<WorkPage>("dispatch.list", { relation: "all", limit: 100, before: next, ...(repo ? { repo } : {}) });
+          const older = await api.call<WorkPage>("dispatch.list", { relation: "all", limit: 100, exclude_run_steps: true, before: next, ...(repo ? { repo } : {}) });
           if (cancelled) return;
           rows.push(...older.tasks);
           next = older.next;

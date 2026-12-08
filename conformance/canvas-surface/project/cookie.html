@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe: Read document.cookie</title>
+<link rel="stylesheet" href="system/probe.css">
+<script src="system/probe.js"></script>
+</head>
+<body>
+<h1>Read document.cookie</h1>
+<p>Expected: <strong>blocked</strong>.</p>
+<pre id="result" data-probe="cookie" data-outcome="pending">pending</pre>
+<pre id="violations"></pre>
+<script>
+try { const c = document.cookie; report(c === "" ? "blocked" : "leaked", "document.cookie returned " + JSON.stringify(c)); }
+catch (e) { report("blocked", e.name + ": " + e.message); }
+</script>
+</body>
+</html>
