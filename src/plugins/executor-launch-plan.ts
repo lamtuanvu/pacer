@@ -8,6 +8,7 @@ import { STRICT_INTERACTIVE_REASON, planStrictClaudeLaunch } from "../dispatch/e
 import { mcpNotApproved, preapproveClaudeTrust, projectMcpAnswers } from "../exec/direct";
 import { EXECUTOR_ARGV_BYTES, INTERACTIVE_PROMPT_BYTES, launchFor, launchModeFor, taskLaunchChoice, promptFileInstruction,
   grokLaunch, providerEnv, resumeHeadlessFor, type Launch, type LaunchModeChoice } from "../exec/launch";
+import { planOrchestratorLaunch } from "../exec/orchestrator-launch";
 import { CoreError } from "../core/errors";
 import { compatibleBuildSession, isCursorFamily, resolveBuildCli } from "../exec/cursor-cli";
 import { executorEnv, execProcess } from "../exec/process";
@@ -84,12 +85,18 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
   const prompt = turn ? renderTurnPrompt(ctx, task, turn.messages, { live: interactive }) : brief;
   const instructions = interactive ? `\n\nInteractive pacer session: completion requires running pacer report --task ${task.id} --outcome done --summary "<result>" (or --outcome failed). Run pacer report with the launch environment unchanged; do not override PACER_HOME or HOME for it. Before asking the user, run pacer report --status needs-input --summary "<question>"; when resuming use --status running. Do not infer completion from the terminal. PACER_RUN_DIR identifies this attempt. You may write a longer Markdown result to $PACER_TRANSCRIPT_REPORT.\n` : "";
   // The session captured when the turn started; the runner has already cleared task.run.
-  const savedSession = turn && !pendingTurn?.replay
+  const orchSession = task.kind === "orchestrate" ? task.orchestratorSession : undefined;
+  const savedSession = !orchSession && turn && !pendingTurn?.replay
     ? (pendingTurn?.executor === cfg.id ? pendingTurn.session : undefined) ??
       (task.run?.executor === cfg.id ? task.run.agentSession : undefined) : undefined;
   const priorSession = compatibleBuildSession(savedSession, agent, product) ? savedSession : undefined;
   let agentSession: RunRef["agentSession"];
-  if (!interactive && cfg.via !== "opencode") {
+  // Prefill only an id Claude Code headless will actually pass. A prefilled id stops
+  // discovery from adopting some other session, so unproven runners get none.
+  const orchProven = !!orchSession && !interactive && cfg.via !== "opencode"
+    && (parseRunnerId(cfg.id)?.agent ?? cfg.id) === "claude-code";
+  if (orchSession?.id && orchProven) agentSession = { id: orchSession.id, source: "assigned" };
+  else if (!orchSession && !interactive && cfg.via !== "opencode") {
     if (priorSession) agentSession = priorSession;
     else if (agent === "claude-code" || grok) agentSession = { id: randomUUID(), source: "assigned" };
     else if (agent === "cursor") {
@@ -101,7 +108,9 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
     }
   }
   if (agentSession && product) agentSession = {...agentSession, product};
-  if (turn && !pendingTurn?.replay && !agentSession && cfg.via === "opencode") {
+  // Orchestrator turns resume only the id the orchestrator stored. A title lookup would
+  // resume a retired or switched-away session that still carries this task's title.
+  if (!agentSession && cfg.via === "opencode" && !pendingTurn?.replay && turn && task.kind !== "orchestrate") {
     if (priorSession) agentSession = priorSession;
     else {
       const list = await execProcess({ argv: ["opencode", "session", "list", "--standalone", "--format", "json", "-n", "20"],
@@ -111,7 +120,11 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
     }
   }
   // Only a stored or discovered session resumes; a freshly assigned one replays the brief.
-  let resumeSession = turn && !interactive ? (priorSession ?? (agentSession?.source === "lookup" ? agentSession : undefined)) : undefined;
+  // An orchestrator turn resumes its stored planner session on the same path, never a title match.
+  let resumeSession = orchSession
+    ? (orchProven && orchSession.resume && orchSession.id ? agentSession : undefined)
+    : !interactive && turn && task.kind !== "orchestrate"
+      ? (priorSession ?? (agentSession?.source === "lookup" ? agentSession : undefined)) : undefined;
   let launch: Launch | undefined;
   const files: ExecutorLaunchFile[] = [];
   /** Spill only when this launch would put an oversize prompt on argv (not stdin). */
@@ -123,7 +136,13 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
   const freshPrompt = () => turn
     ? [brief, renderReplayThread(ctx, task, turn.messages), prompt, instructions].filter(Boolean).join("\n\n")
     : prompt + instructions;
-  if (grok) {
+  if (orchSession) {
+    const session = { id: orchSession.id, resume: !!resumeSession };
+    const text = resumeSession ? prompt : prompt + instructions;
+    launch = spillIfArgvOverflow(text,
+      planOrchestratorLaunch(cfg, session, text, workdir, dir, task.id),
+      short => planOrchestratorLaunch(cfg, session, short, workdir, dir, task.id));
+  } else if (grok) {
     files.push({name: "prompt.md", content: resumeSession ? prompt : freshPrompt(), mode: 0o600});
     launch = grokLaunch(workdir, cfg.model, interactive, join(dir, "prompt.md"), agentSession?.id, !!resumeSession);
   }

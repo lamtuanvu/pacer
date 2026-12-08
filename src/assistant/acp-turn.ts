@@ -6,6 +6,8 @@
  */
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
+import type { AssistantHarness } from "./harness";
+import { harnessResult } from "./harness-result";
 
 /** Kept here (not imported from ask-mode) to avoid a cycle; keep wording aligned with ASK_TOOLS_UNAVAILABLE. */
 const TOOLS_UNAVAILABLE_NOTE = "[pacer] pacer MCP tools were not reported for this ACP session. Answer only from the digest and conversation; do not invent tool results.";
@@ -411,3 +413,11 @@ export async function runAcpTurn(
     try { child.stdin.end(); } catch { /* ignore */ }
   }
 }
+
+/** ACP (opencode) harness: resumes sessions; it reports neither context usage nor models. */
+export const harness: AssistantHarness<AcpPlan> = {
+  id: "acp",
+  capabilities: ({ liveToolsProved }) => ({ liveTools: liveToolsProved, resume: true, contextUsage: false, models: "none" }),
+  parsePlan: parseAcpPlan,
+  run: async (plan, child, events, signal, env) => harnessResult(await runAcpTurn(child, plan, env, { signal, onDelta: events.text })),
+};

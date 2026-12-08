@@ -2,6 +2,7 @@ import { executorLabel, taskStatus } from "../../../src/view-model/words";
 import type { Account } from "./accounts";
 import type { LinkSnapshot, TaskData } from "../../../src/link/envelope";
 import type { TaskResult } from "../../../src/tasks/types";
+import { visibleOnOrdinarySurface } from "../../../src/workflow/ordinary-visibility";
 import { needsYou, counts as snapshotCounts } from "../../../src/view-model/selectors";
 export type TaskTab = "running" | "review" | "history";
 export interface TaskSummary {
@@ -71,6 +72,6 @@ export function delegateParams(draft: DelegateDraft, ops: ReadonlySet<string>, r
 
 export function taskCounts(snapshot: LinkSnapshot) {
   const c = snapshotCounts(snapshot);
-  return { running: c ? c.running + c.queued : snapshot.tasks.filter(t => activeTask(t.state) && !t.dismissed).length,
+  return { running: c ? c.running + c.queued : snapshot.tasks.filter(t => visibleOnOrdinarySurface(t) && activeTask(t.state) && !t.dismissed).length,
     review: c?.review ?? (snapshot.attention === undefined ? snapshot.tasks.filter(needsReview).length : needsYou(snapshot, {repo:null}).filter(i=>i.kind==="review").length) };
 }

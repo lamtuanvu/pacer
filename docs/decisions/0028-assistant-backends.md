@@ -58,3 +58,10 @@ which runs its own loop, cannot serve it.
   `assistant.tool` op, and `backend` and `available` in assistant settings and candidates (additive, P4).
 - Making `assistant-pacer` a general executor is not decided here. If it is decided later, it is limited to light,
   read-only kinds.
+
+## Harness interface and capabilities
+
+Amended 2026-12-07 by the [assistant journal chat design](../specs/2026-12-07-assistant-journal-chat-design.md). One
+`AssistantHarness` interface wraps the existing per-CLI turn runners. Each harness declares capabilities (`liveTools`,
+`resume`, `contextUsage`, `models`), and the app branches on those capabilities, never on agent names. Ask mode's process
+model and security checks are unchanged: one host-pinned process per turn, read-only tools, fail closed.

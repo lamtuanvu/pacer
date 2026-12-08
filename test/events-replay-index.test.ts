@@ -189,11 +189,35 @@ test("replayOutbox counts publish_hold as workflow attention for v2 aggregates",
     { seq: 4, at: 1, envelope: counts(0) },
   ]);
   expect(isWorkflowAttentionId("publish_hold:r1")).toBe(true);
+  expect(isWorkflowAttentionId("canvas_delivery:cnv_a/base")).toBe(true);
+  expect(isWorkflowAttentionId("missing_tool:r1:step#1")).toBe(true);
   const replay = replayOutbox(ctx, 0);
   expect(replay.workflowOpen.get(2)).toBe(1);
   expect(replay.workflowProblemsOpen.get(2)).toBe(1);
   expect(replay.workflowOpen.get(4)).toBe(0);
   // v2 drops the item and subtracts it from counts (snapshot already hides it).
+  const v2 = eventsSince(ctx, 0, 2).events;
+  expect(v2.filter(e => e.type === "attention").map(e => (e.data as { id: string }).id)).toEqual([]);
+  expect(v2.filter(e => e.type === "counts").map(e => (e.data as { attention: number }).attention)).toEqual([1, 0]);
+});
+
+test("replayOutbox counts missing_tool as workflow attention, including removal", () => {
+  const ctx = fakeCtx();
+  const workflow = (id: string, severity: string, removed = false): OutboxEvent =>
+    ({ type: "entity", data: removed
+      ? { kind: "attention", id, removed: true }
+      : { kind: "attention", id, value: { id, severity } } });
+  appendOutbox(ctx, [
+    { seq: 1, at: 1, envelope: workflow("missing_tool:r1:check#1", "blocked") },
+    { seq: 2, at: 1, envelope: counts(2) },
+    { seq: 3, at: 1, envelope: workflow("missing_tool:r1:check#1", "blocked", true) },
+    { seq: 4, at: 1, envelope: counts(0) },
+  ]);
+  const replay = replayOutbox(ctx, 0);
+  expect(replay.workflowOpen.get(2)).toBe(1);
+  expect(replay.workflowProblemsOpen.get(2)).toBe(1);
+  expect(replay.workflowOpen.get(4)).toBe(0);
+  expect(replay.workflowProblemsOpen.get(4)).toBe(0);
   const v2 = eventsSince(ctx, 0, 2).events;
   expect(v2.filter(e => e.type === "attention").map(e => (e.data as { id: string }).id)).toEqual([]);
   expect(v2.filter(e => e.type === "counts").map(e => (e.data as { attention: number }).attention)).toEqual([1, 0]);

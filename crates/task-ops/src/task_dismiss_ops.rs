@@ -4,7 +4,7 @@ use pacer_foundation::{
     api::{Code, CoreError, OpFuture},
 };
 use pacer_lifecycle::{DismissError, dismiss_tasks};
-use pacer_read_model::tasks::{full_title, task_data};
+use pacer_read_model::tasks::{full_title, ordinary_visibility, task_data};
 use pacer_store::{TaskStore, append_activity, publish, read_only::workflow_involved};
 use serde_json::{Map, Value, json};
 
@@ -182,8 +182,11 @@ pub fn task_dismiss<'a>(ctx: &'a Ctx, params: Value, clean: OpFuture<'a>) -> OpF
                 activity["host"] = json!(host);
             }
             append_activity(ctx, activity).map_err(|error| invalid(error.to_string()))?;
-            let event = json!({"type":"task","data": task_data(task, &|_| false)});
-            publish_report(publish(ctx, &[event]));
+            let task_kind = task.get("kind").and_then(Value::as_str).unwrap_or("");
+            if ordinary_visibility(task_kind, false) != "engine-owned" {
+                let event = json!({"type":"task","data": task_data(task, &|_| false)});
+                publish_report(publish(ctx, &[event]));
+            }
         }
         clean.await?;
         Ok(json!({

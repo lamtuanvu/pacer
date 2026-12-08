@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A proposal takes over the composer</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/pacer/tokens.css">
+<link rel="stylesheet" href="ds/pacer/components/bundle.css">
+<script src="ds/pacer/components/bundle.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:var(--surface-page)}
+.ico{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+</style>
+</helmet>
+<div style="width: 820px; height: 680px; box-sizing: border-box; padding: 24px 50px; display: flex; flex-direction: column; gap: 16px; background: var(--surface-page); color: var(--ink); font-family: var(--font-sans); font-size: 13px; line-height: 19px; font-variant-numeric: tabular-nums;">
+
+<div aria-label="Conversation" style="flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 14px;">
+
+<div style="display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 12px; line-height: 16px; color: var(--ink-secondary);">
+<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px;"><path d="M6 6l12 12 M18 6L6 18"></path></svg>
+<span style="flex-grow: 1; min-width: 0;"><span style="color: var(--ink); font-weight: 600;">You dismissed</span> Stop task Add usage export</span>
+<span>15:19</span>
+</div>
+
+<div style="align-self: flex-end; max-width: 80%; padding: 8px 12px; border-radius: 10px; background: var(--surface-lane);">Retry the updater one on Tse.</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px;">
+<button type="button" aria-expanded="false" style="align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px 0 4px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-secondary); font: inherit; font-size: 12px; cursor: pointer;">
+<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px;"><path d="M9 6l6 6-6 6"></path></svg>
+<span>Checked 2 things · 1s</span>
+</button>
+<p style="margin: 0;">Tse is ready and has not tried this task. I can send it there with the failing check attached.</p>
+</div>
+
+</div>
+
+<section aria-labelledby="pr-h" style="display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card);">
+<div style="display: flex; align-items: flex-start; gap: 10px;">
+<div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;">
+<span style="font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted);">pacer needs your answer</span>
+<h1 id="pr-h" style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 650; letter-spacing: -0.01em;">Retry Fix updater banner on Tse?</h1>
+</div>
+<x-import component-from-global-scope="Pacer.Pill" tone="neutral">1 of 1</x-import>
+</div>
+
+<dl style="margin: 0; display: grid; grid-template-columns: 96px minmax(0, 1fr); row-gap: 4px; column-gap: 12px;">
+<dt style="color: var(--ink-secondary);">Task</dt><dd style="margin: 0;">Fix updater banner · failed twice on Cursor</dd>
+<dt style="color: var(--ink-secondary);">Runs on</dt><dd style="margin: 0;">Tse · ready · unmetered</dd>
+<dt style="color: var(--ink-secondary);">Changes</dt><dd style="margin: 0;">Starts a third attempt in the same worktree. Nothing is deleted.</dd>
+</dl>
+
+<label style="display: flex; flex-direction: column; gap: 4px;">
+<span style="font-weight: 600;">Note for Tse</span>
+<textarea rows="2" style="resize: none; box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-page); color: var(--ink); font: inherit;">The check that fails is bun run test. Fix the cause; do not skip the test.</textarea>
+</label>
+
+<blockquote style="margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--surface-lane); color: var(--ink-secondary);">
+<span style="display: block; font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;">The assistant’s note</span>
+Cursor failed on the same assertion both times, so a different agent is more useful than a third try there.
+</blockquote>
+
+<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+<x-import component-from-global-scope="Pacer.Button" variant="primary" size="sm">Retry on Tse</x-import>
+<x-import component-from-global-scope="Pacer.Button" size="sm">Dismiss</x-import>
+<span style="flex-grow: 1;"></span>
+<x-import component-from-global-scope="Pacer.Button" variant="ghost" size="sm">Reply instead</x-import>
+</div>
+<p style="margin: 0; font-size: 12px; line-height: 16px; color: var(--ink-secondary);">Nothing runs until you choose. Your answer stays in the chat as a one-line record.</p>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":820,"height":680}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

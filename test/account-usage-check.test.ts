@@ -18,6 +18,17 @@ test("account capability distinguishes consent, reads, reactive and unmetered", 
   const accounts = loadStrategy(setup()).accounts;
   expect(Object.fromEntries(Object.entries(accounts).map(([name, a]) => [name, accountUsageCapability(a).action]))).toEqual({work: "probe", codex: "refresh", cursor: "unsupported", local: "unmetered"});
 });
+test("a metered account no model points at has nothing to check instead of failing", async () => {
+  const ctx = fakeCtx({now: 1_800_000_000});
+  mkdirSync(ctx.pacerHome, {recursive: true});
+  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), JSON.stringify({planner: {agent: "claude-code", account: "work"}, accounts: {work: {kind: "claude"},
+    idle: {kind: "endpoint", source: "opencode", provider: "opencode-go", usage: "metered"}, used: {kind: "endpoint", source: "opencode", provider: "tse", usage: "metered"}},
+    runners: {"opencode#used": {model: "tse/terastor-ai"}}, routing: []}));
+  const s = loadStrategy(ctx), runnersOf = (name: string) => Object.values(s.runners).filter(r => r.account === name);
+  expect(accountUsageCapability(s.accounts.idle, runnersOf("idle"))).toMatchObject({action: "unsupported", description: "No executor on this account has a model yet, so it has no spend to check."});
+  expect(accountUsageCapability(s.accounts.used, runnersOf("used")).action).toBe("refresh");
+  await expect(callOp(ctx, "account.usage.check", {account: "idle"})).rejects.toMatchObject({code: "not_allowed", message: "No executor on this account has a model yet, so it has no spend to check."});
+});
 test("API refuses a Claude check without explicit consent before launching", async () => {
   const ctx = setup();
   await expect(callOp(ctx, "account.usage.check", {account: "work"})).rejects.toMatchObject({code: "not_allowed"});

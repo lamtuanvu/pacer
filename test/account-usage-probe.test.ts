@@ -17,7 +17,8 @@ const telemetry=JSON.stringify({type:'rate_limit_event',rate_limit_info:{unified
 for(const named of [true,false])test(`consented probe selects ${named?'named':'default'} account, isolates session and captures only telemetry`,async()=>{
  const {ctx,account}=setup(named);let cwd='';
  await probeClaudeUsage(ctx,account,async spec=>{
-  cwd=spec.cwd;expect(spec.env.CLAUDE_CONFIG_DIR).toBe(join(ctx.home,named?'work':'.claude'));
+  // The home default folder stays implicit: naming ~/.claude makes Claude Code read another Keychain login ("Not logged in").
+  cwd=spec.cwd;expect(spec.env.CLAUDE_CONFIG_DIR).toBe(named?join(ctx.home,'work'):undefined);expect(spec.env.HOME).toBe(ctx.home);
   expect(spec.env.CLAUDECODE).toBeUndefined();expect(spec.env.PACER_REPORT_TOKEN).toBeUndefined();
   expect(spec.argv).toContain('--strict-mcp-config');expect(spec.argv.slice(spec.argv.indexOf('--tools'),spec.argv.indexOf('--tools')+2)).toEqual(['--tools','']);
   expect(spec.timeoutMs).toBe(60000);expect(spec.cwd.startsWith(ctx.pacerHome)).toBe(true);
@@ -70,7 +71,8 @@ for (const source of ["named", "default", "orca"] as const) test(`probe ignores 
     Object.assign(account, {source: "orca", orcaAccount: "selected"});
   }
   await probeClaudeUsage(ctx, account, async spec => {
-    expect(spec.env.CLAUDE_CONFIG_DIR).toBe(folder);
+    // The inherited override never survives; the home default folder stays implicit (Keychain login lookup).
+    expect(spec.env.CLAUDE_CONFIG_DIR).toBe(source === "default" ? undefined : folder);
     for (const key of hostile.filter(key => key !== "CLAUDE_CONFIG_DIR")) expect(spec.env[key]).toBeUndefined();
     expect(spec.env.HOME).toBe(ctx.home);
     expect(spec.env.PATH).toBe("/safe/bin");

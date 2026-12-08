@@ -49,6 +49,14 @@ function stepDetailRows(ctx: ScreenCtx, detail: RunDetail, line: TreeLine | unde
     }),
   });
   if (step?.taskId) rows.push({ line: [span(`Task ${step.taskId}`, { fg: "muted" })] });
+  if (step?.routing) {
+    rows.push(blank());
+    rows.push({ line: heading(ctx.theme, "Routing") });
+    const chosen = step.routing.chosen || "none";
+    for (const w of wrap(`${chosen}. ${step.routing.why}`, ctx.wide ? 48 : ctx.width - MARK)) {
+      rows.push({ line: [span(w, { fg: step.routing.missing.length ? "bad" : "secondary" })] });
+    }
+  }
   const pending = detail.pendingApproval;
   if (pending && pending.stepId === line.stepId && pending.attempt === line.attempt) {
     rows.push(blank());
@@ -129,12 +137,13 @@ function runActions(ctx: ScreenCtx, detail: RunDetail, selectedQuestion?: RunQue
   if (answer) { keys.a = answer; actions.push(answer); }
 
   // A failed step the person can recover: same Retry/Skip as Needs you and the web run view.
+  // A missing tool uses its own id and suppresses step_failed, so both ids bind r and x.
   if (selectedStep?.status === "failed") {
-    const failedId = `step_failed:${run.id}:${selectedStep.stepId}#${selectedStep.attempt}${
+    const suffix = `${run.id}:${selectedStep.stepId}#${selectedStep.attempt}${
       selectedStep.branch ? `/${selectedStep.branch}` : ""}`;
     const failed = (ctx.s.attention ?? []).find(item =>
       item.kind === "orchestrator_failed"
-      && item.id === failedId
+      && (item.id === `step_failed:${suffix}` || item.id === `missing_tool:${suffix}`)
       && item.actions.some(action => action.op === "step.retry" || action.op === "step.skip"));
     if (failed) {
       for (const action of failed.actions.filter(a => a.op === "step.retry" || a.op === "step.skip")) {

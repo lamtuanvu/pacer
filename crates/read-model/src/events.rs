@@ -43,7 +43,9 @@ pub fn v3_only(e: &Value) -> bool {
     let d = &e["data"];
     match text(&e["type"]) {
         "discovery.found" => true,
-        "terminal" => true,
+        "terminal" | "canvas_project" | "canvas_board" | "canvas_comment" | "canvas_attachment" => {
+            true
+        }
         "config" => d["area"] == "discovery",
         "attention" => {
             discovery_id(&d["id"])
@@ -71,6 +73,10 @@ pub fn to_v2_event(e: &Value) -> Option<Value> {
         "discovery.found",
         "control",
         "terminal",
+        "canvas_project",
+        "canvas_board",
+        "canvas_comment",
+        "canvas_attachment",
     ]
     .contains(&text(&e["type"]))
         || e["type"] == "config" && ["machine", "discovery"].contains(&text(&e["data"]["area"]))
@@ -127,10 +133,12 @@ pub fn events_since(
             }
         }
     }
+    let index = tasks::load_run_step_index(store)?;
+    let active = tasks::active_counts_from_store(store)?;
     let enriched = if records.is_empty() {
         Vec::new()
     } else {
-        tasks::api_tasks(ctx, &crate::ActiveCounts::default(), &records, store, alive)?
+        tasks::api_tasks(ctx, &active, &records, store, alive)?
     };
     let mut raw = Vec::new();
     if reset {
@@ -156,10 +164,38 @@ pub fn events_since(
             };
         }
         if kind == "task" {
+            let record = records.iter().find(|record| record["id"] == data["id"]);
+            let visibility = record.map(|record| {
+                tasks::ordinary_visibility(
+                    text(&record["kind"]),
+                    tasks::is_run_step_task(record, &index),
+                )
+            });
+            // Engine-owned publications stay out of the ordinary snapshot stream.
+            if visibility == Some("engine-owned") {
+                continue;
+            }
             if let Some(t) = enriched.iter().find(|t| t["id"] == data["id"]) {
-                for k in ["repo", "kind", "host", "title", "fullTitle", "messages"] {
-                    if let Some(v) = t.get(k) {
+                for k in [
+                    "repo",
+                    "kind",
+                    "host",
+                    "title",
+                    "fullTitle",
+                    "messages",
+                    "liveness",
+                    "activeAgentSessions",
+                ] {
+                    // Identity fields copy through even when null, as TS spreads them.
+                    // Optional facts need a value: absence leaves or clears the key.
+                    let optional = matches!(k, "messages" | "liveness" | "activeAgentSessions");
+                    if let Some(v) = t.get(k).filter(|v| !optional || !v.is_null()) {
                         data[k] = v.clone();
+                    } else if k == "liveness" || k == "activeAgentSessions" {
+                        // Absence is the clear: a stall or session pin that ended must not linger.
+                        if let Some(map) = data.as_object_mut() {
+                            map.remove(k);
+                        }
                     }
                 }
             } else {
@@ -172,6 +208,9 @@ pub fn events_since(
                     data["title"] = json!(tasks::goal_title(text(&data["goal"]), true));
                 }
                 data["fullTitle"] = json!(tasks::full_title(&fake));
+            }
+            if visibility == Some("run-step") {
+                data["runStep"] = json!(true);
             }
         }
         raw.push(json!({
