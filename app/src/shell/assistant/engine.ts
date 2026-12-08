@@ -111,8 +111,11 @@ export function useAssistant({ route, repo, repoLabel, onNewTask, narrow = false
   // Each open reads what was last chosen, in any window of this browser, before it is drawn.
   const openedRef = useRef(false);
   useLayoutEffect(() => { if (open && !openedRef.current) setView(assistantView.reload()); openedRef.current = open; }, [open]);
-  // The address forces the full view, except in the moment Collapse is leaving it, before the route has caught up.
-  const expanded = (onPage && leaving.current !== "sheet") || view.expanded;
+  // The address forces the full view, except in the moment Collapse is leaving it, before the route has caught up. An address
+  // that points at the assistant again (back before the route ever left) supersedes that leave.
+  const atAddress = typeof location !== "undefined" && location.hash.startsWith("#/assistant");
+  if (onPage && atAddress && leaving.current) { leaving.current = null; ownMove.current = false; }
+  const expanded = (onPage && !(leaving.current === "sheet" && !atAddress)) || view.expanded;
   // How full the chat on screen is: from its last read, then live.
   const [contextFigure, setContextFigure] = useState<ContextFigure | null>(null);
   // One summary at a time: the service refuses every question while it writes one.
