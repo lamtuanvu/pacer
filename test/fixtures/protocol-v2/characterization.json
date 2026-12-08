@@ -17370,6 +17370,7 @@
         "assistant.conversation",
         "assistant.conversations",
         "assistant.delete",
+        "assistant.fork",
         "assistant.selftest",
         "assistant.settings.get",
         "assistant.settings.set",
@@ -18751,7 +18752,7 @@
         }
       },
       "assistant.conversations": {
-        "description": "A page of assistant conversations, newest first.",
+        "description": "A page of assistant conversations, newest first, each with the account that answered last and whether a turn is still running.",
         "params": {
           "$schema": "https://json-schema.org/draft/2020-12/schema",
           "type": "object",
@@ -18780,6 +18781,29 @@
               "maxLength": 128
             }
           },
+          "additionalProperties": false
+        }
+      },
+      "assistant.fork": {
+        "description": "Copy a conversation into a new one titled \"<title> (copy)\", up to and including one turn when given. The copy has the turns and their journal under new ids, and no backend session, usage, running turn or card still waiting for an answer.",
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "uptoTurnId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "id"
+          ],
           "additionalProperties": false
         }
       },
@@ -19019,7 +19043,7 @@
         }
       },
       "client.control.claim": {
-        "description": "Page worker polls for an action; renews its 60-second lease. Worker credential must remain private.",
+        "description": "Page worker polls for an action; renews its lease (60 seconds, 150 for a canvas page). Worker credential must remain private.",
         "params": {
           "$schema": "https://json-schema.org/draft/2020-12/schema",
           "type": "object",
@@ -29334,10 +29358,12 @@
     "assistant.status",
     "assistant.ask",
     "assistant.cancel",
+    "assistant.summarise",
     "assistant.conversations",
     "assistant.conversation",
     "assistant.turn",
     "assistant.delete",
+    "assistant.fork",
     "assistant.settings.get",
     "assistant.settings.set",
     "assistant.candidates",
@@ -29390,6 +29416,29 @@
     "question.get",
     "question.list",
     "question.convert_prompt",
+    "canvas.project.list",
+    "canvas.project.open",
+    "canvas.project.create",
+    "canvas.project.get",
+    "canvas.project.close",
+    "canvas.project.export",
+    "canvas.board.list",
+    "canvas.board.get",
+    "canvas.board.set",
+    "canvas.board.remove",
+    "canvas.board.revisions",
+    "canvas.board.restore",
+    "canvas.project.set",
+    "canvas.attach",
+    "canvas.detach",
+    "canvas.comment.list",
+    "canvas.comment.add",
+    "canvas.comment.reply",
+    "canvas.comment.setState",
+    "canvas.comment.send",
+    "canvas.comment.wait",
+    "canvas.board.report",
+    "canvas.board.screenshot",
     "session.agent.list",
     "session.agent.get",
     "session.agent.create",

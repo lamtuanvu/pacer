@@ -11,6 +11,9 @@ import { setOutboxCrossPost } from "../link/store";
 import { holdOwnerKey } from "../plugins/host-bridge";
 import { advanceRuns } from "../workflow/tick";
 import { recoverOrphanTurns } from "../workflow/orchestrator";
+import { canvasDeliveryTick } from "../canvas/publish";
+import { startCanvasWatcher, type CanvasWatcher } from "../canvas/watch";
+import { publish } from "../link/publish";
 
 /**
  * The periodic work loop, owned by pacer serve (spec §5). All background loops
@@ -48,8 +51,8 @@ interface WorkerInit {
   ownerKey?: string;
 }
 
-type LoopName = "pump" | "broker" | "sweep" | "certification" | "usage" | "observations" | "workflow";
-const MANAGED_LOOPS: LoopName[] = ["pump", "broker", "sweep", "certification", "usage", "observations", "workflow"];
+type LoopName = "pump" | "broker" | "sweep" | "certification" | "usage" | "observations" | "workflow" | "canvas";
+const MANAGED_LOOPS: LoopName[] = ["pump", "broker", "sweep", "certification", "usage", "observations", "workflow", "canvas"];
 
 let stopped = false;
 let init: { env: Record<string, string>; pacerHome: string } | null = null;
@@ -58,6 +61,7 @@ let usageMs = 15 * 60_000;
 let spawnRunner: ((ctx: ReturnType<typeof makeCtx>, taskId: string) => number | undefined) | null = null;
 const busy = new Set<string>();
 const timers: (ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>)[] = [];
+let canvasWatcher: CanvasWatcher | null = null;
 
 /** Init options only: a context captures `now` once, so each loop builds a fresh one. */
 function fresh(): ReturnType<typeof makeCtx> {
@@ -77,6 +81,8 @@ function stopAll(): void {
     else clearTimeout(t as ReturnType<typeof setTimeout>);
   }
   timers.length = 0;
+  canvasWatcher?.stop();
+  canvasWatcher = null;
   self.postMessage({ type: "stopped" });
   if (busy.size === 0) self.close();
 }
@@ -136,6 +142,11 @@ function runLoops(): void {
   if (pumpMs > 0) loop("observations", 60_000, 1000, c => refreshObservations(c));
   // Workflow runs advance from task changes on their own short cadence.
   loop("workflow", 1000, 500, c => advanceRuns(c, spawn));
+  // Sent canvas comments that have not reached an agent. No caller here, so this never starts a task.
+  loop("canvas", 15_000, 1500, c => canvasDeliveryTick(c, spawn));
+  // Design canvas: board file changes become revisions and entity events.
+  // A publish report with errors makes the watcher re-emit the change on its next scan.
+  canvasWatcher = startCanvasWatcher(fresh, events => publish(fresh(), events));
 }
 
 type WorkerMessage = WorkerInit | { type: "stop" };

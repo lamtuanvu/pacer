@@ -29,10 +29,17 @@ export function plannerParticipant(env: Ctx["env"]): string | null {
   return null;
 }
 
-/** The explicit local human path: an interactive terminal that is neither an executor nor a planner session. */
+/** Variables agent harnesses set for the commands they run, where pacer learns no session identity (Cursor, OpenCode, others). */
+const AGENT_MARKERS = ["CURSOR_AGENT", "OPENCODE", "AI_AGENT"];
+
+/**
+ * The explicit local human path: an interactive terminal that is neither an executor nor a planner session, nor
+ * marked as an agent's. An agent whose harness gives it a terminal and marks nothing cannot be told from the person.
+ */
 export function localHuman(ctx: Ctx, isTTY = !!process.stdin.isTTY): "human" | undefined {
   // Orchestrator turns must never be attributed as the local human (M5).
   if (isOrchestratorSession(ctx) || ctx.env.PACER_RUN_GRANT) return undefined;
+  if (AGENT_MARKERS.some(name => ctx.env[name])) return undefined;
   return isTTY && !isExecutorSession(ctx) && !plannerParticipant(ctx.env) ? "human" : undefined;
 }
 

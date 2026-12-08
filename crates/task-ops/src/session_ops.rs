@@ -284,6 +284,7 @@ struct ParsedListOptions {
     executor: Option<String>,
     since: Option<f64>,
     query: Option<String>,
+    include_run_steps: bool,
 }
 
 fn parse_options(params: &Value) -> Result<ParsedListOptions, CoreError> {
@@ -350,6 +351,13 @@ fn parse_options(params: &Value) -> Result<ParsedListOptions, CoreError> {
             None
         }
     };
+    let include_run_steps = match optional_bool(p, "include_run_steps") {
+        Ok(v) => v,
+        Err(error) => {
+            issues.push(error.message);
+            None
+        }
+    };
     if !issues.is_empty() {
         return Err(invalid(issues.join("; ")));
     }
@@ -362,6 +370,7 @@ fn parse_options(params: &Value) -> Result<ParsedListOptions, CoreError> {
         executor,
         since,
         query,
+        include_run_steps: include_run_steps.unwrap_or(false),
     })
 }
 
@@ -385,6 +394,7 @@ pub async fn task_list(
         executor: parsed.executor.as_deref(),
         since: parsed.since,
         query: parsed.query.as_deref(),
+        include_run_steps: parsed.include_run_steps,
     };
     let mut store = TaskStore::open(&ctx.pacer_home)
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;

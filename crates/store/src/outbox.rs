@@ -387,6 +387,10 @@ pub fn parse_outbox_event(raw: &Value) -> Option<Value> {
                 "liveness",
                 "control",
                 "terminal",
+                "canvas_project",
+                "canvas_board",
+                "canvas_comment",
+                "canvas_attachment",
             ]
             .contains(&entity_kind)
             {

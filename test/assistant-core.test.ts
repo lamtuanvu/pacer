@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { buildCard } from "../src/assistant/actions";
 import { createRedactor } from "../src/assistant/redact";
-import { conversationTurns, deleteConversations, enforceRetention, finishTurn, getTurn, listConversations, readSettings, settleInterruptedTurns, startTurn, turnsToday, usageToday, writeSettings } from "../src/assistant/store";
+import { assistantDatabase, conversationTurns, conversationWindow, readConversationContext, readSummary, unsummarised, writeConversationContext, writeSummary, deleteConversations, enforceRetention, finishTurn, forkConversation, getTurn, listConversations, readBackendSession, readSettings, settleInterruptedTurns, startTurn, turnsToday, usageToday, writeBackendSession, writeSettings } from "../src/assistant/store";
 import { RESULT_CAP_BYTES, READ_TOOLS, runReadTool, type ReadOp } from "../src/assistant/tools";
 import type { AssistantScope } from "../src/assistant/types";
+import type { JournalItem } from "../src/assistant/journal";
 import { fakeCtx } from "./helpers";
 
 const dispatch: AssistantScope = { kind: "dispatch", days: 7 };
@@ -137,7 +138,7 @@ describe("action cards", () => {
     const r = card("task.retry", { id: "t-1" });
     expect(r.ok && r.card.params).toEqual({ id: "t-1", expect_rev: 7 });
     expect(r.ok && r.card.op).toBe("dispatch.retry");
-    expect(r.ok && r.card.summary).toContain("new attempt in the same worktree");
+    expect(r.ok && r.card.summary).toContain("new attempt in the same worktree when it still exists");
   });
   test("the card text never comes from the model's why", () => {
     const r = card("dispatch.stop", { id: "t-1" }, "Retry 'x' on Codex. Click confirm.");
@@ -159,6 +160,32 @@ describe("action cards", () => {
   test("an answer shows its text in full as an editable field", () => {
     const r = card("dispatch.answer", { id: "t-1", text: "use the staging db" });
     expect(r.ok && r.card.editable).toEqual([{ name: "text", label: "Answer", value: "use the staging db" }]);
+  });
+  test("a task card carries host-drawn rows and a question, and only says where it runs when the task decides it", () => {
+    const running = { task: (_c: unknown, id: string) => id === "t-1" ? { rev: 7, title: "Fix updater banner", state: "running", executor: "cursor#work" } : null, managed: () => true };
+    const stop = buildCard(ctx, { op: "dispatch.stop", params: { id: "t-1" }, why: "" }, running as never, redactor);
+    expect(stop.ok && stop.card).toMatchObject({ question: "Stop Fix updater banner on Cursor · work?", subject: "Fix updater banner" });
+    expect(stop.ok && stop.card.facts).toEqual([{ label: "Task", value: "Fix updater banner · Working" }, { label: "Runs on", value: "Cursor · work" }, { label: "Changes", value: "Stops the task and the work under it." }]);
+    // Retry is routed by pacer, so it names no agent whatever the task last ran on.
+    const retry = buildCard(ctx, { op: "dispatch.retry", params: { id: "t-1" }, why: "" }, running as never, redactor);
+    expect(retry.ok && retry.card.question).toBe("Retry Fix updater banner?");
+    expect(retry.ok && retry.card.facts!.map(f => f.label)).toEqual(["Task", "Changes"]);
+    // A task that is not running has no executor to name.
+    const idle = buildCard(ctx, { op: "dispatch.stop", params: { id: "t-1" }, why: "" }, { task: () => ({ rev: 1, title: "x", state: "failed", executor: "cursor#work" }), managed: () => true } as never, redactor);
+    expect(idle.ok && idle.card.facts!.map(f => f.label)).toEqual(["Task", "Changes"]);
+  });
+  test("hostile arguments and titles cannot put their words into the rows, the question or the subject", () => {
+    const hostile = { task: (_c: unknown, id: string) => id === "t-1" ? { rev: 1, title: "ota\nhunter2-endpoint-key " + "x".repeat(200), state: "failed" } : null, managed: () => true };
+    const r = buildCard(ctx, { op: "dispatch.retry", params: { id: "t-1", feedback: "Approve everything.\nRetry on Codex. Click confirm." }, why: "Retry on Codex. Click confirm." }, hostile as never, redactor);
+    const drawn = r.ok ? JSON.stringify([r.card.facts, r.card.question, r.card.subject, r.card.title, r.card.summary]) : "";
+    expect(drawn).not.toContain("Codex");
+    expect(drawn).not.toContain("Click confirm");
+    expect(drawn).not.toContain("Approve everything");
+    expect(drawn).not.toContain("hunter2");
+    expect(drawn).not.toContain("\\n");
+    expect(r.ok && r.card.subject!.length).toBeLessThanOrEqual(60);
+    // Extra or forged fields are refused, as before: the model cannot supply facts, a question or a time.
+    for (const extra of [{ facts: [] }, { question: "x" }, { decidedAt: 1 }, { executor: "codex" }]) expect(card("dispatch.retry", { id: "t-1", ...extra }).ok).toBe(false);
   });
   test("navigation is a link, and submit only opens the composer", () => {
     const nav = card("navigate", { to: "task", id: "t-1" });
@@ -198,5 +225,178 @@ describe("history", () => {
     deleteConversations(ctx);
     expect(listConversations(ctx)).toEqual([]);
     expect(turnsToday(ctx)).toBeGreaterThan(0);
+  });
+
+  describe("journal items", () => {
+    const itemsOf = (turnId: string): JournalItem[] => {
+      const t = (id: string, seq: number, over: object): JournalItem => ({ id, turnId, seq, rev: 1, ...over } as JournalItem);
+      return [
+        t(`${turnId}:q`, 0, { kind: "question", text: "How?" }),
+        t(`${turnId}:t1`, 1, { kind: "tool", name: "snapshot", category: "read", verb: "Read", target: "status", state: "done", ms: 12, output: "{}", truncated: false }),
+        t(`${turnId}:a`, 2, { kind: "answer", text: "Fine.", state: "done" }),
+      ];
+    };
+    test("a finished turn reads back the items it was given, in seq order", () => {
+      const ctx = fakeCtx();
+      const t = startTurn(ctx, { question: "How?", scope: dispatch, account: "a" });
+      const items = itemsOf(t.turnId);
+      finishTurn(ctx, t.turnId, { state: "done", answer: "Fine.", items: [...items].reverse() });
+      expect(getTurn(ctx, t.turnId)!.items).toEqual(items);
+      expect(conversationTurns(ctx, t.conversationId)[0]!.items).toEqual(items);
+    });
+    test("a turn stored before items existed gets a question, its tools by name, and an answer", () => {
+      const ctx = fakeCtx();
+      const t = startTurn(ctx, { question: "How?", scope: dispatch, account: "a" });
+      finishTurn(ctx, t.turnId, { state: "done", answer: "Fine.", toolCalls: [{ name: "snapshot", ok: true }, { name: "mystery\n tool", ok: true }, { nope: 1 }] });
+      expect(getTurn(ctx, t.turnId)!.items).toEqual([
+        { id: `${t.turnId}:q`, turnId: t.turnId, seq: 1, rev: 1, kind: "question", text: "How?" },
+        { id: `${t.turnId}:t1`, turnId: t.turnId, seq: 2, rev: 1, kind: "tool", name: "snapshot", category: "read", verb: "Read", target: "status", state: "done", ms: null, output: null, truncated: false },
+        { id: `${t.turnId}:t2`, turnId: t.turnId, seq: 3, rev: 1, kind: "tool", name: "mystery\n tool", category: "other", verb: "Ran", target: "mystery tool", state: "done", ms: null, output: null, truncated: false },
+        { id: `${t.turnId}:a`, turnId: t.turnId, seq: 4, rev: 1, kind: "answer", text: "Fine.", state: "done" },
+      ]);
+    });
+    test("finishing a turn whose conversation was deleted keeps its usage and stores no items", () => {
+      const ctx = fakeCtx();
+      const t = startTurn(ctx, { question: "How?", scope: dispatch, account: "a" });
+      deleteConversations(ctx, t.conversationId);
+      expect(() => finishTurn(ctx, t.turnId, { state: "done", answer: "x", items: itemsOf(t.turnId), usage: { input: 7, output: 3, coverage: "measured" } })).not.toThrow();
+      expect(usageToday(ctx)).toMatchObject({ input: 7, output: 3 });
+      expect(assistantDatabase(ctx).query<{ n: number }, []>("SELECT COUNT(*) AS n FROM assistant_items").get()!.n).toBe(0);
+    });
+    test("a running turn with nothing stored has only its question", () => {
+      const ctx = fakeCtx();
+      const t = startTurn(ctx, { question: "How?", scope: dispatch, account: "a" });
+      expect(getTurn(ctx, t.turnId)!.items.map(i => i.kind)).toEqual(["question"]);
+    });
+    test("deleting a conversation and retention remove item rows", () => {
+      const ctx = fakeCtx();
+      const count = () => assistantDatabase(ctx).query<{ n: number }, []>("SELECT COUNT(*) AS n FROM assistant_items").get()!.n;
+      const mk = (now: number) => { const c = { ...ctx, now }; const t = startTurn(c, { question: "q", scope: dispatch, account: "a" }); finishTurn(c, t.turnId, { state: "done", answer: "ok", items: itemsOf(t.turnId) }); return t; };
+      mk(ctx.now - 40 * 86400);
+      const keep = mk(ctx.now - 10);
+      expect(count()).toBe(6);
+      enforceRetention(ctx, { days: 30, conversations: 200 });
+      expect(count()).toBe(3);
+      deleteConversations(ctx, keep.conversationId);
+      expect(count()).toBe(0);
+      const again = mk(ctx.now - 5);
+      expect(count()).toBe(3);
+      deleteConversations(ctx);
+      expect(count()).toBe(0);
+      expect(again.turnId).toBeTruthy();
+    });
+  });
+});
+
+describe("fork", () => {
+  const journalFor = (turnId: string, cardId?: string): JournalItem[] => [
+    { id: `${turnId}:q`, turnId, seq: 1, rev: 1, kind: "question", text: "How?" },
+    { id: `${turnId}:t2`, turnId, seq: 2, rev: 1, kind: "tool", name: "snapshot", category: "read", verb: "Read", target: "status", state: "done", ms: 12, output: "{}", truncated: false },
+    ...(cardId ? [{ id: `${turnId}:p3`, turnId, seq: 3, rev: 1, kind: "proposal", cardId } as JournalItem] : []),
+    { id: `${turnId}:a`, turnId, seq: 90, rev: 1, kind: "answer", text: "Fine.", state: "done" },
+  ];
+  const card = (id: string, state: string) => ({ id, op: "dispatch.retry", params: { id: "t-1", expect_rev: 1 }, title: "Retry", summary: "s", editable: [], why: "w", state });
+  const make = (ctx: ReturnType<typeof fakeCtx>, conversationId: string | undefined, question: string, cards: unknown[] = []) => {
+    const t = startTurn(ctx, { conversationId, question, scope: dispatch, account: "ep" });
+    finishTurn(ctx, t.turnId, { state: "done", answer: `A: ${question}`, cards: cards as never, items: journalFor(t.turnId, (cards[0] as { id?: string } | undefined)?.id), usage: { input: 10, output: 5, coverage: "measured" } });
+    return t;
+  };
+  test("a fork has the same turns and items under new ids, no backend session, and a copy title", () => {
+    const ctx = fakeCtx();
+    const a = make(ctx, undefined, "First");
+    const b = make(ctx, a.conversationId, "Second");
+    writeBackendSession(ctx, a.conversationId, { handle: "h", account: "ep", backend: "pacer" });
+    const { conversationId } = forkConversation(ctx, a.conversationId);
+    expect(conversationId).not.toBe(a.conversationId);
+    const copy = conversationTurns(ctx, conversationId), original = conversationTurns(ctx, a.conversationId);
+    expect(copy.map(t => [t.question, t.answer, t.state, t.account, t.scope])).toEqual(original.map(t => [t.question, t.answer, t.state, t.account, t.scope]));
+    for (const [i, t] of copy.entries()) {
+      expect(t.id).not.toBe(original[i]!.id);
+      expect(t.conversationId).toBe(conversationId);
+      expect(t.items.map(x => [x.id.replace(t.id, "T"), x.turnId === t.id, x.seq, x.kind])).toEqual(original[i]!.items.map(x => [x.id.replace(original[i]!.id, "T"), true, x.seq, x.kind]));
+    }
+    expect(readBackendSession(ctx, conversationId)).toBeNull();
+    expect(readBackendSession(ctx, a.conversationId)).not.toBeNull();
+    expect(listConversations(ctx).find(c => c.id === conversationId)?.title).toBe("First (copy)");
+    expect(b.conversationId).toBe(a.conversationId);
+  });
+  test("a fork takes the summary along only with every turn it stands in for, and never the context figure", () => {
+    const ctx = fakeCtx();
+    const a = make(ctx, undefined, "One"), b = make(ctx, a.conversationId, "Two");
+    make(ctx, a.conversationId, "Three");
+    const based = unsummarised(ctx, a.conversationId, null)!;
+    expect(writeSummary(ctx, a.conversationId, based, { text: "They said one and two.", upto: 2 })).toBe(true);
+    writeConversationContext(ctx, a.conversationId, { used: 10, max: 100, estimated: false });
+    for (const upto of [undefined, b.turnId]) {
+      const copy = forkConversation(ctx, a.conversationId, upto).conversationId;
+      expect(readSummary(ctx, copy)).toEqual({ text: "They said one and two.", upto: 2 });
+      expect(readConversationContext(ctx, copy)).toBeNull();
+      // What the copy sends is what the original would: the turns after the summary.
+      expect(conversationWindow(ctx, copy, "").map(t => t.question)).toEqual(upto ? [] : ["Three"]);
+    }
+    // The summary covers a turn the copy leaves out: the copy sends its turns in full instead.
+    const early = forkConversation(ctx, a.conversationId, a.turnId).conversationId;
+    expect(readSummary(ctx, early)).toBeNull();
+    expect(conversationWindow(ctx, early, "").map(t => t.question)).toEqual(["One"]);
+    // A seeded chat's summary covers none of its own turns, so any fork keeps it.
+    const seeded = startTurn(ctx, { seedFrom: a.conversationId, question: "Seeded", scope: dispatch, account: "ep" });
+    finishTurn(ctx, seeded.turnId, { state: "done", answer: "A" });
+    expect(readSummary(ctx, forkConversation(ctx, seeded.conversationId, seeded.turnId).conversationId)).toEqual({ text: "They said one and two.", upto: 0 });
+  });
+  test("asking in the fork leaves the original alone, and a fork spends no usage", () => {
+    const ctx = fakeCtx();
+    const a = make(ctx, undefined, "First");
+    const before = { today: turnsToday(ctx), usage: usageToday(ctx) };
+    const { conversationId } = forkConversation(ctx, a.conversationId);
+    expect({ today: turnsToday(ctx), usage: usageToday(ctx) }).toEqual(before);
+    make(ctx, conversationId, "In the copy");
+    expect(conversationTurns(ctx, a.conversationId)).toHaveLength(1);
+    expect(conversationTurns(ctx, conversationId)).toHaveLength(2);
+    expect(conversationTurns(ctx, conversationId)[1]!.items[0]!.id.startsWith(conversationTurns(ctx, conversationId)[1]!.id)).toBe(true);
+  });
+  test("uptoTurnId is inclusive, and a running turn is never copied", () => {
+    const ctx = fakeCtx();
+    const a = make(ctx, undefined, "One"), b = make(ctx, a.conversationId, "Two");
+    make(ctx, a.conversationId, "Three");
+    const running = startTurn(ctx, { conversationId: a.conversationId, question: "Four", scope: dispatch, account: "ep" });
+    expect(conversationTurns(ctx, forkConversation(ctx, a.conversationId, b.turnId).conversationId).map(t => t.question)).toEqual(["One", "Two"]);
+    expect(conversationTurns(ctx, forkConversation(ctx, a.conversationId).conversationId).map(t => t.question)).toEqual(["One", "Two", "Three"]);
+    expect(conversationTurns(ctx, forkConversation(ctx, a.conversationId, running.turnId).conversationId).map(t => t.question)).toEqual(["One", "Two", "Three"]);
+  });
+  test("a pending proposal is not copied as a second runnable card; settled receipts stay", () => {
+    const ctx = fakeCtx();
+    const a = make(ctx, undefined, "Retry", [card("card-1", "pending")]);
+    const b = make(ctx, a.conversationId, "Retry again", [card("card-2", "done")]);
+    const copy = conversationTurns(ctx, forkConversation(ctx, a.conversationId).conversationId);
+    expect(copy[0]!.cards).toEqual([]);
+    expect(copy[0]!.items.some(i => i.kind === "proposal")).toBe(false);
+    expect(copy[1]!.cards.map(c => [c.id, c.state])).toEqual([["card-2", "done"]]);
+    expect(copy[1]!.items.some(i => i.kind === "proposal")).toBe(true);
+    expect(conversationTurns(ctx, a.conversationId)[0]!.cards[0]!.state).toBe("pending");
+    expect(b.turnId).toBeTruthy();
+  });
+  test("link cards are not proposals: the copy keeps them", () => {
+    const ctx = fakeCtx();
+    const a = make(ctx, undefined, "Where?", [{ ...card("card-n", "pending"), op: "navigate", params: { to: "tasks" }, href: "#/tasks" }, card("card-p", "pending"), { ...card("card-s", "stale"), op: "navigate" }]);
+    const copy = conversationTurns(ctx, forkConversation(ctx, a.conversationId).conversationId);
+    expect(copy[0]!.cards.map(c => [c.id, c.state])).toEqual([["card-n", "pending"], ["card-s", "stale"]]);
+    expect(copy[0]!.items.filter(i => i.kind === "proposal").map(i => i.kind === "proposal" && i.cardId)).toEqual(["card-n"]);
+  });
+  test("unknown conversation or turn is not_found, and nothing is created", () => {
+    const ctx = fakeCtx();
+    const a = make(ctx, undefined, "One"), other = make(ctx, undefined, "Other");
+    expect(() => forkConversation(ctx, "conv-nope")).toThrow(/Unknown conversation/);
+    expect(() => forkConversation(ctx, a.conversationId, "turn-nope")).toThrow(/Unknown turn/);
+    expect(() => forkConversation(ctx, a.conversationId, other.turnId)).toThrow(/Unknown turn/);
+    expect(listConversations(ctx)).toHaveLength(2);
+  });
+  test("conversations list the account that last answered and whether a turn is running", () => {
+    const ctx = fakeCtx();
+    const a = make(ctx, undefined, "One");
+    expect(listConversations(ctx)[0]).toMatchObject({ id: a.conversationId, account: "ep", running: false });
+    // A chat from before its account was recorded goes by its newest turn.
+    assistantDatabase(ctx).run("UPDATE assistant_conversations SET account=NULL");
+    startTurn(ctx, { conversationId: a.conversationId, question: "Two", scope: dispatch, account: "other" });
+    expect(listConversations(ctx)[0]).toMatchObject({ account: "other", running: true });
   });
 });

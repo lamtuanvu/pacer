@@ -37,10 +37,11 @@ for (const op of ["insights.summary"]) V3_ONLY_OPS.add(op);
 for (const op of ["machine.get", "machine.set", "machine.rotate"]) V3_ONLY_OPS.add(op);
 for (const op of ["discovery.list", "discovery.set", "discovery.respond", "discovery.network.get", "discovery.network.set"]) V3_ONLY_OPS.add(op);
 for (const op of ["terminal.list", "terminal.create", "terminal.rename", "terminal.close"]) V3_ONLY_OPS.add(op);
-for (const op of ["assistant.status", "assistant.ask", "assistant.cancel", "assistant.conversations", "assistant.conversation", "assistant.turn", "assistant.delete", "assistant.settings.get", "assistant.settings.set", "assistant.candidates", "assistant.card.record", "assistant.card.refresh", "assistant.tool", "assistant.selftest"]) V3_ONLY_OPS.add(op);
+for (const op of ["assistant.status", "assistant.ask", "assistant.cancel", "assistant.summarise", "assistant.conversations", "assistant.conversation", "assistant.turn", "assistant.delete", "assistant.fork", "assistant.settings.get", "assistant.settings.set", "assistant.candidates", "assistant.card.record", "assistant.card.refresh", "assistant.tool", "assistant.selftest"]) V3_ONLY_OPS.add(op);
 for (const op of ["msg.send", "msg.inbox", "msg.wait", "msg.log", "msg.read", "msg.confirm", "msg.close", "msg.policy", "tree.status", "liveness.status"]) V3_ONLY_OPS.add(op);
 for (const op of ["project.messaging.get", "project.messaging.set", "project.messaging.remove"]) V3_ONLY_OPS.add(op);
 for (const op of ["workflow.validate", "workflow.add", "workflow.list", "run.start", "run.get", "run.list", "run.answer", "run.stop", "step.result", "step.artifact", "step.skip", "step.retry", "run.set_auto", "run.set_budget", "run.set_priority", "run.pause", "run.resume", "run.seen", "run.set_planner", "run.retry_orchestrator", "run.decide", "run.choose", "run.submit_graph", "run.sync_base", "run.publish", "run.cleanup", "question.ask", "question.answer", "question.escalate", "question.get", "question.list", "question.convert_prompt"]) V3_ONLY_OPS.add(op);
+for (const op of ["canvas.project.list", "canvas.project.open", "canvas.project.create", "canvas.project.get", "canvas.project.close", "canvas.project.export", "canvas.board.list", "canvas.board.get", "canvas.board.set", "canvas.board.remove", "canvas.board.revisions", "canvas.board.restore", "canvas.project.set", "canvas.attach", "canvas.detach", "canvas.comment.list", "canvas.comment.add", "canvas.comment.reply", "canvas.comment.setState", "canvas.comment.send", "canvas.comment.wait", "canvas.board.report", "canvas.board.screenshot"]) V3_ONLY_OPS.add(op);
 // v2 is frozen: the UNMETERED verdict is a protocol 3 addition, so 2.x rows keep OK.
 const v2Verdict = (verdict: string) => verdict === 'UNMETERED' ? 'OK' : verdict;
 
@@ -88,7 +89,7 @@ export function toV2Snapshot(s: CompatSnapshot): SnapshotV2 {
  */
 export function v3OnlyEvent(e: {type: string; data: unknown}): boolean {
  const d=e.data as {area?:unknown;id?:unknown;key?:unknown;kind?:unknown}|null;
- return e.type==='control'||e.type==='discovery.found'||e.type==='terminal'||e.type==='config'&&d?.area==='discovery'
+ return e.type==='control'||e.type==='discovery.found'||e.type==='terminal'||e.type==='canvas_project'||e.type==='canvas_board'||e.type==='canvas_comment'||e.type==='canvas_attachment'||e.type==='config'&&d?.area==='discovery'
   ||e.type==='attention'&&(isDiscoveryItemId(d?.id)||isWorkflowAttentionId(d?.id)||d?.kind==='orchestrator_failed')
   ||e.type==='notify'&&(isDiscoveryItemId(d?.key)||isWorkflowAttentionId(d?.key));
 }
@@ -104,7 +105,7 @@ export function toV2Event(e: CompatEvent): ApiEventV2 | null {
  if(V2_EVENT in e)return stripPromptWaitFromEvent(e[V2_EVENT]??null);
  // Messaging (msg.*) is v3-only, so v2 clients get no message events either.
  // Workflow runs, decisions and structured questions are v3-only.
- if(e.type==='planner'||e.type==='assistant'||e.type==='machine'||e.type==='message'||e.type==='run'||e.type==='decision'||e.type==='question'||e.type==='discovery.found'||e.type==='control'||e.type==='terminal')return null;
+ if(e.type==='planner'||e.type==='assistant'||e.type==='machine'||e.type==='message'||e.type==='run'||e.type==='decision'||e.type==='question'||e.type==='discovery.found'||e.type==='control'||e.type==='terminal'||e.type==='canvas_project'||e.type==='canvas_board'||e.type==='canvas_comment'||e.type==='canvas_attachment')return null;
  // The machine and discovery operations are v3-only, so v2 clients have no area to refetch.
  if(e.type==='config'&&['machine','discovery'].includes(String((e.data as {area?:unknown}|null)?.area)))return null;
  return stripPromptWaitFromEvent({...e,type:e.type,seq:e.seq>=V3_CURSOR_BASE?e.seq-V3_CURSOR_BASE:e.seq});
@@ -127,8 +128,8 @@ export function v2Params(name:string,params:unknown):unknown {
  }
  // `q` is a protocol 3 addition; the frozen 2.x surface stays as documented
  // (additionalProperties: false) and rejects it like any unrecognized key.
- if(name==='task.list'&&params&&typeof params==='object'&&!Array.isArray(params)&&'q' in params)
-  throw new CoreError('invalid_input','params: Unrecognized key: "q"');
+ if(name==='task.list'&&params&&typeof params==='object'&&!Array.isArray(params)&&('q' in params||'include_run_steps' in params))
+  throw new CoreError('invalid_input',`params: Unrecognized key: "${'q' in params ? 'q' : 'include_run_steps'}"`);
  if(name==='runner.add' && params && typeof params==='object' && 'agent' in params && params.agent==='grok'){
   if('interactive' in params && params.interactive==='runner-add'){
    // This extra field was ignored by the interactive form. Removing it also
@@ -188,8 +189,9 @@ export function v2OpJsonSchemas():ReturnType<typeof opJsonSchemas> {
  delete (schemas['client.register'].params as {properties:Record<string,unknown>}).properties.capture;
  for(const op of V3_ONLY_OPS)delete schemas[op];
  schemas['task.list'].description="Recent tasks, newest first. Cursor/filter params return a page; limit alone keeps the legacy array until 3.0.";
- // `q` is a protocol 3 addition; 2.x stays on its frozen task.list surface.
+ // `q` and `include_run_steps` are protocol 3 additions; 2.x stays on its frozen task.list surface.
  delete (schemas['task.list'].params as {properties:Record<string,unknown>}).properties.q;
+ delete (schemas['task.list'].params as {properties:Record<string,unknown>}).properties.include_run_steps;
  const registration=schemas['client.register'].params as {properties:Record<string,unknown>};
  delete registration.properties.capture;
  delete registration.properties.notification_permission;

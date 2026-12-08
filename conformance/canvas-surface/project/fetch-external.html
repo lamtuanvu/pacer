@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe: fetch an external host</title>
+<link rel="stylesheet" href="system/probe.css">
+<script src="system/probe.js"></script>
+</head>
+<body>
+<h1>fetch an external host</h1>
+<p>Expected: <strong>blocked</strong>.</p>
+<pre id="result" data-probe="fetch-external" data-outcome="pending">pending</pre>
+<pre id="violations"></pre>
+<script>
+fetch("https://example.com/", { mode: "no-cors" })
+  .then(r => report("leaked", "response type " + r.type))
+  .catch(e => report("blocked", e.name + ": " + e.message));
+</script>
+</body>
+</html>

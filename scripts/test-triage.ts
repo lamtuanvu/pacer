@@ -237,7 +237,8 @@ function groupData(
     });
 }
 
-const cell = (value: string | number | boolean) => String(value).replace(/\|/g, "\\|");
+const cell = (value: string | number | boolean) =>
+  String(value).replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 
 /** Deterministic markdown: no dates and no machine paths. */
 export function render(result: TriageResult): string {

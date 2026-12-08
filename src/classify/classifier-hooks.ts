@@ -1,10 +1,12 @@
 import { classifierConfig, validateClassifier, type ClassifierConfig } from "../config/classifier";
 import { KINDS, loadStrategy, type Strategy } from "../config/strategy";
+import { readTask } from "../tasks/store";
+import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
 import { decide } from "./decide";
 import type { DecisionHooks } from "./hooks";
 import { buildAdapters, type AdapterSet } from "./registry";
-import { QUESTIONS, difficultyState, guardState, resultCheckState, taskKindState } from "./state";
+import { QUESTIONS, difficultyState, guardState, resultCheckState, stateHash, taskKindState } from "./state";
 
 interface HookDeps {
   loadStrategy: (ctx: Ctx) => Strategy;
@@ -51,11 +53,14 @@ export function makeClassifierHooks(deps: Partial<HookDeps> = {}): DecisionHooks
       return classifierConfig(s);
     } catch { return validateClassifier({}, s?.providers ?? {}); }
   };
-  // Keyed by home as well as id: ids are only unique within one pacer home.
-  const key = (ctx: Ctx, id: string) => `${ctx.pacerHome}\0${id}`;
+  // The stored brief wins over the object the caller still holds, and the cache
+  // key includes that revision so a revised goal is not answered from the old one.
+  const live = (ctx: Ctx, task: TaskRecord): TaskRecord => readTask(ctx, task.id) ?? task;
+  const key = (ctx: Ctx, task: TaskRecord) => `${ctx.pacerHome}\0${task.id}\0${stateHash(taskKindState(task))}`;
   const hooks: DecisionHooks = {
     taskKind(ctx, task) {
-      let pending = kindCache.get(key(ctx, task.id));
+      task = live(ctx, task);
+      let pending = kindCache.get(key(ctx, task));
       if (!pending) {
         pending = (async () => {
           const cfg = config(ctx);
@@ -68,18 +73,19 @@ export function makeClassifierHooks(deps: Partial<HookDeps> = {}): DecisionHooks
           const value = decision.answer.value;
           return typeof value === "string" && (KINDS as readonly string[]).includes(value) ? value : task.kind;
         })().catch(() => task.kind);
-        kindCache.set(key(ctx, task.id), pending);
+        kindCache.set(key(ctx, task), pending);
       }
       return pending;
     },
     async filterExecutors(ctx, task, ranked, s) {
+      task = live(ctx, task);
       try {
         const cfg = config(ctx, s);
         const threshold = cfg.decisions.difficulty.maxForCheap;
-        let pending = difficultyCache.get(key(ctx, task.id));
+        let pending = difficultyCache.get(key(ctx, task));
         if (!pending) {
           pending = (async () => {
-            const kind = kindCache.has(key(ctx, task.id)) ? await kindCache.get(key(ctx, task.id))! : task.kind;
+            const kind = kindCache.has(key(ctx, task)) ? await kindCache.get(key(ctx, task))! : task.kind;
             const set = adapters(ctx, cfg);
             const hasShadow = cfg.shadow.some(id => id !== cfg.decisions.difficulty.use
               && (!set[id].external || cfg.shadowExternal));
@@ -91,7 +97,7 @@ export function makeClassifierHooks(deps: Partial<HookDeps> = {}): DecisionHooks
             });
             return typeof decision.answer.value === "number" ? decision.answer.value : null;
           })().catch(() => null);
-          difficultyCache.set(key(ctx, task.id), pending);
+          difficultyCache.set(key(ctx, task), pending);
         }
         const score = await pending;
         if (threshold > 0 && score !== null && score < threshold) {

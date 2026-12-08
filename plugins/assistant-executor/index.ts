@@ -337,6 +337,11 @@ async function readAll(host: Pick<HostClient, "call">, handle: string): Promise<
 /** Well-known secret refs the host binds for ask-mode grants; names only, never values. */
 const ASK_GRANT_REF = "secrets:assistantAskGrant";
 
+/** A host plan without tools comes without a grant: the host binds none, and asking for one would be refused. */
+function planWithoutTools(stdin: string): boolean {
+  try { return (JSON.parse(stdin) as { tools?: unknown } | null)?.tools === false; } catch { return false; }
+}
+
 async function run(
   host: Pick<HostClient, "call">,
   refs: { configRef?: string; grantRef?: string },
@@ -345,14 +350,15 @@ async function run(
   const claude = c.argv[0] === "claude";
   const acp = c.argv[0] === "opencode" && c.argv[1] === "acp";
   const codex = c.argv[0] === "codex";
+  const noTools = planWithoutTools(c.stdin);
   const mcp = argvFlag(c.argv, "--mcp-config");
   const wantsClaudeGrant = claude && !!refs.grantRef && !!mcp && mcp !== CLAUDE_EMPTY_MCP;
   const env: Record<string, string | { secretRef: string }> = { ...c.env };
   if (wantsClaudeGrant && refs.grantRef) env.PACER_ASSISTANT_GRANT = { secretRef: refs.grantRef };
-  else if (codex) env.PACER_ASSISTANT_GRANT = { secretRef: ASK_GRANT_REF };
-  else if (!claude && refs.configRef) {
+  else if (codex && !noTools) env.PACER_ASSISTANT_GRANT = { secretRef: ASK_GRANT_REF };
+  else if (!claude && !codex && refs.configRef) {
     env.OPENCODE_CONFIG_CONTENT = { secretRef: refs.configRef };
-    if (acp) env.PACER_ASSISTANT_GRANT = { secretRef: ASK_GRANT_REF };
+    if (acp && !noTools) env.PACER_ASSISTANT_GRANT = { secretRef: ASK_GRANT_REF };
   }
   const result = await host.call<SpawnResult>("capability.process.spawn", {
     argv: c.argv, cwd: c.cwd, stdin: c.stdin, timeoutMs: c.timeoutMs, env,
@@ -403,6 +409,8 @@ export async function reply(p: ExecutorReplyParams, host: Pick<HostClient, "call
     && !!out.error && /digest only/i.test(out.error) && !sawHook(out);
   // Claude: a missing/wrong init or a hook event fails the turn even when text arrived.
   if (active.argv[0] === "claude" && out.error && !controlDigestOk) throw new PluginError("plugin_refused", out.error);
+  // A summary replaces the turns it covers, so text that came with an error (a fragment) is never one. A normal turn keeps its partial text.
+  if (out.error && planWithoutTools(active.stdin)) throw new PluginError("plugin_refused", out.error);
   if (!out.text) throw new PluginError("plugin_unavailable", out.error ?? `The agent exited ${raw.code} without an answer.`);
   return { message: out.text, ...(out.session ? { session: out.session } : {}), ...(out.tools.length ? { tools: out.tools.slice(0, 64) } : {}), usage: out.usage };
 }

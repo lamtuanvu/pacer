@@ -225,6 +225,21 @@ code.pc-code-wrap{display:block;min-width:0;max-width:100%;white-space:pre-wrap;
 .pc-switch:checked::before{transform:translateX(var(--switch-travel))}
 .pc-dialog{width:min(var(--dialog-width),calc(100% - var(--space-8)));max-height:90vh;overflow:auto;border:1px solid var(--line);border-radius:var(--radius-lg);padding:var(--space-5);background:var(--surface-page);color:var(--ink)}
 .pc-dialog::backdrop{background:var(--backdrop)}
+/* Comment pins: 24px, drawn over content of any colour, so the fill is ink inside a page-coloured ring. The lower left corner is the point. */
+.pc-comment-pin{position:relative;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;box-sizing:border-box;width:var(--size-24);height:var(--size-24);margin:0;padding:0;border:var(--stroke-focus) solid var(--surface-page);border-radius:var(--radius-full) var(--radius-full) var(--radius-full) var(--radius-xs);outline:1px solid var(--ink);background:var(--ink);color:var(--ink-on-ink);font-family:var(--font-sans);font-size:var(--type-label-size);line-height:var(--type-label-line);font-weight:var(--type-headline-weight);font-variant-numeric:tabular-nums}
+button.pc-comment-pin{cursor:pointer}
+.pc-comment-pin--several{border-radius:var(--radius-sm)}
+.pc-comment-pin--addressed{border-color:var(--ink);outline-color:var(--surface-page);background:var(--surface-page);color:var(--ink)}
+.pc-comment-pin--resolved,.pc-comment-pin--new{border-color:var(--ink-muted);border-style:dashed;outline-color:var(--surface-page);background:var(--surface-page);color:var(--ink-muted)}
+.pc-comment-pin--new{border-color:var(--ink);color:var(--ink)}
+.pc-comment-pin--changed{outline:var(--stroke-focus) solid var(--warn-fg)}
+.pc-comment-pin.is-selected,button.pc-comment-pin:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:var(--stroke-focus);box-shadow:0 0 0 var(--stroke-focus) var(--surface-page)}
+.pc-comment-pin__mark{position:absolute;top:calc(var(--space-1\.5) * -1);right:calc(var(--space-1\.5) * -1);display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:var(--size-12);height:var(--size-12);border-radius:var(--radius-full);background:var(--ink);color:var(--ink-on-ink);font-size:var(--type-label-size);line-height:var(--type-label-line)}
+.pc-comment-pin--resolved .pc-comment-pin__mark{background:var(--ink-muted)}
+.pc-comment-pin--changed .pc-comment-pin__mark{border:1px solid var(--warn-fg);background:var(--warn-bg);color:var(--warn-fg)}
+@media(pointer:coarse),(max-width:767px){button.pc-comment-pin::after{content:"";position:absolute;left:50%;top:50%;width:var(--control-touch);height:var(--control-touch);transform:translate(-50%,-50%)}}
+.pc-dialog--sheet{width:100%;max-width:100%;margin:auto 0 0;border-width:1px 0 0;border-radius:var(--radius-lg) var(--radius-lg) 0 0;padding:var(--space-4)}
+.pc-dialog--sheet .pc-dialog__head{margin-bottom:var(--space-3)}
 .pc-dialog-popover{position:fixed;inset:auto auto calc(var(--size-28) + var(--space-2)) var(--space-3);margin:0;width:min(var(--size-560),calc(100vw - var(--space-6)));max-height:min(70vh,var(--size-560));overflow:hidden;padding:0;border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface-card);box-shadow:var(--shadow-popover);color:var(--ink);font-size:var(--type-body-size);line-height:var(--type-body-line)}
 .pc-dialog-popover[open]{display:flex;flex-direction:column}
 .pc-dialog-popover__head{display:flex;align-items:center;gap:var(--space-2);flex:none;box-sizing:border-box;height:var(--size-44);padding:var(--space-2) var(--space-4);border-bottom:1px solid var(--line)}
@@ -313,7 +328,7 @@ code.pc-code-wrap{display:block;min-width:0;max-width:100%;white-space:pre-wrap;
 .pc-checkbox:has(.pc-control--touch){min-height:var(--control-touch)}
 @media(max-width:767px){.pc-btn{max-width:100%;white-space:normal;height:auto}}
 
-@media(max-width:560px){.pc-btn{min-height:var(--control-touch);min-width:var(--control-touch)}.pc-range,.pc-checkbox{min-height:var(--control-touch)}}
+@media(max-width:560px){.pc-btn:where(:not(.pc-btn--text)){min-height:var(--control-touch);min-width:var(--control-touch)}.pc-range,.pc-checkbox{min-height:var(--control-touch)}}
 
 /* Shortcuts inside actions share the action foreground and surface. */
 .pc-btn .pc-kbd{background:transparent;border-color:currentColor;color:inherit}
@@ -694,6 +709,24 @@ code.pc-code-wrap{display:block;min-width:0;max-width:100%;white-space:pre-wrap;
 .pc-icon-button.pc-aurora-tool{background:var(--surface-lane);color:var(--ink-secondary)}
 .pc-icon-button.pc-aurora-send:not(.pc-btn--primary){background:var(--surface-lane);color:var(--ink-secondary)}
 .pc-aurora--narrow .pc-icon-button.pc-aurora-tool,.pc-aurora--narrow .pc-icon-button.pc-aurora-send{width:var(--control-touch);height:var(--control-touch);min-height:var(--control-touch)}
+.pc-suggest{position:absolute;left:0;right:0;bottom:calc(100% + var(--space-2));z-index:var(--layer-overlay);display:flex;flex-direction:column;max-height:min(var(--size-420),50dvh);overflow:hidden;border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface-page);box-shadow:var(--shadow-popover)}
+.pc-suggest__list{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:var(--space-1)}
+.pc-suggest__group+.pc-suggest__group{border-top:1px solid var(--surface-lane)}
+.pc-suggest__heading{display:block;padding:var(--space-2) var(--space-3) var(--space-1);font-size:var(--type-label-size);line-height:var(--type-label-line);font-weight:var(--type-label-weight);letter-spacing:var(--type-label-tracking);text-transform:uppercase;color:var(--ink-secondary)}
+.pc-suggest__option{display:flex;align-items:center;gap:var(--space-2\.5);min-height:var(--size-32);box-sizing:border-box;padding:var(--space-1\.5) var(--space-3);cursor:pointer}
+.pc-suggest__option[aria-selected=true]{background:var(--surface-lane)}
+.pc-suggest__option[aria-disabled=true]{cursor:default}
+.pc-suggest__option[aria-disabled=true] .pc-suggest__code{color:var(--ink-secondary)}
+.pc-suggest__code{flex:0 0 var(--size-100);font-family:var(--font-mono);font-size:var(--type-code-size);line-height:var(--type-code-line)}
+.pc-suggest__what{min-width:0;display:flex;flex-direction:column;color:var(--ink-secondary)}
+.pc-suggest__why,.pc-suggest__meta,.pc-suggest__note{font-size:var(--type-caption-size);line-height:var(--type-caption-line);color:var(--ink-secondary)}
+.pc-suggest__name{flex:1;min-width:0;font-weight:var(--type-body-strong-weight);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc-suggest__meta{flex:none;white-space:nowrap}
+.pc-suggest__note{flex:none;margin:0;padding:var(--space-2) var(--space-3)}
+.pc-suggest__note[hidden]{display:none}
+.pc-suggest__list~.pc-suggest__note{border-top:1px solid var(--surface-lane)}
+.pc-aurora--narrow .pc-suggest__option,.pc-assistant-page--narrow .pc-suggest__option{min-height:var(--control-touch)}
+@media (forced-colors:active){.pc-suggest__option[aria-selected=true]{outline:var(--stroke-focus) solid currentColor;outline-offset:calc(-1 * var(--stroke-focus))}}
 .pc-aurora-menu{position:absolute;bottom:calc(100% + var(--space-1));left:0;z-index:var(--layer-overlay);display:flex;flex-direction:column;min-width:var(--size-180);padding:var(--space-1);border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface-card);box-shadow:var(--shadow-popover)}
 .pc-aurora-menu .pc-btn{justify-content:flex-start;border-color:transparent}
 .pc-command{position:fixed;inset:var(--size-72) 0 auto;margin:0 auto;padding:0;width:min(var(--dialog-width),calc(100% - var(--space-8)));max-height:calc(100vh - var(--size-80));display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line);border-radius:var(--radius-card);background:var(--surface-card);color:var(--ink);box-shadow:var(--shadow-command);font-size:var(--type-body-size);line-height:var(--type-body-line)}
@@ -1059,7 +1092,7 @@ a.pc-btn--primary:hover{color:var(--ink-on-ink)}
 .pc-density--compact .tray,.tray{--button-control:var(--control-normal)}
 :where(.pc-btn:is(.pc-btn--normal,.pc-btn--compact,.pc-btn--settings):not(.pc-icon-button,.pc-btn--touch,.pc-segmented *,.pc-btn--xs)){min-height:var(--button-control);padding-block:0}
 @media(max-width:560px),(pointer:coarse){
- .pc-btn:is(.pc-btn--normal,.pc-btn--compact,.pc-btn--settings,.pc-btn--touch):not(.tray .pc-btn){min-height:var(--control-touch);min-width:var(--control-touch)}
+ .pc-btn:is(.pc-btn--normal,.pc-btn--compact,.pc-btn--settings,.pc-btn--touch):not(.tray .pc-btn):where(:not(.pc-btn--text)){min-height:var(--control-touch);min-width:var(--control-touch)}
 }
 
 .pc-input.pc-control--normal:not(.pc-textarea){min-height:var(--control-normal);padding:var(--space-1) var(--space-3)}
@@ -1101,6 +1134,8 @@ a.pc-btn--primary:hover{color:var(--ink-on-ink)}
 .pc-work-panel-bar>.pc-icon-button.pc-btn,.pc-task-nav__head .pc-icon-button.pc-btn{width:var(--size-26);height:var(--size-26);min-width:var(--size-26);min-height:var(--size-26)}
 
 .pc-work-wrap:has(.pc-aurora-launcher) .pc-main-scroll{padding-bottom:var(--size-80)}
+/* A screen that fills the main area (pc-main--fill, set by Layout) keeps its bottom edge; the launcher floats over it. */
+.pc-work-wrap:has(.pc-aurora-launcher) .pc-main--fill>.pc-main-scroll{padding-bottom:0}
 .pc-side-dialog h2{font-weight:var(--type-display-weight)}
 .pc-side-dialog strong{font-weight:var(--type-body-strong-weight)}
 .pc-side-dialog .pc-checkbox{color:var(--ink)}
@@ -1427,3 +1462,10 @@ a.pc-btn--primary:hover{color:var(--ink-on-ink)}
 .pc-combobox__meta{flex:none;display:inline-flex;align-items:center;gap:var(--space-1\.5);font-size:var(--type-caption-size);line-height:var(--type-caption-line);color:var(--ink-secondary)}
 .pc-combobox__empty{padding:var(--space-2) var(--space-4);color:var(--ink-muted)}
 .pc-combobox__hint{margin:0;padding:var(--space-2) var(--space-4);border-top:1px solid var(--line);background:var(--surface-card);font-size:var(--type-caption-size);line-height:var(--type-caption-line);color:var(--ink-muted)}
+/* Button variant text: a bare inline button that reads as its text; it keeps the shared focus ring. */
+.pc-btn.pc-btn--text{min-height:0;min-width:0;height:auto;padding:0;border:0;border-radius:var(--radius-xs);background:transparent;color:inherit;font:inherit;gap:var(--space-1)}
+.pc-btn.pc-btn--text:hover{background:transparent;text-decoration:underline;text-underline-offset:var(--space-half)}
+/* SelectableRow layout list: borderless compact list row; pressed or current adds fill and an ink bar. */
+.pc-selectable-row.pc-selectable-row--list{min-height:var(--size-40);height:auto;padding:var(--space-1\.5) var(--space-2);border:0;border-left:var(--stroke-focus) solid transparent;border-radius:var(--radius-sm);color:var(--ink);font-weight:var(--type-body-weight)}
+.pc-selectable-row.pc-selectable-row--list:hover{background:var(--surface-lane)}
+.pc-selectable-row.pc-selectable-row--list:is([aria-pressed=true],[aria-current=true]){background:var(--surface-lane);border-left-color:var(--ink)}

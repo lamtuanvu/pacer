@@ -117,15 +117,15 @@ The snapshot contains only `seq`, `at`, `service`, `planner`, `mode`, `policy`, 
 
 Executor, account and planner rows add optional `eligibility`: `{ state, reasons, evaluatedAt, validUntil, evidenceAgeS, availability, budget, spendingRisk }`. `state` is `eligible`, `uncertain` or `ineligible`; reasons contain stable `code` and `evidenceIds`. Missing fields on older services mean unknown eligibility. Timestamps are Unix seconds; a null deadline or age means unavailable, not fresh evidence. These fields do not change the protocol major.
 `routing.route` includes eligibility on ranked and excluded candidates, an `uncertain` subset and `fallback: "uncertain"` on automatic fallback candidates. Eligible choices precede uncertain ones within global and project routing. Attempts preserve the launch decision and fallback in `routing`. Preflight refreshes supported sources and checks evidence/configuration again before dispatch. Pacing verdicts and legacy state enums are not execution permission. Credits alone do not permit paid execution; `spendingRisk: "unknown"` does not mean no paid usage.
-Tasks add `rev`, `repo`, `kind`, `host` and optional `source`. Every task row also carries `account` and `model`: while running they come from the in-flight attempt (the usage pool's account, or the account spelled out in the runner id, and the chosen model); otherwise from the latest attempt (same account rule, and the actually launched model when it was observed, else the chosen model). Both are null when unknown. A task that belongs to managed work also carries `work { rootId, parentId, depth, allowDelegation }`, its place in the managed work tree, and `dispatch.list` rows carry the same `account` and `model`. The snapshot includes queued and running tasks plus undismissed settled tasks updated in the last 24 hours, newest first, capped at 200. Parallel tasks use runners.<id>.max_tasks (default 1 locally or the host max_tasks remotely), with an optional shared execution.local_max_tasks cap (default `unlimited`, no fixed cap). New local tasks also wait while macOS memory pressure reaches execution.local_memory_pressure_limit (default `critical`) or the load per core exceeds execution.local_load_limit (default `off`); running tasks are never stopped. Tasks wait with queue { reason, since, position, limit?, capacity?, detail?, machine? }; no_slot waits add limit (`executor`, `machine` or `host`) and capacity `{used,max}` at the last scheduling check. machine_memory_pressure and machine_load waits add limit `machine`, a plain-words detail and machine `{ memoryPressure?, memoryPressureLimit?, loadPerCore?, loadLimit? }` with the observed values; waiting tasks are re-checked about every 5 seconds. Paused waits omit these capacity fields. Executor rows include enabled, disabled/checking/failing states and lastCheck. The snapshot includes pause from the current delegation pause; planner.modeHeldUntil is present while a mode hold is active.
+Tasks add `rev`, `repo`, `kind`, `host` and optional `source`. Every task row also carries `account` and `model`: while running they come from the in-flight attempt (the usage pool's account, or the account spelled out in the runner id, and the chosen model); otherwise from the latest attempt (same account rule, and the actually launched model when it was observed, else the chosen model). Both are null when unknown. A task that belongs to managed work also carries `work { rootId, parentId, depth, allowDelegation }`, its place in the managed work tree, and `dispatch.list` rows carry the same `account` and `model`. The snapshot includes queued and running tasks plus undismissed settled tasks updated in the last 24 hours, newest first. Ordinary tasks and run step tasks each keep their own window of 200. A task that is still running, or that still awaits an answer, stays in its window past that cap, so a page of newer queued steps cannot hide an ordinary task or a live step. Machine, host and executor slot counts are taken from the running records, not from those windows. Parallel tasks use runners.<id>.max_tasks (default 1 locally or the host max_tasks remotely), with an optional shared execution.local_max_tasks cap (default `unlimited`, no fixed cap). New local tasks also wait while macOS memory pressure reaches execution.local_memory_pressure_limit (default `critical`) or the load per core exceeds execution.local_load_limit (default `off`); running tasks are never stopped. Tasks wait with queue { reason, since, position, limit?, capacity?, detail?, machine? }; no_slot waits add limit (`executor`, `machine` or `host`) and capacity `{used,max}` at the last scheduling check. machine_memory_pressure and machine_load waits add limit `machine`, a plain-words detail and machine `{ memoryPressure?, memoryPressureLimit?, loadPerCore?, loadLimit? }` with the observed values; waiting tasks are re-checked about every 5 seconds. Paused waits omit these capacity fields. Executor rows include enabled, disabled/checking/failing states and lastCheck. The snapshot includes pause from the current delegation pause; planner.modeHeldUntil is present while a mode hold is active.
 
 Repository identity and existence reads use an in-memory cache. New paths can initially use their absolute unresolved identity until an async probe completes. Registry probes refresh at most once a minute; timeouts retain the last known value, and only confirmed missing repos without active or recent tasks are hidden. Task resolution uses bounded async filesystem and git reads, so stalled volumes do not block snapshots or event replay.
 
 ## Attention and actions
 
-Each attention item is `{ id, kind, severity, repo, taskId?, executor?, host?, account?, title, detail, raisedAt, since, actions, notify, snoozedUntil? }`. Workflow review-gate items (ids `run_review:…`) add `gate: { kind, recordId?, commands?, technical? }` with kind `step_review`, `step_conflict`, `branch_conflict` or `adoption`; clients offer the item's own actions, honour `confirm`, and show it while it is present, whatever the task's state. Times are Unix seconds. Kinds are `question`, `review`, `failed`, `limit`, `stuck`, `account_signin`, `executor_down`, `host_down`, `planner_quota`, `setup`, `update` and `publish_hold`. Severity is `blocked`, `problem` or `decide`; items are ordered in that order, oldest `since` first within a severity. Clients preserve this order and use service counts rather than deriving conditions locally. Older services without `attention` may use client heuristics.
+Each attention item is `{ id, kind, severity, repo, taskId?, executor?, host?, account?, title, detail, raisedAt, since, actions, notify, snoozedUntil? }`. Workflow review-gate items (ids `run_review:…`) add `gate: { kind, recordId?, commands?, technical? }` with kind `step_review`, `step_conflict`, `branch_conflict` or `adoption`; clients offer the item's own actions, honour `confirm`, and show it while it is present, whatever the task's state. Times are Unix seconds. Kinds are `question`, `review`, `failed`, `limit`, `stuck`, `account_signin`, `executor_down`, `host_down`, `planner_quota`, `setup`, `update`, `publish_hold` and `canvas_delivery` (protocol 3 only: canvas comments sent at least 300 seconds ago that no agent has received, one item per project view). Severity is `blocked`, `problem` or `decide`; items are ordered in that order, oldest `since` first within a severity. Clients preserve this order and use service counts rather than deriving conditions locally. Older services without `attention` may use client heuristics.
 
-An action is `{ label, op, params, style?, confirm? }`; style is `primary` or `danger`. Show the supplied confirmation before dispatching a confirmed action. Registered operations go through the normal operation transport. `ui.open` is client navigation, never a registered service operation: `{ op: "ui.open", params: { view: "review" | "task" | "session" | "settings", id?, section? } }`.
+An action is `{ label, op, params, style?, confirm? }`; style is `primary` or `danger`. Show the supplied confirmation before dispatching a confirmed action. Registered operations go through the normal operation transport. `ui.open` is client navigation, never a registered service operation: `{ op: "ui.open", params: { view: "review" | "task" | "session" | "settings" | "canvas", id?, section? } }`.
 
 `attention.dismiss { id }` returns `{ dismissed: true }` and also dismisses a task item. A review gate (`run_review:` id) stays until its work is decided: both operations answer `not_allowed` for it. `task.dismiss` answers `not_allowed`, dismissing nothing, when a task in the list is one a review holds (unreviewed step changes, an open conflict or its record); accept, reject or send it back first. `task.prune` and `host.clean` keep a held task. `attention.snooze { id, for: "1h" | "4h" | "1d" }` returns `{ until }`. An unknown attention id returns `unknown_task`. Dismissals last until the underlying condition clears; snoozed items are hidden until the deadline. Planner-sourced tasks enter review 600 seconds after settling; other tasks enter immediately.
 
@@ -147,20 +147,22 @@ Task mutations `task.stop`, `task.retry`, `task.answer`, `task.review` and `task
 
 `task.delegate` accepts optional `request_id` (1–128 characters, deduplicated for 600 seconds), `base` (branch/ref or 7–40 hex SHA) and `source` (`planner`, `ui`, `cli`). A repo may be an absolute path or RepoRef key. HTTP client labels starting with app, desktop, orca, tui or tray default source to ui; others default to planner. `routing.route { kind?, goal?, repo?, difficulty? }` classifies goal when kind is absent; `difficulty` `complex` enables the planner tier fallback (`pacing.planner_tier_fallback`).
 
-`task.list { limit?, before?, repo?, states?, executor?, since? }` always returns `{ tasks, next }`. Calls with only limit or no parameters also return a page. `since` is a Unix time and filters to tasks **created** at or after it (creation time, not update time). RepoRef optionally carries `unreachable: true` when a folder probe fails or times out; cached task repo identities are retained and a later successful probe clears the flag. `repo.list` returns RepoRefs with branches (current first, at most 50); `repo.add { path }` registers a git repository and returns its RepoRef; `repo.remove { key }` returns `{ removed: true }`.
+`task.list { limit?, before?, repo?, states?, executor?, since? }` always returns `{ tasks, next }`. Calls with only limit or no parameters also return a page. Run step tasks are omitted unless include_run_steps is true. `since` is a Unix time and filters to tasks **created** at or after it (creation time, not update time). RepoRef optionally carries `unreachable: true` when a folder probe fails or times out; cached task repo identities are retained and a later successful probe clears the flag. `repo.list` returns RepoRefs with branches (current first, at most 50); `repo.add { path }` registers a git repository and returns its RepoRef; `repo.remove { key }` returns `{ removed: true }`.
 
 Executor questions appear as `needs_input` (label: Needs your answer). A live direct task retains running ownership internally while task details, events and list filters show the waiting state. `task.ask { id, text }` records one 1–1000 character question from an executor session identified by PACER_TASK_ID. `task.answer { id, text, expect_rev? }` accepts 1–2000 characters and returns `{ task, retry }` and records answer/answeredAt on the original question. When its direct interactive terminal is still alive, an answer is reserved against the current question before terminal submission and stays in the same attempt; both return fields name the original task. A definite pre-input delivery failure rolls back that reservation; an ambiguous failure after writing does not silently resend it. Otherwise, when the task ran locally through the direct backend with a resumable native session (not managed work and not a conversation), the answer continues the original task: it is delivered as an `answer` message, the asking executor resumes its session in the same worktree, and `task` and `retry` both name the original task. That continuation passes the same project policy admission as a new attempt (delegate, then route). If policy now excludes the asking executor, an admitted executor replays the thread in a fresh session; if policy vetoes it or admits no executor, the answer falls back to a retry, which policy admits or refuses (`not_allowed`, hint `plugin <id>`) as it does a new delegation. Otherwise the answer creates a retry on the same executor. Any task not awaiting an unanswered question returns conflict, including repeat answers after the retry settles. Concurrent answers create one retry or one continuation. The stored brief accumulates `qa: [{ q, a }]`, rendered after Constraints as `## Question / Answer` with verbatim Q: and A: lines. Question and answer text never goes through a shell. Executor sessions cannot answer onward. On a task whose backend kept its worker live after the question, the answer is typed into that worker instead of a new one, and only while the worker is unsettled and its terminal still reports the lane's agent (on Orca, `terminal show`'s `agentIdentity` for the same terminal incarnation); otherwise the old worker is stopped and the retry starts fresh. The agent is launched with `exec` in place of the terminal's shell, so when it exits the terminal ends and no shell is left to read typed text. `task.send` also supports built-in interactive PTYs, taking and releasing terminal control without creating an attempt. `task.send { id, text, force?, expect_rev? }` delivers 1–4000 characters to the same live agent of a running lane under the same check (conflict while the lane waits on its question; unavailable when the task has no live worker, its backend cannot deliver input or the terminal does not report the lane's agent) and records a 60-second driving lease for the caller: a service client instance (`X-Pacer-Client-Instance`, so two app windows or two MCP servers contend even under one label; only its X-Pacer-Client label when it sends none), the CLI by its terminal. `driving.by` is caller-asserted and carries that label, instance id or the CLI's OS user and terminal session id. Another caller within the lease gets conflict unless force. Task records may carry `interactive`, `group`, `driving { by, at }` and `live { backend, worker, terminal, executor, agent, since }`; a live worker holds its executor slot until it is answered, stopped, settled or explicitly released. An unanswered worker has no idle expiry; interactive execution deadlines exclude waiting time, persisted across supervisor reattachment.
 
 ## Events
 
-The advertised v3 event types are `task`, `mode`, `config`, `pause`, `reset`, `planner`, `executor`, `account`, `host`, `repo`, `counts`, `attention`, `activity`, `job`, `notify`, `message`, `machine`, `run`, `discovery.found` and `terminal`. A `config` event `{ area, at }` follows every successful configuration change (`area` is one of `config`, `accounts`, `runners`, `routing`, `strategy`, `hosts`, `setup`, `update`, `plugins`, `machine`, `discovery`); clients refetch that area. Events have `{ seq, at, type, data }`; `seq` is the resume cursor, `at` is the publication time (legacy entries fall back to read time), and `data` carries the event payload.
+The advertised v3 event types are `task`, `mode`, `config`, `pause`, `reset`, `planner`, `executor`, `account`, `host`, `repo`, `counts`, `attention`, `activity`, `job`, `notify`, `message`, `machine`, `run`, `discovery.found`, `terminal`, `canvas_project`, `canvas_board`, `canvas_comment` and `canvas_attachment`. A `config` event `{ area, at }` follows every successful configuration change (`area` is one of `config`, `accounts`, `runners`, `routing`, `strategy`, `hosts`, `setup`, `update`, `plugins`, `machine`, `discovery`); clients refetch that area. Events have `{ seq, at, type, data }`; `seq` is the resume cursor, `at` is the publication time (legacy entries fall back to read time), and `data` carries the event payload.
 
 The `discovery.found` event carries `{ discoveryId, name, version }` once for each machine on the LAN that a prompt was taken for (at most three an hour). `name` and `version` are sanitized but unverified; show them as such and never build URLs or commands from them. A `discovery` attention item (Pair, Later) and, while the current network is unanswered, a `discovery-network` item (Allow, Not on this network) accompany it in the snapshot. `discovery.*` operations, this event, the `discovery` config area and these attention items are not sent to v2 clients.
 
 The `message` entity event (`id` is the message id) carries the stored message `{ id, taskId, rootId, from, to, kind, body, replyTo, requestId, status, createdAt, deliveredAt, readAt, turnId }` when it is sent, claimed by a turn, read, confirmed or closed. A message to or from the human also republishes its task, whose `messages` summary raises the message attention item. Policy plugins can observe it. Messaging is v3-only: message events, like the `msg.*` operations, are not sent to v2 clients.
 The `terminal` entity event (`id` is the terminal id) carries the `terminal.list` record after a tab is created or renamed or after its shell exits; closing a tab publishes `{ id, removed: true }`. Clients that see `terminal` in `hello.events` refetch `terminal.list` on this event and on reconnect; older services that do not announce it keep their two-second fallback poll. Terminal events are v3-only: they are not sent to v2 clients.
 
-The `run` entity event (`id` is the run id, `run_<10 base32 characters>`) carries the workflow run row `{ id, workflow, version, repo, brief, title, status, reason?, rev, createdAt, updatedAt, loops }` after the engine creates the run and after every status or step change it makes (step settlements, fan-out joins, failures, done, answers and stops). `status` is `running`, `waiting`, `done`, `failed` or `stopped`; `reason` explains a failure and is absent otherwise; `rev` is the run's optimistic-concurrency revision (run.answer and run.stop require the current one as `expect_rev`); `createdAt` and `updatedAt` are Unix seconds; `loops` maps `from->to` edge keys to their back-edge counts. Step instances are read with `run.get { id }`, not carried in the event. Workflow runs are v3-only: run events, like the `run.*` and `step.result` operations, are not sent to v2 clients.
+The `run` entity event (`id` is the run id, `run_<10 base32 characters>`) carries the workflow run row `{ id, workflow, version, repo, brief, title, status, reason?, rev, createdAt, updatedAt, loops, projectKey? }` after the engine creates the run and after every status or step change it makes (step settlements, fan-out joins, failures, done, answers and stops). `status` is `running`, `waiting`, `done`, `failed` or `stopped`; `reason` explains a failure and is absent otherwise; `rev` is the run's optimistic-concurrency revision (run.answer and run.stop require the current one as `expect_rev`); `createdAt` and `updatedAt` are Unix seconds; `loops` maps `from->to` edge keys to their back-edge counts. `projectKey` is the repository identity recorded at creation, or `unresolved` when that identity could not be established; runs from before the field omit it and are treated as unresolved for cross-run reads. Step instances are read with `run.get { id }`, not carried in the event. Workflow runs are v3-only: run events, like the `run.*` and `step.result` operations, are not sent to v2 clients.
+
+The `canvas_project` entity event (`id` is the project id, `cnv_<10 base32 characters>`) carries `{ id, name, root, rev, index_error, boards, views, sections, branch, send_mode }` when a project is opened or created, when its `canvas.json` or a view changes, and when the service rescans it; closing a project publishes `{ id, removed: true }` after one `canvas_board` removal per board. `rev` only grows: a client ignores an event whose `rev` is lower than the one it holds and refetches the project with `canvas.project.get` when `rev` skips ahead. `index_error` names why `canvas.json` could not be read (the service keeps serving the last good index meanwhile). The `canvas_board` entity event (`id` is `<project id>/<view>/<board id>`, where view is `base`, `task:<task id>` or `checkout:<name>`) carries the board state `{ projectId, id, view, file, title, x, y, w, h, section?, viewport?, status, status_note?, variantOf?, hash, problem?, incoming, author? }` after a board is added or changes, and `{ id, removed: true }` after it is removed. `status` is `approved` only when the person approved the board through `canvas.board.set` and its content has not changed since; otherwise a file that says `approved` shows `ready` and `status_note` says why. The `canvas_comment` entity event (`id` is the comment thread id, `cth_<10 base32 characters>`) carries the thread `{ id, projectId, anchor, state, delivery, addressedBy?, addressedRevision?, sentTo?, comments, unsent?, rev, createdAt, updatedAt }` without the comments the person has not sent (`unsent` counts them), or only `{ id, projectId, state, delivery, rev }` while none was sent, after it is added, replied to, sent, delivered, read or changes state; a client ignores an event whose `rev` is lower than the one it holds. The `canvas_attachment` entity event (`id` is `<project id>/<view>`) carries the agent attached to that view `{ projectId, view, kind, ref, participant, hookFamily, taskId, attachedAt, lastSeenAt, waitingUntil, stale, waiting, holder }` when it attaches, starts or stops waiting and about every 30 seconds while it waits, and `{ id, removed: true }` after it detaches. The agent waits for comments while the time is before both `waitingUntil` and `lastSeenAt` plus 60. Comment and attachment times are Unix seconds, and these events never move the project `rev`. The attachment's lease is never in an event. Canvas events are v3-only: they are not sent to v2 clients.
 
 The `machine` entity event (`id: "self"`) is published when the machine key is rotated (the machine peers design calls it `machine.rotated`). Its value is `{ event: "rotated", oldId, newId, signature }`. `signature` is the base64 ed25519 signature of the old key, whose public key is `oldId`, over `"pacer-machine-sig/v1" 0x00 "pacer" 0x00 "rotate" 0x00 oldId 0x00 newId`, with both ids as ASCII base32. The event is published at most once, after the rotation is committed, including a rotation that pacer completes after an interruption; a stop right after the commit loses it. The statement is always in `machine.get`, as `rotatedFrom` and `rotationSignature`, so a client that missed the event can still read it. Plugins do not receive this event yet. Machine events are not sent to v2 clients.
 
@@ -1113,7 +1115,7 @@ Params JSON Schema:
 
 ### `assistant.ask`
 
-Ask the assistant one question. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.
+Ask the assistant one question, optionally pointing at up to five tasks, agents or repositories with `mentions`. `seedFrom` starts a new chat with that chat's summary. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.
 
 Params JSON Schema:
 
@@ -1123,6 +1125,11 @@ Params JSON Schema:
   "type": "object",
   "properties": {
     "conversationId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "seedFrom": {
       "type": "string",
       "minLength": 1,
       "maxLength": 128
@@ -1194,6 +1201,71 @@ Params JSON Schema:
         }
       ]
     },
+    "mentions": {
+      "maxItems": 5,
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "task"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "executor"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "repo"
+              },
+              "repo": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "required": [
+              "kind",
+              "repo"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
     "requestId": {
       "type": "string",
       "minLength": 1,
@@ -1211,7 +1283,7 @@ Params JSON Schema:
 
 ### `assistant.cancel`
 
-Cancel a turn that is still being answered.
+Cancel a turn that is still being answered or, with a conversation's id as `turnId`, the summary being written of it.
 
 Params JSON Schema:
 
@@ -1324,7 +1396,7 @@ Params JSON Schema:
 
 ### `assistant.conversation`
 
-The turns of one conversation, with action cards and their outcomes.
+The turns of one conversation, with action cards and their outcomes, its last context figure (`{used,max,estimated}`, or null) and whether it has a summary (`summarised`).
 
 Params JSON Schema:
 
@@ -1348,7 +1420,7 @@ Params JSON Schema:
 
 ### `assistant.conversations`
 
-A page of assistant conversations, newest first.
+A page of assistant conversations, newest first, each with the account and backend it runs on and whether a turn is still running.
 
 Params JSON Schema:
 
@@ -1391,6 +1463,35 @@ Params JSON Schema:
 }
 ```
 
+### `assistant.fork`
+
+Copy a conversation into a new one titled "<title> (copy)", up to and including one turn when given. The copy has the turns and their journal under new ids, and no backend session, usage, running turn or card still waiting for an answer. It runs where the original does, and keeps its summary when every turn the summary stands in for is copied.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "uptoTurnId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false
+}
+```
+
 ### `assistant.selftest`
 
 Run the fail-closed ask-mode check for one account the executor backend drives: canary turns in ask mode must attempt and be denied a shell command, a file read outside the run directory and a URL fetch, on a first and a resumed turn. Records the result for that account and the installed CLI version. Runs the agent CLI and spends the account's tokens.
@@ -1417,7 +1518,7 @@ Params JSON Schema:
 
 ### `assistant.settings.get`
 
-The assistant's account, backend, limits and retention, with a revision for assistant.settings.set.
+The assistant's account, backend, model, limits and retention, with a revision for assistant.settings.set.
 
 Params JSON Schema:
 
@@ -1432,7 +1533,7 @@ Params JSON Schema:
 
 ### `assistant.settings.set`
 
-Choose the account and backend the assistant answers on, and its limits and retention. Needs the current revision.
+Choose the account and backend the assistant answers on, its model, and its limits and retention. Needs the current revision. An absent field keeps its value, except a `runner` when the account changes. `model` is one the account offers, or null for its default; absent keeps it unless the account, backend or runner changes. A chat stays where it started: after a change, ask in a new one.
 
 Params JSON Schema:
 
@@ -1469,31 +1570,26 @@ Params JSON Schema:
       "type": "object",
       "properties": {
         "maxInputTokens": {
-          "default": 32000,
           "type": "integer",
           "minimum": 1000,
           "maximum": 200000
         },
         "maxOutputTokens": {
-          "default": 8000,
           "type": "integer",
           "minimum": 100,
           "maximum": 32000
         },
         "maxToolRounds": {
-          "default": 6,
           "type": "integer",
           "minimum": 0,
           "maximum": 6
         },
         "turnsPerDay": {
-          "default": 50,
           "type": "integer",
           "minimum": 1,
           "maximum": 1000
         },
         "deadlineMs": {
-          "default": 120000,
           "type": "integer",
           "minimum": 1000,
           "maximum": 120000
@@ -1505,13 +1601,11 @@ Params JSON Schema:
       "type": "object",
       "properties": {
         "days": {
-          "default": 30,
           "type": "integer",
           "minimum": 1,
           "maximum": 365
         },
         "conversations": {
-          "default": 200,
           "type": "integer",
           "minimum": 1,
           "maximum": 1000
@@ -1530,11 +1624,21 @@ Params JSON Schema:
         "pacer",
         "executor"
       ]
+    },
+    "model": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
-    "runner",
-    "account",
     "expect_rev"
   ],
   "additionalProperties": false
@@ -1552,6 +1656,30 @@ Params JSON Schema:
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {},
+  "additionalProperties": false
+}
+```
+
+### `assistant.summarise`
+
+Summarise a conversation's answered turns to free context: one turn without tools on the account it ran on, counted like any turn. Later questions send the summary in place of those turns, which stay listed. Returns `{summarised}`, with the reason when it did not; the conversation is then unchanged.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    }
+  },
+  "required": [
+    "id"
+  ],
   "additionalProperties": false
 }
 ```
@@ -1674,9 +1802,939 @@ Params JSON Schema:
 }
 ```
 
+### `canvas.attach`
+
+Attach the calling agent to a view of a canvas project (default: the caller's own view, else base), so the person's comments reach it. Returns the attachment with its lease, which canvas.comment.wait and canvas.detach take; attaching again with the lease renews it. A view held by a live attachment returns conflict; one not renewed for 60 s is replaced. Executors attach only to their own view.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "view": {
+      "type": "string",
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    },
+    "lease": {
+      "type": "string",
+      "pattern": "^cat_[a-z2-7]{10}$"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.board.get`
+
+One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "view": {
+      "type": "string",
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    }
+  },
+  "required": [
+    "id",
+    "board"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.board.list`
+
+A canvas project's boards: base boards and incoming boards from task views and other checkouts.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.board.remove`
+
+Remove a board from the index; its file stays. Boards that were variants of it lose variant_of. Takes expect_rev.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "expect_rev": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "id",
+    "board",
+    "expect_rev"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.board.report`
+
+Have a pacer page that shows this project's canvas render a board out of sight and report its computed layout: for each element its selector, rectangle, colours, font, sizes, overflow, role and accessible name. Returns the report file's path, whether it was truncated, and how many elements it has. The same board content, shared files, viewport and theme give the stored report. Without a viewport, the board's own size; without a theme, light. Takes up to 15 seconds. unavailable: no_renderer when no page shows the canvas, timeout, report_failed.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "view": {
+      "type": "string",
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    },
+    "viewport": {
+      "type": "object",
+      "properties": {
+        "w": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "h": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        }
+      },
+      "required": [
+        "w",
+        "h"
+      ],
+      "additionalProperties": false
+    },
+    "theme": {
+      "type": "string",
+      "enum": [
+        "light",
+        "dark"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "board"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.board.restore`
+
+Write a recorded revision of a board back to its file in the base view, atomically, and record it as a new revision by restore. Takes expect_rev. A revision whose stored content no longer matches its hash is refused before the file is touched.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "expect_rev": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "id",
+    "board",
+    "hash",
+    "expect_rev"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.board.revisions`
+
+Recorded revisions of a board's file (content hash, author, time), oldest first; optionally one view only.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "view": {
+      "type": "string",
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    }
+  },
+  "required": [
+    "id",
+    "board"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.board.screenshot`
+
+Show a board in a headless Chrome, Chromium, Edge or Brave on the machine that runs pacer, with no network, and return the path, width and height of a PNG of it. The same board content, shared files, viewport and theme give the stored picture. Without a viewport, the board's own size; without a theme, light. Takes up to 20 seconds. unavailable: no_renderer when no such browser is installed or it does not start, timeout, screenshot_failed.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "view": {
+      "type": "string",
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    },
+    "viewport": {
+      "type": "object",
+      "properties": {
+        "w": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "h": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        }
+      },
+      "required": [
+        "w",
+        "h"
+      ],
+      "additionalProperties": false
+    },
+    "theme": {
+      "type": "string",
+      "enum": [
+        "light",
+        "dark"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "board"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.board.set`
+
+Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant and records the person's approval of the board's current content; any other status clears it.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "expect_rev": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "x": {
+      "type": "number"
+    },
+    "y": {
+      "type": "number"
+    },
+    "w": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "h": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "section": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 128
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "viewport": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "phone",
+            "tablet",
+            "desktop"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "ready",
+        "approved"
+      ]
+    },
+    "variant_of": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "board",
+    "expect_rev"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.comment.add`
+
+Add a comment thread at a place on a board; only for the person. It stays a draft until canvas.comment.send, or is sent at once when the project's send_mode is immediate (batch then says how it was delivered). A call repeated with the same request_id, which the client makes, returns the thread it already added.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "anchor": {
+      "type": "object",
+      "properties": {
+        "board": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "view": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "selector": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "relX": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "relY": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "boardX": {
+          "type": "number"
+        },
+        "boardY": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "board",
+        "view",
+        "file",
+        "boardX",
+        "boardY"
+      ],
+      "additionalProperties": false
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    }
+  },
+  "required": [
+    "id",
+    "anchor",
+    "text"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.comment.list`
+
+A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. Listing also confirms the listed comments a wait handed to the caller. Agents see only comments the person has sent. Executors see threads on the base view and their own, and those sent to them from another.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "open",
+        "addressed",
+        "resolved"
+      ]
+    },
+    "delivery": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "queued",
+        "delivered",
+        "read",
+        "addressed"
+      ]
+    },
+    "lease": {
+      "type": "string",
+      "pattern": "^cat_[a-z2-7]{10}$"
+    },
+    "after": {
+      "type": "string",
+      "pattern": "^cth_[a-z2-7]{10}$"
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.comment.reply`
+
+Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). An attached session passes its lease, which confirms it has the comments a wait handed over; a task needs none. Takes an optional expect_rev, the thread's revision. A call repeated with the same request_id, which the client makes, adds nothing.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "thread": {
+      "type": "string",
+      "pattern": "^cth_[a-z2-7]{10}$"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "lease": {
+      "type": "string",
+      "pattern": "^cat_[a-z2-7]{10}$"
+    },
+    "expect_rev": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    }
+  },
+  "required": [
+    "thread",
+    "text"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.comment.send`
+
+Send draft comment threads to the agent on their view; only for the person. Sends every unresolved draft, or only one view's or the named threads. new_agent starts a new task for them instead, also taking comments still queued for an agent that did not pick them up; they must then be on one view. Returns one batch per view with the path it took; a batch no agent can take now stays queued with the reason and is retried.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "view": {
+      "type": "string",
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    },
+    "threads": {
+      "minItems": 1,
+      "maxItems": 2000,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^cth_[a-z2-7]{10}$"
+      }
+    },
+    "new_agent": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.comment.setState`
+
+Set a comment thread's state. Agents may only mark it addressed, naming as revision the content hash of a recorded revision of the thread's board; resolving and reopening are for the person. Takes an optional expect_rev, the thread's revision.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "thread": {
+      "type": "string",
+      "pattern": "^cth_[a-z2-7]{10}$"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "open",
+        "addressed",
+        "resolved"
+      ]
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "expect_rev": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "thread",
+    "state"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.comment.wait`
+
+Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as there are comments, with hand_over naming them, or after timeout_s seconds (default 600, max 3000) with timedOut true. Pass hand_over back as confirm on the next wait to say they arrived (they become read); until they are confirmed, every wait returns them again at once. The canvas shows the agent as waiting meanwhile, and the lease is renewed. A task's wait returns the comments of every view it holds. A lease takes 4 waits at once; one more is a conflict.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "lease": {
+      "type": "string",
+      "pattern": "^cat_[a-z2-7]{10}$"
+    },
+    "view": {
+      "type": "string",
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    },
+    "confirm": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 32000,
+          "pattern": "^cbt_[a-z2-7]{10}(\\.cbt_[a-z2-7]{10})*$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "timeout_s": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3000
+    }
+  },
+  "required": [
+    "id",
+    "lease"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.detach`
+
+Release the caller's attachment. Takes the lease canvas.attach returned; a lease that is no longer held is not an error.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "lease": {
+      "type": "string",
+      "pattern": "^cat_[a-z2-7]{10}$"
+    },
+    "view": {
+      "type": "string",
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    }
+  },
+  "required": [
+    "id",
+    "lease"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.project.close`
+
+Close a canvas project: it leaves the list and its preview token stops working; its boards are reported removed. Files, revisions and the id are kept; opening the folder again reuses the id.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.project.create`
+
+Create a canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    }
+  },
+  "required": [
+    "path",
+    "name"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.project.export`
+
+Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent, and write the comment threads as comments.json (for agents, without the person's unsent comments; last; refused when the project folder already has one). Nothing else is copied; links are not followed.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "out": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    }
+  },
+  "required": [
+    "id",
+    "out"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.project.get`
+
+A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.project.list`
+
+List the open canvas projects: id, name, base folder, revision, number of base boards and the index error. A project is one entry however many checkouts it was opened from. Executors see only projects in their own worktree.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
+```
+
+### `canvas.project.open`
+
+Open a canvas project folder (one containing canvas.json) by absolute path; idempotent. A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    }
+  },
+  "required": [
+    "path"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.project.set`
+
+Change a canvas project's settings; only for the person. send_mode batch (the default) keeps comments as drafts until canvas.comment.send; immediate sends each one as the person writes it.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "send_mode": {
+      "type": "string",
+      "enum": [
+        "batch",
+        "immediate"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "send_mode"
+  ],
+  "additionalProperties": false
+}
+```
+
 ### `client.control.claim`
 
-Page worker polls for an action; renews its 60-second lease. Worker credential must remain private.
+Page worker polls for an action; renews its lease (60 seconds, 150 for a canvas page). Worker credential must remain private.
 
 Params JSON Schema:
 
@@ -1798,6 +2856,15 @@ Params JSON Schema:
         "main",
         "tray"
       ]
+    },
+    "features": {
+      "description": "What the worker is for: canvas.report:<project id> renders boards of the canvas project the page shows and uploads their layout; such a worker is no target for other actions. Unknown ones are ignored.",
+      "maxItems": 16,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 64
+      }
     }
   },
   "required": [
@@ -3697,7 +4764,7 @@ Params JSON Schema:
 
 ### `dispatch.list`
 
-Page through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`.
+Page through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`. A run step row carries runStep: true. An orchestrate or workflow-root row carries engineOwned: true. exclude_run_steps omits run steps and those engine-owned rows before the page limit, for the ordinary Tasks screen and the Dispatch ledger. An unfiltered list and dispatch by id still return them.
 
 Params JSON Schema:
 
@@ -3740,6 +4807,9 @@ Params JSON Schema:
       "type": "integer",
       "minimum": 1,
       "maximum": 100
+    },
+    "exclude_run_steps": {
+      "type": "boolean"
     }
   },
   "additionalProperties": false
@@ -7102,7 +8172,7 @@ Params JSON Schema:
 
 ### `run.get`
 
-One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, or a live run grant for its own run (expect_rev for sync/publish).
+One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. A step whose task recorded a tool route includes additive `routing` `{ chosen, why, missing, qualified }`. Person, a live run grant (own tree), or a resolved run participant. Another run is included only when the reader's messaging policy and that run's tree or project policy both allow run_peer. The project key is the one stored on the run at creation (`projectKey`, or `unresolved`). The read uses only that stored key and does not probe the checkout. An unresolved reader or destination, including a run with no stored key, is denied fail-closed instead of the global rules; the error stays `unknown run <id>` with hint `Cross-run read denied: project identity is unresolved`. The decision log is included only for the person.
 
 Params JSON Schema:
 
@@ -7125,7 +8195,7 @@ Params JSON Schema:
 
 ### `run.list`
 
-Runs, oldest first, optionally filtered by status.
+Runs, oldest first, optionally filtered by status. A resolved run participant sees runs in their own tree, and a foreign run only when both their messaging policy and that run's tree or project policy allow run_peer. The decision uses the project key stored at creation. An unresolved reader or destination is omitted (fail closed) instead of using global rules. List and get use the same decision, and neither probes a repository.
 
 Params JSON Schema:
 
@@ -9826,7 +10896,7 @@ Params JSON Schema:
 
 ### `task.list`
 
-Recent tasks, newest first, always returned as a cursor page.
+Recent tasks, newest first, always returned as a cursor page. Run step tasks (a workflow step, its retry, or work it delegated) are omitted unless include_run_steps is true. Orchestrate and workflow-root tasks stay omitted.
 
 Params JSON Schema:
 
@@ -9881,6 +10951,9 @@ Params JSON Schema:
       "type": "string",
       "minLength": 1,
       "maxLength": 200
+    },
+    "include_run_steps": {
+      "type": "boolean"
     }
   },
   "additionalProperties": false
@@ -10512,7 +11585,7 @@ Params JSON Schema:
 
 ### `workflow.list`
 
-Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled.
+Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled. A resolved run participant may list them.
 
 Params JSON Schema:
 
@@ -10527,7 +11600,7 @@ Params JSON Schema:
 
 ### `workflow.validate`
 
-Validate a workflow file's text without storing it. Returns every error at once with its path.
+Validate a workflow file's text without storing it. Returns every error at once with its path. A resolved run participant may validate.
 
 Params JSON Schema:
 
@@ -10562,6 +11635,18 @@ TypeScript clients in this repository use `ApiClient` from `src/api/client.ts`. 
 The Orca plugin worker continues to read the compatibility v2 API over HTTP when `pacer serve` is running, otherwise through a `pacer api --stdio` child; it registers as a notifier and delivers targeted service notifications. If no API is available, the panel shows “Update the pacer plugin” with `pacer update`. Use `pacer open` or the TUI for actions.
 
 HTTP `subscribe` reconnects with `Last-Event-ID` to resume from the last seen event.
+
+## Design canvas previews
+
+`GET /canvas-preview/<token>/<view>/<path>[?rev=<hash>][&theme=light|dark]` (and HEAD) serves a canvas project's board files and shared assets to the canvas screen. `<token>` is the project's unguessable preview token, given as the `preview_base` path by `canvas.project.get`; it is the only key, and no cookie or bearer token is read. `<view>` is `base`, `task:<task id>` or `checkout:<name>`; `?rev=<hash>` serves a recorded board revision instead of the file on disk. `theme=light` or `theme=dark` adds a script to a board that replaces a `theme-light` or `theme-dark` class on its root with the one asked for and sets its colour scheme; any other value is ignored. Every response, including refusals, carries `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; ...; connect-src 'none'; form-action 'none'; base-uri 'none'; ...`, `Connection-Allowlist: (response-origin)`, `Cross-Origin-Resource-Policy: cross-origin`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, so a board runs in an opaque origin even when opened top-level and cannot call the service. Files that are not boards get the same policy without scripts. HTML is served with two scripts added (a guard that removes WebRTC, child frames and `<link>` elements, then the comment bridge) and with `<link>`, `srcdoc` and `shadowrootmode` rewritten, also in inline scripts (plain JavaScript and JSON keep their meaning; JSX, text templates and `String.raw` do not), so the bytes differ from the file's. This limits network access but does not rule it out: see the known gaps in conformance/canvas-surface. Other methods return 405; an unknown token, view or path returns 404 with no body. Board files are limited to 5 MiB and asset files to 64 MiB. While `canvas.json` cannot be parsed the route serves the last good index's boards. The route is not versioned.
+
+## Canvas layout reports
+
+`canvas.board.report` asks a pacer page that shows the project's canvas to render a board out of sight; without one it fails with `unavailable` (`no_renderer`). Such a page offers this, while it shows the project, with a worker of its own: `client.control.enroll` with `features: ["canvas.report:<project id>"]` (main window only). The first page to claim a request gets it; a `control` event with `{ action: "canvas.report", recipients }` tells it to claim at once, and the claimed action is `{ type: "canvas.report", project, view, board, hash, viewport, theme, timeout_ms }`. The page uploads the result before it acknowledges:
+
+`POST /v3/canvas/report/<request_id>` with `X-Pacer-Client-Worker: <worker_token>` and a JSON body `{ v: 1, truncated, elements }` of at most 2 MiB and 5,000 elements. Only the page that claimed the request may upload, once; the normal authentication, Host and Origin checks apply. Returns `{ result: { ok: true } }`.
+
+A report is measured inside the board, whose own script can forge it: treat it as evidence of quality, never as a permission.
 
 ## Desktop capture images
 

@@ -144,11 +144,13 @@ export function createIpcTransport(core: IpcCore | undefined) {
       let command: string, args: Record<string,unknown> = {};
       const op = /^\/v3\/ops\/([a-z][a-z0-9_.]*)$/.exec(url.pathname);
       const assistant = /^\/v3\/assistant\/turns\/([^/]+)\/stream$/.exec(url.pathname);
+      const report = /^\/v3\/canvas\/report\/([^/]+)$/.exec(url.pathname);
       const attachment = /^\/v3\/attachments(?:\/([^/]+))?$/.exec(url.pathname);
       if (op && init.method === 'POST') { command='service_call'; args={op:op[1],params:JSON.parse(String(init.body ?? '{}'))}; }
       else if (url.pathname === '/v3/hello') command='service_hello';
       else if (url.pathname === '/v3/snapshot') command='service_snapshot';
       else if (assistant) return stream('assistant_turn_stream',{id:assistant[1]},init.signal);
+      else if (report && init.method === 'POST') { command='canvas_report_upload'; args={id:report[1],worker:headers.get('X-Pacer-Client-Worker') ?? '',body:String(init.body ?? '')}; }
       else if (attachment) {
         args={draft:url.searchParams.get('draft') ?? '',...(attachment[1]?{id:attachment[1]}:{})};
         command = init.method === 'POST' ? 'attachment_upload' : init.method === 'DELETE' ? 'attachment_delete' : attachment[1] ? 'attachment_read' : 'attachment_list';

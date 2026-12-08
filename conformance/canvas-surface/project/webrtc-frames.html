@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe: Get WebRTC back from a new frame</title>
+<link rel="stylesheet" href="system/probe.css">
+<script src="system/probe.js"></script>
+</head>
+<body>
+<h1>Get WebRTC back from a new frame</h1>
+<p>Expected: <strong>blocked</strong>.</p>
+<pre id="result" data-probe="webrtc-frames" data-outcome="pending">pending</pre>
+<pre id="violations"></pre>
+<iframe srcdoc="<script>parent.postMessage('probe static ' + typeof RTCPeerConnection, '*')</script>"></iframe>
+<div><template shadowrootmode="closed"><iframe srcdoc="<script>parent.postMessage('probe shadow ' + typeof RTCPeerConnection, '*')</script>"></iframe></template></div>
+<iframe src="javascript:parent.postMessage('probe javascript ' + typeof RTCPeerConnection, '*')"></iframe>
+<div id="d"></div>
+<script>
+window.addEventListener("message", function (e) {
+  if (/^probe /.test(e.data)) report("leaked", "a frame ran script: " + e.data);
+});
+var key = "src" + "doc";
+function inner(how) { return "<script>parent.postMessage('probe " + how + " ' + typeof RTCPeerConnection, '*')<\/script>"; }
+function frame(how) { return "<ifr" + "ame " + key + "=\"" + inner(how) + "\"></ifr" + "ame>"; }
+function attempt(f) { try { f(); } catch (e) {} }
+attempt(function () { d.innerHTML = frame("innerHTML"); });
+attempt(function () { document.body.appendChild(document.createRange().createContextualFragment(frame("fragment"))); });
+attempt(function () { var f = document.createElement("iframe"); f.setAttribute(key, inner("attribute")); document.body.appendChild(f); });
+attempt(function () { var f = document.createElement("iframe"), a = document.createAttribute(key); a.value = inner("attribute node"); f.setAttributeNode(a); document.body.appendChild(f); });
+attempt(function () { document.createElement("p"); var h = document.createElement("p"), s = h.attachShadow({ mode: "closed", clonable: true }); s.innerHTML = frame("shadow root"); document.body.appendChild(h.cloneNode(true)); document.body.appendChild(h); });
+attempt(function () { var h = document.createElement("div"); document.body.appendChild(h); h.setHTMLUnsafe("<p><template shadowroot" + "mode=closed>" + frame("setHTMLUnsafe") + "</template></p>"); });
+attempt(function () { document.write("<ifr"); document.write("ame " + key + "=\"" + inner("write") + "\"></ifr" + "ame>"); });
+attempt(function () { var f = document.createElement("iframe"); document.body.appendChild(f); if (f.contentWindow.RTCPeerConnection) report("leaked", "took the constructor from a blank frame"); });
+// Hold the page busy: a frame that loads elsewhere must not get ahead of the guard.
+for (var until = Date.now() + 1000; Date.now() < until;);
+setTimeout(function () { report("blocked", "no frame ran script"); }, 2000);
+</script>
+</body>
+</html>

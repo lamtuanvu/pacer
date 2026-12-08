@@ -7,10 +7,9 @@ import type { CallAuthority } from "./authority";
 import { resolveBoundCredential } from "./credential-bindings";
 import { secretReference } from "./http-protocol";
 import { writeOwnerBytes } from "./capability-write";
-import { parseAcpPlan, runAcpTurn } from "../assistant/acp-turn";
-import { isClaudeControlArgv, parseClaudeControlPlan, runClaudeControlTurn } from "../assistant/claude-control-turn";
-import { parseCodexPlan, runCodexTurn } from "../assistant/codex-turn";
-import { forwardAssistantDelta } from "../assistant/delta";
+import { isClaudeControlArgv } from "../assistant/claude-control-turn";
+import { harnessFor, preparedTurn, type HarnessEvents, type HarnessResult } from "../assistant/harness";
+import { forwardAssistantDelta, forwardAssistantFact } from "../assistant/delta";
 
 const MAX_OUTPUT = 1048576, MAX_CHUNK = 262144;
 export const CODEX_LIVE_ARGV = ["codex", "-s", "read-only", "-a", "never", "app-server"];
@@ -303,6 +302,28 @@ function validatePin(pin: Pin): void {
   }
 }
 
+/** Time kept free before a turn's limit for ending the CLI and returning its answer. */
+const SETTLE_RESERVE_MS = 2000;
+
+/** Turn events the host forwards: text deltas stream to the turn's subscribers, and what the CLI reports about itself reaches the service. */
+function hostEvents(turnId: string | undefined, deadlineAt: number, onSettled: () => void): HarnessEvents {
+  return {
+    settled: (answered) => {
+      onSettled();
+      if (answered && turnId) forwardAssistantFact(turnId, { answered: true });
+      return Math.max(0, deadlineAt - Date.now() - SETTLE_RESERVE_MS);
+    },
+    text: (text) => { if (turnId) forwardAssistantDelta(turnId, "text", text); },
+    note: () => {},
+    context: (used, max) => { if (turnId) forwardAssistantFact(turnId, { context: { used, max } }); },
+  };
+}
+
+/** The model list a harness run reported (already validated) goes to the service with the turn's other facts. */
+function reportModels(turnId: string | undefined, result: HarnessResult): void {
+  if (turnId && result.models?.length) forwardAssistantFact(turnId, { models: result.models });
+}
+
 async function runClaudeControl(
   authority: CallAuthority,
   state: State,
@@ -312,7 +333,7 @@ async function runClaudeControl(
   env: Record<string, string>,
   secrets: string[],
 ): Promise<unknown> {
-  const plan = parseClaudeControlPlan(pin.stdin ?? "");
+  const plan = preparedTurn(harnessFor("claude-code"), pin.stdin ?? "");
   if (!plan) throw new CoreError("invalid_input", "Claude control ask-mode plan was not issued by the host");
   let child: ChildProcess;
   let failure: Error | undefined, cleanupFailure: Error | undefined, terminationFailure: Error | undefined, timedOut = false, exited = false, closed = false;
@@ -355,7 +376,10 @@ async function runClaudeControl(
   }
   child.stderr?.resume();
   // Pin timeout: interrupt via CONTROL (turn abort → interruptThenKill) before process-group signals.
-  const timer = setTimeout(() => { timedOut = true; stop({ interrupt: true }); }, Math.max(1, Math.min(timeoutMs, authority.deadlineMs - Date.now())));
+  // A finished turn is ended at the limit like any other, but keeps its outcome: it never becomes a timeout.
+  let settledTurn = false;
+  const deadlineAt = Math.min(Date.now() + timeoutMs, authority.deadlineMs);
+  const timer = setTimeout(() => { if (!settledTurn) timedOut = true; stop({ interrupt: true }); }, Math.max(1, deadlineAt - Date.now()));
   child.on("error", () => { failure ??= new CoreError("plugin_unavailable", "provider could not be started"); });
   child.on("exit", () => {
     exited = true;
@@ -369,14 +393,13 @@ async function runClaudeControl(
     }, 100);
   });
   const closedP = new Promise<number>(resolve => child.on("close", code => { closed = true; resolve(code ?? 1); }));
-  let result;
+  let result: HarnessResult | undefined;
   try {
     // Pin stdin is the CONTROL plan (host metadata), not bytes for the child.
     const turnId = plan.turnId;
-    result = await runClaudeControlTurn(child as import("node:child_process").ChildProcessWithoutNullStreams, plan, {
-      signal: turnAbort.signal,
-      onDelta: (text) => { if (turnId) forwardAssistantDelta(turnId, "text", text); },
-    });
+    result = await plan.run(child as import("node:child_process").ChildProcessWithoutNullStreams, hostEvents(turnId, deadlineAt, () => { settledTurn = true; }), turnAbort.signal, env);
+    settledTurn = true;
+    reportModels(turnId, result);
     stop();
   } catch (error) {
     failure ??= error instanceof Error ? error : new CoreError("plugin_unavailable", String(error));
@@ -412,7 +435,7 @@ async function runJsonRpcAsk(
   authority: CallAuthority, state: State, pin: Pin, argv: string[], timeoutMs: number, env: Record<string, string>, secrets: string[],
   kind: "acp" | "codex-ask",
 ): Promise<unknown> {
-  const plan = kind === "acp" ? parseAcpPlan(pin.stdin ?? "") : parseCodexPlan(pin.stdin ?? "");
+  const plan = kind === "acp" ? preparedTurn(harnessFor("opencode"), pin.stdin ?? "") : preparedTurn(harnessFor("codex"), pin.stdin ?? "");
   if (!plan) throw new CoreError("invalid_input", `${kind === "acp" ? "ACP" : "Codex"} ask-mode plan was not issued by the host`);
   let child: ChildProcess;
   let failure: Error | undefined, cleanupFailure: Error | undefined, terminationFailure: Error | undefined, timedOut = false, exited = false, closed = false;
@@ -444,7 +467,10 @@ async function runJsonRpcAsk(
     throw new CoreError("plugin_unavailable", "provider could not be started");
   }
   child.stderr?.resume();
-  const timer = setTimeout(() => { timedOut = true; stop(); }, Math.max(1, Math.min(timeoutMs, authority.deadlineMs - Date.now())));
+  // A finished turn is ended at the limit like any other, but keeps its outcome: it never becomes a timeout.
+  let settledTurn = false;
+  const deadlineAt = Math.min(Date.now() + timeoutMs, authority.deadlineMs);
+  const timer = setTimeout(() => { if (!settledTurn) timedOut = true; stop(); }, Math.max(1, deadlineAt - Date.now()));
   child.on("error", () => { failure ??= new CoreError("plugin_unavailable", "provider could not be started"); });
   child.on("exit", () => {
     exited = true;
@@ -458,18 +484,12 @@ async function runJsonRpcAsk(
     }, 100);
   });
   const closedP = new Promise<number>(resolve => child.on("close", code => { closed = true; resolve(code ?? 1); }));
-  let result: { text?: string; session?: string; usage?: unknown; tools?: unknown; toolsHealthy?: boolean; error?: string } | undefined;
+  let result: HarnessResult | undefined;
   try {
     // Pin stdin is the host plan (metadata), not bytes for the child: the child's stdin is JSON-RPC.
-    const turnId = plan.turnId;
-    const childStreams = child as import("node:child_process").ChildProcessWithoutNullStreams;
-    const hooks = {
-      signal: authority.signal,
-      onDelta: (text: string) => { if (turnId) forwardAssistantDelta(turnId, "text", text); },
-    };
-    result = kind === "acp"
-      ? await runAcpTurn(childStreams, plan as import("../assistant/acp-turn").AcpPlan, env, hooks)
-      : await runCodexTurn(childStreams, plan as import("../assistant/codex-turn").CodexPlan, env, hooks);
+    result = await plan.run(child as import("node:child_process").ChildProcessWithoutNullStreams, hostEvents(plan.turnId, deadlineAt, () => { settledTurn = true; }), authority.signal, env);
+    settledTurn = true;
+    reportModels(plan.turnId, result);
     stop();
   } catch (error) {
     failure ??= error instanceof Error ? error : new CoreError("plugin_unavailable", String(error));
