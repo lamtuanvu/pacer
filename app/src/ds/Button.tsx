@@ -5,7 +5,8 @@ import { forwardRef } from "preact/compat";
 import { Icon, type IconName } from "./icons";
 import { useDensity } from "./Density";
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'quiet' | 'danger';
+/** `text`: a bare inline button that reads as its text (a title that selects something); no box, inherits type. */
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'quiet' | 'danger' | 'text';
 interface Appearance { variant?: ButtonVariant; size?: 'md' | 'sm' | 'xs' | 'bar'; typography?: 'board' }
 export interface ButtonProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement>, Appearance { busy?: boolean }
 export interface ButtonLinkProps extends JSX.AnchorHTMLAttributes<HTMLAnchorElement>, Appearance {}

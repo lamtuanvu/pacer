@@ -5,8 +5,7 @@ import { DensityProvider } from '../../../app/src/ds/Density';
 import { SaveBar } from '../../../app/src/ds/SaveBar';
 import { orderChanges } from '../../../app/src/model/dispatcher-setup';
 import { DispatcherGuidedSetup, SetupEditor } from '../../../app/src/screens/settings/DispatcherSetup';
-import { DispatcherPreviewForm, DispatcherSection } from '../../../app/src/screens/settings/Dispatcher';
-import type { StrategyDraft } from '../../../app/src/model/dispatcher-setup';
+import { DispatcherSection } from '../../../app/src/screens/settings/Dispatcher';
 import { TaskContext } from '../../../app/src/screens/task-shared';
 import { initialState } from '../../../app/src/data/store';
 import { dispatchConfigSchema } from '../../../src/dispatch/types';
@@ -29,7 +28,10 @@ function Fixture() {
 
 const config = dispatchConfigSchema.parse({});
 const view = { strategy: 'default', planner: 'codex', plannerAccount: 'work', source: 'built-in' as const, config };
-const state = { ...initialState(), connected: true, features: { readModel: true, ops: new Set(['routing.get', 'routing.set']) } };
+const snapshot = { tasks: [], accounts: [], executors: ['claude-code', 'codex', 'opencode'].map(id => ({
+  id, agent: id, account: id, enabled: true, state: 'ready', eligibility: { state: 'eligible', reasons: [] },
+})) };
+const state = { ...initialState(), snapshot, connected: true, features: { readModel: true, ops: new Set(['routing.get', 'routing.set']) } };
 
 let pending: Rule[] | undefined;
 const explained = {
@@ -44,7 +46,6 @@ const explained = {
 const tryState = { ...state, snapshot: { ...initialState().snapshot, repos: [{ key: 'repo-a', label: 'repo-a' }] }, features: { readModel: true, ops: new Set(['routing.get', 'routing.set', 'dispatch.explain']) } };
 /** `#try`: the editor's unsaved ladder flows into Try a task, which calls dispatch.explain. */
 function Try() {
-  const [draft, setDraft] = useState<StrategyDraft>();
   const [sent, setSent] = useState('');
   const [called, setCalled] = useState('');
   const mode = location.hash;
@@ -59,8 +60,7 @@ function Try() {
   } };
   return <DensityProvider value="settings"><TaskContext.Provider value={{ state: mode === '#try-preview' ? { ...tryState, features: { ...tryState.features, ops: new Set(['routing.get', 'routing.set', 'dispatch.preview']) } } : tryState, api } as never}>
     <main>
-      <SetupEditor view={mode === '#try-no-saved' ? { ...view, strategy: '' } : view} eligibility={{ kind: 'global', rules: [{ executors: ['codex'] }], available: ['codex'] }} onDirtyChange={() => {}} onSaved={() => {}} onLadderDraft={setDraft} />
-      <DispatcherPreviewForm query={{} as never} draft={draft} />
+      <SetupEditor view={mode === '#try-no-saved' ? { ...view, strategy: '' } : view} eligibility={{ kind: 'global', rules: [{ executors: ['codex'] }], available: ['codex'] }} onDirtyChange={() => {}} onSaved={() => {}} />
       <output data-testid="sent">{sent}</output>
       <output data-testid="called">{called}</output>
     </main>
@@ -73,6 +73,7 @@ function Setup() {
   const api = { call: async (op: string, params: { rules?: Rule[] }) => {
     setCalls(current => [...current, op]);
     if (op === 'routing.set') { pending = params.rules!; return {}; }
+    if (op === 'routing.get') return {rules};
     if (op === 'dispatch.config.get') return view;
     if (op === 'strategy.preview') return { ok: true, errors: [] };
     if (op === 'strategy.save' && location.hash === '#setup-fail') throw new Error('name taken');
@@ -98,7 +99,7 @@ function Scope() {
   ] };
   const api = { call: async (op: string) => op === 'project.strategy.list' ? [project] : op === 'project.strategy.get' ? project
     : { rules: [{ executors: ['codex'] }], available: ['codex', 'claude-code'] } };
-  const scoped = { ...state, snapshot: { repos: [project.repo], tasks: [] }, features: { readModel: true, ops: new Set(['routing.get', 'routing.set', 'project.strategy.get', 'project.strategy.list', 'project.strategy.set', 'project.strategy.remove']) } };
+  const scoped = { ...state, snapshot: { tasks: [], repos: [project.repo] }, features: { readModel: true, ops: new Set(['routing.get', 'routing.set', 'project.strategy.get', 'project.strategy.list', 'project.strategy.set', 'project.strategy.remove']) } };
   return <TaskContext.Provider value={{ state: scoped, api } as never}><main><DispatcherGuidedSetup view={view} onSaved={() => {}} /></main></TaskContext.Provider>;
 }
 

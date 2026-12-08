@@ -1,13 +1,14 @@
 //! Task selection and message/liveness enrichment. SQLite is authoritative; the
 //! shared store imports old-release JSON using the existing revision protocol.
 mod title_regex;
-use crate::snapshot::ActiveCounts;
+use crate::snapshot::{ActiveCounts, ActiveSession};
 use crate::{Error, js::*, read};
 use pacer_foundation::Ctx;
 use pacer_store::{TaskFilter, TaskStore, awaits_answer};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 /// TS `parseRunnerId(id)?.account` (`src/config/runner-id.ts`): `agent#account@host`,
 /// valid only when the agent is one pacer knows.
@@ -532,6 +533,41 @@ fn enrich_tables(db: &Connection) -> Result<EnrichTables, Error> {
         work_nodes: has_table(db, "work_nodes")?,
     })
 }
+/// Starting agent sessions, the pin that does not depend on a live process.
+/// Replay copies `activeAgentSessions` from this count; a cleared row omits it.
+pub(crate) fn active_counts_from_store(store: &mut TaskStore) -> Result<ActiveCounts, Error> {
+    let db = store.connection()?;
+    if !has_table(db, "agent_sessions")? {
+        return Ok(ActiveCounts::default());
+    }
+    let has_record = {
+        let mut info = db.prepare("PRAGMA table_info(agent_sessions)")?;
+        let columns = info
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        columns.iter().any(|name| name == "record")
+    };
+    if !has_record {
+        return Ok(ActiveCounts::default());
+    }
+    let mut stmt = db.prepare("SELECT record FROM agent_sessions")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    let mut active = Vec::new();
+    for row in rows {
+        let Ok(record) = serde_json::from_str::<Value>(&row?) else {
+            continue;
+        };
+        if text(&record["state"]) != "starting" {
+            continue;
+        }
+        active.push(ActiveSession {
+            task_id: text(&record["task_id"]).to_string(),
+            executor: text(&record["executor"]).to_string(),
+        });
+    }
+    Ok(ActiveCounts::from_sessions(&active))
+}
+
 fn enrich_api_task(
     t: &Value,
     repo: Value,
@@ -744,6 +780,125 @@ pub fn api_task_page(
     }
     Ok(out)
 }
+/// A run's step task: the `workflowStep` mark, a `workflow_steps` row, a retry of
+/// either, or a work-node child of either. Same walk as `isWorkflowExecutorTask`,
+/// loaded once so a list or snapshot does not query per task.
+pub(crate) struct RunStepIndex {
+    direct: HashSet<String>,
+    retry_of: HashMap<String, String>,
+    parent_of: HashMap<String, String>,
+}
+
+fn has_column(db: &Connection, pragma: &str, column: &str) -> Result<bool, Error> {
+    let mut stmt = db.prepare(pragma)?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, String>(1)? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn load_string_pairs(db: &Connection, sql: &str) -> Result<Vec<(String, String)>, Error> {
+    let mut stmt = db.prepare(sql)?;
+    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub(crate) fn load_run_step_index(store: &mut TaskStore) -> Result<RunStepIndex, Error> {
+    let db = store.connection()?;
+    let mut direct = HashSet::new();
+    let mut retry_of = HashMap::new();
+    if has_table(db, "tasks")? {
+        let mut marked = db.prepare(
+            "SELECT id FROM tasks WHERE json_valid(record) AND json_type(record, '$.workflowStep') = 'true'",
+        )?;
+        let ids = marked.query_map([], |row| row.get::<_, String>(0))?;
+        for id in ids {
+            direct.insert(id?);
+        }
+        for (id, retry) in load_string_pairs(
+            db,
+            "SELECT id, json_extract(record, '$.retryOf') FROM tasks WHERE json_valid(record) AND json_type(record, '$.retryOf') = 'text'",
+        )? {
+            if !retry.is_empty() {
+                retry_of.insert(id, retry);
+            }
+        }
+    }
+    if has_table(db, "workflow_steps")?
+        && has_column(db, "PRAGMA table_info(workflow_steps)", "task_id")?
+    {
+        let mut steps =
+            db.prepare("SELECT task_id FROM workflow_steps WHERE task_id IS NOT NULL")?;
+        let ids = steps.query_map([], |row| row.get::<_, String>(0))?;
+        for id in ids {
+            direct.insert(id?);
+        }
+    }
+    let mut parent_of = HashMap::new();
+    if has_table(db, "work_nodes")?
+        && has_column(db, "PRAGMA table_info(work_nodes)", "task_id")?
+        && has_column(db, "PRAGMA table_info(work_nodes)", "parent_id")?
+    {
+        for (child, parent) in load_string_pairs(
+            db,
+            "SELECT task_id, parent_id FROM work_nodes WHERE parent_id IS NOT NULL",
+        )? {
+            if !parent.is_empty() {
+                parent_of.insert(child, parent);
+            }
+        }
+    }
+    Ok(RunStepIndex {
+        direct,
+        retry_of,
+        parent_of,
+    })
+}
+
+/// Ordinary-list visibility shared by the task list, snapshot windows and event replay.
+/// Engine-owned kinds win over a run-step mark. A direct read by id is not this decision.
+pub fn ordinary_visibility(kind: &str, run_step: bool) -> &'static str {
+    if kind == "orchestrate" || kind == "workflow-root" {
+        "engine-owned"
+    } else if run_step {
+        "run-step"
+    } else {
+        "ordinary"
+    }
+}
+
+pub(crate) fn is_run_step_task(task: &Value, index: &RunStepIndex) -> bool {
+    let id = text(&task["id"]);
+    if id.is_empty() {
+        return false;
+    }
+    let mut seen = HashSet::new();
+    let own_retry = task
+        .get("retryOf")
+        .and_then(Value::as_str)
+        .filter(|retry| !retry.is_empty())
+        .map(str::to_owned);
+    let mut stack = vec![(id.to_string(), truth(&task["workflowStep"]), own_retry)];
+    while let Some((current, marked, retry)) = stack.pop() {
+        if !seen.insert(current.clone()) {
+            continue;
+        }
+        if marked || index.direct.contains(&current) {
+            return true;
+        }
+        if let Some(retry) = retry.or_else(|| index.retry_of.get(&current).cloned()) {
+            stack.push((retry, false, None));
+        }
+        if let Some(parent) = index.parent_of.get(&current) {
+            stack.push((parent.clone(), false, None));
+        }
+    }
+    false
+}
+
 /// Options for the `task.list` selection path (`src/core/tasks.ts` `list`).
 #[derive(Clone, Debug, Default)]
 pub struct TaskListOptions<'a> {
@@ -755,6 +910,7 @@ pub struct TaskListOptions<'a> {
     pub executor: Option<&'a str>,
     pub since: Option<f64>,
     pub query: Option<&'a str>,
+    pub include_run_steps: bool,
 }
 /// Newest-first selection matching TS `core.tasks.list`: filter before paging.
 pub fn select_task_list(
@@ -799,9 +955,11 @@ pub fn task_list_page(
     alive: &dyn Fn(i64) -> bool,
 ) -> Result<Value, Error> {
     let limit = options.limit.unwrap_or(20);
-    // Loop past hidden engine-owned rows until the page is full or the store ends
-    // (a single over-fetch of +20 is not enough when many roots/orchestrate sit
-    // ahead of ordinary tasks). Mirrors src/api/ops.ts task.list.
+    // Loop past hidden engine-owned and run-step rows until the page is full or
+    // the store ends (a single over-fetch of +20 is not enough when many hidden
+    // rows sit ahead of ordinary tasks). Mirrors src/api/ops.ts task.list.
+    let index = load_run_step_index(store)?;
+    let hide_steps = !options.include_run_steps;
     let mut collected: Vec<Value> = Vec::new();
     let mut cursor: Option<String> = options.before.map(str::to_owned);
     loop {
@@ -817,6 +975,7 @@ pub fn task_list_page(
             executor: options.executor,
             since: options.since,
             query: options.query,
+            include_run_steps: false,
         };
         let batch = select_task_list(ctx, store, &fetch)?;
         if batch.is_empty() {
@@ -830,8 +989,8 @@ pub fn task_list_page(
             break;
         }
         for t in batch {
-            let kind = text(&t["kind"]);
-            if kind == "orchestrate" || kind == "workflow-root" {
+            let visibility = ordinary_visibility(text(&t["kind"]), is_run_step_task(&t, &index));
+            if visibility == "engine-owned" || (hide_steps && visibility == "run-step") {
                 continue;
             }
             collected.push(t);
@@ -849,7 +1008,12 @@ pub fn task_list_page(
     } else {
         &collected[..]
     };
-    let tasks = api_task_page(ctx, active, page, store, alive)?;
+    let mut tasks = api_task_page(ctx, active, page, store, alive)?;
+    for task in &mut tasks {
+        if ordinary_visibility(text(&task["kind"]), is_run_step_task(task, &index)) == "run-step" {
+            task["runStep"] = json!(true);
+        }
+    }
     let next = if collected.len() > limit {
         page.last().map(|t| t["id"].clone()).unwrap_or(Value::Null)
     } else {
@@ -857,24 +1021,7 @@ pub fn task_list_page(
     };
     Ok(json!({ "tasks": tasks, "next": next }))
 }
-pub fn snapshot_tasks(
-    ctx: &Ctx,
-    active: &ActiveCounts,
-    records: &[Value],
-    store: &mut TaskStore,
-    alive: &dyn Fn(i64) -> bool,
-) -> Result<Vec<Value>, Error> {
-    // Engine-owned tasks stay out of ordinary task lists (D2.12), matching TS.
-    let selected: Vec<_> = records
-        .iter()
-        .filter(|t| {
-            !truth(&t["archived"])
-                && text(&t["kind"]) != "orchestrate"
-                && text(&t["kind"]) != "workflow-root"
-        })
-        .cloned()
-        .collect();
-    let mut rows = api_tasks(ctx, active, &selected, store, alive)?;
+fn window_tasks(ctx: &Ctx, active: &ActiveCounts, mut rows: Vec<Value>) -> Vec<Value> {
     rows.retain(|t| {
         // Missing map entry reads as 0. A session-holding task stays in the
         // window even if stale (>24h) or dismissed, mirroring `!!t.activeAgentSessions`.
@@ -886,12 +1033,96 @@ pub fn snapshot_tasks(
             || (!truth(&t["dismissed"]) && num(&t["updatedAt"]) >= ctx.now - 86400.0)
     });
     rows.sort_by(|a, b| num(&b["updatedAt"]).total_cmp(&num(&a["updatedAt"])));
-    // Tasks that still await an answer must never be dropped by the recent-window
-    // cap: keep them in addition to the newest 200.
+    // Tasks that still await an answer, and tasks that are still running, must
+    // never be dropped by the recent-window cap: keep them in addition to the
+    // newest 200. Running rows carry live executor and host facts.
     let mut kept: Vec<Value> = rows.drain(..rows.len().min(200)).collect();
-    kept.extend(rows.into_iter().filter(awaits_answer));
+    kept.extend(rows.into_iter().filter(|t| {
+        awaits_answer(t) || text(&t["state"]) == "running" || active.task(text(&t["id"])) > 0
+    }));
     kept.sort_by(|a, b| num(&b["updatedAt"]).total_cmp(&num(&a["updatedAt"])));
-    Ok(kept)
+    kept
+}
+
+fn merge_windows(mut listed: Vec<Value>, steps: Vec<Value>) -> Vec<Value> {
+    let mut seen: HashSet<String> = listed.iter().map(|t| text(&t["id"]).to_string()).collect();
+    for step in steps {
+        if seen.insert(text(&step["id"]).to_string()) {
+            listed.push(step);
+        }
+    }
+    listed.sort_by(|a, b| num(&b["updatedAt"]).total_cmp(&num(&a["updatedAt"])));
+    listed
+}
+
+/// `listed` is the ordinary task list. `including_run_steps` is that window
+/// plus a separate step window. Each cap is 200, so step rows cannot crowd an
+/// ordinary task out. Running steps stay past the step cap. Capacity is not
+/// read from either window.
+pub struct SnapshotTaskViews {
+    pub listed: Vec<Value>,
+    pub including_run_steps: Vec<Value>,
+}
+
+pub fn snapshot_task_views(
+    ctx: &Ctx,
+    active: &ActiveCounts,
+    records: &[Value],
+    store: &mut TaskStore,
+    alive: &dyn Fn(i64) -> bool,
+) -> Result<SnapshotTaskViews, Error> {
+    // Engine-owned tasks stay out of both windows (D2.12), matching TS.
+    let index = load_run_step_index(store)?;
+    let selected: Vec<_> = records
+        .iter()
+        .filter(|t| {
+            !truth(&t["archived"]) && ordinary_visibility(text(&t["kind"]), false) != "engine-owned"
+        })
+        .cloned()
+        .collect();
+    let hidden: HashSet<String> = selected
+        .iter()
+        .filter(|t| {
+            ordinary_visibility(text(&t["kind"]), is_run_step_task(t, &index)) == "run-step"
+        })
+        .map(|t| text(&t["id"]).to_string())
+        .collect();
+    let mut rows = api_tasks(ctx, active, &selected, store, alive)?;
+    for task in &mut rows {
+        if hidden.contains(text(&task["id"])) {
+            task["runStep"] = json!(true);
+        }
+    }
+    let listed = window_tasks(
+        ctx,
+        active,
+        rows.iter()
+            .filter(|t| ordinary_visibility(text(&t["kind"]), truth(&t["runStep"])) == "ordinary")
+            .cloned()
+            .collect(),
+    );
+    let steps = window_tasks(
+        ctx,
+        active,
+        rows.iter()
+            .filter(|t| ordinary_visibility(text(&t["kind"]), truth(&t["runStep"])) == "run-step")
+            .cloned()
+            .collect(),
+    );
+    Ok(SnapshotTaskViews {
+        listed: listed.clone(),
+        including_run_steps: merge_windows(listed, steps),
+    })
+}
+
+pub fn snapshot_tasks(
+    ctx: &Ctx,
+    active: &ActiveCounts,
+    records: &[Value],
+    store: &mut TaskStore,
+    alive: &dyn Fn(i64) -> bool,
+) -> Result<Vec<Value>, Error> {
+    Ok(snapshot_task_views(ctx, active, records, store, alive)?.listed)
 }
 pub fn attention_reason(t: &Value) -> Option<&'static str> {
     if !["done", "partial"].contains(&text(&t["state"]))

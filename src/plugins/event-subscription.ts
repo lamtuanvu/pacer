@@ -1,7 +1,7 @@
 import type {eventsSince} from '../api/events';
 import {CoreError} from '../core/errors';
 import {ReadOwner} from './read-owner';
-import {POLICY_EVENT_TYPES,policyEvent,type PolicyEvent} from './policy-protocol';
+import {POLICY_EVENT_TYPES,pluginEvent,policyEvent,type PolicyEvent} from './policy-protocol';
 
 export const EVENT_QUEUE_COUNT=128,EVENT_QUEUE_BYTES=256*1024;
 const size=(event:PolicyEvent)=>Buffer.byteLength(JSON.stringify({jsonrpc:'2.0',method:'$/event',params:event})+'\n');
@@ -47,7 +47,7 @@ export class EventSubscription {
       let reset=batch.reset&&!batch.events.some(event=>event.type==='reset');
       for(const raw of batch.events) {
         if(raw.type!=='reset'&&!this.types.has(raw.type))continue;
-        const parsed=policyEvent.safeParse(raw);
+        const parsed=policyEvent.safeParse(pluginEvent(raw));
         if(!parsed.success||size(parsed.data)>EVENT_QUEUE_BYTES-1024){reset=true;break;}
         selected.push(parsed.data);
       }

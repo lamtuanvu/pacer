@@ -51,6 +51,7 @@ pub fn headers(
             AuthKind::Bearer => "bearer",
             AuthKind::Cookie => "cookie",
             AuthKind::Task => "task",
+            AuthKind::Preview => "preview",
         }
         .parse()?,
     );
@@ -141,6 +142,20 @@ mod tests {
             );
             assert!(!request.headers().contains_key("cookie"));
         }
+    }
+    #[test]
+    fn a_preview_reaches_the_core_with_no_client_credentials() {
+        let mut request = Request::builder()
+            .header("authorization", "Bearer public")
+            .header("cookie", "pacer_session=private")
+            .header("x-pacer-work-grant", "Bearer forged")
+            .body(())
+            .unwrap();
+        headers(request.headers_mut(), "internal", AuthKind::Preview).unwrap();
+        assert_eq!(request.headers()["authorization"], "Bearer internal");
+        assert_eq!(request.headers()["x-pacer-auth"], "preview");
+        assert!(!request.headers().contains_key("cookie"));
+        assert!(!request.headers().contains_key("x-pacer-work-grant"));
     }
     #[tokio::test]
     async fn oversized_operations_return_core_error_before_connecting() {

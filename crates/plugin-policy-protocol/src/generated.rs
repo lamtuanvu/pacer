@@ -71,7 +71,11 @@ pub mod error {
 ///          "assistant",
 ///          "discovery.found",
 ///          "control",
-///          "terminal"
+///          "terminal",
+///          "canvas_project",
+///          "canvas_board",
+///          "canvas_comment",
+///          "canvas_attachment"
 ///        ]
 ///      },
 ///      "maxItems": 32,
@@ -122,7 +126,11 @@ pub struct CapabilityEventsSubscribeParams {
 ///    "assistant",
 ///    "discovery.found",
 ///    "control",
-///    "terminal"
+///    "terminal",
+///    "canvas_project",
+///    "canvas_board",
+///    "canvas_comment",
+///    "canvas_attachment"
 ///  ]
 ///}
 /// ```
@@ -194,6 +202,14 @@ pub enum CapabilityEventsSubscribeParamsTypesItem {
     Control,
     #[serde(rename = "terminal")]
     Terminal,
+    #[serde(rename = "canvas_project")]
+    CanvasProject,
+    #[serde(rename = "canvas_board")]
+    CanvasBoard,
+    #[serde(rename = "canvas_comment")]
+    CanvasComment,
+    #[serde(rename = "canvas_attachment")]
+    CanvasAttachment,
 }
 impl ::std::convert::From<&Self> for CapabilityEventsSubscribeParamsTypesItem {
     fn from(value: &CapabilityEventsSubscribeParamsTypesItem) -> Self {
@@ -230,6 +246,10 @@ impl ::std::fmt::Display for CapabilityEventsSubscribeParamsTypesItem {
             Self::DiscoveryFound => f.write_str("discovery.found"),
             Self::Control => f.write_str("control"),
             Self::Terminal => f.write_str("terminal"),
+            Self::CanvasProject => f.write_str("canvas_project"),
+            Self::CanvasBoard => f.write_str("canvas_board"),
+            Self::CanvasComment => f.write_str("canvas_comment"),
+            Self::CanvasAttachment => f.write_str("canvas_attachment"),
         }
     }
 }
@@ -264,6 +284,10 @@ impl ::std::str::FromStr for CapabilityEventsSubscribeParamsTypesItem {
             "discovery.found" => Ok(Self::DiscoveryFound),
             "control" => Ok(Self::Control),
             "terminal" => Ok(Self::Terminal),
+            "canvas_project" => Ok(Self::CanvasProject),
+            "canvas_board" => Ok(Self::CanvasBoard),
+            "canvas_comment" => Ok(Self::CanvasComment),
+            "canvas_attachment" => Ok(Self::CanvasAttachment),
             _ => Err("invalid value".into()),
         }
     }
@@ -2957,7 +2981,11 @@ impl<'de> ::serde::Deserialize<'de> for PolicyBeforeResultReason {
 ///        "assistant",
 ///        "discovery.found",
 ///        "control",
-///        "terminal"
+///        "terminal",
+///        "canvas_project",
+///        "canvas_board",
+///        "canvas_comment",
+///        "canvas_attachment"
 ///      ]
 ///    }
 ///  },
@@ -3084,7 +3112,11 @@ impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Pol
 ///    "assistant",
 ///    "discovery.found",
 ///    "control",
-///    "terminal"
+///    "terminal",
+///    "canvas_project",
+///    "canvas_board",
+///    "canvas_comment",
+///    "canvas_attachment"
 ///  ]
 ///}
 /// ```
@@ -3156,6 +3188,14 @@ pub enum PolicyEventType {
     Control,
     #[serde(rename = "terminal")]
     Terminal,
+    #[serde(rename = "canvas_project")]
+    CanvasProject,
+    #[serde(rename = "canvas_board")]
+    CanvasBoard,
+    #[serde(rename = "canvas_comment")]
+    CanvasComment,
+    #[serde(rename = "canvas_attachment")]
+    CanvasAttachment,
 }
 impl ::std::convert::From<&Self> for PolicyEventType {
     fn from(value: &PolicyEventType) -> Self {
@@ -3192,6 +3232,10 @@ impl ::std::fmt::Display for PolicyEventType {
             Self::DiscoveryFound => f.write_str("discovery.found"),
             Self::Control => f.write_str("control"),
             Self::Terminal => f.write_str("terminal"),
+            Self::CanvasProject => f.write_str("canvas_project"),
+            Self::CanvasBoard => f.write_str("canvas_board"),
+            Self::CanvasComment => f.write_str("canvas_comment"),
+            Self::CanvasAttachment => f.write_str("canvas_attachment"),
         }
     }
 }
@@ -3226,6 +3270,10 @@ impl ::std::str::FromStr for PolicyEventType {
             "discovery.found" => Ok(Self::DiscoveryFound),
             "control" => Ok(Self::Control),
             "terminal" => Ok(Self::Terminal),
+            "canvas_project" => Ok(Self::CanvasProject),
+            "canvas_board" => Ok(Self::CanvasBoard),
+            "canvas_comment" => Ok(Self::CanvasComment),
+            "canvas_attachment" => Ok(Self::CanvasAttachment),
             _ => Err("invalid value".into()),
         }
     }

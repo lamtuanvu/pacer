@@ -1,4 +1,4 @@
-import { progressPoller, rememberRetry, retryWatch } from "../exec/direct";
+import { discoverAttemptSessionForDir, progressPoller, rememberRetry, retryWatch } from "../exec/direct";
 import { sessionLimitExcerpt, sessionLimitText } from "../exec/limits";
 import { inputWaitStartedAt } from "../supervisor/active-time";
 import { localRunIO, stopRun, type RunState } from "../supervisor/run";
@@ -32,10 +32,15 @@ export function startRunMonitor(ctx: Ctx, taskId: string, run: RunRef | string,
   let stopped = false, wake: (() => void) | undefined, timer: ReturnType<typeof setTimeout> | undefined;
   /** One poll; true once the run has exited or been stopped. */
   const tick = async (): Promise<boolean> => {
+    const s = await io.read();
+    // A fast run can exit before the first poll. Discover before returning so the
+    // session this process created is still recorded.
+    if (s.exit !== null) {
+      await discoverAttemptSessionForDir(ctx, taskId, dir);
+      return true;
+    }
     watched ??= startedRun(ctx, taskId, dir);
     if (!watched) return false;
-    const s = await io.read();
-    if (s.exit !== null) return true;
     if (!s.alive) return false;
     poll ??= makePoller(ctx, readTask(ctx, taskId)!, watched, watch);
     const verdict = await poll(s);

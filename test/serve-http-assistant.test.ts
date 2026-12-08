@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ask, runAssistantTool, type AssistantDeps } from "../src/assistant/service";
+import { assistantStream } from "../src/assistant/stream";
+import { getTurn, readSettings, writeSettings } from "../src/assistant/store";
+import type { Strategy } from "../src/config/strategy";
+import type { Status } from "../src/engine/status";
 import { createRedactor } from "../src/assistant/redact";
 import { openAssistantTurnFor } from "../src/assistant/turn-tools";
 import type { AssistantScope } from "../src/assistant/types";
@@ -143,4 +148,35 @@ test("behind the front door, the task header forwards pag_ only to assistant.too
     expect(allowed.status).toBe(200);
     expect(await allowed.json()).toMatchObject({ result: { name: "snapshot", ok: true } });
   } finally { close(); await server.stop(); }
+});
+
+test("the stream sends a mid-turn subscriber a snapshot of the items so far and still ends with done", async () => {
+  const ctx = fakeCtx();
+  writeSettings(ctx, { runner: null, account: "ep", expect_rev: readSettings(ctx).rev });
+  let release = () => {};
+  const gate = new Promise<void>(r => { release = r; });
+  let firstDone = () => {};
+  const toolDone = new Promise<void>(r => { firstDone = r; });
+  const deps: AssistantDeps = {
+    strategy: () => ({ planner: { agent: "claude-code", account: "claude" }, accounts: { ep: { kind: "endpoint", model: null, connection: { api: "openai-compatible", base_url: "http://x/v1", key: "none", models: [{ id: "m1" }] } } }, runners: {}, dispatch: { reservePct: 0 } }) as unknown as Strategy,
+    status: async () => ({ mode: "normal", planner: "claude-code", accounts: [] }) as unknown as Status,
+    keys: async () => [], read: async () => ({ counts: {} }), cards: { task: () => null },
+    reply: async (c, _p, o) => {
+      const t = o.assistantTurn;
+      await runAssistantTool(c, { id: "c1", name: "snapshot", arguments: {} }, { read: t.read, scope: t.scope, redactor: t.redactor, cards: t.cards, state: t.state });
+      firstDone(); await gate;
+      return { message: "fine", usage: { input: 1, output: 1, coverage: "measured" } };
+    },
+  };
+  const s = await ask(ctx, { text: "q", scope, requestId: `r-${crypto.randomUUID()}` }, deps);
+  await toolDone;
+  const reading = assistantStream(s.turnId).text();
+  release();
+  const frames = (await reading).split("\n\n").filter(Boolean).map(f => JSON.parse(f.slice(6)));
+  expect(frames[0]).toEqual({ status: "connected" });
+  expect(frames[1].snapshot.map((i: any) => `${i.kind}:${i.state ?? ""}`)).toEqual(["question:", "tool:done"]);
+  // A client that ignores item and snapshot frames still sees the text and the end.
+  const plain = frames.filter(f => "delta" in f || "done" in f);
+  expect(plain.map(f => "delta" in f ? f.delta : f.done.state)).toEqual(["fine", "done"]);
+  for (let i = 0; i < 200 && getTurn(ctx, s.turnId)?.state === "running"; i++) await Bun.sleep(5);
 });

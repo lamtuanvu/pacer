@@ -14,6 +14,7 @@
     "allow-assistant-turn-stream",
     "allow-task-log-follow",
     "allow-attachment-upload",
+    "allow-canvas-report-upload",
     "allow-attachment-list",
     "allow-attachment-read",
     "allow-attachment-delete",

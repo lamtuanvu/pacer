@@ -16,7 +16,9 @@ function subscriptionProbeEnv(ctx: Ctx, folder: string): Record<string, string |
     "SystemRoot", "WINDIR", "PATHEXT", "PACER_HOME", "PACER_PORT", "PACER_BIN", "PACER_BACKEND",
     "PACER_NO_UPDATE_CHECK", "PACER_ORCA_USER_DATA"];
   const base = Object.fromEntries(keys.filter(key => ctx.env[key] !== undefined).map(key => [key, ctx.env[key]]));
-  return executorEnv(base, {HOME: ctx.home, CLAUDE_CONFIG_DIR: folder});
+  // Claude's own default folder stays implicit through HOME: naming ~/.claude explicitly makes
+  // Claude Code look up a different Keychain credential and report "Not logged in".
+  return executorEnv(base, {HOME: ctx.home, ...(folder === join(ctx.home, ".claude") ? {} : {CLAUDE_CONFIG_DIR: folder})});
 }
 
 /** Explicitly consented, bounded turn. Claude owns authentication; pacer only captures public telemetry. */

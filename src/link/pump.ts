@@ -11,7 +11,7 @@ import { probeHosts } from "../remote/eligibility";
 import { dispatchNotifications } from "../notify/decide";
 import { repoFor, backfillRepos } from "../core/repos";
 import { buildReadModel, readModelContext, retryTargetFor } from "../api/read-model";
-import { apiTasks, snapshotTasks } from "../api/read-model/tasks";
+import { apiTasks, snapshotTaskViews } from "../api/read-model/tasks";
 import type { Strategy } from "../config/strategy";
 import type { SetupChecklist } from "../setup/checklist";
 import type { EntityData } from "./envelope";
@@ -368,7 +368,10 @@ export async function pumpOnce(ctx:Ctx,deps:PumpDeps=defaultPumpDeps,opts:PumpOp
     if(prev && Object.keys({...prev,...d}).every(k=>JSON.stringify(prev[k as keyof TaskData])===JSON.stringify(d[k as keyof TaskData])))continue;
     // Coalesce progress-only changes; state transitions always publish immediately.
     if(prev && prev.state===d.state && Object.keys({...prev,...d}).filter(k=>k!=="progress").every(k=>JSON.stringify(prev[k as keyof TaskData])===JSON.stringify(d[k as keyof TaskData])) && ctx.now-(times[d.id]??-Infinity)<1)continue;
-    out.push({type:"task",data:d});times[d.id]=ctx.now;nextData[d.id]=d;dataRows.add(d.id);
+    // Run steps stay on the task channel, marked later by event replay, so an open
+    // step and the run view refresh. Ordinary lists hide them by the runStep marker.
+    out.push({type:"task",data:d});
+    times[d.id]=ctx.now;nextData[d.id]=d;dataRows.add(d.id);
     const terminal=TERMINAL_STATES.includes(d.state as TaskState);
     if(terminal&&d.state!=="needs_input"&&before!==d.state&&(before!==undefined||latest.seq>0)) {
       settledThisTick=true;
@@ -466,7 +469,8 @@ export async function pumpOnce(ctx:Ctx,deps:PumpDeps=defaultPumpDeps,opts:PumpOp
     // A pass derives tasks from selected ∪ snapshot; a task-change tick only derives the
     // tasks it fetched. Only prune entries that the read actually covered, so an unrelated
     // settled item keeps its since (and dismissal/snooze) until the next full pass.
-    const model=buildReadModel(ctx,{status:st,strategy,tasks:snapshotTasks(ctx,all),setup:context.setup,hosts:Object.values(strategy.hosts),signedIn:context.accounts,prune:pass ? true : new Set(all.map(t=>t.id))});
+    const taskViews=snapshotTaskViews(ctx,all);
+    const model=buildReadModel(ctx,{status:st,strategy,tasks:taskViews.includingRunSteps,listedTasks:taskViews.listed,setup:context.setup,hosts:Object.values(strategy.hosts),signedIn:context.accounts,prune:pass ? true : new Set(all.map(t=>t.id))});
     out.push(...await dispatchNotifications(ctx,model.attention,{publish:deps.publish,events:notificationEvents,
       onAcknowledged: reportOk ? () => finishPumpNotifications(ctx) : undefined}));
     if(pass){

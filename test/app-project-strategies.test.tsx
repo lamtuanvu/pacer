@@ -13,12 +13,12 @@ const config = {strategy:"default",planner:"codex",plannerAccount:"work",source:
 const render = (s=state,initial=view) => renderToString(<TaskContext.Provider value={{state:s,api}}><SetupEditor view={config} eligibility={{kind:"project",repo:initial.repo.key,repoLabel:initial.repo.label,view:initial}} onSaved={()=>{}} onDirtyChange={()=>{}}/></TaskContext.Provider>);
 test("editor names keyboard reorder controls and distinguishes saved project order", () => {
   const html=render();
-  for(const copy of ["acme/repo list","Agents for tasks in acme/repo, in order.","Move down: Cursor · team · local","Move up: Codex · personal · local","Use the default instead","Agents for acme/repo, in priority order","keeps it when you switch profiles"]) expect(html).toContain(copy);
-  expect(html).toContain("pc-save-bar--clean");
+  for(const copy of ["acme/repo list","Pacer tries confirmed agents before unconfirmed fallbacks.","Move down: Cursor · team · local","Move up: Codex · personal · local","Use profile lists instead","Agents for acme/repo, in priority order","Not part of any profile"]) expect(html).toContain(copy);
+  expect(html).toContain("No unsaved changes");
   const inherited=render(state,{...view,rev:0,executors:null as any});
   expect(inherited).toContain("Add agents to give this repository its own list");
   expect(inherited).toContain("Add Cursor · team · local");
-  expect(inherited).not.toContain(">Use the default instead<");
+  expect(inherited).not.toContain(">Use profile lists instead<");
 });
 test("disconnected editors explain why saving is unavailable", () => {
   const html=render({...state,connected:false});

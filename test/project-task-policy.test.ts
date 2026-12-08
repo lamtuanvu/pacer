@@ -151,8 +151,8 @@ test("an unresolved global identity is rechecked when policy appears before rese
   await writeProjectStrategy(ctx,repo.key,null,1);
   await removeRepo(ctx,repo.key);
   ctx.run=async()=>({code:128,stdout:"",stderr:"cannot read Git"});
-  const status=deps.computeStatus;
-  deps.computeStatus=async(...args)=>{await writeProjectStrategy(ctx,repo.key,projectReferences(s,["cursor"]),2);return status(...args);};
+  const status=deps.computeStatus; let appeared=false;
+  deps.computeStatus=async(...args)=>{if(!appeared){appeared=true;await writeProjectStrategy(ctx,repo.key,projectReferences(s,["cursor"]),2);}return status(...args);};
   const result=await runTask(ctx,queueTask(ctx).id,deps);
   expect(result.attempts).toHaveLength(0);
   expect(result.result?.report).toContain("Cannot establish repository identity");

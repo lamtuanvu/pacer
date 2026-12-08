@@ -175,7 +175,7 @@ export async function list(ctx: Ctx) {
     // Keep listing order stable when declarations precede inferred runners.
     return {...a, label: label ?? a.name, folder, runners:runners.map(r=>r.id).sort(), executors:runners.map(r=>r.id).sort(),
       ...(s.planner.account === a.name ? {locked: "Planner — can't remove"} : runners.length ? {locked: `In use by ${runners.length} executor(s)`} : {}),
-      signedIn, usageCheck: accountUsageCapability(a), runnable: a.source !== "orca" || folder !== null, usageReading, usageState, diagnostics, ...endpoint};
+      signedIn, usageCheck: accountUsageCapability(a, runners), runnable: a.source !== "orca" || folder !== null, usageReading, usageState, diagnostics, ...endpoint};
   }));
   return rows.map(row => {
     const native = row.kind === "claude" || row.kind === "codex";

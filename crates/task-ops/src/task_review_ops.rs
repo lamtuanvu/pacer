@@ -5,7 +5,7 @@ use pacer_foundation::{
 };
 use pacer_lifecycle::files_search::executor_session;
 use pacer_lifecycle::{RecordReviewError, record_review_verdict};
-use pacer_read_model::tasks::task_data;
+use pacer_read_model::tasks::{ordinary_visibility, task_data};
 use pacer_store::{TaskStore, publish};
 use serde_json::{Map, Value, json};
 
@@ -175,8 +175,11 @@ pub fn task_review<'a>(
             Ok(task) => task,
             Err(error) => return Err(map_review_error(ctx, &mut store, error)),
         };
-        let event = json!({"type":"task","data": task_data(&task, &|_| false)});
-        publish_report(publish(ctx, &[event]));
+        let task_kind = task.get("kind").and_then(Value::as_str).unwrap_or("");
+        if ordinary_visibility(task_kind, false) != "engine-owned" {
+            let event = json!({"type":"task","data": task_data(&task, &|_| false)});
+            publish_report(publish(ctx, &[event]));
+        }
         effects.await
     })
 }
