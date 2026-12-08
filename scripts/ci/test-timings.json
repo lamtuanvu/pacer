@@ -988,7 +988,6 @@
  "test/send-cli.test.ts": 0.04,
  "test/send.test.ts": 2.68,
  "test/serve-auto-clean.test.ts": 0.08,
- "test/serve-background-worker.test.ts": 6.65,
  "test/serve-cached-auth.test.ts": 0.44,
  "test/serve-certification-tick.test.ts": 0.01,
  "test/serve-health-isolation.test.ts": 5.6,
