@@ -449,10 +449,12 @@ async fn install(app: &AppHandle, update: tauri_plugin_updater::Update) {
         Ok(Err(error)) => {
             desktop_log!("pacer update: install of {version} failed: {error}");
             emit(app, &updates.fail(classify(&error)));
+            crate::client::resume_work_after_failed_update().await;
         }
         Err(error) => {
             desktop_log!("pacer update: install of {version} stopped: {error}");
             emit(app, &updates.fail(Failure { kind: FailureKind::Other, message: error.to_string() }));
+            crate::client::resume_work_after_failed_update().await;
         }
     }
 }

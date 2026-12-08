@@ -1698,6 +1698,24 @@ pub(crate) async fn pause_work_for_update() {
     }
 }
 
+/// The install did not happen, so no new service will start: tell this one to resume the
+/// work it paused. Without this the service waits out its pause deadline first.
+pub(crate) async fn resume_work_after_failed_update() {
+    let home = pacer_home();
+    let Some(bundled) = bundled_binary() else { return };
+    if !crate::service_sync::owns(&home, &bundled) {
+        return;
+    }
+    let cli = Cli { binary: bundled, path: std::env::var("PATH").unwrap_or_default(), pacer_home: home };
+    match cli
+        .run_timeout(&["api", "call", "work.resume", "--json"], Duration::from_secs(15))
+        .await
+    {
+        Ok(reply) => desktop_log!("pacer update: resumed paused work: {}", reply.trim()),
+        Err(error) => desktop_log!("pacer update: could not resume paused work ({error}); the service resumes it when its pause expires"),
+    }
+}
+
 /// Unloads the old updater's recovery jobs and deletes its transaction folders and
 /// records. Their contents are never read: old state must not decide anything.
 pub(crate) async fn clear_old_updater_leftovers(pacer_home: &Path) {
