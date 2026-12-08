@@ -284,6 +284,17 @@ export function admissionReserved(ctx: Ctx): boolean {
   } catch { return true; }
 }
 
+/** The held update reservation's transaction id, or null. Read-only; never creates admission state. */
+export function currentReservation(ctx: Ctx): string | null {
+  if (!existsSync(join(ctx.pacerHome, "desktop-updates", "admission.sqlite"))) return null;
+  return withDesktopCoordinator(ctx, db => {
+    const table = db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name='admission'").get();
+    if (!table) return null;
+    const row = db.query<{ state: string }, []>("SELECT state FROM admission WHERE id = 1").get();
+    return row ? stateSchema.parse(JSON.parse(row.state)).reservation : null;
+  });
+}
+
 /** Private native coverage projection; these incarnations have durable work leases. */
 export function enrolledWorkProcesses(ctx: Ctx): import("./process-identity").ProcessIdentity[] {
   return mutate(ctx, state => {
