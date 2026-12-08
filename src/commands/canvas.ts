@@ -26,7 +26,7 @@ import { commandArgs } from "./accounts";
 import type { Command, Result } from "./types";
 import { terminalJson, terminalLine, terminalText } from "./terminal-text";
 
-export const USAGE = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved [--override-findings]] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | findings <id> [--board <b>] [--view <view>] [--severity block|warn|info] | check <id> [--board <b>] [--view <view>] | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>] | set <id> [--send-mode batch|immediate] [--forget-check-kinds] | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | kinds | enable <kind> [--yes] | disable <kind> | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
+export const USAGE = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved [--override-findings]] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | findings <id> [--board <b>] [--view <view>] [--severity block|warn|info] | check <id> [--board <b>] [--view <view>] | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>] | set <id> [--send-mode batch|immediate] [--forget-check-kinds] | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | kinds | enable <kind> [--yes] | disable <kind> | start <kind> --brief <text> [--repo <path>] [--title <t>] [--input key=value]... | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
 
 /** Test hook: sees every operation call in order. */
 export interface CanvasDeps extends OpDeps {
@@ -44,7 +44,8 @@ async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps:
   // A person at a plain terminal (no executor, task or planner session) is the local human, as for `pacer review`,
   // `pacer msg confirm` and `pacer x`: with the service running the call goes to it on an app session of that
   // person, so it checks the board and sees a person; no other caller gets one.
-  if (op === "canvas.board.set" && (params.status === "approved" || params.status === "ready")) {
+  // Starting a kind's run is the person's too: the service takes the call on an app session of that person.
+  if (op === "canvas.kind.start" || (op === "canvas.board.set" && (params.status === "approved" || params.status === "ready"))) {
     const human = localHuman(ctx, deps.isTTY ?? !!process.stdin.isTTY);
     if (human && ctx.env.PACER_API !== "inprocess") {
       const client = await connectClient(ctx, { protocol: 3, allowFallback: false, opDeps: deps }).catch(() => null);
@@ -53,6 +54,7 @@ async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps:
       }
       client?.close();
     }
+    if (human && op === "canvas.kind.start") return callOp(ctx, op, params, { spawnRunner, ...deps, participant: human });
     if (human && params.status === "approved") {
       // No service. This process is not it: it checks nothing and writes no finding. It reads what the service stored
       // for this content, so with check plugins applying the service has to be up.
@@ -274,6 +276,27 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
       const done = await local(ctx, "canvas.kind.enable", { kind: pos[0] }, deps) as KindChange;
       return ok(done, [terminalLine(`${done.kind.kind}: on`), ...done.skillNotes.map(n => terminalLine(`  skills: ${n}`))].join("\n"));
     }
+    if (sub === "start") {
+      // `--input key=value` may repeat, which the shared flag parser refuses: take the pairs out first.
+      const inputs: Record<string, string> = {};
+      const others: string[] = [];
+      for (let i = 0; i < rest.length; i++) {
+        if (rest[i] !== "--input") { others.push(rest[i]!); continue; }
+        const pair = rest[++i] ?? "";
+        const at = pair.indexOf("=");
+        if (at < 1 || pair.startsWith("--")) throw Error(`--input takes key=value, for example --input variants=3 (got ${JSON.stringify(pair)})`);
+        const key = pair.slice(0, at);
+        if (Object.hasOwn(inputs, key)) throw Error(`duplicate input: ${key}`);
+        inputs[key] = pair.slice(at + 1);
+      }
+      const { pos, flags } = parse(others, ["brief", "repo", "title"], ["json"]);
+      if (pos.length !== 1 || typeof flags.brief !== "string") throw Error(USAGE);
+      const top = await ctx.run(["git", "rev-parse", "--show-toplevel"], 10_000);
+      const repo = typeof flags.repo === "string" ? resolve(flags.repo) : top.code === 0 ? top.stdout.trim() : "";
+      if (!repo) throw Error("no --repo given and the current directory is not a git repository");
+      const got = await call(ctx, "canvas.kind.start", { kind: pos[0], repo, brief: flags.brief, ...(typeof flags.title === "string" ? { title: flags.title } : {}), ...(Object.keys(inputs).length ? { inputs } : {}) }, deps) as { run_id: string; kind: string; workflow: string; project_path: string; variants: number | null };
+      return ok(got, terminalLine(`${got.run_id}  ${got.workflow}${got.variants ? ` (${got.variants} variant${got.variants === 1 ? "" : "s"})` : ""}  ${got.project_path}`));
+    }
     if (sub === "disable") {
       const { pos } = parse(rest, [], ["json"]);
       if (pos.length !== 1) throw Error(USAGE);
@@ -399,5 +422,5 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
 }
 
 export const COMMANDS: Command[] = [
-  { name: "canvas", usage: "canvas list|open|create|show|boards|board get|board set|board remove|findings|check|revisions|restore|export|close|screenshot|set|attach|detach|comments|reply|addressed|resolve|reopen|comment|send|wait|kinds|enable|disable    design canvas projects, boards and comments", run: (args, ctx) => canvasCmd(args, ctx) },
+  { name: "canvas", usage: "canvas list|open|create|show|boards|board get|board set|board remove|findings|check|revisions|restore|export|close|screenshot|set|attach|detach|comments|reply|addressed|resolve|reopen|comment|send|wait|kinds|enable|disable|start    design canvas projects, boards and comments", run: (args, ctx) => canvasCmd(args, ctx) },
 ];

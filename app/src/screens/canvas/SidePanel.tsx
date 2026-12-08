@@ -52,7 +52,10 @@ function BoardRow({ board, selected, onSelect }: { board: BoardState; selected: 
   return board.incoming ? <div className="cv-row-indent">{row}</div> : row;
 }
 
-function BoardList({ boards, sections, selected, onSelect }: { boards: BoardState[]; sections: Map<string, string>; selected: string | null; onSelect: (key: string) => void }) {
+/** A branch of the run that failed and wrote no board: a row that says so, with no board to select. */
+export interface FailedRow { branch: string; agent?: string }
+
+function BoardList({ boards, sections, selected, onSelect, failed = [] }: { boards: BoardState[]; sections: Map<string, string>; selected: string | null; onSelect: (key: string) => void; failed?: FailedRow[] }) {
   // Sections in index order, unsectioned boards last; each base board is followed by its incoming boards.
   const base = boards.filter(b => !b.incoming);
   const incomingFor = (b: BoardState) => boards.filter(o => o.incoming && (o.id === b.id || o.variantOf === b.id));
@@ -63,12 +66,15 @@ function BoardList({ boards, sections, selected, onSelect }: { boards: BoardStat
     group.boards.push(b, ...incomingFor(b));
   }
   if (orphans.length) groups.push({ id: "", boards: orphans });
+  const failedRows = failed.map(f => <div key={`failed-${f.branch}`} className="cv-row-indent" data-failed-row={f.branch}><div className="cv-failed-row">
+    <span className="cv-row__text"><strong>Branch {f.branch}</strong><span className="cv-cap">{f.agent ? `${f.agent} · ` : ""}branch {f.branch} failed, no board</span></span><Pill tone="bad">Failed</Pill></div></div>);
   // A plain list of toggle buttons (one per board), grouped by section: Tab moves between them.
   return <div role="group" aria-label="Boards" className="cv-list">
     {groups.map(g => <div key={g.id ?? "-"} role="group" aria-label={g.id ? sectionTitle(sections, g.id) : g.id === "" ? "Incoming boards" : "Other boards"} className="cv-list__group">
       {(g.id || groups.length > 1) && <div className="cv-label cv-list__heading" aria-hidden="true">{g.id ? sectionTitle(sections, g.id) : g.id === "" ? "Incoming" : "Other"}</div>}
       {g.boards.map(b => <BoardRow key={boardKeyOf(b)} board={b} selected={selected === boardKeyOf(b)} onSelect={() => onSelect(boardKeyOf(b))} />)}
     </div>)}
+    {failedRows}
   </div>;
 }
 
@@ -148,7 +154,7 @@ function Revisions({ board, revisions, error, onCompare, onRestore, busy, compar
   </div>;
 }
 
-export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onTab, revisions, revisionsError, onStatus, onCompare, onRestore, busy, compareRef, comments, design, findings, findingsError, status, onHighlight, onRegenerate, say, system, checksNote }: {
+export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onTab, revisions, revisionsError, onStatus, onCompare, onRestore, busy, compareRef, comments, design, failed, findings, findingsError, status, onHighlight, onRegenerate, say, system, checksNote }: {
   comments: Comments; boards: BoardState[]; sections: Map<string, string>; selected: BoardState | null; onSelect: (key: string) => void;
   tab: CanvasPanelTab; onTab: (tab: CanvasPanelTab) => void;
   revisions: NumberedRevision[] | null; revisionsError: string | null;
@@ -160,6 +166,8 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
   compareRef?: Ref<HTMLButtonElement>;
   /** A check kind is on and covers this project: the Findings and System tabs show. */
   design: boolean;
+  /** Branches of this project's run that failed and wrote no board. */
+  failed?: FailedRow[];
   /** A kind is on but this project names none it serves: the panel says checks do not apply. */
   checksNote?: boolean;
   /** The findings made for the selected board's current content. */
@@ -181,7 +189,7 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
     <PanelTabs id="cv-panel" label="Canvas panel" compact value={tab} onChange={t => onTab(t as CanvasPanelTab)} tabs={tabs} />
     {tab === "boards"
       ? panel("boards", <>
-        <BoardList boards={boards} sections={sections} selected={key} onSelect={onSelect} />
+        <BoardList boards={boards} sections={sections} selected={key} onSelect={onSelect} failed={failed} />
         {checksNote && <p className="cv-cap cv-pad" data-checks-note="">Checks don't apply to this project. Its canvas.json names no kind that a check plugin serves.</p>}
         {selected && <SelectedBoard board={selected} revisions={revisions} findings={findings} onStatus={onStatus} onShowRevisions={() => onTab("revisions")} busy={busy} status={status} />}
       </>)

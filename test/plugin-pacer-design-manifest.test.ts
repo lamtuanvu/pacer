@@ -25,7 +25,7 @@ test("a fresh home lists pacer-design as bundled and disabled, with no tools lis
 test("the manifest declares the design kind, the four tools and commands, one skill and the canvas.projects capability", () => {
   const parsed = manifestSchema.parse(manifest);
   expect(parsed.contributes.canvasCheck).toEqual({ kind: DESIGN_KIND });
-  expect(DESIGN_KIND).toEqual({ id: "design", title: "Design" });
+  expect(DESIGN_KIND).toEqual({ id: "design", title: "Design", startWorkflow: "pacer-design/design", startVariants: { 1: "pacer-design/design-single", 2: "pacer-design/design", 3: "pacer-design/design-three" } });
   const names: string[] = ["system-read", "system-init", "check", "critique-rubric"];
   expect(parsed.contributes.mcpTools!.map(tool => tool.name)).toEqual(names);
   expect(parsed.contributes.commands!.map(command => command.name)).toEqual(names);

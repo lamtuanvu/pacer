@@ -7,6 +7,12 @@ import type { Command, Result } from "./types";
 import type { Ctx } from "../types";
 import { terminalJson } from "./terminal-text";
 
+/** The line that tells a terminal user where a question's canvas is: only for an id of the canvas store's shape, since the text goes to a terminal. */
+export function canvasHint(q: unknown): string | null {
+  const canvas = (q as { link?: { canvas?: unknown } } | null)?.link?.canvas;
+  return typeof canvas === "string" && /^cnv_[A-Za-z0-9]{1,64}$/.test(canvas) ? `canvas ${canvas}  open it with: pacer canvas show ${canvas}` : null;
+}
+
 const USAGE =
   "usage: pacer question escalate <id> --suggested <text> --reason <text> [--expect-rev N] | get <id> | list [--run <id>] [--status open|answered|withdrawn] | convert <task-id> [--json]";
 
@@ -43,7 +49,8 @@ export async function questionCmd(args: string[], ctx: Ctx, deps: OpDeps = {}): 
       const { pos, flags } = commandArgs(rest, [], ["json"]);
       if (pos.length !== 1) throw Error(USAGE);
       const result = await call(ctx, "question.get", { id: pos[0] }, deps);
-      return { code: 0, out: terminalJson(result, flags.json ? 2 : undefined), err: "" };
+      const hint = flags.json ? null : canvasHint(result);
+      return { code: 0, out: [terminalJson(result, flags.json ? 2 : undefined), ...(hint ? [hint] : [])].join("\n"), err: "" };
     }
     if (sub === "list") {
       const { pos, flags } = commandArgs(rest, ["run", "status"], ["json"]);
@@ -52,7 +59,8 @@ export async function questionCmd(args: string[], ctx: Ctx, deps: OpDeps = {}): 
         ...(flags.run ? { run: String(flags.run) } : {}),
         ...(flags.status ? { status: String(flags.status) } : {}),
       }, deps);
-      return { code: 0, out: terminalJson(result, flags.json ? 2 : undefined), err: "" };
+      const hints = flags.json || !Array.isArray(result) ? [] : result.flatMap(q => { const hint = canvasHint(q); return hint ? [`${(q as { id: string }).id}: ${hint}`] : []; });
+      return { code: 0, out: [terminalJson(result, flags.json ? 2 : undefined), ...hints].join("\n"), err: "" };
     }
     if (sub === "convert") {
       const { pos, flags } = commandArgs(rest, [], ["json"]);

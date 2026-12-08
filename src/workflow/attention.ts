@@ -137,6 +137,7 @@ function dismissJoinConsequence(def: WorkflowDef | null, stepId: string): string
     const n = step.join.quorum;
     return ` At least ${n} branch${n === 1 ? "" : "es"} must succeed, or the run fails.`;
   }
+  if (step.join === "settled") return " The other branches carry on; the run fails only if every branch fails.";
   if (step.join === "all") return " All branches must succeed, or the run fails.";
   return "";
 }

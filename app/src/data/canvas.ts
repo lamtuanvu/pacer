@@ -5,6 +5,7 @@ import type { Anchor } from "../../../src/canvas/anchor";
 import type { PublicAttachment } from "../../../src/canvas/attach";
 import type { Thread } from "../../../src/canvas/comments";
 import type { Batch } from "../../../src/canvas/deliver";
+import type { ReviewContext } from "../../../src/canvas/run-link";
 import type { BoardState, ProjectState } from "../../../src/canvas/scan";
 import type { BoardStatus } from "../../../src/canvas/schema";
 import type { RevisionRow, SendMode } from "../../../src/canvas/store";
@@ -26,7 +27,13 @@ export function signal<T>(initial: T): Signal<T> {
 /** One row of canvas.project.list, and the value of a canvas_project event. */
 export interface ProjectSummary { id: string; name: string; root: string; rev: number; boards: number; index_error: string | null }
 /** canvas.project.get: the project state plus the token path its boards are served under. */
-export type CanvasProjectState = ProjectState & { preview_base: string; attachments?: PublicAttachment[]; /** The canvas kinds whose check plugins answer for this project; absent from an older service. */ check_kinds?: string[] };
+export type CanvasProjectState = ProjectState & {
+  preview_base: string; attachments?: PublicAttachment[];
+  /** The canvas kinds whose check plugins answer for this project; absent from an older service. */
+  check_kinds?: string[];
+  /** The workflow run the project belongs to, for the person: its review context. Null or absent when none. */
+  run?: ({ runId: string; step: string; status: string } & ReviewContext) | null;
+};
 /** An attached agent, and when this page last heard of it (ms): the service renews a waiting one every 30 s. */
 export type SeenAttachment = PublicAttachment & { seenMs: number };
 /** How a comment write went; `message` says why it did not. */
@@ -36,6 +43,9 @@ export interface BoardPatch {
   title?: string; x?: number; y?: number; w?: number; h?: number;
   section?: string | null; viewport?: "phone" | "tablet" | "desktop" | null; status?: BoardStatus; variant_of?: string | null;
 }
+/** What `canvas.kind.start` takes, and what it answers with. */
+export interface StartParams { kind: string; repo: string; brief: string; title?: string; inputs?: { variants: number } }
+export interface StartedRun { run_id: string; kind: string; workflow: string; variants: number | null; project_path: string }
 export type CanvasClient = Pick<ApiClient, "call">;
 
 /** What the design plugin's `system-read` returns for a project that has a system (the plugin owns the type; the app reads only these fields). */
@@ -323,9 +333,13 @@ export function canvasStore(client: CanvasClient) {
     const id = state.value?.project.id;
     if (id) void Promise.resolve().then(() => client.call("canvas.check.run", { id, board })).catch(() => { /* the next change to the board checks it again */ });
   }
+  /** Starts the kind's workflow for a brief (the person only; the service picks the project folder). A refusal throws with its code and words. */
+  const startKind = (params: StartParams) => client.call<StartedRun>("canvas.kind.start", params);
   const previewKind = (kind: string) => client.call<KindPreview>("canvas.kind.enable", { kind, preview: true });
   /** What a kind change did is known from the answer: a later failed read does not undo it. */
   const setEnabled = (kind: string, enabled: boolean) => { if (kinds.value) kinds.value = kinds.value.map(k => k.kind === kind ? { ...k, enabled } : k); };
+  /** The service refused a start because the kind is off: believe it over the list read earlier. */
+  const markKindOff = (kind: string) => setEnabled(kind, false);
   async function enableKind(kind: string): Promise<void> { await client.call("canvas.kind.enable", { kind }); setEnabled(kind, true); await refreshChecks(); }
   async function disableKind(kind: string): Promise<void> { await client.call("canvas.kind.disable", { kind }); setEnabled(kind, false); findings.value = []; await refreshChecks(); }
 
@@ -422,7 +436,7 @@ export function canvasStore(client: CanvasClient) {
 
   return {
     threads, threadsError, attachments, queuedReason, refused, refreshThreads, addComment, replyTo, setThreadState, sendComments, setSendMode,
-    findings, findingsError, readFindings, kinds, kindsError, readKinds, overrideReady, readSystem, initSystem, recheck, previewKind, enableKind, disableKind,
+    findings, findingsError, readFindings, kinds, kindsError, readKinds, overrideReady, readSystem, initSystem, recheck, previewKind, enableKind, disableKind, startKind, markKindOff,
     projects, state, message, listError, list, open, setBoard, restore, revisions, openFolder, applyEvent,
   };
 }

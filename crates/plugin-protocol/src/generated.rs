@@ -2432,7 +2432,7 @@ impl ::std::convert::From<CapabilityIdentitySignParamsPurpose> for ::std::string
 impl ::std::str::FromStr for CapabilityIdentitySignParamsPurpose {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_19(value, Self)
+        validate_string_20(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityIdentitySignParamsPurpose {
@@ -7342,6 +7342,18 @@ impl ::std::convert::TryFrom<&str> for EndpointTestResultState {
 ///                    "id": {
 ///                      "$ref": "#/$defs/helloParams_pluginContributionName"
 ///                    },
+///                    "startVariants": {
+///                      "type": "object",
+///                      "additionalProperties": {
+///                        "type": "string",
+///                        "maxLength": 128,
+///                        "minLength": 1
+///                      },
+///                      "propertyNames": {
+///                        "type": "string",
+///                        "pattern": "^[1-9]$"
+///                      }
+///                    },
 ///                    "startWorkflow": {
 ///                      "type": "string",
 ///                      "maxLength": 128,
@@ -7978,6 +7990,18 @@ impl ::std::convert::TryFrom<&str> for HelloParamsGrantsItem {
 ///                "id": {
 ///                  "$ref": "#/$defs/helloParams_pluginContributionName"
 ///                },
+///                "startVariants": {
+///                  "type": "object",
+///                  "additionalProperties": {
+///                    "type": "string",
+///                    "maxLength": 128,
+///                    "minLength": 1
+///                  },
+///                  "propertyNames": {
+///                    "type": "string",
+///                    "pattern": "^[1-9]$"
+///                  }
+///                },
 ///                "startWorkflow": {
 ///                  "type": "string",
 ///                  "maxLength": 128,
@@ -8604,6 +8628,18 @@ impl<'de> ::serde::Deserialize<'de> for HelloParamsManifestCapabilitiesItemScope
 ///            "id": {
 ///              "$ref": "#/$defs/helloParams_pluginContributionName"
 ///            },
+///            "startVariants": {
+///              "type": "object",
+///              "additionalProperties": {
+///                "type": "string",
+///                "maxLength": 128,
+///                "minLength": 1
+///              },
+///              "propertyNames": {
+///                "type": "string",
+///                "pattern": "^[1-9]$"
+///              }
+///            },
 ///            "startWorkflow": {
 ///              "type": "string",
 ///              "maxLength": 128,
@@ -9171,6 +9207,18 @@ pub struct HelloParamsManifestContributesAssistant {
 ///        "id": {
 ///          "$ref": "#/$defs/helloParams_pluginContributionName"
 ///        },
+///        "startVariants": {
+///          "type": "object",
+///          "additionalProperties": {
+///            "type": "string",
+///            "maxLength": 128,
+///            "minLength": 1
+///          },
+///          "propertyNames": {
+///            "type": "string",
+///            "pattern": "^[1-9]$"
+///          }
+///        },
 ///        "startWorkflow": {
 ///          "type": "string",
 ///          "maxLength": 128,
@@ -9212,6 +9260,18 @@ pub struct HelloParamsManifestContributesCanvasCheck {
 ///    "id": {
 ///      "$ref": "#/$defs/helloParams_pluginContributionName"
 ///    },
+///    "startVariants": {
+///      "type": "object",
+///      "additionalProperties": {
+///        "type": "string",
+///        "maxLength": 128,
+///        "minLength": 1
+///      },
+///      "propertyNames": {
+///        "type": "string",
+///        "pattern": "^[1-9]$"
+///      }
+///    },
 ///    "startWorkflow": {
 ///      "type": "string",
 ///      "maxLength": 128,
@@ -9238,6 +9298,15 @@ pub struct HelloParamsManifestContributesCanvasCheckKind {
     pub handoff_tool: ::std::option::Option<HelloParamsPluginContributionName>,
     pub id: HelloParamsPluginContributionName,
     #[serde(
+        rename = "startVariants",
+        default,
+        skip_serializing_if = ":: std :: collections :: HashMap::is_empty"
+    )]
+    pub start_variants: ::std::collections::HashMap<
+        HelloParamsManifestContributesCanvasCheckKindStartVariantsKey,
+        HelloParamsManifestContributesCanvasCheckKindStartVariantsValue,
+    >,
+    #[serde(
         rename = "startWorkflow",
         default,
         skip_serializing_if = "::std::option::Option::is_none"
@@ -9245,6 +9314,109 @@ pub struct HelloParamsManifestContributesCanvasCheckKind {
     pub start_workflow:
         ::std::option::Option<HelloParamsManifestContributesCanvasCheckKindStartWorkflow>,
     pub title: HelloParamsManifestContributesCanvasCheckKindTitle,
+}
+///`HelloParamsManifestContributesCanvasCheckKindStartVariantsKey`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "pattern": "^[1-9]$"
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HelloParamsManifestContributesCanvasCheckKindStartVariantsKey(::std::string::String);
+impl ::std::ops::Deref for HelloParamsManifestContributesCanvasCheckKindStartVariantsKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<HelloParamsManifestContributesCanvasCheckKindStartVariantsKey>
+    for ::std::string::String
+{
+    fn from(value: HelloParamsManifestContributesCanvasCheckKindStartVariantsKey) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for HelloParamsManifestContributesCanvasCheckKindStartVariantsKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        validate_string_15(value, Self)
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for HelloParamsManifestContributesCanvasCheckKindStartVariantsKey
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HelloParamsManifestContributesCanvasCheckKindStartVariantsKey
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
+}
+///`HelloParamsManifestContributesCanvasCheckKindStartVariantsValue`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 128,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HelloParamsManifestContributesCanvasCheckKindStartVariantsValue(::std::string::String);
+impl ::std::ops::Deref for HelloParamsManifestContributesCanvasCheckKindStartVariantsValue {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<HelloParamsManifestContributesCanvasCheckKindStartVariantsValue>
+    for ::std::string::String
+{
+    fn from(value: HelloParamsManifestContributesCanvasCheckKindStartVariantsValue) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for HelloParamsManifestContributesCanvasCheckKindStartVariantsValue {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        validate_string_2(value, Self)
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for HelloParamsManifestContributesCanvasCheckKindStartVariantsValue
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HelloParamsManifestContributesCanvasCheckKindStartVariantsValue
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
 }
 ///`HelloParamsManifestContributesCanvasCheckKindStartWorkflow`
 ///
@@ -9891,7 +10063,7 @@ impl ::std::convert::From<HelloParamsManifestId> for ::std::string::String {
 impl ::std::str::FromStr for HelloParamsManifestId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_19(value, Self)
+        validate_string_20(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for HelloParamsManifestId {
@@ -10095,7 +10267,7 @@ impl ::std::convert::From<HelloParamsPluginContributionName> for ::std::string::
 impl ::std::str::FromStr for HelloParamsPluginContributionName {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_19(value, Self)
+        validate_string_20(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for HelloParamsPluginContributionName {
@@ -10805,6 +10977,18 @@ impl<'de> ::serde::Deserialize<'de> for HelloResultFeaturesItem {
 ///                "id": {
 ///                  "$ref": "#/$defs/manifest_pluginContributionName"
 ///                },
+///                "startVariants": {
+///                  "type": "object",
+///                  "additionalProperties": {
+///                    "type": "string",
+///                    "maxLength": 128,
+///                    "minLength": 1
+///                  },
+///                  "propertyNames": {
+///                    "type": "string",
+///                    "pattern": "^[1-9]$"
+///                  }
+///                },
 ///                "startWorkflow": {
 ///                  "type": "string",
 ///                  "maxLength": 128,
@@ -11431,6 +11615,18 @@ impl<'de> ::serde::Deserialize<'de> for ManifestCapabilitiesItemScopesItem {
 ///            "id": {
 ///              "$ref": "#/$defs/manifest_pluginContributionName"
 ///            },
+///            "startVariants": {
+///              "type": "object",
+///              "additionalProperties": {
+///                "type": "string",
+///                "maxLength": 128,
+///                "minLength": 1
+///              },
+///              "propertyNames": {
+///                "type": "string",
+///                "pattern": "^[1-9]$"
+///              }
+///            },
 ///            "startWorkflow": {
 ///              "type": "string",
 ///              "maxLength": 128,
@@ -11996,6 +12192,18 @@ pub struct ManifestContributesAssistant {
 ///        "id": {
 ///          "$ref": "#/$defs/manifest_pluginContributionName"
 ///        },
+///        "startVariants": {
+///          "type": "object",
+///          "additionalProperties": {
+///            "type": "string",
+///            "maxLength": 128,
+///            "minLength": 1
+///          },
+///          "propertyNames": {
+///            "type": "string",
+///            "pattern": "^[1-9]$"
+///          }
+///        },
 ///        "startWorkflow": {
 ///          "type": "string",
 ///          "maxLength": 128,
@@ -12037,6 +12245,18 @@ pub struct ManifestContributesCanvasCheck {
 ///    "id": {
 ///      "$ref": "#/$defs/manifest_pluginContributionName"
 ///    },
+///    "startVariants": {
+///      "type": "object",
+///      "additionalProperties": {
+///        "type": "string",
+///        "maxLength": 128,
+///        "minLength": 1
+///      },
+///      "propertyNames": {
+///        "type": "string",
+///        "pattern": "^[1-9]$"
+///      }
+///    },
 ///    "startWorkflow": {
 ///      "type": "string",
 ///      "maxLength": 128,
@@ -12063,12 +12283,116 @@ pub struct ManifestContributesCanvasCheckKind {
     pub handoff_tool: ::std::option::Option<ManifestPluginContributionName>,
     pub id: ManifestPluginContributionName,
     #[serde(
+        rename = "startVariants",
+        default,
+        skip_serializing_if = ":: std :: collections :: HashMap::is_empty"
+    )]
+    pub start_variants: ::std::collections::HashMap<
+        ManifestContributesCanvasCheckKindStartVariantsKey,
+        ManifestContributesCanvasCheckKindStartVariantsValue,
+    >,
+    #[serde(
         rename = "startWorkflow",
         default,
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub start_workflow: ::std::option::Option<ManifestContributesCanvasCheckKindStartWorkflow>,
     pub title: ManifestContributesCanvasCheckKindTitle,
+}
+///`ManifestContributesCanvasCheckKindStartVariantsKey`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "pattern": "^[1-9]$"
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct ManifestContributesCanvasCheckKindStartVariantsKey(::std::string::String);
+impl ::std::ops::Deref for ManifestContributesCanvasCheckKindStartVariantsKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<ManifestContributesCanvasCheckKindStartVariantsKey>
+    for ::std::string::String
+{
+    fn from(value: ManifestContributesCanvasCheckKindStartVariantsKey) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for ManifestContributesCanvasCheckKindStartVariantsKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        validate_string_15(value, Self)
+    }
+}
+impl ::std::convert::TryFrom<&str> for ManifestContributesCanvasCheckKindStartVariantsKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ManifestContributesCanvasCheckKindStartVariantsKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
+}
+///`ManifestContributesCanvasCheckKindStartVariantsValue`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 128,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct ManifestContributesCanvasCheckKindStartVariantsValue(::std::string::String);
+impl ::std::ops::Deref for ManifestContributesCanvasCheckKindStartVariantsValue {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<ManifestContributesCanvasCheckKindStartVariantsValue>
+    for ::std::string::String
+{
+    fn from(value: ManifestContributesCanvasCheckKindStartVariantsValue) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for ManifestContributesCanvasCheckKindStartVariantsValue {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        validate_string_2(value, Self)
+    }
+}
+impl ::std::convert::TryFrom<&str> for ManifestContributesCanvasCheckKindStartVariantsValue {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ManifestContributesCanvasCheckKindStartVariantsValue {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
 }
 ///`ManifestContributesCanvasCheckKindStartWorkflow`
 ///
@@ -12709,7 +13033,7 @@ impl ::std::convert::From<ManifestId> for ::std::string::String {
 impl ::std::str::FromStr for ManifestId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_19(value, Self)
+        validate_string_20(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ManifestId {
@@ -12800,7 +13124,7 @@ impl ::std::convert::From<ManifestPluginContributionName> for ::std::string::Str
 impl ::std::str::FromStr for ManifestPluginContributionName {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_19(value, Self)
+        validate_string_20(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ManifestPluginContributionName {
@@ -15651,7 +15975,7 @@ impl ::std::convert::From<RemoteCallerFetchParamsAlias> for ::std::string::Strin
 impl ::std::str::FromStr for RemoteCallerFetchParamsAlias {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_17(value, Self)
+        validate_string_18(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerFetchParamsAlias {
@@ -15767,7 +16091,7 @@ impl ::std::convert::From<RemoteCallerIdentityParamsAlias> for ::std::string::St
 impl ::std::str::FromStr for RemoteCallerIdentityParamsAlias {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_17(value, Self)
+        validate_string_18(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerIdentityParamsAlias {
@@ -16116,7 +16440,7 @@ impl ::std::convert::From<RemoteCallerQuestionReadParamsAlias> for ::std::string
 impl ::std::str::FromStr for RemoteCallerQuestionReadParamsAlias {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_17(value, Self)
+        validate_string_18(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerQuestionReadParamsAlias {
@@ -16366,7 +16690,7 @@ impl ::std::convert::From<RemoteCallerReachabilityParamsAlias> for ::std::string
 impl ::std::str::FromStr for RemoteCallerReachabilityParamsAlias {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_17(value, Self)
+        validate_string_18(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerReachabilityParamsAlias {
@@ -16467,7 +16791,7 @@ impl ::std::convert::From<RemoteCallerUsageReadParamsAlias> for ::std::string::S
 impl ::std::str::FromStr for RemoteCallerUsageReadParamsAlias {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_17(value, Self)
+        validate_string_18(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerUsageReadParamsAlias {
@@ -16844,7 +17168,7 @@ impl ::std::convert::From<StreamAckParamsStreamId> for ::std::string::String {
 impl ::std::str::FromStr for StreamAckParamsStreamId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_16(value, Self)
+        validate_string_17(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for StreamAckParamsStreamId {
@@ -16955,7 +17279,7 @@ impl ::std::convert::From<StreamInputAckParamsStreamId> for ::std::string::Strin
 impl ::std::str::FromStr for StreamInputAckParamsStreamId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_16(value, Self)
+        validate_string_17(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for StreamInputAckParamsStreamId {
@@ -17121,7 +17445,7 @@ impl ::std::convert::From<StreamInputFrameStreamId> for ::std::string::String {
 impl ::std::str::FromStr for StreamInputFrameStreamId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_16(value, Self)
+        validate_string_17(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for StreamInputFrameStreamId {
@@ -17254,7 +17578,7 @@ impl ::std::convert::From<StreamProgressEventStreamId> for ::std::string::String
 impl ::std::str::FromStr for StreamProgressEventStreamId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_16(value, Self)
+        validate_string_17(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for StreamProgressEventStreamId {
@@ -17614,7 +17938,7 @@ impl ::std::convert::From<UiActionParamsContextTaskId> for ::std::string::String
 impl ::std::str::FromStr for UiActionParamsContextTaskId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_15(value, Self)
+        validate_string_16(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for UiActionParamsContextTaskId {
@@ -17720,7 +18044,7 @@ impl ::std::convert::From<UiActionParamsId> for ::std::string::String {
 impl ::std::str::FromStr for UiActionParamsId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_18(value, Self)
+        validate_string_19(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for UiActionParamsId {
@@ -18391,7 +18715,7 @@ impl ::std::convert::From<UiRenderParamsContextTaskId> for ::std::string::String
 impl ::std::str::FromStr for UiRenderParamsContextTaskId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_15(value, Self)
+        validate_string_16(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for UiRenderParamsContextTaskId {
@@ -18497,7 +18821,7 @@ impl ::std::convert::From<UiRenderParamsId> for ::std::string::String {
 impl ::std::str::FromStr for UiRenderParamsId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_18(value, Self)
+        validate_string_19(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for UiRenderParamsId {
@@ -18723,7 +19047,7 @@ impl ::std::convert::From<UiSettingsValidateParamsId> for ::std::string::String 
 impl ::std::str::FromStr for UiSettingsValidateParamsId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_18(value, Self)
+        validate_string_19(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for UiSettingsValidateParamsId {
@@ -22087,13 +22411,24 @@ fn validate_string_15<T>(
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
     static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+        ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[1-9]$").unwrap());
+    if PATTERN.find(value).is_none() {
+        return Err("doesn't match pattern \"^[1-9]$\"".into());
+    }
+    Ok(construct(value.to_string()))
+}
+fn validate_string_16<T>(
+    value: &str,
+    construct: impl FnOnce(::std::string::String) -> T,
+) -> ::std::result::Result<T, self::error::ConversionError> {
+    static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
         ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[A-Za-z0-9._:-]{1,128}$").unwrap());
     if PATTERN.find(value).is_none() {
         return Err("doesn't match pattern \"^[A-Za-z0-9._:-]{1,128}$\"".into());
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_16<T>(
+fn validate_string_17<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -22111,7 +22446,7 @@ fn validate_string_16<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_17<T>(
+fn validate_string_18<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -22122,7 +22457,7 @@ fn validate_string_17<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_18<T>(
+fn validate_string_19<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -22133,7 +22468,7 @@ fn validate_string_18<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_19<T>(
+fn validate_string_20<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {

@@ -1,6 +1,6 @@
 /** The design canvas screen (boards 29 and 29b): a project's boards as live previews, incoming boards from tasks, status and revisions. */
 import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import styles from "./canvas.css" with { type: "text" };
+import { useCanvasStyles } from "./canvas-styles";
 import { Alert } from "../../ds/Alert";
 import { Button, IconButton } from "../../ds/Button";
 import { FilterChip, SegmentedControl } from "../../ds/Patterns";
@@ -17,30 +17,24 @@ import type { BoardState } from "../../../../src/canvas/scan";
 import type { BoardStatus } from "../../../../src/canvas/schema";
 import type { ApiEvent } from "../../../../src/api/protocol";
 import { FIT_ZOOM_MIN, fitToBoards, LABEL_ROOM, ZOOM_MAX } from "./canvas-layout";
-import { boardKeyOf, CanvasStage, layoutBoards } from "./CanvasStage";
+import { boardKeyOf, CanvasStage, layoutBoards, type FailedSlot } from "./CanvasStage";
 import { previewOrigin } from "./BoardFrame";
 import { offerReports } from "./report";
 import { VIEWPORT_WIDTHS } from "../../../../src/canvas/report-schema";
 import { isDesktop } from "../../data/desktop";
+import { executorLabel } from "../../../../src/view-model/words";
 import { CREATE_COMMAND, OpenFolderForm, ProjectPicker } from "./ProjectPicker";
 import { CanvasSidePanel, type CanvasPanelTab, type NumberedRevision } from "./SidePanel";
 import { Composer } from "./Composer";
 import { useComments, useSignal } from "./use-comments";
 import { RevisionCompare } from "./RevisionCompare";
 import { DisableDesign, EnableDesign } from "./EnableDesign";
+import { blankDraft, NewDesign, type NewDesignDraft, type NewDesignResult, type RepoChoice } from "./NewDesign";
+import { RunStrip } from "./RunStrip";
+import { projectOfSteps } from "./CanvasLink";
+import type { StripModel } from "./run-strip-model";
 import { CHECKING, countsOf, isCheckingNote, findingsOf, headerCount, NOT_CHECKED, SEVERITY_WORDS } from "./findings-model";
 import { Glyph } from "./Glyph";
-
-const styledDocuments = new WeakSet<Document>();
-function useCanvasStyles() {
-  useEffect(() => {
-    if (styledDocuments.has(document)) return;
-    const sheet = new CSSStyleSheet();
-    sheet.replaceSync(styles);
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-    styledDocuments.add(document);
-  }, []);
-}
 
 export { VIEWPORT_WIDTHS };
 type Viewport = keyof typeof VIEWPORT_WIDTHS;
@@ -111,9 +105,16 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const [disabling, setDisabling] = useState(false);
   const [statusFail, setStatusFail] = useState<string | null>(null);
   /** The control that gets focus once it is on the page (a dialog closed, and its opener went away). */
-  const [focusNext, setFocusNext] = useState<"turn-on" | "turn-off" | "banner" | null>(null);
+  const [focusNext, setFocusNext] = useState<"turn-on" | "turn-off" | "banner" | "new-design" | null>(null);
   const turnOn = useRef<HTMLButtonElement>(null), turnOff = useRef<HTMLButtonElement>(null), banner = useRef<HTMLButtonElement>(null);
   const [systemRev, setSystemRev] = useState(0);
+  // New design: the dialog and its draft (kept while the person turns Design on), the run just started, and what the strip read of the run.
+  const [creating, setCreating] = useState(false);
+  const [draft, setDraft] = useState<NewDesignDraft>(blankDraft);
+  const [reopenNew, setReopenNew] = useState(false);
+  const [pending, setPending] = useState<{ runId: string; folder: string; repo: string } | null>(null);
+  const [runModel, setRunModel] = useState<StripModel | null>(null);
+  const newButton = useRef<HTMLButtonElement>(null);
   const [compare, setCompare] = useState<{ older: NumberedRevision; newer: NumberedRevision } | null>(null);
   // The desktop page comes from the app bundle, so previews load from the service origin its shell reported.
   const origin = previewOrigin(isDesktop(), app.desktopServiceOrigin);
@@ -207,7 +208,12 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
 
   // Camera: fit once per project when its boards arrive; the person's view is kept after that.
   const stageRef = useRef<HTMLElement>(null);
-  const fit = (s: { width: number; height: number }): BoardView => { const c = fitToBoards(laidOut, { w: s.width, h: s.height - LABEL_ROOM }); return { x: c.x, y: c.y + LABEL_ROOM, k: c.zoom }; };
+  // A branch of this project's run that failed and wrote no board gets a slot after the boards that did arrive.
+  const failedBranches = state?.run && runModel ? runModel.failedBranches : [];
+  const agentOf = (taskId?: string) => { const t = taskId ? (app.snapshot?.tasks ?? []).find(x => x.id === taskId) as { executor?: string } | undefined : undefined; return t?.executor ? executorLabel(t.executor) : undefined; };
+  const slotRef = laidOut.filter(b => b.incoming).at(-1) ?? laidOut.at(-1);
+  const slots: FailedSlot[] = slotRef ? failedBranches.map((f, i) => ({ branch: f.branch, x: Math.max(...laidOut.map(b => b.x + b.w)) + 80 + i * (slotRef.w + 80), y: slotRef.y, w: slotRef.w, h: slotRef.h, ...(agentOf(f.taskId) ? { agent: agentOf(f.taskId)! } : {}) })) : [];
+  const fit = (s: { width: number; height: number }): BoardView => { const c = fitToBoards([...laidOut, ...slots], { w: s.width, h: s.height - LABEL_ROOM }); return { x: c.x, y: c.y + LABEL_ROOM, k: c.zoom }; };
   const zoom = (v: BoardView, factor: number, cx: number, cy: number): BoardView => {
     // Zooming out goes as far as a fit can, so a fitted wide canvas never jumps in on the first zoom out.
     const k = Math.min(ZOOM_MAX, Math.max(FIT_ZOOM_MIN, v.k * factor));
@@ -220,11 +226,13 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     skipDrag: t => !!t?.closest?.("[data-composer]") });
   const fittedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!state || !laidOut.length || fittedFor.current === state.project.id) return;
-    fittedFor.current = state.project.id;
+    // Once per project, and once more when a failed branch's slot arrives (it sits beyond the boards that did).
+    const key = `${state?.project.id}:${slots.length}`;
+    if (!state || !laidOut.length || fittedFor.current === key) return;
+    fittedFor.current = key;
     pan.setView(fit(pan.size()));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fit once per project
-  }, [state?.project.id, laidOut.length]);
+  }, [state?.project.id, laidOut.length, slots.length]);
 
   // The stage's size, kept current by a ResizeObserver so a resized window re-culls the frames.
   const baseView = state?.views.find(v => v.view === "base");
@@ -264,6 +272,12 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const onKind = kinds?.find(k => k.enabled) ?? null;
   const offKind = onKind ? null : kinds?.find(k => !k.enabled) ?? null;
   // The Findings and System tabs show for a project a turned-on kind answers for (an older service does not say: then any).
+  // New design is the person's: the service answers canvas.kind.start for a person only, and the screen offers it where the service has it.
+  const startable = kinds?.find(k => k.startWorkflow) ?? null;
+  const canStart = !!startable && (!app.features.ops.size || app.features.ops.has("canvas.kind.start"));
+  const repos: RepoChoice[] = (app.snapshot?.repos ?? []).map(r => ({ path: r.path, label: r.label, ...(r.unreachable ? { unreachable: true } : {}) }));
+  const takenFolders = projects.filter(p => !draft.repo || p.root.startsWith(`${draft.repo.replace(/\/+$/, "")}/`)).flatMap(p => { const parts = p.root.split("/").filter(Boolean); return parts.length > 1 && startable && parts.at(-2) === startable.kind ? [`${startable.kind}/${parts.at(-1)}/`] : []; });
+  const runId = state?.run?.runId ?? pending?.runId ?? null;
   const design = !!kinds?.some(k => k.enabled && (state?.check_kinds ? state.check_kinds.includes(k.kind) : true));
   const noChecks = !!onKind && !design;
   const currentFindings = current ? findingsOf(findings, current) : [];
@@ -290,9 +304,46 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   useEffect(() => { setStatusFail(null); }, [current?.view, current?.id]);
   // Focus goes where the person was: a dialog's opener may be gone (hidden, or swapped for its opposite) when it closes.
   useEffect(() => {
-    const target = focusNext === "turn-on" ? turnOn : focusNext === "turn-off" ? turnOff : focusNext === "banner" ? banner : null;
+    const target = focusNext === "turn-on" ? turnOn : focusNext === "turn-off" ? turnOff : focusNext === "banner" ? banner : focusNext === "new-design" ? newButton : null;
     if (target?.current) { target.current.focus(); setFocusNext(null); }
   });
+  // The run just started has no project until its first step makes one: follow the project list, and go to the canvas when it appears.
+  // Follow the run, not a folder name: the run's `system` step names the project it made (an id, or a folder in the run's repository).
+  const went = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pending) return;
+    if (state?.run?.runId === pending.runId) { setPending(null); return; }
+    let active = true;
+    // Looks again on a run event only: the list is read here and used from the store, so a changed list never starts another look.
+    const looked = Promise.all([store.list(), api.call<{ steps: { stepId: string; attempt: number; result?: unknown }[] }>("run.get", { id: pending.runId })]).then(([, got]) => got);
+    looked.then(got => {
+      const named = projectOfSteps(got?.steps ?? []);
+      if (!active || !named || went.current === `${pending.runId}:${named}`) return;
+      const repo = pending.repo.replace(/\/+$/, ""), folder = named.replace(/\/+$/, "");
+      const found = /^cnv_/.test(named) ? { id: named, name: "the new project" } : store.projects.value.find(p => p.root.replace(/\/+$/, "") === (folder.startsWith("/") ? folder : `${repo}/${folder}`));
+      if (!found) return;
+      if (found.id === projectId) { setPending(null); return; }
+      went.current = `${pending.runId}:${named}`;
+      setSaid(`The run made its project, ${found.name}. Showing its canvas.`);
+      go(hrefFor(routes.canvas(found.id), query));
+    }, () => { /* the strip shows the run; the next change of the run looks again */ });
+    return () => { active = false; };
+  }, [pending, state?.run?.runId, projectId, app.invalidations.runs]);
+  const openNew = () => {
+    const home = state?.project.repo ?? null;
+    setDraft(d => d.repo && repos.some(r => r.path === d.repo) ? d : { ...d, repo: repos.find(r => r.path === home)?.path ?? repos.find(r => !r.unreachable)?.path ?? "" });
+    setCreating(true);
+  };
+  const closeNew = (result: NewDesignResult) => {
+    setCreating(false);
+    // The service said Design is off: believe it over the kind list read earlier, so the enable step is for the kind that can be started.
+    if (result === "turn-on") { if (startable) store.markKindOff(startable.kind); setReopenNew(true); setEnable("open"); return; }
+    setFocusNext("new-design");
+    if (result === "cancelled") return;
+    setPending({ runId: result.started.run_id, folder: result.folder, repo: draft.repo });
+    setDraft(blankDraft);
+    setSaid(`Design run started. Its folder is ${result.folder}. The canvas opens when the first step has made the project.`);
+  };
   const restore = async (r: NumberedRevision) => {
     if (!current) return;
     setBusy(true);
@@ -312,7 +363,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const panel = state && <CanvasSidePanel comments={comments} boards={boards} sections={sections} selected={current} onSelect={select} tab={tab} onTab={setTab}
     revisions={revisions} revisionsError={revisionsError} onStatus={s => void setStatus(s)} busy={busy}
     onCompare={(older, newer) => setCompare({ older, newer })} onRestore={r => void restore(r)} compareRef={compareButton}
-    design={design} findings={currentFindings} findingsError={findingsError} checksNote={noChecks} status={{ human: true, message: statusShown ? statusFail : null, onOverride: () => void override() }}
+    design={design} failed={failedBranches.map(f => ({ branch: f.branch, ...(agentOf(f.taskId) ? { agent: agentOf(f.taskId)! } : {}) }))} findings={currentFindings} findingsError={findingsError} checksNote={noChecks} status={{ human: true, message: statusShown ? statusFail : null, onOverride: () => void override() }}
     onHighlight={comments.highlight} onRegenerate={regenerate} say={setSaid}
     system={{ projectId: state.project.id, rev: systemRev, read: store.readSystem, create: () => store.initSystem("create"), previewBase: state.preview_base, origin }} />;
 
@@ -324,6 +375,8 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
         {baseView?.state === "missing" ? <Pill tone="bad">Missing</Pill> : <span className="cv-cap">· base checkout{incoming ? `, ${incoming} incoming${incomingFromTasks ? ` from ${incoming === 1 ? "a task" : "tasks"}` : ""}` : ""}</span>}</span></>}
     {state && offKind && enable !== "cancelled" && <Button ref={turnOn} size="sm" onClick={() => setEnable("open")}>Turn on {offKind.title}</Button>}
     {state && onKind && <Button ref={turnOff} size="sm" variant="quiet" onClick={() => setDisabling(true)}>Turn off {onKind.title}</Button>}
+    {canStart && <Button ref={newButton} variant="primary" size="sm" className="cv-new-design" onClick={openNew} title="New design (a person starts it)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>New design</Button>}
     <span className="cv-grow" />
     {state && boards.length > 0 && !compare && <>
       <div className="cv-toolbar__group" role="group" aria-label="Zoom">
@@ -366,7 +419,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     <h2 id="cv-noboards-title" className="cv-card__title">No boards yet</h2>
     <p className="cv-card__text">Boards appear here as soon as an agent adds them to <code className="cv-mono">canvas.json</code>.</p>
   </section></div>;
-  else body = <CanvasStage boards={laidOut} previewBase={state.preview_base} origin={origin} view={pan.view} viewport={stageSize} stageRef={stageRef} handlers={handlers}
+  else body = <CanvasStage boards={laidOut} failed={slots} previewBase={state.preview_base} origin={origin} view={pan.view} viewport={stageSize} stageRef={stageRef} handlers={handlers}
     dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} theme={theme} reload={reload} comments={comments} findingFor={findingFor}>
     {comments.on && <p className="cv-mode"><strong>Comment mode</strong><span>{narrow ? "Tap an element." : <>Click an element, or press <Kbd size="sm">Enter</Kbd> on a focused board. <Kbd size="sm">Esc</Kbd> leaves.</>}</span></p>}
     {comments.composing && !narrow && <Composer comments={comments} stage={stageSize} narrow={false} />}
@@ -375,6 +428,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   return <div className="cv">
     <h1 className="sr-only">{name ? `Canvas · ${name}` : "Canvas"}</h1>
     {toolbar}
+    {runId && <RunStrip key={runId} runId={runId} query={query} name={state?.project.name} onModel={setRunModel} />}
     {state?.project.indexError && <div className="cv-banner" role="status" data-index-error="">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 16H3zM12 10v4M12 17h.01" /></svg>
       <span className="cv-banner__text"><span><strong>canvas.json could not be read:</strong> <code className="cv-mono">{state.project.indexError}</code>. Showing the last good version.</span>
@@ -398,8 +452,14 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
       {body}
       {panel && (side ? <FrameSlot name="right">{panel}</FrameSlot> : <div className="cv-inline-panel">{panel}</div>)}
     </div>
+    {creating && startable && <NewDesign kind={startable} repos={repos} taken={takenFolders} draft={draft} onDraft={setDraft} start={store.startKind} onClose={closeNew} narrow={narrow} />}
     {enable === "open" && offKind && <EnableDesign kind={offKind} narrow={narrow} preview={store.previewKind} enable={store.enableKind}
-      onClose={result => { setEnable(result === "cancelled" ? "cancelled" : "closed"); setFocusNext(result === "cancelled" ? "banner" : result === "done" ? "turn-off" : "turn-on"); if (result === "done") setSaid(`${offKind.title} is on.`); }} />}
+      onClose={result => {
+        setEnable(result === "cancelled" ? "cancelled" : "closed");
+        // Turning Design on from the New design dialog goes back to that dialog, brief kept.
+        if (reopenNew) { setReopenNew(false); if (result === "done") { setSaid(`${offKind.title} is on.`); setCreating(true); return; } setFocusNext("new-design"); return; }
+        setFocusNext(result === "cancelled" ? "banner" : result === "done" ? "turn-off" : "turn-on"); if (result === "done") setSaid(`${offKind.title} is on.`);
+      }} />}
     {disabling && onKind && <DisableDesign kind={onKind} narrow={narrow} disable={store.disableKind}
       onClose={result => { setDisabling(false); setFocusNext(result === "done" ? "turn-on" : "turn-off"); if (result === "done") setSaid(`${onKind.title} is off.`); }} />}
   </div>;

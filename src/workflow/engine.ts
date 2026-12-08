@@ -38,7 +38,7 @@ import {
   claimStepAnswer, claimStepReview, claimStepSettlement, fanoutAttempt, insertBranchRetry, clearEntryLease,
   clearEntrySeed, ENTRY_START_TRANSIENT_MAX, ENTRY_START_TRANSIENT_MIN_S,
   entryLeaseSeconds, fireEdge, getDefinition,
-  getRun, insertFanoutBranches, insertJoinStep, isGeneratedRun,
+  getRun, insertFanoutBranches, insertJoinStep, isGeneratedRun, latestStepResults,
   insertRun, insertStep, leaseNow,
   listQuestions, liveRuns, liveRunsNeedingEntry, newEntryOwner,
   recordDecision, resetEntryStartAttempts, rootRunId,
@@ -59,6 +59,7 @@ import { chooseStepChildRunId, completeWakeupRef, enqueueWakeup, liveTurnForTask
 import { budgetForDefinition, serializeBudget, serializeSpent } from "./budget";
 import { canAutoDecide, orchestratorMayApprove } from "./auto";
 import { sanitizeAnswerNote } from "./question-schema";
+import { dismissAuthorThreads } from "../canvas/run-link";
 import { questionEntityValue, raiseHumanStepQuestion, resolveHumanStepQuestion } from "./questions";
 import { recoverRejectedResumes, settleOrchestratorTaskForEndedRun, settleTurn, stopLiveTurnsForRun } from "./orchestrator";
 import { rejectedResumeOwed } from "./planner-session";
@@ -314,13 +315,7 @@ function nextAttempt(ctx: Ctx, runId: string, stepId: string): number {
  *  Rows are ordered by start time, so the newest attempt (and a fan-out's join row)
  *  wins. */
 function stepResults(ctx: Ctx, runId: string): Record<string, { result?: unknown }> {
-  const latest = new Map<string, StepRow>();
-  for (const row of stepsOfRun(ctx, runId)) {
-    if (row.result === undefined) continue;
-    const prior = latest.get(row.stepId);
-    if (!prior || speaksFor(row, prior)) latest.set(row.stepId, row);
-  }
-  return Object.fromEntries([...latest].map(([id, row]) => [id, { result: row.result }]));
+  return latestStepResults(ctx, runId);
 }
 
 /** Publishes a run entity event the way ops-workflow does. publish() already swallows
@@ -2008,6 +2003,7 @@ export async function joinFanout(ctx: Ctx, run: RunRow, def: WorkflowDef, settle
   }
   let outcome: "done" | "failed" | null = null;
   if (stepDef.join === "all") outcome = failed.length > 0 ? "failed" : running.length === 0 && branchless.length === 0 ? "done" : null;
+  else if (stepDef.join === "settled") outcome = running.length + branchless.length > 0 ? null : done.length > 0 ? "done" : "failed";
   else if (stepDef.join === "any") outcome = done.length > 0 ? "done" : running.length + branchless.length === 0 ? "failed" : null;
   else {
     const quorum = stepDef.join.quorum;
@@ -2054,6 +2050,7 @@ export async function joinFanout(ctx: Ctx, run: RunRow, def: WorkflowDef, settle
     branches,
     done: done.length,
     failed: failed.length,
+    ...(stepDef.join === "settled" ? { failedBranches: failed.map(r => r.branch!).sort() } : {}),
     ...(verdict !== undefined ? { verdict } : {}),
   };
   // One yield before the join row: a concurrent join of the same attempt (the
@@ -2487,6 +2484,7 @@ export async function skipFailedStep(
     const dismissed = claimFailedStep(ctx, row, input.expectRev, () => {
       return updateStep(ctx, keyOf(row), { advancedAt: ctx.now });
     });
+    closeAuthorThreads(ctx, row);
     pruneAbandonedConflicts(ctx, run.id);
     await publishRunChange(ctx, getRun(ctx, run.id));
     return { run: getRun(ctx, run.id)!, mode: "dismiss", row: dismissed };
@@ -2500,6 +2498,7 @@ export async function skipFailedStep(
   const result = { ...prior, skipped: true };
   const done = claimFailedStep(ctx, row, input.expectRev,
     () => updateStep(ctx, keyOf(row), { status: "done", result, endedAt: ctx.now }));
+  closeAuthorThreads(ctx, row);
   pruneAbandonedConflicts(ctx, run.id);
   await publishRunChange(ctx, getRun(ctx, run.id));
   // A held fan-out branch goes through its join; never advanceFrom one branch row.
@@ -2509,6 +2508,14 @@ export async function skipFailedStep(
     await advanceFrom(ctx, run.id, def, done, result, { deps, spawn });
   }
   return { run: getRun(ctx, run.id)!, mode: "skip", row: done };
+}
+
+/** A branch the person set aside has no author left to answer its canvas comments: they close as author dismissed. */
+function closeAuthorThreads(ctx: Ctx, row: StepRow): void {
+  if (!row.taskId) return;
+  try { dismissAuthorThreads(ctx, row.taskId); } catch (error) {
+    console.warn(`pacer: run ${row.runId}: comments of ${row.taskId} were not closed: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /** Retry a failed step by starting a new attempt. The person passes the run's rev;
@@ -2676,6 +2683,7 @@ export async function answerHumanStep(
       ctx.env.PACER_RUN_GRANT ? "orchestrator" : "person",
       row.branch,
       cleanedNote !== undefined && cleanedNote !== "" ? cleanedNote : undefined,
+      spawn,
     );
   } catch (err) {
     if (!(err instanceof CoreError) || err.code !== "conflict") throw err;

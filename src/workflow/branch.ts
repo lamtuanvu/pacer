@@ -2,6 +2,7 @@
 // Lazily creates `pacer/run-<10 base32>` from the base tip; all merges into one
 // run go through one integration worktree under the task worktrees directory,
 // serialized by withMergeLock. Spec: "Run branch beyond the happy path".
+import { variantAcceptRefusal } from "../canvas/run-link";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, join } from "node:path";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -557,6 +558,9 @@ export async function mergeTaskOnAccept(ctx: Ctx, taskId: string): Promise<Accep
   const code = isCodeTask(ctx, taskId);
 
   return withMergeLock(ctx, run.id, async () => {
+    // Variants of one canvas design edit the same index: only one may merge, and the check holds the lock so two accepts cannot both pass.
+    const refusal = variantAcceptRefusal(ctx, taskId);
+    if (refusal) throw new CoreError("conflict", refusal);
     const live = getRun(ctx, run.id) ?? run;
     if (RUN_TERMINAL.includes(live.status)) {
       return { merged: true };

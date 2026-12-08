@@ -20,6 +20,7 @@ import { ATTACH_STALE_S, attach, attachmentOf, detach, heldByTask, isWaiting, ty
 import { HANDED } from "./attention";
 import { listThreads, markReceived, newBatchId, setDelivery, taken, type Thread } from "./comments";
 import { canvasDatabase, getProject, type ProjectRow } from "./store";
+import { authorTaskOf, reviewIsOpen, runBranchOf, successorTaskOf } from "./run-link";
 import { line } from "./text";
 import { taskView } from "./views";
 
@@ -132,7 +133,7 @@ export function sessionMessage(project: ProjectRow, threads: Thread[]): string {
   return text("", 0).slice(0, HOOK_EXCERPT - 1);
 }
 
-function newTaskBrief(project: ProjectRow, batch: Batch, threads: Thread[]): Record<string, unknown> {
+function newTaskBrief(ctx: Ctx, project: ProjectRow, batch: Batch, threads: Thread[]): Record<string, unknown> {
   const folder = project.relPath === null || project.relPath === "" ? "" : `${project.relPath}/`;
   const files = [...new Set(threads.map(t => `${folder}${t.anchor.file}`))].map(f => line(f, 400));
   const name = line(project.name, 80);
@@ -147,6 +148,8 @@ function newTaskBrief(project: ProjectRow, batch: Batch, threads: Thread[]): Rec
     context: render(head, threads, tools(project), BRIEF_LIMIT),
     constraints: "Change only the design project's board files and assets.",
     repo: project.repo ?? project.root,
+    // A project of a run whose chosen variant was merged: the new task starts on the run branch, which holds those boards.
+    ...(runBranchOf(ctx, project.id) ? { base: runBranchOf(ctx, project.id) } : {}),
     kind: "feature",
     source: "ui",
     request_id: requestId(batch.id),
@@ -223,7 +226,7 @@ function notify(ctx: Ctx, deps: DeliverDeps, projectId: string, threadIds: strin
  * Records a new batch, already claimed by this call, and queues its threads. Only drafts are sent;
  * `takeOver` also takes queued threads away from the batches that could not deliver them.
  */
-function openBatch(ctx: Ctx, projectId: string, view: string, threadIds: string[], takeOver: boolean, deps: DeliverDeps): Batch {
+function openBatch(ctx: Ctx, projectId: string, view: string, threadIds: string[], takeOver: boolean, deps: DeliverDeps, redirected = false): Batch {
   const db = canvasDatabase(ctx);
   const reset: string[] = [];
   const queued = () => db.query<RawBatch, [string]>("SELECT * FROM canvas_batches WHERE project_id = ? AND state = 'queued'").all(projectId);
@@ -234,7 +237,8 @@ function openBatch(ctx: Ctx, projectId: string, view: string, threadIds: string[
     const found = threadsById(ctx, projectId, ids);
     const missing = ids.find(id => !found.some(t => t.id === id));
     if (missing) throw new CoreError("not_found", `unknown comment thread ${missing}`);
-    const elsewhere = found.find(t => t.anchor.view !== view);
+    // A run's review sends a comment to the view of the task that wrote its board, whichever view the person wrote it in.
+    const elsewhere = redirected ? undefined : found.find(t => t.anchor.view !== view);
     if (elsewhere) throw new CoreError("invalid_input", `comment thread ${elsewhere.id} is on view ${elsewhere.anchor.view}, not ${view}`);
     const sending = found.filter(t => sendable(t, takeOver)).map(t => t.id);
     if (!sending.length) throw new CoreError("conflict", "these comments were already sent or resolved");
@@ -322,8 +326,15 @@ function continuation(ctx: Ctx, taskId: string): string {
 function chooseRoute(ctx: Ctx, projectId: string, view: string, deps: DeliverDeps): Route {
   const a = attachmentOf(ctx, projectId, view);
   // A comment on an incoming board goes to the task that wrote it, attached or not.
-  const named = a ? a.taskId : view.startsWith("task:") ? view.slice("task:".length) : null;
+  let named = a ? a.taskId : view.startsWith("task:") ? view.slice("task:".length) : null;
   if (named) {
+    // A run's task that was accepted and closed no longer takes comments: the revision the run started after the review does, once it exists.
+    const author = continuation(ctx, named);
+    if (taskGone(readTask(ctx, author))) {
+      const next = successorTaskOf(ctx, projectId, author);
+      if (next && "waiting" in next) return { path: "queued", to: `task:${author}`, error: next.waiting };
+      if (next) named = next.taskId;
+    }
     const taskId = continuation(ctx, named);
     const waiting = heldByTask(ctx, projectId, taskId).some(x => isWaiting(x, ctx.now));
     if (a?.taskId !== taskId && (taskId !== named || waiting)) holdFor(ctx, projectId, view, taskId, a);
@@ -481,7 +492,7 @@ async function attempt(ctx: Ctx, project: ProjectRow, batch: Batch, threads: Thr
 /** A new task with the threads as its brief. Only the person starts one; otherwise the batch waits for them. */
 async function startTask(ctx: Ctx, project: ProjectRow, batch: Batch, threads: Thread[], deps: DeliverDeps): Promise<Outcome> {
   if (deps.caller !== SENDER || !deps.delegate) return { path: "queued", target: null, error: "The attached task is closed. Send these comments to a new agent." };
-  const { task_id: id } = await deps.delegate(ctx, newTaskBrief(project, batch, threads)) as { task_id: string };
+  const { task_id: id } = await deps.delegate(ctx, newTaskBrief(ctx, project, batch, threads)) as { task_id: string };
   // The task exists: nothing below may fail the delivery, or a retry would send the comments again.
   try {
     if (readTask(ctx, id)) updateTask(ctx, id, t => { t.canvas = { projectId: project.id, view: batch.view, batchId: batch.id }; });
@@ -509,9 +520,9 @@ function holdFor(ctx: Ctx, projectId: string, view: string, taskId: string, held
 // --- Entry points ---------------------------------------------------------------------------
 
 /** Sends draft threads of one view to the agent on that view. Threads already sent are left out. */
-export async function sendBatch(ctx: Ctx, projectId: string, view: string, threadIds: string[], deps: DeliverDeps): Promise<Batch> {
+export async function sendBatch(ctx: Ctx, projectId: string, view: string, threadIds: string[], deps: DeliverDeps, redirected = false): Promise<Batch> {
   const project = requireProject(ctx, projectId);
-  const batch = openBatch(ctx, projectId, view, threadIds, false, deps);
+  const batch = openBatch(ctx, projectId, view, threadIds, false, deps, redirected);
   return attempt(ctx, project, batch, threadsById(ctx, projectId, batch.threadIds), deps);
 }
 
@@ -521,10 +532,17 @@ export async function sendThreads(ctx: Ctx, projectId: string, threadIds: string
   const threads = threadsById(ctx, projectId, threadIds);
   const missing = threadIds.find(id => !threads.some(t => t.id === id));
   if (missing) throw new CoreError("not_found", `unknown comment thread ${missing}`);
-  const byView = Map.groupBy(threads.filter(t => sendable(t)), t => t.anchor.view);
+  // While a run waits for the person's review of this project, each comment goes to the task that wrote its board.
+  const review = reviewIsOpen(ctx, projectId);
+  const viewOf = (t: Thread): string => {
+    if (!review || t.anchor.view.startsWith("task:")) return t.anchor.view;
+    const author = authorTaskOf(ctx, projectId, t.anchor.board);
+    return author ? taskView(author) : t.anchor.view;
+  };
+  const byView = Map.groupBy(threads.filter(t => sendable(t)), viewOf);
   if (!byView.size) throw new CoreError("conflict", "these comments were already sent or resolved");
   const out: Batch[] = [];
-  for (const [view, group] of byView) out.push(await sendBatch(ctx, projectId, view, group.map(t => t.id), deps));
+  for (const [view, group] of byView) out.push(await sendBatch(ctx, projectId, view, group.map(t => t.id), deps, group.some(t => t.anchor.view !== view)));
   return out;
 }
 

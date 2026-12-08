@@ -1,0 +1,68 @@
+id: pacer-design/design
+version: 1
+title: Design
+inputs: { brief: string }
+steps:
+  system:
+    type: agent
+    kind: docs
+    prompt: prompts/system.md
+    result: { required: [project, system] }
+  variants:
+    type: fanout
+    branches: [a, b]
+    each:
+      type: agent
+      kind: feature
+      # Code steps: each variant commits its boards in its own worktree and waits, unmerged, for the person. The person accepts the one they choose
+      # (that merges it into the run branch) and rejects and skips the others; accepting a second variant is refused (all variants edit canvas.json).
+      code: true
+      prompt: prompts/variant.md
+      result: { required: [boards] }
+    join: settled
+  critique:
+    type: agent
+    role: reviewer
+    kind: research
+    code: false
+    prompt: prompts/critique.md
+    result: { required: [scores, issues] }
+  review:
+    type: human
+    decision: must
+    question:
+      text: Approve these designs, or ask for a revise?
+      kind: approve_revise
+      link: { canvas: "{{steps.system.result.project}}" }
+  # The revision is a step of the run: a code step on the run branch, which holds the chosen boards. The person accepts it, which merges it into the run
+  # branch the way the run's own steps merge, and only then is the design asked about again.
+  revise:
+    type: agent
+    kind: feature
+    prompt: prompts/revise.md
+    result: { required: [boards] }
+  approve_publish:
+    type: human
+    decision: must
+    approves: publish
+    question:
+      text: Approve publishing this run (push and open a PR)?
+      kind: approve_revise
+  open_pr:
+    type: agent
+    role: orchestrator
+    prompt: prompts/open-pr.md
+    result: { required: [published] }
+  done:
+    type: end
+edges:
+  - [system, variants]
+  - [variants, critique]
+  - [critique, review]
+  - [review, approve_publish, "result.answer == 'approve'"]
+  - [review, revise, "result.answer == 'revise'", { max_loops: 5 }]
+  - [revise, review, { max_loops: 5 }]
+  - [approve_publish, open_pr, "result.answer == 'approve'"]
+  - [approve_publish, review, "result.answer == 'revise'", { max_loops: 2 }]
+  - [open_pr, done, "result.published == true"]
+  - [open_pr, approve_publish, "not (result.published == true)", { max_loops: 3 }]

@@ -1,5 +1,6 @@
 /** Small pieces shared by the run view boards: styles, step state, question card, artifact link/panel. */
-import { useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useState } from "preact/hooks";
+import { TaskContext } from "../task-shared";
 import runStyles from "./run-view.css" with { type: "text" };
 import { Alert } from "../../ds/Alert";
 import { Button } from "../../ds/Button";
@@ -79,6 +80,39 @@ export function ArtifactText({ runId, artifact, revision, fetchText = defaultFet
   return <pre className="rv-spec" tabIndex={0} aria-label={artifact.label}>{state.text}</pre>;
 }
 
+/** Whether the canvas project is open in the service: false only when the list was read and does not hold it. An unreadable list leaves the link enabled. */
+export function canvasIsClosed(projects: readonly { id: string }[] | null, id: string): boolean {
+  return projects !== null && !projects.some(p => p.id === id);
+}
+
+/** Slow fallback read of a linked canvas, in case an event was missed. */
+export const CANVAS_FALLBACK_MS = 30_000;
+
+/** The newest canvas event of the project the card links to (comment and project events carry their project in `id`). */
+export function canvasEventSeq(events: readonly { seq: number; type: string; data?: unknown }[] | undefined, id: string | undefined): number {
+  if (!id || !events) return 0;
+  const mentions = (data: unknown): boolean => JSON.stringify(data ?? "").includes(id);
+  return Math.max(0, ...events.filter(e => (e.type === "canvas_comment" || e.type === "canvas_project") && mentions(e.data)).map(e => e.seq));
+}
+
+function useCanvasState(api: BrowserApi, id: string | undefined): { closed: boolean; revisionPending: boolean } {
+  const [state, setState] = useState({ closed: false, revisionPending: false });
+  const [tick, setTick] = useState(0);
+  const { state: app } = useContext(TaskContext);
+  const eventSeq = canvasEventSeq(app.canvas, id);
+  useEffect(() => {
+    if (!id) return;
+    let live = true;
+    api.call<{ run?: { revisionPending?: boolean } | null }>("canvas.project.get", { id })
+      .then(result => { if (live) setState({ closed: false, revisionPending: result?.run?.revisionPending === true }); })
+      .catch(error => { if (live) setState({ closed: typeof error === "object" && error !== null && (error as { code?: unknown }).code === "not_found", revisionPending: false }); });
+    return () => { live = false; };
+  }, [api, id, tick, eventSeq]);
+  // The canvas says when something changed (comment and project events); a slow read is only a fallback for a missed one.
+  useEffect(() => { if (!id) return; const timer = setInterval(() => setTick(n => n + 1), CANVAS_FALLBACK_MS); return () => clearInterval(timer); }, [id]);
+  return state;
+}
+
 /** One question, drawn by the shared form (queue, run view and Live board look the same). */
 export function RunQuestionCard({ question, canAnswer, api, onAnswered, onConflict, artifactLabel, attentionItem }: {
   question: RunQuestionView;
@@ -91,11 +125,13 @@ export function RunQuestionCard({ question, canAnswer, api, onAnswered, onConfli
   attentionItem?: AttentionItem;
 }) {
   const runner = useActions();
+  const canvas = useCanvasState(api, question.link?.canvas);
   const form: QuestionFormQuestion = {
     id: question.id, runId: question.runId, text: question.text, answerType: question.answerType, rev: question.rev,
     ...(question.options ? { options: question.options } : {}),
     ...(question.recommended ? { recommended: question.recommended } : {}),
     ...(question.artifact ? { artifact: { id: question.artifact.id, label: question.artifact.label ?? artifactLabel } } : {}),
+    ...(question.link ? { link: { canvas: question.link.canvas, ...(canvas.closed ? { closed: true } : {}), ...(canvas.revisionPending ? { revisionPending: true } : {}) } } : {}),
     ...(question.suggestedAnswer ? { suggestedAnswer: question.suggestedAnswer } : {}),
   };
   const submit = async (input: { answer: string; note?: string; expect_rev: number }) => {

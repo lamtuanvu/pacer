@@ -18,6 +18,9 @@ import {
 } from "./question-schema";
 import { directInputAvailable } from "../session/send";
 import type { GenerateStep, HumanStep } from "./schema";
+import { resolveTemplateText } from "./template";
+import { addRevisionNote, soleAuthorOf } from "../canvas/run-link";
+import { deliverDeps, sendThreads } from "../canvas/deliver";
 import type { EngineDeps } from "./engine";
 import {
   answerQuestionRecord,
@@ -27,6 +30,7 @@ import {
   getQuestion,
   getRun,
   insertQuestion,
+  latestStepResults,
   listQuestions,
   liveRuns,
   rootRunId,
@@ -310,6 +314,20 @@ export async function askQuestion(ctx: Ctx, raw: AskQuestionInput): Promise<Ques
   return q;
 }
 
+/** What a canvas project id looks like (the canvas store's `cnv_` ids). The frame checks the shape only; whether the project is open is the client's business. */
+const CANVAS_ID = /^cnv_[A-Za-z0-9]{1,64}$/;
+
+/** The step's `question.link`, its template resolved against the run's step results. A value that is not a canvas id fails the step start. */
+function resolveQuestionLink(ctx: Ctx, run: RunRow, stepId: string, stepDef: HumanStep, branch?: string): { canvas: string } | undefined {
+  const template = stepDef.question.link?.canvas;
+  if (template === undefined) return undefined;
+  const canvas = resolveTemplateText(template, { brief: run.brief, steps: latestStepResults(ctx, run.id), ...(branch ? { branch } : {}) });
+  if (canvas === undefined || !CANVAS_ID.test(canvas)) {
+    throw new CoreError("invalid_input", `step '${stepId}': question.link.canvas resolves to ${JSON.stringify((canvas ?? "").slice(0, 80))}, which is not a canvas project id (cnv_...)`);
+  }
+  return { canvas };
+}
+
 /** Raise the structured question for a waiting human step (same transaction as the row). */
 export function raiseHumanStepQuestion(
   ctx: Ctx,
@@ -324,13 +342,16 @@ export function raiseHumanStepQuestion(
   const answerer = canAutoDecide(root, stepId, stepDef) ? "orchestrator" : "person";
   const answerType = stepDef.question.kind as QuestionAnswerType;
   const options = stepDef.question.options?.map(value => ({ value }));
+  const link = resolveQuestionLink(ctx, run, stepId, stepDef, branch);
+  const text = withLastRoundNote(ctx, run, stepId, stepDef.question.text, stepDef.question.kind);
   const q = insertQuestion(ctx, {
     runId: run.id,
     stepId,
     attempt,
     ...(branch ? { branch } : {}),
+    ...(link ? { link } : {}),
     askerKind: "human_step",
-    text: stepDef.question.text,
+    text,
     answerType,
     ...(options && options.length > 0 ? { options } : {}),
     blocks: "step",
@@ -338,6 +359,17 @@ export function raiseHumanStepQuestion(
   });
   void publishQuestionEntity(ctx, q);
   return q;
+}
+
+/** A step that a back edge returns to, at that edge's loop limit, says so: another trip around the loop would end the run. */
+function withLastRoundNote(ctx: Ctx, run: RunRow, stepId: string, text: string, kind: string): string {
+  const def = getDefinition(ctx, `${run.workflow}@${run.version}`) ?? getDefinition(ctx, run.workflow);
+  const exhausted = (def?.edges ?? []).filter(e => e.to === stepId && e.maxLoops !== undefined && (run.loops[`${e.from}->${e.to}`] ?? 0) >= e.maxLoops);
+  if (!exhausted.length) return text;
+  const note = kind === "approve_revise"
+    ? "This is the last round: another revise is not allowed and would end the run as failed. Approve to finish."
+    : "This is the last round: taking the loop again would end the run as failed.";
+  return `${text} ${note}`.slice(0, 1000);
 }
 
 const APPROVAL_TEXT_CAP = 1000;
@@ -402,6 +434,24 @@ export function raiseMissingApprovalQuestions(ctx: Ctx): number {
   return raised;
 }
 
+/** A revise answer with a note, on a question linked to a canvas project: the note becomes a project thread when the person left no comment, so the revising agent
+ *  reads one place. The note is also in the step result, so a failure here (project closed, folder gone) loses nothing. */
+function noteRevisionOnCanvas(ctx: Ctx, q: QuestionRow, answer: string, note: string | undefined, answeredBy: string, spawn?: SpawnRunner): void {
+  if (!q.link || answer !== "revise" || !note?.trim()) return;
+  try {
+    const thread = addRevisionNote(ctx, q.link.canvas, note.trim(), answeredBy);
+    // A note anchored in one author's own view goes to that task now, as the person's comment, through the ordinary comment delivery. With several
+    // authors the person has not chosen one: the thread stays a draft for them to send.
+    if (thread?.anchor.view.startsWith("task:") && soleAuthorOf(ctx, q.link.canvas) === thread.anchor.view.slice("task:".length)) {
+      void sendThreads(ctx, q.link.canvas, [thread.id], deliverDeps({ caller: "human", startTasks: true, ...(spawn ? { spawnRunner: spawn } : {}) })).catch(error => {
+        console.warn(`pacer: question ${q.id}: the revise note was not delivered: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    }
+  } catch (error) {
+    console.warn(`pacer: question ${q.id}: the revise note could not be added to canvas ${q.link.canvas}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 /** Mark the open human-step question answered (run.answer / run.decide path). */
 export function resolveHumanStepQuestion(
   ctx: Ctx,
@@ -412,6 +462,7 @@ export function resolveHumanStepQuestion(
   answeredBy: string,
   branch?: string,
   note?: string,
+  spawn?: SpawnRunner,
 ): QuestionRow | null {
   const open = listQuestions(ctx, runId, "open").filter(q =>
     q.askerKind === "human_step"
@@ -429,6 +480,7 @@ export function resolveHumanStepQuestion(
   });
   completeWakeupRef(ctx, runId, "question", q.id);
   completeWakeupRef(ctx, runId, "question", stepWakeRef(runId, stepId, attempt));
+  noteRevisionOnCanvas(ctx, q, answer, note, answeredBy, spawn);
   void publishQuestionEntity(ctx, answered);
   return answered;
 }

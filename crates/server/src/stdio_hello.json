@@ -180,6 +180,7 @@
       "canvas.kind.disable",
       "canvas.kind.enable",
       "canvas.kind.list",
+      "canvas.kind.start",
       "canvas.project.close",
       "canvas.project.create",
       "canvas.project.export",

@@ -4,7 +4,7 @@
 import type { Database, SQLQueryBindings } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { readTask, taskDatabase } from "../tasks/store";
-import { fanoutAttempt } from "./fanout";
+import { fanoutAttempt, speaksFor } from "./fanout";
 export { fanoutAttempt };
 import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
@@ -243,6 +243,8 @@ export function workflowDatabase(ctx: Ctx): Database {
         answered_at REAL
       );
     `);
+    // A question may point at a canvas project (`link`): additive, null for every existing question.
+    if (!db.query<{ name: string }, []>("PRAGMA table_info(workflow_questions)").all().some(c => c.name === "link_canvas")) db.exec("ALTER TABLE workflow_questions ADD COLUMN link_canvas TEXT NULL");
     db.exec("CREATE INDEX IF NOT EXISTS workflow_questions_run ON workflow_questions(run_id, created_at, id)");
     db.exec("CREATE INDEX IF NOT EXISTS workflow_questions_open ON workflow_questions(run_id) WHERE status = 'open'");
     // Phase 5: step artifact metadata (blobs live under PACER_HOME/runs/<id>/artifacts/).
@@ -1808,6 +1810,17 @@ export function stepsOfRun(ctx: Ctx, runId: string): StepRow[] {
   return workflowDatabase(ctx).query<StepDbRow, [string]>("SELECT * FROM workflow_steps WHERE run_id = ? ORDER BY started_at, step_id, attempt, branch").all(runId).map(stepFromRow);
 }
 
+/** The result each step speaks with, by step id: the template scope of `{{steps.<id>.result}}`. */
+export function latestStepResults(ctx: Ctx, runId: string): Record<string, { result?: unknown }> {
+  const latest = new Map<string, StepRow>();
+  for (const row of stepsOfRun(ctx, runId)) {
+    if (row.result === undefined) continue;
+    const prior = latest.get(row.stepId);
+    if (!prior || speaksFor(row, prior)) latest.set(row.stepId, row);
+  }
+  return Object.fromEntries([...latest].map(([id, row]) => [id, { result: row.result }]));
+}
+
 export function stepByTask(ctx: Ctx, taskId: string): StepRow | null {
   const row = workflowDatabase(ctx).query<StepDbRow, [string]>("SELECT * FROM workflow_steps WHERE task_id = ?").get(taskId);
   return row ? stepFromRow(row) : null;
@@ -2155,6 +2168,8 @@ export interface QuestionRow {
   recommended?: string;
   blocks: QuestionBlocks;
   artifact?: string;
+  /** The canvas project this question points at; the frame carries it and the client opens it. */
+  link?: { canvas: string };
   answerer: QuestionAnswerer;
   chain: QuestionAnswerer[];
   suggested?: string;
@@ -2179,6 +2194,7 @@ export type NewQuestion = {
   recommended?: string;
   blocks: QuestionBlocks;
   artifact?: string;
+  link?: { canvas: string };
   answerer: QuestionAnswerer;
   chain?: QuestionAnswerer[];
   suggested?: string;
@@ -2198,6 +2214,7 @@ interface QuestionDbRow {
   recommended: string | null;
   blocks: string;
   artifact: string | null;
+  link_canvas?: string | null;
   answerer: string;
   chain: string;
   suggested: string | null;
@@ -2259,6 +2276,7 @@ function questionFromRow(row: QuestionDbRow): QuestionRow {
   if (options) out.options = options;
   if (row.recommended) out.recommended = row.recommended;
   if (row.artifact) out.artifact = row.artifact;
+  if (row.link_canvas) out.link = { canvas: row.link_canvas };
   if (row.suggested) out.suggested = row.suggested;
   if (row.answer != null) out.answer = row.answer;
   if (row.answered_by) out.answeredBy = row.answered_by;
@@ -2288,13 +2306,14 @@ export function insertQuestion(ctx: Ctx, input: NewQuestion): QuestionRow {
   if (input.options) row.options = input.options;
   if (input.recommended) row.recommended = input.recommended;
   if (input.artifact) row.artifact = input.artifact;
+  if (input.link) row.link = input.link;
   if (input.suggested) row.suggested = input.suggested;
   workflowDatabase(ctx).query(
     `INSERT INTO workflow_questions(
       id, run_id, step_id, attempt, branch, asker_task_id, asker_kind, text, answer_type,
-      options, recommended, blocks, artifact, answerer, chain, suggested, answer, answered_by,
+      options, recommended, blocks, artifact, link_canvas, answerer, chain, suggested, answer, answered_by,
       status, rev, created_at, answered_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, NULL)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, NULL)`,
   ).run(
     row.id,
     row.runId,
@@ -2309,6 +2328,7 @@ export function insertQuestion(ctx: Ctx, input: NewQuestion): QuestionRow {
     row.recommended ?? null,
     row.blocks,
     row.artifact ?? null,
+    row.link?.canvas ?? null,
     row.answerer,
     JSON.stringify(row.chain),
     row.suggested ?? null,
@@ -2325,6 +2345,15 @@ export function getQuestion(ctx: Ctx, id: string): QuestionRow | null {
     "SELECT * FROM workflow_questions WHERE id = ?",
   ).get(id);
   return row ? questionFromRow(row) : null;
+}
+
+/** The open questions on live runs that point at a canvas project, oldest first. Cheap: one indexed-by-status read. Missing workflow tables give none. */
+export function openQuestionsLinkedTo(ctx: Ctx, canvas: string): QuestionRow[] {
+  if (!workflowSchemaPresent(ctx)) return [];
+  return workflowDatabase(ctx).query<QuestionDbRow, [string]>(
+    `SELECT q.* FROM workflow_questions q JOIN workflow_runs r ON r.id = q.run_id
+     WHERE q.link_canvas = ? AND q.status = 'open' AND r.status IN ('running', 'waiting') ORDER BY q.created_at, q.id`,
+  ).all(canvas).map(questionFromRow);
 }
 
 export function listQuestions(ctx: Ctx, runId: string, status?: QuestionStatus): QuestionRow[] {

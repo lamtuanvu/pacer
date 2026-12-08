@@ -29443,6 +29443,7 @@
     "canvas.kind.list",
     "canvas.kind.enable",
     "canvas.kind.disable",
+    "canvas.kind.start",
     "plugin.tool.list",
     "plugin.tool.call",
     "plugin.command.run",

@@ -36,6 +36,8 @@ export interface KindInfo {
   /** Names of the skills the plugin installs, and whether each is in a connected harness now. */
   skills: { name: string; installed: boolean }[];
   startWorkflow?: string;
+  /** The workflow for each variant count the person can pick (`startWorkflow` is the default). */
+  startVariants?: Record<string, string>;
   handoffTool?: string;
 }
 
@@ -67,6 +69,7 @@ function describe(ctx: Ctx, manifest: PluginManifest, state: string): KindInfo {
     commands: enabled ? (manifest.contributes.commands ?? []).map(command => command.name) : [],
     skills: (manifest.contributes.agentSkill?.skills ?? []).map(skill => ({ name: installedSkillName(manifest.id, skill.name), installed: skillInstalled(ctx, installedSkillName(manifest.id, skill.name)) })),
     ...(kind.startWorkflow ? { startWorkflow: kind.startWorkflow } : {}),
+    ...(kind.startVariants ? { startVariants: { ...kind.startVariants } } : {}),
     ...(kind.handoffTool ? { handoffTool: kind.handoffTool } : {}),
   };
 }
@@ -82,6 +85,12 @@ function find(ctx: Ctx, kind: string) {
   if (!found.length) throw new CoreError("not_found", `no plugin offers the canvas kind ${kind}`, "pacer canvas kinds lists them");
   // Two plugins of one kind: the first by plugin id answers, as for checks.
   return found[0]!;
+}
+
+/** The kind as listed, for a start: the person may start its workflow only while it is on. */
+export function kindForStart(ctx: Ctx, kind: string): KindInfo {
+  const { manifest, state } = find(ctx, kind);
+  return describe(ctx, manifest, state);
 }
 
 export interface KindPreview extends KindInfo {

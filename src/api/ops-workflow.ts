@@ -172,6 +172,39 @@ function engineDeps(deps: OpDeps): { deps: EngineDeps; spawn?: SpawnRunner } {
   };
 }
 
+/** What run.start does, for the operations that start a run on a person's behalf (a canvas kind's workflow). */
+export async function startRunForCaller(
+  ctx: Ctx,
+  p: { workflow: string; repo: string; brief: string; title?: string | undefined; priority?: string | undefined; publish?: "draft" | undefined },
+  deps: OpDeps,
+): Promise<RunRow> {
+  assertPersonCaller(ctx);
+  const { deps: engine, spawn } = engineDeps(deps);
+  // Ownership comes from the caller identity, never from request fields. Human
+  // and identified external participants keep their id; any other caller gets
+  // an explicit non-human `unknown:<id>` so new runs never leave origin NULL
+  // (NULL identifies a pre-upgrade run, which stays human-owned).
+  const caller = callerParticipant(ctx, {
+    appAuthenticated: deps.appAuthenticated,
+    participant: deps.participant ?? localHuman(ctx),
+  }).id;
+  const origin = caller === "human" || caller.startsWith("external:")
+    ? caller
+    : `unknown:${caller}`;
+  // The engine publishes the run entity: on creation, on a failed start and on
+  // every status change it makes.
+  // Return the store row (same shape as run.list); run.get adds the orchestrator block.
+  return startRun(ctx, {
+    workflow: p.workflow,
+    repo: p.repo,
+    brief: p.brief,
+    origin,
+    ...(p.title ? { title: p.title } : {}),
+    ...(p.priority ? { priority: p.priority as RunPriority } : {}),
+    ...(p.publish ? { publish: p.publish } : {}),
+  }, spawn, engine);
+}
+
 /** Parses a source and runs structural validation, so callers see every error at once.
  *  Parse and validate both check the shape, so identical errors are reported once. */
 function definitionErrors(sourceText: string): { def?: WorkflowDef; errors: WorkflowError[] } {
@@ -228,33 +261,7 @@ export const workflowOps: Record<string, OpDef> = {
       priority: z.enum(RUN_PRIORITIES).optional(),
       publish: z.literal("draft").optional(),
     }),
-    handler: async (ctx, p, deps) => {
-      assertPersonCaller(ctx);
-      const { deps: engine, spawn } = engineDeps(deps);
-      // Ownership comes from the caller identity, never from request fields. Human
-      // and identified external participants keep their id; any other caller gets
-      // an explicit non-human `unknown:<id>` so new runs never leave origin NULL
-      // (NULL identifies a pre-upgrade run, which stays human-owned).
-      const caller = callerParticipant(ctx, {
-        appAuthenticated: deps.appAuthenticated,
-        participant: deps.participant ?? localHuman(ctx),
-      }).id;
-      const origin = caller === "human" || caller.startsWith("external:")
-        ? caller
-        : `unknown:${caller}`;
-      // The engine publishes the run entity: on creation, on a failed start and on
-      // every status change it makes.
-      // Return the store row (same shape as run.list); run.get adds the orchestrator block.
-      return startRun(ctx, {
-        workflow: p.workflow,
-        repo: p.repo,
-        brief: p.brief,
-        origin,
-        ...(p.title ? { title: p.title } : {}),
-        ...(p.priority ? { priority: p.priority as RunPriority } : {}),
-        ...(p.publish ? { publish: p.publish } : {}),
-      }, spawn, engine);
-    },
+    handler: (ctx, p, deps) => startRunForCaller(ctx, p, deps),
   }),
   "run.get": op({
     description: "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. A step whose task recorded a tool route includes additive `routing` `{ chosen, why, missing, qualified }`. Person, a live run grant (own tree), or a resolved run participant. Another run is included only when the reader's messaging policy and that run's tree or project policy both allow run_peer. The project key is the one stored on the run at creation (`projectKey`, or `unresolved`). The read uses only that stored key and does not probe the checkout. An unresolved reader or destination, including a run with no stored key, is denied fail-closed instead of the global rules; the error stays `unknown run <id>` with hint `Cross-run read denied: project identity is unresolved`. The decision log is included only for the person.",

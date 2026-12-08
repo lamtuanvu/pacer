@@ -1474,6 +1474,8 @@ a.pc-btn--primary:hover{color:var(--ink-on-ink)}
 .pc-question-form__title{margin:0;font-family:var(--font-sans);font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight);letter-spacing:var(--type-headline-tracking)}
 .pc-question-form__note{display:block;color:var(--ink-muted);font-family:var(--font-sans);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
 .pc-question-form__artifact{margin:0}
+.pc-question-form__link{margin:0}
+.pc-question-form__link-off{color:var(--ink-muted);cursor:not-allowed}
 .pc-question-form__multi{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-2)}
 .pc-question-form__actions{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:center}
 .pc-question-form__submit-hint{color:var(--ink-muted);font-family:var(--font-sans);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}

@@ -37,8 +37,13 @@ export interface QuestionFormQuestion {
   options?: { value: string; note?: string }[];
   recommended?: string;
   artifact?: { id: string; label?: string };
+  /** A canvas project the question points at. `closed` is set by the screen when it knows the project is not open: the link is then disabled. */
+  link?: { canvas: string; closed?: boolean; revisionPending?: boolean };
   suggestedAnswer?: string;
 }
+
+export const CANVAS_NOT_OPEN = "This canvas is not open";
+export const REVISION_IN_PROGRESS = "Revision in progress";
 
 export interface QuestionFormProps {
   question: QuestionFormQuestion;
@@ -118,8 +123,10 @@ export function QuestionForm({ question, context, canAnswer = true, busy = false
   // A joined multi answer over the cap is refused, never cut: a cut would send a different answer.
   const answerTooLong = question.answerType === "multi"
     && encodeMultiAnswer(options, multi).length > QUESTION_ANSWER_MAX;
+  // Approval waits while the author is still answering the person's comments.
+  const approvalWaits = !!question.link?.revisionPending && single.toLowerCase() === "approve" && question.answerType === "approve_revise";
   const canSubmit = (() => {
-    if (!canAnswer || submitting || busy || conflict || !noteReady || answerTooLong) return false;
+    if (!canAnswer || submitting || busy || conflict || !noteReady || answerTooLong || approvalWaits) return false;
     if (question.answerType === "text") return text.trim().length > 0;
     if (question.answerType === "multi") return multi.length > 0;
     if (question.answerType === "single" || question.answerType === "yes_no" || question.answerType === "approve_revise") {
@@ -130,6 +137,7 @@ export function QuestionForm({ question, context, canAnswer = true, busy = false
   /** Visible reason when Submit is disabled for incomplete input (UI-13). */
   const submitHint = (() => {
     if (!canAnswer || submitting || busy || conflict) return null;
+    if (approvalWaits) return "Approval waits until the author has answered the comments";
     if (needsNote && note.trim().length === 0) return "Add a revision note to submit";
     if (question.answerType === "text" && text.trim().length === 0) return "Write an answer to submit";
     if (question.answerType === "multi" && multi.length === 0) return "Choose at least one option";
@@ -219,6 +227,15 @@ export function QuestionForm({ question, context, canAnswer = true, busy = false
           <a className="pc-inline-link" href={`#/runs/${encodeURIComponent(question.runId)}?artifact=${encodeURIComponent(question.artifact.id)}`}>
             {question.artifact.label ?? "Open artifact"}
           </a>
+        </p>
+      ) : null}
+
+      {question.link ? (
+        <p className="pc-question-form__link">
+          {question.link.closed
+            ? <><span className="pc-question-form__link-off" aria-disabled="true">Open canvas</span> <span className="pc-question-form__note">{CANVAS_NOT_OPEN}</span></>
+            : <a className="pc-inline-link" href={`#/canvas/${encodeURIComponent(question.link.canvas)}`}>Open canvas</a>}
+          {question.link.revisionPending ? <> <Pill tone="info">{REVISION_IN_PROGRESS}</Pill></> : null}
         </p>
       ) : null}
 

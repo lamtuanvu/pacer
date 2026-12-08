@@ -209,6 +209,7 @@ pub const V3_ONLY_OPS: &[&str] = &[
     "canvas.finding.list",
     "canvas.check.run",
     "canvas.kind.list",
+    "canvas.kind.start",
     "canvas.kind.enable",
     "canvas.kind.disable",
     "plugin.tool.list",
