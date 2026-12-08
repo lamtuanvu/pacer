@@ -1,297 +1,46 @@
-import { platform } from "../../platform";
-import { useWorkspaceKey, useWorkspaceState, useViewActive } from '../../workspace/state';
-import { agentKey, markAgent } from "../../../../src/view-model/agents";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { AssistantScope, TurnView } from "../../../../src/assistant/types";
-import { ApiError } from "../../data/api";
-import { keys } from "../../keys/instance";
-import { AuroraAvatar, AuroraLauncher, AuroraSheet, Thinking } from "../../ds/AuroraSheet";
-import { Alert } from "../../ds/Alert";
-import { Button, ButtonLink, IconButton } from "../../ds/Button";
-import { ChoicePicker } from "../../ds/ChoicePicker";
-import { Disclosure, TextInput } from "../../ds/Controls";
-import { Prose } from "../../ds/Prose";
+import { useRef } from "preact/hooks";
+import { createPortal } from "preact/compat";
+import { AuroraLauncher, AuroraSheet } from "../../ds/AuroraSheet";
+import { IconButton } from "../../ds/Button";
 import { DensityContext } from "../../ds/Density";
-import { useDialogs } from "../../ds/useDialogs";
-import { useTaskContext, TaskContext } from "../../screens/task-shared";
-import { AgentMark } from "../../ds/AgentMark";
-import { askModeCheckCopy, assistantCliName, executorSetupToolsCopy, isAskModeCheckReason, type AssistantCli } from "../../../../src/view-model/copy";
-import { usageView } from "../../../../src/view-model/usage";
-import { assistantPreferences, watchAssistantPreferences, assistantEntry } from "../assistant-entry";
-import { ComposerMenu } from "./ComposerMenu";
-import { ActionCardView } from "./ActionCardView";
-import { confirmExecutorTrust } from "./executor-trust";
-import { type ScopeChoice, defaultScope, parseFrames, requestId, scopeChoices } from "./model";
+import { Icon } from "../../ds/icons";
+import { AppButtonLink } from "../../navigation";
+import { hrefFor, routes, type Route } from "../../router";
+import { AssistantScreen } from "../../screens/assistant/AssistantScreen";
+import { ChatsMenu } from "./ChatsMenu";
+import { ChatMessages, suggestions } from "./ChatMessages";
+import { Composer } from "./Composer";
+import { useAssistant } from "./engine";
 
-interface Status { available: boolean; configured: boolean; account?: string; cli?: AssistantCli; reason?: string; hint?: string }
-interface Pending { question: string; status: string; partial: string }
-
-const SUGGESTIONS = ["What needs me today?", "Summarise today’s dispatch", "How much of my week is left?"];
 const isMac = () => typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
-/** Reads the per-turn SSE stream until it ends. Rejects when streaming is unavailable, so the caller can poll instead. */
-async function follow(turnId: string, onFrame: (frame: ReturnType<typeof parseFrames>["frames"][number]) => void, signal: AbortSignal): Promise<void> {
-  const response = await platform.request(`/v3/assistant/turns/${encodeURIComponent(turnId)}/stream`, { credentials: "same-origin", signal });
-  if (!response.ok || !response.body) throw new Error("no stream");
-  const reader = response.body.getReader(), decoder = new TextDecoder();
-  let buffer = "", done = false;
-  while (!done) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    buffer += decoder.decode(chunk.value, { stream: true });
-    const parsed = parseFrames(buffer);
-    buffer = parsed.rest;
-    for (const frame of parsed.frames) { onFrame(frame); if ("done" in frame) done = true; }
-  }
-}
-
+/** The assistant: one engine, drawn as the sheet over every page or, on `#/assistant`, as the full view in the page itself. */
 export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTask }: {
-  route: { name: string; id?: string }; narrow: boolean; repo: string | null; repoLabel: string | null; onNewTask: () => void;
+  route: Route; narrow: boolean; repo: string | null; repoLabel: string | null; onNewTask: () => void;
 }) {
-  const context = useTaskContext();
-  const api = context?.api;
-  const layer = useRef<HTMLDivElement>(null);
-  const [preferences, setPreferences] = useState(assistantPreferences);
-  useEffect(() => watchAssistantPreferences(() => setPreferences(assistantPreferences())), []);
-  const [status, setStatus] = useState<Status | null>(null);
-  const [open, setOpen] = useState(false);
-  const [turns, setTurns] = useState<TurnView[]>([]);
-  const [conversationId, setConversationId] = useState<string | undefined>();
-  const [pending, setPending] = useState<Pending | null>(null);
-  const [text, setText] = useWorkspaceState(useWorkspaceKey(undefined, "assistant"), "draft:assistant", "");
-  const [notice, setNotice] = useState<string | null>(null);
-  const [scopeValue, setScopeValue] = useState("dispatch");
-  const [maximized, setMaximized] = useState(false);
-  // Counts questions sent, so the log returns to the newest message even when the reader had scrolled up.
-  const [sent, setSent] = useState(0);
-  const scopeButton = useRef<HTMLButtonElement>(null), turnRef = useRef<string | null>(null), abort = useRef<AbortController | null>(null), loaded = useRef(false);
-  const taskId = route.name === "sessions" && route.id ? route.id : null;
-  const choices: ScopeChoice[] = useMemo(() => scopeChoices({ taskId, repo, repoLabel }), [taskId, repo, repoLabel]);
-  const scope: AssistantScope = (choices.find(c => c.value === scopeValue) ?? choices[choices.length - 1]!).scope;
-
-  const refresh = useCallback(async () => {
-    if (!api) return;
-    try { const next = await api.call<Status>("assistant.status", {}); setStatus(next); assistantEntry.setAvailable(next.available); }
-    catch { setStatus(null); assistantEntry.setAvailable(false); }
-  }, [api]);
-  useEffect(() => { void refresh(); const t = setInterval(() => { if (typeof document !== "undefined" && document.visibilityState !== "visible") return; void refresh(); }, 60_000); const onVisibility = () => { if (document.visibilityState === "visible") void refresh(); }; if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility); return () => { clearInterval(t); if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility); }; }, [refresh]);
-
-  const toggle = useCallback((next?: boolean) => setOpen(o => next ?? !o), []);
-  useEffect(() => {
-    if (!open) return;
-    void refresh();
-    setScopeValue(previous => defaultScope(choices, previous));
-    if (loaded.current || !api) return;
-    loaded.current = true;
-    // History is kept in the service, so every window shows the same conversation.
-    void api.call<{ conversations: { id: string }[] }>("assistant.conversations", { limit: 1 }).then(async list => {
-      const id = list.conversations[0]?.id;
-      if (!id) return;
-      const conversation = await api.call<{ turns: TurnView[] }>("assistant.conversation", { id });
-      setConversationId(id); setTurns(conversation.turns.filter(t => t.state !== "running"));
-    }).catch(() => undefined);
-  }, [open]);
-
-  const send = useCallback(async (question: string, o: { newConversation?: boolean } = {}) => {
-    const asked = question.trim();
-    if (!asked || pending || !api || !context?.state.connected || !status?.available) return;
-    setNotice(null);
-    if (o.newConversation) { setTurns([]); setConversationId(undefined); }
-    setPending({ question: asked, status: "Thinking…", partial: "" }); setSent(n => n + 1);
-    try {
-      const started = await api.call<{ conversationId: string; turnId: string }>("assistant.ask", { ...(o.newConversation ? {} : { conversationId }), text: asked, scope, requestId: requestId() });
-      setText(""); setConversationId(started.conversationId); turnRef.current = started.turnId;
-      abort.current = new AbortController();
-      await follow(started.turnId, frame => {
-        if ("status" in frame) setPending(p => p && { ...p, status: frame.status });
-        else if ("delta" in frame) setPending(p => p && { ...p, partial: p.partial + frame.delta });
-      }, abort.current.signal).catch(async () => {
-        // No stream: read the turn until it settles.
-        for (let i = 0; i < 180; i++) { const t = await api.call<TurnView>("assistant.turn", { turnId: started.turnId }); if (t.state !== "running") return; await new Promise(r => setTimeout(r, 700)); }
-      });
-      const turn = await api.call<TurnView>("assistant.turn", { turnId: started.turnId });
-      setTurns(t => [...t, turn]);
-    } catch (error) {
-      setNotice(error instanceof ApiError ? (error.hint ? `${error.message} ${error.hint}` : error.message) : "The assistant could not be reached. Try again.");
-    } finally { setPending(null); turnRef.current = null; abort.current = null; void refresh(); }
-  }, [api, conversationId, pending, scope, refresh, status?.available, context?.state.connected]);
-
-  const stop = () => { if (turnRef.current) void api?.call("assistant.cancel", { turnId: turnRef.current }).catch(() => undefined); };
-  const sendRef = useRef(send); sendRef.current = send;
-  useEffect(() => assistantEntry.listen(request => {
-    setOpen(true);
-    if (request.text) void sendRef.current(request.text, { newConversation: request.newConversation });
-    else if (request.newConversation) { setTurns([]); setConversationId(undefined); }
-  }), []);
-  useEffect(() => {
-    const off = keys.register({ keys: "Ctrl-j", label: "Ask pacer", scope: "global", allowInControl: false, run: () => toggle() });
-    // The key registry ignores the Command key, so ⌘J is handled here.
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && open && !event.defaultPrevented && !document.querySelector("dialog[open]")) { event.preventDefault(); setOpen(false); return; }
-      if (event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "j" && !event.defaultPrevented) { event.preventDefault(); toggle(); }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => { off(); window.removeEventListener("keydown", onKey); };
-  }, [toggle, open]);
-
-  const available = status?.available === true;
-  const setup = status?.configured === false;
-  useEffect(() => {
-    if (!open) return;
-    // Status may arrive after opening. Focus a usable target for each state, after the sheet's own open effect.
-    const frame = requestAnimationFrame(() => {
-      const selector = setup ? "[data-assistant-setup]" : available ? '[data-autofocus]' : '[data-assistant-refusal]';
-      layer.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [open, setup, available]);
-  const onNewTaskRef = useRef(onNewTask); onNewTaskRef.current = onNewTask;
-  // The service pushes live updates that re-render the whole app; rebuild (and re-parse) the conversation only when it changes.
-  const conversation = useMemo(() => {
-    if (!api) return null;
-    const call = <T,>(op: string, params: unknown) => api.call<T>(op, params);
-    return turns.map(turn => <TurnRows key={turn.id} turn={turn} call={call} onNewTask={goal => { saveDraft(goal, turn); onNewTaskRef.current(); }} reload={async () => {
-      const c = await api.call<{ turns: TurnView[] }>("assistant.conversation", { id: turn.conversationId }); setTurns(c.turns.filter(t => t.state !== "running"));
-    }} />);
-  }, [turns, api]);
-  if (!api) return null;
-  const hasCard = turns.some(t => t.cards.some(c => c.state === "pending" || c.state === "stale"));
-  const account = status?.account ?? "";
-  const pickerOptions = choices.map(c => ({ value: c.value, label: account ? `${c.label} · ${account}` : c.label }));
+  const assistant = useAssistant({ route, repo, repoLabel, onNewTask });
+  const { layer, open, onPage, slot, setup, available, preferences, maximized, setMaximized, toggle } = assistant;
+  // Where "Back to sheet" returns: the last page that was not the full view.
+  const back = useRef(hrefFor(routes.dispatch(), route.query));
+  // The address changes a moment before the route does.
+  if (!onPage && !location.hash.startsWith("#/assistant")) back.current = location.hash || "#/";
+  if (!assistant.api) return null;
   return <DensityContext.Provider value={narrow ? "touch" : "compact"}><div ref={layer} data-setup={setup ? "true" : "false"} data-available={available ? "true" : "false"} data-still={preferences.stillAurora ? "true" : "false"} className={narrow ? "pc-aurora-layer pc-aurora-layer--narrow" : "pc-aurora-layer"}><div className="pc-assistant-positioner">
-    <AuroraSheet label="Assistant" autoScroll={available} followKey={sent} open={open} generating={!!pending} narrow={narrow} expanded={hasCard} maximized={maximized} onClose={() => toggle(false)}
+    {!onPage && <AuroraSheet label="Assistant" autoScroll={available} followKey={assistant.sent} open={open} generating={!!assistant.pending} narrow={narrow} expanded={assistant.hasCard} maximized={maximized} onClose={() => toggle(false)}
       restoreFocus={() => layer.current?.querySelector<HTMLElement>(".pc-aurora-launcher")}
       covers={() => layer.current?.closest(".pc-work-wrap")?.querySelector<HTMLElement>(":scope > .pc-work")}
       // The launcher hides while the sheet is open, so the sheet carries its own close control.
       header={<>
-        {!narrow && <IconButton icon={maximized ? "chevron-down" : "chevron-up"} size="sm" variant="quiet" aria-label={maximized ? "Restore assistant size" : "Expand assistant"} title={maximized ? "Restore size" : "Expand to full view"} onClick={() => setMaximized(m => !m)} />}
+        {!narrow && <IconButton icon={maximized ? "chevron-down" : "chevron-up"} size="sm" variant="quiet" aria-label={maximized ? "Restore assistant size" : "Expand assistant"} title={maximized ? "Restore size" : "Make the sheet taller"} onClick={() => setMaximized(m => !m)} />}
         <IconButton icon="close" size="sm" variant="quiet" aria-label="Close assistant" title={narrow ? undefined : `Close ${isMac() ? "⌘J" : "Ctrl J"}`} onClick={() => toggle(false)} />
       </>}
-      messages={setup ? <AssistantSetup api={api} refresh={refresh} /> : <>
-        {conversation}
-        {pending && <>
-          <div className="pc-aurora-msg">{pending.question}</div>
-          <div className="pc-aurora-reply" aria-hidden="true"><AuroraAvatar /><div className="pc-aurora-reply__body">{pending.partial ? <Prose text={pending.partial} /> : <Thinking label={pending.status} />}</div></div>
-        </>}
-        {notice && <Alert tone="error" title="The assistant could not answer">{notice}</Alert>}
-        {!available && <div id="assistant-unavailable-reason" data-assistant-refusal tabIndex={-1}><Alert tone="warning" title={status ? "The assistant is unavailable" : "Connecting to the assistant"}>{status
-          ? isAskModeCheckReason(status.reason)
-            ? <><p>{askModeCheckCopy(status.reason, status.cli)}{status.hint ? ` ${status.hint}` : ""}</p>{status.reason && <Disclosure summary="Technical details"><code className="pc-code-wrap">{status.reason}</code></Disclosure>}</>
-            : `${status.reason ?? "The assistant could not be reached."}${status.hint ? ` ${status.hint}` : ""}`
-          : "Waiting for the service. Try reopening the sheet if this continues."}</Alert></div>}
-      </>}
-      suggestions={!pending && available ? SUGGESTIONS.map(s => <Button key={s} size="sm" className="pc-aurora-chip" onClick={() => void send(s)}>{s}</Button>) : undefined}
-      composer={!setup && <form className="pc-aurora-composer" onSubmit={event => { event.preventDefault(); void send(text); }}>
-        <ComposerMenu sheetOpen={open} canStartNew={turns.length > 0 || !!conversationId} busy={!!pending} onNew={() => { setTurns([]); setConversationId(undefined); setNotice(null); }} onContext={() => scopeButton.current?.click()} />
-        {!context?.state.connected&&<span id="assistant-offline-reason" className="muted">Reconnecting… Send when pacer reconnects.</span>}<TextInput id="assistant-draft" disabled={!available} aria-describedby={!available?"assistant-unavailable-reason":undefined} data-autofocus value={text} aria-label="Ask pacer" placeholder="Ask about your tasks, dispatch or budget" onInput={event => setText(event.currentTarget.value)} />
-        <ChoicePicker ref={scopeButton} className="pc-aurora-scope" aria-label="Change context" value={choices.some(c => c.value === scopeValue) ? scopeValue : "dispatch"} options={pickerOptions} onValueChange={setScopeValue} />
-        {pending
-          ? <IconButton icon="end-session" size="sm" className="pc-aurora-send" variant="secondary" aria-label="Stop answer" onClick={stop} />
-          : <IconButton type="submit" icon="send" size="sm" className="pc-aurora-send" variant={hasCard ? "secondary" : "primary"} aria-label="Send" aria-describedby={!available?"assistant-unavailable-reason":!context?.state.connected?"assistant-offline-reason":undefined} disabled={!context?.state.connected || !available || !text.trim()} title={!context?.state.connected ? "Reconnecting… Send when pacer reconnects." : undefined} />}
-      </form>} />
-    {preferences.showButton && !open && <AuroraLauncher open={false} onClick={() => toggle()} shortcut={!narrow ? isMac() ? "⌘J" : "Ctrl J" : undefined} />}
-  </div></div></DensityContext.Provider>;
-}
-
-/** A New task card carries its request to the composer through the composer's own saved draft. */
-function saveDraft(goal: string, turn: TurnView): void {
-  const card = turn.cards.find(c => c.op === "dispatch.submit");
-  try {
-    const key = "pacer.delegate.v2", saved = JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, unknown>;
-    localStorage.setItem(key, JSON.stringify({ ...saved, goal, ...(typeof card?.params.repo === "string" ? { repo: card.params.repo } : {}) }));
-  } catch { /* the composer opens empty */ }
-}
-
-function TurnRows({ turn, call, onNewTask, reload }: { turn: TurnView; call: <T>(op: string, params: unknown) => Promise<T>; onNewTask: (goal: string) => void; reload: () => Promise<void> }) {
-  return <>
-    <div className="pc-aurora-msg">{turn.question}</div>
-    <div className="pc-aurora-reply"><AuroraAvatar /><div className="pc-aurora-reply__body">
-      {turn.state === "done" && turn.answer ? <Prose text={turn.answer} />
-        : turn.state === "cancelled" ? <p>Stopped.</p>
-        : <p>{turn.error ?? "The assistant could not answer."}</p>}
-      {turn.citations.length > 0 && <div className="pc-aurora-reply__actions">{turn.citations.map(c => <ButtonLink key={c.href} size="sm" href={c.href}>{c.label}</ButtonLink>)}</div>}
-      {turn.cards.map(card => <ActionCardView key={card.id} card={card} call={call} onNewTask={goal => onNewTask(goal)}
-        record={async (state, result) => { await call("assistant.card.record", { turnId: turn.id, cardId: card.id, state, ...(result ? { result } : {}) }); }}
-        onRefresh={async () => { await call("assistant.card.refresh", { turnId: turn.id, cardId: card.id }); await reload(); }} />)}
-    </div></div>
-  </>;
-}
-
-interface Candidate { runners?: { id: string }[]; account: string; backend?: "pacer" | "executor"; available?: boolean; liveTools?: boolean; cli?: AssistantCli; reason?: string; models: { id: string; name: string }[] }
-interface AccountDetail { name: string; label?: string; usage?: string; connection?: { base_url_host: string }; usageState?: import("../../../../src/types").UsageState }
-function AssistantSetup({ api, refresh }: { api: { call: <T>(op: string, params: unknown) => Promise<T> }; refresh: () => Promise<void> }) {
-  const dialogs = useDialogs();
-  const [accounts, setAccounts] = useState<(Candidate & { name: string; note: string; local: boolean })[] | null>(null);
-  const [error, setError] = useState<string | null>(null), [errorDetail, setErrorDetail] = useState<string | null>(null), [busy, setBusy] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let live = true;
-    void Promise.all([api.call<{ accounts: Candidate[] }>("assistant.candidates", {}), api.call<AccountDetail[]>("account.list", {})]).then(([candidates, details]) => {
-      if (!live) return;
-      setAccounts(candidates.accounts.map(candidate => {
-        const detail = details.find(row => row.name === candidate.account);
-        let location = "Endpoint";
-        try { const host = new URL(`http://${detail?.connection?.base_url_host ?? ""}`).hostname; location = ["localhost", "127.0.0.1", "[::1]"].includes(host) ? "on this Mac" : host; } catch { /* Older services may omit connection details. */ }
-        const local = location === "on this Mac" && detail?.usage === "unmetered";
-        // The account's one usage record, quoted through usageView (ADR 0030).
-        const view = usageView(detail?.usageState, Date.now() / 1000);
-        return { ...candidate, name: detail?.label ?? candidate.account, local, note: [candidate.models.map(model => model.name).join(", "), location, detail?.usage === "unmetered" ? "unmetered" : view.figure.endsWith("%") ? view.summaryUsed : detail?.usage ?? view.figure].join(" · ") };
-      }));
-    }).catch(() => { if (live) { setError("Could not load accounts. Try again."); setErrorDetail(null); } });
-    return () => { live = false; };
-  }, [api, attempt]);
-  // One row per account and backend: the same account can answer through pacer's agent and an agent CLI.
-  const rowKey = (row: Candidate) => `${row.backend ?? "pacer"}:${row.account}`;
-  const choose = async (row: Candidate) => {
-    if (busy) return;
-    setBusy(rowKey(row)); setError(null); setErrorDetail(null);
-    try {
-      const settings = await api.call<{ rev: number; backend?: string }>("assistant.settings.get", {});
-      // Same trust confirmation as Settings when switching onto an agent CLI.
-      if (row.backend === "executor" && settings.backend !== "executor" && !(await confirmExecutorTrust(dialogs.confirm, row.liveTools === true, row.cli))) return;
-      await api.call("assistant.settings.set", { account: row.account, backend: row.backend ?? "pacer", runner: null, expect_rev: settings.rev });
-      await refresh();
-    } catch (error) { setError(error instanceof Error ? error.message : "Could not save the assistant account."); }
-    finally { setBusy(null); }
-  };
-  // An agent CLI answers only after it passes the ask-mode check; run it from here, then reload the rows.
-  const check = async (row: Candidate) => {
-    if (busy) return;
-    setBusy(rowKey(row)); setError(null); setErrorDetail(null);
-    try {
-      const result = await api.call<{ passed: boolean; reason?: string }>("assistant.selftest", { account: row.account });
-      if (!result.passed) {
-        setError(`${row.account}: ${askModeCheckCopy(result.reason, row.cli)}`);
-        setErrorDetail(result.reason ?? null);
-      }
-      // Reload rows after a check; keep a failed check's alert (the effect must not clear it).
-      setAttempt(n => n + 1);
-    } catch (error) { setError(error instanceof Error ? error.message : "Could not run the ask-mode check."); }
-    finally { setBusy(null); }
-  };
-  const primary = accounts?.find(account => account.local && account.backend !== "executor");
-  return <section className="pc-assistant-setup" data-assistant-setup tabIndex={-1} aria-labelledby="assistant-setup-heading">
-    <div className="pc-assistant-setup__intro"><AuroraAvatar /><div><h2 id="assistant-setup-heading">Choose where the assistant runs</h2><p>It answers on one account and never moves to another. Through pacer's agent it calls the account's model directly; through an agent CLI (Claude Code, Codex or OpenCode) it runs on this Mac after a one-time check, reaching pacer only through pacer's tools when that check proved them. Your question and what pacer reads for it go to that account's model.</p></div></div>
-    {!!accounts?.length && <div className="pc-assistant-setup__accounts">{accounts.map(account => {
-      const executor = account.backend === "executor", ready = !executor || account.available !== false;
-      const cli = account.cli ?? "opencode";
-      const plain = askModeCheckCopy(account.reason, account.cli);
-      const tools = executorSetupToolsCopy(account.liveTools, cli);
-      // Strong line owns `via {CLI}` once (shared product name); the note is status only (UI-15).
-      const note = executor ? (ready ? tools.note : plain) : account.note;
-      const noteTitle = executor && ready ? tools.title : note;
-      return <div className="pc-assistant-setup__account" key={rowKey(account)}>
-        <AgentMark agent={executor ? (agentKey(cli) ?? "opencode") : agentKey(markAgent(account.runners?.[0]?.id ?? account.account)) ?? "opencode"} size={16} labelled={false} />
-        <div className="pc-assistant-setup__name"><strong>{executor ? `${account.name} · via ${assistantCliName(cli)}` : account.name}</strong><span title={noteTitle}>{note}</span></div>
-        {ready
-          ? <Button size="sm" variant={account === primary ? "primary" : "secondary"} busy={busy === rowKey(account)} disabled={!!busy} onClick={() => void choose(account)}>Use {account.name}</Button>
-          : <Button size="sm" busy={busy === rowKey(account)} disabled={!!busy} onClick={() => void check(account)}>Check {account.name}</Button>}
-      </div>;
-    })}</div>}
-    {!accounts && !error && <p role="status">Loading accounts…</p>}
-    {accounts?.length === 0 && <p>No endpoint accounts are configured.</p>}
-    {error && <Alert tone="error" title="Could not set up the assistant">{error}{errorDetail && <Disclosure summary="Technical details"><code className="pc-code-wrap">{errorDetail}</code></Disclosure>} <Button size="sm" onClick={() => { setError(null); setErrorDetail(null); setAttempt(n => n + 1); }}>Try again</Button></Alert>}
-    <p>No endpoint you want here? <a className="pc-inline-link" href="#/settings/add-executor">Add an endpoint</a> in Settings › Dispatcher › Agents. Hide this button in <a className="pc-inline-link" href="#/settings/app">App preferences</a>.</p>
-    {dialogs.dialog}
-  </section>;
+      messages={<ChatMessages assistant={assistant} />}
+      suggestions={suggestions(assistant)}
+      composer={<Composer assistant={assistant} chats={<ChatsMenu assistant={assistant} />}
+        leave={<AppButtonLink size="sm" className="pc-assistant-pill" to={routes.assistant()}><Icon name="full-view" />Full view</AppButtonLink>} />} />}
+    <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-assistant-announcer>{assistant.announcement}</div>
+    {preferences.showButton && !open && !onPage && <AuroraLauncher open={false} onClick={() => toggle()} shortcut={!narrow ? isMac() ? "⌘J" : "Ctrl J" : undefined} />}
+  </div></div>
+  {onPage && slot && createPortal(<AssistantScreen assistant={assistant} narrow={narrow} back={back.current} />, slot)}
+  </DensityContext.Provider>;
 }

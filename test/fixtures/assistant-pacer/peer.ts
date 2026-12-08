@@ -42,6 +42,8 @@ async function answer(id: string | number | undefined, p: {
 }): Promise<{ message: string; usage: typeof usage }> {
   const scenario = p.message.trim();
   if (scenario === "ping") return { message: "assistant-pacer stub", usage };
+  // The host's summary turn: no tools, so the tool rounds below would be refused.
+  if (scenario.startsWith("Summarise the conversation above")) return { message: "Fixture summary.", usage };
   if (scenario === "endpoint") {
     return {
       message: `api=${p.endpoint?.api ?? ""};baseUrl=${p.endpoint?.baseUrl ?? ""};keyless=${p.endpoint?.keyless === true}`,

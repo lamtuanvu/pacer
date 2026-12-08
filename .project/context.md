@@ -19,14 +19,16 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | `src/exec/`, `src/supervisor/`, `src/remote/`, `src/session/` | Execution backends (direct, Orca), supervised runs and worktrees, SSH remote hosts, PTY live sessions |
 | `src/endpoints/`, `src/install/`, `src/mcp/`, `src/update/` | Endpoint account/key/state adapters (vendor behavior lives in `plugins/pacer-endpoints/`), planner hook installers, MCP server, self-update |
 | `src/dashboard/`, `src/render/`, `src/view-model/` | TUI, status line and tables, shared view vocabulary |
+| `src/canvas/` | Canvas frame (proposed, [ADR 0033](../docs/decisions/0033-canvas-frame.md)): projects, boards, revisions, isolated preview, comment threads and `canvas.*` operations. Design knowledge lives in the `pacer-design` plugin, not here. |
 | `src/plugins/` | Plugin host: protocol schemas, manifest, registry and lifecycle, stdio subprocess transport, capability broker, `pacer plugin run` |
 | `plugins/` | Bundled reference plugins (`plugins/bundled.ts`), compiled into the binary |
 | `packages/plugin-sdk/` | `@pacer/plugin`, the plugin-side runtime (bun workspace) |
-| `packages/protocol-schema/` | Planned (slice A1a/A1b): `@pacer/protocol-schema`, the zod sources for the client and plugin protocols, which will generate `docs/*.schema.json` and the protocol docs ([ADR 0033](../docs/decisions/0033-protocol-schema-and-view-model-packages.md)). Packages never import `src/` |
-| `packages/view-model/` | Planned (slice A2a): `@pacer/view-model`, client-neutral view vocabulary, wire result types and pure client helpers shared by `app/` ([ADR 0033](../docs/decisions/0033-protocol-schema-and-view-model-packages.md)). Packages never import `src/` |
+| `packages/protocol-schema/` | Planned (slice A1a/A1b): `@pacer/protocol-schema`, the zod sources for the client and plugin protocols, which will generate `docs/*.schema.json` and the protocol docs ([ADR 0034](../docs/decisions/0034-protocol-schema-and-view-model-packages.md)). Packages never import `src/` |
+| `packages/view-model/` | Planned (slice A2a): `@pacer/view-model`, client-neutral view vocabulary, wire result types and pure client helpers shared by `app/` ([ADR 0034](../docs/decisions/0034-protocol-schema-and-view-model-packages.md)). Packages never import `src/` |
 | `conformance/` | Host-neutral plugin conformance suite and fixture plugins; run by `test/plugin-conformance.test.ts` |
 | `src/link/`, `src/console/` | Remnants of the transport retired in 3.0 (see open decisions) |
-| `app/` | Preact web UI and tray popover served at `/app/`, with its design system in `app/src/ds/`. The bundle is embedded in `src/app/assets.generated.ts`; planned: the tracked manifest `app/assets.generated.json` replaces it in slice A3 ([ADR 0033](../docs/decisions/0033-protocol-schema-and-view-model-packages.md)). |
+| `app/` | Preact web UI and tray popover served at `/app/`, with its design system in `app/src/ds/`. The bundle is embedded in `src/app/assets.generated.ts`; planned: the tracked manifest `app/assets.generated.json` replaces it in slice A3 ([ADR 0034](../docs/decisions/0034-protocol-schema-and-view-model-packages.md)). |
+| `app/src/screens/canvas/` | The canvas screen (proposed, ADR 0033): live boards, pinned comments, findings and revisions. First-party app code. |
 | `desktop/` | Tauri v2 macOS shell that loads the service's `/app/` |
 | `npm/launcher/` | npm launcher that picks the platform package |
 | `scripts/` | Release, protocol-doc, e2e, QA, brand and design-system sync scripts |

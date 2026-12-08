@@ -51,6 +51,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &alive,
             )?
             .json(),
+            "task_list" => {
+                let store = model.store(&ctx)?;
+                let options = pacer_read_model::tasks::TaskListOptions {
+                    all: truth(&input["all"]),
+                    limit: input["limit"].as_u64().map(|n| n as usize),
+                    before: input["before"].as_str(),
+                    include_run_steps: truth(&input["include_run_steps"]),
+                    ..pacer_read_model::tasks::TaskListOptions::default()
+                };
+                stringify(&pacer_read_model::tasks::task_list_page(
+                    &ctx,
+                    &pacer_read_model::ActiveCounts::default(),
+                    store,
+                    &options,
+                    &alive,
+                )?)
+            }
+            "v2_params" => {
+                match pacer_read_model::v2_compat::params(text(&input["name"]), &input["params"]) {
+                    Ok(value) => stringify(&json!({"value": value})),
+                    Err(message) => stringify(&json!({"error": message})),
+                }
+            }
             "tasks" => pacer_read_model::tasks::snapshot_document(
                 &ctx,
                 array(&input["records"]),

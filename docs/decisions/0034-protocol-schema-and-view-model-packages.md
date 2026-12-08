@@ -2,7 +2,7 @@
 
 Date: 2026-12-03
 
-Status: Proposed. Accepted when the maintainer merges it together with [constitution amendment 0.28.0](../../.project/constitution.md#amendment-0280--protocol-schema-and-view-model-packages).
+Status: Proposed. Accepted when the maintainer merges it together with [constitution amendment 0.29.0](../../.project/constitution.md#amendment-0290--protocol-schema-and-view-model-packages).
 
 Context: [Rust host migration design](../specs/2026-10-20-rust-host-migration-design.md) §3.2 removes `src/` from the release. Its Governance section names the default: keep zod in `packages/protocol-schema/`. Two things still block that removal:
 

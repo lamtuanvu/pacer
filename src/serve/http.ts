@@ -4,6 +4,7 @@ import { startTaskHistory } from "../tasks/history";
 import { refreshConnectedIntegrations } from "../core/integrations";
 import { authorizeWorkGrant, authorizeAssistantGrant } from "../dispatch/work";
 import { RUN_GRANT_OPS, verifyRunGrant } from "../workflow/run-grant";
+import { isRunReadOp } from "../workflow/run-read";
 import { recoverOrphanTurns } from "../workflow/orchestrator";
 import { dispatchDatabase } from "../dispatch/store";
 import { workflowDatabase } from "../workflow/store";
@@ -12,6 +13,9 @@ import { refreshObservations } from "../dispatch/refresh";
 import { desktopCaptureRoute } from "./desktop-capture";
 import { attachmentRoute } from "./attachment-routes";
 import { artifactRoute } from "./artifact-routes";
+import { canvasPreviewRoute } from "./canvas-preview-routes";
+import { canvasReportRoute } from "./canvas-report";
+import { profileDirs, stopScreenshots, sweepProfiles } from "../canvas/screenshot";
 import { resetCaptureBroker } from "../desktop/capture-broker";
 import { configuredNativeServices } from "../update/desktop/native-provider";
 import type { PairedNativeBootstrap } from "../update/desktop/native-paired-bootstrap";
@@ -103,6 +107,7 @@ export function startServer(
       .then(({ syncAllPluginWorkflows }) => syncAllPluginWorkflows(getCtx()))
       .catch(() => { /* workflow sync is best-effort */ });
   }, 0);
+  setTimeout(() => sweepProfiles(profileDirs(initialCtx.pacerHome)), 0);
   recoverJobs(initialCtx, undefined, async () => recoverFixtureHandover(initialCtx.pacerHome, compiledNativeFixture(),
     async () => (await triggerHandover({ ...getCtx(), now: Date.now() / 1000 })).summary));
   // Serving diagnostics must not wait on account configuration writes. New local
@@ -199,6 +204,8 @@ export function startServer(
           return new Response("unauthorized\n", { status: 401 });
         }
         const authKind = req.headers.get("x-pacer-auth") ?? "bearer";
+        // The front door forwards board previews credential-free; only the preview route may answer them.
+        if (authKind === "preview") return canvasPreviewRoute(req, getCtx()) ?? new Response(null, { status: 404 });
         if (authKind !== "bearer" && authKind !== "cookie" && authKind !== "task") return new Response("forbidden\n", { status: 403 });
         bearer = authKind === "bearer";
         if (authKind === "task") {
@@ -720,6 +727,9 @@ export function startServer(
           return Response.json(await recordObservations(getCtx(), batch, { network: radioNetwork() }));
         }
       } else {
+        // Board previews are keyed by their per-project path token alone: no cookie or bearer (SEC-3, ADR 0033).
+        const previewResponse = canvasPreviewRoute(req, getCtx());
+        if (previewResponse) return previewResponse;
         if (req.method === "OPTIONS") return pathname.startsWith("/app/") ? appPage("Method not allowed.", 405) : new Response("method not allowed\n", { status: 405 });
         const headers = { "X-Pacer": "1" };
         if (req.method === "GET" && pathname === "/health") return Response.json({ ok: true, pid: process.pid }, { headers });
@@ -768,7 +778,10 @@ export function startServer(
       if (runGrant) {
         if (!verifyRunGrant(requestCtx(), runGrant)) return new Response("forbidden\n", { status: 403 });
         const opName = pathname.startsWith("/v3/ops/") ? pathname.slice("/v3/ops/".length) : "";
-        if (!opName || !(RUN_GRANT_OPS as readonly string[]).includes(opName)) {
+        // Writes stay on RUN_GRANT_OPS. The Phase 6 reads (run.list, workflow.list,
+        // workflow.validate) are not in that list; the core applies the same gate
+        // the Rust front door reaches by forwarding the post.
+        if (!opName || !((RUN_GRANT_OPS as readonly string[]).includes(opName) || isRunReadOp(opName))) {
           return new Response("forbidden\n", { status: 403 });
         }
       }
@@ -784,6 +797,8 @@ export function startServer(
       if (artifactResponse) return artifactResponse;
       const captureResponse = await desktopCaptureRoute(req, getCtx());
       if (captureResponse) return captureResponse;
+      const reportResponse = await canvasReportRoute(req, getCtx());
+      if (reportResponse) return reportResponse;
       if (/^\/v[23]\//.test(pathname)) {
         // The local TUI holds the bearer token and proves the human with an app session it exchanged for
         // (X-Pacer-Session). A bearer alone stays the non-privileged `external:local`, and only identity changes:
@@ -1124,7 +1139,7 @@ export function startServer(
     writeBgDiag();
     for (const watcher of watchers) watcher.close();
     server.stop(true);
-    stopPromise = Promise.all([bgStopped, history.stop(), shutdownPlugins(initialCtx)]).then(() => {
+    stopPromise = Promise.all([bgStopped, history.stop(), shutdownPlugins(initialCtx), stopScreenshots()]).then(() => {
       bgDiag.state = "stopped";
       writeBgDiag();
     });

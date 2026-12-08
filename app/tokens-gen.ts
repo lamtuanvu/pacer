@@ -55,7 +55,8 @@ export function provisionalEntries(local: LocalTokenFile): { group: string; name
     ...(local.type?.styles ?? []).map(t => ({ group: "type", name: t.name, provisional: t.provisional }))];
 }
 
-/** Escapes token names such as space-1.5. */
+/** Escapes token names such as space-1.5. `data-theme` on any element (not only the root) scopes the colour set to
+ *  that subtree, so a surface can keep its own theme whatever the app's (the design canvas stage does). */
 export function generateTokensCss(tokens: TokenFile): string {
   const variable = (name: string, value: string | number) => `  --${name.replaceAll(".", "\\.")}: ${value};`;
   const colors = (theme: "light" | "dark") => tokens.color.tokens.map(t => variable(t.name, t.value[theme])).join("\n");
@@ -66,7 +67,7 @@ export function generateTokensCss(tokens: TokenFile): string {
   return `/* Generated from tokens.json. */\n:root {\n  color-scheme: light dark;\n${colors("light")}\n${[
     ...Object.entries(tokens.type.families).map(([name, value]) => variable(`font-${name}`, value)), ...type,
     ...GROUPS.filter(group => group !== "color").flatMap(group => tokens[group].tokens.map(t => variable(t.name, t.value))),
-  ].join("\n")}\n  font-variant-numeric: tabular-nums;\n}\n@media (prefers-color-scheme: dark) {\n:root:not([data-theme="light"]) {\n${colors("dark")}\n}\n}\n:root[data-theme="dark"] {\n${colors("dark")}\n}\n`;
+  ].join("\n")}\n  font-variant-numeric: tabular-nums;\n}\n@media (prefers-color-scheme: dark) {\n:root:not([data-theme="light"]) {\n${colors("dark")}\n}\n}\n[data-theme="dark"] {\n${colors("dark")}\n}\n:root[data-theme="light"], :root [data-theme="light"] {\n${colors("light")}\n}\n`;
 }
 export function generateTokensTs(tokens: TokenFile): string {
   const names = tokens.color.tokens.map(t => JSON.stringify(t.name));

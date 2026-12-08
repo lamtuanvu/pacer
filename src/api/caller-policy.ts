@@ -1,8 +1,11 @@
 import { isExecutorSession, isOrchestratorSession } from '../install/role';
 import { requireWorkScope } from '../dispatch/work';
 import { TASK_REVIEW_REFUSAL, TASK_REVIEW_VARIANTS_REFUSAL } from '../core/work';
-import { RUN_GRANT_OPS } from '../workflow/run-grant';
-import { ApiError } from './client-types';
+import { RUN_GRANT_OPS, callerRunParticipant } from '../workflow/run-grant';
+import { isRunReadOp } from '../workflow/run-read';
+import { ApiError, type ApiErrorCode } from './client-types';
+import { assertCanvasCall } from './ops-canvas';
+import { CoreError } from '../core/errors';
 import type { Ctx } from '../types';
 
 export { TASK_REVIEW_REFUSAL, TASK_REVIEW_VARIANTS_REFUSAL };
@@ -42,16 +45,19 @@ export function assertCallerCanInvoke(ctx: Ctx, name: string, params: Record<str
   // Orchestrator / run-grant sessions: only RUN_GRANT_OPS (API-5b). Checked before the
   // executor gate so a mis-set role cannot widen the surface.
   if (ctx.env.PACER_RUN_GRANT || isOrchestratorSession(ctx)) {
-    if (!(RUN_GRANT_OPS as readonly string[]).includes(name)) {
-      throw new ApiError('not_allowed', 'PACER_ROLE=orchestrator: only run-grant operations are allowed on this turn.');
-    }
-    return;
+    if ((RUN_GRANT_OPS as readonly string[]).includes(name)) return;
+    // Reads of run state are the participant route, not a write on the grant.
+    if (isRunReadOp(name) && (ctx.env.PACER_RUN_GRANT || callerRunParticipant(ctx))) return;
+    throw new ApiError('not_allowed', 'PACER_ROLE=orchestrator: only run-grant operations are allowed on this turn.');
   }
   if (!isExecutorSession(ctx)) return;
   if (isUpgradeOperation(name)) throw new ApiError('not_allowed', UPGRADE_REFUSAL);
   if (name.startsWith('session.agent.')) throw new ApiError('not_allowed', 'Executor sessions cannot manage interactive agents.');
   if (name.startsWith('assistant.')) throw new ApiError('not_allowed', 'PACER_ROLE=executor: executors cannot use the assistant or read its history.');
-  if (isWorkflowManagementOp(name)) throw new ApiError('not_allowed', WORKFLOW_OPS_REFUSAL);
+  if (isWorkflowManagementOp(name)) {
+    if (isRunReadOp(name) && callerRunParticipant(ctx)) return;
+    throw new ApiError('not_allowed', WORKFLOW_OPS_REFUSAL);
+  }
   // The person's workflow decisions. The service answers a forwarded call as the person,
   // so an executor shell (role or task worktree) is refused here, before it is sent.
   if (name === 'step.retry' || name === 'step.skip' || name === 'question.answer') throw new ApiError('not_allowed', 'PACER_ROLE=executor: answering workflow questions and retrying or skipping steps are for the person and the planner.');
@@ -68,6 +74,12 @@ export function assertCallerCanInvoke(ctx: Ctx, name: string, params: Record<str
   if (name === 'task.review') {
     if (params?.verdict === 'send_back' || params?.verdict === 'retry') throw new ApiError('not_allowed', TASK_REVIEW_VARIANTS_REFUSAL);
     if (!executorMayReview(ctx, params)) throw new ApiError('not_allowed', TASK_REVIEW_REFUSAL);
+  }
+  // Canvas: approving is person-only and projects are limited to the executor's own worktree.
+  // The service checks again, but a call forwarded on the operator token reaches it as a non-executor.
+  if (name.startsWith('canvas.')) {
+    try { assertCanvasCall(ctx, name, params, {}, true); }
+    catch (e) { if (e instanceof CoreError) throw new ApiError(e.code as ApiErrorCode, e.message); throw e; }
   }
   const launches = ['account.usage.check', 'task.delegate', 'task.retry', 'task.retry_all', 'task.answer', 'task.send', 'session.create', 'session.resume', 'task.takeover', 'strategy.build', 'onboarding.try', 'doctor.fix.delegate'];
   if (launches.includes(name)) {

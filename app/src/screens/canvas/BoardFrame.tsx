@@ -1,0 +1,141 @@
+/** One board on the canvas: title, status and origin in words, and its live preview in a sandboxed frame. */
+import { useLayoutEffect, useRef } from "preact/hooks";
+import { AgentMark } from "../../ds/AgentMark";
+import { Button } from "../../ds/Button";
+import { LOOPBACK_ORIGIN } from "../../data/store";
+import { headerParts } from "./canvas-layout";
+import { Pill } from "../../ds/Pill";
+import type { JSX } from "preact";
+import { CommentLayer } from "./CommentLayer";
+import type { LaidOutBoard } from "./CanvasStage";
+import type { Comments } from "./use-comments";
+import { executorLabel } from "../../../../src/view-model/words";
+import type { BoardState } from "../../../../src/canvas/scan";
+import type { BoardStatus } from "../../../../src/canvas/schema";
+
+/**
+ * The one place a board preview URL is built: `[origin]<preview_base><view>/<file>`, plus `?rev=<hash>` for a recorded
+ * revision and `theme=` to show it in one theme. In the browser the page is served by the service, so the URL stays relative to it. In the desktop app the
+ * page comes from the app bundle, so `origin` is the loopback service origin the shell reported (see previewOrigin).
+ */
+export function previewSrc(previewBase: string, board: Pick<BoardState, "view" | "file">, rev?: string, origin = "", theme?: "light" | "dark"): string {
+  const query = [rev && `rev=${encodeURIComponent(rev)}`, theme && `theme=${theme}`].filter(Boolean).join("&");
+  const path = board.file.split(/[/\\]/).map(encodeURIComponent).join("/");
+  return `${origin}${previewBase}${encodeURIComponent(board.view)}/${path}${query ? `?${query}` : ""}`;
+}
+
+/** The origin previews load from: the desktop shell's loopback service origin in the desktop app, else none (relative). */
+export function previewOrigin(desktop: boolean, serviceOrigin: string | null | undefined): string {
+  return desktop && serviceOrigin && LOOPBACK_ORIGIN.test(serviceOrigin) ? serviceOrigin : "";
+}
+
+export const STATUS_WORDS: Record<BoardStatus, { label: string; tone: "neutral" | "info" | "good" }> = {
+  draft: { label: "Draft", tone: "neutral" },
+  ready: { label: "Ready", tone: "info" },
+  approved: { label: "Approved", tone: "good" },
+};
+export const PROBLEM_WORDS = {
+  missing_file: { label: "File missing", short: "File missing", tone: "bad" as const },
+  too_large: { label: "Too large to preview", short: "Too large", tone: "warn" as const },
+};
+/** "codex" reads Codex; an incoming board from an unknown task reads "a task"; one from another checkout says so. */
+export const authorLabel = (author: string | undefined): string => !author || author === "task" ? "a task" : author === "checkout" ? "another checkout" : executorLabel(author);
+export const taskOf = (view: string): string | null => view.startsWith("task:") ? view.slice(5) : null;
+/** The checkout a plain extra view comes from (`checkout:<name>`), or null. */
+export const checkoutOf = (view: string): string | null => view.startsWith("checkout:") ? view.slice(9) : null;
+/** Where an incoming board comes from, in words: the agent and task, or the other checkout. */
+export function originWords(board: Pick<BoardState, "view" | "author">): string {
+  const task = taskOf(board.view), checkout = checkoutOf(board.view);
+  return task ? `${authorLabel(board.author)} · task ${task}` : checkout ? `checkout ${checkout}` : authorLabel(board.author);
+}
+
+/** The board's accessible name: title, origin, status and problem in words (selection is the control's pressed state). */
+export function boardLabel(board: BoardState, baseTitle?: string): string {
+  const parts = [board.title || board.id];
+  if (board.incoming) parts.push(`incoming from ${checkoutOf(board.view) ? `checkout ${checkoutOf(board.view)}` : authorLabel(board.author)}`);
+  parts.push(STATUS_WORDS[board.status]?.label ?? board.status);
+  if (board.status_note) parts.push(board.status_note);
+  if (board.variantOf && baseTitle) parts.push(`variant of ${baseTitle}`);
+  if (board.problem) parts.push(PROBLEM_WORDS[board.problem].label.toLowerCase());
+  return parts.join(", ");
+}
+
+export function BoardProblem({ board }: { board: BoardState }) {
+  if (!board.problem) return null;
+  const words = PROBLEM_WORDS[board.problem];
+  return <div className={`cv-problem cv-problem--${words.tone}`}>
+    <strong>{words.label}</strong>
+    <span className="cv-cap"><code className="cv-mono">{board.file}</code>{board.problem === "missing_file" ? " is listed in canvas.json but is not in the folder." : " is over 5 MiB. It is listed but not shown or recorded."}</span>
+  </div>;
+}
+
+/** The sandboxed preview frame. Never add allow-same-origin: the board is untrusted HTML. */
+export function PreviewFrame({ src, title, width, height, scale, interactive = true, inert, onFrame }: { src: string; title: string; width: number; height: number; scale: number; interactive?: boolean;
+  /** Nothing in the frame can take focus. */
+  inert?: boolean;
+  /** Called once per mounted frame, before it loads; the returned cleanup runs when it unmounts. */
+  onFrame?: (frame: HTMLIFrameElement) => () => void }) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  useLayoutEffect(() => onFrame?.(ref.current!), []);
+  return <iframe ref={ref} inert={inert || undefined} className="cv-frame" src={src} title={title} sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy"
+    width={width} height={height} tabIndex={interactive ? 0 : -1} style={{ transform: `scale(${scale})` }} />;
+}
+
+export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, live, selected, baseTitle, onSelect, position, reload = 0, comments }: {
+  board: LaidOutBoard;
+  previewBase: string;
+  /** The service origin previews load from in the desktop app; empty in the browser (see previewOrigin). */
+  origin?: string;
+  zoom: number;
+  /** The width the frame renders at (the viewport preset, or the board's own width). */
+  frameWidth: number;
+  /** In or near the view: mount the frame. Off screen: a placeholder keeps the board's place and name. */
+  live: boolean;
+  selected: boolean;
+  baseTitle?: string;
+  onSelect: () => void;
+  /** Screen position of the board's box, relative to the camera origin. */
+  position: { x: number; y: number };
+  /** Changes when every frame must load again (the project's canvas.json became readable again). */
+  reload?: number;
+  comments?: Comments;
+}) {
+  const { key } = board, commenting = !!comments?.on;
+  /** Where the pointer is, in the frame's own pixels: the board element is exactly its box. */
+  const pointOf = (e: JSX.TargetedMouseEvent<HTMLElement>) => { const r = e.currentTarget.getBoundingClientRect(); return { x: (e.clientX - r.left) / zoom, y: (e.clientY - r.top) / zoom }; };
+  const status = STATUS_WORDS[board.status] ?? STATUS_WORDS.draft;
+  const title = board.title || board.id;
+  const originText = board.incoming ? `${originWords(board)}${board.variantOf && baseTitle ? ` · variant of ${baseTitle}` : ""}` : "";
+  const src = previewSrc(previewBase, board, undefined, origin);
+  const show = headerParts(frameWidth * zoom, !!board.incoming);
+  // The title is the board's control (a toggle button); the box selects on click too, for the mouse. The live
+  // preview is not inside the button, so a selected board's frame stays its own focus stop.
+  return <div className={`cv-board${selected ? " is-selected" : ""}${board.incoming ? " is-incoming" : ""}`} data-board={key}
+    style={{ transform: `translate(${position.x}px, ${position.y}px)` }} onClick={e => { if (commenting) void comments!.place(key, pointOf(e)); else onSelect(); }}
+    onPointerMove={commenting ? e => { if (e.pointerType === "mouse" && !e.buttons) void comments!.point(key, pointOf(e)); } : undefined} onPointerLeave={commenting ? () => comments!.unpoint() : undefined}>
+    <div className="cv-board__head">
+      {show.mark && <AgentMark agent={board.author ?? "task"} size={16} labelled={false} />}
+      <Button variant="text" aria-pressed={selected} aria-label={boardLabel(board, baseTitle)} title={title}
+        onBlur={commenting ? () => comments!.endPick(key) : undefined}
+        onClick={e => {
+          e.stopPropagation();
+          if (!commenting) onSelect();
+          // A click with no pointer is Enter, Space or a screen reader: it picks first, then comments.
+          else if (e.detail) comments!.placeBoard(key); else comments!.enter(key);
+        }}><span className="cv-board__title">{title}</span></Button>
+      {show.incomingPill && <span className="cv-incoming">Incoming</span>}
+      <span className="cv-grow" />
+      {show.status && <span className="cv-board__status" title={board.status_note}><Pill tone={status.tone}>{status.label}</Pill></span>}
+    </div>
+    <div className="cv-board__box">
+      {/* SVG width/height attributes size the box to the board at this zoom without inline lengths. */}
+      <svg className="cv-sizer" aria-hidden="true" width={Math.max(1, frameWidth * zoom)} height={Math.max(1, board.h * zoom)} />
+      {board.problem ? <BoardProblem board={board} />
+        // Every load the page asks for is a new frame: a second load in one frame is the board's own doing (bridge-host).
+        : live && board.hash ? <PreviewFrame key={`${src}:${board.hash}:${reload}:${comments?.returns[key] ?? 0}`} src={src} title={title} width={frameWidth} height={board.h} scale={zoom} interactive={selected && !commenting && !comments?.writing} inert={comments?.writing} onFrame={comments?.attach(key)} />
+        : <div className="cv-placeholder" data-placeholder=""><span className="cv-cap">{live ? "Loading…" : "Preview loads when in view"}</span></div>}
+    </div>
+    {comments?.enabled && <CommentLayer board={board} zoom={zoom} comments={comments} />}
+    {board.incoming && <span className="cv-cap cv-board__origin" title={originText}>{originText}</span>}
+  </div>;
+}

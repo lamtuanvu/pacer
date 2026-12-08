@@ -11,7 +11,7 @@ export function UpdateNotice({ hidden = false }: { hidden?: boolean }) {
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false), [error, setError] = useState<unknown>();
   const pending = useRef(false), intent = useMemo(() => updateIntent(), []);
-  const status = updateNotice(state.snapshot?.desktopUpdates, dismissed);
+  const status = updateNotice(state.snapshot?.desktopUpdates, dismissed, state.snapshot?.service?.version);
   const current = useRef(status); current.current = status;
   const eligible = !hidden && !state.sessionEnded && state.connected && state.features.ops.has("desktop.update.restart");
   const allowed = useRef(eligible); allowed.current = eligible;
@@ -20,7 +20,7 @@ export function UpdateNotice({ hidden = false }: { hidden?: boolean }) {
     if (!status || pending.current || !state.connected) return;
     pending.current = true;
     try {
-      if (!await dialogs.confirm(`Restart pacer to install ${status.target}? Active work and sessions will be allowed to finish first.`, "Restart to update", "Restart to update")) return;
+      if (!await dialogs.confirm(`Restart pacer to install ${status.target}? Work that can keep running does; other tasks pause after about 2 minutes and resume after the update.`, "Restart to update", "Restart to update")) return;
       // A confirmation can stay open while another client changes the update.
       if (!allowed.current || current.current?.target !== status.target || current.current?.installationId !== status.installationId || current.current?.revision !== status.revision) return;
       setBusy(true); setError(undefined);

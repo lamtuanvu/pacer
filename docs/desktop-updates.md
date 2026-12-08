@@ -21,9 +21,7 @@ Connecting the desktop for updates does not require every pacer process to be
 idle. The service's own process tree and enrolled lease trees (including
 delegated `_run` / `_session` work) are covered. Short-lived same-path CLI
 clients (status, hooks, `msg inbox`) do not refuse an install forever;
-`reserveIdle` drains enrolled leases before binaries are replaced. Running
-processes keep their old inode after a bundle replace and are not restarted by
-the replace itself. Only an unrecognized foreign-path pacer binary blocks an
+`reserveIdle` drains enrolled leases before binaries are replaced. Only an unrecognized foreign-path pacer binary blocks an
 install. While an approved update waits for running tasks, Settings → Updates
 shows **Waiting for work to finish** (for example, "Update will install when N
 running tasks finish"), not that automatic updates are unavailable.
@@ -147,13 +145,24 @@ and downloads eligible updates automatically by default. Turn off automatic
 downloads to choose when to download; **Check for updates** remains available.
 After the complete package is verified, choose **Restart to update**.
 
-Pacer waits for running work and live terminal sessions. It does not close a
-session to make an update proceed. The waiting screen identifies blockers and
-offers **Cancel update**. Cancelling retains the download and requires a new
-restart request. Quitting the requesting desktop or restarting the machine also
-expires a waiting request. Once installation starts, cancellation is unavailable.
+### Open work
 
-Desktop updates still wait for running work. Service updates through `pacer update` or the service's own **Install** button keep running work instead (see [Service management](install.md#terminal-and-servers)). Desktop native updates will use the same runner handover once their own design (part C) lands.
+A desktop update waits until open work finishes: tasks, workflows, terminals and
+agent sessions. Nothing keeps running through the swap, because the installer
+deletes the replaced app and macOS can then no longer identify a process started
+from it. Pacer does not stop work to make an update proceed. Finish or close it,
+or choose **Cancel update**.
+
+Versions 0.21.1 to 0.21.4 stopped tasks after two minutes of waiting, which could
+lose or corrupt them. Tasks they left paused are retried.
+
+A waiting request whose version is already installed, for example after a
+manual install, clears itself.
+
+The waiting screen offers **Cancel update** until installation starts.
+Cancelling retains the download and requires a new restart request. Quitting
+the requesting desktop or restarting the machine also expires a waiting
+request.
 
 During installation, the managed service holds new work. The replacement desktop
 and service must authenticate, read state successfully and complete desktop

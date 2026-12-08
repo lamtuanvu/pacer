@@ -4258,6 +4258,9 @@ impl<'de> ::serde::Deserialize<'de> for DispatchLearningResetParamsRepo {
 ///      "maxLength": 128,
 ///      "minLength": 1
 ///    },
+///    "exclude_run_steps": {
+///      "type": "boolean"
+///    },
 ///    "limit": {
 ///      "type": "integer",
 ///      "maximum": 100.0,
@@ -4299,6 +4302,8 @@ pub struct DispatchListParams {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub before: ::std::option::Option<DispatchListParamsBefore>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub exclude_run_steps: ::std::option::Option<bool>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<::std::num::NonZeroU64>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub relation: ::std::option::Option<DispatchListParamsRelation>,
@@ -4311,6 +4316,7 @@ impl ::std::default::Default for DispatchListParams {
     fn default() -> Self {
         Self {
             before: Default::default(),
+            exclude_run_steps: Default::default(),
             limit: Default::default(),
             relation: Default::default(),
             repo: Default::default(),

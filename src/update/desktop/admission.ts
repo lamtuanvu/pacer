@@ -40,15 +40,45 @@ export function ensureAdmission(db: Database, allowCreate: boolean): AdmissionSt
   catch { /* Retain invalid evidence for recovery. */ }
   throw new CoreError("conflict", "Desktop admission evidence is unavailable");
 }
+/**
+ * Releases this incarnation could not commit (coordination busy). The owner stays
+ * alive, so dead-process pruning never removes them: every later transaction of
+ * this process retries the release until it commits.
+ */
+const deferredReleases = new Map<string, (lease: Lease) => boolean>();
+
+function applyDeferredReleases(state: AdmissionState): string[] {
+  if (!deferredReleases.size) return [];
+  const settled = [...deferredReleases.keys()];
+  state.leases = state.leases.filter(lease => {
+    const release = deferredReleases.get(lease.id);
+    return !(release && lease.owner === incarnation && release(lease));
+  });
+  return settled;
+}
+
+function release(ctx: Ctx, leaseId: string, releasable: (lease: Lease) => boolean): void {
+  try {
+    mutate(ctx, state => { state.leases = state.leases.filter(lease => lease.id !== leaseId || lease.owner !== incarnation || !releasable(lease)); });
+  } catch (error) {
+    deferredReleases.set(leaseId, releasable);
+    throw error;
+  }
+}
+
 function mutate<T>(ctx: Ctx, action: (state: AdmissionState, db: Database) => T): T {
-  return withDesktopCoordinator(ctx, db => {
+  let settled: string[] = [];
+  const result = withDesktopCoordinator(ctx, db => {
     const fence = optionalFence(db);
     const state = ensureAdmission(db, fence === null);
     reconcileStored(state);
+    settled = applyDeferredReleases(state);
     const result = action(state, db);
     db.query("UPDATE admission SET state = ? WHERE id = 1").run(JSON.stringify(state));
     return result;
   });
+  for (const id of settled) deferredReleases.delete(id);
+  return result;
 }
 
 /** Persist before any side effect. A pending lease cannot be reclaimed by age or parent death. */
@@ -83,12 +113,18 @@ export function claimWorkSync(ctx: Ctx, leaseId: string): boolean {
 
 /** Call only after work actually ended, or before any external side effect occurred. */
 export function finishWorkSync(ctx: Ctx, leaseId: string): void {
-  mutate(ctx, state => {
-    const lease = state.leases.find(item => item.id === leaseId);
-    if (!lease) return;
-    if (lease.owner !== incarnation) throw new CoreError("conflict", "Desktop work lease owner changed");
-    state.leases = state.leases.filter(item => item.id !== leaseId);
-  });
+  let ownerChanged = false;
+  try {
+    mutate(ctx, state => {
+      const lease = state.leases.find(item => item.id === leaseId);
+      if (!lease) return;
+      if (lease.owner !== incarnation) { ownerChanged = true; throw new CoreError("conflict", "Desktop work lease owner changed"); }
+      state.leases = state.leases.filter(item => item.id !== leaseId);
+    });
+  } catch (error) {
+    if (!ownerChanged) deferredReleases.set(leaseId, () => true);
+    throw error;
+  }
 }
 export async function finishWork(ctx: Ctx, leaseId: string): Promise<void> { finishWorkSync(ctx, leaseId); }
 
@@ -97,21 +133,38 @@ export async function finishWork(ctx: Ctx, leaseId: string): Promise<void> { fin
  * survivor leases and the stored work they cover do not block; the native helper verifies
  * each survivor process before it installs. Every other lease, start and stored record blocks.
  */
-export async function reserveIdle(ctx: Ctx, transactionId: string, options: { survivors?: boolean; target?: string } = {}): Promise<{ reserved: boolean; blockers: Blocker[] }> {
+/**
+ * `force` is the never-wait-forever fallback (src/update/desktop/pause.ts): stored records it calls
+ * ignorable do not block, Orca-bound work stops blocking, and at level 2 nothing does. The native
+ * helper accepts a reservation only beside survivor leases, so ignored leases are removed from the
+ * admission state, and only when that lets this reservation succeed.
+ */
+export type ForcedReservation = { level: 1 | 2; ignorable: (blocker: Blocker) => boolean };
+/**
+ * `installedSince` (epoch seconds) is when the installed bundle's executables last changed. A process
+ * started before then runs code whose files were since replaced: the native helper cannot verify it
+ * (SecCodeCheckValidity reports the code on disk does not match), so it is no survivor.
+ */
+export async function reserveIdle(ctx: Ctx, transactionId: string, options: { survivors?: boolean; target?: string; force?: ForcedReservation; installedSince?: number } = {}): Promise<{ reserved: boolean; blockers: Blocker[] }> {
   assertIdentifier(transactionId);
   await reconcileAdmission(ctx);
-  const external = await externalBlockers(ctx);
+  const force = options.force;
+  const external = force ? [] : await externalBlockers(ctx);
   return mutate(ctx, (state, db) => {
     pruneDeadLocalLeases(state);
     if (optionalFence(db)?.transaction) throw new CoreError("conflict", "Reconciliation maintenance is reserved");
     if (state.reservation && state.reservation !== transactionId) throw new CoreError("conflict", "Desktop reservation conflict");
-    const survivors = options.survivors && options.target ? state.leases.filter(lease => survivorLease(lease, options.target!)) : [];
+    const survivors = options.survivors && options.target ? state.leases.filter(lease => survivorLease(lease, options.target!, options.installedSince)) : [];
+    // A live lease keeps blocking at level 1 (a paused task's process may still be stopping);
+    // dead-process pruning removes it once the process exits. Orca work runs in Orca.
+    const dropped = force ? state.leases.filter(lease => !survivors.includes(lease) && (force.level >= 2 || !!lease.orca)) : [];
     const blockers = [
-      ...state.leases.filter(lease => !survivors.includes(lease)).map(lease => lease.blocker),
-      ...storedBlockers(ctx).filter(blocker => !coveredBySurvivor(ctx, blocker, survivors)),
+      ...state.leases.filter(lease => !survivors.includes(lease) && !dropped.includes(lease)).map(lease => lease.blocker),
+      ...storedBlockers(ctx).filter(blocker => !coveredBySurvivor(ctx, blocker, survivors) && !force?.ignorable(blocker)),
       ...external,
     ];
     if (blockers.length) return { reserved: false, blockers };
+    if (dropped.length) state.leases = state.leases.filter(lease => !dropped.includes(lease));
     state.reservation = transactionId;
     if (survivors.length) state.survivors = true; else delete state.survivors;
     return { reserved: true, blockers: [] };
@@ -124,8 +177,9 @@ type Lease = z.infer<typeof leaseSchema>;
  * host survives only when the update target still supports it (the three-minor window), and a
  * run whose host has not claimed its lease yet is a start, which blocks.
  */
-function survivorLease(lease: Lease, target: string): boolean {
+function survivorLease(lease: Lease, target: string, installedSince?: number): boolean {
   if (lease.class !== "survivor" || !lease.process || lease.orca || lease.remote) return false;
+  if (installedSince !== undefined && startedBefore(lease.process.birth, installedSince)) return false;
   if (!lease.runDir) return true;
   if (lease.state === "pending" && existsSync(join(lease.runDir, "session.json"))) return false;
   if (existsSync(join(lease.runDir, "session.json"))) {
@@ -133,6 +187,11 @@ function survivorLease(lease: Lease, target: string): boolean {
     return !!host && hostSupported(host, target);
   }
   return true;
+}
+/** True when a macOS process birth (`seconds:micros`) is before `since`; other formats are unknown (false). */
+export function startedBefore(birth: string, since: number): boolean {
+  const seconds = /^(\d+):\d+$/.exec(birth)?.[1];
+  return seconds !== undefined && Number(seconds) < since;
 }
 /** A stored running task or unfinished run is covered when a survivor lease owns it. */
 function coveredBySurvivor(ctx: Ctx, blocker: Blocker, survivors: readonly Lease[]): boolean {
@@ -370,7 +429,7 @@ export function markLaunchStartedSync(ctx: Ctx, leaseId: string): void {
 }
 /** Release an unused preallocation; never release a child handoff or uncertain spawn. */
 export function finishUnlaunchedWorkSync(ctx: Ctx, leaseId: string): void {
-  mutate(ctx, state => { state.leases = state.leases.filter(lease => lease.id !== leaseId || lease.owner !== incarnation || lease.launched || lease.state !== "pending"); });
+  release(ctx, leaseId, lease => !lease.launched && lease.state === "pending");
 }
 
 export function bindOrcaWorkSync(ctx: Ctx, leaseId: string, binding: { dispatchId: string; terminal: string | null; incarnationId?: string }): void {
