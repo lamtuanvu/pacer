@@ -200,7 +200,11 @@ export function useAssistant({ route, repo, repoLabel, onNewTask, narrow = false
   const close = useCallback(() => { fullRef.current = false; if (onPageRef.current) leavePage("closed"); else setOpen(false); }, []);
   // On `#/assistant` the shortcut that opens the sheet closes the full view, as it closes the sheet; a request to open it goes to the composer.
   const toggle = useCallback((next?: boolean) => {
-    if (!onPageRef.current) { setOpen(o => next ?? !o); return; }
+    // While Collapse or Close is taking the address back to the page, a press acts on the sheet that is left there.
+    if (!onPageRef.current || leaving.current) {
+      setOpen(o => { const now = next ?? !o; if (leaving.current) leaving.current = now ? "sheet" : "closed"; return now; });
+      return;
+    }
     if (next === true) focusEntry(); else leavePage("closed");
   }, []);
   /** Expand: the sheet becomes the full view in place, with no change of address. Opening a closed sheet opens it expanded. */

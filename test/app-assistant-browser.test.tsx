@@ -4646,3 +4646,25 @@ browserTest("assistant_expand_right_after_an_escape_collapse_from_the_address_st
     }
   } finally { await browser.close(); }
 }, 40_000);
+
+// R3: Escape collapses the full view opened from its address; ⌘J twice at once then closes and reopens the sheet, even while
+// the address is still on its way back to the page.
+browserTest("assistant_two_shortcut_presses_right_after_an_escape_collapse_reopen_the_sheet", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (let run = 0; run < 6; run++) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await open(page, built, "?hold&chats");
+      await page.evaluate(() => { location.hash = "#/assistant"; });
+      await column(page).waitFor();
+      await draft(page).focus();
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Meta+j");
+      await page.keyboard.press("Meta+j");
+      await page.waitForTimeout(400);
+      expect(await page.evaluate(() => [location.hash, document.querySelector(".pc-aurora")?.getAttribute("data-state")]), `run ${run}`).toEqual(["#/dispatch", "open"]);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 60_000);
