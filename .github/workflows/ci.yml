@@ -45,6 +45,31 @@ jobs:
         id: changes
         run: python3 scripts/ci/changes.py
 
+  # M3 ratchet: no ratcheted row of the TypeScript-removal gate may be higher than at the merge-base with the
+  # base. A separate job without a path filter, so docs-only changes to the M2 ledger are measured too.
+  m3-ratchet:
+    name: M3 gate ratchet
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository with the base history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - name: M3 gate ratchet against the base
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ]; then base="origin/$BASE_REF"; else base="HEAD~1"; fi
+          bun scripts/gate/m3.ts --ratchet --against "$base"
+
   release-readiness:
     name: Release readiness
     runs-on: ubuntu-24.04
@@ -389,7 +414,7 @@ jobs:
   test-result:
     name: Test (${{ matrix.os }})
     # Rust is part of the required per-OS result: a PR whose Rust job fails can't merge.
-    needs: [changes, checks, test, macos-tests, rust]
+    needs: [changes, checks, test, macos-tests, rust, m3-ratchet]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     strategy:
@@ -406,8 +431,16 @@ jobs:
           MACOS_RESULT: ${{ needs.macos-tests.result }}
           RUST_SELECTED: ${{ needs.changes.outputs.rust }}
           RUST_RESULT: ${{ needs.rust.result }}
+          M3_RESULT: ${{ needs.m3-ratchet.result }}
+          EVENT: ${{ github.event_name }}
         run: |
           test "$CHANGES_RESULT" = success
+          # The M3 ratchet has no path filter, so docs-only changes are measured; it is skipped on other events.
+          if test "$EVENT" = pull_request || test "$EVENT" = push; then
+            test "$M3_RESULT" = success
+          else
+            test "$M3_RESULT" = skipped
+          fi
           test "$TEST_RESULT" = success
           if test "$RUST_SELECTED" = true; then
             test "$RUST_RESULT" = success

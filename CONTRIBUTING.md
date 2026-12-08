@@ -32,6 +32,39 @@ Follow the Rust code rules in [.project/rules/rust.md](.project/rules/rust.md) a
 
 Discuss significant changes in an issue first. Keep pull requests focused, explain the behavior changed, link relevant issues and describe validation. Use a Conventional Commit PR title, for example `fix: handle missing usage readings` or `docs: clarify executor setup`. PRs are squash merged; the PR title becomes the commit on `main`.
 
+## The M3 ratchet
+
+CI runs `bun scripts/gate/m3.ts --ratchet --against <base>` on every pull request and push to main. It measures the
+TypeScript and bridge dependencies M3 removes (see `bun run gate:m3 --report`) on the merge-base tree and on your
+branch with the same code, and fails when an enforced row is higher on your branch. Lower or equal is fine and
+needs no file update. A failure lists the new hits as `file:line`.
+
+Enforced rows (printed at the top of the output): `selective`, `internal_http`, `internal_stdio`,
+`stdio_ts_methods`, `core_bridge_sync`, `exec_core`, `cli_case`, `cli_extra`, `core_child_spawn`, `bundled_ts`,
+`app_src_imports`, `consumer_src_imports`, `build_rs_src`, `release_pacer_core`, `ts_service_timers`. An ERROR row
+means a gate input is missing or unreadable (for example the two ledger layouts disagree), never a lower count.
+
+Reported for visibility, never failing: the three code-level forwarding rows `forward_terms`, `forward_unclassified`
+and `proxy_forward`, which are name-matched text heuristics (`--ratchet-heuristic` ratchets them), and the
+TypeScript rows `src_ts_lines` and `catalog_unregistered` (`--ratchet-ts`). Known undercounts of the heuristics:
+duplicate function names, glob imports, Core writers bound via `.lock()`, wrappers of wrappers, closures, function
+pointers and functions named `handle`. `proxy_forward` counts the call form `proxy::forward(`; importing `forward`,
+aliasing or globbing `proxy`, wrapping `forward` in proxy.rs or naming it in a `macro_rules!` is an ERROR (a warning
+unless ratcheted), and a helper holding a site adds one per caller beyond its first. The enforced forwarding measure is
+`selective` from the M2 ledger; a behavioural ratchet keyed on the router's area table and forwarding golden is the
+planned replacement once the router split lands.
+
+If a change must raise an enforced row on purpose, put a trailer in a commit message in the pull request:
+
+```text
+M3-Ratchet-Raise: <row> <n> <reason>
+```
+
+`<row>` is the row id, `<n>` is an integer from 1 to 50 and the reason is mandatory. The totals of all trailers for a
+row are capped at 50 across the pull request, and the gate prints every accepted raise. On the pull request the line
+must be in the trailer block at the end of a commit message; after a squash merge the push run also accepts it
+anywhere in the squashed message.
+
 ## Developer Certificate of Origin
 
 Every contribution commit must have a DCO sign-off:
