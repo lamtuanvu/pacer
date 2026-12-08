@@ -76,7 +76,16 @@ pub(crate) fn run(db: &mut Connection, home: &Path) -> Result<ImportReport> {
     for chunk in files.chunks(BATCH) {
         let mut rows = Vec::with_capacity(chunk.len());
         for (id, path) in chunk {
-            match candidate(id, path)? {
+            let parsed = candidate(id, path).map_err(|error| {
+                let name = path.strip_prefix(home).unwrap_or(path).display();
+                io::Error::new(
+                    error.kind(),
+                    format!(
+                        "task import cannot read {name}: {error}; fix its permissions and restart"
+                    ),
+                )
+            })?;
+            match parsed {
                 Ok(Some(row)) => rows.push(row),
                 Ok(None) => (),
                 Err(reason) => {

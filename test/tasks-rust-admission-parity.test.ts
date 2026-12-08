@@ -30,9 +30,10 @@ test.skipIf(!enabled)("competing Rust drains reserve a single slot, never rewrit
  const tasks=listTasksWhere(ctx);const before=new Map(tasks.map(t=>[t.id,readFileSync(join(ctx.pacerHome,"tasks",`${t.id}.json`),"utf8")]));
  for(const t of tasks){expect((await rust("read",ctx.pacerHome,t.id)).state).toBe("queued");}
  const results=await Promise.all([rust("drain",ctx.pacerHome),rust("drain",ctx.pacerHome)]);expect(results.flat()).toHaveLength(1);
+ // Checked before any TS read: the TS store may refresh its own copies when it reads.
+ for(const t of tasks)expect(readFileSync(join(ctx.pacerHome,"tasks",`${t.id}.json`),"utf8")).toBe(before.get(t.id)!);
  expect(listTasksWhere(ctx).filter(t=>t.state==="running")).toHaveLength(1);
  for(const t of listTasksWhere(ctx)){
-  expect(readFileSync(join(ctx.pacerHome,"tasks",`${t.id}.json`),"utf8")).toBe(before.get(t.id)!);
   expect(statSync(join(ctx.pacerHome,"tasks",`${t.id}.json`)).mode&0o777).toBe(0o600);
  }
 });

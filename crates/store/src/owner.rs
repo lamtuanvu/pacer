@@ -143,10 +143,13 @@ impl StoreOwner {
                 }
             })?;
         let watch = reader(&path)?;
+        // Read the baseline before `open` returns, so a commit right after it
+        // is never folded into the watcher's first sample.
+        let baseline = data_version(&watch);
         let (watch_stop, watch_notifier) = (stop.clone(), notifier.clone());
         let watcher = std::thread::Builder::new()
             .name("pacer-store-watch".into())
-            .spawn(move || watch_data_version(watch, &watch_stop, &watch_notifier))?;
+            .spawn(move || watch_data_version(watch, baseline, &watch_stop, &watch_notifier))?;
         Ok(Arc::new(Self {
             home,
             jobs: Mutex::new(Some(jobs)),
@@ -286,14 +289,20 @@ fn changes(store: &mut TaskStore) -> i64 {
         .unwrap_or(-1)
 }
 
-fn watch_data_version(db: Connection, stop: &AtomicBool, notifier: &ChangeNotifier) {
-    let version = |db: &Connection| -> Option<i64> {
-        db.query_row("PRAGMA data_version", [], |r| r.get(0)).ok()
-    };
-    let mut last = version(&db);
+fn data_version(db: &Connection) -> Option<i64> {
+    db.query_row("PRAGMA data_version", [], |r| r.get(0)).ok()
+}
+
+fn watch_data_version(
+    db: Connection,
+    baseline: Option<i64>,
+    stop: &AtomicBool,
+    notifier: &ChangeNotifier,
+) {
+    let mut last = baseline;
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(DATA_VERSION_POLL);
-        let now = version(&db);
+        let now = data_version(&db);
         if now != last {
             last = now;
             notifier.bump();
