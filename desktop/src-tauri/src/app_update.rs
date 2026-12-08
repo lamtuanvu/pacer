@@ -603,6 +603,8 @@ mod tests {
         }
         assert_eq!(channel_in_text("update_channel: stable # back"), Some(Channel::Stable));
         assert_eq!(channel_in_text("planner: codex\n"), None);
+        // A commented-out line says nothing.
+        assert_eq!(channel_in_text("# update_channel: nightly\n"), None);
     }
 
     #[test]
