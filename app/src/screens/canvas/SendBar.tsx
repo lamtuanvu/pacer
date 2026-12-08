@@ -2,7 +2,7 @@
 import { useRef, useState } from "preact/hooks";
 import { Button } from "../../ds/Button";
 import { Switch } from "../../ds/Controls";
-import { ago } from "../../../../src/view-model/time";
+import { ago } from "@pacer/view-model/time";
 import { commentCount } from "./comment-model";
 import type { CommentResult } from "../../data/canvas";
 import type { Comments } from "./use-comments";

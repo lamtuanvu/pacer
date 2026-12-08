@@ -1,13 +1,13 @@
 import { DispatcherModelChoice } from "./DispatcherModelChoice";
 import type { DispatchConfig, DispatchPreview, ModelRecord } from "../../../../src/dispatch/types";
-import { MAX_PROBES_PER_DAY, MAX_COST_PCT } from "../../../../src/view-model/certification-schedule";
-import { executorLabel } from "../../../../src/view-model/words";
+import { MAX_PROBES_PER_DAY, MAX_COST_PCT } from "@pacer/view-model/certification-schedule";
+import { executorLabel } from "@pacer/view-model/words";
 import type { RouteExplanation } from "../../../../src/core/dispatch-explain";
-import { explainHeadline, modelCopy, plannerCopy, reasonCopy, reasonSeverity, type ExplainLabels } from "../../../../src/view-model/route-explain";
+import { explainHeadline, modelCopy, plannerCopy, reasonCopy, reasonSeverity, type ExplainLabels } from "@pacer/view-model/route-explain";
 import type { Rule } from "../../model/executors";
 import type { ProjectStrategyView } from "../../model/project-strategies";
 import { kinds as taskKinds } from "../../model/tasks";
-import { clock } from "../../../../src/view-model/time";
+import { clock } from "@pacer/view-model/time";
 import type { RouteQuery } from "../../router";
 import type { BrowserApi } from "../../data/api";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";

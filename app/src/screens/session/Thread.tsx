@@ -12,7 +12,7 @@ import { Prose } from "../../ds/Prose";
 import { autoReadIds, participantLabel, sendOutcome, threadView, type ThreadMessage, type ThreadViewModel } from "../../model/thread";
 import { useQuery, useTaskContext } from "../task-shared";
 import { answerDelivered } from "../../model/task-answer";
-import { noMessagesWords, notDeliveredWords } from "../../../../src/view-model/words";
+import { noMessagesWords, notDeliveredWords } from "@pacer/view-model/words";
 
 export interface ComposerProps {
   value: string; onInput: (value: string) => void; onSend: () => void; onAnswer: () => void; busy: boolean;

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "preact/hooks";
-import type { SetupHealthRepair, SetupHealthReport, SetupHealthStep, SetupHealthStepState } from "../../../../src/view-model/setup-health";
-import { fixAllLabel, remedyPlan } from "../../../../src/view-model/diagnostics";
+import type { SetupHealthRepair, SetupHealthReport, SetupHealthStep, SetupHealthStepState } from "@pacer/view-model/setup-health";
+import { fixAllLabel, remedyPlan } from "@pacer/view-model/diagnostics";
 import { Alert } from "../../ds/Alert";
 import { Button } from "../../ds/Button";
 import { Mark } from "../../ds/Mark";

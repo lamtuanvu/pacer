@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import { agentKey, runnerAgent } from "../../../../src/view-model/agents";
-import { assistantCliName, type AssistantCli } from "../../../../src/view-model/copy";
-import { clock, clockParts } from "../../../../src/view-model/time";
+import { agentKey, runnerAgent } from "@pacer/view-model/agents";
+import { assistantCliName, type AssistantCli } from "@pacer/view-model/copy";
+import { clock, clockParts } from "@pacer/view-model/time";
 import type { ConversationView } from "../../../../src/assistant/types";
 
 /** A service before chats had marks sends rows without `account` and `running`. */

@@ -1,4 +1,4 @@
-import type { Action } from '../../../../src/api/read-model/types';
+import type { Action } from '@pacer/view-model/read-model/types';
 import type { SessionInfo } from '../../../../src/session/service';
 import type { SessionFileRequest, SessionFileResult } from '../../../../src/session/files';
 export type { Action };

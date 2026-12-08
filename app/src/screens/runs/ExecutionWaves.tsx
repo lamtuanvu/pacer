@@ -1,8 +1,8 @@
 /** Board 4: execution waves from the generated child run (or the run's own steps), with dependencies and liveness. */
 import { Pill } from "../../ds/Pill";
 import { StepState } from "./run-shared";
-import { clock } from "../../../../src/view-model/time";
-import type { WavesData, WaveStep } from "../../../../src/view-model/run-board";
+import { clock } from "@pacer/view-model/time";
+import type { WavesData, WaveStep } from "@pacer/view-model/run-board";
 
 function Liveness({ step, now }: { step: WaveStep; now: number }) {
   const live = step.liveness;

@@ -1,6 +1,6 @@
 import type { JournalItem, ToolItem } from "../../../../src/assistant/journal";
 import type { ContextFigure } from "../../../../src/assistant/reported";
-import { compactCount } from "../../../../src/view-model/task-tree";
+import { compactCount } from "@pacer/view-model/task-tree";
 import type { ActionCard, AssistantScope, TurnView } from "../../../../src/assistant/types";
 
 export interface ScopeChoice { value: string; label: string; scope: AssistantScope }

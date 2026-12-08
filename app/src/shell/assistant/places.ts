@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { HarnessCapabilities } from "../../../../src/assistant/harness";
 import type { AssistantSettings } from "../../../../src/assistant/types";
 import type { UsageState } from "../../../../src/types";
-import { askModeCheckCopy, assistantCliName, isAskModeCheckReason } from "../../../../src/view-model/copy";
-import { resetWords, usageView } from "../../../../src/view-model/usage";
+import { askModeCheckCopy, assistantCliName, isAskModeCheckReason } from "@pacer/view-model/copy";
+import { resetWords, usageView } from "@pacer/view-model/usage";
 import { ApiError } from "../../data/api";
 import { placeAgent, type Candidate } from "./chats";
 

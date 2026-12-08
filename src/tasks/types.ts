@@ -1,3 +1,7 @@
+import type { ConversationActivity, ConversationState, InteractionMode, MachineWait, QueueReason, TaskDiagnosticRecheck, TaskPromptWait, TaskQueue, TaskQuestion, TaskSource, TaskStopPending } from "@pacer/view-model/wire/task";
+import { QUEUE_REASONS } from "@pacer/view-model/wire/task";
+export type { ConversationActivity, ConversationState, InteractionMode, MachineWait, QueueReason } from "@pacer/view-model/wire/task";
+export { QUEUE_REASONS } from "@pacer/view-model/wire/task";
 import type { Ctx } from "../types";
 import type { RepoRef } from "../api/read-model/types";
 import { realpathSafe } from "../core/git";
@@ -6,20 +10,6 @@ import type { WorktreeMode } from "../config/execution";
 import type { ResultCheck } from "../classify/hooks";
 import type { ProcessIdentity } from "../update/desktop/process-identity";
 import type { CallerReach } from "../messaging/caller-reach";
-
-export type InteractionMode = "delegated" | "conversation";
-export type ConversationActivity = "starting" | "working" | "waiting" | "idle" | "ended";
-export interface ConversationState {
-  activity: ConversationActivity;
-  agentSessionId?: string;
-  endReason?: "user" | "agent_exit" | "failure";
-}
-
-/** no_slot: a hard parallel-task cap is full. machine_*: a local machine guard holds new starts. */
-export const QUEUE_REASONS = ["no_slot", "paused", "host_down", "waiting_retry", "machine_memory_pressure", "machine_load"] as const;
-export type QueueReason = (typeof QUEUE_REASONS)[number];
-/** What the machine guard observed at the last scheduling check. */
-export interface MachineWait { memoryPressure?: "normal" | "warning" | "critical"; memoryPressureLimit?: "warning" | "critical"; loadPerCore?: number; loadLimit?: number }
 
 export type TaskState = "queued" | "running" | "done" | "partial" | "failed" | "limit" | "stopped" | "needs_input";
 export const TERMINAL_STATES: readonly TaskState[] = ["done", "partial", "failed", "limit", "stopped", "needs_input"];
@@ -284,8 +274,7 @@ export interface TaskRecord {
   /** Persisted owner of a plugin-backed direct attempt, including before its run directory exists. */
   executorProvider?: string;
   /** A stop request is not terminal until the exact executor exit is verified. */
-  stopPending?: { attempt: number; requestedAt: number; cleanupStartedAt?: number; providerId: string; graceMs: number;
-    reason?: "user" | "deadline" };
+  stopPending?: TaskStopPending;
   /** The broker stopped this attempt after `pings` no-progress pings went unanswered; the runner classifies the end from it. */
   unresponsive?: { attempt: number; pings: number };
   sessionDraftId?: string;
@@ -304,7 +293,7 @@ export interface TaskRecord {
   archived?: boolean;
   archivePath?: string;
   title?: string;
-  source?: "planner" | "ui" | "cli" | "onboarding";
+  source?: TaskSource;
   requestId?: string;
   /** The host created this task for a workflow step, or as its child or retry: it launches headless. */
   workflowStep?: boolean;
@@ -324,12 +313,12 @@ export interface TaskRecord {
   /** Checkpoint for the in-flight attempt, retained when its runner resumes. */
   pendingAttempt?: Pick<Attempt, "routing" | "usageAtStart" | "tier"> & {model?: string | null};
   rev: number;
-  question?: { text: string; at: number; answer?: string; answeredAt?: number };
+  question?: TaskQuestion;
   run?: RunRef;
   takeover?: {state: "starting" | "driving" | "ended"; at: number; sessionId: string; by?: string};
   progress?: Progress;
   /** Step-task terminal may be waiting on a prompt-like line (Phase 4 detector). */
-  promptWait?: { text: string; at: number };
+  promptWait?: TaskPromptWait;
   resumeSpawnedAt?: number;
   review?: {accepted:boolean; kind:string|null; note:string|null; at:number};
   resolved?: string;
@@ -353,7 +342,7 @@ export interface TaskRecord {
   timeoutS: number;
   brief: Brief;
   state: TaskState;
-  queue?: { nextAt?: number; reason: QueueReason; detail?: string; since: number; position: number; limit?: "executor" | "machine" | "host"; capacity?: {used: number; max: number}; machine?: MachineWait };
+  queue?: TaskQueue;
   runnerPid?: number;
   handover?: RunnerHandover;
   runnerPacer?: string;
@@ -400,7 +389,7 @@ export interface TaskRecord {
   /** The canvas comment batch this task was started for. */
   canvas?: { projectId: string; view: string; batchId: string };
   /** The rerun of `diagnosticCheck` after the task was accepted; passed only if the check passes. */
-  diagnosticRecheck?: { at: number; passed: boolean; level: "ok" | "warn" | "fail" | "info" | null; detail: string };
+  diagnosticRecheck?: TaskDiagnosticRecheck;
   childPid?: number;
   attempts: Attempt[];
   result?: TaskResult;

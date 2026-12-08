@@ -6,8 +6,8 @@
  * layer holds, which is at most 8 per run.
  * Playback is read-only and pure; the screen only walks the index.
  */
-import { actorLabel, decisionKindLabel, decisionRows } from "../../../../src/view-model/run-board";
-import { runStatus } from "../../../../src/view-model/runs";
+import { actorLabel, decisionKindLabel, decisionRows } from "@pacer/view-model/run-board";
+import { runStatus } from "@pacer/view-model/runs";
 import type { RunStepRow } from "../../../../src/dashboard/screens/types";
 import type { LayoutChild, LayoutInput, LiveBoardLayout } from "./live-board-layout";
 import { graphStatusLabel, nodeLabel } from "./live-board-model";

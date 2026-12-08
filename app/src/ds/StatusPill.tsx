@@ -1,4 +1,4 @@
-import type { Status } from "../../../src/view-model/words";
+import type { Status } from "@pacer/view-model/words";
 import { Pill } from "./Pill";
 import { StatusGlyph } from "./StatusGlyph";
 export function StatusPill({ status }: { status: Status }) {

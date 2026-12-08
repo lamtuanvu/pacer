@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "preact/hooks";
-import type { Job } from "../../../../src/api/read-model/types";
+import type { Job } from "@pacer/view-model/read-model/types";
 import type { Account } from "../../model/accounts";
 import { Button } from "../../ds/Button";
 import { Disclosure } from "../../ds/Controls";

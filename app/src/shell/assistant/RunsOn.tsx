@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { askModeCheckCopy } from "../../../../src/view-model/copy";
+import { askModeCheckCopy } from "@pacer/view-model/copy";
 import { AgentMark } from "../../ds/AgentMark";
 import { Alert } from "../../ds/Alert";
 import { AuroraAvatar } from "../../ds/AuroraSheet";

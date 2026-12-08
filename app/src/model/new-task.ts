@@ -1,8 +1,8 @@
-import type { PlannerMeter } from "../../../src/api/read-model/types";
-import { agentInfo } from "../../../src/view-model/agents";
-import { executorLabel, type StatusTone } from "../../../src/view-model/words";
-import { usageView } from "../../../src/view-model/usage";
-import { resetWords } from "../../../src/view-model/usage";
+import type { PlannerMeter } from "@pacer/view-model/read-model/types";
+import { agentInfo } from "@pacer/view-model/agents";
+import { executorLabel, type StatusTone } from "@pacer/view-model/words";
+import { usageView } from "@pacer/view-model/usage";
+import { resetWords } from "@pacer/view-model/usage";
 import type { RouteExplanation, RouteReason } from "../data/explain-route";
 import type { Account } from "./accounts";
 import { kinds as KINDS } from "./tasks";

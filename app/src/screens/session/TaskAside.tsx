@@ -5,11 +5,11 @@ import {AgentMark} from "../../ds/AgentMark";
 import {DensityContext} from "../../ds/Density";
 import {Icon} from "../../ds/icons";
 import {useQuery,useTaskContext} from "../task-shared";
-import {agentInfo} from "../../../../src/view-model/agents";
-import {clock,duration} from "../../../../src/view-model/time";
-import {timelineCopy} from "../../../../src/view-model/copy";
-import {taskHeading} from "../../../../src/view-model/titles";
-import {plannerMeter} from "../../../../src/view-model/selectors";
+import {agentInfo} from "@pacer/view-model/agents";
+import {clock,duration} from "@pacer/view-model/time";
+import {timelineCopy} from "@pacer/view-model/copy";
+import {taskHeading} from "@pacer/view-model/titles";
+import {plannerMeter} from "@pacer/view-model/selectors";
 import type {TaskDetail} from "../../../../src/core/task-detail";
 import type {TaskAsideProps} from "./LazyTaskAside";
 

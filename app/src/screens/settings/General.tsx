@@ -1,4 +1,4 @@
-import { ago } from "../../../../src/view-model/time";
+import { ago } from "@pacer/view-model/time";
 import { ImmediateSave, ReleaseRange } from "../../ds/ImmediateSave";
 import { ImmediateSetting } from "./ImmediateSetting";
 import { applyDensity, savedDensity, DENSITY_KEY } from "../../density";
@@ -8,8 +8,8 @@ import { displayPath } from "./presentation";
 import { assistantPreferences, setAssistantPreferences, watchAssistantPreferences } from "../../shell/assistant-preferences";
 import { containTooltipEscape } from "./shared";
 import { Tooltip } from "../../ds/Tooltip";
-import { markAgent } from "../../../../src/view-model/agents";
-import { percentage, accountLabel } from "../../../../src/view-model/words";
+import { markAgent } from "@pacer/view-model/agents";
+import { percentage, accountLabel } from "@pacer/view-model/words";
 import { LazyAgents } from "./LazyAgents";
 import { DispatcherHead, isDispatcherTab } from "./DispatcherTabs";
 import { PluginsSection } from "./Plugins";
@@ -29,9 +29,9 @@ import { SettingRow } from "../../ds/SettingRow";
 import { Cluster, Page, Stack } from "../../ds/Page";
 import { Card } from "../../ds/Patterns";
 import { UsageMeter } from "../../ds/UsageMeter";
-import { modeWords, toneFor } from "../../../../src/view-model/words";
+import { modeWords, toneFor } from "@pacer/view-model/words";
 import { StatusDot } from "../../ds/StatusDot";
-import { desktopUpdateIndicator } from "../../../../src/view-model/updates";
+import { desktopUpdateIndicator } from "@pacer/view-model/updates";
 import { DiagnosticsSection } from "./Diagnostics";
 import { PageHead } from "../../shell/slots";
 import {
@@ -42,27 +42,27 @@ import {
   TextInput,
 } from "../../ds/Controls";
 import { ChoicePicker } from "../../ds/ChoicePicker";
-import { notificationSoundOptions } from "../../../../src/view-model/notification-sounds";
-import { clock } from "../../../../src/view-model/time";
-import { spendCopy } from "../../../../src/view-model/copy";
+import { notificationSoundOptions } from "@pacer/view-model/notification-sounds";
+import { clock } from "@pacer/view-model/time";
+import { spendCopy } from "@pacer/view-model/copy";
 import { useDialogs } from "../../ds/useDialogs";
 import {
   accountNeedsSignIn,
   accountStatus,
   executorLabel,
-} from "../../../../src/view-model/words";
+} from "@pacer/view-model/words";
 import { StatusPill } from "../../ds/StatusPill";
 import {
   capacityNote,
   executorReadiness,
   machineHardCap,
-} from "../../../../src/view-model/capacity";
-import { usageView, windowWords, resetWords, captionReset } from "../../../../src/view-model/usage";
+} from "@pacer/view-model/capacity";
+import { usageView, windowWords, resetWords, captionReset } from "@pacer/view-model/usage";
 import { desktopHost } from "../../data/desktop";
 import { applyTheme, THEME_KEY, type ThemeChoice } from "../../theme";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import type { ExecutorRow } from "../../../../src/api/read-model/types";
+import type { ExecutorRow } from "@pacer/view-model/read-model/types";
 import { Pill } from "../../ds/Pill";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button, ButtonLink, TextAction } from "../../ds/Button";

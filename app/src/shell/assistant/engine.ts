@@ -8,7 +8,7 @@ import type { ActionCard, AssistantScope, TurnView } from "../../../../src/assis
 import { ApiError } from "../../data/api";
 import { keys } from "../../keys/instance";
 import { useTaskContext } from "../../screens/task-shared";
-import type { AssistantCli } from "../../../../src/view-model/copy";
+import type { AssistantCli } from "@pacer/view-model/copy";
 import { assistantEntry, assistantPage } from "../assistant-entry";
 import { assistantPreferences, watchAssistantPreferences } from "../assistant-preferences";
 import type { QueueHold } from "./QueueCard";

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { EXHAUSTED_PCT, NEAR_LIMIT_PCT, LIMIT_WINDOW_LENGTH_S, AUTH_LIFETIME_S, EXECUTION_LIFETIME_S,
   SPENDING_LIFETIME_S, AVAILABILITY_FALLBACK_S, OBSERVATION_EXPIRY_S, USAGE_MEMO_S, markFreshness, staleAfterS } from "../src/usage/freshness";
-import constants from "../src/usage/freshness.constants.json";
+import constants from "../packages/view-model/src/usage/freshness.constants.json";
 import type { UsageReading, UsageWindow } from "../src/types";
 
 const w = (name: string, lengthS: number, extra: Partial<UsageWindow> = {}): UsageWindow => ({ name, usedPct: 50, resetsAt: null, lengthS, paced: lengthS >= 86400, ...extra });

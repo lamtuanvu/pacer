@@ -1,4 +1,4 @@
-import { agentInfo, markAgent } from "../../../../src/view-model/agents";
+import { agentInfo, markAgent } from "@pacer/view-model/agents";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";
 

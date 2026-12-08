@@ -1,10 +1,10 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import type { PlannerMeter } from "../../../src/api/read-model/types";
-import { agentInfo } from "../../../src/view-model/agents";
-import { clock } from "../../../src/view-model/time";
-import { modeWords } from "../../../src/view-model/words";
-import { usageView } from "../../../src/view-model/usage";
+import type { PlannerMeter } from "@pacer/view-model/read-model/types";
+import { agentInfo } from "@pacer/view-model/agents";
+import { clock } from "@pacer/view-model/time";
+import { modeWords } from "@pacer/view-model/words";
+import { usageView } from "@pacer/view-model/usage";
 import { AgentMark } from "../ds/AgentMark";
 import { DensityContext } from "../ds/Density";
 import { TitleBar } from "./TitleBar";

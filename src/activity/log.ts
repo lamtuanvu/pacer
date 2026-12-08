@@ -1,3 +1,5 @@
+import type { ActivityEntry } from "@pacer/view-model/wire/activity";
+export type { ActivityEntry } from "@pacer/view-model/wire/activity";
 import { publish } from "../link/publish";
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, fchmodSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -9,22 +11,7 @@ import { cachedMachineId } from "../identity/store";
 
 import { ACTIVITY_KINDS, type ActivityKind } from "./types";
 export { ACTIVITY_KINDS, type ActivityKind } from "./types";
-export interface ActivityEntry {
-  id: string;
-  at: number;
-  kind: ActivityKind;
-  level: "info" | "warn" | "error";
-  text: string;
-  /** RepoRef.key. */
-  repo?: string;
-  taskId?: string;
-  executor?: string;
-  host?: string;
-  /** The machine id, once this pacer home has an identity. */
-  machineId?: string;
-  /** Where the entry originated, when not a normal interactive verdict. */
-  source?: "resumed-caller";
-}
+
 export interface ActivityOptions { before?: string; limit?: number; repo?: string; kinds?: ActivityKind[]; taskId?: string; maxBytes?: number }
 const stateDir = (ctx: Ctx) => join(ctx.pacerHome, "state");
 const logPath = (ctx: Ctx) => join(stateDir(ctx), "activity.jsonl");

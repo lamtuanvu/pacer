@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "preact/hooks";
-import { updateIntent, updateNotice, updateNoticeKey } from "../../../src/view-model/updates";
+import { updateIntent, updateNotice, updateNoticeKey } from "@pacer/view-model/updates";
 import { useActions } from "../data/action-context";
 import { UpdateNoticeCard } from "../ds/UpdateNoticeCard";
 import { useDialogs } from "../ds/useDialogs";

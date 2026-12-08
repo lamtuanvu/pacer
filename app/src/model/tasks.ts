@@ -1,9 +1,9 @@
-import { executorLabel, taskStatus } from "../../../src/view-model/words";
+import { executorLabel, taskStatus } from "@pacer/view-model/words";
 import type { Account } from "./accounts";
-import type { LinkSnapshot, TaskData } from "../../../src/link/envelope";
+import type { LinkSnapshot, TaskData } from "@pacer/view-model/link/envelope";
 import type { TaskResult } from "../../../src/tasks/types";
-import { visibleOnOrdinarySurface } from "../../../src/workflow/ordinary-visibility";
-import { needsYou, counts as snapshotCounts } from "../../../src/view-model/selectors";
+import { visibleOnOrdinarySurface } from "@pacer/view-model/workflow/ordinary-visibility";
+import { needsYou, counts as snapshotCounts } from "@pacer/view-model/selectors";
 export type TaskTab = "running" | "review" | "history";
 export interface TaskSummary {
   task_id: string; goal?: string; state: string; kind: string | null; requested_executor: string | null;

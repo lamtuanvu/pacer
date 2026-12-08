@@ -1,5 +1,5 @@
 /** Comments on the canvas without the DOM: numbers, words, groups, what the send bar offers, and where pins go. */
-import { agentInfo, agentKey } from "../../../../src/view-model/agents";
+import { agentInfo, agentKey } from "@pacer/view-model/agents";
 import type { Located } from "../../../../src/canvas/anchor";
 import type { DeliveryState, Thread } from "../../../../src/canvas/comments";
 import type { BoardState } from "../../../../src/canvas/scan";

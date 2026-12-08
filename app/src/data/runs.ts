@@ -1,5 +1,5 @@
 /** Runs list/detail client store: snapshot.runs, run.list/run.get, and SSE run/step/decision/question entities. */
-import type { AttentionItem } from "../../../src/attention/types";
+import type { AttentionItem } from "@pacer/view-model/attention/types";
 import type { SnapshotRun } from "../../../src/api/read-model/runs";
 import {
   displayRunLetter,
@@ -14,10 +14,10 @@ import {
   RUNS_REFRESH_ERROR,
   RUNS_UNAVAILABLE,
   waitsOnLabel,
-} from "../../../src/view-model/runs";
+} from "@pacer/view-model/runs";
 import type { BrowserApi } from "./api";
 
-import { runWaitsOn } from "../../../src/view-model/run-gate";
+import { runWaitsOn } from "@pacer/view-model/run-gate";
 import { runAttentionQueue } from "./runs-badge";
 
 export { RUNS_EMPTY, RUNS_UNAVAILABLE };

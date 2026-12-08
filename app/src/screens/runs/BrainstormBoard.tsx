@@ -7,7 +7,7 @@ import { SessionView } from "../session/SessionView";
 import { ArtifactLink, ArtifactText, RunQuestionCard, type FetchText } from "./run-shared";
 import type { BrowserApi } from "../../data/api";
 import type { RunQuestionView } from "../../data/runs";
-import type { ArtifactMeta } from "../../../../src/view-model/run-board";
+import type { ArtifactMeta } from "@pacer/view-model/run-board";
 
 const noop = () => {};
 

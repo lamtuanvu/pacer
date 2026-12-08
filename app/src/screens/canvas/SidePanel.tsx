@@ -7,7 +7,7 @@ import { Checkbox } from "../../ds/Controls";
 import { PanelTabs } from "../../ds/PanelTabs";
 import { SegmentedControl, SelectableRow } from "../../ds/Patterns";
 import { Pill } from "../../ds/Pill";
-import { ago } from "../../../../src/view-model/time";
+import { ago } from "@pacer/view-model/time";
 import type { BoardState } from "../../../../src/canvas/scan";
 import { BOARD_STATUSES, type BoardStatus } from "../../../../src/canvas/schema";
 import type { RevisionRow } from "../../../../src/canvas/store";

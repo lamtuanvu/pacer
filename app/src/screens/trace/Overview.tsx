@@ -1,14 +1,14 @@
 import { displayModel, tierLabels } from "../../model/executor-models";
-import {clock,durationWords} from '../../../../src/view-model/time';
+import {clock,durationWords} from '@pacer/view-model/time';
 import type { TaskDetail } from '../../../../src/core/task-detail';
-import { agentInfo, markAgent } from '../../../../src/view-model/agents';
+import { agentInfo, markAgent } from '@pacer/view-model/agents';
 import { ButtonLink } from '../../ds/Button';
 import { hrefFor, routes } from '../../router';
 import { TaskOutputPreview } from './TaskOutputPreview';
-import type { AttentionItem } from '../../../../src/attention/types';
-import { conflictRecordFor, gateFor, isConflictGate } from '../../../../src/view-model/run-gate';
+import type { AttentionItem } from '@pacer/view-model/attention/types';
+import { conflictRecordFor, gateFor, isConflictGate } from '@pacer/view-model/run-gate';
 import { RunGatePanel } from '../review/RunGatePanel';
-import { stepReviewStatus } from '../../../../src/view-model/words';
+import { stepReviewStatus } from '@pacer/view-model/words';
 import { hasTaskExecution, tokenValue } from './model';
 
 export function NowCard({task:t,compact=false,attention}:{task:TaskDetail;compact?:boolean;attention?:readonly AttentionItem[]}) {

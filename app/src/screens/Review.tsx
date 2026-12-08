@@ -1,19 +1,19 @@
-import { readableBrief } from "../../../src/view-model/brief";
-import { gateFor, isConflictGate } from "../../../src/view-model/run-gate";
+import { readableBrief } from "@pacer/view-model/brief";
+import { gateFor, isConflictGate } from "@pacer/view-model/run-gate";
 import { RunGatePanel, sendBackOnly } from "./review/RunGatePanel";
 import { SelectableRow, ApprovalCard, Skeleton, EmptyState } from "../ds/Patterns";
 
 import { Disclosure } from "../ds/Controls";
-import { costCopy, reasonCopy } from "../../../src/view-model/copy";
-import { displayTitle } from "../../../src/view-model/titles";
+import { costCopy, reasonCopy } from "@pacer/view-model/copy";
+import { displayTitle } from "@pacer/view-model/titles";
 import { SectionHeading } from "../ds/SectionHeading";
 import type { ComponentChildren } from "preact";
 import { useEffect, useReducer, useRef, useState } from "preact/hooks";
-import type { AttentionItem } from "../../../src/api/read-model/types";
+import type { AttentionItem } from "@pacer/view-model/read-model/types";
 import type { TaskDetail } from "../../../src/core/task-detail";
-import type { ClientSnapshot } from "../../../src/view-model/snapshot";
-import { clock, elapsed } from "../../../src/view-model/time";
-import { attentionStatus, executorLabel, taskStatus } from "../../../src/view-model/words";
+import type { ClientSnapshot } from "@pacer/view-model/snapshot";
+import { clock, elapsed } from "@pacer/view-model/time";
+import { attentionStatus, executorLabel, taskStatus } from "@pacer/view-model/words";
 import { ApiError } from "../data/api";
 import { StatusPill } from "../ds/StatusPill";
 import { withQuery, type Route } from "../router";

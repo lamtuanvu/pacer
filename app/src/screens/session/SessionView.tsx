@@ -3,7 +3,7 @@ import type { SessionInfo } from "../../../../src/session/service";
 import { LinkedTerminal, type ReadSessionFile } from "./LinkedTerminal";
 import { ReopenToUpdate } from "./ReopenToUpdate";
 import { answerRestartsFor, sessionActive } from "../../term/activity";
-import { markAgent } from "../../../../src/view-model/agents";
+import { markAgent } from "@pacer/view-model/agents";
 
 /** Picks the renderer for a live session. The built-in terminal is the only renderer today. */
 export function SessionView({

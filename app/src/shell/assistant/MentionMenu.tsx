@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { AgentMark } from "../../ds/AgentMark";
 import { SuggestionList } from "../../ds/SuggestionList";
-import { markAgent } from "../../../../src/view-model/agents";
+import { markAgent } from "@pacer/view-model/agents";
 import type { Assistant } from "./engine";
 import { MAX_PILLS, PILLS_FULL, agentRows, mentionGroups, pillKey, taskRows, type MentionGroup, type MentionRow, type TaskLike } from "./menus";
 

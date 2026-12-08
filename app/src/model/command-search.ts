@@ -1,10 +1,10 @@
 import type { FilesSearchResult, RepoScanState } from "../../../src/core/files-search";
-import { visibleOnOrdinarySurface } from "../../../src/workflow/ordinary-visibility";
-import type { ClientSnapshot, ClientTask } from "../../../src/view-model/snapshot";
-import { agentInfo } from "../../../src/view-model/agents";
-import { ago, elapsed } from "../../../src/view-model/time";
-import { displayTitle } from "../../../src/view-model/titles";
-import { executorLabel, executorRowStatus, taskStatus, type Tone } from "../../../src/view-model/words";
+import { visibleOnOrdinarySurface } from "@pacer/view-model/workflow/ordinary-visibility";
+import type { ClientSnapshot, ClientTask } from "@pacer/view-model/snapshot";
+import { agentInfo } from "@pacer/view-model/agents";
+import { ago, elapsed } from "@pacer/view-model/time";
+import { displayTitle } from "@pacer/view-model/titles";
+import { executorLabel, executorRowStatus, taskStatus, type Tone } from "@pacer/view-model/words";
 import type { Command } from "../keys/commands";
 import type { IconName } from "../ds/icons";
 import { routes, type RouteTarget } from "../router";

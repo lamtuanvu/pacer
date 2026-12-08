@@ -1,5 +1,5 @@
 import { useMemo } from "preact/hooks";
-import { askModeCheckCopy, assistantCliName, isAskModeCheckReason } from "../../../../src/view-model/copy";
+import { askModeCheckCopy, assistantCliName, isAskModeCheckReason } from "@pacer/view-model/copy";
 import { Alert } from "../../ds/Alert";
 import { Button } from "../../ds/Button";
 import { Disclosure } from "../../ds/Controls";

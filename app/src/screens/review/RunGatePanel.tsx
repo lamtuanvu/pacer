@@ -1,5 +1,5 @@
-import type { AttentionItem } from "../../../../src/attention/types";
-import { isConflictGate } from "../../../../src/view-model/run-gate";
+import type { AttentionItem } from "@pacer/view-model/attention/types";
+import { isConflictGate } from "@pacer/view-model/run-gate";
 import { Alert } from "../../ds/Alert";
 import { Disclosure } from "../../ds/Controls";
 import { useActions } from "../../data/action-context";

@@ -1,9 +1,9 @@
 import { useState } from "preact/hooks";
 import type { TaskDetail, RetryOption } from "../../../../src/core/task-detail";
-import { markAgent } from "../../../../src/view-model/agents";
-import { reasonCopy } from "../../../../src/view-model/copy";
-import { executorLabel } from "../../../../src/view-model/words";
-import { clock } from "../../../../src/view-model/time";
+import { markAgent } from "@pacer/view-model/agents";
+import { reasonCopy } from "@pacer/view-model/copy";
+import { executorLabel } from "@pacer/view-model/words";
+import { clock } from "@pacer/view-model/time";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button, ButtonLink, TextAction } from "../../ds/Button";
 import { RadioGroup, OptionRow } from "../../ds/Composer";

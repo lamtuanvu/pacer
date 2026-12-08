@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { executorLabel } from "../../../../src/view-model/words";
+import { executorLabel } from "@pacer/view-model/words";
 import { Button } from "../../ds/Button";
 import { Disclosure, Field, TextArea, TextInput } from "../../ds/Controls";
 import { Dialog } from "../../ds/Dialog";

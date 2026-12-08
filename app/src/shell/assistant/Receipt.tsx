@@ -3,7 +3,7 @@ import { Button } from "../../ds/Button";
 import { Icon } from "../../ds/icons";
 import { Pill } from "../../ds/Pill";
 import { cardLabel } from "./model";
-import { clock } from "../../../../src/view-model/time";
+import { clock } from "@pacer/view-model/time";
 
 const WORDS = { done: ["Done", "good"], failed: ["Failed", "bad"] } as const;
 

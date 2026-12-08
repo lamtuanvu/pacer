@@ -46,8 +46,8 @@ def select(paths):
                 result["rust"] = True
         elif path.startswith(("plugins/", "packages/")):
             result["bun"] = result["rust"] = result["codeql"] = result["e2e"] = True
-            # The protocol schemas feed the UI view-model through the src/ shims.
-            if path.startswith("packages/protocol-schema/"):
+            # The protocol schemas and the view-model feed the UI through the src/ shims.
+            if path.startswith(("packages/protocol-schema/", "packages/view-model/")):
                 result["ui"] = True
         elif path.startswith("desktop/"):
             # Native presentation and bundle parity also have Bun tests. Desktop

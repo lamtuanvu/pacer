@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Button } from './Button';
 import { AgentMark } from './AgentMark';
 import { Icon } from './icons';
-import { agentKey, markAgent } from '../../../src/view-model/agents';
+import { agentKey, markAgent } from '@pacer/view-model/agents';
 import { classNames as classes } from './classNames';
 import { useDensity } from './Density';
 

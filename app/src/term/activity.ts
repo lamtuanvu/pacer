@@ -1,6 +1,6 @@
 import type { SessionInfo } from '../../../src/session/service';
 import type { Delivery, SessionState } from './client';
-import { clockParts } from '../../../src/view-model/time';
+import { clockParts } from '@pacer/view-model/time';
 /** `active` labels the client that most recently typed or focused a 1.2 session (ADR 0023). */
 export type SessionActivity = SessionInfo & { active?: string | null };
 export function sessionActive(session?: SessionActivity | null): string | null {

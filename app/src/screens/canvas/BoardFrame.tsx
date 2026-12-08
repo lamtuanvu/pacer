@@ -9,7 +9,7 @@ import type { JSX } from "preact";
 import { CommentLayer } from "./CommentLayer";
 import type { LaidOutBoard } from "./CanvasStage";
 import type { Comments } from "./use-comments";
-import { executorLabel } from "../../../../src/view-model/words";
+import { executorLabel } from "@pacer/view-model/words";
 import type { BoardState } from "../../../../src/canvas/scan";
 import type { BoardStatus } from "../../../../src/canvas/schema";
 

@@ -1,5 +1,5 @@
-import { diagnosticSummary, diagnosticRemediation } from '../../../../src/view-model/diagnostics';
-import { executorLabel } from '../../../../src/view-model/words';
+import { diagnosticSummary, diagnosticRemediation } from '@pacer/view-model/diagnostics';
+import { executorLabel } from '@pacer/view-model/words';
 
 /** Account identities remain readable in text, tooltips and accessible names. Only whole executor ids are
  * relabelled: a file name (codex-byteplus.yaml) or a model id (opencode-go/glm-5.3) keeps its spelling. */

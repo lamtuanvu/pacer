@@ -1,4 +1,4 @@
-import type { ShareSegment } from "../../../src/view-model/dispatch";
+import type { ShareSegment } from "@pacer/view-model/dispatch";
 import { AgentMark } from "./AgentMark";
 
 /** Gap between segments, in viewBox units of a 100-wide bar. */

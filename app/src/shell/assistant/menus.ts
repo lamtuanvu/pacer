@@ -1,7 +1,7 @@
 import type { Mention } from "../../../../src/assistant/types";
-import { executorLabel, executorRowStatus, taskPageStatus, type TaskStatusInput } from "../../../../src/view-model/words";
-import { displayTitle } from "../../../../src/view-model/titles";
-import { clock } from "../../../../src/view-model/time";
+import { executorLabel, executorRowStatus, taskPageStatus, type TaskStatusInput } from "@pacer/view-model/words";
+import { displayTitle } from "@pacer/view-model/titles";
+import { clock } from "@pacer/view-model/time";
 
 /** Something pacer knows that the next question points at. `id` is what the service looks up: a task id, an account name or a repository key; `label` is pacer's own name for it. */
 export interface Pill { kind: "task" | "executor" | "repo"; id: string; label: string }

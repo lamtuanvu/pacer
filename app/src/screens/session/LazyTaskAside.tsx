@@ -1,6 +1,6 @@
 import {useEffect,useState} from "preact/hooks";
 import type {ComponentType} from "preact";
-import type {TaskNodeView} from "../../../../src/view-model/task-tree";
+import type {TaskNodeView} from "@pacer/view-model/task-tree";
 import type {TaskCardView} from "../../ds/TaskCard";
 
 export interface TaskAsideProps{node:TaskNodeView;parent?:TaskNodeView;position:string;href(id:string):string;viewHref(id:string,view:TaskCardView):string}

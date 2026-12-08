@@ -1,6 +1,6 @@
 import { assistantEntry } from "./assistant-entry";
 import { useEffect, useMemo, useState } from "preact/hooks";
-import type { ClientSnapshot } from "../../../src/view-model/snapshot";
+import type { ClientSnapshot } from "@pacer/view-model/snapshot";
 import { AgentMark } from "../ds/AgentMark";
 import { CommandMenu, type CommandMenuGroup } from "../ds/CommandMenu";
 import { Kbd } from "../ds/Kbd";
@@ -9,7 +9,7 @@ import { keyCaps, type CommandRegistry } from "../keys/commands";
 import type { FilesSearchResult } from "../../../src/core/files-search";
 import { buildMenu, scopesFor, ASK_ENABLED, parseQuery, wantsServerTasks, type FilesState, type MenuItem, type MenuScope, type TaskSearchState } from "../model/command-search";
 import { useTaskContext } from "../screens/task-shared";
-import type { ClientTask } from "../../../src/view-model/snapshot";
+import type { ClientTask } from "@pacer/view-model/snapshot";
 import { useNotifications } from "../data/notification-context";
 import { useNavigation } from "../navigation";
 import { draftStorage } from "../model/draft";

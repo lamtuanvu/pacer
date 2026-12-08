@@ -1,18 +1,18 @@
 import { Field, TextArea, Disclosure } from "../../ds/Controls";
-import { userStartedRoot } from "../../../../src/view-model/managed-root";
+import { userStartedRoot } from "@pacer/view-model/managed-root";
 import { ChoicePicker } from "../../ds/ChoicePicker";
 import type { ChoiceOption } from "../../ds/ChoicePicker";
 
-import { kindCopy, kindSourceCopy, reasonCopy } from "../../../../src/view-model/copy";
+import { kindCopy, kindSourceCopy, reasonCopy } from "@pacer/view-model/copy";
 import { SectionHeading } from "../../ds/SectionHeading";
 import type { RefObject } from "preact";
 import type { TaskDetail } from "../../../../src/core/task-detail";
-import { executorLabel } from "../../../../src/view-model/words";
+import { executorLabel } from "@pacer/view-model/words";
 import { Button } from "../../ds/Button";
 import { kinds } from "../../model/tasks";
 import type { Verdict } from "./model";
-import type { AttentionItem } from "../../../../src/attention/types";
-import { acceptWords, isConflictGate } from "../../../../src/view-model/run-gate";
+import type { AttentionItem } from "@pacer/view-model/attention/types";
+import { acceptWords, isConflictGate } from "@pacer/view-model/run-gate";
 
 export function verdictCommand(id: string, v: Verdict): string {
   // Double quotes keep the command readable; escape every shell expansion within them.

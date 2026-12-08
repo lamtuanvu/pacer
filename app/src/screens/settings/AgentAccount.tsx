@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
-import type { ExecutorRow } from "../../../../src/api/read-model/types";
-import { accountLabel, accountNeedsSignIn, accountStatus, executorLabel } from "../../../../src/view-model/words";
+import type { ExecutorRow } from "@pacer/view-model/read-model/types";
+import { accountLabel, accountNeedsSignIn, accountStatus, executorLabel } from "@pacer/view-model/words";
 import { Button, TextAction } from "../../ds/Button";
 import { ChoicePicker } from "../../ds/ChoicePicker";
 import { Disclosure, TextInput } from "../../ds/Controls";

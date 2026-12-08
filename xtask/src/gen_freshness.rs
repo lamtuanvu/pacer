@@ -1,4 +1,4 @@
-//! Freshness-constants target (ADR 0030 decision 5): `src/usage/freshness.constants.json`
+//! Freshness-constants target (ADR 0030 decision 5): `packages/view-model/src/usage/freshness.constants.json`
 //! becomes `crates/limits-protocol/src/freshness.rs` in the generated crate, so Rust
 //! reads the same thresholds as `src/usage/freshness.ts` instead of hard-coding copies.
 use std::{
@@ -12,7 +12,7 @@ pub fn target() -> (PathBuf, PathBuf) {
         .parent()
         .unwrap_or(Path::new("."));
     (
-        root.join("src/usage/freshness.constants.json"),
+        root.join("packages/view-model/src/usage/freshness.constants.json"),
         root.join("crates/limits-protocol/src/freshness.rs"),
     )
 }

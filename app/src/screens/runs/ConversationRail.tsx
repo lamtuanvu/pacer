@@ -1,10 +1,10 @@
 /** Board 1: the conversation rail. Decisions with reasons, questions and stored messages, oldest first. The planner takes none. */
 import { useId } from "preact/hooks";
 import { Pill } from "../../ds/Pill";
-import { clock } from "../../../../src/view-model/time";
-import { questionStatusLabel, RUN_MESSAGES_ERROR } from "../../../../src/view-model/runs";
-import { notDeliveredWords, PLANNER_HOLD } from "../../../../src/view-model/words";
-import type { RailEntry } from "../../../../src/view-model/run-board";
+import { clock } from "@pacer/view-model/time";
+import { questionStatusLabel, RUN_MESSAGES_ERROR } from "@pacer/view-model/runs";
+import { notDeliveredWords, PLANNER_HOLD } from "@pacer/view-model/words";
+import type { RailEntry } from "@pacer/view-model/run-board";
 
 const QUESTION_TONE: Record<string, "warn" | "good" | "neutral"> = { open: "warn", answered: "good" };
 

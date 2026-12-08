@@ -12,7 +12,7 @@ The selection and reason appear in the job summary.
 | Generated protocol documentation | Bun freshness/tests/typecheck/build |
 | Generated M2 ledger (`docs/testing/m2-ledger.md`, `docs/testing/m2-ledger/*.json`, `scripts/ledger-doc.ts`) | Bun checks (including `ledger:doc --check`); no Rust, e2e, UI or CodeQL |
 | `app/`, embedded app assets | Bun checks, browser e2e, UI policy and PR review evidence, CodeQL |
-| TUI rendering and shared view-model | Bun checks, UI policy and PR review evidence, CodeQL |
+| TUI rendering and shared view-model (`src/view-model/` shims, `packages/view-model/`) | Bun checks, UI policy and PR review evidence, CodeQL |
 | Audited source modifications on PRs | Mapped tests, build, Rust integration/conformance, install/sign-in/delegation e2e, CodeQL |
 | Other `src/` core/service paths | Full Bun suite, Rust integration/conformance, install/sign-in/delegation e2e, CodeQL |
 | Rust workspace/crates/xtask/config | Rust workspace validation plus Bun conformance/build and e2e coverage |

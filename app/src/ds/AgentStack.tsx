@@ -1,4 +1,4 @@
-import { agentInfo, agentKey } from "../../../src/view-model/agents";
+import { agentInfo, agentKey } from "@pacer/view-model/agents";
 import { AgentMark } from "./AgentMark";
 
 export function AgentStack({ agents, size = 18 }: { agents: string[]; size?: 16 | 18 | 20 }) {

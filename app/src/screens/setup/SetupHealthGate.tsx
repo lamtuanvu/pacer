@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { remedyPlan } from "../../../../src/view-model/diagnostics";
-import type { SetupHealthRepair, SetupHealthReport } from "../../../../src/view-model/setup-health";
+import { remedyPlan } from "@pacer/view-model/diagnostics";
+import type { SetupHealthRepair, SetupHealthReport } from "@pacer/view-model/setup-health";
 import type { BrowserApi } from "../../data/api";
 import { awaitServiceRestart, commitRun, dispatchRemedy, openRemedyUrl, prepareRun, recheckOnReturn, restartsService, runFixAll, servicePid, type ConsentRequest, type RemedyHost } from "../../data/remedies";
-import { remedies } from "../../../../src/install/doctor-remedy";
+import { remedies } from "@pacer/view-model/install/doctor-remedy";
 import { platform } from "../../platform";
 import { useDialogs } from "../../ds/useDialogs";
 import { pendingSetupHealthReport, SetupHealthStage } from "./SetupHealth";

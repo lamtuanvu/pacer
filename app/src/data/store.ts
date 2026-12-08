@@ -1,17 +1,17 @@
-import { keptInClientSnapshot, ordinaryVisibility } from "../../../src/workflow/ordinary-visibility";
+import { keptInClientSnapshot, ordinaryVisibility } from "@pacer/view-model/workflow/ordinary-visibility";
 import { restartingUpdate } from "../model/update-job";
 import { platform } from "../platform";
-import { parseEnvelope, reduce, type LinkSnapshot } from "../../../src/link/envelope";
+import { parseEnvelope, reduce, type LinkSnapshot } from "@pacer/view-model/link/envelope";
 import type { ApiEvent } from "../../../src/api/protocol";
 import type { Hello } from "../../../src/api/client-types";
-import { ENTITY_EVENT_TYPES, type ActivityEntry, type AttentionItem, type Job } from "../../../src/api/read-model/types";
-import type { ClientSnapshot as SnapshotV2 } from "../../../src/view-model/snapshot";
+import { ENTITY_EVENT_TYPES, type ActivityEntry, type AttentionItem, type Job } from "@pacer/view-model/read-model/types";
+import type { ClientSnapshot as SnapshotV2 } from "@pacer/view-model/snapshot";
 /** The service's entity events plus pause, which a later service may send as an event. */
 const READ_MODEL_EVENTS: readonly string[] = [...ENTITY_EVENT_TYPES, "pause"];
 /** Workflow entity kinds unwrapped from SSE `entity` envelopes (run/step/decision/question). */
 const WORKFLOW_ENTITY_EVENTS = ["run", "step", "decision", "question"] as const;
 type EntityEventType = (typeof ENTITY_EVENT_TYPES)[number] | "pause" | (typeof WORKFLOW_ENTITY_EVENTS)[number];
-import { attentionOrder } from "../../../src/view-model/selectors";
+import { attentionOrder } from "@pacer/view-model/selectors";
 import { ApiError, createApi, type BrowserApi } from "./api";
 import { invalidateQueryCache } from "./query";
 import { createServiceNotifier, type ServiceNotifier } from "./service-notifier";

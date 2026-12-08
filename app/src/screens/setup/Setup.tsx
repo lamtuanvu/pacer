@@ -1,11 +1,11 @@
-import { policyWords } from "../../../../src/view-model/words";
+import { policyWords } from "@pacer/view-model/words";
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import type { SetupChecklist, SetupItem } from '../../../../src/setup/checklist';
 import type { AgentDetection } from '../../../../src/install/detection';
 import type { RunnerRow } from '../../../../src/core/runners';
 import type { Status as RoutingStatus } from '../../../../src/engine/status';
 import type { TaskDetail } from '../../../../src/core/task-detail';
-import { runnerAgent } from '../../../../src/view-model/agents';
+import { runnerAgent } from '@pacer/view-model/agents';
 import { Button } from '../../ds/Button';
 import { Disclosure } from '../../ds/Controls';
 import { AgentMark } from '../../ds/AgentMark';
