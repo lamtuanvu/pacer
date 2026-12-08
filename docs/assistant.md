@@ -275,11 +275,20 @@ followed again when you return. Every chat keeps its own draft, queued follow-up
 chat you left is asked when you come back to it, if the answer it waited for finished. The assistant still answers one
 question at a time, so a question in another chat is refused until then. **New chat** starts an empty one.
 
-**Full view** opens the same chat as a page (`#/assistant`), in the repository you were in, with **Fork chat**, which
-copies the chat and shows the copy. The chats are in the left panel, where you can search them; where that is closed, or the
-window has no room for it, they are a menu. **Back to sheet** returns to the page you came from with the sheet open. The
-sheet and the page are one assistant: what you typed, the running answer and the queue carry over. On the page ⌘J (Ctrl-J)
-goes to the composer, and the "Ask pacer" pill is hidden.
+**Expand**, at the sheet's top right beside Close, turns the sheet into the full view where it is, without leaving the
+page: the same sheet fills the content area between the top bar and the status bar, on the aurora, and the page's own side
+panels step aside. The conversation stays in a centered column with the composer at the bottom. The chats are a panel on
+the left, where you can search them, and the chat's details (where it runs, how full its context is, what it can read) a
+panel on the right. Each panel can be hidden with its button in the header, ⌘B and ⌥⌘B (Ctrl-B and Alt-Ctrl-B elsewhere);
+hidden, or in a window narrower than about 1,100 pixels, the chats are a menu in the header and the details come from the
+agent button in the composer. The header also has the chat's title and **Fork chat**, which copies the chat and shows the
+copy. **Collapse** returns to the sheet. ⇧⌘E (Ctrl-Shift-E) expands and collapses, and opens a closed sheet expanded.
+Escape collapses the full view first, then closes the sheet. The sheet opens at the size you left it, with the panels as
+you left them. What you typed, the running answer and the queue carry over, and the composer keeps focus.
+
+`#/assistant` opens the full view over the page you were on; Collapse returns to that page with the sheet open, and Close
+or Back leave it closed. Moving to another page from a full view opened in place collapses it to the sheet. Narrow
+screens have no Expand: there the sheet already fills the window.
 
 ## Limits, history and cost
 

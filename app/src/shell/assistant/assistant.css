@@ -36,7 +36,7 @@
 .pc-runs-on__actions,.pc-runs-on__pills{display:flex;flex-wrap:wrap;gap:var(--space-1\.5)}
 .pc-runs-on-column{display:flex;flex-direction:column;gap:var(--space-5);padding:var(--space-4)}
 .pc-runs-on-column section{display:flex;flex-direction:column;gap:var(--space-2)}
-.pc-runs-on-column h2{margin:0;font-size:var(--type-label-size);line-height:var(--type-label-line);font-weight:var(--type-label-weight);letter-spacing:var(--type-label-tracking);text-transform:uppercase;color:var(--ink-secondary)}
+.pc-runs-on-column h3{margin:0;font-size:var(--type-label-size);line-height:var(--type-label-line);font-weight:var(--type-label-weight);letter-spacing:var(--type-label-tracking);text-transform:uppercase;color:var(--ink-secondary)}
 .pc-runs-on-column ul{margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:var(--radius-lg)}
 .pc-runs-on-column li{padding:var(--space-2) var(--space-3)}
 .pc-runs-on-column li+li{border-top:1px solid var(--surface-lane)}
@@ -132,31 +132,29 @@
 /* The composer in two rows on both faces: the question, then its tools (AssistantSheet2 and AssistantFull boards). */
 .pc-aurora-composer.pc-assistant-composer{flex-direction:column;align-items:stretch;gap:var(--space-1\.5);padding:var(--space-2)}
 .pc-aurora-composer.pc-assistant-composer .pc-input{flex:none;width:100%}
-.pc-assistant-composer__row,.pc-assistant-tools{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1\.5);min-width:0}
-.pc-assistant-tools{position:relative;flex:none;padding:var(--space-2);border:1px solid var(--line);border-radius:var(--radius-xl);background:var(--surface-card)}
-.pc-assistant-tools>.pc-assistant-composer__row{flex:1}
+.pc-assistant-composer__row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1\.5);min-width:0}
 .pc-btn.pc-assistant-pill{flex:none;gap:var(--space-1\.5);border-radius:var(--radius-full);background:var(--surface-page)}
 .pc-btn.pc-assistant-pill svg{flex:none;width:var(--size-14);height:var(--size-14)}
 .pc-btn.pc-assistant-pill--title{max-width:100%}
 .pc-btn.pc-assistant-pill--title span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pc-aurora--narrow .pc-aurora-scope,.pc-assistant-page--narrow .pc-aurora-scope{order:1;flex:1 1 var(--size-120);min-width:0}
-.pc-aurora--narrow .pc-assistant-composer .pc-aurora-send,.pc-assistant-page--narrow .pc-assistant-composer .pc-aurora-send{order:1}
-.pc-aurora--narrow .pc-assistant-composer__row>.grow,.pc-assistant-page--narrow .pc-assistant-composer__row>.grow{display:none}
+.pc-aurora--narrow .pc-aurora-scope{order:1;flex:1 1 var(--size-120);min-width:0}
+.pc-aurora--narrow .pc-assistant-composer .pc-aurora-send{order:1}
+.pc-aurora--narrow .pc-assistant-composer__row>.grow{display:none}
 
 .pc-assistant-composer .pc-input{text-overflow:ellipsis}
 .pc-assistant-mentions{display:flex;flex-wrap:wrap;gap:var(--space-1\.5);margin:0;padding:0 var(--space-1);list-style:none;min-width:0}
 .pc-assistant-mentions>li{display:flex;min-width:0;max-width:var(--size-280)}
 .pc-aurora--narrow .pc-assistant-mentions{order:-2}
-.pc-aurora--narrow .pc-assistant-mentions .pc-file-chip,.pc-assistant-page--narrow .pc-assistant-mentions .pc-file-chip{height:var(--control-touch);padding-right:0}
-.pc-aurora--narrow .pc-assistant-mentions .pc-icon-button,.pc-assistant-page--narrow .pc-assistant-mentions .pc-icon-button{width:var(--control-touch);height:100%}
+.pc-aurora--narrow .pc-assistant-mentions .pc-file-chip{height:var(--control-touch);padding-right:0}
+.pc-aurora--narrow .pc-assistant-mentions .pc-icon-button{width:var(--control-touch);height:100%}
 .pc-assistant-summary{flex:none;margin:0;padding:var(--space-2) var(--space-3);border:1px solid var(--line);border-radius:var(--radius-xl);background:var(--surface-card);color:var(--ink-secondary)}
 
-/* The chats: a panel over the composer in the sheet, under the head of a narrow full view, and the left side panel of a wide one. */
-.pc-assistant-chats{display:flex;flex:0 1 auto;min-width:0;max-width:var(--size-220)}
+/* The chats: a menu under the chat's title in the sheet's header, and the full view's left panel when that shows. */
+.pc-assistant-chats{position:relative;display:flex;flex:0 1 auto;min-width:0;max-width:var(--size-220)}
 .pc-aurora--narrow .pc-assistant-chats{flex:1 1 var(--size-100);max-width:none}
 .pc-aurora--narrow .pc-assistant-pill--title{width:100%;justify-content:flex-start}
 .pc-assistant-chats__panel{position:absolute;left:0;bottom:calc(100% + var(--space-2));z-index:var(--layer-overlay);box-sizing:border-box;width:var(--size-340);max-width:100%;max-height:min(var(--size-420),50dvh);display:flex;flex-direction:column;gap:var(--space-1);padding:var(--space-2);border:1px solid var(--line);border-radius:var(--radius-xl);background:var(--surface-page);box-shadow:var(--shadow-popover)}
-.pc-assistant-chats[data-placement=below] .pc-assistant-chats__panel{top:calc(100% + var(--space-1));bottom:auto;left:var(--space-4);max-width:calc(100% - var(--space-4)*2)}
+.pc-assistant-chats[data-placement=below] .pc-assistant-chats__panel{top:calc(100% + var(--space-1));bottom:auto;left:0;max-width:calc(100vw - var(--space-4)*2)}
 .pc-assistant-chats__panel:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:var(--stroke-focus)}
 .pc-assistant-chats__head{display:flex;flex:none;align-items:center;gap:var(--space-2);padding:0 var(--space-1)}
 .pc-assistant-chats__scroll{display:flex;flex-direction:column;gap:var(--space-1);min-height:0;overflow-y:auto}
@@ -172,33 +170,38 @@
 .pc-assistant-chat__meta{color:var(--ink-secondary);font-weight:var(--type-body-weight);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
 @media (forced-colors:active){.pc-btn.pc-assistant-chat[aria-current=true]{border:var(--stroke-icon) solid currentColor}}
 
-/* The full view (AssistantFull board). It fills the work area; the conversation scrolls inside it, and the chats in the side panel. */
-.pc-assistant-slot{flex:1;min-height:0;min-width:0;display:flex;overflow:hidden}
+/* The full view (AssistantFull board): the `#/assistant` route is only an address; the sheet, expanded, covers it. */
+.pc-assistant-slot{flex:1}
 .pc-assistant-wait{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-5)}
 .pc-assistant-wait :is(h1,p){margin:0}
 .pc-assistant-wait h1{font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight)}
-.pc-assistant-page{flex:1;min-width:0;min-height:0;display:flex}
-.pc-side-panel--left:has(.pc-assistant-page__chats){flex-basis:calc(var(--size-240) + var(--size-24));width:calc(var(--size-240) + var(--size-24))}
-.pc-side-panel--left:has(.pc-assistant-page__chats)>.pc-frame-slot{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
-.pc-assistant-page__chats{flex:1;box-sizing:border-box;display:flex;flex-direction:column;gap:var(--space-4);min-height:0;padding:var(--space-4) var(--space-3);background:var(--surface-card)}
-.pc-assistant-page__brand{display:flex;flex:none;align-items:center;gap:var(--space-2);padding:0 var(--space-1);font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight)}
-.pc-assistant-page__list{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:var(--space-4)}
-.pc-assistant-page__chats .pc-search-input{flex:none}
-.pc-assistant-page__chat{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
-.pc-assistant-page__head{position:relative;flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2\.5);padding:var(--space-3) var(--space-6);border-bottom:1px solid var(--line)}
-/* The title gives way to the buttons down to this width; then they take a row of their own. */
-.pc-assistant-page__title{flex:1 1 var(--size-240);min-width:0;display:flex;align-items:center;gap:var(--space-2\.5)}
-.pc-assistant-page__title h1{margin:0;min-width:0;font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pc-assistant-page__title>.pc-pill{flex:none;align-self:center}
-.pc-assistant-page__actions{flex:none;display:flex;align-items:center;gap:var(--space-2\.5)}
-.pc-assistant-page__log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:var(--space-6)}
-.pc-assistant-page__log:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:calc(-1 * var(--stroke-focus))}
-.pc-assistant-page__foot{flex:0 1 auto;min-height:0;display:flex;padding:0 var(--space-6) var(--space-5)}
-.pc-assistant-page__column{box-sizing:border-box;width:100%;max-width:calc(var(--size-680) + var(--size-40));margin:0 auto;display:flex;flex-direction:column;gap:var(--space-4);min-height:0}
-.pc-assistant-page__foot>.pc-assistant-page__column{gap:var(--space-2)}
-.pc-assistant-page__log .pc-aurora-reply>.pc-aurora-avatar{display:none}
-.pc-assistant-page__log .pc-aurora-reply__body{padding:0;border:0;background:transparent}
-.pc-assistant-page__log .pc-assistant-turn{gap:var(--space-4)}
-.pc-assistant-page--narrow .pc-assistant-page__head{padding:var(--space-2) var(--space-4)}
-.pc-assistant-page--narrow .pc-assistant-page__log{padding:var(--space-4)}
-.pc-assistant-page--narrow .pc-assistant-page__foot{padding:0 var(--space-4) var(--space-3)}
+/* The covered page keeps its side panels mounted, out of sight, while the full view fills the content area. */
+.pc-app--covered>.pc-body>:not(.pc-rail):not(.pc-work-wrap){display:none}
+
+/* The header's controls (AssistantSheet2 and AssistantFull boards): one group for the size and close, and the panel toggles. */
+.pc-assistant-size{display:inline-flex;align-items:center;gap:var(--size-2);padding:var(--size-2);border:1px solid var(--line);border-radius:var(--radius-full);background:var(--surface-card)}
+.pc-assistant-size .pc-tooltip{display:inline-flex}
+.pc-assistant-size .pc-btn{border-radius:var(--radius-full)}
+.pc-btn.pc-assistant-size__toggle{gap:var(--space-1\.5);padding:0 var(--space-2\.5) 0 var(--space-2);color:var(--ink);font-weight:var(--type-label-weight)}
+.pc-assistant-size svg,.pc-assistant-panel-toggle svg{width:var(--size-14);height:var(--size-14)}
+.pc-btn.pc-assistant-panel-toggle{border:1px solid var(--assistant-glass-line);border-radius:var(--radius-full);background:var(--assistant-glass);color:var(--ink)}
+.pc-btn.pc-assistant-panel-toggle[aria-pressed=false]{color:var(--ink-secondary)}
+.pc-aurora__lead .pc-tooltip,.pc-aurora__actions .pc-tooltip{display:inline-flex}
+.pc-aurora__lead .pc-assistant-chats{max-width:var(--size-320)}
+.pc-aurora__lead .pc-btn.pc-assistant-pill{background:var(--surface-card)}
+.pc-aurora--narrow .pc-aurora__lead .pc-assistant-chats{flex:1;max-width:none}
+.pc-assistant-full__title{display:flex;align-items:center;gap:var(--space-2\.5);min-width:0}
+.pc-assistant-full__title h2{margin:0;min-width:0;font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc-assistant-full__title>.pc-pill{flex:none}
+.pc-btn.pc-assistant-full__fork{flex:none;gap:var(--space-1\.5);border-color:var(--line);border-radius:var(--radius-full);background:var(--surface-card);color:var(--ink)}
+.pc-btn.pc-assistant-full__fork svg{width:var(--size-14);height:var(--size-14)}
+/* Below 900px the header's buttons are icons (their names stay), so the chat's title keeps room to be read. */
+@media (max-width:899px){.pc-btn.pc-assistant-full__fork>span,.pc-btn.pc-assistant-size__toggle>span{display:none}.pc-btn.pc-assistant-size__toggle{padding:0 var(--space-2)}}
+
+/* The full view's panels: the chats, and the chat's details. The frosted card itself is the DS panel. */
+.pc-assistant-chat-panel{box-sizing:border-box;display:flex;flex-direction:column;gap:var(--space-3);min-height:0;padding:var(--space-3) var(--space-2)}
+.pc-assistant-chat-panel__head{display:flex;flex:none;align-items:center;gap:var(--space-2);padding:0 var(--space-1)}
+.pc-assistant-chat-panel__head strong{font-size:var(--type-session-title-size);line-height:var(--type-session-title-line);font-weight:var(--type-session-title-weight)}
+.pc-assistant-chat-panel .pc-search-input{flex:none;margin:0 var(--space-1)}
+.pc-assistant-chat-panel__list{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:var(--space-3)}
+.pc-assistant-details-panel{box-sizing:border-box;min-height:0;overflow-y:auto}

@@ -448,7 +448,7 @@
       "h": 900,
       "expand": "fill",
       "is_interactive": true,
-      "title": "Assistant v2 · 1 · Quick sheet: always on, opened from the float button"
+      "title": "Assistant v2 · 1 · Quick sheet: always on, opened from the float button; Expand or Close at its top right"
     },
     "AssistantFull.dc.html": {
       "x": 1520,
@@ -457,7 +457,7 @@
       "h": 900,
       "expand": "fill",
       "is_interactive": true,
-      "title": "Assistant v2 · 2 · Full view: the same chat, expanded"
+      "title": "Assistant v2 · 2 · Full view: the sheet expanded over the content area, panels on the aurora"
     },
     "AssistantPrompt.dc.html": {
       "x": 3040,
