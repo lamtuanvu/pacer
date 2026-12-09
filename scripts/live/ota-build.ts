@@ -39,7 +39,9 @@ export function fixtureCompileCommand(root: string, outfile: string, version: st
 export function fixtureBuildEnvironment(home: string, publicKey: string, policy: NativeFixture, inherited: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
   // The app's own updater (ADR 0034) must never read the production feed from a fixture: a dead
   // loopback feed by default; `live app-update` replaces it with its feed server.
-  return { PACER_UPDATE_FIXTURE_FEED: "http://127.0.0.1:9/", PATH: inherited.PATH, HOME: home, CI: "true", COPYFILE_DISABLE: "1", CARGO_NET_OFFLINE: "true", RUSTC_WRAPPER: "", CARGO_BUILD_RUSTC_WRAPPER: "", CARGO_HOME: inherited.CARGO_HOME ?? join(inherited.HOME ?? homedir(), ".cargo"), RUSTUP_HOME: inherited.RUSTUP_HOME ?? join(inherited.HOME ?? homedir(), ".rustup"), PACER_OTA_PUBLIC_KEY: publicKey, PACER_OTA_FIXTURE_POLICY: JSON.stringify(policy) };
+  const feed = inherited.PACER_LIVE_OTA_UPDATE_FEED;
+  if (feed !== undefined && !/^http:\/\/127\.0\.0\.1:\d{2,5}\/$/.test(feed)) throw Error("PACER_LIVE_OTA_UPDATE_FEED must be http://127.0.0.1:<port>/");
+  return { PACER_UPDATE_FIXTURE_FEED: feed ?? "http://127.0.0.1:9/", PATH: inherited.PATH, HOME: home, CI: "true", COPYFILE_DISABLE: "1", CARGO_NET_OFFLINE: "true", RUSTC_WRAPPER: "", CARGO_BUILD_RUSTC_WRAPPER: "", CARGO_HOME: inherited.CARGO_HOME ?? join(inherited.HOME ?? homedir(), ".cargo"), RUSTUP_HOME: inherited.RUSTUP_HOME ?? join(inherited.HOME ?? homedir(), ".rustup"), PACER_OTA_PUBLIC_KEY: publicKey, PACER_OTA_FIXTURE_POLICY: JSON.stringify(policy) };
 }
 /** The sandbox root holding a reserved path: `<source>/.work/live` or the PACER_LIVE_ROOT override. */
 function sandboxBase(source: string, destination: string, reserved: RegExp): string | null {
@@ -155,26 +157,33 @@ export function assertPublishedBridgeTree(text: string): string[] {
   }
   return paths;
 }
-async function snapshotPublishedBridge(destination: string, run: (argv: string[], cwd?: string) => Promise<string>): Promise<void> {
+/** Released tags a fixture may use as the old app instead of the published bridge (S8 of the ADR 0034 validation). */
+export const RELEASED_BASELINE_TAGS = ["v0.22.0", "v0.22.1"] as const;
+async function snapshotPublishedBridge(destination: string, run: (argv: string[], cwd?: string) => Promise<string>, releasedTag?: string): Promise<string> {
+  if (releasedTag !== undefined && !(RELEASED_BASELINE_TAGS as readonly string[]).includes(releasedTag)) throw Error("Unsupported released baseline tag");
+  const ref = releasedTag ? (await run(["git", "rev-parse", "--verify", `refs/tags/${releasedTag}^{commit}`], checkout)).trim() : PUBLISHED_BRIDGE_SOURCE;
+  if (!/^[a-f0-9]{40}$/.test(ref)) throw Error("Released baseline tag did not resolve to a commit");
   const base = sandboxBase(checkout, destination, /^[a-zA-Z0-9_-]+\/ota\/build\/baseline\/source$/);
   if (!base || existsSync(destination)) throw Error("Published bridge needs a fresh reserved baseline path");
   for (let parent = dirname(destination); parent !== base; parent = dirname(parent)) {
     if (existsSync(parent) && realpathSync(parent) !== parent) throw Error("Published bridge refuses redirected parents");
   }
-  const tree = await run(["git", "ls-tree", "-rz", "--full-tree", PUBLISHED_BRIDGE_SOURCE], checkout);
+  const tree = await run(["git", "ls-tree", "-rz", "--full-tree", ref], checkout);
   const files = assertPublishedBridgeTree(tree);
   if (!["package.json", "src/cli.ts", "desktop/src-tauri/Cargo.toml"].every(path => files.includes(path))) throw Error("Published bridge source is incomplete");
   mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
   const archive = join(dirname(destination), "published-bridge-source.tar");
   if (existsSync(archive)) throw Error("Published bridge archive already exists");
   // Exact validated file paths avoid including unselected hidden data/sidecars.
-  await run(["git", "archive", "--format=tar", `--output=${archive}`, PUBLISHED_BRIDGE_SOURCE, "--", ...files], checkout);
+  await run(["git", "archive", "--format=tar", `--output=${archive}`, ref, "--", ...files], checkout);
   mkdirSync(destination, { mode: 0o700 });
   await run(["/usr/bin/tar", "-xf", archive, "--no-same-owner", "--no-same-permissions", "-C", destination]);
   rmSync(archive);
   rewriteFixtureVersion(destination, "0.2.3");
-  rewritePublishedBridgeIdentifiers(destination);
+  // A released tag already carries the current identifiers; rewriteFixtureVersion set the fixture one.
+  if (!releasedTag) rewritePublishedBridgeIdentifiers(destination);
   linkFixtureDependencies(checkout, destination);
+  return ref;
 }
 /** Explicit certificate lease pins only; ambient build or runtime options never supply trust. */
 export function fixtureFrontDoorBuild(root: string, targetDir: string, version: string, policy: NativeFixture,
@@ -264,13 +273,14 @@ async function createFixtureSigner(directory: string, run: (argv: string[], cwd?
 }
 
 /** This entry point accepts only a harness session ID. All commands, versions and outputs are fixed. */
-export async function buildOtaFixtures(id: string, signerMode: "adhoc" | "cert" = "adhoc", initialLayout: InitialLayout = "bridge", oldServiceChoice = false, baselineProcessType: BaselineProcessType = "Background", baselineRequestStages = false, cargoTargetDir?: string): Promise<void> {
+export async function buildOtaFixtures(id: string, signerMode: "adhoc" | "cert" = "adhoc", initialLayout: InitialLayout = "bridge", oldServiceChoice = false, baselineProcessType: BaselineProcessType = "Background", baselineRequestStages = false, cargoTargetDir?: string, baselineTag?: string): Promise<void> {
   initialLayout = initialLayoutSchema.parse(initialLayout);
   baselineProcessType = baselineProcessTypeSchema.parse(baselineProcessType);
   if (oldServiceChoice && initialLayout !== "paired") throw Error("Fixture old-service choice requires paired layout");
   if (baselineProcessType === "Standard" && initialLayout !== "paired") throw Error("Standard baseline requires paired layout");
   if (oldServiceChoice && baselineProcessType === "Standard" && !baselineRequestStages) throw Error("Fixture Standard old-service choice requires paired Standard request stages");
   if (baselineRequestStages && (baselineProcessType !== "Standard" || initialLayout !== "paired")) throw Error("Baseline request stages require paired Standard layout");
+  if (baselineTag !== undefined && (initialLayout !== "bridge" || !(RELEASED_BASELINE_TAGS as readonly string[]).includes(baselineTag))) throw Error("A released baseline tag requires the bridge layout and a supported tag");
   // The bridge layout may also build into an external target, so a sandbox on the boot volume
   // (PACER_LIVE_ROOT) keeps Cargo's output on another disk.
   if (cargoTargetDir && !baselineRequestStages && initialLayout !== "bridge") throw Error("External Cargo target requires baseline request stages");
@@ -320,7 +330,7 @@ export async function buildOtaFixtures(id: string, signerMode: "adhoc" | "cert" 
       cpSync(cache, targetDir, { recursive: true, dereference: false, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE });
     }
     environment = { ...fixtureBuildEnvironment(home, publicKey, policy), CARGO_TARGET_DIR: targetDir };
-    await snapshotPublishedBridge(join(build, "baseline/source"), run);
+    const baselineRef = await snapshotPublishedBridge(join(build, "baseline/source"), run, baselineTag);
     const baselineDiagnostic = overlayPublishedBaseline(join(build, "baseline/source"), baselineRequestStages);
     copyFixtureSource(checkout, join(build, "candidate/source"), "0.2.4");
     const snapshotDigest = (root: string) => {
@@ -335,7 +345,7 @@ export async function buildOtaFixtures(id: string, signerMode: "adhoc" | "cert" 
       };
       walk(root); return hash.digest("hex");
     };
-    writeFileSync(join(session.root, "evidence/source-snapshot.json"), JSON.stringify({ schema: 1, scope: "published-bridge-to-paired", initialLayout, oldServiceChoice: oldServiceChoice ? "continue" : null, baselineProcessType, baselineSource: PUBLISHED_BRIDGE_SOURCE, baselineDiagnostic: baselineDiagnostic ? { kind: "bounded-request-stages", moduleSha256: baselineDiagnostic.moduleSha256 } : null, cargoTarget: externalTarget ? { kind: "external-owned", ...externalTarget } : { kind: "lease-local" }, at: new Date().toISOString(), versions: versions.map((version, index) => ({ version, sha256: snapshotDigest(join(build, index === 0 ? "baseline" : "candidate", "source")) })) }, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    writeFileSync(join(session.root, "evidence/source-snapshot.json"), JSON.stringify({ schema: 1, scope: baselineTag ? `released-${baselineTag}-to-paired` : "published-bridge-to-paired", initialLayout, oldServiceChoice: oldServiceChoice ? "continue" : null, baselineProcessType, baselineSource: baselineRef, baselineDiagnostic: baselineDiagnostic ? { kind: "bounded-request-stages", moduleSha256: baselineDiagnostic.moduleSha256 } : null, cargoTarget: externalTarget ? { kind: "external-owned", ...externalTarget } : { kind: "lease-local" }, at: new Date().toISOString(), versions: versions.map((version, index) => ({ version, sha256: snapshotDigest(join(build, index === 0 ? "baseline" : "candidate", "source")) })) }, null, 2) + "\n", { mode: 0o600, flag: "wx" });
     const head = Bun.spawnSync(["git", "-C", checkout, "rev-parse", "HEAD"], { stdout: "pipe", stderr: "pipe" });
     if (head.exitCode !== 0) throw Error("Could not identify fixture source HEAD");
     writeFileSync(join(session.root, "evidence/source-head.txt"), head.stdout.toString().trim() + "\n", { mode: 0o600, flag: "wx" });
@@ -393,6 +403,10 @@ export async function buildOtaFixtures(id: string, signerMode: "adhoc" | "cert" 
       await run(["/usr/bin/codesign", "--verify", "--deep", "--strict", app]);
     });
     finishOtaBuild(id, { archive, feed: Buffer.from(fixtureFeed(arch, archive, signature)) });
+    // The disposable updater key stays in the sandbox so a scenario can sign a later release for
+    // the candidate's own updater (ADR 0034); it trusts only this lease's fixture builds.
+    const kept = join(session.root, "ota-update-key"); mkdirSync(kept, { mode: 0o700 });
+    copyFileSync(key, join(kept, "fixture.key")); chmodSync(join(kept, "fixture.key"), 0o600); copyFileSync(key + ".pub", join(kept, "fixture.key.pub"));
     // Runtime authority requires a complete prepared lease, even for a self-test.
     for (const [index, version] of versions.entries()) {
       assertFixtureTransport(JSON.parse(await run([join(state.sources[index].path, "Contents/Resources/pacer"), "--pacer-native-transport-test"])), version, arch);
