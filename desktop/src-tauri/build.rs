@@ -1,7 +1,7 @@
-#[path = "src/ota/fixture_policy.rs"]
+#[path = "src/fixture_policy.rs"]
 #[allow(dead_code)]
 mod fixture_policy;
-#[path = "src/ota/trust_config.rs"]
+#[path = "src/trust_config.rs"]
 mod trust_config;
 
 fn main() {

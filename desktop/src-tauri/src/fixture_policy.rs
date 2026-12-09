@@ -1,4 +1,4 @@
-//! Compile-time sandbox lease for dedicated non-production native validation.
+//! Compile-time sandbox lease for the live harness's fixture builds (`ota-fixture`).
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -198,36 +198,6 @@ impl FixturePolicy {
         }
         Ok(())
     }
-    /// The only external service executable a fixture lease may register.
-    pub fn external_cli(&self) -> PathBuf {
-        self.root.join("external/pacer")
-    }
-    pub fn takeover_cli(&self) -> PathBuf {
-        self.home.join(".local/bin/pacer")
-    }
-    pub fn permits_path(&self, path: &Path) -> bool {
-        if self.validate_live().is_err() {
-            return false;
-        }
-        // Own-link stuck shape: the terminal path is a symlink to this lease's
-        // bundled CLI. canonicalize() resolves away from the path itself, so the
-        // ordinary equality check below cannot admit it.
-        if path == self.takeover_cli() {
-            if let Ok(meta) = std::fs::symlink_metadata(path) {
-                if meta.file_type().is_symlink() {
-                    let bundled = self.current_app.join("Contents/Resources/pacer");
-                    return path.canonicalize().ok().as_ref() == Some(&bundled);
-                }
-            }
-        }
-        let Ok(canonical) = path.canonicalize() else {
-            return false;
-        };
-        canonical == path
-            && (path.starts_with(&self.root)
-                || path.starts_with(self.home.join("desktop-updates/native"))
-                || path == self.takeover_cli())
-    }
 }
 
 #[cfg(test)]
@@ -344,17 +314,6 @@ mod tests {
             policy
         );
         policy.validate_live().unwrap();
-        std::fs::create_dir(policy.current_app.clone()).unwrap();
-        assert!(policy.permits_path(&policy.current_app));
-        std::fs::create_dir_all(policy.home.join(".local/bin")).unwrap();
-        std::fs::write(policy.takeover_cli(), b"fixture").unwrap();
-        assert!(policy.permits_path(&policy.takeover_cli()));
-        for other in [policy.home.join("pacer"), policy.home.join(".local/pacer"), policy.home.join(".local/bin/other"), policy.home.join(".local/bin/pacer2"), policy.home.join(".local/bin/sub/pacer")] {
-            std::fs::create_dir_all(other.parent().unwrap()).unwrap();
-            std::fs::write(&other, b"fixture").unwrap();
-            assert!(!policy.permits_path(&other), "unexpected permitted path: {other:?}");
-        }
-        assert!(!policy.permits_path(Path::new("/Applications/pacer.app")));
         for key in [
             "root",
             "home",
@@ -435,7 +394,6 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
         assert!(policy.validate_build("disposable-public-key").is_ok());
         assert!(policy.validate_live().is_err());
-        assert!(!policy.permits_path(&policy.root));
         assert!(policy.validate_build("another-public-key").is_err());
         for (pointer, replacement) in [
             ("/nativeFixture/buildRoot", serde_json::json!(policy.home)),

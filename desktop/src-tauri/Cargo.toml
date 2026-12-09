@@ -14,16 +14,11 @@ path = "src/lib.rs"
 name = "pacer"
 path = "src/main.rs"
 
-[[bin]]
-name = "pacer-update-helper"
-path = "src/bin/pacer-update-helper.rs"
-
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 ota-production = []
 ota-fixture = []
-native-socket = []
 
 [build-dependencies]
 sha2 = "0.10"
