@@ -158,9 +158,9 @@ test("cookie config-set restricts terminal presets while bearer and CLI allow te
   } finally {await server.stop();}
 });
 
-test("machine parallel tasks defaults to unlimited, validates whole numbers, preserves invalid edits and provides undo", async () => {
+test("machine parallel tasks defaults to 3, validates whole numbers, preserves invalid edits and provides undo", async () => {
   const ctx = await configured(), path = join(ctx.pacerHome, "strategy.yaml");
-  expect(await callOp(ctx, "config.get", {})).toMatchObject({keys: {"execution.local_max_tasks": {value: "unlimited", source: "default"}}});
+  expect(await callOp(ctx, "config.get", {})).toMatchObject({keys: {"execution.local_max_tasks": {value: 3, source: "default"}}});
   for (const value of [1, 16, 40, "3"]) {
     expect(await callOp(ctx, "config.set", {key: "execution.local_max_tasks", value})).toMatchObject({value: Number(value), undo: expect.stringContaining("pacer config set execution.local_max_tasks")});
   }

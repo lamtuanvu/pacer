@@ -193,21 +193,45 @@ Save named YAML files under `~/.pacer/strategies/`. `pacer strategy list` and `p
 
 ## Capacity, pause and executor settings
 
-Local tasks have no fixed cap by default. New local tasks start until this machine gets worse,
-then wait; running tasks are never stopped, paused or throttled. Remote hosts keep their own `max_tasks`.
+At most 3 local tasks run at once by default; further tasks wait in the queue. New local tasks also wait
+while this machine is under pressure; running tasks are never stopped, paused or throttled. Remote hosts keep
+their own `max_tasks`.
 
 ```yaml
 execution:
   auto_clean: true                   # clean settled task worktrees after review/dismiss/resolve, at service startup and hourly
-  local_max_tasks: unlimited          # default; a whole number >= 1 sets a hard cap
+  local_max_tasks: 3                  # default; a whole number >= 1, or unlimited
   local_memory_pressure_limit: critical  # critical (default), warning or off
   local_load_limit: off               # default; or a 1-minute load average per CPU core, e.g. 3
+  build_cache: true                   # default; share compiled Rust dependencies across tasks through sccache
+  run_log_days: 7                     # default; prune settled tasks' run logs after this many days (0 = off)
+  run_log_max: 200                    # default; keep run logs for at most this many settled tasks (0 = off)
 ```
 
 - `execution.auto_clean` defaults to `true`. Set it to `false` to disable lifecycle cleanup and the service’s startup/hourly sweep. Automatic cleanup never forces removal: dirty/shared worktrees, running tasks, unanswered questions and local branches stay. Transferred remote branch copies are removed. Lifecycle cleanup records kept-worktree reasons in task activity; startup and hourly sweeps retry quietly. Cleanup failures do not fail review or dismissal; unreachable remote hosts are retried later. Manual `pacer clean` remains available. Change this setting with `pacer config set execution.auto_clean false`.
-- `execution.local_max_tasks` is an optional hard cap shared by all local executors. Unset or
-  `unlimited` means no fixed cap. A whole number of at least 1 caps local tasks; there is no upper
-  ceiling, and existing numeric values keep their cap.
+- `execution.local_max_tasks` is a hard cap shared by all local executors. Unset means 3; each
+  task builds in its own worktree, so parallel tasks multiply build disk use and memory. `unlimited`
+  removes the cap. A whole number of at least 1 caps local tasks; there is no upper ceiling, and
+  existing numeric values keep their cap.
+- `execution.build_cache` (default `true`) sets `RUSTC_WRAPPER` to `sccache` in executor environments
+  when `sccache` is on the executor's `PATH` and no compiler wrapper is already set, so a new task reuses
+  dependencies other tasks compiled. Install it with `brew install sccache` or `cargo install sccache`; its
+  cache size is sccache's own (`SCCACHE_CACHE_SIZE`, 10 GB by default). pacer does not share one
+  `CARGO_TARGET_DIR` across task worktrees: cargo decides freshness of a workspace crate from file times, so
+  a checkout whose sources are older than another task's build would link that task's code.
+- When a local task reaches a final state (`done`, `partial`, `failed`, `limit` or `stopped`), even before
+  review, pacer deletes its build output: git-ignored, untracked `node_modules` folders and cargo `target`
+  folders up to four levels deep. It then removes the worktree when nothing in it is uncommitted, HEAD is on
+  a branch, no review is in progress and the task is not open for message turns (see
+  [Execution and review](executors.md#execution-and-review)); the saved review diff and the `pacer/<task-id>` branch keep the work,
+  and a retry restores the checkout. A checkout an active retry reuses waits until that retry settles.
+  `execution.auto_clean: false` turns this off as well. The service's startup and hourly sweep repeats it for
+  tasks that settled without their runner (for example after a crash), and removes a worktree once its
+  message window ends.
+- `execution.run_log_days` and `execution.run_log_max` bound `~/.pacer/runs`: on the startup and hourly
+  sweep, run files of settled tasks are pruned when the task settled more than `run_log_days` ago or is
+  beyond the `run_log_max` most recently settled. Each attempt's saved review diff stays. Queued, running and
+  waiting tasks, and tasks under review, keep everything. `0` turns a limit off.
 - `execution.local_memory_pressure_limit` holds new local tasks while macOS memory pressure
   (`sysctl kern.memorystatus_vm_pressure_level`) is at or above the level: `critical` (default) or
   `warning`. `off` ignores memory pressure. On other systems, or when the reading fails, the guard
@@ -219,7 +243,7 @@ pacer samples memory pressure and load at most every 5 seconds. The service re-c
 5 seconds, so they start once pressure or load eases even if no task finishes. The guard gates only fresh
 starts: a running task that retries on another executor is not held. Executor rows report hard caps only;
 the snapshot `machine` row and `config.get`'s `machine` field report the guard state.
-Change these with `pacer config set` (for example `pacer config set execution.local_max_tasks unlimited`)
+Change the capacity settings with `pacer config set` (for example `pacer config set execution.local_max_tasks unlimited`)
 or in **Settings → This machine**, which also shows the current memory pressure, load per core and
 running count.
 

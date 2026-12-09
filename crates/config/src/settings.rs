@@ -276,7 +276,8 @@ fn effective(s: &Value, raw: &Value) -> Map<String, Value> {
         (
             "execution.local_max_tasks",
             "local_max_tasks",
-            json!("unlimited"),
+            // DEFAULT_LOCAL_MAX_TASKS in src/config/execution.ts; "unlimited" is an explicit opt-out.
+            json!(3),
         ),
         (
             "execution.local_memory_pressure_limit",

@@ -2,6 +2,7 @@ import { authorizeRoute } from "./policy-route";
 import { requireAgentWorkspaceBackend } from '../session/agents-state';
 import { agentChecksPending } from "../session/agents-checks";
 import { autoCleanTask } from "./cleanup";
+import { autoSettleTask } from "./settle";
 import { getWork, pendingChildren, issueWorkGrant, revokeWorkGrants } from "../dispatch/work";
 import { issueEnforcementToken, revokeEnforcementTokens } from "../dispatch/enforcement-token";
 import { certificateEvidence, enforcementExclusion, resolveEnforcementTarget, STRICT_INTERACTIVE_REASON } from "../dispatch/enforcement";
@@ -211,6 +212,8 @@ export async function runTask(ctx: Ctx, id: string, deps: RunnerDeps = DEFAULTS)
     catch (error) { console.warn(`pacer: message delivery after ${id} failed: ${error instanceof Error ? error.message : String(error)}`); }
     if (TERMINAL_STATES.includes(readTask(ctx, id)?.state ?? "queued")) {
       await autoCleanTask(ctx, id);
+      // Build output and a clean worktree go now, before any review (src/tasks/settle.ts).
+      await autoSettleTask(ctx, id);
       await drainQueue({...ctx, now: ctx.now + (Date.now() - startedAt)/1000}, deps.spawnRunner, {
         loadStrategy: deps.loadStrategy, computeStatus: deps.computeStatus, hooks: deps.hooks,
       }).catch(() => {});

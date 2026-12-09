@@ -18,6 +18,7 @@ import { TERMINAL_STATES, type TaskRecord } from "./types";
 import { listTasksWhere, readTask, taskIdsInStates } from "./store";
 import { withLock } from "../core/lock";
 import { cleanTaskRuns } from "./diff";
+import { pruneRunLogs, settleSweep } from "./settle";
 import { taskActivity } from "./activity";
 import { isClosed, turnCapable } from "../messaging/turns";
 import { effectivePolicy } from "../messaging/policy";
@@ -101,7 +102,7 @@ function leftoverDeletes(ctx: Ctx): { id: string; reason: string }[] {
 export const cleanTestHooks: { beforeRecheck?: (real: string) => void; beforeRename?: (real: string) => void } = {};
 
 /** True when cleanTaskRuns would still remove something for this task. */
-function hasDisposableRuns(ctx: Ctx, t: TaskRecord): boolean {
+export function hasDisposableRuns(ctx: Ctx, t: TaskRecord): boolean {
   const root = join(ctx.pacerHome, "runs", t.id);
   if (!existsSync(root)) return false;
   return readdirSync(root, { withFileTypes: true }).some(e => !e.isDirectory() || !existsSync(join(root, e.name, "diff.json"))
@@ -120,7 +121,7 @@ const DAY_S = 86_400;
 /** Why a resolved task open for messages keeps its worktree, or null. Only a local direct-backend task with a headless
  *  executor can take a message turn, and that turn resumes in this worktree: it is kept while messages wait for the turn,
  *  and for `messaging.keep_worktree_days` after the last message or run end. */
-function keptForMessages(ctx: Ctx, t: TaskRecord): string | null {
+export function keptForMessages(ctx: Ctx, t: TaskRecord): string | null {
   if (isClosed(t) || t.interactionMode === "conversation" || !turnCapable(ctx, t)) return null;
   if (t.pendingTurn || awaitingTurn(ctx, t.id)) return AWAITING_TURN;
   const days = effectivePolicy(ctx).config.keep_worktree_days;
@@ -261,7 +262,7 @@ async function cleanTaskSessionsLocked(ctx: Ctx, id: string, o: { dryRun?: boole
   return {removed, kept};
 }
 
-function autoCleanEnabled(ctx: Ctx): boolean {
+export function autoCleanEnabled(ctx: Ctx): boolean {
   try { return validateExecution(loadStrategy(ctx).execution).autoClean !== false; }
   catch (error) {
     if (error instanceof MissingStrategyError) return true;
@@ -322,4 +323,7 @@ export async function clean(ctx: Ctx, o: { dryRun?: boolean; force?: boolean } =
 export async function autoCleanSweep(ctx: Ctx): Promise<void> {
   if (!autoCleanEnabled(ctx)) return;
   await clean(ctx);
+  // Settled tasks that are not yet reviewed: build output, clean worktrees and old run logs (src/tasks/settle.ts).
+  await settleSweep(ctx);
+  pruneRunLogs(ctx);
 }
