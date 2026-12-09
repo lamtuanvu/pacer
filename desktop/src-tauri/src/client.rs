@@ -293,14 +293,14 @@ async fn perform_owned_service_restart(app: &AppHandle, cli: &Cli) {
 /// retried: only reinstalling pacer fixes it.
 fn owned_install_failed(app: &AppHandle, error: &str, for_good: bool) {
     let shell = app.state::<Shell>();
-    let (first, reason) = {
+    let (first, reason, headline) = {
         let mut install = shell.owned_install.lock().unwrap();
         let first = if for_good { install.failed_for_good(error) } else { install.failed(std::time::Instant::now(), error) };
         match install.retry_in(std::time::Instant::now()) {
             Some(seconds) => desktop_log!("pacer lifecycle: the next owned install tries in {seconds} s"),
             None => desktop_log!("pacer lifecycle: no automatic owned install until pacer is reinstalled or Try again"),
         }
-        (first, logic::owned_install_reason(&install))
+        (first, logic::owned_install_reason(&install), logic::owned_install_headline(&install))
     };
     // The wait, not the once-per-launch mark, limits the next try (`watch_owned_install_retry`).
     shell.service_restart_attempted_pairs.lock().unwrap().clear();
@@ -309,7 +309,7 @@ fn owned_install_failed(app: &AppHandle, error: &str, for_good: bool) {
         crate::notify(
             app,
             crate::notifications::Notification {
-                title: logic::OWNED_INSTALL_HEADLINE.into(),
+                title: headline.into(),
                 body: reason.into(),
                 route: "#/settings/updates".into(),
                 actions: Vec::new(),
@@ -2292,7 +2292,16 @@ impl FirstRun {
         }
         // An app bundle whose own CLI is missing runs on the terminal's copy, which it cannot
         // move the service to: say once that only reinstalling pacer fixes it.
-        if bundle_app && bundled.is_none() && !app.state::<Shell>().owned_install.lock().unwrap().needs_reinstall() {
+        let updating = app
+            .try_state::<crate::app_update::AppUpdate>()
+            .is_some_and(|updates| updates.state().phase == crate::app_update::Phase::Installing)
+            || crate::relaunch_pending(app);
+        let confirmed = app.state::<Shell>().missing_cli.lock().unwrap().observe(
+            bundle_app && bundled.is_none(),
+            updating,
+            std::time::Instant::now(),
+        );
+        if confirmed && !app.state::<Shell>().owned_install.lock().unwrap().needs_reinstall() {
             owned_install_failed(app, "this app's bundled pacer command is missing or incomplete", true);
         }
         if missing_link(&home, bundled.as_deref(), &config)
@@ -2612,12 +2621,12 @@ pub async fn run(app: AppHandle) {
                                         let shell = app.state::<Shell>();
                                         let install = shell.owned_install.lock().unwrap();
                                         logic::unusable_old_service_page(page, install.failing())
-                                            .then(|| logic::owned_install_reason(&install))
+                                            .then(|| (logic::owned_install_headline(&install), logic::owned_install_reason(&install)))
                                     };
                                     let mut detail = logic::diagnosis(page, None);
-                                    if let Some(reason) = failure {
+                                    if let Some((headline, reason)) = failure {
                                         detail = logic::diagnosis("stuck", None);
-                                        detail.error = Some(format!("{}. {reason}", logic::OWNED_INSTALL_HEADLINE));
+                                        detail.error = Some(format!("{headline}. {reason}"));
                                     }
                                     crate::diagnostic_recovery(&app, &detail);
                                     break;

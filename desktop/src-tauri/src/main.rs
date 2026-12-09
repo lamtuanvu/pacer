@@ -85,6 +85,8 @@ struct Shell {
     owned_install: Mutex<logic::OwnedInstall>,
     /// "Use the app's service" ran this launch; the next handover log says restarted, not updated.
     took_over: AtomicBool,
+    /// When the bundled CLI was first seen missing (`logic::MissingCli`).
+    missing_cli: Mutex<logic::MissingCli>,
     onboarding_page: Mutex<Option<logic::Onboarding>>,
     session: Mutex<Option<client::Session>>,
     expired: tokio::sync::Notify,
@@ -117,6 +119,7 @@ impl Default for Shell {
             service_restart_attempted_pairs: Mutex::new(Default::default()),
             owned_install: Mutex::new(Default::default()),
             took_over: AtomicBool::new(false),
+            missing_cli: Mutex::new(Default::default()),
             onboarding_page: Mutex::new(None),
             session: Mutex::new(None),
             expired: tokio::sync::Notify::new(),
@@ -1147,6 +1150,18 @@ fn schedule_relaunch(app: &AppHandle, bundle: &std::path::Path) {
     // The Exit event spawns the helper, which waits for this PID to disappear.
     *app.state::<Shell>().relaunch.lock().unwrap() = Some(command);
     app.exit(0);
+}
+/// A relaunch into a replaced bundle is scheduled.
+pub(crate) fn relaunch_pending(app: &AppHandle) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        app.state::<Shell>().relaunch.lock().unwrap().is_some()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        false
+    }
 }
 /// The update replaced this bundle: restart into it.
 pub(crate) fn relaunch_replaced_bundle(app: &AppHandle) {

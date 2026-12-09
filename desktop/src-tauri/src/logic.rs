@@ -171,6 +171,33 @@ impl OwnedInstall {
 
 /// The headline every surface uses for a failed owned install.
 pub const OWNED_INSTALL_HEADLINE: &str = "pacer couldn't move the service to this app's copy";
+/// The headline when this copy of the app is missing its command-line tool, whether or not the
+/// app was moving the service.
+pub const INCOMPLETE_APP_HEADLINE: &str = "This copy of pacer is incomplete";
+
+pub fn owned_install_headline(install: &OwnedInstall) -> &'static str {
+    if install.reinstall { INCOMPLETE_APP_HEADLINE } else { OWNED_INSTALL_HEADLINE }
+}
+
+/// A missing bundled CLI counts only once it is still missing on a check at least a minute
+/// after it was first seen, and never while an app update installs or a relaunch is pending:
+/// a bundle being copied over the running app reads as incomplete for a moment.
+#[derive(Debug, Default)]
+pub struct MissingCli {
+    since: Option<std::time::Instant>,
+}
+impl MissingCli {
+    pub const CONFIRM: std::time::Duration = std::time::Duration::from_secs(60);
+    /// True when the missing CLI is confirmed and should be reported.
+    pub fn observe(&mut self, missing: bool, updating: bool, now: std::time::Instant) -> bool {
+        if !missing || updating {
+            self.since = None;
+            return false;
+        }
+        let since = *self.since.get_or_insert(now);
+        now.saturating_duration_since(since) >= Self::CONFIRM
+    }
+}
 
 /// Plain words for a failed owned install (UI-12). The raw error stays a detail.
 pub fn owned_install_reason(install: &OwnedInstall) -> &'static str {
@@ -210,7 +237,7 @@ pub fn owned_install_gate(decision: ServiceRestartDecision, held: bool) -> Owned
 pub fn owned_install_notice(install: &OwnedInstall) -> Option<serde_json::Value> {
     let detail = install.error.as_deref()?;
     Some(serde_json::json!({
-        "title": OWNED_INSTALL_HEADLINE,
+        "title": owned_install_headline(install),
         "reason": owned_install_reason(install),
         "detail": detail,
         "reinstall": install.reinstall,
@@ -4030,6 +4057,25 @@ mod desktop_connection_tests {
     }
 
     #[test]
+    fn a_missing_bundled_cli_counts_only_after_a_minute_and_never_during_an_update() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let mut check = MissingCli::default();
+        assert!(!check.observe(true, false, now), "first seen: not yet");
+        assert!(!check.observe(true, false, now + Duration::from_secs(59)));
+        assert!(check.observe(true, false, now + Duration::from_secs(60)), "still missing a minute later");
+        // A new version copied over the running app: an update or a pending relaunch resets it.
+        let mut copying = MissingCli::default();
+        assert!(!copying.observe(true, false, now));
+        assert!(!copying.observe(true, true, now + Duration::from_secs(30)));
+        assert!(!copying.observe(true, false, now + Duration::from_secs(61)), "the minute starts again after the update");
+        assert!(copying.observe(true, false, now + Duration::from_secs(121)));
+        // Found again: nothing to report, and the next miss starts over.
+        assert!(!copying.observe(false, false, now + Duration::from_secs(122)));
+        assert!(!copying.observe(true, false, now + Duration::from_secs(123)));
+    }
+
+    #[test]
     fn the_notice_uses_plain_words_and_keeps_the_raw_error_as_a_detail() {
         let now = std::time::Instant::now();
         let mut install = OwnedInstall::default();
@@ -4050,6 +4096,8 @@ mod desktop_connection_tests {
         assert_eq!(missing.retry_in(now), None);
         assert!(owned_install_reason(&missing).contains("Reinstall pacer"));
         assert_eq!(owned_install_notice(&missing).unwrap()["reinstall"], true);
+        // N39: an incomplete app says so, whether or not it was moving the service.
+        assert_eq!(owned_install_notice(&missing).unwrap()["title"], INCOMPLETE_APP_HEADLINE);
         missing.retry_now();
         assert!(!missing.holds(now));
     }
