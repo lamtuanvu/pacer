@@ -10,7 +10,7 @@ import { branchOwner, getDefinition, getRun, listQuestions, openQuestionsLinkedT
 import { listAttachments } from "./attach";
 import { COMMENT_TEXT_LIMIT, addThread, dismissThreads, listThreads, type Thread } from "./comments";
 import { publishThreads } from "./publish";
-import { canvasDatabase, getProject, listViews, listRevisions, runLinkedToCanvas, runsOfProject, viewIndex } from "./store";
+import { canvasDatabase, canvasInUse, getProject, listViews, listRevisions, runsOfProject, viewIndex } from "./store";
 import { BASE_VIEW } from "./views";
 
 const LIVE = ["running", "waiting"];
@@ -259,8 +259,9 @@ export function variantAcceptRefusal(ctx: Ctx, taskId: string): string | null {
   if (!workflowSchemaPresent(ctx)) return null;
   const row = stepByTaskLineage(ctx, taskId);
   if (!row || row.branch === undefined) return null;
-  // Only a run that started a canvas project can have two variants in one; any other fan-out never opens the canvas tables.
-  if (!runLinkedToCanvas(ctx, row.runId)) return null;
+  // Only where the canvas is in use can two variants write one project; a home that never used it never opens the canvas tables.
+  // Any run counts (a design run may be started with `pacer run start`, not only from the canvas), so this is not the run link.
+  if (!canvasInUse(ctx)) return null;
   const mine = projectsWrittenBy(ctx, taskId);
   if (!mine.size) return null;
   const attempt = fanoutAttempt(row);
