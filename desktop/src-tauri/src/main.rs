@@ -83,6 +83,8 @@ struct Shell {
     service_restart_attempted_pairs: Mutex<std::collections::HashSet<(String, String)>>,
     /// Owned installs that failed while the old service still answers, and their wait.
     owned_install: Mutex<logic::OwnedInstall>,
+    /// "Use the app's service" ran this launch; the next handover log says restarted, not updated.
+    took_over: AtomicBool,
     onboarding_page: Mutex<Option<logic::Onboarding>>,
     session: Mutex<Option<client::Session>>,
     expired: tokio::sync::Notify,
@@ -114,6 +116,7 @@ impl Default for Shell {
             pending_service_key: Mutex::new(None),
             service_restart_attempted_pairs: Mutex::new(Default::default()),
             owned_install: Mutex::new(Default::default()),
+            took_over: AtomicBool::new(false),
             onboarding_page: Mutex::new(None),
             session: Mutex::new(None),
             expired: tokio::sync::Notify::new(),
@@ -126,6 +129,18 @@ impl Default for Shell {
 struct TakeoverView {
     candidate: client::TakeoverCandidate,
     inspection: Value,
+}
+/// The older or unverified service the app is using: the one the user chose to continue with,
+/// or, only while the owned install that would update an older service is failing, that service
+/// (derived, never recorded, so it ends with the failure).
+pub(crate) fn shown_old_service(app: &AppHandle) -> Option<String> {
+    let shell = app.state::<Shell>();
+    if let Some(version) = shell.old_service_ack.lock().unwrap().clone() {
+        return Some(version);
+    }
+    let failing = shell.owned_install.lock().unwrap().failing();
+    let live = shell.session.lock().unwrap().as_ref().and_then(|session| session.service_version().map(str::to_owned));
+    logic::implicit_old_service_ack(failing, env!("CARGO_PKG_VERSION"), live.as_deref())
 }
 /// Popover width from the TrayPopover board.
 const TRAY_WIDTH: f64 = 340.;
@@ -856,7 +871,7 @@ fn activate(app: &AppHandle, origin: &str, auth: Url) -> Result<(), String> {
         check_main_document(&window);
     }
     if let Some(window)=app.get_webview_window("main") {
-        let title=match shell.old_service_ack.lock().unwrap().as_deref() {
+        let title=match shown_old_service(app).as_deref() {
             Some(version) if logic::display_service_release(Some(version))=="Unknown"=>"pacer — service version unverified".to_owned(),
             Some(version)=>format!("pacer — older service {version}"),
             None=>"pacer".into(),
@@ -864,7 +879,7 @@ fn activate(app: &AppHandle, origin: &str, auth: Url) -> Result<(), String> {
         let _=window.set_title(&title);
     }
     let _ = auth;
-    let warning=shell.old_service_ack.lock().unwrap().as_deref().map(|version| {
+    let warning=shown_old_service(app).as_deref().map(|version| {
         let release=logic::display_service_release(Some(version));
         if release=="Unknown" {"Service version unverified. Update pacer's service to use the current controls.".to_owned()}
         else {format!("Older service {release}. Update pacer's service to use the current controls.")}
@@ -938,7 +953,7 @@ fn render_tray(app: &AppHandle, model: TrayModel) -> tauri::Result<()> {
     };
     let menu = Menu::new(app)?;
     let online = app.state::<Shell>().session.lock().unwrap().is_some();
-    let old_service = app.state::<Shell>().old_service_ack.lock().unwrap().clone();
+    let old_service = shown_old_service(app);
     if let Some(version) = &old_service {
         let label = if logic::service_release(env!("CARGO_PKG_VERSION"), Some(version))
             == logic::ServiceRelease::Older
@@ -1414,9 +1429,7 @@ fn main() {
                         let origin = app.state::<Shell>().origin.lock().unwrap().clone();
                         if let Some(origin) = origin {
                             if logic::local_origin(payload.url()).as_deref() == Some(&origin) {
-                                if let Some(version) =
-                                    app.state::<Shell>().old_service_ack.lock().unwrap().clone()
-                                {
+                                if let Some(version) = shown_old_service(&app) {
                                     show_service_version_notice(&window, &version);
                                 }
                                 let handle = app.clone();

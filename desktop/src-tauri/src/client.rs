@@ -31,7 +31,11 @@ pub(crate) fn bundled_binary() -> Option<PathBuf> {
     match pacer_desktop::packaging::packaged_cli(&current) {
         Ok(path) => path.filter(|path| executable(path)),
         Err(error) => {
-            desktop_log!("{error}");
+            // Asked on every lifecycle pass: say it once per launch.
+            static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !LOGGED.swap(true, Ordering::SeqCst) {
+                desktop_log!("{error}");
+            }
             None
         }
     }
@@ -202,6 +206,7 @@ async fn execute_takeover(app: &AppHandle, relink: bool) -> Result<(), String> {
         write_consent(&config, false, false)?;
     }
     crate::owner::claim_desktop_ownership(&pacer_home(), &bundled, std::time::SystemTime::now())?;
+    app.state::<Shell>().took_over.store(true, Ordering::SeqCst);
     desktop_log!("pacer lifecycle: the app owns the installation; its service sync takes over the service");
     if relink {
         match link::take_over_terminal(&user_home, &bundled, std::time::SystemTime::now()) {
@@ -662,8 +667,10 @@ impl Cli {
             .map_err(|_| "CLI timed out")?
             .map_err(|_| "Unable to run pacer")?;
         if !out.status.success() {
-            // The CLI's own reason (for example EACCES), bounded and without URLs or tokens.
-            return Err(match logic::cli_error_tail(&out.stderr) {
+            // The CLI's own reason (for example EACCES): its last error line, redacted
+            // (`logic::cli_error_tail`).
+            let home = std::env::var("HOME").ok();
+            return Err(match logic::cli_error_tail(&out.stderr, home.as_deref()) {
                 Some(tail) => format!("pacer {} failed ({}): {tail}", args.join(" "), out.status),
                 None => format!("pacer {} failed ({})", args.join(" "), out.status),
             });
@@ -1134,6 +1141,9 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
     match decision {
         logic::HandoverDecision::Call => {
             let new_version = session.service_version().unwrap_or("").to_owned();
+            // A takeover onto a service of the app's own version restarted it; it did not update it.
+            let restarted = app.state::<Shell>().took_over.swap(false, Ordering::SeqCst)
+                && new_version == env!("CARGO_PKG_VERSION");
             let session = session.clone();
             let config_dir = config_dir.clone();
             tokio::spawn(async move {
@@ -1142,7 +1152,7 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
                     .await
                 {
                     Ok(summary) => {
-                        desktop_log!("pacer lifecycle: service handover: {}", summary);
+                        desktop_log!("pacer lifecycle: service handover: {}", logic::handover_log(&summary, restarted));
                         // A deferred reply settles nothing: keep the old version so the next
                         // connect calls again.
                         if logic::handover_reply_settled(&summary) {
@@ -1231,7 +1241,13 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
         logic::OwnedInstallGate::Nothing => {
             // Converged some other way (a lifecycle install, a fix from a terminal): no failure
             // to show. Only decided again while a failure is on record.
-            if app.state::<Shell>().owned_install.lock().unwrap().failing() {
+            let (failing, reinstall) = {
+                let shell = app.state::<Shell>();
+                let install = shell.owned_install.lock().unwrap();
+                (install.failing(), install.needs_reinstall())
+            };
+            // Only a reinstall clears that failure (the app restarts after one).
+            if failing && !reinstall {
                 let (wanted, _) = owned_restart_decision(cli, session.service_version.as_deref(), job_state, false).await;
                 if wanted != logic::ServiceRestartDecision::Restart {
                     app.state::<Shell>().owned_install.lock().unwrap().succeeded();
@@ -1242,13 +1258,11 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
     // While the install that would update an older service is failing, the app keeps using it
     // as if the user chose to (with the older-service title and tray label) and Settings shows
     // the failure, instead of the outdated-service page.
+    // The acceptance is derived, not recorded: once the failure clears, the page comes back.
     let failing = app.state::<Shell>().owned_install.lock().unwrap().failing();
-    if let Some(version) =
+    let accepted = app.state::<Shell>().old_service_ack.lock().unwrap().clone().or_else(|| {
         logic::implicit_old_service_ack(failing, env!("CARGO_PKG_VERSION"), session.service_version.as_deref())
-    {
-        *app.state::<Shell>().old_service_ack.lock().unwrap() = Some(version);
-    }
-    let accepted = app.state::<Shell>().old_service_ack.lock().unwrap().clone();
+    });
     let gate = logic::service_gate(
         env!("CARGO_PKG_VERSION"),
         session.service_version.as_deref(),
@@ -2275,6 +2289,11 @@ impl FirstRun {
         ) {
             crate::diagnostic_recovery(app, &logic::diagnosis(page, None));
             return OnboardingGate::Wait;
+        }
+        // An app bundle whose own CLI is missing runs on the terminal's copy, which it cannot
+        // move the service to: say once that only reinstalling pacer fixes it.
+        if bundle_app && bundled.is_none() && !app.state::<Shell>().owned_install.lock().unwrap().needs_reinstall() {
+            owned_install_failed(app, "this app's bundled pacer command is missing or incomplete", true);
         }
         if missing_link(&home, bundled.as_deref(), &config)
             && !self.signed_in

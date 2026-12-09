@@ -164,6 +164,9 @@ impl OwnedInstall {
     pub fn failing(&self) -> bool {
         self.error.is_some()
     }
+    pub fn needs_reinstall(&self) -> bool {
+        self.reinstall
+    }
 }
 
 /// The headline every surface uses for a failed owned install.
@@ -222,26 +225,35 @@ pub fn unusable_old_service_page(page: &str, owned_install_failing: bool) -> boo
 
 /// While the owned install that would update an **older** service is failing, the app keeps
 /// using that service as if the user chose to: the app stays usable, shows the older-service
-/// indicators, and Settings shows the failure. A service whose release can't be compared
+/// indicators, and Settings shows the failure. Callers derive it from the failure each time and
+/// never record it, so it ends when the failure clears. A service whose release can't be compared
 /// (a prerelease, a dev build, another executable's version) still gets its review page.
 /// Returns the version to record as accepted, if any.
 pub fn implicit_old_service_ack(owned_install_failing: bool, app: &str, live: Option<&str>) -> Option<String> {
     (owned_install_failing && service_release(app, live) == ServiceRelease::Older).then(|| live.unwrap_or("").to_owned())
 }
 
-/// The CLI's own error output, bounded and without URLs or lines naming a token, for the
-/// failure detail and the log.
-pub fn cli_error_tail(stderr: &[u8]) -> Option<String> {
+/// The CLI's last error line, for the failure detail and the log: the last non-empty stderr
+/// line, at most 200 characters, with the home folder as `~`. A line that looks like it carries
+/// a credential or a link (token, bearer, grant and key prefixes, secret, password, `://`, an
+/// `@` in a link-like word) is dropped instead.
+pub fn cli_error_tail(stderr: &[u8], home: Option<&str>) -> Option<String> {
     let text = String::from_utf8_lossy(stderr);
-    let words: Vec<&str> = text
-        .lines()
-        .filter(|line| !line.to_ascii_lowercase().contains("token"))
-        .flat_map(str::split_whitespace)
-        .filter(|word| !word.contains("://"))
-        .collect();
-    let chars: Vec<char> = words.join(" ").chars().collect();
-    let tail: String = chars[chars.len().saturating_sub(300)..].iter().collect();
-    (!tail.is_empty()).then_some(tail)
+    let line = text.lines().map(str::trim).rfind(|line| !line.is_empty())?;
+    let lower = line.to_ascii_lowercase();
+    let sensitive = ["token", "bearer", "pwg_", "prg_", "sk-", "key=", "secret", "password", "://"]
+        .iter()
+        .any(|word| lower.contains(word))
+        || line.split_whitespace().any(|word| word.contains('@') && (word.contains('/') || word.contains('.')));
+    if sensitive {
+        return None;
+    }
+    let line = match home.filter(|home| !home.is_empty()) {
+        Some(home) => line.replace(home, "~"),
+        None => line.to_owned(),
+    };
+    let chars: Vec<char> = line.chars().collect();
+    Some(chars[chars.len().saturating_sub(200)..].iter().collect())
 }
 
 /// A process's executable path, for the event replay identity. `None` when unknown.
@@ -473,6 +485,22 @@ pub fn handover_decision(remembered: Option<&str>, connected: &str, attached: bo
     }
 }
 
+/// The handover reply for the log. After a takeover onto the app's own version the service
+/// restarted rather than updated, so its summary's opening is reworded from its counts.
+pub fn handover_log(reply: &serde_json::Value, restarted: bool) -> String {
+    match (restarted, reply["pacer"].as_str(), reply["tasks"].as_u64(), reply["sessions"].as_u64(), reply["kept_on_previous_runner"].as_u64()) {
+        (true, Some(version), Some(tasks), Some(sessions), Some(kept)) => {
+            let plural = |n: u64, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+            format!(
+                "Service restarted on v{version}. {} and {} kept running; {kept} stayed on the previous runner.",
+                plural(tasks, "task"),
+                plural(sessions, "session")
+            )
+        }
+        _ => reply.to_string(),
+    }
+}
+
 /// `service.handover` settled the upgrade unless it answered `deferred: true`.
 pub fn handover_reply_settled(reply: &serde_json::Value) -> bool {
     reply.get("deferred") != Some(&serde_json::Value::Bool(true))
@@ -482,6 +510,13 @@ pub fn handover_reply_settled(reply: &serde_json::Value) -> bool {
 mod handover_tests {
     use super::*;
 
+    #[test]
+    fn a_takeover_onto_the_same_version_logs_a_restart_not_an_update() {
+        let reply = serde_json::json!({"pacer":"1.0.0","tasks":2,"sessions":1,"handed_over":0,"kept_on_previous_runner":0,"summary":"Updated to v1.0.0. 2 tasks and 1 session kept running; 0 stayed on the previous runner."});
+        assert_eq!(handover_log(&reply, true), "Service restarted on v1.0.0. 2 tasks and 1 session kept running; 0 stayed on the previous runner.");
+        assert_eq!(handover_log(&reply, false), reply.to_string());
+        assert_eq!(handover_log(&serde_json::json!({"deferred":true}), true), r#"{"deferred":true}"#);
+    }
     #[test]
     fn deferred_handover_reply_is_not_settled() {
         assert!(handover_reply_settled(&serde_json::json!({"summary": "ok"})));
@@ -4040,12 +4075,28 @@ mod desktop_connection_tests {
     }
 
     #[test]
-    fn the_cli_error_tail_is_bounded_and_drops_urls_and_tokens() {
-        assert_eq!(cli_error_tail(b""), None);
-        let tail = cli_error_tail(b"Error: EACCES: permission denied, open '/x/plist'\nsee https://example.test/help\nPACER token abc123\n").unwrap();
-        assert_eq!(tail, "Error: EACCES: permission denied, open '/x/plist' see");
+    fn the_cli_error_tail_is_the_last_line_without_credentials_or_links() {
+        assert_eq!(cli_error_tail(b"", None), None);
+        assert_eq!(
+            cli_error_tail(b"warming up\nError: EACCES: permission denied, open '/Users/me/Library/LaunchAgents/x.plist'\n\n", Some("/Users/me")).as_deref(),
+            Some("Error: EACCES: permission denied, open '~/Library/LaunchAgents/x.plist'")
+        );
+        for line in [
+            "see https://example.test/help",
+            "Authorization: Bearer abc",
+            "grant pwg_abc rejected",
+            "grant prg_abc rejected",
+            "key sk-abc is invalid",
+            "PACER_KEY_X key=abc",
+            "the secret is wrong",
+            "bad password",
+            "PACER token abc123",
+            "open claude.ai/login?code=x@y",
+        ] {
+            assert_eq!(cli_error_tail(line.as_bytes(), None), None, "{line}");
+        }
         let long = "x".repeat(1000);
-        assert_eq!(cli_error_tail(long.as_bytes()).unwrap().len(), 300);
+        assert_eq!(cli_error_tail(long.as_bytes(), None).unwrap().chars().count(), 200);
     }
 
     #[test]
@@ -4060,6 +4111,13 @@ mod desktop_connection_tests {
         assert_eq!(implicit_old_service_ack(true, "1.1.0", Some("1.1.0-dev")), None);
         assert_eq!(gate(true, "1.1.0-dev"), ServiceGate::ExplainUnknown);
         assert_eq!(implicit_old_service_ack(true, "1.1.0", Some("1.2.0")), None);
+        // S10: the failure clears without an install (ownership moved away, for example). The
+        // service is still the same older version, and its outdated-service page comes back.
+        let mut install = OwnedInstall::default();
+        install.failed(std::time::Instant::now(), "x");
+        assert_eq!(gate(install.failing(), "1.0.0"), ServiceGate::Open);
+        install.succeeded();
+        assert_eq!(gate(install.failing(), "1.0.0"), ServiceGate::ExplainOlder);
         // A service too old to use at all shows the failure instead of the protocol pages.
         assert!(unusable_old_service_page("oldService", true));
         assert!(unusable_old_service_page("protocol", true));

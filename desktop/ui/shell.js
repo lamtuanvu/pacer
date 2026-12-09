@@ -88,7 +88,11 @@ function renderShell(detail) {
   const status = document.querySelector('#message');
   status.textContent = permission
     ? `macOS needs your permission for pacer to read ${target}. Click Allow in the macOS dialog.`
-    : message.replace('{path}', () => detail.path || 'another folder').replace('{port}', () => detail.port).replace('{appPort}', () => detail.appPort) + (detail.page === 'stuck' ? ` Last error: ${detail.error || 'Waiting for sign-in to complete'}. Logs: ~/Library/Logs/pacer/desktop.log (Linux: ~/.local/state/pacer/desktop.log).` : '');
+    : message.replace('{path}', () => detail.path || 'another folder').replace('{port}', () => detail.port).replace('{appPort}', () => detail.appPort) + (detail.page === 'stuck' ? ' Logs: ~/Library/Logs/pacer/desktop.log (Linux: ~/.local/state/pacer/desktop.log).' : '');
+  // The last error is technical detail (UI-12): collapsed, in the code style, never in the running text.
+  const errorDetails = document.querySelector('#error-details');
+  errorDetails.hidden = permission || compact || detail.page !== 'stuck' || !detail.error;
+  document.querySelector('#error-detail').textContent = errorDetails.hidden ? '' : detail.error;
   status.hidden = !status.textContent;
   document.querySelector('#privacy').hidden = !permission;
   document.querySelector('#install-help').hidden = permission || detail.page !== 'install';

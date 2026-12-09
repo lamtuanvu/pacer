@@ -59,7 +59,9 @@ fn default_path() -> Option<PathBuf> {
     Some(dir.join("desktop.log"))
 }
 pub fn write(args: std::fmt::Arguments<'_>) {
-    // Callers pass controlled diagnostics, never CLI output, tokens or sign-in URLs.
+    // Callers pass controlled diagnostics, never tokens or sign-in URLs. The one piece of CLI
+    // output is a failed command's last error line, bounded and redacted by
+    // `logic::cli_error_tail`.
     let message: String = args
         .to_string()
         .chars()
