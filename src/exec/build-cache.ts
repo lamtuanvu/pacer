@@ -1,5 +1,5 @@
-import { accessSync, constants, statSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { loadStrategy } from "../config/strategy";
 import { validateExecution, type ExecutionCfg } from "../config/execution";
 import type { Ctx } from "../types";
@@ -45,11 +45,30 @@ export function buildCacheConfigured(ctx: Ctx): boolean {
 }
 
 /**
- * Variables to add to an executor environment so cargo reuses compiled dependencies across tasks. Empty when the
- * setting is off, the environment already names a compiler wrapper, or sccache is not on the executor's `PATH`.
+ * True when a cargo configuration file cargo would read for `repo` (the repository folder and its parents, then
+ * CARGO_HOME) sets `rustc-wrapper`. An injected RUSTC_WRAPPER would override it, so pacer leaves it alone.
  */
-export function buildCacheEnv(env: Record<string, string | undefined>, enabled: boolean): Record<string, string> {
-  if (!enabled || WRAPPER_KEYS.some(key => env[key] !== undefined)) return {};
+export function cargoConfigSetsWrapper(env: Record<string, string | undefined>, repo?: string): boolean {
+  const dirs: string[] = [];
+  for (let dir = repo; dir && dir.startsWith("/"); dir = dirname(dir)) {
+    dirs.push(join(dir, ".cargo"));
+    if (dir === "/") break;
+  }
+  const cargoHome = env.CARGO_HOME ?? (env.HOME ? join(env.HOME, ".cargo") : undefined);
+  if (cargoHome) dirs.push(cargoHome);
+  return dirs.some(dir => ["config.toml", "config"].some(name => {
+    try { return /^\s*(build\.)?rustc-wrapper\s*=/m.test(readFileSync(join(dir, name), "utf8")); }
+    catch { return false; }
+  }));
+}
+
+/**
+ * Variables to add to an executor environment so cargo reuses compiled dependencies across tasks. Empty when the
+ * setting is off, the environment or a cargo configuration file already names a compiler wrapper, or sccache is not on
+ * the executor's `PATH`.
+ */
+export function buildCacheEnv(env: Record<string, string | undefined>, enabled: boolean, repo?: string): Record<string, string> {
+  if (!enabled || WRAPPER_KEYS.some(key => env[key] !== undefined) || cargoConfigSetsWrapper(env, repo)) return {};
   const sccache = findOnPath("sccache", env.PATH);
   return sccache ? { RUSTC_WRAPPER: sccache } : {};
 }

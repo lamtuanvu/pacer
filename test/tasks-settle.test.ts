@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { gitInfo } from "../src/core/git";
 import { createTaskWorktree } from "../src/supervisor/worktree";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
-import { autoSettleTask, findBuildOutput, pruneRunLogs, releaseBuildOutput, settleTask } from "../src/tasks/settle";
+import { autoSettleTask, findBuildOutput, pruneRunLogs, releaseBuildOutput, settleSweep, settleTask } from "../src/tasks/settle";
+import { readActivity } from "../src/activity/log";
 import * as tasks from "../src/core/tasks";
 import type { TaskState } from "../src/tasks/types";
 import { fakeCtx, gitRepo, realRun } from "./helpers";
@@ -79,7 +80,7 @@ test("a remote task's recorded worktree is the host's to clean", async () => {
 test("a dirty worktree keeps its uncommitted files but still loses its build output", async () => {
   const { ctx, t, w } = await settled({ dirty: true });
   const r = await settleTask(ctx, t.id);
-  expect(r).toEqual({ buildOutput: expect.any(Array), worktreeRemoved: false, kept: "uncommitted changes" });
+  expect(r).toEqual({ buildOutput: expect.any(Array), worktreeRemoved: false, kept: "uncommitted, untracked or ignored files" });
   expect(existsSync(join(w.path, "wip.txt"))).toBe(true);
   expect(existsSync(join(w.path, "target"))).toBe(false);
   expect(existsSync(join(w.path, "node_modules"))).toBe(false);
@@ -168,4 +169,63 @@ test("pruneRunLogs keeps recent and active tasks' logs, prunes by age and by cou
   expect(pruneRunLogs(ctx, { days: 0, max: 0 })).toEqual([]);
   expect(readTask(ctx, old)?.state).toBe("failed");
   void utimesSync;
+});
+
+test("an ignored file other than build output keeps the worktree (git worktree remove would delete it)", async () => {
+  const { ctx, t, w, repo } = await settled();
+  writeFileSync(join(repo, ".gitignore"), "target/\nnode_modules/\n.env\n");
+  writeFileSync(join(w.path, ".gitignore"), "target/\nnode_modules/\n.env\n");
+  git(w.path, "commit", "-qam", "ignore env");
+  writeFileSync(join(w.path, ".env"), "SECRET=1\n");
+  const r = await settleTask(ctx, t.id);
+  expect(r?.worktreeRemoved).toBe(false);
+  expect(r?.kept).toBe("uncommitted, untracked or ignored files");
+  expect(existsSync(join(w.path, ".env"))).toBe(true);
+  expect(existsSync(join(w.path, "target"))).toBe(false);
+});
+
+test("status.showUntrackedFiles=no does not hide an untracked file from the check", async () => {
+  const { ctx, t, w } = await settled();
+  git(w.path, "config", "status.showUntrackedFiles", "no");
+  writeFileSync(join(w.path, "draft.md"), "unsaved");
+  expect((await settleTask(ctx, t.id))?.worktreeRemoved).toBe(false);
+  expect(existsSync(join(w.path, "draft.md"))).toBe(true);
+});
+
+test("commits on a detached HEAD keep the worktree", async () => {
+  const { ctx, t, w } = await settled();
+  git(w.path, "checkout", "-q", "--detach");
+  writeFileSync(join(w.path, "loose.txt"), "x");
+  git(w.path, "add", "loose.txt"); git(w.path, "commit", "-qm", "loose");
+  expect(await settleTask(ctx, t.id)).toMatchObject({ worktreeRemoved: false, kept: "HEAD is detached" });
+  expect(existsSync(w.path)).toBe(true);
+});
+
+test("a removed worktree names the branch the work is on", async () => {
+  const { ctx, t, w, repo } = await settled();
+  git(w.path, "checkout", "-q", "-b", "feature/x");
+  expect(await settleTask(ctx, t.id)).toMatchObject({ worktreeRemoved: true, branch: "feature/x" });
+  expect(Bun.spawnSync(["git", "-C", repo, "rev-parse", "--verify", "feature/x"]).exitCode).toBe(0);
+});
+
+test("an unreviewed child task delegated from inside the worktree keeps it", async () => {
+  const { ctx, t, w } = await settled();
+  const child = createTask(ctx, { brief: { goal: "child", repo: w.path }, kind: null, requestedExecutor: null, timeoutS: 60 });
+  updateTask(ctx, child.id, x => { x.state = "done"; });
+  expect(await settleTask(ctx, t.id)).toBeNull();
+  expect(existsSync(join(w.path, "target"))).toBe(true);
+  updateTask(ctx, child.id, x => { x.dismissed = true; });
+  expect((await settleTask(ctx, t.id))?.worktreeRemoved).toBe(true);
+});
+
+test("the sweep settles tasks the runner missed and reports only what it deleted", async () => {
+  const { ctx, t, w } = await settled({ openForMessages: true });
+  await settleSweep(ctx);
+  expect(existsSync(join(w.path, "target"))).toBe(false);
+  expect(existsSync(w.path)).toBe(true);
+  const lines = () => readActivity(ctx, { limit: 500 } as never).entries.filter(a => a.taskId === t.id && a.text.startsWith("Settled")).map(a => a.text);
+  expect(lines()).toEqual([expect.stringContaining("deleted build output")]);
+  // Nothing left to delete: a second sweep adds no "kept" line.
+  await settleSweep(ctx);
+  expect(lines()).toHaveLength(1);
 });

@@ -100,6 +100,6 @@ test("local capacity: 3 by default, unlimited on request, explicit caps kept, gu
   expect(validateExecution({ local_load_limit: 2.5 }).localLoadLimit).toBe(2.5);
   for (const bad of [0, -1, "3", Number.NaN]) expect(() => validateExecution({ local_load_limit: bad })).toThrow("execution.local_load_limit must be a positive number");
   const s = validateStrategy({ planner: "claude-code", providers: { "claude-code": {} }, execution: { local_max_tasks: "unlimited", local_memory_pressure_limit: "warning", local_load_limit: 3 } }, "/x");
-  expect(validateExecution(s.execution)).toMatchObject({ autoClean: true, localMaxTasks: 3, localMemoryPressureLimit: "warning", localLoadLimit: 3 });
+  expect(validateExecution(s.execution)).toMatchObject({ autoClean: true, localMaxTasks: null, localMemoryPressureLimit: "warning", localLoadLimit: 3 });
   expect(() => validateStrategy({ planner: "claude-code", providers: { "claude-code": {} }, execution: { local_max_tasks: 0 } }, "/x")).toThrow("execution.local_max_tasks must be a whole number");
 });

@@ -215,23 +215,26 @@ execution:
   existing numeric values keep their cap.
 - `execution.build_cache` (default `true`) sets `RUSTC_WRAPPER` to `sccache` in executor environments
   when `sccache` is on the executor's `PATH` and no compiler wrapper is already set, so a new task reuses
-  dependencies other tasks compiled. Install it with `brew install sccache` or `cargo install sccache`; its
+  dependencies other tasks compiled. A `rustc-wrapper` in a cargo configuration file (the repository, its
+  parents or `CARGO_HOME`) is also left alone. Install it with `brew install sccache` or `cargo install sccache`; its
   cache size is sccache's own (`SCCACHE_CACHE_SIZE`, 10 GB by default). pacer does not share one
   `CARGO_TARGET_DIR` across task worktrees: cargo decides freshness of a workspace crate from file times, so
   a checkout whose sources are older than another task's build would link that task's code.
 - When a local task reaches a final state (`done`, `partial`, `failed`, `limit` or `stopped`), even before
   review, pacer deletes its build output: git-ignored, untracked `node_modules` folders and cargo `target`
-  folders up to four levels deep. It then removes the worktree when nothing in it is uncommitted, HEAD is on
-  a branch, no review is in progress and the task is not open for message turns (see
-  [Execution and review](executors.md#execution-and-review)); the saved review diff and the `pacer/<task-id>` branch keep the work,
+  folders up to four levels deep. It then removes the worktree when nothing else is left in it (no uncommitted,
+  untracked or other git-ignored files, such as a `.env`), HEAD is on a branch, no other unreviewed or active
+  task uses it, no review is in progress and the task is not open for message turns (see
+  [Execution and review](executors.md#execution-and-review)); the saved review diff and the branch the work is on (normally `pacer/<task-id>`) keep it,
   and a retry restores the checkout. A checkout an active retry reuses waits until that retry settles.
   `execution.auto_clean: false` turns this off as well. The service's startup and hourly sweep repeats it for
   tasks that settled without their runner (for example after a crash), and removes a worktree once its
   message window ends.
 - `execution.run_log_days` and `execution.run_log_max` bound `~/.pacer/runs`: on the startup and hourly
-  sweep, run files of settled tasks are pruned when the task settled more than `run_log_days` ago or is
-  beyond the `run_log_max` most recently settled. Each attempt's saved review diff stays. Queued, running and
-  waiting tasks, and tasks under review, keep everything. `0` turns a limit off.
+  sweep, run files (logs, transcripts, session recordings) of settled tasks are pruned when the task settled
+  more than `run_log_days` ago or is beyond the `run_log_max` most recently settled, whether or not it was
+  reviewed. Each attempt's saved review diff stays. Queued, running and waiting tasks, and workflow steps
+  whose review is in progress, keep everything. `0` turns a limit off.
 - `execution.local_memory_pressure_limit` holds new local tasks while macOS memory pressure
   (`sysctl kern.memorystatus_vm_pressure_level`) is at or above the level: `critical` (default) or
   `warning`. `off` ignores memory pressure. On other systems, or when the reading fails, the guard

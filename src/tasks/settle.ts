@@ -7,7 +7,7 @@ import { loadStrategy } from "../config/strategy";
 import { DEFAULT_RUN_LOG_DAYS, DEFAULT_RUN_LOG_MAX, validateExecution } from "../config/execution";
 import { cachedPath, repoFs, withTimeout } from "../core/path-probe";
 import { withLock } from "../core/lock";
-import { removeTaskWorktree, worktreeDirty } from "../supervisor/worktree";
+import { removeTaskWorktree } from "../supervisor/worktree";
 import { autoCleanEnabled, hasDisposableRuns, keptForMessages, verifiedTaskWorktreeRoot } from "./cleanup";
 import { cleanTaskRuns, persistTaskDiff } from "./diff";
 import { listTasksWhere, readTask, taskSettledAt } from "./store";
@@ -61,13 +61,15 @@ export function findBuildOutput(root: string): string[] {
 export async function releaseBuildOutput(ctx: Ctx, worktree: string): Promise<{ removed: string[]; error?: string }> {
   const found = findBuildOutput(worktree).map(p => relative(worktree, p));
   if (!found.length) return { removed: [] };
-  const ignored = await ctx.run(["git", "-C", worktree, "check-ignore", "--", ...found], 30_000);
+  // -z and literal pathspecs keep unusual folder names intact.
+  const ignored = await ctx.run(["git", "-C", worktree, "check-ignore", "-z", "--stdin"], 30_000,
+    { stdin: found.map(p => `${p}\0`).join("") });
   // check-ignore exits 1 when nothing is ignored.
   if (ignored.code !== 0 && ignored.code !== 1) return { removed: [], error: `git check-ignore failed: ${ignored.stderr.trim() || `exit ${ignored.code}`}` };
-  const ignoredSet = new Set(ignored.stdout.split("\n").map(l => l.trim()).filter(Boolean));
+  const ignoredSet = new Set(ignored.stdout.split("\0").filter(Boolean));
   const candidates = found.filter(p => ignoredSet.has(p));
   if (!candidates.length) return { removed: [] };
-  const tracked = await ctx.run(["git", "-C", worktree, "ls-files", "-z", "--", ...candidates], 30_000);
+  const tracked = await ctx.run(["git", "--literal-pathspecs", "-C", worktree, "ls-files", "-z", "--", ...candidates], 30_000);
   if (tracked.code !== 0) return { removed: [], error: `git ls-files failed: ${tracked.stderr.trim() || `exit ${tracked.code}`}` };
   const trackedFiles = tracked.stdout.split("\0").filter(Boolean);
   const removed: string[] = [];
@@ -83,12 +85,39 @@ export async function releaseBuildOutput(ctx: Ctx, worktree: string): Promise<{ 
   return { removed };
 }
 
-export type SettleResult = { buildOutput: string[]; worktreeRemoved: boolean; kept?: string };
+/**
+ * Files git status would show, including untracked and ignored ones whatever the user's status settings; null when
+ * git fails. `git worktree remove` deletes ignored files, so anything left after build output is deleted keeps the
+ * worktree (an ignored .env or notes file is work too).
+ */
+async function leftoverFiles(ctx: Ctx, worktree: string): Promise<string[] | null> {
+  const r = await ctx.run(["git", "-C", worktree, "status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching"], 30_000);
+  return r.code === 0 ? r.stdout.split("\0").filter(Boolean) : null;
+}
 
-/** Another queued, running or waiting task uses this path (a retry reuses its ancestor's checkout). */
-function usedByActiveTask(ctx: Ctx, t: TaskRecord, path: string): boolean {
+export type SettleResult = { buildOutput: string[]; worktreeRemoved: boolean; branch?: string; kept?: string };
+
+/**
+ * Tasks whose recorded paths hold a worktree: queued, running and waiting tasks, and settled tasks still waiting for
+ * a verdict (a child task delegated from inside the worktree, for example). Read once per sweep.
+ */
+export function pathHolders(ctx: Ctx): TaskRecord[] {
+  return listTasksWhere(ctx).filter(t => ACTIVE_STATES.includes(t.state) || !(t.review || t.dismissed || t.resolved));
+}
+
+/** Another holder uses this path. Retries of `t` are not counted: settling `t` covers the checkout they reused. */
+function usedByOtherTask(t: TaskRecord, path: string, holders: TaskRecord[]): boolean {
+  const byId = new Map(holders.map(h => [h.id, h]));
+  const retries = (other: TaskRecord) => {
+    if (ACTIVE_STATES.includes(other.state)) return false;
+    for (let id = other.retryOf, n = 0; id && n < 50; n++) {
+      if (id === t.id) return true;
+      id = byId.get(id)?.retryOf;
+    }
+    return false;
+  };
   const b = cachedPath(path).real;
-  return listTasksWhere(ctx, { states: ACTIVE_STATES }).some(other => other.id !== t.id
+  return holders.some(other => other.id !== t.id && !retries(other)
     && [other.worktree, other.result?.worktree, other.run?.workdir, other.brief.repo].some(p => {
       if (!p) return false;
       const a = cachedPath(p).real;
@@ -108,12 +137,12 @@ export function settledWorktree(t: TaskRecord): string | undefined {
   return t.worktree?.startsWith("/") ? t.worktree : undefined;
 }
 
-/** Releases one settled task's disk under its clean lock. Best effort: never throws for an ordinary refusal. */
-export async function settleTask(ctx: Ctx, id: string): Promise<SettleResult | null> {
-  return withLock(ctx, `clean-${id}`, () => settleTaskLocked(ctx, id));
+/** Releases one settled task's disk under its clean lock and the agent-session lock (as cleanup takes them). */
+export async function settleTask(ctx: Ctx, id: string, holders?: TaskRecord[]): Promise<SettleResult | null> {
+  return withLock(ctx, `clean-${id}`, () => withLock(ctx, "agent-sessions", () => settleTaskLocked(ctx, id, holders), { staleMs: 600_000 }));
 }
 
-async function settleTaskLocked(ctx: Ctx, id: string): Promise<SettleResult | null> {
+async function settleTaskLocked(ctx: Ctx, id: string, holders = pathHolders(ctx)): Promise<SettleResult | null> {
   const t = readTask(ctx, id);
   const wt = t && FINAL_STATES.includes(t.state) ? settledWorktree(t) : undefined;
   if (!t || !wt) return null;
@@ -121,7 +150,7 @@ async function settleTaskLocked(ctx: Ctx, id: string): Promise<SettleResult | nu
   const own = verifiedTaskWorktreeRoot(ctx, t, wt);
   if ("invalid" in own || !own.exists) return null;
   const root = own.path;
-  if (agentChecksPending(ctx, t.id) || agentWorkspaceBusy(ctx, root) || usedByActiveTask(ctx, t, root)) return null;
+  if (agentChecksPending(ctx, t.id) || agentWorkspaceBusy(ctx, root) || usedByOtherTask(t, root, holders)) return null;
   const release = await releaseBuildOutput(ctx, root);
   const result: SettleResult = { buildOutput: release.removed, worktreeRemoved: false };
   if (release.error) return { ...result, kept: release.error };
@@ -129,23 +158,27 @@ async function settleTaskLocked(ctx: Ctx, id: string): Promise<SettleResult | nu
   if (held) return { ...result, kept: held };
   const top = await withTimeout(() => repoFs.realpath(t.brief.repo)).catch(() => null);
   if (!top) return { ...result, kept: "source repository is missing" };
-  if (await worktreeDirty(ctx, root) !== false) return { ...result, kept: "uncommitted changes" };
+  const left = await leftoverFiles(ctx, root);
+  if (left === null) return { ...result, kept: "git status failed" };
+  if (left.length) return { ...result, kept: UNCOMMITTED };
   // Commits on a detached HEAD belong to no branch and would be lost with the checkout.
-  const head = await ctx.run(["git", "-C", root, "symbolic-ref", "--quiet", "HEAD"], 10_000);
+  const head = await ctx.run(["git", "-C", root, "symbolic-ref", "--quiet", "--short", "HEAD"], 10_000);
   if (head.code !== 0) return { ...result, kept: "HEAD is detached" };
   // The review diff must outlive the checkout; without it the worktree stays.
   try { await persistTaskDiff(ctx, t); }
   catch (e) { return { ...result, kept: `could not save the review diff: ${e instanceof Error ? e.message : String(e)}` }; }
   const removed = await removeTaskWorktree(ctx, top, root);
   if ("error" in removed) return { ...result, kept: removed.error };
-  return { ...result, worktreeRemoved: true };
+  return { ...result, worktreeRemoved: true, branch: head.stdout.trim() };
 }
 
-function describe(t: TaskRecord, r: SettleResult): string | null {
+const UNCOMMITTED = "uncommitted, untracked or ignored files";
+
+function describe(r: SettleResult, reportKept: boolean): string | null {
   const parts: string[] = [];
   if (r.buildOutput.length) parts.push(`deleted build output (${r.buildOutput.join(", ")})`);
-  if (r.worktreeRemoved) parts.push(`removed the clean worktree; branch pacer/${t.id} keeps its commits`);
-  else if (r.kept && r.kept !== "uncommitted changes") parts.push(`kept the worktree: ${r.kept}`);
+  if (r.worktreeRemoved) parts.push(`removed the clean worktree; branch ${r.branch} keeps its commits`);
+  else if (r.kept && (reportKept || parts.length)) parts.push(`kept the worktree: ${r.kept}`);
   return parts.length ? `Settled: ${parts.join("; ")}` : null;
 }
 
@@ -153,14 +186,15 @@ function describe(t: TaskRecord, r: SettleResult): string | null {
  * Called when a task reaches a final state, and by the sweep. Settles the task and the retry ancestors whose checkout
  * it reused. Disabled together with `execution.auto_clean`. Records what it did in task activity.
  */
-export async function autoSettleTask(ctx: Ctx, id: string): Promise<void> {
+export async function autoSettleTask(ctx: Ctx, id: string, o: { holders?: TaskRecord[]; reportKept?: boolean } = {}): Promise<void> {
   try { if (!autoCleanEnabled(ctx)) return; } catch { return; }
   const seen = new Set<string>();
   for (let t = readTask(ctx, id); t && !seen.has(t.id); t = t.retryOf ? readTask(ctx, t.retryOf) : null) {
     seen.add(t.id);
     try {
-      const r = await settleTask(ctx, t.id);
-      const line = r && describe(t, r);
+      const r = await settleTask(ctx, t.id, o.holders);
+      // The runner reports why a worktree stays once; the hourly sweep only reports what it deleted.
+      const line = r && describe(r, o.reportKept ?? true);
       if (line) taskActivity(ctx, readTask(ctx, t.id) ?? t, "verdict", line);
     } catch (error) {
       try { taskActivity(ctx, t, "verdict", `Settle cleanup failed: ${String(error)}`); } catch { /* retried by the sweep */ }
@@ -170,7 +204,7 @@ export async function autoSettleTask(ctx: Ctx, id: string): Promise<void> {
 
 /** Settles every final local task that still has a worktree. */
 export async function settleSweep(ctx: Ctx): Promise<void> {
-  let before: string | undefined;
+  let before: string | undefined, holders: TaskRecord[] | undefined;
   for (;;) {
     const page = listTasksWhere(ctx, { states: FINAL_STATES, before, limit: 100 });
     if (!page.length) return;
@@ -178,7 +212,8 @@ export async function settleSweep(ctx: Ctx): Promise<void> {
       before = t.id;
       const wt = settledWorktree(t);
       if (!wt || !existsSync(wt)) continue;
-      await autoSettleTask(ctx, t.id);
+      holders ??= pathHolders(ctx);
+      await autoSettleTask(ctx, t.id, { holders, reportKept: false });
     }
   }
 }

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildCacheEnv, buildCacheNote, findOnPath } from "../src/exec/build-cache";
+import { buildCacheEnv, buildCacheNote, cargoConfigSetsWrapper, findOnPath } from "../src/exec/build-cache";
 import { DEFAULT_LOCAL_MAX_TASKS, validateExecution } from "../src/config/execution";
 import { planOwnedLaunch } from "../src/plugins/executor-launch-plan";
 import { validateStrategy } from "../src/config/strategy";
@@ -51,7 +51,8 @@ test("execution: local tasks default to a cap, unlimited opts out, and the new k
 
 test("an owned launch carries RUSTC_WRAPPER only while execution.build_cache is on", async () => {
   const bin = binWith("opencode", "sccache");
-  const ctx = fakeCtx({ env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME } });
+  // A home without cargo configuration, so a wrapper in the developer's own ~/.cargo cannot interfere.
+  const ctx = fakeCtx({ env: { PATH: `${bin}:${process.env.PATH}`, HOME: tmpDir() } });
   const task = createTask(ctx, { brief: { goal: "Do it", repo: tmpDir() }, kind: null, requestedExecutor: null, timeoutS: 30 });
   const s = validateStrategy({ planner: "claude-code", providers: { "claude-code": {}, codex: {} } }, "/x");
   const cfg = { ...s.providers.codex, via: "opencode" as const };
@@ -63,4 +64,19 @@ test("an owned launch carries RUSTC_WRAPPER only while execution.build_cache is 
   // The task report stays free of it; only the environment changes.
   expect(on.note).not.toContain("build cache");
   expect(off.env.RUSTC_WRAPPER).toBeUndefined();
+});
+
+test("a rustc-wrapper in cargo configuration (repository, its parents or CARGO_HOME) is left alone", () => {
+  const bin = binWith("sccache"), PATH = `${bin}:/usr/bin`, home = tmpDir(), repo = join(tmpDir(), "a", "repo");
+  mkdirSync(repo, { recursive: true });
+  expect(cargoConfigSetsWrapper({ HOME: home }, repo)).toBe(false);
+  expect(buildCacheEnv({ PATH, HOME: home }, true, repo)).toEqual({ RUSTC_WRAPPER: join(bin, "sccache") });
+  mkdirSync(join(home, ".cargo"));
+  writeFileSync(join(home, ".cargo", "config.toml"), "[build]\nrustc-wrapper = \"/opt/other\"\n");
+  expect(buildCacheEnv({ PATH, HOME: home }, true, repo)).toEqual({});
+  const cargoHome = tmpDir();
+  expect(cargoConfigSetsWrapper({ HOME: home, CARGO_HOME: cargoHome }, repo)).toBe(false);
+  mkdirSync(join(repo, "..", ".cargo"));
+  writeFileSync(join(repo, "..", ".cargo", "config"), "build.rustc-wrapper = \"x\"\n");
+  expect(cargoConfigSetsWrapper({ CARGO_HOME: cargoHome }, repo)).toBe(true);
 });

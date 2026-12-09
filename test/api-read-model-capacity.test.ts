@@ -56,8 +56,11 @@ test("executor shared-cap notes appear only below the configured executor limit"
  const {s,st}=capacityFixture();
  s.runners.codex!.maxTasks=4;
  s.runners['codex@devbox']!.maxTasks=4;
+ // The default machine cap (3) is below codex's own limit of 4.
  let rows=buildExecutors(st,s,[],st.generatedAt);
- // No fixed machine cap by default: nothing is lower than the executor's own limit.
+ expect(rows.find(e=>e.id==='codex')).toMatchObject({limitedBy:'machine'});
+ s.execution.local_max_tasks="unlimited";
+ rows=buildExecutors(st,s,[],st.generatedAt);
  expect(rows.find(e=>e.id==='codex')?.limitedBy).toBeUndefined();
  s.execution.local_max_tasks=2;
  rows=buildExecutors(st,s,[],st.generatedAt);

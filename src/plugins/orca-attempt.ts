@@ -311,7 +311,7 @@ export class OrcaAttemptSession {
       const base = await deps.terminalEnv(ctx).catch((e): TerminalEnv => ({env: ctx.env, source: "service", reason: String(e)}));
       recordDefaultFolder(ctx, agent, accountEnv, base);
       // The Orca terminal's own environment decides PATH, so look for sccache there (src/exec/build-cache.ts).
-      const cache = buildCacheEnv(base.env, buildCacheConfigured(ctx));
+      const cache = buildCacheEnv(base.env, buildCacheConfigured(ctx), task.brief.repo);
       identity.push(...Object.entries(cache).map(([key, value]) => `${key}=${value}`));
       if (cache.RUSTC_WRAPPER) this.log(buildCacheNote(cache).trim());
       const profileHome = !(home in accountEnv) && profileKeys(base).includes(home) ? base.env[home] : undefined;

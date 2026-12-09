@@ -496,7 +496,7 @@ async function startTakeoverRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, pr
     const account = await providerEnv(ctx,cfg);
     // Takeover is person-driven interactive; never opt in a run grant here (I3).
     const env = executorEnv(base.env, account, task.id, profileKeys(base));
-    const cache = buildCacheEnv(env, buildCacheConfigured(ctx));
+    const cache = buildCacheEnv(env, buildCacheConfigured(ctx), task.brief.repo);
     Object.assign(env, cache);
     const agent = cfg.via === "opencode" ? "opencode" : parseRunnerId(cfg.id)?.agent ?? cfg.id;
     recordDefaultFolder(ctx, agent, account, base);
@@ -742,7 +742,7 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
     env = executorEnv(base.env, account, task.id, profileKeys(base),
       task.kind === "orchestrate" && typeof ctx.env.PACER_RUN_GRANT === "string"
       ? { runGrant: ctx.env.PACER_RUN_GRANT } : undefined);
-    const cache = buildCacheEnv(env, buildCacheConfigured(ctx));
+    const cache = buildCacheEnv(env, buildCacheConfigured(ctx), task.brief.repo);
     Object.assign(env, cache);
     const agent = cfg.via === "opencode" ? "opencode" : parseRunnerId(cfg.id)?.agent ?? cfg.id;
     if (cfg.via !== "opencode") recordDefaultFolder(ctx, agent, account, base);
