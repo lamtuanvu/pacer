@@ -17,6 +17,8 @@ steps:
       # Code steps: each variant commits its boards in its own worktree and waits, unmerged, for the person. The person accepts the one they choose
       # (that merges it into the run branch) and rejects and skips the others; accepting a second variant is refused (all variants edit canvas.json).
       code: true
+      # Choosing is the person's (P3-R33): only the person accepts or rejects a variant; the orchestrator is not asked and is refused.
+      review: person
       prompt: prompts/variant.md
       result: { required: [boards] }
     join: settled
@@ -39,6 +41,7 @@ steps:
   revise:
     type: agent
     kind: feature
+    review: person
     prompt: prompts/revise.md
     result: { required: [boards] }
   approve_publish:

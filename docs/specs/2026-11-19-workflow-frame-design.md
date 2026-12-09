@@ -104,7 +104,7 @@ How this is enforced:
 
 | Type | What it does |
 | --- | --- |
-| `agent` | Runs one task with a role (`orchestrator`, `reviewer`, or a work kind and difficulty) and a prompt template. Executors come from the dispatcher. |
+| `agent` | Runs one task with a role (`orchestrator`, `reviewer`, or a work kind and difficulty) and a prompt template. Executors come from the dispatcher. A code step (or a fan-out's `each`) may say `review: person`: its work, parked for review, is accepted, rejected or sent back by the person only. The orchestrator gets no `review_due` wake-up for it, and the run grant, planners and executors are refused (`task.review`, `dispatch.review`, `pacer review`, and `step.skip` of the parked branch). |
 | `human` | Waits for the person: a structured question, or an approval of an artifact. Marked `must` (always the person) or `auto` (the orchestrator may answer in auto mode). |
 | `fanout` | Runs N branches in parallel (static list, or one per item in a previous result) and joins them with a rule: all, any, a quorum, or `settled`. `settled` waits until no branch is running or starting, succeeds when at least one branch succeeded, fails only when every branch failed, and adds `failedBranches` (the failed branch names) to the join result. Under `settled`, a code branch the person rejects at review is settled as failed at once, with no retry or skip asked for; `all` still fails the run at the first failed branch. The join result aggregates a `verdict` over **done** branches only (`revise` wins; otherwise unanimous `pass`/`ok`); stopped or failed siblings are ignored for the token. When no done branch reports a string verdict, the join omits `verdict` — edges that require `result.verdict` must not assume it is always present. |
 | `choose_workflow` | The orchestrator picks an installed workflow; the engine starts it as a child run. |
@@ -374,6 +374,8 @@ The frame gives every run that changes code a **run branch**, created from the r
 4. On a conflict it records no verdict. It aborts the merge, leaves the run branch untouched, creates the conflict-resolution task described above, and returns normally with `{ accepted: false, merge: "conflict", resolution_task: <id> }`. It does not use the `conflict` error code, which means a stale rev, so clients never mistake a merge conflict for "reread and retry". The task stays reviewable, and its dependents keep waiting. `pacer review --accept` then exits non-zero and prints the resolution task's id, so scripts never read a merge conflict as success.
 
 Ordinary tasks' accept is unchanged.
+
+**A publication that cannot happen.** When a step's result returns the run to an `approves: publish` step without `published: true` and the run's repository has no remote named `origin`, the run fails with that reason instead of asking for the approval again: another approval cannot push anywhere. `run.publish` refuses such a repository with the same message.
 
 **Rejected and sent-back work.** A rejected task is never merged. Its branch is kept, like any task branch today. A send-back keeps its worktree, as today. If the run branch has moved meanwhile, the next accept's merge shows any conflict; the engine never rebases a task branch by itself. A retry on another executor starts a new worktree from the run branch's current tip.
 

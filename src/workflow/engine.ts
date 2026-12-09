@@ -14,6 +14,7 @@
 // row's request id finds the task again (Review Focus: run correctness 2). Every
 // engine-made run or step change publishes the run entity the way ops-workflow does,
 // without blocking or throwing into the engine.
+import { hasOrigin, NO_ORIGIN } from "./publish";
 import type { Ctx } from "../types";
 import type { SpawnRunner } from "../tasks/api";
 import { delegate as delegateTask, stop as stopTaskCore } from "../core/tasks";
@@ -67,7 +68,7 @@ import { ensureRootWorkNode, isWorkNodeRun, startStepTask } from "./worknode";
 import { installGeneratedDefinition } from "./generate";
 import { adoptGeneratedBranches, ensureRunBranch, mergeTaskOnAccept, taskWorkMerged } from "./branch";
 import {
-  adoptRetriedStep, awaitsReview, failedBranchActions, fanoutJoined, isActionableFailedStep, isHeldBranch, needsReview, pruneAbandonedConflicts, resumedForFollowUp,
+  adoptRetriedStep, awaitsReview, personReviewsRow, failedBranchActions, fanoutJoined, isActionableFailedStep, isHeldBranch, needsReview, pruneAbandonedConflicts, resumedForFollowUp,
   REVIEW_REJECTED,
 } from "./review";
 import { branchReportFor, settleRunGitOnTerminal } from "./cleanup";
@@ -1889,6 +1890,11 @@ async function openReview(ctx: Ctx, run: RunRow, def: WorkflowDef, row: StepRow,
     await settleReview(ctx, run, def, row, e);
     return;
   }
+  // Only the person reviews this step's work (`review: person`): the run waits for them, and no orchestrator turn is woken to decide it.
+  if (personReviewsRow(def, row)) {
+    await markRunWaiting(ctx, run.id);
+    return;
+  }
   ensureOrchestratorTask(ctx, getRun(ctx, rootRunId(ctx, run.id))!);
   enqueueWakeup(ctx, {
     runId: run.id,
@@ -2083,6 +2089,15 @@ export async function joinFanout(ctx: Ctx, run: RunRow, def: WorkflowDef, settle
   await advanceFrom(ctx, run.id, def, joinRow, result, e);
 }
 
+/** A human step that approves publishing. */
+function publishGate(def: WorkflowDef, stepId: string): boolean {
+  const step = def.steps[stepId];
+  return step?.type === "human" && step.approves === "publish";
+}
+
+/** Whether a step result reports a publication that happened. */
+const publishedResult = (result: unknown): boolean => (result as { published?: unknown } | null | undefined)?.published === true;
+
 /** A branch the person rejected under `join: settled`: settled as failed, owing no retry or skip (P3-R33). */
 function settlesOnReject(stepDef: FanoutStep, row: StepRow): boolean {
   return stepDef.join === "settled" && row.branch !== undefined && row.status === "failed" && row.error === REVIEW_REJECTED;
@@ -2134,6 +2149,13 @@ async function advanceFrom(ctx: Ctx, runId: string, def: WorkflowDef, settled: S
   const matched = matchedEdges(def, run!, stepId, result);
   if (matched.length === 0) {
     await failRun(ctx, runId, `no edge matched after ${stepId}`, undefined, e.deps);
+    markAdvanced();
+    return;
+  }
+  // A publication that failed because the repository has no origin cannot succeed on another approval: the run fails with that reason
+  // instead of asking the person to approve publishing again.
+  if (matched.some(({ edge, index }) => back.has(index) && publishGate(def, edge.to)) && !publishedResult(result) && run && !await hasOrigin(ctx, run.repo).catch(() => true)) {
+    await failRun(ctx, runId, `cannot publish: ${NO_ORIGIN}`, undefined, e.deps);
     markAdvanced();
     return;
   }

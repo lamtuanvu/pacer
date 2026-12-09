@@ -56,7 +56,9 @@ test("the template has the planned step ids and edges, and uses only the frame's
   expect(def.steps.system).toMatchObject({ kind: "docs", result: { required: ["project", "system"] } });
   expect(def.steps.variants).toMatchObject({ branches: ["a", "b"], join: "settled", each: { kind: "feature", result: { required: ["boards"] } } });
   expect(def.steps.critique).toMatchObject({ role: "reviewer", kind: "research", code: false, result: { required: ["scores", "issues"] } });
-  expect(def.steps.revise).toMatchObject({ type: "agent", kind: "feature", prompt: "prompts/revise.md" });
+  expect(def.steps.revise).toMatchObject({ type: "agent", kind: "feature", prompt: "prompts/revise.md", review: "person" });
+  // Choosing a variant, and accepting a revision, is the person's (P3-R33): the orchestrator is never asked.
+  expect(def.steps.variants).toMatchObject({ each: { review: "person" } });
   expect(def.steps.review).toMatchObject({ decision: "must", question: { kind: "approve_revise", link: { canvas: "{{steps.system.result.project}}" } } });
   expect(def.edges.map(e => [e.from, e.to, e.when, e.maxLoops])).toEqual([
     ["system", "variants", undefined, undefined], ["variants", "critique", undefined, undefined], ["critique", "review", undefined, undefined],

@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { assertPersonReview } from "./workflow/person-review";
 import { apiCommand } from "./commands/api";
 import { coreBuildDescriptor } from "./update/desktop/build-identity";
 import { askCommand } from "./commands/ask";
@@ -777,6 +778,7 @@ function isParticipantRead(cmd: string, args: string[], ctx: Ctx): boolean {
             }
             return {code:0,out:opts.json?JSON.stringify(result):`${pos[0]} reviewed`,err:""};
           }
+          assertPersonReview(ctx,pos[0],{participant:localHuman(ctx)});
           const result=await core.tasks.review(ctx,pos[0],{verdict,executor:str(opts["retry-on"]),kind:str(opts.kind),note:str(opts.note)}, {delegate:(c,input)=>core.tasks.delegate(c,input,cliDeps.spawnRunner),spawnRunner:cliDeps.spawnRunner,participant:localHuman(ctx)});
           if(result.merge==="conflict"){
             // Spec: non-zero exit, print resolution task id; skip diagnostic recheck.
