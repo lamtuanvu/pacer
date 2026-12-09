@@ -7,7 +7,7 @@ import { createTask, listTasksWhere, readTask, updateTask } from "../src/tasks/s
 import { runTask, type RunnerDeps } from "../src/tasks/runner";
 import { runAttempt, runDir } from "../src/exec/direct";
 import { resumeAtStart, superviseTask } from "../src/tasks/api";
-import { MAX_RESUMES, PAUSE_HOLD_S, RESUME_NOTE, clearPauseHold, pauseHeld, pauseRunningWork, resumePlan } from "../src/tasks/pause";
+import { MAX_RESUMES, PAUSE_HOLD_S, PAUSE_WAIT_DEFAULT_S, RESUME_NOTE, clearPauseHold, pauseHeld, pauseRunningWork, resumePlan } from "../src/tasks/pause";
 import { ownProcessIdentity } from "../src/update/desktop/process-identity";
 import { releaseReservation, reserveIdle } from "../src/update/desktop/admission";
 import { readRun, startRun } from "../src/supervisor/run";
@@ -83,7 +83,8 @@ async function until<T>(read: () => T | undefined | false, ms = 15_000): Promise
 async function startAndPause(s: ReturnType<typeof setup>) {
   const first = runTask(s.ctx, s.task.id, s.deps);
   const run = await until(() => { const t = readTask(s.ctx, s.task.id); return t?.run?.agentSession && readRun(t.run.dir).alive ? t.run : undefined; });
-  const paused = await pauseRunningWork({ ...s.ctx, now: Date.now() / 1000 }, 2);
+  // The runner notices its agent ended on its next poll (every 2 s), so pause gets the production wait.
+  const paused = await pauseRunningWork({ ...s.ctx, now: Date.now() / 1000 }, PAUSE_WAIT_DEFAULT_S);
   expect(paused).toEqual({ paused: [s.task.id], still_running: [] });
   const after = await first;
   // Reported paused only once its runner is gone too: nothing can be preparing a launch.
@@ -302,7 +303,7 @@ test.skipIf(!canInspectProcesses)("the production owned launch path pauses witho
   };
   const first = runTask(ctx, task.id, deps);
   const run = await until(() => { const t = readTask(ctx, task.id); return t?.executorProvider === "pacer-exec-direct" && t.run?.agentSession && readRun(t.run.dir).alive ? t.run : undefined; });
-  expect(await pauseRunningWork({ ...ctx, now: Date.now() / 1000 }, 2)).toEqual({ paused: [task.id], still_running: [] });
+  expect(await pauseRunningWork({ ...ctx, now: Date.now() / 1000 }, PAUSE_WAIT_DEFAULT_S)).toEqual({ paused: [task.id], still_running: [] });
   const paused = await first;
   expect(paused).toMatchObject({ state: "running", executorProvider: "pacer-exec-direct", pausedForUpdate: { attempt: 1, resumes: 0 } });
   expect(paused.attempts).toHaveLength(0);
