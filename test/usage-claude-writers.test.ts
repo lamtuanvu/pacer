@@ -93,12 +93,16 @@ test("a session whose login belongs to no account changes no account", async () 
   expect(line).not.toContain("CLAUDE_CONFIG_DIR");
 });
 
-test("a payload without a five-hour window stores the weekly window alone", async () => {
+test("a payload without a five-hour window keeps the earlier one as a reading of its own time", async () => {
   const ctx = fakeCtx({ now: NOW });
   const { main } = await twoAccounts(ctx);
   captureClaudeRateLimits(session(ctx, null, NOW - 100), limits(20, 5));
   captureClaudeRateLimits(session(ctx, null), limits(21, null));
-  expect(readAccountLedger(ctx, main).windows.map(w => [w.name, w.usedPct])).toEqual([["weekly", 21]]);
+  const filed = readAccountLedger(ctx, main);
+  expect(filed.capturedAt).toBe(NOW);
+  expect(filed.windows.map(w => [w.name, w.usedPct])).toEqual([["weekly", 21]]);
+  expect(filed.alternatives).toEqual([{ capturedAt: NOW - 100, stale: false, source: "status-line",
+    windows: [{ name: "5h", usedPct: 5, resetsAt: NOW + 3600, lengthS: 18000, paced: false }] }]);
 });
 
 test("an older session cannot overwrite a newer reading of the same login", async () => {

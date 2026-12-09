@@ -1,4 +1,5 @@
 import { afterEach as afterUsageFixture } from "bun:test";
+import { fileClaudeReading } from "./usage-ledger-fixtures";
 import { fakeCtx, cleanupUsageFixtures } from "./usage-plugin-fixtures";
 afterUsageFixture(cleanupUsageFixtures);
 import { expect, test } from "bun:test";
@@ -192,9 +193,7 @@ test("a native default runner limit does not exhaust a different account", async
   const {markExhausted} = await import("../src/usage/reactive");
   const ctx = fakeCtx();
   const s = strategy(ctx.home);
-  await Bun.write(join(ctx.pacerHome, "cache", "claude-rate-limits.claude-work.json"), JSON.stringify({
-    ...limits, captured_at: ctx.now,
-  }));
+  fileClaudeReading(ctx, limits, s.accounts["claude-work"]);
   markExhausted(ctx, "claude-code", ctx.now + 3600, {manual:true});
   const st = await computeStatus(ctx, s, {profile: null});
   expect(st.accounts.find(a => a.name === "claude-code")?.verdict).toBe("EXHAUSTED");

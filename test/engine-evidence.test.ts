@@ -282,3 +282,18 @@ test("a future-dated read does not retire an unreported window", () => {
   const merged = reconcileEvidence(previous, incoming, now);
   expect(merged.facts.budget.some(f => f.value.name === "5h")).toBe(true);
 });
+
+test("one observed window stored with and without a stale mark is one fact, not a conflict", () => {
+  const at = 1_800_000_000, scope: EvidenceScope = { account: "claude1", identity: "id-1" };
+  const weekly = { name: "weekly", usedPct: 100, resetsAt: at + 3600, lengthS: 604800, paced: true };
+  const stored = emptyEvidence();
+  // What older versions left behind: the same observation twice, once marked stale by a reader.
+  stored.budget.push(evidenceFact(scope, "status-line", at, null, "quota_observed", weekly));
+  stored.budget.push(evidenceFact(scope, "status-line", at, null, "quota_observed", { ...weekly, stale: true }));
+  const merged = reconcileEvidence(stored, emptyEvidence(), at + 60);
+  expect(merged.facts.budget.map(f => f.value.name)).toEqual(["weekly"]);
+  expect(merged.conflicts).toEqual([]);
+  // Two different figures for the same moment still are a conflict.
+  stored.budget.push(evidenceFact(scope, "status-line", at, null, "quota_observed", { ...weekly, usedPct: 40 }));
+  expect(reconcileEvidence(stored, emptyEvidence(), at + 60).conflicts).toHaveLength(2);
+});

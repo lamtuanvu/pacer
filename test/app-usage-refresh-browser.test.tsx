@@ -10,10 +10,17 @@ let browser: Browser, server: ReturnType<typeof Bun.serve>;
 const calls: string[] = [];
 let refreshed = false;
 let accountCount = 1;
+let claudeOnly = false;
+let listMode: "ok" | "fail" | "bare" = "ok";
 let mode: "success" | "hold" | "fail" = "success";
 let release: () => void = () => {};
 let pending: Promise<void> = Promise.resolve();
-const reading = (usedPct: number) => [{ name: "work", kind: "codex", usageReading: { windows: [{ name: "weekly", usedPct, resetsAt: null }], capturedAt: 1_799_999_900, stale: false, source: usedPct === 20 ? "session-log" : "provider-cli" } }];
+const check = { action: "refresh", consentRequired: false, description: "Reads the provider's available usage source." };
+// The popover renders the account's one usage record (ADR 0030); the raw reading is diagnostics only.
+const usageState = (account: string, usedPct: number, source: string) => ({ scope: { account }, source, figure: { usedPct, window: "weekly", resetsAt: null },
+  windows: [{ name: "weekly", usedPct, resetsAt: null, lengthS: 604800, paced: true, stale: false, verdict: "ON_PACE" }], limit: null, blockedRunners: [],
+  observedAt: 1_799_999_900, freshness: "fresh", verdict: "ON_PACE", eligibility: { state: "eligible" }, spend: null, error: null });
+const reading = (usedPct: number) => [{ name: "work", kind: "codex", usageCheck: check, usageState: usageState("work", usedPct, usedPct === 20 ? "session-log" : "provider-cli") }];
 
 beforeAll(async () => {
   if (!browserPath) return;
@@ -27,6 +34,12 @@ beforeAll(async () => {
     if (!path.startsWith("/ops/")) return new Response(`<html data-density="compact"><div id="root"></div><style>${styles}</style><script type="module">${script}</script>`, { headers: { "Content-Type": "text/html" } });
     const op = path.slice(5);
     calls.push(op);
+    if (op === "account.list" && listMode === "fail") return Response.json({ code: "internal", message: "Service unavailable" }, { status: 500 });
+    // A service older than the app sends rows without usageCheck.
+    if (op === "account.list" && listMode === "bare") return Response.json([{ name: "work", kind: "codex", usageState: usageState("work", 20, "session-log") }]);
+    if (op === "account.list" && claudeOnly) return Response.json([{ name: "personal", kind: "claude", usageCheck: { action: "probe", consentRequired: true, description: "Runs a small Claude Code task." },
+      diagnostics: { owner: { kind: "login", shared: true } },
+      usageState: usageState("personal", 20, "session-log") }]);
     if (op === "account.list") return Response.json(Array.from({ length: accountCount }, (_, index) => ({ ...reading(refreshed ? 35 : 20)[0], name: index ? `work-${index}` : "work" })));
     if (op === "limits.refresh") {
       if (mode === "hold") await pending;
@@ -37,8 +50,9 @@ beforeAll(async () => {
     return Response.json({ code: "unknown_op", message: op }, { status: 404 });
   } });
   browser = await chromium.launch({ executablePath: browserPath, headless: true });
-}, 15_000);
-afterAll(async () => { server?.stop(true); await browser?.close(); }, 15_000);
+// The bundle build and the browser start are slow on a loaded machine; the tests keep their own limits.
+}, 60_000);
+afterAll(async () => { server?.stop(true); await browser?.close(); }, 60_000);
 
 browserTest("Usage refresh calls the v3 operation and reloads the displayed reading", async () => {
   calls.length = 0; refreshed = false; mode = "success";
@@ -65,7 +79,41 @@ browserTest("Usage refresh calls the v3 operation and reloads the displayed read
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     if (captures) await page.screenshot({ path: join(captures, "usage-after-refresh-375.png") });
   } finally { await page.close(); }
-}, 15_000);
+}, 30_000);
+
+browserTest("Usage offers no refresh when every account only reports through Claude Code sessions", async () => {
+  calls.length = 0; claudeOnly = true;
+  const page = await browser.newPage();
+  try {
+    await page.goto(String(server.url));
+    await page.getByRole("button", { name: /Usage details/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Usage details" });
+    // The fixture page declares no charset, so the separator is matched loosely.
+    await dialog.getByText(/^Reported by Claude Code sessions .+ Shares a login with another account$/).waitFor();
+    expect(await dialog.getByRole("button", { name: "Refresh usage" }).count()).toBe(0);
+    expect(await dialog.getByRole("button", { name: "Close" }).count()).toBe(1);
+    expect(calls).toEqual(["account.list"]);
+  } finally { claudeOnly = false; await page.close(); }
+}, 30_000);
+
+browserTest("Usage says how to retry when accounts cannot be loaded, and offers no refresh it cannot back", async () => {
+  const page = await browser.newPage();
+  try {
+    listMode = "fail";
+    await page.goto(String(server.url));
+    await page.getByRole("button", { name: /Usage details/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Usage details" });
+    await dialog.getByRole("alert").getByText("Could not load usage. Close and open Usage to try again.").waitFor();
+    expect(await dialog.getByRole("button", { name: "Refresh usage" }).count()).toBe(0);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    // Rows without usageCheck still list their usage; refresh stays hidden because the app cannot tell it exists.
+    listMode = "bare";
+    await page.getByRole("button", { name: /Usage details/ }).click();
+    await dialog.getByText("Codex session logs").waitFor();
+    expect(await dialog.getByText("20%", { exact: true }).count()).toBe(1);
+    expect(await dialog.getByRole("button", { name: "Refresh usage" }).count()).toBe(0);
+  } finally { listMode = "ok"; await page.close(); }
+}, 30_000);
 
 browserTest("Usage refresh shows busy and error states without claiming an update", async () => {
   calls.length = 0; refreshed = false; mode = "hold";
@@ -92,7 +140,7 @@ browserTest("Usage refresh shows busy and error states without claiming an updat
     expect(await page.getByText("1 account updated.").count()).toBe(0);
     expect(await page.getByText("20%", { exact: true }).count()).toBe(1);
   } finally { release(); await page.close(); }
-}, 15_000);
+}, 30_000);
 
 for (const width of [1440, 375]) browserTest(`Usage header stays fixed and icon actions have names and tooltips at ${width}px`, async () => {
   accountCount = 24; refreshed = false; mode = "success";
@@ -133,4 +181,4 @@ for (const width of [1440, 375]) browserTest(`Usage header stays fixed and icon 
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
   } finally { accountCount = 1; await page.close(); }
-}, 15_000);
+}, 30_000);

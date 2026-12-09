@@ -7,8 +7,7 @@ import { computeStatus } from "../src/engine/status";
 import { buildAccounts, buildExecutors, buildPlanner } from "../src/api/read-model/capacity";
 import { list as accountsList } from "../src/core/accounts";
 import { markExhausted } from "../src/usage/reactive";
-import { claudeCachePaths } from "../src/usage/claude";
-import { writeUsageEntry } from "../src/usage/store";
+import { fileClaudeReading } from "./usage-ledger-fixtures";
 import { accountEvidenceScope, recordExecutionEvidence } from "../src/core/evidence";
 import { fakeCtx, withLoginIndicators, localTs } from "./helpers";
 import { cleanupUsageFixtures } from "./usage-plugin-fixtures";
@@ -51,10 +50,10 @@ function load(ctx: Ctx, text: string): Strategy {
   return loadStrategy(ctx);
 }
 
-function claudeRateLimit(ctx: Ctx, account: Parameters<typeof claudeCachePaths>[1], body: Record<string, unknown>): void {
-  const file = claudeCachePaths(ctx, account)[0]!;
-  mkdirSync(dirname(file), {recursive: true});
-  writeFileSync(file, JSON.stringify(body));
+/** File a Claude Code reading in the usage ledger for the account, as its status line would. */
+function claudeRateLimit(ctx: Ctx, account: Parameters<typeof fileClaudeReading>[2], body: Record<string, unknown>): void {
+  const { captured_at: capturedAt, ...limits } = body;
+  fileClaudeReading(ctx, limits, account, typeof capturedAt === "number" ? capturedAt : ctx.now);
 }
 
 const claudeReading = (capturedAt: number, weekly: number) =>
@@ -68,12 +67,8 @@ const states: { id: string; strategy: string; account: string; seed: (ctx: Ctx, 
   { id: "b: reactive without a mark", strategy: CURSOR, account: "cursor", seed: async (ctx: Ctx, s: Strategy) => {
     await recordExecutionEvidence(ctx, accountEvidenceScope(s.accounts.cursor!, s.hosts), {endedAt: now - 60, exitCode: 0, timedOut: false, classification: "success"});
   } },
-  { id: "c: failed read over an older stored reading", strategy: CLAUDE, account: "claude", seed: (ctx: Ctx, s: Strategy) => {
-    writeUsageEntry(ctx, accountEvidenceScope(s.accounts.claude!, s.hosts).identity, "claude-code", {
-      source: "session-log", capturedAt: now - 3 * 3600, stale: false,
-      availability: {state: "ready", reason: "usage_observed", validUntil: null},
-      windows: [{name: "weekly", usedPct: 40, resetsAt: now + 3 * 86400, lengthS: 7 * 86400, paced: true}],
-    });
+  { id: "c: hours-old quota reading", strategy: CLAUDE, account: "claude", seed: (ctx: Ctx, s: Strategy) => {
+    fileClaudeReading(ctx, {seven_day: {used_percentage: 40, resets_at: now + 3 * 86400}}, s.accounts.claude!, now - 3 * 3600);
   } },
   { id: "d: days-old quota reading", strategy: CLAUDE, account: "claude", seed: async (ctx: Ctx, s: Strategy) => {
     claudeRateLimit(ctx, s.accounts.claude!, claudeReading(now - 3 * 86400, 40));
@@ -155,7 +150,7 @@ for (const state of states) {
     const figureRe = /Out of quota|No usage figure|Unmetered|Usage unknown|\d+%/;
     expect(["popover figure", popoverSection.match(figureRe)?.[0]]).toEqual(["popover figure", expected.figure]);
     expect(["popover reset", popoverSection.match(/resets [^<"]*|reset due|reset unknown/)?.[0] ?? ""]).toEqual(["popover reset", expected.reset]);
-    expect(["popover freshness", popoverSection.match(/Updated \S+ ago|Reading \S+ old · refresh|Reading of unknown age · refresh/)?.[0] ?? null]).toEqual(["popover freshness", expected.freshness || null]);
+    expect(["popover freshness", popoverSection.match(/Updated \S+ ago|Last reported \S+ ago|Last reported at an unknown time/)?.[0] ?? null]).toEqual(["popover freshness", expected.freshness || null]);
 
     // Dispatcher › Agents: each agent's Usage card quotes its own record — a live record states figure, window
     // and reset, a historical one states the reading's age instead of a reset (UI-10).

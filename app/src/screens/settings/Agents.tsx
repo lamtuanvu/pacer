@@ -5,7 +5,7 @@ import type { TierTargets } from "../../../../src/dispatch/types";
 import { markAgent } from "../../../../src/view-model/agents";
 import { executorReadiness, machineHardCap } from "../../../../src/view-model/capacity";
 import { ago } from "../../../../src/view-model/time";
-import { captionReset, usageView } from "../../../../src/view-model/usage";
+import { captionReset, usageSourceWords, usageView } from "../../../../src/view-model/usage";
 import { accountLabel, executorLabel, paceStatus } from "../../../../src/view-model/words";
 import { spendCopy } from "../../../../src/view-model/copy";
 import { useActions } from "../../data/action-context";
@@ -259,7 +259,7 @@ function UsageCard({ name, own, account, accountName, pacePct, reload }: { name:
     <strong className="pc-agent-card__figure">{view.figure}</strong>
     {view.meter !== null && <UsageMeter used={view.meter} pace={stale ? null : pacePct} tone={stale ? "neutral" : view.tone} size="slim" text="none" label={`${name} usage`} stale={stale} />}
     {usageWords !== view.figure && <span className="pc-agent-card__caption">{usageWords}</span>}
-    <span className="pc-agent-card__caption">{view.source}</span>
+    <span className="pc-agent-card__caption">{usageSourceWords(record?.source, account?.kind)}</span>
     {spend && <span className="pc-agent-card__caption">{spend}</span>}
     {account && <AccountUsage account={account} reload={reload} sourceError={account.usageState?.error?.message} />}
   </FactCard>;

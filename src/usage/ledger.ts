@@ -2,6 +2,7 @@ import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, read
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Ctx, UsageSource, UsageWindow } from "../types";
+import { EXHAUSTED_PCT, staleAfterS } from "./freshness";
 
 /**
  * The usage ledger: one file per owner under `$PACER_HOME/usage/<agent>/<owner-id>.json`.
@@ -10,7 +11,9 @@ import type { Ctx, UsageSource, UsageWindow } from "../types";
  */
 export type LedgerAgent = "claude" | "codex" | "endpoint";
 export interface LedgerOwner { kind: "login" | "folder" | "account"; id: string }
-export interface LedgerReading { capturedAt: number; source: UsageSource; windows: UsageWindow[]; spendUsd?: number | null }
+/** A window in the ledger. `capturedAt` is present only when the window is older than its reading (see `writeLedger`). */
+export type LedgerWindow = UsageWindow & { capturedAt?: number };
+export interface LedgerReading { capturedAt: number; source: UsageSource; windows: LedgerWindow[]; spendUsd?: number | null }
 export type LedgerWrite = "written" | "older" | "unchanged" | "rejected" | "skipped";
 
 const SCHEMA = 1;
@@ -44,10 +47,12 @@ function normalize(reading: LedgerReading): LedgerReading | null {
   if (!SOURCES.includes(reading.source) || !Array.isArray(reading.windows) || !reading.windows.every(validWindow)) return null;
   const spend = reading.spendUsd;
   if (spend !== undefined && spend !== null && !(typeof spend === "number" && Number.isFinite(spend) && spend >= 0)) return null;
-  const byName = new Map<string, UsageWindow>();
-  for (const w of reading.windows) {
+  const byName = new Map<string, LedgerWindow>();
+  for (const w of reading.windows as LedgerWindow[]) {
     byName.delete(w.name);
-    byName.set(w.name, { name: w.name, usedPct: w.usedPct, resetsAt: w.resetsAt, lengthS: w.lengthS, paced: w.paced });
+    // A window keeps a capture time of its own only when it is older than the reading it sits in.
+    const own = typeof w.capturedAt === "number" && Number.isFinite(w.capturedAt) && w.capturedAt < reading.capturedAt ? { capturedAt: w.capturedAt } : {};
+    byName.set(w.name, { name: w.name, usedPct: w.usedPct, resetsAt: w.resetsAt, lengthS: w.lengthS, paced: w.paced, ...own });
   }
   return { capturedAt: reading.capturedAt, source: reading.source, windows: [...byName.values()], spendUsd: spend ?? null };
 }
@@ -76,20 +81,45 @@ export function readLedger(ctx: Pick<Ctx, "pacerHome">, agent: LedgerAgent, owne
 const shape = (r: LedgerReading) => JSON.stringify([r.windows, r.source, r.spendUsd ?? null]);
 
 /**
- * Replace the owner's reading when this capture is newer. There is no lock: the rename is
- * atomic, so the file is always one complete reading. A file written by a newer schema is
- * left alone; a damaged schema-1 file is replaced.
+ * A window the new reading does not report stays, under its own capture time, while it still
+ * says something: it is inside its freshness cap, or it was exhausted and has not reset. A
+ * source may report fewer windows than another (Claude Code's task stream reports the week
+ * only), and that must not erase a five-hour limit a session reported minutes ago.
  */
-export function writeLedger(ctx: Pick<Ctx, "pacerHome" | "now" | "readOnly">, agent: LedgerAgent, owner: LedgerOwner, reading: LedgerReading): LedgerWrite {
-  const next = normalize(reading);
-  if (!next || !OWNER_ID.test(owner.id) || next.capturedAt > ctx.now) return "rejected";
+function carried(stored: LedgerReading, next: LedgerReading): LedgerWindow[] {
+  const reported = new Set(next.windows.map(w => w.name));
+  return stored.windows.filter(w => {
+    if (reported.has(w.name)) return false;
+    const at = w.capturedAt ?? stored.capturedAt;
+    if (w.resetsAt !== null && w.resetsAt <= next.capturedAt) return false;
+    const fresh = next.capturedAt - at < staleAfterS(w);
+    const exhausted = w.usedPct !== null && w.usedPct >= EXHAUSTED_PCT && w.resetsAt !== null;
+    return fresh || exhausted;
+  }).map(w => ({ ...w, capturedAt: w.capturedAt ?? stored.capturedAt }));
+}
+
+/**
+ * Replace the owner's reading when this capture is newer. Every window the reading reports
+ * is replaced; one it omits is kept only as `carried` allows. There is no lock: the rename is
+ * atomic, so the file is always one complete reading. A file written by a newer schema is
+ * left alone; a damaged schema-1 file is replaced. `asked` marks a reading collected on an
+ * explicit refresh.
+ */
+export function writeLedger(ctx: Pick<Ctx, "pacerHome" | "now" | "readOnly">, agent: LedgerAgent, owner: LedgerOwner, reading: LedgerReading, asked = false): LedgerWrite {
+  // Incoming windows all belong to this capture; only the ledger assigns a window an older time.
+  const incoming = normalize({ ...reading, windows: Array.isArray(reading.windows) ? reading.windows.map(({ capturedAt: _own, ...w }: LedgerWindow) => w) : reading.windows });
+  if (!incoming || !OWNER_ID.test(owner.id) || incoming.capturedAt > ctx.now) return "rejected";
+  let next = incoming;
   const path = ledgerPath(ctx, agent, owner.id);
   const stored = load(path);
   if (stored.state === "unreadable" && newerSchema(path)) return "rejected";
   // A writer's clock is its start time, so a slow process must never treat a newer stored capture as replaceable.
   if (stored.state === "ok") {
     if (next.capturedAt <= stored.reading.capturedAt) return "older";
-    if (shape(next) === shape(stored.reading) && next.capturedAt - stored.reading.capturedAt < REWRITE_AFTER_S) return "unchanged";
+    next = { ...incoming, windows: [...incoming.windows, ...carried(stored.reading, incoming)] };
+    // Passive reports repeat every few seconds, so an identical one is not rewritten at once. A reading
+    // someone asked for is always recorded: its capture time is the answer to "is this current?".
+    if (!asked && shape(next) === shape(stored.reading) && next.capturedAt - stored.reading.capturedAt < REWRITE_AFTER_S) return "unchanged";
   }
   if (ctx.readOnly) return "skipped";
   const dir = dirname(path);

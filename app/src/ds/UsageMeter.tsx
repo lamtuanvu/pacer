@@ -16,7 +16,7 @@ const meterWords = (used: number | null, pace: number | null, style: "full" | "c
 /** The tone comes from the service's verdict; the meter never judges the numbers itself. */
 export function UsageMeter({ variant, used, pace, tone, size, label, verdict, paceReason, stale, staleAt, now = Date.now() / 1000, valueText, text = "full" }: UsageMeterProps) {
   const reason = pace === null && used !== null && paceReason ? paceReason : null;
-  // Staleness is stated in the record's own words: "Reading 26h old · refresh", never a bare "Historical usage".
+  // Staleness is stated in the record's own words: "Last reported 1d ago", never a bare "Historical usage".
   const freshness = stale ? freshnessWords({ freshness: "historical", observedAt: staleAt ?? null }, now) : null;
   const words = used === null ? "usage unknown" : [meterWords(used, pace, "full").replace(" · ", ", "), reason, verdict && paceStatus(verdict).label.toLowerCase(), freshness?.replace(" · ", ", ").toLowerCase()].filter(Boolean).join(", ");
   const caption = [meterWords(used, pace, text === "compact" ? "compact" : "full"), reason, freshness].filter(Boolean).join(" · ");
