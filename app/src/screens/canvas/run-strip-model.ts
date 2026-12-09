@@ -20,7 +20,7 @@ export interface StripModel {
 interface Row { stepId: string; attempt: number; branch?: string; taskId?: string; status: string; result?: unknown; startedAt: number; trigger?: string }
 interface Definition { entry?: string; edges?: { from: string; to: string }[]; steps: Record<string, { type: string; branches?: string[] }> }
 interface Question { stepId?: string; attempt?: number; status?: string; answer?: string; answerer?: string }
-export interface StripInput { steps: readonly Row[]; definition?: Definition | undefined; questions?: readonly Question[]; runStatus: string; paused?: boolean }
+export interface StripInput { steps: readonly Row[]; definition?: Definition | undefined; questions?: readonly Question[]; runStatus: string; /** Why the run failed, as the service recorded it. */ runReason?: string; paused?: boolean }
 
 /** Words for the steps of the design workflow; any other step reads as its id. */
 const STEP_LABELS: Record<string, string> = { system: "Design system", variants: "Variants", critique: "Critique", review: "Your review", revise: "Revision", approve_publish: "Approve publishing", open_pr: "Pull request" };
@@ -116,6 +116,9 @@ export function stripModel(input: StripInput): StripModel {
     }
     // A step that reported and waits for the person to accept its work is the person's turn, not done.
     if (stepAwaitsReview(row)) { chips.push(chipOf(id, "needs-you", "accept its work")); continue; }
+    // A step the engine settled as done can still report that its work did not happen: a publication that did not publish is a failure.
+    const result = row.result as { published?: unknown } | null | undefined;
+    if (row.status === "done" && (result?.published === false || (id === "open_pr" && input.runStatus === "failed" && result?.published !== true))) { chips.push(chipOf(id, "failed", "not published")); continue; }
     chips.push(chipOf(id, row.status === "running" ? "running" : row.status === "waiting" ? "waiting" : row.status === "done" ? "done"
       : row.status === "failed" ? "failed" : row.status === "stopped" ? "stopped" : "not-started"));
   }
@@ -141,6 +144,12 @@ export function stripModel(input: StripInput): StripModel {
   return { chips, now, status, failedBranches, sentence: sentence({ chips, now, index, total, input, failedBranches, survivors, status }) };
 }
 
+/** A run's failure reason in a sentence: the engine's `cannot publish: ` prefix dropped, a capital and a full stop added. */
+function plainReason(reason: string): string {
+  const text = reason.trim().replace(/^cannot publish:\s*/i, "");
+  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}` : "no reason was recorded.";
+}
+
 const terminalRun = (input: StripInput): boolean => ["done", "failed", "stopped"].includes(input.runStatus);
 
 function sentence(c: { chips: StripChip[]; now: StripChip | null; index: number; total: number; input: StripInput; failedBranches: StripModel["failedBranches"]; survivors: Map<string, string[]>; status: StripModel["status"] }): string {
@@ -149,7 +158,9 @@ function sentence(c: { chips: StripChip[]; now: StripChip | null; index: number;
   if (!now) return "The run has not started a step yet.";
   const names = c.failedBranches.map(b => b.branch);
   if (now.id === "variants" && now.state === "failed") return "Every branch failed, so there is nothing to critique. Open the run to retry the step or stop the run.";
-  if (now.id === "open_pr" && now.state === "done" || input.runStatus === "done") return "Done. The pull request is open; the boards are in the base view after the merge.";
+  if (input.runStatus === "failed" && input.runReason) return `The run failed: ${plainReason(input.runReason)} Open the run to see more.`;
+  if (input.runStatus === "failed" && now.state !== "failed") return `The run failed at step ${index + 1} of ${total}, ${now.label}. Open the run to see why.`;
+  if (now.id === "open_pr" && now.state === "done" && input.runStatus !== "failed" || input.runStatus === "done") return "Done. The pull request is open; the boards are in the base view after the merge.";
   if (now.id === "review" && now.state === "needs-you") return "Waiting on you: approve these designs, or ask for a revise. Comment on the boards, then answer in the run.";
   if (now.id === "approve_publish" && now.state === "needs-you") return "Waiting on you: approve publishing this run (push and open a pull request).";
   if (now.state === "needs-you" && now.detail === "accept its work") return `Step ${index + 1} of ${total}, ${now.label}: waiting on you to accept its work. Open the run to review it.`;

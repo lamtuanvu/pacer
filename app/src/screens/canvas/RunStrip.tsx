@@ -34,10 +34,10 @@ export function RunStrip({ runId, query, name, onModel, showOpenRun = true }: {
 }) {
   useCanvasStyles();
   const { detail } = useRunDetail(runId);
-  const run = detail?.run as { title?: string; status?: string; pausedReason?: string } | null | undefined;
+  const run = detail?.run as { title?: string; status?: string; reason?: string; pausedReason?: string } | null | undefined;
   const model = useMemo(() => run && detail ? stripModel({
     steps: detail.steps as never, definition: detail.definition as never, questions: detail.questions as RunQuestionView[],
-    runStatus: String(run.status ?? "running"), paused: typeof run.pausedReason === "string" && run.pausedReason !== "",
+    runStatus: String(run.status ?? "running"), ...(typeof run.reason === "string" ? { runReason: run.reason } : {}), paused: typeof run.pausedReason === "string" && run.pausedReason !== "",
   }) : null, [detail, run]);
   useEffect(() => { onModel?.(model); }, [model]);
   useEffect(() => () => onModel?.(null), []);

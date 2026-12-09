@@ -129,6 +129,28 @@ test("a finished run and a paused run say so", () => {
   expect(paused.sentence).toStartWith("Paused: steps already running finish; nothing new starts until the run resumes.");
 });
 
+test("a run whose publish failed is failed: no Done on the pull request step, no open pull request, and the reason in plain words", () => {
+  const reason = "cannot publish: This repository has no remote named origin, so pacer cannot push the run branch or open a pull request.";
+  const rows = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "done", { branch: "b" }), row("variants", "done"), row("critique", "done"), row("review", "done"), row("approve_publish", "done"), row("open_pr", "done", { result: { published: false } })];
+  const m = read(rows, { runStatus: "failed", runReason: reason });
+  expect(chip(m, "open_pr").state).toBe("failed");
+  expect(words(m, "open_pr")).toStartWith("Failed");
+  expect(m.chips.filter(c => c.state === "done").map(c => c.id)).not.toContain("open_pr");
+  expect(m.status.label).not.toBe("Done");
+  expect(m.sentence).not.toContain("is open");
+  expect(m.sentence).toContain("The run failed");
+  expect(m.sentence).toContain("This repository has no remote named origin");
+  expect(m.sentence).not.toContain("cannot publish:");
+  // A published result still reads as done and open.
+  const ok = read(rows.slice(0, -1).concat(row("open_pr", "done", { result: { published: true } })), { runStatus: "done" });
+  expect(chip(ok, "open_pr").state).toBe("done");
+  expect(ok.sentence).toContain("The pull request is open");
+  // A failed run never claims the pull request is open even when the step row says done without a result.
+  const bare = read(rows.slice(0, -1).concat(row("open_pr", "done")), { runStatus: "failed", runReason: reason });
+  expect(bare.sentence).not.toContain("is open");
+  expect(bare.sentence).toContain("The run failed");
+});
+
 test("the strip's wording: a settled step is history once the run is past it, a lost answer is not a refusal, and the run view has one status", () => {
   const base = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "failed", { branch: "b" }), row("variants", "done")];
   const going = read([...base, row("critique", "running")]);
