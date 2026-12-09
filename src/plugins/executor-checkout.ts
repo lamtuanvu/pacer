@@ -1,4 +1,5 @@
 import { realpathSafe } from "../core/git";
+import { pausedForUpdate } from "../tasks/pause";
 import { pidAlive } from "../link/pid";
 import { listTasksWhere, readTask } from "../tasks/store";
 import type { Ctx } from "../types";
@@ -34,7 +35,8 @@ export function checkoutOccupied(ctx: Ctx, taskId: string, top: string): boolean
     if (!overlaps(realpathSafe(other.worktree ?? other.result?.worktree ?? other.brief.repo))) return false;
     const holds =
       other.interactionMode === "conversation" && other.placement?.requested === "current" ||
-      other.state === "running" && other.placement?.mode === "current" && !!other.runnerPid && pidAlive(other.runnerPid);
+      other.state === "running" && other.placement?.mode === "current" &&
+        (!!other.runnerPid && pidAlive(other.runnerPid) || pausedForUpdate(other));
     if (!holds) return false;
     return !sameRunResearchSteps(ctx, taskId, other.id);
   });

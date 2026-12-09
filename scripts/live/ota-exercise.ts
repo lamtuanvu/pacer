@@ -8,7 +8,7 @@ import type { SnapshotV3 } from "../../src/api/read-model/types";
 import type { UpdateStatus } from "../../src/update/desktop/types";
 import { enumerateNativeProcesses } from "../../src/update/desktop/native-os";
 import { ownProcessIdentity, processIdentity, sameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
-import { healthy, loadSession, record, sourceServiceMatchesExecutable } from "./core";
+import { healthy, insideSandbox, loadSession, record, sourceServiceMatchesExecutable } from "./core";
 import { recordOtaEvent } from "./ota-evidence";
 import { assertFixtureLayoutScenario, readOtaRecord, resumeOtaStartup, updateOtaDriverRecord, type OtaOptions } from "./ota";
 import { ACTIVE_WORK_SCENARIOS, MANAGED_SCENARIOS, managedExpectedPhase, newExercise, resumableStartup } from "./ota-exercise-record";
@@ -182,6 +182,16 @@ export async function runManagedExercise(id: string, scenario: string, options: 
         catch { /* Observation only. */ }
       }, 100);
     }
+    // Opt-in hold for a person or agent to start work under the old service before the install
+    // (live validation of ADR 0034, S8): writes <file>, waits up to 15 minutes for <file>.go.
+    const holdSetting = process.env.PACER_LIVE_OTA_HOLD_BEFORE_RESTART;
+    if (holdSetting) {
+      const hold = insideSandbox(holdSetting, session.root, "PACER_LIVE_OTA_HOLD_BEFORE_RESTART");
+      writeFileSync(hold, `${new Date().toISOString()} candidate downloaded; waiting for ${hold}.go\n`, { mode: 0o600, flag: "wx" });
+      const holdEnd = Date.now() + 15 * 60_000;
+      while (!existsSync(`${hold}.go`) && Date.now() < holdEnd) await Bun.sleep(1000);
+      record(session, { kind: "note", behavior: `OTA ${scenario}`, surface: "harness", text: `Held before restart until ${existsSync(`${hold}.go`) ? "released" : "the 15-minute limit"}` });
+    }
     await mutate("restart", { version: "0.2.4" });
     const expectedPhase = managedExpectedPhase(scenario);
     if (expectedPhase === null) {
@@ -237,7 +247,18 @@ export async function runManagedExercise(id: string, scenario: string, options: 
         await Bun.sleep(250);
       }
       if (!observed) throw Error("Expected offline restoration failure was not established");
-    } else outcome = await waitStatus(value => value.phase === expected, 360000);
+    } else {
+      // A candidate on ADR 0034 reports the older updater's finished install as idle, so idle counts
+      // only once the exercise transaction's native journal is committed.
+      const committed = (): boolean => {
+        try {
+          const tx = readOtaRecord(id, options).exercise?.transactionId; if (!tx) return false;
+          const journal = privateFixtureBytes(join(state.pacerHome, "desktop-updates/native", installationId!, tx, "journal.json"), 1048576);
+          return JSON.parse(journal.toString("utf8")).state === "committed";
+        } catch { return false; }
+      };
+      outcome = await waitStatus(value => value.phase === expected || (expected === "complete" && value.phase === "idle" && committed()), 360000);
+    }
     state = readOtaRecord(id, options);
     const tx = state.exercise?.transactionId;
     if (!tx || !state.exercise!.faults.every(fault => fault.consumed !== null)) throw Error("Native checkpoint evidence is incomplete");

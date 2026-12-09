@@ -8485,6 +8485,22 @@
       "properties": {},
       "additionalProperties": false
     },
+    "WorkPauseParams": {
+      "type": "object",
+      "properties": {
+        "wait_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 30
+        }
+      },
+      "additionalProperties": false
+    },
+    "WorkResumeParams": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
     "WorkflowAddParams": {
       "type": "object",
       "properties": {

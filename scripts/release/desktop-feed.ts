@@ -16,6 +16,13 @@ export const DESKTOP_FEED_URLS: Record<DesktopChannel, string> = {
   nightly: "https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/nightly.json",
 };
 export const DESKTOP_FEED_URL = DESKTOP_FEED_URLS.stable;
+/**
+ * The feed the app's own updater reads (ADR 0034). It carries the same document as the
+ * first-generation feed, which is the Tauri static format with extra fields. The two are
+ * separate files so the first-generation feed can stop advancing when the old updater's
+ * machinery is deleted, without stranding versions that still read it.
+ */
+export const DESKTOP_FEED_FILE_2: Record<DesktopChannel, string> = { stable: "stable-2.json", nightly: "nightly-2.json" };
 export const DESKTOP_ARCHES = ["aarch64", "x86_64"] as const;
 export type DesktopArch = typeof DESKTOP_ARCHES[number];
 export type BundleMetadata = { schema: number; version: string; arch: string; bundleId: string; protocolMajors: number[]; admissionProtocol: number; nativeTransportAbi: number; rollbackCompatible: boolean; fixture: boolean };
@@ -36,6 +43,8 @@ export interface DesktopPublisher {
   createAsset(name: string, bytes: Uint8Array): Promise<void>;
   readFeed(): Promise<{ head: string | null; feed: string | null }>;
   compareAndSwap(expected: string | null, feed: string): Promise<void>;
+  /** Make the second-generation feed file equal `feed`. Idempotent. */
+  mirrorFeed(feed: string): Promise<void>;
 }
 export function desktopAssetName(version: string, arch: DesktopArch, channel: DesktopChannel = "stable"): string { channelVersion(channel, version); return `desktop-pacer-${version}-darwin-${arch}.app.tar.gz`; }
 /** First-install download only; the updater feed never references it. */
@@ -122,8 +131,11 @@ export async function publishDesktopRelease(releaseDir: string, version: string,
     }
     if (!existing || existing.byteLength !== bytes.byteLength || digest(existing) !== digest(bytes)) throw Error(`Desktop immutable asset conflict: ${name}`);
   }
-  if (previous.feed === validated.feed) return;
-  if (previous.feed && JSON.parse(previous.feed).version === version) throw Error("Desktop immutable version conflict");
-  try { await publisher.compareAndSwap(previous.head, validated.feed); }
-  catch (error) { if ((await publisher.readFeed()).feed !== validated.feed) throw error; }
+  if (previous.feed !== validated.feed) {
+    if (previous.feed && JSON.parse(previous.feed).version === version) throw Error("Desktop immutable version conflict");
+    try { await publisher.compareAndSwap(previous.head, validated.feed); }
+    catch (error) { if ((await publisher.readFeed()).feed !== validated.feed) throw error; }
+  }
+  // After the first-generation feed, so a rerun that finds it already promoted still completes the mirror.
+  await publisher.mirrorFeed(validated.feed);
 }

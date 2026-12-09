@@ -1,6 +1,7 @@
 import {
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   fsyncSync,
   lstatSync,
@@ -515,6 +516,10 @@ export function discoverServiceLaunch(
         "recovery-failed",
       ].includes(record.phase)
     )
+      continue;
+    // A pending record whose helper journal is gone (the app removes the old updater's leftovers)
+    // names no launch. It must not stop the service from starting; the update runtime resets it.
+    if (!existsSync(join(ctx.pacerHome, "desktop-updates", "native", id, record.transactionId)))
       continue;
     const tx = readNativeTransaction(ctx, id, record.transactionId);
     if (!tx.authorization || tx.command.target.ownership !== "managed")

@@ -1,7 +1,7 @@
 import type { IconName } from './ds/icons';
 import type { ClientSnapshot } from '../../src/view-model/snapshot';
 import type { Counts } from '../../src/api/read-model/types';
-import { desktopUpdateIndicator } from '../../src/view-model/updates';
+import { updateIndicator, type ShellAppUpdate } from '../../src/view-model/app-update';
 
 export type SettingsGroupId = 'dispatch' | 'extend' | 'app';
 export interface SettingsPage { id: string; label: string; icon: IconName; group: SettingsGroupId; description?: string; title?: string }
@@ -55,12 +55,16 @@ export function settingsPageTitle(section = ''): string {
 
 export interface SettingsAttention { text: string; label: string; tone: 'good' | 'warn' | 'bad' | 'info' | 'neutral' }
 
-/** Real page attention for Overview; the navigation shows only the Dispatcher (agents) count from the board. */
-export function settingsAttention(snapshot?: ClientSnapshot | null, counts?: Counts | null): Partial<Record<string, SettingsAttention>> {
+/**
+ * Real page attention for Overview; the navigation shows only the Dispatcher (agents) count from the board.
+ * `app` is the shell's own updater (ADR 0034): it, not the service, says whether the app needs an update.
+ */
+export function settingsAttention(snapshot?: ClientSnapshot | null, counts?: Counts | null, app: ShellAppUpdate = null): Partial<Record<string, SettingsAttention>> {
   const hosts = snapshot?.hosts ? snapshot.hosts.filter(host => host.state === 'needs_setup').length : counts?.hostsWithProblems ?? 0;
   const down = snapshot?.executors?.filter(e => e.state === 'down' || e.state === 'failing').length ?? 0;
   const blocked = snapshot?.executors?.filter(e => e.state === 'blocked').length ?? 0;
-  const update = desktopUpdateIndicator(snapshot?.desktopUpdates);
+  const update = updateIndicator(snapshot?.desktopUpdates, app);
+
   const result: Partial<Record<string, SettingsAttention>> = {};
   const executorWords = [down && `${down} ${down === 1 ? 'needs' : 'need'} attention`, blocked && `${blocked} blocked`].filter(Boolean).join(', ');
   if (executorWords) result.dispatcher = { text: String(down + blocked), label: executorWords, tone: 'bad' };

@@ -134,7 +134,7 @@ export async function finishWork(ctx: Ctx, leaseId: string): Promise<void> { fin
  * each survivor process before it installs. Every other lease, start and stored record blocks.
  */
 /**
- * `force` is the never-wait-forever fallback (src/update/desktop/pause.ts): stored records it calls
+ * `force` is the withdrawn never-wait-forever fallback (its pause.ts caller was removed; ADR 0034): stored records it calls
  * ignorable do not block, Orca-bound work stops blocking, and at level 2 nothing does. The native
  * helper accepts a reservation only beside survivor leases, so ignored leases are removed from the
  * admission state, and only when that lets this reservation succeed.
@@ -282,6 +282,17 @@ export function admissionReserved(ctx: Ctx): boolean {
       return !!row && stateSchema.parse(JSON.parse(row.state)).reservation !== null;
     });
   } catch { return true; }
+}
+
+/** The held update reservation's transaction id, or null. Read-only; never creates admission state. */
+export function currentReservation(ctx: Ctx): string | null {
+  if (!existsSync(join(ctx.pacerHome, "desktop-updates", "admission.sqlite"))) return null;
+  return withDesktopCoordinator(ctx, db => {
+    const table = db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name='admission'").get();
+    if (!table) return null;
+    const row = db.query<{ state: string }, []>("SELECT state FROM admission WHERE id = 1").get();
+    return row ? stateSchema.parse(JSON.parse(row.state)).reservation : null;
+  });
 }
 
 /** Private native coverage projection; these incarnations have durable work leases. */

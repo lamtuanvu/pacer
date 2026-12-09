@@ -8,6 +8,10 @@ test("normal upgrade and interrupted precommit restore require matching native j
   expect(() => verifyExerciseOutcome("upgrade", id, tx, "complete", manifest, journal("committed"))).not.toThrow();
   expect(() => verifyExerciseOutcome("interrupted-install", id, tx, "restored", manifest, journal("restored"))).not.toThrow();
   expect(() => verifyExerciseOutcome("interrupted-install", id, tx, "complete", manifest, journal("committed"))).toThrow();
+  // ADR 0034: the candidate service reports the older updater's committed install as idle.
+  expect(() => verifyExerciseOutcome("upgrade", id, tx, "idle", manifest, journal("committed"))).not.toThrow();
+  expect(() => verifyExerciseOutcome("upgrade", id, tx, "idle", manifest, journal("verifying"))).toThrow();
+  expect(() => verifyExerciseOutcome("interrupted-install", id, tx, "idle", manifest, journal("restored"))).toThrow();
 });
 test("public completion, stale journal, mismatched transaction and missing proofs are insufficient", () => {
   for (const value of [{ ...journal("committed"), manifestSha256: "b".repeat(64) }, { ...journal("committed"), verificationProof: null }, journal("verifying")]) expect(() => verifyExerciseOutcome("upgrade", id, tx, "complete", manifest, value)).toThrow();

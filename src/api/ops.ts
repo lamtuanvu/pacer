@@ -435,6 +435,16 @@ export const OPS: Record<string, OpDef> = {
   "onboarding.try": op({ description: "Start a tiny docs delegation in a scratch git repository; returns task_id, executor and repo.", params: z.object({}), handler: (ctx, _p, deps) => mutation(ctx, "setup", () => setup.onboardingTry(ctx, {route: deps.onboardingRoute, delegate: deps.delegate, spawnRunner: deps.spawnRunner})) }),
   "onboarding.skip": op({ description: "Skip the first delegation and record the onboarding choice.", params: z.object({}), handler: ctx => mutation(ctx, "setup", () => setup.onboardingSkip(ctx)) }),
   "service.status": op({ description: "Whether the login service is installed and running, with its process id when known.", params: z.object({}), handler: ctx => setup.serviceStatus(ctx) }),
+  "work.pause": op({ description: "Before pacer updates or restarts, pause running work: mark each local running task whose agent is alive as paused and stop that agent, without recording a stop or an attempt. Waits up to wait_s seconds (default 10, maximum 30) for the agents and their runners to exit; a task is listed in paused only then. This service does not resume paused work while it keeps running, until work.resume or for at most 5 minutes; the next service resumes each paused task in the same agent session, worktree and attempt. Idempotent. Owner-only; refused for delegated callers.", params: z.object({wait_s: z.number().min(0).max(30).optional()}), handler: async (ctx, p) => {
+    const { pauseRunningWork, PAUSE_WAIT_DEFAULT_S } = await import("../tasks/pause");
+    return pauseRunningWork(ctx, p.wait_s ?? PAUSE_WAIT_DEFAULT_S);
+  } }),
+  "work.resume": op({ description: "End a pause from work.pause in this service and resume the paused work now, for example when an update could not be installed. Returns whether a pause was held. Owner-only; refused for delegated callers.", params: z.object({}), handler: async (ctx, _p, deps) => {
+    const [{ clearPauseHold }, { resumeStalledWork }] = await Promise.all([import("../tasks/pause"), import("../tasks/api")]);
+    const held = clearPauseHold(ctx);
+    await resumeStalledWork(ctx, deps.spawnRunner ?? spawnRunner);
+    return { held };
+  } }),
   "service.handover": op({ description: "After an upgrade, ask older runners to hand their live attempts to this service's version. Waits up to wait_s seconds (default and maximum 60) and returns counts. Owner-only; refused for delegated callers.", params: z.object({wait_s: z.number().int().min(0).max(60).optional()}), handler: async (ctx, p) => {
     // While a desktop update can still roll back, or any reservation still refuses new work, signal
     // nothing: the update's commit (after release) or the caller's next try hands over (ADR 2026-11-25).
