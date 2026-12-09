@@ -97,12 +97,59 @@ pub fn same_program(program: &Path, bundled: &Path) -> bool {
     }
 }
 
-/// The job names the app's CLI itself, not a link to it: a registration that goes through
-/// the terminal command follows whatever that command becomes, so it is converged too
-/// (ADR 0036 decision 6).
+/// The job runs the app's CLI: its program is the bundled CLI, or a link (such as the
+/// terminal command) that resolves to it. A link that resolves elsewhere, a CLI install or a
+/// formula, is another executable and is converged (ADR 0036 decision 6). The app's own
+/// installs register the bundle path itself (`client::install_binary`).
 pub fn is_app_program(program: &Path, bundled: &Path) -> bool {
-    std::fs::symlink_metadata(program).is_ok_and(|metadata| !metadata.file_type().is_symlink())
-        && same_program(program, bundled)
+    same_program(program, bundled)
+}
+
+/// The connect error while an owned install that failed waits for its next try. The
+/// failure page stays up meanwhile; **Try again** retries at once.
+pub const OWNED_INSTALL_WAIT: &str = "owned-service-install-wait";
+
+/// Failed owned installs (`service install` from the app's CLI) while the old service still
+/// answers. Each failure shows the service failure page and waits before the next try: 20 s
+/// for the first three, then 5 minutes (ADR 0034 service sync).
+#[derive(Debug, Default)]
+pub struct OwnedInstall {
+    failures: u32,
+    retry_at: Option<std::time::Instant>,
+    error: Option<String>,
+}
+impl OwnedInstall {
+    pub fn backoff(failures: u32) -> std::time::Duration {
+        std::time::Duration::from_secs(if failures <= 3 { 20 } else { 300 })
+    }
+    pub fn failed(&mut self, now: std::time::Instant, error: &str) {
+        self.failures = self.failures.saturating_add(1);
+        self.retry_at = Some(now + Self::backoff(self.failures));
+        self.error = Some(error.into());
+    }
+    pub fn succeeded(&mut self) {
+        *self = Self::default();
+    }
+    /// "Try again": the next connection installs at once.
+    pub fn retry_now(&mut self) {
+        self.retry_at = None;
+    }
+    /// The failure message while the next try waits, with the seconds left; `None` when an
+    /// install may run now.
+    pub fn waiting(&self, now: std::time::Instant) -> Option<(String, u64)> {
+        let retry_at = self.retry_at.filter(|at| *at > now)?;
+        Some((self.error.clone().unwrap_or_default(), retry_at.duration_since(now).as_secs().max(1)))
+    }
+    /// A failure is on record and not yet followed by a successful install.
+    pub fn failing(&self) -> bool {
+        self.error.is_some()
+    }
+}
+
+/// The failure page's error line for a failed owned install.
+pub fn owned_install_failure(error: &str, wait_secs: u64) -> String {
+    let wait = if wait_secs >= 60 { format!("{} min", wait_secs.div_ceil(60)) } else { format!("{wait_secs} s") };
+    format!("pacer couldn't move the service to this app's copy ({error}). It tries again in {wait}; Try again retries now")
 }
 
 /// A process's executable path, for the event replay identity. `None` when unknown.
@@ -177,7 +224,7 @@ pub fn relink_needed(consented: bool, keep: bool, bundled: bool, missing: bool) 
 
 /// Whether a lifecycle connection error means a deferred service move should run next.
 pub fn is_service_move_ready(error: &str) -> bool {
-    matches!(error, "own-link-repair-ready" | "consent-takeover-ready" | "owned-service-restart-ready")
+    error == "owned-service-restart-ready"
 }
 
 /// How `run()`'s Connect arm should handle a connection / resume error.
@@ -197,7 +244,7 @@ pub enum ConnectErrorKind {
 pub fn classify_connect_error(error: &str, session_present: bool) -> ConnectErrorKind {
     if is_service_move_ready(error) {
         ConnectErrorKind::ServiceMove
-    } else if matches!(error, "outdatedService" | "unverifiedService" | "takeover") {
+    } else if matches!(error, "outdatedService" | "unverifiedService" | "takeover" | OWNED_INSTALL_WAIT) {
         ConnectErrorKind::WaitForUserChoice
     } else if session_present && session_reuse_eligible(error) {
         ConnectErrorKind::TrySessionReuse
@@ -2214,9 +2261,10 @@ mod tests {
 
     #[test]
     fn service_move_ready_codes_are_recognized() {
-        assert!(is_service_move_ready("own-link-repair-ready"));
-        assert!(is_service_move_ready("consent-takeover-ready"));
         assert!(is_service_move_ready("owned-service-restart-ready"));
+        // The removed own-link repair and consent takeover have no codes any more (ADR 0036).
+        assert!(!is_service_move_ready("own-link-repair-ready"));
+        assert!(!is_service_move_ready("consent-takeover-ready"));
         assert!(!is_service_move_ready("takeover"));
         assert!(!is_service_move_ready("diagnose"));
     }
@@ -2837,11 +2885,7 @@ mod tests {
     fn connect_error_dispatch_is_identical_for_connected_and_resume() {
         // Move-ready and version/takeover ends from a resumed session must classify
         // like the same codes from connected() — never as Recover.
-        for code in [
-            "own-link-repair-ready",
-            "owned-service-restart-ready",
-            "consent-takeover-ready",
-        ] {
+        for code in ["owned-service-restart-ready"] {
             assert_eq!(
                 classify_connect_error(code, true),
                 ConnectErrorKind::ServiceMove,
@@ -3844,6 +3888,34 @@ mod desktop_connection_tests {
             assert!(!waiting_for_choice(page), "{page:?}");
         }
     }
+    #[test]
+    fn a_failed_owned_install_waits_then_tries_again_and_try_again_skips_the_wait() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let mut install = OwnedInstall::default();
+        assert_eq!(install.waiting(now), None);
+        assert!(!install.failing());
+        install.failed(now, "pacer service install failed (exit status: 1)");
+        let (error, wait) = install.waiting(now).unwrap();
+        assert_eq!((error.as_str(), wait), ("pacer service install failed (exit status: 1)", 20));
+        assert!(install.waiting(now + Duration::from_secs(20)).is_none(), "due again after 20 s");
+        for _ in 0..3 {
+            install.failed(now, "x");
+        }
+        assert_eq!(install.waiting(now).unwrap().1, 300, "five minutes after three failures");
+        install.retry_now();
+        assert!(install.waiting(now).is_none());
+        assert!(install.failing());
+        install.succeeded();
+        assert!(!install.failing());
+        assert_eq!(classify_connect_error(OWNED_INSTALL_WAIT, false), ConnectErrorKind::WaitForUserChoice);
+        assert_eq!(classify_connect_error("owned-service-restart-ready", true), ConnectErrorKind::ServiceMove);
+        let text = owned_install_failure("disk full", 300);
+        assert!(text.starts_with("pacer couldn't move the service to this app's copy (disk full)."));
+        assert!(text.contains("5 min") && text.contains("Try again"));
+        assert!(owned_install_failure("x", 12).contains("12 s"));
+    }
+
     #[test]
     fn dismissal_is_strict_and_bound_to_the_program_hash() {
         let dir = tempfile::tempdir().unwrap();

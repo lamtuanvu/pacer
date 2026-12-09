@@ -72,14 +72,13 @@ fn external_binary(path: &str, home: &Path, bundled: Option<&Path>) -> Option<Pa
     })
 }
 
-fn install_binary(home: &Path, bundled: Option<&Path>, selected: &Path) -> Option<PathBuf> {
-    if let Some(bundled) = bundled.filter(|bundled| same_path(selected, bundled)) {
-        if link::state(home, bundled) == link::LinkState::Ours {
-            return Some(link::link_path(home));
-        }
-        return Some(bundled.to_owned());
-    }
-    None
+/// `PACER_BIN` for a run of the app's CLI: the bundle path itself, never the terminal link
+/// to it, so a `service install` registers the app's CLI (ADR 0021) and service sync finds
+/// it registered there on the next launch. A run of another CLI keeps its own.
+fn install_binary(bundled: Option<&Path>, selected: &Path) -> Option<PathBuf> {
+    bundled
+        .filter(|bundled| same_path(selected, bundled))
+        .map(Path::to_owned)
 }
 
 fn consent_choice(config: &Path) -> (bool, bool) {
@@ -267,13 +266,31 @@ async fn perform_owned_service_restart(app: &AppHandle, cli: &Cli) {
     {
         Ok(_) => {
             desktop_log!("pacer lifecycle: owned service restart succeeded; reconnecting");
+            app.state::<Shell>().owned_install.lock().unwrap().succeeded();
+            crate::recovery(app, "starting");
         }
         Err(error) => {
-            desktop_log!("pacer lifecycle: owned service restart failed: {error}; reconnecting");
+            desktop_log!("pacer lifecycle: owned service restart failed: {error}; retrying after a wait");
             resume_paused_work().await;
+            let shell = app.state::<Shell>();
+            let now = std::time::Instant::now();
+            shell.owned_install.lock().unwrap().failed(now, &error);
+            // The wait, not the once-per-launch mark, limits the next try.
+            shell.service_restart_attempted_pairs.lock().unwrap().clear();
+            show_owned_install_failure(app, now);
         }
     }
-    crate::recovery(app, "starting");
+}
+
+/// The service failure page for an owned install that failed while the old service still
+/// answers: the reason, the wait before the next try, **Try again**, and the app's own update.
+fn show_owned_install_failure(app: &AppHandle, now: std::time::Instant) {
+    let Some((error, wait)) = app.state::<Shell>().owned_install.lock().unwrap().waiting(now) else {
+        return;
+    };
+    let mut detail = logic::diagnosis("stuck", None);
+    detail.error = Some(logic::owned_install_failure(&error, wait));
+    crate::diagnostic_recovery(app, &detail);
 }
 
 fn missing_link(home: &Path, bundled: Option<&Path>, config: &Path) -> bool {
@@ -540,13 +557,13 @@ impl Cli {
     }
     pub async fn run(&self, args: &[&str]) -> Result<String, String> {
         let mut command = Command::new(&self.binary);
-        let home = required_home(std::env::var_os("HOME").as_deref())?;
+        required_home(std::env::var_os("HOME").as_deref())?;
         command
             .args(args)
             .env("PATH", &self.path)
             .env("PACER_HOME", &self.pacer_home)
             .kill_on_drop(true);
-        if let Some(binary) = install_binary(&home, bundled_binary().as_deref(), &self.binary) {
+        if let Some(binary) = install_binary(bundled_binary().as_deref(), &self.binary) {
             command.env("PACER_BIN", binary);
         }
         let out = tokio::time::timeout(Duration::from_secs(45), command.output())
@@ -560,13 +577,13 @@ impl Cli {
     }
     pub async fn run_timeout(&self, args: &[&str], timeout: Duration) -> Result<String, String> {
         let mut command = Command::new(&self.binary);
-        let home = required_home(std::env::var_os("HOME").as_deref())?;
+        required_home(std::env::var_os("HOME").as_deref())?;
         command
             .args(args)
             .env("PATH", &self.path)
             .env("PACER_HOME", &self.pacer_home)
             .kill_on_drop(true);
-        if let Some(binary) = install_binary(&home, bundled_binary().as_deref(), &self.binary) {
+        if let Some(binary) = install_binary(bundled_binary().as_deref(), &self.binary) {
             command.env("PACER_BIN", binary);
         }
         let out = tokio::time::timeout(timeout, command.output())
@@ -1130,6 +1147,14 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
         attached,
         already_attempted,
     });
+    if restart_decision == logic::ServiceRestartDecision::Restart
+        && owner
+        && app.state::<Shell>().owned_install.lock().unwrap().waiting(std::time::Instant::now()).is_some()
+    {
+        // The last install failed: keep its failure page up until the wait ends or Try again.
+        show_owned_install_failure(app, std::time::Instant::now());
+        return Err(logic::OWNED_INSTALL_WAIT.into());
+    }
     if restart_decision == logic::ServiceRestartDecision::Restart {
         app.state::<Shell>()
             .service_restart_attempted_pairs
@@ -2038,6 +2063,7 @@ impl FirstRun {
                 logic::ShellAction::RetryService => {
                     app.state::<Shell>().retry_service.store(true, Ordering::SeqCst);
                     app.state::<Shell>().service_restart_attempted_pairs.lock().unwrap().clear();
+                    app.state::<Shell>().owned_install.lock().unwrap().retry_now();
                     app.state::<Shell>().startup.lock().unwrap().ready();
                     crate::recovery(app, "starting");
                 }
@@ -2352,7 +2378,10 @@ pub async fn run(app: AppHandle) {
                 .lock()
                 .unwrap()
                 .as_ref()
-                .is_some_and(|d| matches!(d.page, "outdatedService" | "unverifiedService" | "takeover"));
+                .is_some_and(|d| {
+                    matches!(d.page, "outdatedService" | "unverifiedService" | "takeover")
+                        || (d.page == "stuck" && app.state::<Shell>().owned_install.lock().unwrap().failing())
+                });
         if !holding_version_page {
             crate::diagnostic_recovery(&app, &detail);
         }
@@ -3163,14 +3192,43 @@ mod tests {
             external_binary(&path, &dir.0, Some(&bundled)),
             Some(external.join("pacer"))
         );
-        assert_eq!(
-            install_binary(&dir.0, Some(&bundled), &bundled),
-            Some(link::link_path(&dir.0))
-        );
-        assert_eq!(
-            install_binary(&dir.0, Some(&bundled), &external.join("pacer")),
-            None
-        );
+        // The app's own runs register the bundle path, never the terminal link to it.
+        assert_eq!(install_binary(Some(&bundled), &bundled), Some(bundled.clone()));
+        assert_eq!(install_binary(Some(&bundled), &external.join("pacer")), None);
+    }
+
+    #[test]
+    fn after_an_owned_install_the_next_launch_neither_restarts_nor_pauses() {
+        // B2: the owned install registers the bundle path, and service sync accepts it (and a
+        // terminal link to it) as the app's program, so a second launch is a no-op.
+        let dir = TempDir::new();
+        let bundled = dir.0.join("pacer.app/Contents/Resources/pacer");
+        std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+        std::fs::write(&bundled, "cli").unwrap();
+        link::create(&dir.0, &bundled, false).unwrap();
+        let registered = install_binary(Some(&bundled), &bundled).unwrap();
+        for program in [registered.as_path(), link::link_path(&dir.0).as_path()] {
+            assert!(logic::is_app_program(program, &bundled), "{program:?}");
+            let decision = logic::service_restart_decision(logic::ServiceRestartInput {
+                app: "1.0.0",
+                live_service: Some("1.0.0"),
+                job_state: logic::JobState::Running,
+                owner: true,
+                owned: false,
+                registered_elsewhere: !logic::is_app_program(program, &bundled),
+                attached: false,
+                already_attempted: false,
+            });
+            // No restart means `perform_owned_service_restart`, and its `work.pause`, never runs.
+            assert_eq!(decision, logic::ServiceRestartDecision::NoRestart, "{program:?}");
+        }
+        // A terminal link to another install is another executable.
+        let formula = dir.0.join("Cellar/pacer");
+        std::fs::create_dir_all(formula.parent().unwrap()).unwrap();
+        std::fs::write(&formula, "formula").unwrap();
+        let other = dir.0.join("other-link");
+        std::os::unix::fs::symlink(&formula, &other).unwrap();
+        assert!(!logic::is_app_program(&other, &bundled));
     }
 
     #[tokio::test]

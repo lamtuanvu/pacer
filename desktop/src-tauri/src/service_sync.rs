@@ -53,8 +53,7 @@ fn on_unmounted_volume(path: &Path) -> bool {
 /// returns true. A record whose CLI still exists belongs to another copy of the app: it is
 /// left alone. So is a record on an external volume that is only unmounted.
 /// A copy that runs translocated or from a read-only volume (`location` is set) never takes
-/// the record: its path does not last, as the service side also refuses
-/// (`native-service-owner.ts`).
+/// the record: its path does not last.
 pub fn reclaim_moved(
     pacer_home: &Path,
     bundled_cli: &Path,

@@ -144,12 +144,17 @@ release then updates itself from `stable-2.json` or `nightly-2.json`
 When the desktop app owns the installation, it runs the bundled
 `pacer service install` whenever the service needs it: the service is not
 registered or loaded, it stops answering, it runs another version than the app,
-or it is registered to another executable (a CLI install, Homebrew, or the
-terminal command `~/.local/bin/pacer` instead of the app's own CLI). Before it
-replaces a service that is answering, it asks that service to pause running work,
-which the new service resumes. This is the same step after an update, a crash, a
-manual install or a takeover. If it fails, the app shows the reason and keeps
-retrying.
+or it is registered to another executable (a CLI install, Homebrew, or a
+terminal command that no longer points at the app). A registration through a
+link that resolves to the app's CLI counts as the app's; the app's own installs
+register the bundle path itself. Before it replaces a service that is answering,
+it asks that service to pause running work, which the new service resumes. This
+is the same step after an update, a crash, a manual install or a takeover.
+
+If the install fails, the app shows the reason on the service failure page with
+**Try again**, **Install the latest version** and **Download the latest version**,
+resumes the work it paused, and tries again on its own: after 20 seconds for the
+first three failures, then every 5 minutes. **Try again** tries at once.
 
 A service that answers but refuses sign-in for 30 seconds is registered again.
 Because that restarts running agents, the next such attempts wait 5, then 15, then
@@ -165,8 +170,9 @@ On every launch the owning app also deletes what the old updater and the old
 service takeover left behind: the recovery jobs of the installations and takeovers
 recorded under this `PACER_HOME`, and their transaction folders and records under
 `$PACER_HOME/desktop-updates/` (including `native/takeover/`). The transaction
-folders held full copies of the app, so this frees disk space. Another pacer
-home's jobs are not touched.
+folders held full copies of the app, so this frees disk space. An old update
+whose journal is unfinished and whose files changed in the last ten minutes is
+left alone until a later launch. Another pacer home's jobs are not touched.
 
 On Linux the app does not restart the service unit itself.
 
@@ -230,9 +236,10 @@ app's CLI, as above; the new service resumes the paused work. A service too old 
 pause stops its work, which resumes as after a crash. Settings and task data stay in
 the same home, and the other executable is never run, changed or deleted.
 
-There is no automatic way back. If the app's service does not start, the app shows
-the service failure page with **Install the latest version** and **Download the
-latest version**. To return to the other installation, hand it back with
+There is no automatic way back. If the app cannot register its service, it shows
+the service failure page and tries again as described above; if the app's service
+does not start, the same page offers **Install the latest version** and
+**Download the latest version**. To return to the other installation, hand it back with
 `pacer update --release-ownership` (see Ownership).
 
 **Not now** keeps the current service and is remembered for that executable's

@@ -81,6 +81,8 @@ struct Shell {
     old_service_ack: Mutex<Option<String>>,
     pending_service_key: Mutex<Option<String>>,
     service_restart_attempted_pairs: Mutex<std::collections::HashSet<(String, String)>>,
+    /// Owned installs that failed while the old service still answers, and their wait.
+    owned_install: Mutex<logic::OwnedInstall>,
     onboarding_page: Mutex<Option<logic::Onboarding>>,
     session: Mutex<Option<client::Session>>,
     expired: tokio::sync::Notify,
@@ -111,6 +113,7 @@ impl Default for Shell {
             old_service_ack: Mutex::new(None),
             pending_service_key: Mutex::new(None),
             service_restart_attempted_pairs: Mutex::new(Default::default()),
+            owned_install: Mutex::new(Default::default()),
             onboarding_page: Mutex::new(None),
             session: Mutex::new(None),
             expired: tokio::sync::Notify::new(),
