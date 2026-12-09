@@ -55,7 +55,9 @@ export async function triggerHandover(ctx: Ctx, deps: HandoverDeps = {}): Promis
   const counts = workCounts(work);
   const kept = work.tasks.filter(t => t.older && !committed.has(t.taskId)).length;
   const report = { pacer: current, tasks: counts.tasks, sessions: counts.sessions, handedOver: committed.size, keptOnPreviousRunner: kept, signalled: signalled.size };
-  return { ...report, summary: upgradeSummary(`Updated to v${current}.`, report) };
+  // A restart onto the same version (the app taking over a service, ADR 0036) is not an update.
+  const updated = signalled.size > 0 || work.tasks.some(t => t.older);
+  return { ...report, summary: upgradeSummary(updated ? `Updated to v${current}.` : `Service restarted on v${current}.`, report) };
 }
 
 let inflight: Promise<HandoverReport> | null = null;
