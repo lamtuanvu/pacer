@@ -7,7 +7,11 @@ import type { TaskRecord } from "./types";
 import type { Ctx } from "../types";
 
 export interface HandoverReport { pacer: string; tasks: number; sessions: number; handedOver: number; keptOnPreviousRunner: number; summary: string; signalled?: number }
-export interface HandoverDeps { waitMs?: number; pollMs?: number; signal?: (identity: ProcessIdentity, signal: NodeJS.Signals) => boolean; sleep?: (ms: number) => Promise<void> }
+export interface HandoverDeps {
+  waitMs?: number; pollMs?: number; signal?: (identity: ProcessIdentity, signal: NodeJS.Signals) => boolean; sleep?: (ms: number) => Promise<void>;
+  /** The summary's opening sentence, chosen by the caller as `restartAroundWork` does. Defaults to an update. */
+  prefix?: (version: string) => string;
+}
 
 const MAX_WAIT_MS = 60_000;
 const olderThan = (version: string, current: string) => { try { return compareVersions(version, current) < 0; } catch { return false; } };
@@ -55,9 +59,8 @@ export async function triggerHandover(ctx: Ctx, deps: HandoverDeps = {}): Promis
   const counts = workCounts(work);
   const kept = work.tasks.filter(t => t.older && !committed.has(t.taskId)).length;
   const report = { pacer: current, tasks: counts.tasks, sessions: counts.sessions, handedOver: committed.size, keptOnPreviousRunner: kept, signalled: signalled.size };
-  // A restart onto the same version (the app taking over a service, ADR 0036) is not an update.
-  const updated = signalled.size > 0 || work.tasks.some(t => t.older);
-  return { ...report, summary: upgradeSummary(updated ? `Updated to v${current}.` : `Service restarted on v${current}.`, report) };
+  const prefix = deps.prefix ?? (version => `Updated to v${version}.`);
+  return { ...report, summary: upgradeSummary(prefix(current), report) };
 }
 
 let inflight: Promise<HandoverReport> | null = null;

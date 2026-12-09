@@ -48,7 +48,7 @@ fn service_summary(detail: &str) -> String {
     .map(|(_, message)| message)
     .collect();
     if problems.is_empty() {
-        "The installed service is running, healthy and uses the current version.".into()
+        "The installed service is running and healthy.".into()
     } else {
         format!("{}.", problems.join(". "))
     }
@@ -228,7 +228,7 @@ mod tests {
                 "ok",
                 "installed: true; running: true; healthy: true; binary matches current: true"
             ),
-            "The installed service is running, healthy and uses the current version."
+            "The installed service is running and healthy."
         );
     }
 

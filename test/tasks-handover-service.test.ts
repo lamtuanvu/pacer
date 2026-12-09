@@ -103,10 +103,13 @@ test("upgrade summary counts a waiting lane with an owned live worker", async ()
   expect(report.summary).toBe(`Updated to v${V}. 1 task and 0 sessions kept running; 1 stayed on the previous runner.`);
 });
 
-test("a restart onto the same version reports a restart, not an update", async () => {
-  // ADR 0036: the app taking over a service on its own version restarts it; nothing was updated.
+test("the caller chooses the summary's wording; an update is the default, also with no work", async () => {
   const ctx = fakeCtx({ now: Date.now() / 1000 });
+  const signal = () => { throw new Error("nothing to signal"); };
+  // update.apply recovery with nothing running is still an update.
+  expect((await triggerHandover(ctx, { pollMs: 5, signal })).summary)
+    .toBe(`Updated to v${V}. 0 tasks and 0 sessions kept running; 0 stayed on the previous runner.`);
   running(ctx, 701, advert(701, V), V);
-  const report = await triggerHandover(ctx, { pollMs: 5, signal: () => { throw new Error("nothing to signal"); } });
+  const report = await triggerHandover(ctx, { pollMs: 5, signal, prefix: v => `Service restarted on v${v}.` });
   expect(report.summary).toBe(`Service restarted on v${V}. 1 task and 0 sessions kept running; 0 stayed on the previous runner.`);
 });

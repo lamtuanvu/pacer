@@ -84,6 +84,10 @@ test("the service line says when the service will follow the app", () => {
   expect(render(base)).toContain("Service 1.0.0");
   expect(render(base)).not.toContain("updates to match");
   expect(render(base, "0.9.0")).toContain("Service 0.9.0 · updates to match the app when the app restarts");
+  // While moving the service to the app is failing, the version line says so instead of promising a restart.
+  const failing = render(base, "0.9.0", { initialConnection: { state: "unsupported", reason: null, serviceMove: { title: "pacer couldn't move the service to this app's copy", reason: "r", detail: "d", reinstall: false } } });
+  expect(failing).toContain("Service 0.9.0 · moving it to this app's copy failed; see below");
+  expect(failing).not.toContain("when the app restarts");
 });
 
 test("a build that cannot update hides the settings it cannot honor", () => {
