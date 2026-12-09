@@ -1,10 +1,12 @@
 import { afterEach as afterUsageFixture } from "bun:test";
+import { fileClaudeReading } from "./usage-ledger-fixtures";
 import { fakeCtx, cleanupUsageFixtures } from "./usage-plugin-fixtures";
 afterUsageFixture(cleanupUsageFixtures);
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { validateStrategy } from "../src/config/strategy";
+import { loadStrategy, validateStrategy } from "../src/config/strategy";
+import { readAccountLedger } from "../src/usage/owner";
 import { captureClaudeRateLimits, statusLine } from "../src/install/statusline";
 import { computeStatus } from "../src/engine/status";
 
@@ -49,15 +51,13 @@ routing:
 `);
   ctx.env.CLAUDE_CONFIG_DIR = join(ctx.home, "claude-work");
   expect(captureClaudeRateLimits(ctx, JSON.stringify({ rate_limits: limits }))).toBe(true);
-  const path = join(ctx.pacerHome, "cache", "claude-rate-limits.claude-work.json");
-  expect(existsSync(path)).toBe(true);
-  expect((await Bun.file(path).json()).seven_day.used_percentage).toBe(37);
   const st = await computeStatus(ctx, strategy(ctx.home), { profile: null });
   expect(st.accounts.find(a => a.name === "claude-work")?.usedPct).toBe(37);
   expect(st.accounts.find(a => a.name === "claude-code")?.usedPct).toBeNull();
   delete ctx.env.CLAUDE_CONFIG_DIR;
   captureClaudeRateLimits(ctx, JSON.stringify({ rate_limits: limits }));
-  expect(existsSync(join(ctx.pacerHome, "cache", "claude-rate-limits.json"))).toBe(true);
+  expect((await computeStatus(ctx, strategy(ctx.home), { profile: null })).accounts.find(a => a.name === "claude-code")?.usedPct).toBe(37);
+  expect(existsSync(join(ctx.pacerHome, "cache", "claude-rate-limits.json"))).toBe(false);
 });
 
 test("an unknown Claude folder is never filed under the default account and shows no warning", async () => {
@@ -151,8 +151,9 @@ routing:
   - default: [claude-code#work]
 `);
   captureClaudeRateLimits(ctx, JSON.stringify({rate_limits: limits}));
-  expect(existsSync(join(ctx.pacerHome, "cache", "claude-rate-limits.work.json"))).toBe(true);
-  expect(existsSync(join(ctx.pacerHome, "cache", "claude-rate-limits.json"))).toBe(false);
+  const accounts = loadStrategy(ctx).accounts;
+  expect(readAccountLedger(ctx, accounts.work!).windows.find(w => w.name === "weekly")?.usedPct).toBe(37);
+  expect(readAccountLedger(ctx, accounts["claude-code"]!).capturedAt).toBeNull();
 });
 
 test("Orca unavailable reads linked Codex logs only when its derived home exists", async () => {
@@ -192,9 +193,7 @@ test("a native default runner limit does not exhaust a different account", async
   const {markExhausted} = await import("../src/usage/reactive");
   const ctx = fakeCtx();
   const s = strategy(ctx.home);
-  await Bun.write(join(ctx.pacerHome, "cache", "claude-rate-limits.claude-work.json"), JSON.stringify({
-    ...limits, captured_at: ctx.now,
-  }));
+  fileClaudeReading(ctx, limits, s.accounts["claude-work"]);
   markExhausted(ctx, "claude-code", ctx.now + 3600, {manual:true});
   const st = await computeStatus(ctx, s, {profile: null});
   expect(st.accounts.find(a => a.name === "claude-code")?.verdict).toBe("EXHAUSTED");

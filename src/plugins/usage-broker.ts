@@ -3,7 +3,6 @@ import type { AccountCfg } from "../config/accounts";
 import type { ProviderCfg } from "../config/strategy";
 import type { Ctx, UsageReading } from "../types";
 import { orcaAccountHome } from "../orca/accounts";
-import { claudeCachePaths } from "../usage/claude";
 import { defaultAccountFolder } from "../exec/account-folder";
 import { pluginRegistry } from "./index";
 import type { CallResources } from "./authority";
@@ -13,20 +12,17 @@ import { NETWORK_ENV } from "./capability-spawn";
 export async function readPluginUsage(ctx: Ctx, cfg: ProviderCfg, account?: AccountCfg, refresh = false): Promise<UsageReading> {
   if (cfg.usage === "reactive") return { windows: [], capturedAt: null, stale: false, source: "reactive" };
   if (cfg.usage === "unmetered") return { windows: [], capturedAt: null, stale: false, source: "unmetered" };
-  const provider = cfg.usage === "metered" ? "metered" : ["claude-code", "codex"].includes(cfg.id) ? cfg.id : cfg.quotaSource === "arkcli" ? "arkcli" : null;
+  // Claude Code sessions file their own readings in the usage ledger (ADR 0035); there is nothing to ask a plugin.
+  if (cfg.usage === "quota" && cfg.id === "claude-code") return { windows: [], capturedAt: null, stale: false };
+  const provider = cfg.usage === "metered" ? "metered" : cfg.id === "codex" ? cfg.id : cfg.quotaSource === "arkcli" ? "arkcli" : null;
   if (!provider) return { windows: [], capturedAt: null, stale: false, error: `no quota source for ${cfg.id}` };
   const registry = pluginRegistry(ctx);
   const plugin = registry.find(ctx, "usage", contribution => Array.isArray(contribution.providers) && contribution.providers.includes(provider));
   if (!plugin) return { windows: [], capturedAt: null, stale: false, error: `no enabled plugin reads ${provider} usage (pacer plugin list)` };
   const resources: CallResources = { reads: [], commands: [], stores: [] };
   let accountHome: string | null = null;
-  const inputResources: { claudeFiles?: string[]; codexSessions?: string } = {};
-  if (cfg.usage === "quota" && cfg.id === "claude-code") {
-    inputResources.claudeFiles = claudeCachePaths(ctx, account).map(path => resolve(path));
-    // The default account's folder may come from the login profile's CLAUDE_CONFIG_DIR (#439); scopes see it as ACCOUNT_HOME.
-    if (!account || account.source === "default") accountHome = resolve(defaultAccountFolder(ctx, "claude"));
-    resources.reads = inputResources.claudeFiles.map(path => ({ path, kind: "file" }));
-  } else if (cfg.usage === "quota" && cfg.id === "codex") {
+  const inputResources: { codexSessions?: string } = {};
+  if (cfg.usage === "quota" && cfg.id === "codex") {
     const home = account?.source === "orca" ? orcaAccountHome(ctx, "codex", account.orcaAccount ?? "")
       : account?.home ? account.home.replace(/^~(?=\/|$)/, ctx.home) : defaultAccountFolder(ctx, "codex");
     if (!home) return { windows: [], capturedAt: null, stale: false, error: "Orca account folder not found" };

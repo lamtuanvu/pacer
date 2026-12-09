@@ -55,6 +55,10 @@ exports[`account and endpoint operation results 1`] = `
         "allowPaid": false,
         "cooldownS": 21600,
         "diagnostics": {
+          "owner": {
+            "kind": "folder",
+            "shared": false,
+          },
           "readings": [
             {
               "capturedAt": null,
@@ -118,7 +122,7 @@ exports[`account and endpoint operation results 1`] = `
             "message": "no Codex session logs",
           },
           "figure": null,
-          "freshness": "historical",
+          "freshness": "unknown",
           "limit": null,
           "observedAt": null,
           "scope": {
@@ -220,6 +224,10 @@ exports[`account and endpoint operation results 1`] = `
         "allowPaid": false,
         "cooldownS": 21600,
         "diagnostics": {
+          "owner": {
+            "kind": "folder",
+            "shared": false,
+          },
           "readings": [
             {
               "capturedAt": null,
@@ -228,6 +236,7 @@ exports[`account and endpoint operation results 1`] = `
               "windows": [],
             },
           ],
+          "unlinkedOwners": 0,
         },
         "executors": [
           "claude-code",
@@ -288,7 +297,7 @@ exports[`account and endpoint operation results 1`] = `
             "message": "no Claude rate-limit data yet (the Claude Code status line writes it)",
           },
           "figure": null,
-          "freshness": "historical",
+          "freshness": "unknown",
           "limit": null,
           "observedAt": null,
           "scope": {
@@ -319,6 +328,7 @@ exports[`account and endpoint operation results 1`] = `
         },
         "cooldownS": 21600,
         "diagnostics": {
+          "owner": null,
           "readings": [
             {
               "capturedAt": null,
@@ -406,6 +416,7 @@ exports[`account and endpoint operation results 1`] = `
         },
         "cooldownS": 21600,
         "diagnostics": {
+          "owner": null,
           "readings": [
             {
               "capturedAt": null,

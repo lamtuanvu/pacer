@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { validateStrategy } from "../src/config/strategy";
 import { loadStrategy } from "../src/config/strategy";
 import { runAttempt, tail } from "../src/exec/direct";
-import { readClaude } from "../src/usage/claude";
+import { readAccountLedger } from "../src/usage/owner";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import { fakeCtx, gitRepo, realRun, tmpDir } from "./helpers";
 
@@ -84,7 +84,7 @@ test("Claude headless task refreshes its managed account after the turn and keep
   expect(result.exec.code).toBe(0);
   expect(result.exec.stdout.trim()).toBe("DONE");
   expect(result.report).toContain("DONE");
-  expect((await readClaude({...ctx, now: Date.now() / 1000}, strategy.accounts.work)).windows.map(w => w.usedPct)).toEqual([57, 12]);
+  expect(readAccountLedger({...ctx, now: Date.now() / 1000}, strategy.accounts.work).windows.map(w => w.usedPct)).toEqual([57, 12]);
   expect(readFileSync(join(home, "settings.json"), "utf8")).toContain("statusline");
 });
 

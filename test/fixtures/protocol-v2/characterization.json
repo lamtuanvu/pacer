@@ -29236,6 +29236,8 @@
   },
   "v3OnlyOps": [
     "service.handover",
+    "work.pause",
+    "work.resume",
     "service.work",
     "snapshot.get",
     "client.control.enroll",

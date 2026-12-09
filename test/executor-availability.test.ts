@@ -7,6 +7,15 @@ import { emptyEvidence, evidenceFact } from "../src/engine/evidence";
 import { evaluateEligibility } from "../src/engine/eligibility";
 import { markExhausted, readMarks } from "../src/usage/reactive";
 import { fakeCtx } from "./helpers";
+import { writeLedger } from "../src/usage/ledger";
+import { accountOwners } from "../src/usage/owner";
+import type { AccountCfg } from "../src/config/accounts";
+import type { Ctx as LedgerCtx, UsageWindow as LedgerWindow } from "../src/types";
+/** What the account's source measured lives in the usage ledger, not in the stored evidence. */
+function fileWindows(ctx: LedgerCtx, account: AccountCfg, capturedAt: number, windows: LedgerWindow[]): void {
+  const [own] = accountOwners(ctx, account);
+  writeLedger(ctx, own.agent, own.owner, { capturedAt, source: "session-log", windows });
+}
 
 const strategy = (paid = false) => validateStrategy({planner:"claude-code",providers:{"claude-code":{},codex:{allow_paid:paid}}},"test");
 
@@ -41,12 +50,13 @@ test("exhausted guard until prefers budget resetsAt over decision.validUntil", a
   facts.budget.push(evidenceFact(scope, "session-log", ctx.now - 60, null, "quota_observed", {
     name: "5h", usedPct: 100, resetsAt, lengthS: 18000, paced: false,
   }));
-  await mergeEvidence(ctx, scope, facts);
+  const merged = await mergeEvidence(ctx, scope, facts);
+  fileWindows(ctx, s.accounts.codex, ctx.now - 60, [{ name: "5h", usedPct: 100, resetsAt, lengthS: 18000, paced: false }]);
   const decision = evaluateEligibility({
     now: ctx.now,
     scope: { ...scope, runner: runner.id, model: runner.model ?? "default", host: runner.host ?? "local" },
     usage: s.accounts.codex.usage, allowPaid: s.accounts.codex.allowPaid,
-    evidence: (await import("../src/core/evidence")).readEvidence(ctx, scope).evidence,
+    evidence: merged.evidence,
     restrictions: [],
   });
   expect(decision.validUntil).toBeGreaterThan(ctx.now);
@@ -63,6 +73,7 @@ test("late guard preserves recovery despite a retained execution limit sidecar",
   const facts=emptyEvidence();
   facts.budget.push(evidenceFact(scope,"session-log",ctx.now-10,null,"quota_observed",{name:"5h",usedPct:20,resetsAt:ctx.now+3600,lengthS:18000,paced:false}));
   await mergeEvidence(ctx,scope,facts);
+  fileWindows(ctx,s.accounts.codex,ctx.now-10,[{name:"5h",usedPct:20,resetsAt:ctx.now+3600,lengthS:18000,paced:false}]);
   expect(readMarks(ctx).codex).toBeGreaterThan(ctx.now);
   expect(executorExclusion(ctx,s,"codex")).toBeUndefined();
 });

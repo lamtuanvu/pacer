@@ -556,7 +556,7 @@ Params JSON Schema:
 
 ### `account.list`
 
-Accounts, usage and sign-in commands without account emails. Rows carry the account's usage record (usageState, on the snapshot rows too) and diagnostics.readings with the raw provider readings; usageReading is deprecated and removed in protocol 4.0, and reports no windows for reactive and unmetered accounts.
+Accounts, usage and sign-in commands without account emails. Rows carry the account's usage record (usageState, on the snapshot rows too) and diagnostics.readings with the raw provider readings; diagnostics.owner says whether the reading is filed under a login, a folder or an account and whether another account shares it; usageReading is deprecated and removed in protocol 4.0, and reports no windows for reactive and unmetered accounts.
 
 Params JSON Schema:
 
@@ -3939,7 +3939,7 @@ Params JSON Schema:
 
 ### `desktop.update.cancel`
 
-Cancel a desktop check, download or waiting restart before reservation.
+Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -3973,7 +3973,7 @@ Params JSON Schema:
 
 ### `desktop.update.check`
 
-Check the verified desktop release feed, bypassing the cached check; update-check opt-outs still apply.
+Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -4007,7 +4007,7 @@ Params JSON Schema:
 
 ### `desktop.update.configure`
 
-Set automatic desktop downloads without granting restart permission.
+Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -4045,7 +4045,7 @@ Params JSON Schema:
 
 ### `desktop.update.download`
 
-Download and verify the offered complete desktop release.
+Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -4079,7 +4079,7 @@ Params JSON Schema:
 
 ### `desktop.update.restart`
 
-Request restart into the displayed desktop version/revision when idle; permission expires with the verified desktop session.
+Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -4118,7 +4118,7 @@ Params JSON Schema:
 
 ### `desktop.update.status`
 
-Read a registered desktop installation's public update status.
+Read a registered desktop installation's update status. The desktop app manages its own updates: the phase is idle with no update actions unless an older version's updater is still finishing its install. An app older than this service sees phase error with no actions, and the error's hint says where to get the latest app.
 
 Params JSON Schema:
 
@@ -11920,6 +11920,42 @@ Params JSON Schema:
 ### `version.get`
 
 Pacer and protocol version metadata.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
+```
+
+### `work.pause`
+
+Before pacer updates or restarts, pause running work: mark each local running task whose agent is alive as paused and stop that agent, without recording a stop or an attempt. Waits up to wait_s seconds (default 10, maximum 30) for the agents and their runners to exit; a task is listed in paused only then. This service does not resume paused work while it keeps running, until work.resume or for at most 5 minutes; the next service resumes each paused task in the same agent session, worktree and attempt. Idempotent. Owner-only; refused for delegated callers.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "wait_s": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 30
+    }
+  },
+  "additionalProperties": false
+}
+```
+
+### `work.resume`
+
+End a pause from work.pause in this service and resume the paused work now, for example when an update could not be installed. Returns whether a pause was held. Owner-only; refused for delegated callers.
 
 Params JSON Schema:
 

@@ -10,13 +10,15 @@ import type { ClientSnapshot } from "../../../src/view-model/snapshot";
 import type { Counts } from "../../../src/api/read-model/types";
 import { hrefFor, routes, type Route } from "../router";
 import { attentionState } from "../screens/settings/plugin-presentation";
+import { useShellAppUpdate } from "../screens/settings/AppUpdate";
+
 /** 240 px panel beside the rail while any settings screen is open. `embedded` returns only the nav, for a SidePanel that owns the landmark. */
 export function SettingsPanel({ route, counts, snapshot, embedded = false }: { route: Route; counts: Counts | null; snapshot?: ClientSnapshot | null; embedded?: boolean }) {
   const context = useTaskContext(), api = context?.api, state = context?.state, { surfaces, revision } = useContext(PluginContext);
   const [plugins, setPlugins] = useState<PluginInfo[] | undefined>();
   useEffect(() => { if(!api) return; let active = true; void api.call<{plugins:PluginInfo[]}>("plugin.list", {}).then(data => { if(active) setPlugins(data.plugins ?? []); }, () => { if(active) setPlugins(undefined); }); return () => {active=false;}; }, [api, revision, state?.connected]);
   const needs = (plugins ?? []).filter(attentionState).length;
-  const attention = settingsAttention(snapshot, counts), diagnostics = useDiagnosticsStatus();
+  const attention = settingsAttention(snapshot, counts, useShellAppUpdate()), diagnostics = useDiagnosticsStatus();
   let current = route.name === 'hosts' ? 'machine' : route.name === 'add-executor' ? 'dispatcher' : route.name === 'settings' ? settingsNavId(route.section) : null;
   if (current?.startsWith("plugins/") && !surfaces.some(surface => surface.surface === "settings" && surface.visible && `plugins/${surface.plugin}` === current)) current = "plugins";
   const groups: (Omit<SettingsNavGroup,"items"> & {items:SettingsNavItem[]})[] = SETTINGS_GROUPS.map(group => ({ ...group, items: SETTINGS_PAGES.filter(page => page.group === group.id).map(({ id, label, icon }) => ({

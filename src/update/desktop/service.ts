@@ -1,21 +1,18 @@
 import {createAdoptionRuntime,type AdoptionNative} from "./adoption-service";
 import {readAdoption,listAdoptions} from "./adoption-store";
 import {adoptionPending} from "./adoption-state";
-import { randomUUID } from "node:crypto";
+import { readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { readdirSync } from "node:fs";
 import { CoreError } from "../../core/errors";
 import type { Ctx } from "../../types";
 import { publish } from "../../link/publish";
-import { compareVersions } from "../version";
-import { defaultPauseDeps, hasPaused, resumePaused, type PauseDeps } from "./pause";
-import { updateChannel } from "../channel";
+import { compareVersions, currentVersion, isVersion } from "../version";
 import * as admission from "./admission";
 import { ownProcessIdentity, sameProcess, type ProcessIdentity } from "./process-identity";
-import { AdapterError, runAdapterCommand, type AdapterFailure, type AdapterRequest, type PreparedFrame, type VerifiedPipeFactory } from "./adapter";
-import { cancelRestart, checkDue, checksEnabled, reconcileStaleCandidate, rememberRequest, replayRequest, requestRestart, updateStatus } from "./policy";
+import { AdapterError, runAdapterCommand, type PreparedFrame, type VerifiedPipeFactory } from "./adapter";
+import { cancelRestart, reconcileStaleCandidate, updateStatus } from "./policy";
 import { readUpdate, writeUpdate } from "./store";
-import { assertIdentifier, type Installation, type UpdateRecord, type UpdateRequest, type RestartRequest, type UpdateStatus, type UpdateAction } from "./types";
+import { assertIdentifier, type Installation, type UpdateRecord, type UpdateRequest, type RestartRequest, type UpdateStatus } from "./types";
 
 /** Internal proof from local signature/process/service verification. Never construct from public client registration or environment paths. */
 export interface VerifiedNativeSession {
@@ -46,12 +43,12 @@ export interface DesktopUpdateDeps {
   clock?: { nowS(): number; monotonicMs(): number; bootId(): string };
   random?: () => number;
   schedule?: (callback: () => void, delayMs: number) => () => void;
-  admission?: Pick<typeof admission, "reserveIdle" | "releaseReservation" | "reconcileAdmission">;
+  admission?: Pick<typeof admission, "reserveIdle" | "releaseReservation" | "reconcileAdmission" | "currentReservation">;
   publish?: (status: UpdateStatus) => Promise<void>;
   /** The native commit signal: ask older runners to hand over once (ADR 2026-11-25 point 4). */
   handover?: (ctx: Ctx) => Promise<{ summary: string }>;
-  /** Pause/resume of work that cannot survive an update (never wait forever). */
-  pause?: PauseDeps;
+  /** This service's version; defaults to the running build's. */
+  serviceVersion?: string;
 }
 export interface DesktopUpdateRuntime {
   status(installationId: string): UpdateStatus;
@@ -64,12 +61,48 @@ export interface DesktopUpdateRuntime {
   adopt(request: UpdateRequest): Promise<UpdateStatus>;
   adoptCancel(request: UpdateRequest): Promise<UpdateStatus>;
   configure(request: UpdateRequest & { autoDownload: boolean }): UpdateStatus;
+  /** The error every retired initiating operation fails with for this installation. */
+  refusal(installationId: string): CoreError;
   start(): Promise<void>;
   stop(): void;
   tick(): Promise<void>;
   /** Internal lifecycle/testing drain, never a public operation. */
   settled(): Promise<void>;
 }
+/**
+ * The desktop app updates itself (ADR 0034). This service never starts a desktop update: the
+ * initiating operations refuse with this error. Its runtime only lets an older version's updater
+ * finish installing this release, and releases what that updater left stuck.
+ */
+export const appManagesUpdates = () => new CoreError("not_allowed", "The desktop app manages its own updates",
+  "Open pacer and use Settings > Updates.");
+/** Where a person gets the latest desktop app by hand. */
+export const LATEST_RELEASE_URL = "https://github.com/lamtuanvu/pacer/releases/latest";
+/**
+ * Status error code for a desktop app older than this service. An app released before the app
+ * updated itself (0.22.x and earlier) drives its update only from this service's status, which no
+ * longer offers one, so it is told how to get the latest app instead. The code is deliberately not
+ * a check code (`check_unavailable`, `check_interrupted`): the old client hides those as
+ * self-retrying checks. Its message and hint render as-is in that client's Settings and tray.
+ */
+export const APP_OLDER_THAN_SERVICE = "app_older_than_service";
+export const APP_OLDER_THAN_SERVICE_MESSAGE = "This pacer app is older than its service and can't update itself. Download the latest pacer app to update.";
+export const APP_OLDER_THAN_SERVICE_HINT = `Get the latest pacer app at ${LATEST_RELEASE_URL}`;
+export const appOlderThanService = () => new CoreError("not_allowed", APP_OLDER_THAN_SERVICE_MESSAGE, APP_OLDER_THAN_SERVICE_HINT);
+/**
+ * True only when both versions are valid and the app's is lower by semver precedence (a nightly
+ * `X.Y.Z-nightly.N` is older than `X.Y.Z`). Anything unknown or unparseable is treated as not older.
+ */
+export function appOlderThan(appVersion: string | null | undefined, serviceVersion: string): boolean {
+  if (!appVersion || !isVersion(appVersion) || !isVersion(serviceVersion)) return false;
+  try { return compareVersions(appVersion, serviceVersion) < 0; } catch { return false; }
+}
+/** A journal unchanged this long, with no recovery running here, belongs to no live helper (its own deadlines are minutes). */
+export const STUCK_JOURNAL_MS = 15 * 60_000;
+/** A reservation no record or adoption names is released after this, unless found at service start. */
+export const ORPHAN_RESERVATION_MS = 2 * 60_000;
+const RECOVERY_ATTEMPTS = 5;
+const OPEN_PHASES: ReadonlySet<UpdateRecord["phase"]> = new Set(["reserved", "installing", "verifying", "rolling-back", "recovery-failed"]);
 /** Shown when a nightly check reaches a desktop helper that predates update channels. */
 export const NIGHTLY_HELPER_TOO_OLD = "This desktop app is too old for the nightly channel. Update the app or switch to Stable.";
 /** Persisted codes for a check that could not complete. They are diagnostics, never user-facing copy. */
@@ -84,19 +117,9 @@ export const HELPER_DATA_FOLDER_DETAIL = "pacer's data folder has unexpected per
 /** A local storage failure while preparing the helper: plain, red copy, never a neutral check. */
 export const STORAGE_FAILURE_DETAIL = "pacer couldn't prepare the update because there isn't enough free disk space or its data folder isn't writable. Free some space, then check again.";
 const TRANSIENT_CHECK_DETAIL = "Couldn't check for updates. Check your connection, then try again.";
-const DOWNLOAD_FAILED_DETAIL = "The update couldn't be downloaded. Check your connection, then choose Download update to try again.";
 const DOWNLOAD_INTERRUPTED_DETAIL = "The download was interrupted. Choose Download update to try again.";
-const GENERIC_DOWNLOAD_DETAIL = "The update couldn't be downloaded. Try again later.";
-/** Mirrors the view model's retired-channel step: retrying a check can never recover a retired channel. */
-const RETIRED_CHANNEL_DETAIL = "Updates stopped working until pacer's service restarts. Restart pacer, then check again.";
-const CHECK_RETRY_DELAYS = [60_000, 300_000, 900_000] as const;
-const TRANSIENT_CHECK_REASONS: ReadonlySet<AdapterFailure> = new Set(["unavailable", "closed", "cancelled", "timeout"]);
-const NON_TRANSIENT_DOWNLOAD_REASONS: ReadonlySet<AdapterFailure> = new Set(["protocol", "remote", "helper-denied"]);
-const transientCheckFailure = (command: string, error: unknown) =>
-  command === "check" && error instanceof AdapterError && TRANSIENT_CHECK_REASONS.has(error.reason);
 const unavailable = () => new CoreError("not_allowed", "Verified desktop update connection is unavailable", "Open a supported desktop connected to this service. Native update registration is required.");
 const conflict = () => new CoreError("conflict", "Desktop update state changed", "Read the current status and retry with a new request ID.");
-const superseded = (error: unknown) => error instanceof CoreError && (error.code === "conflict" || error.code === "not_allowed");
 const unavailableNative: NativeAuthorityProvider = { sessions: () => [], subscribe: () => () => {}, reverify: async () => { throw unavailable(); }, broadcastEvent: async () => {} };
 const runtimes = new Map<string, DesktopUpdateRuntime>();
 /** Service composition-root hook only. Public operations cannot install a runtime or native provider. */
@@ -120,19 +143,14 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   const native = deps.native ?? unavailableNative, gate = deps.admission ?? admission;
   const clock = deps.clock ?? { nowS: () => Date.now() / 1000, monotonicMs: () => performance.now(), bootId: () => ownProcessIdentity()?.bootId ?? "" };
   const schedule = deps.schedule ?? ((callback, delay) => { const timer = setTimeout(callback, delay); timer.unref(); return () => clearTimeout(timer); });
-  const jitter = () => Math.max(0, Math.min(1, (deps.random ?? Math.random)())) * 3_600_000;
   const known = new Map<string, Installation>(), watched = new Map<string, string>(), active = new Map<string, Active>();
-  const waitingSessions = new Map<string, string>(), nextCheck = new Map<string, number>(), failures = new Map<string, number>();
+  const waitingSessions = new Map<string, string>();
   const jobs = new Set<Promise<void>>(), initialized = new Set<string>();
   const coordinationErrors = new Set<string>(), deliveryErrors = new Set<string>();
   const pendingPublications = new Map<string, UpdateStatus>();
   const recoveryAttempts = new Map<string, { transactionId: string; count: number; retryAt: number | null }>();
-  /** Bounded automatic retries of interrupted/transient CHECKs, with up to an hour of jitter. Installs keep their own recovery loop. */
-  const checkRetries = new Map<string, { count: number; retryAt: number }>();
   /** Transactions whose commit already asked older runners to hand over in this service. */
   const handedOver = new Set<string>();
-  const pauseDeps = deps.pause ?? defaultPauseDeps;
-  let resuming = false;
   const handover = deps.handover ?? (async (c: Ctx) => {
     const { sharedHandover, triggerHandover } = await import("../../tasks/handover-service");
     return sharedHandover(() => triggerHandover(c), "commit");
@@ -152,6 +170,17 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   let unsubscribe: (() => void) | undefined, cancelTimer: (() => void) | undefined;
   let runtimeError = false;
   const ctx = () => ({ ...getCtx(), now: clock.nowS() });
+  const serviceVersion = deps.serviceVersion ?? currentVersion();
+  /*
+   * The app's version is the registered installation's `version` (`known`, which `status` reports
+   * as `current`). It comes only from native registration: the service inspects the signed bundle's
+   * release metadata and Info.plist (inspectInstallation) and refuses a hello whose reported version
+   * differs, and refreshes it on every new native session. The public `client.register` version is
+   * never used. With no registered installation, or a version that does not parse, the app is
+   * treated as not older: status stays idle and refusals keep the Settings hint.
+   */
+  const appIsOlder = (id: string) => { let version: string | undefined; try { version = installation(id).version; } catch { return false; } return appOlderThan(version, serviceVersion); };
+  const refusal = (id: string) => appIsOlder(id) ? appOlderThanService() : appManagesUpdates();
   const record = (id: string) => readUpdate(ctx(), id);
   const liveSession = (id: string): VerifiedNativeSession | undefined => native.sessions().find(s => s.installation.id === id && s.alive() && s.bootId === clock.bootId());
   const isCurrent = (session: VerifiedNativeSession) => {
@@ -161,7 +190,6 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   const installation = (id: string) => { assertIdentifier(id); const value = known.get(id)??readAdoption(ctx(),id)?.authority.target; if (!value) throw unavailable(); return value; };
   const operational = () => { if (!started || stopped || runtimeError) throw unavailable(); };
   const requireSession = (id: string) => { operational(); installation(id); if (!initialized.has(id) || coordinationErrors.has(id)) throw unavailable(); const session = liveSession(id); if (!session) throw unavailable(); return session; };
-  const verified = async (id: string) => { const session = requireSession(id); try { await native.reverify(session); } catch { throw unavailable(); } if (stopped || !isCurrent(session)) throw unavailable(); return session; };
   const emit = (id: string) => {
     const status = runtime.status(id);
     // Delivery is independent of transaction safety. Retry the latest snapshot,
@@ -179,8 +207,8 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   const persist = (next: UpdateRecord) => { const saved = writeUpdate(ctx(), next, next.revision); emit(saved.installationId); return saved; };
   /** A hand-installed release can move the registered installation up to the
    * stored candidate's version. Clear the now-stale candidate/error, persist it
-   * with a revision bump and arm a fresh check so Settings stops reporting a
-   * failure that was already installed by another path. Settlement phases keep
+   * with a revision bump so Settings stops reporting a failure that was
+   * already installed by another path. Settlement phases keep
    * their candidate until their own durable work finishes. */
   const refreshStaleCandidate = (id: string): UpdateRecord => {
     const session = liveSession(id);
@@ -188,9 +216,6 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
     const value = record(id);
     const reconciled = reconcileStaleCandidate(installed, value);
     if (reconciled === value) return value;
-    // Arm the fresh check before writing: even a failed write must not leave a
-    // hand-installed target waiting for the normal daily check cadence.
-    nextCheck.set(id, clock.monotonicMs());
     try {
       return persist(reconciled);
     } catch (error) {
@@ -210,27 +235,6 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
       return fallback;
     }
   };
-  /** Back off after a failed/interrupted check, with a hard attempt budget. Never arms installs. */
-  const armCheckRetry = (id: string, immediate = false) => {
-    const prior = checkRetries.get(id);
-    // Each base delay (1, 5 and 15 minutes) carries up to 60 minutes of jitter, so
-    // the real waits are 1–61, 5–65 and 15–75 minutes. All three are reachable;
-    // only the next failure spends the budget and falls back to the daily cadence,
-    // which has no jitter.
-    const count = Math.min((prior?.count ?? 0) + 1, CHECK_RETRY_DELAYS.length + 1);
-    const daily = count > CHECK_RETRY_DELAYS.length;
-    const retryAt = clock.monotonicMs() + (daily ? 86_400_000 : immediate ? 0 : CHECK_RETRY_DELAYS[count - 1]! + jitter());
-    checkRetries.set(id, { count, retryAt });
-    nextCheck.set(id, retryAt);
-  };
-  const clearCheckRetry = (id: string) => { checkRetries.delete(id); };
-  /** A newly connected desktop is a fresh chance to finish a check that was interrupted by closure. */
-  const retryCheckOnReconnect = (id: string) => {
-    const prior = checkRetries.get(id);
-    if (!prior || prior.count >= CHECK_RETRY_DELAYS.length) return;
-    checkRetries.set(id, { count: prior.count + 1, retryAt: clock.monotonicMs() });
-    nextCheck.set(id, clock.monotonicMs());
-  };
   const failed = (id: string) => {
     coordinationErrors.add(id);
     initialized.delete(id);
@@ -239,24 +243,6 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   };
   const track = (id: string, promise: Promise<void>) => { const job = promise.catch(() => { failed(id); }).finally(() => jobs.delete(job)); jobs.add(job); };
   const tickSoon = () => { void runtime.tick().catch(() => { runtimeError = true; }); };
-  const replay = (current: UpdateRecord, request: UpdateRequest, action: UpdateAction, params: Record<string,string|boolean> = {}) => {
-    const receipt = replayRequest(current, request, action, params);
-    if (receipt && receipt.transactionId !== current.transactionId) throw conflict();
-    return receipt;
-  };
-  const commitRequest = (request: UpdateRequest, action: UpdateAction, change: (value: UpdateRecord) => UpdateRecord, params: Record<string,string|boolean> = {}) => {
-    const current = record(request.installationId);
-    if (replay(current, request, action, params)) return { saved: current, repeated: true };
-    try { return { saved: persist(rememberRequest(change(current), request, action, params)), repeated: false }; }
-    catch (error) {
-      if (error instanceof CoreError && error.code === "conflict") {
-        const fresh = record(request.installationId);
-        if (replay(fresh, request, action, params)) return { saved: fresh, repeated: true };
-      }
-      throw error;
-    }
-  };
-  const pendingPhase = (value: UpdateRecord) => ["waiting", "reserved", "installing", "verifying", "rolling-back", "recovery-failed"].includes(value.phase);
   const release = async (id: string, tx: string | null) => { if (tx && installation(id).ownership === "managed") await gate.releaseReservation(ctx(), tx); };
   /** Revoke a desktop restart and any operation that still needs the desktop session.
    *  A check/download helper is copied, spawned and parented by the service when its
@@ -287,7 +273,6 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
         // not abort the whole observation pass and pause every other desktop.
         try { refreshStaleCandidate(session.installation.id); }
         catch { failed(session.installation.id); }
-        retryCheckOnReconnect(session.installation.id);
         void session.closed.then(() => {
           if (!stopped && watched.get(session.installation.id) === session.sessionId) {
             try { revokeWaiting(session.installation.id); } catch { failed(session.installation.id); }
@@ -295,106 +280,6 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
         }, () => { if (!stopped) failed(session.installation.id); });
       }
     }
-  };
-  const resetAfterNetwork = (value: UpdateRecord, previous: UpdateRecord): UpdateRecord => ({ ...value,
-    phase: previous.phase === "ready" ? "ready" : "idle", candidate: previous.candidate,
-    downloadedBytes: previous.phase === "ready" ? previous.downloadedBytes : 0,
-    totalBytes: previous.phase === "ready" ? previous.totalBytes : null, error: null,
-  });
-  const network = async (id: string, operation: Active, request: AdapterRequest) => {
-    try {
-      const result = await runAdapterCommand(deps.adapter, request, { signal: operation.controller.signal, onProgress: progress => {
-        if (active.get(id) !== operation || stopped) throw conflict();
-        const value = record(id); if (value.phase !== "downloading") throw conflict();
-        persist({ ...value, downloadedBytes: progress.downloadedBytes, totalBytes: progress.totalBytes });
-      } });
-      if (active.get(id) !== operation || stopped) return;
-      const value = record(id), installed = installation(id);
-      if (value.phase !== operation.phase) throw conflict();
-      if (result.kind === "checked") {
-        const offered = result.candidate;
-        if (offered && (offered.arch !== installed.arch || !offered.protocolMajors.includes(3) || !offered.rollbackCompatible)) throw new CoreError("not_allowed", "Desktop release is incompatible");
-        const candidate = offered && compareVersions(offered.version, installed.version) > 0 ? offered : null;
-        const previousReady = operation.previous.phase === "ready" && JSON.stringify(operation.previous.candidate) === JSON.stringify(candidate);
-        persist({ ...value, candidate, phase: previousReady ? "ready" : "idle", checkedAt: clock.nowS(), error: null,
-          downloadedBytes: previousReady ? operation.previous.downloadedBytes : 0, totalBytes: previousReady ? operation.previous.totalBytes : null });
-        failures.delete(id); clearCheckRetry(id); nextCheck.set(id, clock.monotonicMs() + 86_400_000 + jitter());
-      } else if (result.kind === "downloaded") persist({ ...value, phase: "ready", candidate: result.candidate, downloadedBytes: result.downloadedBytes, totalBytes: result.totalBytes, error: null });
-      else throw conflict();
-    } catch (error) {
-      if (active.get(id) === operation && !stopped) {
-        const value = record(id);
-        if (value.phase === operation.phase) {
-          const restored = resetAfterNetwork(value, operation.previous);
-          const adapterError = error instanceof AdapterError ? error : undefined;
-          const reason = adapterError?.reason;
-          const integrity = reason === "integrity";
-          const storage = reason === "storage";
-          const dataFolder = integrity && adapterError?.integrityDetail === "data-folder";
-          const retired = reason === "channel-retired";
-          // A helper that predates channels closes on the nightly `channel` key without sending a frame.
-          const tooOld = request.command === "check" && request.channel === "nightly" && reason === "closed" && !!adapterError?.beforeFrames;
-          const transient = !tooOld && !integrity && !storage && !retired && transientCheckFailure(request.command, error);
-          const download = request.command === "download";
-          const diagnostic = tooOld ? NIGHTLY_HELPER_TOO_OLD : adapterError?.message ?? "Desktop update could not be verified";
-          // Adapter wording is a diagnostic, never user-facing copy. Integrity, a data
-          // folder refusal, storage exhaustion and a retired channel each keep their
-          // one working recovery step.
-          const detail = storage ? STORAGE_FAILURE_DETAIL
-            : dataFolder ? HELPER_DATA_FOLDER_DETAIL
-            : integrity ? HELPER_INTEGRITY_DETAIL
-            : retired ? RETIRED_CHANNEL_DETAIL
-            : transient ? TRANSIENT_CHECK_DETAIL
-            : download ? (reason && NON_TRANSIENT_DOWNLOAD_REASONS.has(reason) ? GENERIC_DOWNLOAD_DETAIL : DOWNLOAD_FAILED_DETAIL)
-            : diagnostic;
-          persist({ ...restored, phase: restored.phase === "ready" ? "ready" : "error", error: {
-            // A failed download keeps its own code so it stays a ranked, red failure.
-            // An adapter close/timeout is only a transient CHECK; an integrity or
-            // storage refusal is a real update_failed and must stay red and ranked.
-            code: transient ? CHECK_UNAVAILABLE : download ? DOWNLOAD_FAILED : "update_failed",
-            message: detail,
-          } });
-          if (request.command === "check") armCheckRetry(id);
-          else {
-            const count = (failures.get(id) ?? 0) + 1; failures.set(id, count);
-            nextCheck.set(id, clock.monotonicMs() + [60_000, 300_000, 900_000, 3_600_000, 21_600_000][Math.min(count - 1, 4)]! + jitter());
-          }
-        }
-      }
-    } finally { if (active.get(id) === operation) active.delete(id); }
-    if (!stopped && request.command === "check") {
-      const value = record(id);
-      if (value.phase === "idle" && value.candidate && value.autoDownload && value.failedVersion !== value.candidate.version && liveSession(id)) {
-        try { await startNetwork({ installationId: id, requestId: randomUUID(), expectRevision: value.revision }, "download", true); }
-        catch (error) { if (!superseded(error)) throw error; }
-      }
-    }
-  };
-  const startNetwork = async (request: UpdateRequest, command: "check" | "download", automatic = false) => {
-    await verified(request.installationId);
-    if (automatic && !record(request.installationId).autoDownload) return runtime.status(request.installationId);
-    if (command === "check" && !checksEnabled(ctx())) throw new CoreError("not_allowed", "Update checking is disabled");
-    if (!deps.adapter?.capabilities.has(command)) throw unavailable();
-    let previous!: UpdateRecord;
-    const committed = commitRequest(request, command, current => {
-      if (pendingPhase(current) || ["checking", "downloading"].includes(current.phase)) throw conflict();
-      if (command === "download" && !current.candidate) throw conflict();
-      previous = current;
-      return { ...current, phase: command === "check" ? "checking" : "downloading", error: null,
-        ...(command === "download" ? { downloadedBytes: 0, totalBytes: null } : {}) };
-    });
-    if (!committed.repeated) {
-      const value = committed.saved;
-      const operation: Active = { controller: new AbortController(), previous, phase: command === "check" ? "checking" : "downloading", transactionId: null };
-      active.set(request.installationId, operation);
-      const input: AdapterRequest = command === "check"
-        // Read on every check, so a channel change in Settings applies to the next check without a restart.
-        // Stable omits `channel`: a helper that predates channels rejects the key, and only nightly needs it.
-        ? { command, installationId: request.installationId, revision: value.revision, transactionId: null, ...(updateChannel(ctx()) === "nightly" ? { channel: "nightly" as const } : {}) }
-        : { command, installationId: request.installationId, revision: value.revision, transactionId: null, candidate: value.candidate! };
-      track(request.installationId, network(request.installationId, operation, input));
-    }
-    return runtime.status(request.installationId);
   };
   const install = async (id: string, session: VerifiedNativeSession, recovery = false) => {
     const previous = record(id), transactionId = previous.transactionId;
@@ -474,63 +359,9 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
         // transaction. Never release admission or repeat candidate installation.
         const previousAttempt = recoveryAttempts.get(id);
         const count = previousAttempt?.transactionId === transactionId ? previousAttempt.count : 0;
-        if (!stopped && count < 5) recoveryAttempts.set(id, { transactionId, count, retryAt: clock.monotonicMs() + 1000 * 2 ** count });
+        if (!stopped && count < RECOVERY_ATTEMPTS) recoveryAttempts.set(id, { transactionId, count, retryAt: clock.monotonicMs() + 1000 * 2 ** count });
       }
     } finally { if (active.get(id) === operation) active.delete(id); }
-  };
-  const storedInstallationIds = (c: Ctx): string[] => {
-    let names: string[] = [];
-    try { names = readdirSync(join(c.pacerHome, "desktop-updates")); } catch { return []; }
-    return names.filter(name => name.endsWith(".json")).map(name => name.slice(0, -5))
-      .filter(id => { try { readUpdate(c, id); return true; } catch { return false; } });
-  };
-  /** Resume tasks paused for an update once no installation has one in flight (committed, rolled back or cancelled). */
-  const resumeWhenSettled = async () => {
-    // Only work an earlier version paused: 0.21.1 to 0.21.4 stopped tasks after two minutes of waiting.
-    if (resuming || !hasPaused(ctx()) || admission.admissionReserved(ctx())) return;
-    // Stored records count too: a service restarted without its desktop still resumes.
-    for (const id of new Set([...known.keys(), ...storedInstallationIds(ctx())])) {
-      if (active.has(id) || pendingPhase(record(id))) return;
-      const adopted = readAdoption(ctx(), id);
-      if (adopted && adoptionPending(adopted)) return;
-    }
-    resuming = true;
-    try { await resumePaused(ctx(), pauseDeps); } finally { resuming = false; }
-  };
-  const advanceWaiting = async (id: string) => {
-    let value = record(id);
-    if (value.phase !== "waiting" || !value.transactionId) return;
-    const tx = value.transactionId, session = liveSession(id);
-    // The target is already installed (by hand or another path): nothing is left to wait for.
-    const installed = session?.installation ?? installation(id);
-    if (value.candidate && compareVersions(value.candidate.version, installed.version) <= 0) {
-      persist(cancelRestart(value)); waitingSessions.delete(tx);
-      await release(id, tx);
-      const released = record(id);
-      if (released.transactionId === tx && released.phase === "ready") persist({ ...released, transactionId: null });
-      refreshStaleCandidate(id);
-      return;
-    }
-    if (!session || value.requesterBootId !== clock.bootId() || value.requestedBy !== session.desktopClientId || waitingSessions.get(tx) !== session.sessionId) { revokeWaiting(id); return; }
-    await native.reverify(session);
-    if (!isCurrent(session) || stopped) { revokeWaiting(id); return; }
-    // Wait for all open work. Nothing runs through the swap: the installer deletes the replaced bundle, after which
-    // macOS cannot identify a process started from it and the helper's later checks fail. Nothing is stopped
-    // automatically either: that lost and corrupted tasks and workflows.
-    const reservation = installation(id).ownership === "attached" ? { reserved: true, blockers: [] } : await gate.reserveIdle(ctx(), tx, { survivors: false, target: value.candidate?.version });
-    value = record(id);
-    if (value.phase !== "waiting" || value.transactionId !== tx || !isCurrent(session) || stopped) {
-      if (reservation.reserved) await release(id, tx);
-      if (value.phase === "waiting") revokeWaiting(id);
-      return;
-    }
-    if (!reservation.reserved) {
-      if (JSON.stringify(value.blockers) !== JSON.stringify(reservation.blockers)) persist({ ...value, blockers: reservation.blockers });
-      return;
-    }
-    try { persist({ ...value, phase: "reserved", blockers: [] }); }
-    catch (error) { await release(id, tx); throw error; }
-    track(id, install(id, session));
   };
   // Discovery may happen after launchd starts the service. Reconcile each recorded
   // installation once before it becomes eligible for public mutation or scheduling.
@@ -555,9 +386,6 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
         code: interruptedCheck ? CHECK_INTERRUPTED : "interrupted",
         message: interruptedCheck ? TRANSIENT_CHECK_DETAIL : DOWNLOAD_INTERRUPTED_DETAIL,
       } });
-      // A check interrupted by service/desktop reconciliation gets a bounded automatic retry;
-      // an interrupted download/install never does (its durable transaction stays with recovery).
-      if (interruptedCheck) armCheckRetry(id, true);
     } else if (["reserved", "installing", "verifying", "rolling-back", "recovery-failed"].includes(value.phase)) {
       if (!deps.adapter?.capabilities.has("recover") || !native.verifyOutcome) throw unavailable();
       track(id, install(id, session, true));
@@ -577,10 +405,83 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
     emit(id);
     return true;
   };
+  /*
+   * Stuck old-updater state is released, never preserved (ADR 0034). A transaction is in flight
+   * only while its helper can still act: the journal folder exists, the helper has not reported
+   * recovery-failed, this service has recovery retries left, and the journal changed within
+   * STUCK_JOURNAL_MS. Anything else is reset to idle and its reservation released. The app deletes
+   * the journal only after the helper exits, so a missing journal never means work in progress.
+   */
+  const stalls = new Map<string, { key: string; since: number }>();
+  let orphan: { reservation: string; since: number } | null = null;
+  const journalStamp = (id: string, tx: string): number | null => {
+    const dir = join(ctx().pacerHome, "desktop-updates", "native", id, tx);
+    for (const path of [join(dir, "journal.json"), dir]) { try { return statSync(path).mtimeMs; } catch { /* try the folder */ } }
+    return null;
+  };
+  const recordIds = (): string[] => {
+    try { return readdirSync(join(ctx().pacerHome, "desktop-updates")).filter(name => /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.json$/.test(name)).map(name => name.slice(0, -5)); }
+    catch { return []; }
+  };
+  const stuck = (id: string, value: UpdateRecord): boolean => {
+    // This service never advances a restart request any more.
+    if (value.phase === "waiting") return true;
+    if (!OPEN_PHASES.has(value.phase) || active.has(id)) return false;
+    const tx = value.transactionId;
+    if (!tx) return true;
+    const stamp = journalStamp(id, tx);
+    if (stamp === null) return true;
+    if (value.phase === "recovery-failed" && value.error?.code !== "handoff_uncertain") return true;
+    const attempt = recoveryAttempts.get(id);
+    if (value.phase === "recovery-failed" && attempt?.transactionId === tx && attempt.retryAt === null && attempt.count >= RECOVERY_ATTEMPTS) return true;
+    const key = `${tx}:${stamp}`, seen = stalls.get(id), now = clock.monotonicMs();
+    if (seen?.key !== key) { stalls.set(id, { key, since: now }); return false; }
+    return now - seen.since >= STUCK_JOURNAL_MS;
+  };
+  const resetStuck = async (id: string, value: UpdateRecord) => {
+    const tx = value.transactionId;
+    // Release first: a failed release keeps the transaction id, so the next pass retries it.
+    if (tx && gate.currentReservation(ctx()) === tx) await gate.releaseReservation(ctx(), tx);
+    writeUpdate(ctx(), { ...value, phase: "idle", candidate: null, transactionId: null, requestId: null, requestedBy: null,
+      requesterBootId: null, blockers: [], downloadedBytes: 0, totalBytes: null, error: null }, value.revision);
+    recoveryAttempts.delete(id); stalls.delete(id);
+    if (tx) waitingSessions.delete(tx);
+    if (known.has(id)) emit(id);
+  };
+  /** Runs at start and on every tick, with or without a desktop session. Errors leave state for the next pass. */
+  const releaseStuck = async (startup: boolean) => {
+    let pendingAdoption = false, unreadable = false;
+    const referenced = new Set<string>();
+    try {
+      for (const value of listAdoptions(ctx())) if (adoptionPending(value)) { pendingAdoption = true; referenced.add(value.transactionId); }
+    } catch { return; }
+    for (const id of recordIds()) {
+      try {
+        const value = record(id);
+        // A pending adoption owns the coordinator; update records cannot be written until it ends.
+        if (!pendingAdoption && stuck(id, value)) { await resetStuck(id, value); continue; }
+        if (value.transactionId && (OPEN_PHASES.has(value.phase) || value.phase === "waiting")) referenced.add(value.transactionId);
+      } catch { unreadable = true; }
+    }
+    for (const operation of active.values()) if (operation.transactionId) referenced.add(operation.transactionId);
+    let held: string | null;
+    try { held = gate.currentReservation(ctx()); } catch { return; }
+    // Unreadable records may name the reservation: keep it rather than release under a helper.
+    if (!held || referenced.has(held) || unreadable) { orphan = null; return; }
+    const now = clock.monotonicMs();
+    if (!startup && orphan?.reservation !== held) { orphan = { reservation: held, since: now }; return; }
+    if (!startup && now - orphan!.since < ORPHAN_RESERVATION_MS) return;
+    try { await gate.releaseReservation(ctx(), held); orphan = null; } catch { /* retried on the next pass */ }
+  };
   const adoption=createAdoptionRuntime(ctx,{native,adapter:deps.adapter,admission:gate,bootId:clock.bootId,changed:value=>{if(known.has(value.installationId))emit(value.installationId);},completed:(_oldId,value)=>{known.set(value.id,structuredClone(value));}});
   const runtime: DesktopUpdateRuntime = {
     status(id) {
-      const value = refreshStaleCandidate(id), status = updateStatus(installation(id), value);
+      const value = refreshStaleCandidate(id), recorded = updateStatus(installation(id), value);
+      // Only an older updater's transaction still in flight shows its phase. Anything else is idle with
+      // no update actions, so no shell is offered a stale "update available" or "ready" from here.
+      const status: UpdateStatus = OPEN_PHASES.has(recorded.phase) ? recorded : { ...recorded, phase: "idle", transactionId: null,
+        blockers: [], downloadedBytes: 0, totalBytes: null, error: null, target: null, releaseNotes: null,
+        actions: recorded.actions.filter(action => action === "adopt") };
       const adopted=readAdoption(ctx(),id),session=liveSession(id);
       let currentAdoption: ReturnType<NonNullable<AdoptionNative["inspectAdoption"]>> | undefined;
       if ((!adopted || !adoptionPending(adopted)) && session && adoption.capable() && session.installation.ownership === "attached") {
@@ -589,6 +490,10 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
       const source = currentAdoption ?? adopted?.authority;
       if(source) status.adoption={phase:adopted?.phase??"available",revision:adopted?.revision??value.revision,previousInstallationId:id,resultingInstallationId:adopted?.resultingInstallationId??null,currentServiceExecutable:source.oldServiceExecutable,replacementServiceExecutable:source.newServiceExecutable,serviceLabel:source.target.serviceLabel,port:source.target.port,blockers:adopted?.blockers??[],error:adopted?.error??null};
       if(adopted&&adoptionPending(adopted))return{...status,actions:adopted.phase==="waiting"?["adoptCancel"]:[]};
+      // An app older than this service has no update path here: show the way out instead of a bare
+      // idle. No action is offered, not even adopt, whose view would replace this guidance.
+      if (!OPEN_PHASES.has(recorded.phase) && appOlderThan(recorded.current, serviceVersion)) Object.assign(status, { phase: "error", actions: [],
+        error: { code: APP_OLDER_THAN_SERVICE, message: APP_OLDER_THAN_SERVICE_MESSAGE, hint: APP_OLDER_THAN_SERVICE_HINT } });
       if (runtimeError || coordinationErrors.has(id)) return { ...status, actions: [], error: {
         code: "coordination_failed", message: "Desktop update paused. Rechecking the connection and saved update state.",
         hint: "Pacer will retry automatically. If this persists, quit and reopen Pacer; keep update recovery files in place.",
@@ -598,56 +503,25 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
         hint: "Update controls are still available.",
       };
       if (!initialized.has(id)) return { ...status, actions: [] };
-      if (!liveSession(id)) return { ...status, actions: value.phase === "waiting" ? ["cancel"] : [] };
-      return { ...status, actions: status.actions.filter(action => (action !== "adopt" || !!currentAdoption) && (action !== "check" || !!deps.adapter?.capabilities.has("check")) && (action !== "download" || !!deps.adapter?.capabilities.has("download")) && (action !== "restart" || !!native.authorizeInstall && !!native.verifyOutcome && !!deps.adapter?.capabilities.has("install"))) };
+      if (!liveSession(id)) return { ...status, actions: [] };
+      return { ...status, actions: status.actions.filter(action => action !== "adopt" || !!currentAdoption) };
     },
     listStatuses: () => [...new Set([...known.keys(),...listAdoptions(ctx()).map(value=>value.installationId)])].map(id => runtime.status(id)),
     boundClientId: id => requireSession(id).desktopClientId,
-    check: request => startNetwork(request, "check"), download: request => startNetwork(request, "download"),
-    async restart(request) {
-      const session = await verified(request.installationId);
-      if (request.clientId !== session.desktopClientId || !native.authorizeInstall || !native.verifyOutcome || !deps.adapter?.capabilities.has("install")) throw unavailable();
-      const current = record(request.installationId), next = requestRestart(current, request, clock.bootId());
-      if (next !== current) {
-        let saved: UpdateRecord;
-        try { saved = persist(next); }
-        catch (error) {
-          if (!(error instanceof CoreError) || error.code !== "conflict") throw error;
-          const fresh = record(request.installationId);
-          if (requestRestart(fresh, request, clock.bootId()) !== fresh) throw error;
-          saved = fresh;
-        }
-        waitingSessions.set(saved.transactionId!, session.sessionId);
-      } else if (waitingSessions.get(next.transactionId!) !== session.sessionId) throw conflict();
-      return runtime.status(request.installationId);
-    },
+    check: async request => { throw refusal(request.installationId); }, download: async request => { throw refusal(request.installationId); },
+    restart: async request => { throw refusal(request.installationId); },
+    cancel: async request => { throw refusal(request.installationId); },
+    configure: request => { throw refusal(request.installationId); },
+    refusal,
     async adopt(request){operational();installation(request.installationId);await adoption.adopt(request);return runtime.status(request.installationId);},
     async adoptCancel(request){operational();installation(request.installationId);await adoption.cancel(request);return runtime.status(request.installationId);},
-    async cancel(request) {
-      operational(); installation(request.installationId);
-      const current = record(request.installationId);
-      if (replay(current, request, "cancel")) return runtime.status(request.installationId);
-      if (current.phase === "waiting") persist(rememberRequest(cancelRestart(current), request, "cancel"));
-      else if (["checking", "downloading"].includes(current.phase)) {
-        const operation = active.get(request.installationId); if (!operation) throw conflict();
-        persist(rememberRequest(resetAfterNetwork(current, operation.previous), request, "cancel"));
-        active.delete(request.installationId); operation.controller.abort();
-      } else throw conflict();
-      return runtime.status(request.installationId);
-    },
-    configure(request) {
-      requireSession(request.installationId);
-      commitRequest(request, "configure", current => {
-        if (["reserved", "installing", "verifying", "rolling-back", "recovery-failed"].includes(current.phase)) throw conflict();
-        return { ...current, autoDownload: request.autoDownload };
-      }, { autoDownload: request.autoDownload });
-      return runtime.status(request.installationId);
-    },
     async start() {
       if (started) return; if (stopped) throw unavailable();
       started = true;
       try {
         await adoption.start();
+        // Before any desktop connects: a stuck reservation must not block work until one does.
+        await releaseStuck(true);
         observe();
         for (const id of known.keys()) await reconcile(id);
         unsubscribe = native.subscribe(tickSoon);
@@ -674,6 +548,7 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
         if (!unsubscribe) unsubscribe = native.subscribe(tickSoon);
         await adoption.start();
         await adoption.tick();
+        await releaseStuck(false);
         runtimeError = false;
         for (const id of known.keys()) {
           if (active.has(id)) continue;
@@ -685,19 +560,11 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
               initialized.delete(id);
               retry.retryAt = null;
             }
-            if (await reconcile(id)) continue;
-            const value = record(id);
-            if (value.phase === "waiting") { await advanceWaiting(id); continue; }
-            if (active.has(id) || pendingPhase(value) || !liveSession(id) || !checksEnabled(ctx())) continue;
-            if (!nextCheck.has(id)) nextCheck.set(id, checkDue(value.checkedAt, clock.nowS()) ? clock.monotonicMs() : clock.monotonicMs() + Math.max(0, 86400 - (clock.nowS() - value.checkedAt!)) * 1000 + jitter());
-            if (clock.monotonicMs() >= nextCheck.get(id)!) {
-              try { await runtime.check({ installationId: id, requestId: randomUUID(), expectRevision: value.revision }); }
-              catch (error) { if (!superseded(error)) throw error; }
-            }
+            // Recovery of an older updater's transaction is the only work; nothing is checked or started.
+            await reconcile(id);
           } catch { failed(id); }
         }
         for (const id of pendingPublications.keys()) emit(id);
-        await resumeWhenSettled();
       } catch { runtimeError = true; }
       finally { ticking = false; if (!stopped) cancelTimer = schedule(tickSoon, 1000); }
     },

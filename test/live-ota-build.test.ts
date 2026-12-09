@@ -19,6 +19,7 @@ test("fixture build environment ignores production signing and runtime overrides
   expect(env.HOME).toBe("/private");
   expect(env.RUSTC_WRAPPER).toBe("");
   expect(env.CARGO_BUILD_RUSTC_WRAPPER).toBe("");
+  expect(env.PACER_UPDATE_FIXTURE_FEED).toBe("http://127.0.0.1:9/");
   for (const key of ["PACER_APPLE_TEAM_ID", "APPLE_SIGNING_IDENTITY", "TAURI_SIGNING_PRIVATE_KEY", "PACER_BIN"]) expect(env[key]).toBeUndefined();
 });
 test("source snapshot changes only isolated version inputs and excludes live data", () => {

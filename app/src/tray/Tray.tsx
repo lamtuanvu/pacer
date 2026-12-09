@@ -27,14 +27,16 @@ import type { Status } from "../../../src/view-model/words";
 import { Switch } from "../ds/Controls";
 import { Kbd } from "../ds/Kbd";
 import { appHref, type TrayIpc } from "./ipc";
-import { actionError, actionRoute, actionSupported, visibleFailure, executorUsage, executorValue, offExecutorLabel, primaryAction, shortTitle, trayModel } from "./model";
+import { actionError, actionRoute, actionSupported, visibleFailure, executorUsage, executorValue, offExecutorLabel, primaryAction, shortTitle, trayModel, trayUpdate, type TrayAppUpdate } from "./model";
 import { windowWords, resetWords } from "../../../src/view-model/usage";
 
 export interface TrayProps { snapshot: ClientSnapshot | null; api: BrowserApi; ipc: TrayIpc; connected?: boolean; sessionEnded?: boolean; activity?: ActivityEntry[]; ops?: ReadonlySet<string>;
   /** Fetches the snapshot until the row an action was taken on has left it. */
   onRefresh?: (item: { id: string; since: number }) => void;
   /** How long an accepted row stays Done before its button works again. */
-  settleMs?: number }
+  settleMs?: number;
+  /** The app's own update state (ADR 0034). */
+  appUpdate?: TrayAppUpdate }
 /** One short verb per row, as on the board; the full label stays in the tooltip. */
 export function rowLabel(label: string): string {
   const short = shortActionLabel(label);
@@ -83,7 +85,7 @@ export async function dismissTray(closeMenus: () => void, hide: () => Promise<un
   try { await hide(); }
   catch (error) { report(error instanceof Error ? error.message : "Could not hide tray"); }
 }
-export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = false, activity = [], ops = new Set(), onRefresh, settleMs = SETTLE_MS }: TrayProps) {
+export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = false, activity = [], ops = new Set(), onRefresh, settleMs = SETTLE_MS, appUpdate = null }: TrayProps) {
   const root = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -91,7 +93,10 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
   const [strategiesOpen, setStrategiesOpen] = useState(false);
   const [login, setLogin] = useState<boolean | null>(null);
   const strip = useRef<HTMLElement>(null);
-  const model = snapshot && trayModel(snapshot, activity);
+  const model = snapshot && trayModel(snapshot, activity, appUpdate);
+  // The app's own update does not need the service (ADR 0034): with no snapshot the row still shows,
+  // and opens the window, whose page offers the update while the service is down.
+  const update = model ? model.update : trayUpdate(undefined, appUpdate);
   // Read by a settling row's timer, which outlives the render that started it.
   const rows = useRef(snapshot?.attention);
   rows.current = snapshot?.attention;
@@ -198,6 +203,7 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
     return () => observer?.disconnect();
   }, [stripData]);
   const navigate = (route: string) => (event: JSX.TargetedMouseEvent<HTMLAnchorElement>) => { event.preventDefault(); act(() => ipc.open(route)); };
+  const updateRow = update && <TextAction className="tray-waiting" href={appHref(update.route)} onClick={navigate(update.route)}><TrayStatusGlyph status={update}/><span className="tray-grow">{update.label}</span><span className="tray-chevron"><Icon name="chevron-right" /></span></TextAction>;
   // An action that asks first runs only after the person confirms it; the dialog starts on Cancel.
   const perform = (action: Action, row: AttentionItem) => {
     const item = row.id, key = `${row.id}:${row.since}`;
@@ -278,6 +284,7 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
       {model && <div className="tray-policy">{model.policy}</div>}
     </section>
     {snapshot?.pause && <div className="tray-paused" role="status"><Icon name="pause" /><span className="tray-grow"><strong>Delegation paused</strong><span className="tray-reason">New work waits {snapshot.pause.until === null ? "until you resume" : `until ${timeOnly(snapshot.pause.until)}`}{!!model?.waiting && ` · ${model.waiting} ${model.waiting === 1 ? "task" : "tasks"} waiting`}</span></span><Button size="sm" busy={busy} disabled={sessionEnded} onClick={() => act(() => api.call("delegation.resume", {}))}>Resume</Button></div>}
+    {!model && updateRow}
     {sessionEnded ? <p className="tray-notice" role="alert">Session ended. Run pacer open.</p> : !snapshot ? <Skeleton layout="rows" label="Connecting to pacer…" /> : !connected && <p className="tray-notice" role="status">Reconnecting…</p>}
     {model && <>
       <nav className="tray-counts" aria-label="Task counts">{[
@@ -287,7 +294,8 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
         { n: model.done, label: "done today", route: "/tasks" },
       ].map(cell => <TextAction key={cell.label} className="tray-count" title={`${cell.n} ${cell.label}`} aria-label={`${cell.n} ${cell.label}`} href={appHref(cell.route)} onClick={navigate(cell.route)}><b className={!cell.n ? "tray-muted" : cell.warn ? "tray-idle" : undefined}>{cell.n}</b><span>{cell.label}</span></TextAction>)}</nav>
       {/* Update status sits above the fold: it can need action before the task lists. */}
-      {model.update && <TextAction className="tray-waiting" href={appHref(model.update.route)} onClick={navigate(model.update.route)}><TrayStatusGlyph status={model.update}/><span className="tray-grow">{model.update.label}</span><span className="tray-chevron"><Icon name="chevron-right" /></span></TextAction>}
+      {updateRow}
+
       {model.attention.length ? <section className="tray-section" aria-label="Needs you"><div className="tray-section-heading"><SectionHeading className="tray-attention-heading">Needs you</SectionHeading><TextAction href={appHref("/needs-you")} onClick={navigate("/needs-you")}>All {model.needsCount} in Needs you</TextAction></div>
         {model.attention.slice(0, 3).map(item => {
           const proposed = primaryAction(item.actions);

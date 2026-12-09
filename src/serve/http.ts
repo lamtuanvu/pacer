@@ -22,7 +22,7 @@ import { configuredNativeServices } from "../update/desktop/native-provider";
 import type { PairedNativeBootstrap } from "../update/desktop/native-paired-bootstrap";
 import { bindDesktopUpdateRuntime, createDesktopUpdateRuntime } from "../update/desktop/service";
 import { reconcileAdmissionSync } from "../update/desktop/admission";
-import { selfCommand, superviseTasks } from "../tasks/api";
+import { resumeAtStart, selfCommand, superviseTasks } from "../tasks/api";
 import type { SpawnRunner } from "../tasks/api";
 import { reconcileTaskJson } from "../tasks/store";
 import { startHealthListener } from "./health-listener";
@@ -56,7 +56,7 @@ import { DEFAULT_PORT } from "./constants";
 import { publishOwnPorts, registerOwnPort } from "./own-ports";
 import { writeJsonAtomic, sweepAtomicWriteTmps } from "../fsutil";
 import { sweepUsageState } from "../plugins/usage-state";
-import { pruneOrphanUsageStores } from "../usage/store";
+import { pruneLedger, removeLegacyUsageStore } from "../usage/ledger-lifecycle";
 import { backgroundWorkerEntryURL, supervisionWorkerEntryURL } from "./worker-location";
 import { startCanvasChecks } from "../canvas/check-schedule";
 export { DEFAULT_PORT } from "./constants";
@@ -89,10 +89,10 @@ export function startServer(
   void sweepUsageState(initialCtx.pacerHome);
   sweepAtomicWriteTmps(initialCtx.pacerHome);
   sweepLedgerTmps(initialCtx);
-  // Drop usage-store files whose evidence identity no strategy under the home still has.
-  try {
-    pruneOrphanUsageStores(initialCtx);
-  } catch { /* A missing strategy on a brand-new home is fine; the first edit seeds accounts. */ }
+  // The pre-ledger usage store is gone, and ledger files no account reads age out.
+  // Each on its own: an old file that cannot be deleted must not stop the prune, on this start or the next.
+  try { removeLegacyUsageStore(initialCtx); } catch { /* retried at the next start */ }
+  try { pruneLedger({ ...initialCtx, now: Date.now() / 1000 }); } catch { /* A missing strategy on a brand-new home is fine; the first edit seeds accounts. */ }
   const token = ensureToken(initialCtx);
   reconcileAdmissionSync(initialCtx);
   // Ensure dispatch + workflow schemas before core-ready / listeners: recoverOrphanTurns
@@ -103,6 +103,8 @@ export function startServer(
   // Start-up: revoke orphan prg_ grants and settle live turns with no process (API-5b).
   // recoverOrphanTurns yields before any writer so this never blocks listener bind.
   void recoverOrphanTurns(initialCtx).catch(() => { /* recovery is best-effort */ });
+  // Resume work paused for an update or left without a live agent by a crash (ADR 0034 decision 7).
+  setTimeout(() => { void resumeAtStart(getCtx(), opts.opDeps?.spawnRunner).catch(() => { /* the sweep retries */ }); }, 0);
   // Phase 7: re-sync plugin workflows after listen — never on the synchronous start-up path
   // (test/sqlite-startup-contention.test.ts; no new sync SQLite writes before bind).
   // setTimeout(0) (not a microtask) so bind/return finish first; sync itself uses

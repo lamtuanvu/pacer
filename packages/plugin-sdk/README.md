@@ -163,7 +163,7 @@ Cancellation revokes access; cleanup can outlast the public timeout and must
 settle before host resources are reused. Negotiated result chunking preserves
 large rich readings without enlarging the ordinary stdio line limit.
 
-Use host-derived `resources.claudeFiles`/`resources.codexSessions`; do not discover
+Use host-derived `resources.codexSessions` (the host no longer sends `resources.claudeFiles`: Claude Code sessions report their own usage); do not discover
 ambient homes, credentials or executables inside a reader. The host issues store
 keys and command descriptors, so a new provider needing resources must first have
 that host contract reviewed. Manifest declarations, grants and call descriptors

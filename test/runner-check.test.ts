@@ -1,6 +1,6 @@
 import { withVersionFixtures } from "./planner-detect-fixtures";
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkRunner, readRunnerCheck, type RunnerCheckDeps } from "../src/core/runner-check";
 import { runTestTask } from "../src/endpoints/test-task";
@@ -30,8 +30,9 @@ for (const session of ["headless", "interactive"]) test(`Claude ${session} readi
   });
   expect(job.state).toBe("passed");
   expect(job.steps[2]).toMatchObject({state: "passed", detail: "Weekly window · 94% used"});
-  expect(existsSync(join(ctx.pacerHome, "cache/claude-rate-limits.work.json"))).toBe(true);
-  expect(existsSync(join(ctx.pacerHome, "cache/claude-rate-limits.json"))).toBe(false);
+  // Filed once, under the named account's folder; no per-account cache file.
+  expect(readdirSync(join(ctx.pacerHome, "usage", "claude"))).toHaveLength(1);
+  expect(existsSync(join(ctx.pacerHome, "cache/claude-rate-limits.work.json"))).toBe(false);
 });
 
 function setup() {
