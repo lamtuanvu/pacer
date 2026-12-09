@@ -110,7 +110,6 @@ export async function signFixtureBundle(app: string, entitlement: string, run: (
   // Sleep or a long build can relock the keychain; codesign then reports an internal error.
   if (signer?.password) await run(["/usr/bin/security", "unlock-keychain", "-p", signer.password, signer.keychain]);
   for (const [file, identifier, extra] of [
-    ...(existsSync(join(app, "Contents/Frameworks/libpacer-native.dylib")) ? [[join(app, "Contents/Frameworks/libpacer-native.dylib"), FIXTURE_IDENTIFIERS.nativeShim, []] as const] : []),
     ...(paired ? [[core, FIXTURE_IDENTIFIERS.cli, signer ? [] : ["--entitlements", entitlement]] as const] : []),
     [join(resources, "pacer"), FIXTURE_IDENTIFIERS.cli, signer || paired ? [] : ["--entitlements", entitlement]],
     ...(existsSync(permission) ? [[permission, "dev.pacer.permission-setup", []] as const] : []),
