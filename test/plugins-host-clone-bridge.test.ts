@@ -8,7 +8,7 @@ import { loadStrategy } from "../src/config/strategy";
 import { hostFingerprint } from "../src/plugins/host-drift";
 import { controlDir } from "../src/remote/ssh";
 import { fakeCtx, realRun, folderPlugins } from "./helpers";
-import { releaseReservation, reserveIdle } from "../src/update/desktop/admission";
+import { releaseReservation, reserveIdle } from "../src/tasks/admission";
 
 test("host clone grant pins one fixed SSH effect and preserves uncertain completion", async () => {
   const home = mkdtempSync(join(tmpdir(), "pacer-host-clone-bridge-"));

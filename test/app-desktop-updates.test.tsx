@@ -7,7 +7,7 @@ import { DesktopUpdate, UpdatesSection } from "../app/src/screens/settings/Updat
 import { desktopStatus } from "./fixtures/desktop-update/status";
 import { createActionRunner } from "../app/src/data/actions";
 import { ApiError } from "../app/src/data/api";
-import type { UpdateStatus } from "../src/update/desktop/types";
+import type { UpdateStatus } from "../src/update/desktop-status";
 const api = { call: async <T,>() => ({} as T), hello: async () => ({ protocol: "3.0.0", pacer: "0.2.3", ops: [], events: [] }), snapshot: async () => ({ protocol: "3.0.0", seq: 0, snapshot: emptySnapshot() }) };
 const render = (status: UpdateStatus, ops = status.actions.map(action => `desktop.update.${action}`), connected = true) => renderToString(<TaskContext.Provider value={{ api, state: { ...initialState(), connected, features: { readModel: true, ops: new Set(ops) }, snapshot: { ...emptySnapshot(), desktopUpdates: [status] } } }}><DesktopUpdate status={status}/></TaskContext.Provider>);
 test("an unchecked desktop says Not checked yet once visibly, not in both the pill and the muted line", () => {

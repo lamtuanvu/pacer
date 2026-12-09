@@ -1,7 +1,7 @@
 export { httpStatus, toApiError, rpcError, type ApiErrorCode, type ApiErrorBody } from "./errors";
 import pkg from "../../package.json";
 import { opNames } from "./ops";
-import { coreBuildDescriptor } from "../update/desktop/build-identity";
+import { coreBuildDescriptor } from "../update/build-identity";
 
 export const PROTOCOL_VERSION = "3.0.0";
 

@@ -4,7 +4,7 @@ import type { BundleStageResource, CallAuthority } from "./authority";
 import { HOST_RUNNER_METHODS, type HostRunnerRunInput } from "./host-runner-protocol";
 import { consumePersistedFetch, validatePersistedFetch, type PersistedFetchGrant } from "./fetch-issuer";
 import { issueRemotePreflight, type RemotePreflightReceipt } from "./remote-preflight";
-import { beginWorkSync, finishWorkSync } from "../update/desktop/admission";
+import { beginWorkSync, finishWorkSync } from "../tasks/admission";
 
 const MAX_SESSIONS_PER_CALL = 4;
 const MAX_ISSUED_SESSIONS_PER_CALL = 64;

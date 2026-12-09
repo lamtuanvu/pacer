@@ -1,5 +1,5 @@
 import { compareVersions, currentVersion } from "../update/version";
-import { signalSameProcess, type ProcessIdentity } from "../update/desktop/process-identity";
+import { signalSameProcess, type ProcessIdentity } from "./process-identity";
 import { runningWork, workCounts } from "../service/running-work";
 import { listTasksWhere, readTask, updateTask } from "./store";
 import { HANDOVER_PROTOCOL, HANDOVER_SIGNAL } from "./handover";

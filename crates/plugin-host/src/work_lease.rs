@@ -1,4 +1,4 @@
-//! Shared desktop-update admission rows (mirror of `src/update/desktop/admission.ts`).
+//! Shared desktop-update admission rows (mirror of `src/tasks/admission.ts`).
 //! SQLite's stable inode and transaction own the lock, matching the TS
 //! coordinator; ambiguous detached work remains pending. This shadows the TS
 //! `begin*WorkSync` family until the P4d cutover, so TypeScript remains the
@@ -17,7 +17,7 @@ use std::{
 };
 
 /// Blocker kind matching the TS admission schema exactly
-/// (`BlockerKind` in `src/update/desktop/types.ts`).
+/// (`Blocker` in `src/update/desktop-status.ts`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockerKind {
     Task,

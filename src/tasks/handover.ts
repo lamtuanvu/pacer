@@ -1,5 +1,5 @@
-import { beginWorkSync, claimWorkSync, finishWorkSync, maintenanceReserved, markRunSurvivorsSync, markSurvivorSync } from "../update/desktop/admission";
-import { ownProcessIdentity, sameProcess } from "../update/desktop/process-identity";
+import { beginWorkSync, claimWorkSync, finishWorkSync, maintenanceReserved } from "./admission";
+import { ownProcessIdentity, sameProcess } from "./process-identity";
 import { currentVersion } from "../update/version";
 import { readTask, updateTask, withTaskLock } from "./store";
 import type { RunRef } from "./types";
@@ -62,17 +62,7 @@ export function advertiseHandover(ctx: Ctx, taskId: string, run: RunRef): boolea
   });
   const ok = !!t.handover && t.handover.state === undefined && sameProcess(t.handover.identity, identity);
   advertised = ok ? { taskId, dir: run.dir } : undefined;
-  if (ok) markHandoverSurvivors(ctx, run.dir);
   return ok;
-}
-
-/** This runner's leases and its run's session lease survive a desktop update (ADR 2026-11-25). */
-function markHandoverSurvivors(ctx: Ctx, dir: string): void {
-  try {
-    if (runnerLease) markSurvivorSync(ctx, runnerLease);
-    if (attemptLease) markSurvivorSync(ctx, attemptLease);
-    markRunSurvivorsSync(ctx, dir);
-  } catch { /* best effort: unmarked leases keep blocking desktop updates */ }
 }
 
 /** Leave the eligible state: drop this runner's own advertisement and any pending request. */

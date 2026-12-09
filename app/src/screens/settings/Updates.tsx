@@ -3,7 +3,7 @@ import { ImmediateSave } from "../../ds/ImmediateSave";
 import { ImmediateSetting } from "./ImmediateSetting";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { Checkbox, Disclosure, Switch } from "../../ds/Controls";
-import type { UpdateStatus } from "../../../../src/update/desktop/types";
+import type { UpdateStatus } from "../../../../src/update/desktop-status";
 import { desktopUpdateView, desktopUpdateFeedback, desktopAdoptionConfirmation, updateIntent, type DesktopAction } from "../../../../src/view-model/updates";
 import { useActions } from "../../data/action-context";
 import { Button, ButtonLink, TextAction } from "../../ds/Button";

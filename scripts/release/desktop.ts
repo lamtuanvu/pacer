@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { parsePlistDictionary } from "../../src/service";
 import { assetFile, parseManifest, parseSha256Sums, sha256Hex } from "../../src/update/manifest";
 import { isVersion } from "../../src/update/version";
-import { FIXTURE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
+import { FIXTURE_IDENTIFIERS } from "../../src/install/bundle-identity";
 
 /** Release staging keeps the release identifier; only the live fixture builder passes the fixture one. */
 export type StageBundleId = "dev.pacer.desktop" | "dev.pacer.desktop.fixture";

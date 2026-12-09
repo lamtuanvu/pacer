@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
-import { signerRequirement, type SignerPins } from "../../src/update/desktop/signer-requirement";
+import { signerRequirement, type SignerPins } from "../../src/update/signer-requirement";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { parsePlistDictionary } from "../../src/service";
 import { verifyDesktopExecutable, verifyNativeLibrary } from "./desktop";
-import { verifyPairBinding } from "../../src/update/desktop/build-identity";
+import { verifyPairBinding } from "../../src/update/build-identity";
 import { validateDesktopTar } from "./desktop-tar";
 import type { DesktopArch, VerifiedDesktopApp } from "./desktop-feed";
 

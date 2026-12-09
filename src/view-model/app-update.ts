@@ -1,5 +1,5 @@
 import type { Status } from "./words";
-import type { UpdateStatus } from "../update/desktop/types";
+import type { UpdateStatus } from "../update/desktop-status";
 import { desktopUpdateIndicator } from "./updates";
 
 /** The desktop app's own update state (ADR 0034), as its `app_update_state` command returns it. */

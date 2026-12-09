@@ -1,4 +1,4 @@
-import { processIdentity, sameProcess, type ProcessIdentity } from "../update/desktop/process-identity";
+import { processIdentity, sameProcess, type ProcessIdentity } from "../tasks/process-identity";
 import type { Ctx } from "../types";
 
 export type TerminalReach = { kind: "orca"; handle: string; paneKey?: string } | { kind: "tmux"; pane: string } | { kind: "uncontrolled" };

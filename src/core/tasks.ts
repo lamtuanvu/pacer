@@ -1,5 +1,5 @@
 import { directInputAvailable, sendDirectInput } from "../session/send";
-import { beginWorkSync, finishUnlaunchedWorkSync, validatePendingWorkSync } from "../update/desktop/admission";
+import { beginWorkSync, finishUnlaunchedWorkSync, validatePendingWorkSync } from "../tasks/admission";
 import { resolvePolicyRepo } from "./project-policy";
 import { taskDiff } from "../tasks/diff";
 import { taskTitle } from "./short-title";

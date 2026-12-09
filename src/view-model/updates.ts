@@ -1,4 +1,4 @@
-import type { UpdateStatus } from "../update/desktop/types";
+import type { UpdateStatus } from "../update/desktop-status";
 import type { Status } from "./words";
 
 export type DesktopAction = Exclude<UpdateStatus["actions"][number], "retry">;

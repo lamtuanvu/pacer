@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import { handoverCandidates, triggerHandover, upgradeSummary } from "../src/tasks/handover-service";
 import { runningWork, runningWorkLines, workCounts } from "../src/service/running-work";
-import { processIdentity } from "../src/update/desktop/process-identity";
+import { processIdentity } from "../src/tasks/process-identity";
 import { currentVersion } from "../src/update/version";
 import type { RunnerHandover } from "../src/tasks/types";
 import { fakeCtx, tmpDir } from "./helpers";

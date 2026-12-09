@@ -7,7 +7,7 @@ import { currentVersion } from "../update/version";
 import type { Ctx } from "../types";
 import { CORE_RESTARTING, isCoreRestartingError, retryOnCoreRestart } from "./core-restarting";
 export { CORE_RESTARTING, isCoreRestartingError, retryOnCoreRestart } from "./core-restarting";
-import type { NativeFixture } from "../update/desktop/native-fixture";
+import type { NativeFixture } from "./native-fixture";
 
 export const UPGRADE_CLI_REFUSAL = "upgrades are not allowed from a delegated task";
 export interface UpgradeDeps { fetch?: (url: string, init?: RequestInit) => Promise<Response>; sleep?: (ms: number) => Promise<void>; healthTimeoutMs?: number; handoverTimeoutMs?: number; expectedPid?: number | null }

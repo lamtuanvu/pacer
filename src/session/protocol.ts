@@ -3,7 +3,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { compareVersions, currentVersion, isVersion } from "../update/version";
-import type { ProcessIdentity } from "../update/desktop/process-identity";
+import type { ProcessIdentity } from "../tasks/process-identity";
 
 /** The hello frame itself keeps v: 1 for older hosts. 1.2 has no controller (ADR 0023). */
 export const SESSION_PROTOCOL: readonly [number, number] = [1, 2];

@@ -32,7 +32,6 @@ import { desktopUpdateOps } from "./ops-desktop-update";
 import { desktopReconciliationOps } from "./ops-desktop-reconciliation";
 import { captureBroker } from "../desktop/capture-broker";
 import { desktopOps } from "./ops-desktop";
-import type { DesktopUpdateRuntime } from "../update/desktop/service";
 import { resolvePolicyRepoInput } from "../core/project-policy";
 import * as projectStrategies from "../core/project-strategies";
 import { pruneTasks, restoreTask } from "../tasks/retention";
@@ -114,7 +113,6 @@ export interface OpDeps {
   /** Set only by the running service for a request it answers. It holds the one plugin host that plugin tools run on. */
   inService?: true;
   usageRefreshDone?: () => Promise<void>;
-  desktopUpdates?: DesktopUpdateRuntime;
   onboardingRoute?: import("../onboarding/try").TryDeps["route"];
   snapshotProbe?: boolean;
   terminalPresetsOnly?: boolean;
@@ -446,14 +444,13 @@ export const OPS: Record<string, OpDef> = {
     return { held };
   } }),
   "service.handover": op({ description: "After an upgrade, ask older runners to hand their live attempts to this service's version. Waits up to wait_s seconds (default and maximum 60) and returns counts. Owner-only; refused for delegated callers.", params: z.object({wait_s: z.number().int().min(0).max(60).optional()}), handler: async (ctx, p) => {
-    // While a desktop update can still roll back, or any reservation still refuses new work, signal
-    // nothing: the update's commit (after release) or the caller's next try hands over (ADR 2026-11-25).
-    if ((await import("../update/desktop/store")).desktopTransactionOpen(ctx) || (await import("../update/desktop/admission")).admissionReserved(ctx)) {
+    // While a reservation still refuses new work, signal nothing: the caller's next try hands over.
+    if ((await import("../tasks/admission")).admissionReserved(ctx)) {
       const w = await runningWork(ctx), c = workCounts(w);
       return {pacer: w.pacer, tasks: c.tasks, sessions: c.sessions, handed_over: 0, kept_on_previous_runner: 0, deferred: true,
         summary: "A desktop update is still finishing; running work hands over when it commits."};
     }
-    const fixture = (await import("../update/desktop/native-fixture")).compiledNativeFixture();
+    const fixture = (await import("../service/native-fixture")).compiledNativeFixture();
     const r = await (await import("../service/upgrade")).recoverFixtureHandover(ctx.pacerHome, fixture,
       () => sharedHandover(() => triggerHandover(ctx, {waitMs: (p.wait_s ?? 60) * 1000})));
     return {pacer: r.pacer, tasks: r.tasks, sessions: r.sessions, handed_over: r.handedOver, kept_on_previous_runner: r.keptOnPreviousRunner, summary: r.summary};

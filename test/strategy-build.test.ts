@@ -3,7 +3,7 @@ import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fakeCtx} from './helpers';
 import {build} from '../src/strategy/launcher';
-import {reserveIdle} from '../src/update/desktop/admission';
+import {reserveIdle} from '../src/tasks/admission';
 test('any planner opens through terminal with a prompt and safe paths',async()=>{
  const ctx=fakeCtx(), cursor=join(ctx.home,"cursor-agent");
  writeFileSync(cursor,"#!/bin/sh\necho 2026.11.30-6facbbb\n",{mode:0o755});

@@ -1,4 +1,4 @@
-import { beginWorkSync, attachRunEvidenceSync, finishWorkSync } from "../update/desktop/admission";
+import { beginWorkSync, attachRunEvidenceSync, finishWorkSync } from "../tasks/admission";
 import { randomBytes, createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
@@ -8,7 +8,7 @@ import type { RunIO } from "./io";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, openSync, readSync, closeSync, chmodSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { killTree } from "../exec/process";
-import type { ProcessIdentity } from "../update/desktop/process-identity";
+import type { ProcessIdentity } from "../tasks/process-identity";
 import { withUmask } from "../exec/login-env";
 import { WRAPPER_SH } from "./wrapper";
 import { makeCtx } from "../ctx";
@@ -174,7 +174,7 @@ export async function stopRun(dir: string, o: { graceMs?: number; sleep?: (ms: n
     await sleep(50);
   }
   if (o.expectedIdentities) {
-    const { processIdentity, sameProcess, signalSameProcess } = await import("../update/desktop/process-identity");
+    const { processIdentity, sameProcess, signalSameProcess } = await import("../tasks/process-identity");
     const { host, child } = o.expectedIdentities;
     const matches = () => num(join(dir, "pid")) === host.pid && num(join(dir, "child")) === child.pid &&
       sameProcess(processIdentity(host.pid), host) && sameProcess(processIdentity(child.pid), child);

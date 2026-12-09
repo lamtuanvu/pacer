@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { z } from "zod";
 import { compareVersions } from "../../src/update/version";
 import { verifyProductionArchive, verifyProductionDiskImage } from "./desktop-verify";
-import { validSignerPins, type SignerPins } from "../../src/update/desktop/signer-requirement";
-import { FIXTURE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
+import { validSignerPins, type SignerPins } from "../../src/update/signer-requirement";
+import { FIXTURE_IDENTIFIERS } from "../../src/install/bundle-identity";
 import { isNightlyVersion } from "./nightly";
 
 /** The desktop update channels. Each has one feed file on the `desktop-updates` branch and one compiled feed URL. */

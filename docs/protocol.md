@@ -3871,7 +3871,7 @@ Params JSON Schema:
 
 ### `desktop.update.adopt`
 
-Explicitly transfer the inspected attached service registration to this desktop bundled CLI when idle.
+Retired: service adoption is replaced by Use the app's service in the desktop app. Always fails with not_allowed; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -3905,7 +3905,7 @@ Params JSON Schema:
 
 ### `desktop.update.adoptCancel`
 
-Cancel a waiting service adoption using its adoption revision before reservation.
+Retired: service adoption is replaced by Use the app's service in the desktop app. Always fails with not_allowed; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -3939,7 +3939,7 @@ Params JSON Schema:
 
 ### `desktop.update.cancel`
 
-Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
+Retired: the desktop app manages its own updates. Always fails with not_allowed; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -3973,7 +3973,7 @@ Params JSON Schema:
 
 ### `desktop.update.check`
 
-Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
+Retired: the desktop app manages its own updates. Always fails with not_allowed; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -4007,7 +4007,7 @@ Params JSON Schema:
 
 ### `desktop.update.configure`
 
-Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
+Retired: the desktop app manages its own updates. Always fails with not_allowed; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -4045,7 +4045,7 @@ Params JSON Schema:
 
 ### `desktop.update.download`
 
-Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
+Retired: the desktop app manages its own updates. Always fails with not_allowed; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -4079,7 +4079,7 @@ Params JSON Schema:
 
 ### `desktop.update.restart`
 
-Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
+Retired: the desktop app manages its own updates. Always fails with not_allowed; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -4118,7 +4118,7 @@ Params JSON Schema:
 
 ### `desktop.update.status`
 
-Read a registered desktop installation's update status. The desktop app manages its own updates: the phase is idle with no update actions unless an older version's updater is still finishing its install. An app older than this service sees phase error with no actions, and the error's hint says where to get the latest app.
+Retired: the desktop app manages its own updates. Always returns an idle status with no actions for the requested installation; its error (app_managed) says where updates are now and how to get the latest app. Removed in the next protocol major.
 
 Params JSON Schema:
 

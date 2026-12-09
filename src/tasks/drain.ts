@@ -4,7 +4,7 @@ import { authorizeRoute } from "./policy-route";
 import { policySummary } from "../plugins/policy";
 import { CoreError } from "../core/errors";
 import { getWork, pendingDependencies } from "../dispatch/work";
-import { beginWorkSync, finishWorkSync, finishUnlaunchedWorkSync } from "../update/desktop/admission";
+import { beginWorkSync, finishWorkSync, finishUnlaunchedWorkSync } from "./admission";
 import { executorExclusion } from "../executors/availability";
 import { PROJECT_STRATEGIES_LOCK } from "../config/project-strategies";
 import { requireProjectExecutor } from "../core/project-policy";
