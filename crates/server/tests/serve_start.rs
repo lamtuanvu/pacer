@@ -40,7 +40,10 @@ async fn serve_child() {
     // A core that never announces: the front door keeps its listener up and retries it.
     let core = vec!["/bin/sh".into(), "-c".into(), "sleep 30".into()];
     let env = HashMap::from([
-        ("PACER_HOME".to_string(), home.to_string_lossy().into_owned()),
+        (
+            "PACER_HOME".to_string(),
+            home.to_string_lossy().into_owned(),
+        ),
         ("PATH".to_string(), "/usr/bin:/bin".to_string()),
     ]);
     let serve = tokio::spawn(pacer_server::run_serve(
@@ -51,7 +54,15 @@ async fn serve_child() {
         vec!["serve".into()],
     ));
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(!serve.is_finished(), "serve exited at start: {:?}", serve.await);
-    assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_ok());
+    assert!(
+        !serve.is_finished(),
+        "serve exited at start: {:?}",
+        serve.await
+    );
+    assert!(
+        tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_ok()
+    );
     serve.abort();
 }
