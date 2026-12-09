@@ -665,17 +665,11 @@ mod service_restart_tests {
             assert!(page.allows_shell_action(ShellAction::InstallLatest), "{state}");
             assert!(page.allows_shell_action(ShellAction::Download), "{state}");
         }
-        for state in ["stuck", "protocol", "foreign", "outdatedService", "sessionExpired", "unavailable", "startFailed", "takeoverFailed", "install"] {
+        for state in ["stuck", "protocol", "foreign", "outdatedService", "sessionExpired", "unavailable", "startFailed", "install"] {
             assert!(SERVICE_FAILURE_PAGES.contains(&state), "{state}");
         }
-        // The previous updater's progress pages offer the download, never a second update.
-        for state in DOWNLOAD_ONLY_PAGES {
-            page.shell_state(state);
-            assert!(page.allows_shell_action(ShellAction::Download), "{state}");
-            assert!(!page.allows_shell_action(ShellAction::InstallLatest), "{state}");
-        }
         // Pages that are not failures keep their own actions only.
-        for state in ["starting", "welcome", "consent", "existing", "relink", "permission", "takeover", "takeoverProgress"] {
+        for state in ["starting", "welcome", "consent", "existing", "relink", "permission", "takeover", "installing", "rollingBack"] {
             page.shell_state(state);
             assert!(!page.allows_shell_action(ShellAction::InstallLatest), "{state}");
             assert!(!page.allows_shell_action(ShellAction::Download), "{state}");
@@ -818,7 +812,7 @@ pub const LATEST_RELEASE_URL: &str = "https://github.com/lamtuanvu/pacer/release
 
 /// Bundled pages shown when the service is down, unusable or not this app's. Each offers
 /// the app's own update and the download, which need no service (ADR 0034 decision 4).
-pub const SERVICE_FAILURE_PAGES: [&str; 13] = [
+pub const SERVICE_FAILURE_PAGES: [&str; 12] = [
     "stuck",
     "unavailable",
     "startFailed",
@@ -830,15 +824,9 @@ pub const SERVICE_FAILURE_PAGES: [&str; 13] = [
     "unverifiedService",
     "foreign",
     "incomplete",
-    // The takeover could not put the previous service back; it holds the app until a fix ships.
-    "takeoverFailed",
     // The command-line tool is missing.
     "install",
 ];
-
-/// The previous updater's progress pages, which an older service can still show. An update is
-/// not started under a step that may still be running, but the download is always offered.
-pub const DOWNLOAD_ONLY_PAGES: [&str; 2] = ["installing", "rollingBack"];
 
 
 /// No maintenance holds an update or the app's own lifecycle longer than this, even while
@@ -920,8 +908,6 @@ impl MainPage {
             | (Some("stuck"),ShellAction::RetryService))
             || (matches!(action, ShellAction::Download | ShellAction::InstallLatest)
                 && self.shell_state.as_deref().is_some_and(|page| SERVICE_FAILURE_PAGES.contains(&page)))
-            || (action == ShellAction::Download
-                && self.shell_state.as_deref().is_some_and(|page| DOWNLOAD_ONLY_PAGES.contains(&page)))
     }
     pub fn in_shell_state(&self, state: &str) -> bool { self.shell_state.as_deref()==Some(state) }
     pub fn takeover_page(&self) -> Option<TakeoverPage> {
