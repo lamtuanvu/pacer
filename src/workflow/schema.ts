@@ -22,6 +22,9 @@ export interface AgentStep {
   /** When false, the step never creates or uses the run branch. When true, it always does.
    *  When omitted, kinds that edit the tree do; research/docs/unfamiliar-code do not. */
   code?: boolean;
+  /** `person`: the step's work, parked for review, is accepted, rejected or sent back by the person only. The orchestrator is not woken to
+   *  review it, and its run grant, planners and executors are refused (choosing a design variant, say). Only meaningful on a code step. */
+  review?: "person";
   /** Tool routing for agent-driven tests (D9): matched against a runner `tools` list. */
   needs?: EvidenceNeed[];
   prompt: string;
@@ -34,14 +37,17 @@ export interface HumanStep {
   decision?: "must" | "auto";
   /** When set, an approving answer records a `publish_approved` decision (validator requires `must`). */
   approves?: "publish";
-  question: { text: string; kind: "single" | "text" | "yes_no" | "approve_revise"; options?: string[] };
+  /** `link.canvas` names a canvas project (`cnv_...`, templates allowed) the question points at; the frame only carries it. */
+  question: { text: string; kind: "single" | "text" | "yes_no" | "approve_revise"; options?: string[]; link?: { canvas: string } };
 }
 
 export interface FanoutStep {
   type: "fanout";
   branches: string[];
   each: AgentStep;
-  join: "all" | "any" | { quorum: number };
+  /** `settled` waits until no branch is running or starting; it fails only when every branch failed, and lists the failed ones in the join result.
+   *  A branch the person rejects at review is settled as failed (no retry or skip is owed). */
+  join: "all" | "any" | "settled" | { quorum: number };
 }
 
 export interface ChooseWorkflowStep {
@@ -123,6 +129,7 @@ const agentStepSchema = z.strictObject({
   interactive: z.boolean().optional(),
   difficulty: z.enum(["simple", "standard", "complex"]).optional(),
   code: z.boolean().optional(),
+  review: z.literal("person").optional(),
   needs: evidenceNeeds.optional(),
   prompt: z.string().min(1),
   result: stepResultSchema.optional(),
@@ -143,6 +150,7 @@ const humanStepSchema = z.strictObject({
     text: z.string().min(1),
     kind: z.enum(["single", "text", "yes_no", "approve_revise"]),
     options: z.array(z.string().min(1)).optional(),
+    link: z.strictObject({ canvas: z.string().min(1).max(256) }).optional(),
   }),
 });
 
@@ -152,6 +160,7 @@ const fanoutEachSchema = z.strictObject({
   kind: z.string().min(1),
   difficulty: z.enum(["simple", "standard", "complex"]).optional(),
   code: z.boolean().optional(),
+  review: z.literal("person").optional(),
   needs: evidenceNeeds.optional(),
   prompt: z.string().min(1),
   result: stepResultSchema.optional(),
@@ -161,7 +170,7 @@ const fanoutStepSchema = z.strictObject({
   type: z.literal("fanout"),
   branches: z.array(z.string().min(1)).min(1),
   each: fanoutEachSchema,
-  join: z.union([z.literal("all"), z.literal("any"), z.strictObject({ quorum: z.number().int().min(1) })]),
+  join: z.union([z.literal("all"), z.literal("any"), z.literal("settled"), z.strictObject({ quorum: z.number().int().min(1) })]),
 });
 
 const chooseWorkflowStepSchema = z.strictObject({

@@ -30,11 +30,11 @@ import { ASSET_FILE_LIMIT, BOARD_FILE_LIMIT, readBoardFile, readIndexFile, resol
 import { BOARD_STATUSES, canvasIndexSchema, type BoardEntry, type CanvasIndex } from "../canvas/schema";
 import { boardKey, forgetProjectState, projectState, scanProject, writeProjectIndex, type BoardState, type ProjectState } from "../canvas/scan";
 import {
-  bumpProject, clearApproval, closeProject, getProject, listProjects, listRevisions, openProject, readBlob, recordApproval, recordRevision,
+  bumpProject, clearApproval, closeProject, getProject, linkRunProject, listProjects, listRevisions, openProject, readBlob, recordApproval, recordRevision,
   SEND_MODES, setSendMode,
   type ProjectRow,
 } from "../canvas/store";
-import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, projectPlace, rememberCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
+import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, plannedPlace, projectPlace, rememberCheckout, taskOwnsCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
 import { forgetReports, requestReport, type ReportOptions } from "../canvas/report";
 import { dropFindings, FINDINGS_BLOCK, gateBoard, gateRefusal, listFindings, announceBoardFindings, markOverridden, projectCheckers, projectKinds, runChecks } from "../canvas/check";
@@ -46,10 +46,14 @@ import { builtReport, forgetBuilt, storeBuiltReport } from "../canvas/verify";
 import { VIEWPORT_WIDTHS } from "../canvas/report-schema";
 import { agentThread, exportThreads } from "../canvas/comments";
 import { listAttachments, publicAttachment } from "../canvas/attach";
+import { reviewContext, runOfProject, type ReviewContext } from "../canvas/run-link";
+import { getDefinition, getRun } from "../workflow/store";
 import { existingBuildRun, planBuild, BUILD_BOARDS_MAX } from "../canvas/build";
 import { startRun } from "../workflow/engine";
 import { engineDeps } from "./ops-workflow";
 import { disableKind, enableKind, listKinds, previewKind } from "../canvas/kinds";
+import { planStart, releaseFolder } from "../canvas/start";
+import { startRunForCaller } from "./ops-workflow";
 
 const COMMENTS_FILE = "comments.json";
 
@@ -131,7 +135,7 @@ export function assertCanvasPathAllowed(ctx: Ctx, path: string): void {
 }
 
 /** The operations an executor never runs: closing the person's project (its preview token, pictures and reports go with it), and removing or restoring a board. */
-const NOT_FOR_EXECUTORS = new Set(["canvas.project.close", "canvas.board.remove", "canvas.board.restore", "canvas.kind.list", "canvas.kind.enable", "canvas.kind.disable", "canvas.kind.build"]);
+const NOT_FOR_EXECUTORS = new Set(["canvas.project.close", "canvas.board.remove", "canvas.board.restore", "canvas.kind.list", "canvas.kind.enable", "canvas.kind.disable", "canvas.kind.start", "canvas.kind.build"]);
 const executorRefusal = (ctx: Ctx, name: string): void => {
   if (NOT_FOR_EXECUTORS.has(name) && (ctx.env.PACER_WORK_GRANT || isExecutorSession(ctx))) throw new CoreError("not_allowed", "PACER_ROLE=executor: closing a canvas project, removing or restoring a board, and canvas kinds are for the person and the planner.");
 };
@@ -145,6 +149,7 @@ function personOnly(name: string, params: Record<string, unknown>): string | nul
   if (name === "canvas.kind.build") return CANVAS_BUILD_REFUSAL;
   // A preview changes nothing; turning a kind on or off is the person's consent (it enables a plugin, opens its tools to planners and writes skills into their harnesses).
   if ((name === "canvas.kind.enable" && params?.preview !== true) || name === "canvas.kind.disable") return CANVAS_KIND_REFUSAL;
+  if (name === "canvas.kind.start") return CANVAS_START_REFUSAL;
   if (name === "canvas.comment.add") return "Adding a comment to a board is for the person; agents reply on an existing thread.";
   if (name === "canvas.comment.send") return "Sending comments to an agent is for the person.";
   if (name === "canvas.comment.setState" && params?.state !== "addressed") return "Resolving or reopening a comment thread is for the person; agents can only mark it addressed.";
@@ -152,6 +157,21 @@ function personOnly(name: string, params: Record<string, unknown>): string | nul
 }
 
 export const CANVAS_KIND_REFUSAL = "Turning a canvas kind on or off is for the person, in their own terminal (pacer canvas enable <kind>): it enables a plugin, lets planner sessions use its tools and installs its skill.";
+/**
+ * A run's checks need its kind's plugin. When the person turned the kind off while the run goes on, the check step is told what to turn on,
+ * instead of finding nothing to check and carrying on as if the boards passed. A project outside any run keeps the quiet answer.
+ */
+function refuseWhileKindIsOff(ctx: Ctx, project: Pick<ProjectRow, "id" | "root">): void {
+  const remembered = projectKinds(ctx, project);
+  if (!remembered.length) return;
+  const link = runOfProject(ctx, project.id);
+  const run = link ? getRun(ctx, link.runId) : null;
+  if (!run || (run.status !== "running" && run.status !== "waiting")) return;
+  const off = listKinds(ctx).find(k => remembered.includes(k.kind) && !k.enabled);
+  if (off) throw new CoreError("not_allowed", `Turn on ${off.title} first: its checks are off, and this project belongs to a run that needs them`, `pacer canvas enable ${off.kind}`);
+}
+
+export const CANVAS_START_REFUSAL = "Starting a run from a canvas kind is for the person: the run spends their agents' time. Agents inside a run never start another this way.";
 export const CANVAS_BUILD_REFUSAL = "Starting a build run from approved boards is for the person (pacer canvas build <id> <board>...): it runs a workflow on their repository.";
 export const CANVAS_URL_REPORT_REFUSAL = "Loading a built screen in a browser is for the person; agents verify a screen with the design plugin's verify tool.";
 export const CANVAS_APPROVE_REFUSAL = "Setting a board's status to approved is for the person; agent callers cannot approve.";
@@ -296,7 +316,8 @@ function scoped(access: Pick<Access, "taskId">, state: ProjectState): ProjectSta
 
 /** Opens (or reopens) the project whose folder is `folder` (a real path). Another checkout's copy, opened by a person, becomes a plain extra view. */
 function openRoot(ctx: Ctx, folder: string, chosen?: string): ProjectRow {
-  const place = projectPlace(folder);
+  // Opened from a task's worktree (by the task itself or by the person): that worktree is the task's view, and the base stays the main checkout's copy.
+  const place = projectPlace(folder, { taskCheckout: top => executorScope(ctx) !== null || taskOwnsCheckout(ctx, top) });
   const index = chosen === undefined ? readIndexFile(folder) : null;
   const name = chosen ?? (index?.ok ? index.index.name : basename(folder));
   const project = openProject(ctx, { root: place.root, repo: place.repo, relPath: place.relPath, name, commonDir: place.commonDir });
@@ -677,14 +698,20 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.project.get": op({
-    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note.",
+    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note. The person also gets run, the design run started for the project: runId, step, status, openQuestion, revisionPending, failedBranches and boardsByBranch.",
     params: z.object({ id: projectId }),
-    handler: (ctx, p) => {
+    handler: (ctx, p, deps) => {
       const access = requireProject(ctx, p.id);
       const state = scoped(access, projectState(ctx, p.id));
       const attachments = listAttachments(ctx, p.id).filter(a => seesView(access, a.view)).map(a => publicAttachment(a, ctx.now));
       // The kinds whose check plugins answer for this project: a screen shows findings only for a project one of them covers.
-      return { ...state, attachments, preview_base: previewBase(state.project), check_kinds: projectKinds(ctx, state.project) };
+      // The run this project belongs to and what its review needs: for the person, who decides on it. An agent reads run state through the run operations.
+      let run: ({ runId: string; step: string; status: string } & ReviewContext) | null = null;
+      try {
+        const link = callerParticipant(ctx, deps).id === "human" ? runOfProject(ctx, p.id) : null;
+        run = link ? { ...link, status: getRun(ctx, link.runId)?.status ?? "unknown", ...reviewContext(ctx, p.id) } : null;
+      } catch (error) { console.warn(`pacer: canvas ${p.id}: the run of this project could not be read: ${error instanceof Error ? error.message : String(error)}`); }
+      return { ...state, attachments, preview_base: previewBase(state.project), check_kinds: projectKinds(ctx, state.project), run };
     },
   }),
   "canvas.project.set": op({
@@ -856,6 +883,7 @@ export const canvasOps: Record<string, OpDef> = {
         ? scoped(access, projectState(ctx, p.id)).boards.filter(b => b.hash !== null && (p.view === undefined || b.view === p.view))
         : [boardFor(ctx, { id: p.id, board: p.board, view: p.view }).board];
       const checkers = projectCheckers(ctx, p.id).map(c => c.id);
+      if (!checkers.length) refuseWhileKindIsOff(ctx, access.project);
       if (checkers.length) {
         // A few at a time: each waits for a page and for the plugins.
         for (let i = 0; i < targets.length; i += 3) await Promise.all(targets.slice(i, i + 3).map(b => runChecks(ctx, p.id, b.id, b.view)));
@@ -886,6 +914,38 @@ export const canvasOps: Record<string, OpDef> = {
     handler: async (ctx, p, deps) => {
       assertCanvasCall(ctx, "canvas.kind.disable", p, deps);
       return { applied: true as const, ...await disableKind(ctx, p.kind) };
+    },
+  }),
+  "canvas.kind.start": op({
+    description: "Start the workflow a canvas kind offers (a design run, say) for a brief, as the person. Needs the kind turned on, otherwise not_allowed with `Turn on <title> first`. Picks the project folder `<kind>/<slug>/` in the repository (slug: the title lowercased, other characters turned into `-`, at most 48 characters; an existing or already-planned folder gets `-2`, `-3`) and names it on the first line of the run's brief. `inputs.variants` picks the workflow for a variant count the kind offers; any other input is refused. Returns run_id, the run row, the workflow, the planned project_path and the variant count. Only for the person.",
+    params: z.object({
+      kind: kindName,
+      repo: z.string().min(1).max(4096),
+      brief: z.string().min(1).max(7900),
+      title: z.string().min(1).max(120).optional(),
+      inputs: z.record(z.string().min(1).max(64), z.union([z.string().max(64), z.number()])).optional(),
+    }).strict(),
+    handler: async (ctx, p, deps) => {
+      assertCanvasCall(ctx, "canvas.kind.start", p, deps);
+      const plan = planStart(ctx, p);
+      // The kind may have been turned on in another process (`pacer canvas enable` in a terminal), whose sync of the
+      // plugin's workflows ended with it: the service syncs them before it starts the run.
+      if (!getDefinition(ctx, plan.workflow)) {
+        const { syncPluginWorkflows } = await import("../workflow/plugin-sync");
+        try { await syncPluginWorkflows(ctx, plan.kind.plugin); }
+        catch (error) { releaseFolder(plan.repo, plan.folder); throw error; }
+      }
+      let run;
+      try { run = await startRunForCaller(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, ...(p.title ? { title: p.title } : {}) }, deps); }
+      finally { releaseFolder(plan.repo, plan.folder); }
+      // The run's project is registered at once: its base is the main checkout's copy of the folder (created when the run's work is
+      // published), every step's worktree is a task view of it, and the canvas knows the run from the first step on.
+      const place = plannedPlace(plan.repo, plan.folder);
+      if (place) {
+        const project = openProject(ctx, { ...place, name: p.title ?? plan.folder.replace(/\/$/, "").split("/").at(-1)! });
+        linkRunProject(ctx, project.id, run.id);
+      }
+      return { run_id: run.id, run, kind: plan.kind.kind, workflow: plan.workflow, variants: plan.variants, project_path: plan.folder };
     },
   }),
   "canvas.kind.build": op({

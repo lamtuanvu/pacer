@@ -187,6 +187,22 @@ export function replyThread(ctx: Ctx, threadId: string, text: string, author: st
   }).immediate();
 }
 
+/** Closes open threads whose author is gone: each gets one comment from pacer saying why, and ends resolved. Their text stays. Returns the ids changed. */
+export function dismissThreads(ctx: Ctx, threadIds: string[], reason: string): string[] {
+  const db = canvasDatabase(ctx);
+  return db.transaction((): string[] => {
+    const done: string[] = [];
+    for (const id of threadIds) {
+      const cur = db.query<{ state: string }, [string]>("SELECT state FROM canvas_threads WHERE id = ?").get(id);
+      if (!cur || cur.state === "resolved") continue;
+      insertComment(db, id, "pacer", reason, ctx.now);
+      db.query("UPDATE canvas_threads SET state = 'resolved', rev = rev + 1, updated_at = ? WHERE id = ?").run(ctx.now, id);
+      done.push(id);
+    }
+    return done;
+  }).immediate();
+}
+
 /**
  * `addressed` needs the revision that addresses it; `by` is recorded as the addresser. Other states clear that
  * record. While a sent comment is not known to have reached the agent, the thread stays queued: repeating

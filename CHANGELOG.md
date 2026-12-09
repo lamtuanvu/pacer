@@ -4,6 +4,17 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- Workflow authors get three options for design runs, all optional and unused by the `pacer-dev` workflows. A fan-out may `join: settled`: it waits until no branch is running, succeeds when at least one branch succeeded, fails only when all failed, and adds `failedBranches` to the join result. A code step or fan-out `each` may say `review: person`: only the person accepts, rejects or sends back its work, and agents are refused on it (`task.review`, `dispatch.review`, `pacer review`, and skipping the parked step), with no `review_due` wake-up for the orchestrator. A `human` step's `question` may carry `link: { canvas }`, a template that must resolve to a canvas project id (otherwise the step fails to start); the question then reports `link: { canvas }` and the app shows **Open canvas**, a disabled link when the canvas is not open, and a "Revision in progress" pill while approval waits for the author to answer the comments. See [the workflow frame design](docs/specs/2026-11-19-workflow-frame-design.md).
+- `pacer canvas` commands now work for an agent under a work grant: they go to the service on the grant, which names the task. `pacer canvas wait` keeps its connection for its timeout plus 30 seconds.
+
+### Changed
+
+- Behaviour change: a step result with a required key set to `null` is now refused with `invalid_input`, so the agent sees the error and resubmits; it was accepted before.
+- Behaviour change: a run whose publish fails in a repository with no `origin` now fails with a clear message instead of asking for the approval again and looping. This also applies to `pacer-dev` runs.
+- A client that holds a work or run grant (`pwg_`, `prg_`) skips the hello call. The service still authorizes every call.
+
 ## [0.23.0] - 2026-12-09
 
 ### Added
@@ -36,6 +47,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - `pacer service restart` now starts a service that is not loaded instead of failing.
 
 ## [0.22.2] - 2026-12-09
+||||||| base
 
 ### Fixed
 
@@ -62,6 +74,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Added
 
+- Design canvas, phase 4: start a design run from a terminal. `pacer canvas start design --brief <text>` (the person's, and refused to agents) starts the design workflow in a project folder `design/<slug>/` of the repository, with `--input variants=1|2|3`; a second start with the same title gets `-2`. It needs Design turned on (`Turn on Design first`), and a check step of a run whose kind was turned off fails with that message. New operation `canvas.kind.start`; a plugin's `canvasCheck` kind may name `startVariants` (the workflow for each variant count).
+- Design canvas, phase 4, in the app: a **New design** button on the Canvas toolbar (the person's) opens a dialog with a brief, a repository, an optional name and 1 to 3 variants, and starts the design run; if Design is off the dialog says `Turn on Design first` and offers the enable step, keeping the brief. A run strip under the toolbar names each step of the run with its state in words (including `Settled` with its failed branches and `Revision in progress`) and links to the run; a branch that failed shows a slot that says so. The run view gets a **Canvas** row with **Open canvas** once the Design system step has made the project. A start now reserves its project folder at once, so two starts at the same moment get two folders; the repository is compared by its real path, and a `Project folder:` line in a brief cannot name the folder.
 - Design canvas, phase 1. A folder with a `canvas.json` is a canvas project; each board is a standalone HTML file that agents write with their usual file tools. The new **Canvas** screen shows a project's boards live, side by side with the boards that running tasks are writing in their worktrees, and keeps every board revision so you can compare and restore one. Boards run in an isolated, sandboxed preview that cannot reach pacer or your session and blocks network access to other hosts, with some gaps: a hostile board can make some browsers, Firefox in particular, connect to a host it names, and the name can carry data; and a link you open in a new tab goes wherever the board says. See the [known gaps](conformance/canvas-surface/README.md#known-gaps). Only you can approve a board: an `approved` written by an agent shows as ready. Use `pacer canvas` (`list`, `open`, `create`, `show`, `boards`, `board get|set|remove`, `revisions`, `restore`, `export`, `close`), the `canvas.*` operations and the `canvas_project` and `canvas_board` events. See [the design canvas design](docs/specs/2026-12-06-design-canvas-design.md) and [ADR 0033](docs/decisions/0033-canvas-frame.md).
 - Design canvas, phase 2: comments. Pin a comment to an element, a point or a whole board in the **Canvas** screen, with the mouse or the keyboard, then send your drafts together or turn on **Send as I write** for the project. Comments go to the agent on the board: the task that made it, resumed if it has finished, or a Claude Code, Codex, Cursor or OpenCode session that attached. With no agent, sending starts a task. Each comment shows whether it is a draft, queued, delivered, read or addressed, and comments that reach no agent show up in what needs your attention; pacer keeps trying and may repeat a comment rather than lose one. Agents reply and mark a comment addressed with the board revision that does it; only you resolve it. In a terminal, `pacer canvas` gains `comment`, `comments`, `reply`, `addressed`, `resolve`, `reopen`, `send`, `set`, `attach`, `detach` and `wait`. Agents use the new canvas MCP tools (`canvas_project_open`, `canvas_project_create`, `canvas_get`, `canvas_board_set`, `canvas_attach`, `canvas_comments_list`, `canvas_comments_wait`, `canvas_comment_reply`, `canvas_comment_addressed`). New operations: `canvas.comment.*`, `canvas.attach`, `canvas.detach` and `canvas.project.set`; new events: `canvas_comment` and `canvas_attachment`.
 - Design canvas, phase 3: layout report and board screenshot. The `canvas.board.report` operation has a pacer page that shows the project's canvas render a board out of sight and report its computed layout: for each element its selector, rectangle, colours, font, sizes, overflow, role and accessible name, as a file you or an agent can read. `pacer canvas screenshot <id> <board>` (the `canvas.board.screenshot` operation and the `canvas_board_screenshot` MCP tool) renders a board in a headless Chrome, Chromium, Edge or Brave on the machine that runs pacer, with no network, and stores a PNG; set `PACER_CANVAS_BROWSER` to use another browser. Both take a viewport and a theme, and the same board content gives the stored result. A report needs a page open on that project's canvas; without one, or without a browser, they fail with `no_renderer`.

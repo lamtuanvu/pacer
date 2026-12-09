@@ -75,6 +75,9 @@ export function canvasDatabase(ctx: Ctx): Database {
         project_id TEXT NOT NULL, board TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project_id, board));
       CREATE TABLE IF NOT EXISTS canvas_view_index(
         project_id TEXT NOT NULL, view TEXT NOT NULL, files TEXT NOT NULL, PRIMARY KEY(project_id, view));
+      -- Phase 4: the run a canvas kind started for a project (canvas.kind.start), known before any of its steps touches the project.
+      CREATE TABLE IF NOT EXISTS canvas_run_projects(
+        project_id TEXT NOT NULL, run_id TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project_id, run_id));
       -- Phase 2 tables. Unlike the phase 1 tables above, their times are unix SECONDS (ctx.now), like messaging and attention.
       CREATE TABLE IF NOT EXISTS canvas_threads(
         id TEXT PRIMARY KEY, project_id TEXT NOT NULL, view TEXT NOT NULL, file TEXT NOT NULL, board TEXT NOT NULL,
@@ -189,6 +192,23 @@ export function openProject(ctx: Ctx, input: OpenInput): ProjectRow {
       .run(id, input.root, input.repo, input.relPath, input.name, newToken(), Date.now(), commonDir);
     return toProject(db.query<RawProject, [string]>("SELECT * FROM canvas_projects WHERE id = ?").get(id)!);
   }).immediate();
+}
+
+/** Records that `runId` was started for this project (canvas.kind.start). */
+export function linkRunProject(ctx: Ctx, projectId: string, runId: string): void {
+  canvasDatabase(ctx).query("INSERT OR IGNORE INTO canvas_run_projects(project_id, run_id, at) VALUES(?,?,?)").run(projectId, runId, ctx.now);
+}
+
+/** The runs started for this project, newest first. */
+export function runsOfProject(ctx: Ctx, projectId: string): string[] {
+  return canvasDatabase(ctx).query<{ run_id: string }, [string]>("SELECT run_id FROM canvas_run_projects WHERE project_id = ? ORDER BY at DESC, run_id").all(projectId).map(r => r.run_id);
+}
+
+/** Whether the base view ever had content: a remembered index or a recorded revision. A base folder that never did is not created yet, not missing. */
+export function baseEverSeen(ctx: Ctx, projectId: string): boolean {
+  const db = canvasDatabase(ctx);
+  return !!db.query("SELECT 1 FROM canvas_view_index WHERE project_id = ? AND view = 'base'").get(projectId)
+    || !!db.query("SELECT 1 FROM canvas_revisions WHERE project_id = ? AND view = 'base' LIMIT 1").get(projectId);
 }
 
 /** Moves the base view to another folder (the main checkout's copy appeared). False when another row holds that root. */

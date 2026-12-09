@@ -1,4 +1,4 @@
-import { canvasCheck, commandRun, mcpToolCall, type Handler, type HostClient } from "@pacer/plugin";
+import { canvasCheck, commandRun, mcpToolCall, workflowDefinitions, type Handler, type HostClient } from "@pacer/plugin";
 import { check, checkForHost } from "./tools/check";
 import { critiqueRubric } from "./tools/critique-rubric";
 import { handoff } from "./tools/handoff";
@@ -6,6 +6,7 @@ import { systemInit } from "./tools/system-init";
 import { systemRead } from "./tools/system-read";
 import { verify } from "./tools/verify";
 import { manifest } from "./manifest";
+import { pageAfter } from "./workflows";
 
 export { manifest } from "./manifest";
 
@@ -54,6 +55,12 @@ async function run(name: string, input: Record<string, unknown>, host: HostClien
 }
 
 export const handlers: Record<string, Handler> = {
+  ...workflowDefinitions(params => {
+    const resolved = pageAfter(params.after);
+    if (!resolved) return { workflows: [] };
+    const { page, next } = resolved;
+    return { workflows: [{ name: page.name, version: page.version, source: page.source, prompts: page.prompts }], ...(next ? { next } : {}) };
+  }),
   ...mcpToolCall(async (params, _signal, host) => {
     const input = typeof params.input === "object" && params.input !== null && !Array.isArray(params.input) ? params.input as Record<string, unknown> : {};
     const result = await run(params.name, input, host);

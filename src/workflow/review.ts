@@ -31,6 +31,22 @@ export function isCodeRow(def: WorkflowDef, row: StepRow): boolean {
   return false;
 }
 
+/** Whether only the person reviews the row's work (`review: person` on the step, or on a fan-out's `each`). */
+export function personReviewsRow(def: WorkflowDef, row: Pick<StepRow, "stepId" | "branch">): boolean {
+  const step = def.steps[row.stepId];
+  if (step?.type === "agent") return step.review === "person";
+  if (step?.type === "fanout") return row.branch !== undefined && step.each.review === "person";
+  return false;
+}
+
+/** The step row of a task whose work only the person reviews, or null. Read-only: never creates the workflow schema. */
+export function personReviewedStep(ctx: Ctx, taskId: string): StepRow | null {
+  if (!workflowSchemaPresent(ctx)) return null;
+  const row = stepByTaskIfPresent(ctx, taskId);
+  const def = row ? definitionOf(ctx, row.runId) : null;
+  return row && def && personReviewsRow(def, row) ? row : null;
+}
+
 function definitionOf(ctx: Ctx, runId: string): WorkflowDef | null {
   const run = getRun(ctx, runId);
   if (!run) return null;
@@ -100,8 +116,10 @@ export function resumeBlocked(ctx: Ctx, task: TaskRecord): string | null {
   return `Not sent back: ${task.id} cannot resume because ${why}. Nothing changed. Accept it (resolve any conflict by hand first), or reject it and retry the step.`;
 }
 
-/** A conflicting merge the orchestrator cannot send back: only the person can resolve it, so no turn is woken for it. */
+/** A verdict only the person can give, so no turn is woken for it: a conflicting merge the orchestrator cannot send back, or a
+ *  `review: person` step's work (choosing a design variant, say). */
 export function waitsOnPerson(ctx: Ctx, runId: string, task: TaskRecord): boolean {
+  if (personReviewedStep(ctx, task.id)) return true;
   return !!mergeConflictFor(ctx, runId, task.id) && !canSendBack(ctx, task);
 }
 

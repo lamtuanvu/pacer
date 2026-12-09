@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { assertPersonReview } from "./workflow/person-review";
 import { apiCommand } from "./commands/api";
 import { coreBuildDescriptor } from "./update/desktop/build-identity";
 import { askCommand } from "./commands/ask";
@@ -509,6 +510,19 @@ function isStepReport(cmd: string, args: string[]): boolean {
 }
 
 /**
+ * The `pacer canvas` commands a design step's prompts use, each calling only canvas operations the work grant already
+ * allows (core/work.ts: projects and views in the caller's own worktree; never a comment of its own, sending, closing,
+ * restoring, export, project settings or kinds). The service still decides each call: approving a board and overriding
+ * findings stay the person's, and a project outside the worktree is refused. Any other canvas command stays refused here.
+ */
+const GRANT_CANVAS_COMMANDS = new Set(["open", "create", "show", "boards", "findings", "check", "screenshot", "attach", "detach", "comments", "reply", "addressed", "wait"]);
+function isGrantCanvasCommand(cmd: string, args: string[]): boolean {
+  if (cmd !== "canvas") return false;
+  const [sub, action] = args;
+  return GRANT_CANVAS_COMMANDS.has(sub ?? "") || sub === "board" && (action === "get" || action === "set");
+}
+
+/**
  * Read-only run and workflow commands a resolved participant may run under its
  * work grant. Writes stay on the scoped-dispatch refusal below.
  */
@@ -544,7 +558,8 @@ function isParticipantRead(cmd: string, args: string[], ctx: Ctx): boolean {
   if (ctx.env.PACER_WORK_GRANT && !exempt && !["dispatch", "mcp", "api", "review", "x"].includes(cmd)
     && !(cmd === "guard" && ctx.env.PACER_ENFORCEMENT_MODE === "strict" && !!ctx.env.PACER_ENFORCEMENT_TOKEN)
     && !(isStepReport(cmd, rest) && verifiedStepWorker(ctx))
-    && !isParticipantRead(cmd, rest, ctx))
+    && !isParticipantRead(cmd, rest, ctx)
+    && !isGrantCanvasCommand(cmd, rest))
     return {code:2,out:"",err:"pacer: work grants only allow scoped dispatch commands"};
   if (ctx.env.PACER_ASSISTANT_GRANT && cmd !== "mcp")
     return {code:2,out:"",err:"pacer: an assistant grant only allows the MCP server"};
@@ -763,6 +778,7 @@ function isParticipantRead(cmd: string, args: string[], ctx: Ctx): boolean {
             }
             return {code:0,out:opts.json?JSON.stringify(result):`${pos[0]} reviewed`,err:""};
           }
+          assertPersonReview(ctx,pos[0],{participant:localHuman(ctx)});
           const result=await core.tasks.review(ctx,pos[0],{verdict,executor:str(opts["retry-on"]),kind:str(opts.kind),note:str(opts.note)}, {delegate:(c,input)=>core.tasks.delegate(c,input,cliDeps.spawnRunner),spawnRunner:cliDeps.spawnRunner,participant:localHuman(ctx)});
           if(result.merge==="conflict"){
             // Spec: non-zero exit, print resolution task id; skip diagnostic recheck.

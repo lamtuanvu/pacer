@@ -266,7 +266,7 @@ test("pacer canvas kinds lists the kind off; enable shows the plan and asks; --y
   const on = await canvasCmd(["enable", "design", "--yes"], ctx, person);
   expect(on).toMatchObject({ code: 0, out: "design: on" });
   expect(existsSync(skillPath(ctx))).toBe(true);
-  expect((await canvasCmd(["kinds"], ctx, person)).out).toMatch(/^design {2}on {2}Design {2}plugin pacer-design \(idle\) {2}6 tools {2}skill pacer-design$/);
+  expect((await canvasCmd(["kinds"], ctx, person)).out).toMatch(/^design {2}on {2}Design {2}plugin pacer-design \((?:idle|starting|ready)\) {2}6 tools {2}skill pacer-design$/);
 
   expect(await canvasCmd(["disable", "design"], ctx, person)).toMatchObject({ code: 0, out: "design: off" });
   expect(existsSync(skillPath(ctx))).toBe(false);
