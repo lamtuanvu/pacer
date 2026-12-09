@@ -4,6 +4,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-09
+
 ### Added
 
 - The macOS desktop app updates itself, and nothing stops it: choose **Install** and it downloads the release, checks its signature, replaces itself and relaunches, whatever tasks are running and whatever happened to an earlier update. **Install updates automatically** (on by default) installs when the window is not in use, and **Settings → Updates** has the channel and a **Download the latest version** way out if a step fails. Versions up to 0.22.x reach this release through their own updater; if yours is stuck, install the latest `.dmg` over the old app and keep `~/.pacer`. See [desktop updates](docs/desktop-updates.md) and [ADR 0034](docs/decisions/0034-desktop-updates-never-blocked.md).
