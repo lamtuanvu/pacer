@@ -6,8 +6,9 @@ match. Nothing has to finish or be healthy first: running tasks, the state of th
 service and an earlier failed update do not stop it
 ([ADR 0034](decisions/0034-desktop-updates-never-blocked.md)).
 
-Versions up to 0.22.0 use the previous updater, which waits for open work and can
-roll back. If one of them is stuck, see
+Versions up to 0.22.x use the previous updater, which waits for open work and can
+roll back. They update to the last 0.23.x release, which has the app's own updater,
+and continue from there. If one of them is stuck, see
 [Stuck on a failed update from an old version](#stuck-on-a-failed-update-from-an-old-version).
 
 ## Updating
@@ -43,14 +44,12 @@ status.
 ### When the service is not working
 
 The update needs no service. The pages the app shows when it cannot start, reach,
-sign in to or use the service, the service belongs to another installation, the
-command-line tool is missing, or a service replacement could not be undone
-(**Service replacement needs attention**), offer **Install the latest version**
+sign in to or use the service, the service belongs to another installation or the
+command-line tool is missing offer **Install the latest version**
 and **Download the latest version**. Install the latest version is also the retry
 after a failed update. Only the download is offered while a download or install
-is already running, when the app cannot replace itself, and on the previous
-updater's **Installing update** and **Restoring the previous version** pages.
-The setup, permission and service replacement decision pages do not have them.
+is already running and when the app cannot replace itself. The setup, permission
+and **Use the app's service** pages do not have them.
 **Try again** for the service itself is on the sign-in page.
 
 When the app owns the installation and `pacer service install` fails, it checks
@@ -134,34 +133,23 @@ update or to start the service. To recover:
 4. Open the app. It removes the old updater's leftover files and background jobs
    and registers the service again.
 
-If the old version's own updater installs the new app, the new app holds back its
-cleanup, service restarts and automatic installs until that updater exits, for at
-most ten minutes after it started the app. This holds even if the old service
-also puts the app into maintenance. If the updater had already exited when the
-app started, the hold lasts at most three minutes. An install you ask for in that
-time downloads and then waits.
-
-The same holds while an old service puts the app into maintenance for its own
-update. That maintenance ends when the service says it is done, when its
-connection to the app drops, or after three minutes (ten while the service still
-shows its update running). A hand-off of the service to the app (adoption) drops
-the connection on purpose, so it gets ten minutes, counted again when a recovery
-reconnect is accepted. An
-install that waited past that point goes ahead and relaunches the app as usual;
-it never waits twice, and a late maintenance request cannot stop that relaunch.
-
-Cleanup leaves an old update's files alone while its transaction may still be
-running: its journal is unfinished and its files changed in the last ten
-minutes. After that they are deleted like any other leftover, even if its
-recovery job still runs.
+Releases after the 0.23.x bridge line no longer carry the previous updater. An old
+version's updater reads the first-generation feeds (`stable.json`, `nightly.json`),
+which stay on the last 0.23.x release, so it installs that release, and that
+release then updates itself from `stable-2.json` or `nightly-2.json`
+([distribution](distribution.md#signed-macos-desktop-updates)).
 
 ## The service follows the app
 
 When the desktop app owns the installation, it runs the bundled
 `pacer service install` whenever the service needs it: the service is not
-registered or loaded, it stops answering, or it runs another version than the
-app. This is the same step after an update, a crash or a manual install. If it
-fails, the app shows the reason and keeps retrying.
+registered or loaded, it stops answering, it runs another version than the app,
+or it is registered to another executable (a CLI install, Homebrew, or the
+terminal command `~/.local/bin/pacer` instead of the app's own CLI). Before it
+replaces a service that is answering, it asks that service to pause running work,
+which the new service resumes. This is the same step after an update, a crash, a
+manual install or a takeover. If it fails, the app shows the reason and keeps
+retrying.
 
 A service that answers but refuses sign-in for 30 seconds is registered again.
 Because that restarts running agents, the next such attempts wait 5, then 15, then
@@ -173,12 +161,12 @@ Moving `pacer.app` keeps it the owner: when the app command recorded as owner no
 longer exists, the moved app records its new path. A second copy of the app does
 not take over while the recorded one is still there.
 
-On every launch the owning app also deletes what the old updater left behind: the
-recovery jobs of the installations recorded under this `PACER_HOME`, and its
-transaction folders and records under
-`$PACER_HOME/desktop-updates/`. The transaction folders held full copies of the
-app, so this frees disk space. Another pacer home's jobs and service takeover
-recovery jobs are not touched.
+On every launch the owning app also deletes what the old updater and the old
+service takeover left behind: the recovery jobs of the installations and takeovers
+recorded under this `PACER_HOME`, and their transaction folders and records under
+`$PACER_HOME/desktop-updates/` (including `native/takeover/`). The transaction
+folders held full copies of the app, so this frees disk space. Another pacer
+home's jobs are not touched.
 
 On Linux the app does not restart the service unit itself.
 
@@ -187,7 +175,8 @@ On Linux the app does not restart the service unit itself.
 [ADR 0021](decisions/0021-single-installation-owner.md) records which one
 installation, the CLI or this app, owns the service, the `pacer` command, updates
 and agent hooks, at `$PACER_HOME/owner.json`. The app becomes the owner when you
-accept its Welcome/Consent screen, or when a service replacement (below) commits;
+accept its Welcome/Consent screen, or when you choose **Use the app's service**
+(below);
 from then on `pacer update` and `pacer service install|uninstall` from the CLI
 exit with a message to use **Settings** here instead, unless that CLI process is
 this app's own bundled copy. `pacer update --release-ownership` or
@@ -222,49 +211,46 @@ service at once. Then quit and reopen the app and check the service version
 shown there; `pacer --version` alone does not prove that the running service
 restarted.
 
-### Service replaced by another build
+### Use the app's service
 
-If a previously consented desktop service runs from a build the app cannot
-verify, the desktop offers **Use the app's service** before its normal version
-check. The confirmation is a page bundled with the app, not the service's web
-app. It shows both command paths, the version the other build reports, the
-service label, port, data home and any work counts it can read. **Not now** keeps
-the current service and is remembered for that executable identity. A changed
-executable causes the choice to appear again. If you chose to keep your own
-command at Welcome, the launch is not interrupted with this offer.
+When the app does not own the installation (no owner is recorded, or the CLI is the
+owner) and the service runs another executable than the app's CLI, the app offers
+**Use the app's service**: at launch unless you chose **Keep mine**, and in
+**Settings → Updates**. The confirmation is a page bundled with the app, not the
+service's web app. It shows the current executable and version, the app's CLI, the
+service label, port, data home and the work counts it can read, and says that
+running work may be interrupted.
 
-Confirming stops the inspected service job, registers the CLI bundled with the
-app and verifies the new service. Settings and task data stay in the same home,
-and the original command file stays in place. The optional terminal checkbox
-moves that file to a timestamped `pacer.pre-app-*` backup and links
-`~/.local/bin/pacer` to the bundled CLI. If that step fails after the service was
-replaced, a notification says so; move `~/.local/bin/pacer` aside and reopen
-pacer, which offers to recreate the command.
+Confirming makes the app the recorded owner
+([ADR 0036](decisions/0036-service-ownership-without-helper.md)). With **Also point
+the terminal command at the app**, the current `~/.local/bin/pacer` moves to a
+timestamped `pacer.pre-app-*` backup and is replaced by a link to the bundled CLI.
+The app's service sync then pauses running work and registers the service to the
+app's CLI, as above; the new service resumes the paused work. A service too old to
+pause stops its work, which resumes as after a crash. Settings and task data stay in
+the same home, and the other executable is never run, changed or deleted.
 
-If the new service does not start, the original registration and service are
-restored and the desktop shows **Kept your current service** with the reason. If
-recovery cannot verify the original service, it shows **Service replacement needs
-attention**. Keep the transaction files under
-`$PACER_HOME/desktop-updates/native/takeover/` and report the problem through the
-repository's issue tracker. They include private paths and process identifiers,
-so redact them before posting.
+There is no automatic way back. If the app's service does not start, the app shows
+the service failure page with **Install the latest version** and **Download the
+latest version**. To return to the other installation, hand it back with
+`pacer update --release-ownership` (see Ownership).
+
+**Not now** keeps the current service and is remembered for that executable's
+contents; a changed executable offers the choice again. Choosing **Use this app's
+pacer** on the Welcome or Existing page does the same as confirming here.
 
 ## Service operations
 
-`pacer desktop-update` and the `desktop.update.*` operations belong to the
-previous updater and remain in protocol 3 for older clients. For a current app,
-`status` reports phase `idle` with no update actions, except while an older
-version's updater is still finishing its install. `check`, `download`,
-`restart`, `cancel` and `configure` are refused with a hint to use Settings >
-Updates in the app. An app older than this service (for example
-0.22.x connected to a newer service installed by Homebrew, `pacer update` or
-the CLI) instead sees phase `error` with no actions, telling it to download the
-latest pacer app from the releases page; the five refused operations return the
-same guidance for it. That
-message is for apps from 0.22.x and earlier: an app with its own updater takes
-its update state from itself and does not show it. These
-commands are separate from `pacer update`, which updates standalone CLI
-installations.
+`pacer desktop-update` and the `desktop.update.*` operations belonged to the
+previous updater. They remain in protocol 3 for older clients and are removed in
+the next protocol major. `status` reports phase `idle` with no update actions and
+an `app_managed` message whose hint points to Settings > Updates and, for an app
+from 0.22.x or earlier, to the latest release. `check`, `download`, `restart`,
+`cancel` and `configure` are refused with `not_allowed` and the hint to use
+Settings > Updates. Service adoption is retired: `adopt` and `adoptCancel` are
+refused with the hint to choose **Use the app's service**. The snapshot's
+`desktopUpdates` list is always empty. These commands are separate from
+`pacer update`, which updates standalone CLI installations.
 
 See [distribution](distribution.md#signed-macos-desktop-updates) for release
 requirements and [live validation](testing/live-validation.md) for disposable

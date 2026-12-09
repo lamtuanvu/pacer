@@ -2,7 +2,7 @@
 
 CT-11 requires live evidence for runtime behavior changes. Use the checkout under review with a sandbox service, then exercise every affected surface. Unit tests support this check; a passing test suite alone does not establish live behavior. Docs-only, test-only and CI-only changes are exempt.
 
-OTA event traces remain in the report's evidence details. They do not assert a
+Event traces remain in the report's evidence details. They do not assert a
 behavior verdict; the driver's outcome checks provide that verdict. Required
 behavior notes without a verdict still count as UNVERIFIED.
 
@@ -152,18 +152,7 @@ the call's 2 second deadline, sends SIGTERM to the service pid alone (the plugin
 its process group): the service and its plugin process must exit within the 2 second grace plus 1.5
 seconds, leaving no socket, sidecar or plugin process, and the service starts again.
 
-Validate compiled paired artifacts separately with the fixed repair/pair and native OTA modes below. A signed paired native app retains Root as the public native listener owner and transfers a duplicate to its verified core; the core accepts peers with their genuine kernel audit metadata. Logical service evidence names Root and records the actual core separately. Record the exact source fingerprint, both binary hashes/versions, signing scope, exercised surfaces and every FAIL/UNVERIFIED case. Keep complete app bundles intact; never repair one executable inside a signed app.
-
-Paired startup sends the listener and helper channel together in one descriptor-transfer frame. Root retains the helper channel’s sender duplicate until Core receives both descriptors, repeats the existing trust checks and acknowledges receipt. The bounded acknowledgement does not establish application readiness. Failure or generation retirement closes the pending channels; after acknowledgement, Root releases the duplicate so genuine Core EOF remains observable.
-
-Root also directly parents the original immutable recovery helper. Its private helper-control channel accepts only bounded fixed helper requests, with role, hash, manifest/journal and static/dynamic image verification; it is not an API or environment selector. Root writes the existing bootstrap and invokes fixed `--ota-pipe`; paired mode never falls back to Core spawning an old helper. Evidence must show the old helper's unchanged bytes and actual Root parent, alongside original desktop/helper kernel audit identity.
-
-Root retains the helper's three transferred I/O/control descriptors until Core
-validates them and acknowledges receipt within the existing request deadline.
-Any positive transfer may already have handed over authority: the independent
-helper reaper and capacity permit survive receipt failure, timeout or cancellation.
-
-Handed helpers may hold durable recovery authorization and must survive control EOF, Core restart and Root service retirement. Pre-handoff failures terminate/reap; explicit abort uses SIGTERM to the owned child. The four-helper limit belongs to Root across core generations and is released only when each actual helper exits. Do not infer public update completion from a committed native journal: require fresh outcome/readiness and cleanup proof. Bounded asynchronous channel deadlines do not strictly preempt synchronous filesystem/signature validation.
+Validate compiled paired artifacts separately with the fixed repair/pair mode below.
 
 For `serve --port 0`, original argv retains literal zero while evidence records the actual nonzero bound port. Registration and native listener checks use the actual port and exact recorded launch identity. Do not rewrite evidence argv or bypass public guards.
 
@@ -222,7 +211,7 @@ The policy source of truth is exported as `BLOCKED_OPS` from `scripts/live/proxy
 | `runner.add` | interactiveTerminal opens a real terminal (whole op refused conservatively) |
 | `task.attach` | openSession can switch/create Orca terminals or split real tmux (whole op refused conservatively) |
 | `host.clean` | hosts.cleanJob removes worktrees on remote hosts (whole op refused conservatively) |
-| `desktop.update.*` | all desktop update operations except status require a verified OTA fixture |
+| `desktop.update.*` | desktop update operations except status are retired; the desktop app updates itself |
 | `plugin.remove` | plugins.remove deletes a plugin folder under the home (whole op refused conservatively) |
 | `service.*` | all service operations except service.status can change the real login service |
 <!-- /D8 policy -->
@@ -385,47 +374,15 @@ bun run live down --id my-change --keep
 
 `--keep` preserves the stopped sandbox and evidence; a later `down` without `--keep` removes it without signaling stopped groups again. Sessions created before process-group ownership was recorded cannot be torn down automatically: missing ownership metadata causes a refusal, not an inferred group kill. Inspect their process state and retained logs before arranging explicit cleanup. If startup fails, inspect the retained logs and process state before deleting its directory.
 
-## Disposable desktop OTA fixtures
+## Desktop app fixtures
 
-The `live ota` modes exercise the previous updater, which stays in the build so versions up to 0.22.0 can update ([ADR 0034](../decisions/0034-desktop-updates-never-blocked.md)). They do not exercise the app's own updater. A fixture build reads that updater's feeds under the loopback base address in `PACER_UPDATE_FIXTURE_FEED`, set at build time; release builds ignore it. See [The app's own updater](#the-apps-own-updater-adr-0034).
-
-OTA preparation is an explicit harness mode. Use two disposable build bundles inside this checkout, such as builds copied under `.work/fixtures/`; never pass an installed app. The harness refuses sources outside the checkout or inside the destination sandbox, equal/overlapping sources, escaping symlinks, default service ports, and unowned or symlinked sandbox resources. Relative framework links whose targets stay inside their bundle are preserved.
-
-```sh
-bun run live up --id ota-check
-bun run live ota prepare --id ota-check --from-app .work/fixtures/old.app --to-app .work/fixtures/new.app
-bun run live ota exercise --id ota-check --scenario upgrade
-bun run live ota cleanup --id ota-check
-bun run live report --id ota-check
-bun run live down --id ota-check --keep
-```
-
-`prepare` records a private resource ledger under `ota/record.json` before copying either app. It allocates separate current/candidate copies, a sandbox installation ID, and unique reserved service/recovery labels. It fingerprints both sources and the existing real service registration bytes without copying the registration into the fixture. Preparation never invokes a service manager or launches a native application. Cleanup of copies that have never been exercised does neither. Cleanup validates the ledger and canonical ownership again, removes only the recorded copies, and verifies that the sources and real registration bytes are unchanged. Unexpected resources, changed sources/registration, or unknown registration ownership preserve the sandbox for diagnosis. Generic `down` runs this validation before tearing down an OTA sandbox; `--keep` preserves the ledger and evidence.
-
-For signed legacy-to-paired compatibility on macOS, run `bun run live ota build --id <id> --signer cert`. The fixed baseline uses the published bridge source recorded by the harness, compiled at synthetic version 0.2.3; the candidate uses the checkout snapshot at synthetic version 0.2.4 and contains Rust `pacer` plus compiled `pacer-core`. The build captures immutable source fingerprints and uses a disposable certificate pinned into the fixture lease and native components, plus a disposable updater key. Checkout versions remain unchanged. Exact feed/artifact fingerprints are recorded before `prepared`; incomplete builds grant no runtime mutation authority. This mode accepts no arbitrary source ref, signing key, feed, manager target or command; the one exception is `--baseline-tag v0.22.0|v0.22.1` (bridge layout only), which builds the baseline from that released tag instead of the published bridge source, to prove that a released app's own updater reaches the candidate. After such an install the candidate's service reports the update as idle rather than complete (ADR 0034); the upgrade scenario accepts idle only when the exercise transaction's native journal is committed. When an exercise ends unresolved, `live ota cleanup` and `live down` refuse the sandbox; boot out its `com.pacer.live.*` labels and stop its processes by hand, after saving its evidence. Cleanup retains immutable build sources and removes only recorded application copies and feed artifacts after registration ownership is settled. Only the host architecture is represented; this does not prove production signing or channel delivery.
-
-Fixture apps have their own identifiers: `dev.pacer.desktop.fixture` for the app, plus `dev.pacer.desktop.fixture.cli`, `dev.pacer.desktop.fixture.native-shim` and `dev.pacer.desktop.fixture.update-helper`. The build sets the Tauri identifier in each source snapshot. In the published bridge snapshot it replaces the release identifiers with the fixture set, checking an exact count per file. A fixture app keeps its settings and consent in `<fixture home>/Library/Application Support/dev.pacer.desktop.fixture`. Release builds refuse these identifiers. The installed pacer app can stay open during native scenarios. Each managed and takeover exercise writes `real-app-before.json` and `real-app-after.json` evidence with installed app process identities, other app copies, the real service registration hash and loaded PID/process, the real CLI link, and hashes of stable config files including consent. A resumed managed exercise keeps the first pair and writes a numbered resume pair. Only the top-level `.window-state.json` is excluded because ordinary window use changes it. CLI-choice and takeover state remains hashed in the real app directory; the fixture writes its own copies under `<fixture home>`. Changed stable files, service, link or surviving process identities fail the exercise. If an installed app was running before but has exited after, the report records an explicit UNVERIFIED note; the fixture does not infer why it exited.
-
-The fixed scenario names are `upgrade`, `startup-failure`, `helper-crash`, `interrupted-install`, `restore-failure`, `adopt`, `adopt-failure`, `attached`, `takeover`, `takeover-relink`, `takeover-dismiss`, `takeover-failure`, `takeover-crash`, `consent-use-app`, `consent-plain-existing`, `consent-use-app-busy`, `consent-use-app-dismiss`, `consent-use-app-restart`, `consent-gone-formula`, `own-link-repair`, `own-link-repair-failure`, `wrong-service`, `watcher-race`, `active-work`, `active-work-rollback`, `active-work-foreign`, `invalid-signature`, `corrupt-archive`, `wrong-architecture`, `incompatible`, and `offline`. Commands, feed URLs, signing keys, and arbitrary service targets are not accepted as scenario options.
-
-Managed native scenarios require `ota build` and a fresh harness service with recorded PID, birth and boot identity. The driver verifies immutable bundle bytes, lease-pinned certificate signatures, exact compiled fixture policy and scoped native job inspection before handing off that one service process to the fixture desktop. It binds the native installation ID independently from signed bundle coordinates and the inspected registration, then follows the fixed explicit user flow through the public guarded proxy: disable automatic download for the exercise, check, download, and request restart. Evidence distinguishes each step from transaction admission and requires final public status, native readiness and cleanup. A successful signed build or idle download wait is not an upgrade result. Only one exact recorded request is authorized while the driver incarnation remains alive. D3, unrelated D8 operations and all real service targets remain blocked. Missing or uncertain proof refuses and records UNVERIFIED. A failed baseline startup can reuse its signed fixture only when no exercise or request was armed and the former driver, source service and desktop incarnations have all exited. The native service and immutable bundle are verified again before a new driver claims the startup under the ledger lock; previous identities remain in evidence. An armed or ambiguous transaction cannot use this retry.
-
-`upgrade`, `startup-failure`, `helper-crash`, `interrupted-install`, `restore-failure`, `adopt`, `adopt-failure`, `attached`, `takeover`, `takeover-relink`, `takeover-dismiss`, `takeover-failure`, `takeover-crash`, `consent-use-app`, `consent-plain-existing`, `consent-use-app-busy`, `consent-use-app-dismiss`, `consent-use-app-restart`, `consent-gone-formula`, `own-link-repair`, `own-link-repair-failure`, `active-work`, `active-work-rollback` and `active-work-foreign` have fixed compiled fixture checkpoints. No command, environment variable or API parameter selects a fault. A marker is consumed durably once before the fixed effect; `interrupted-install` occurs before commit and must restore the original version; `own-link-repair-failure` consumes `own-link-bootstrap` after the own-link bootout and must restore the original registration. The `active-work` scenarios (ADR 2026-11-25) open two terminals in the fixture service before the restart. Each terminal's session host marks its lease a survivor.
-- `active-work` must commit while a reservation with `survivors: true` holds only survivor leases, and keep both hosts as the same incarnations. The service logs one line per handover run (`pacer: handover (commit|request): signalled=N; …`). There must be exactly one `commit` run, whose summary counts the surviving sessions as kept running. No run may fail, and any later `request` run (the desktop's step-0 call) must have signalled nothing. Terminal hosts are not runners, so no run signals anything in this scenario: the no-second-signal check is only meaningful once a headless runner survives, which this driver does not start.
-- `active-work-rollback` consumes `candidate-startup`. It must restore 0.2.3 with the hosts alive and log no handover run.
-- `active-work-foreign` types a command into the first terminal through its session socket. In fixture builds, coverage builds the service and lease trees from every process and limits only judgements outside the trees to the fixture sandbox, so the shell and the foreign binary are seen. The command starts a `pacer`-named copy of `/bin/sleep` from an unregistered path, so the copy is a descendant of a survivor session host. The update must then:
-  - prepare a transaction whose reservation admitted survivors;
-  - end in a `pre_handoff` error refused by the service's coverage layer for a pacer inside a survivor's lease tree (`pacer: desktop update coverage refused: foreign=N lease-tree=M` with M ≥ 1);
-  - have no native authorization;
-  - keep the bundle at 0.2.3 and the hosts alive, and hand nothing over.
-
-The admission samples are kept in `evidence/active-work-admission.json`. These drivers do not start a headless delegated task: the fixture service runs with a fixed `PATH` and no fake executor, so runner and executor-session survivors are covered only by unit tests. Other scenarios remain unavailable until their constrained driver is implemented. This implementation is not evidence that a native scenario passed: use the actual evidence report. Production builds compile out fixture authority and fault hooks.
-
-The attached scenarios start from an external service instead of the bundled one. `ota build` also stages one standalone copy of the baseline CLI and its native shim under `ota/external/`, recorded by hash in the ledger. The compiled helper's fixed attach operation registers and loads that program under the lease's service label before Desktop starts, so Desktop sees an attached installation. `adopt` sends the explicit adoption through the guarded proxy and requires a committed adoption journal, a managed-branch readiness proof, the bundled CLI as the surviving service, and the expected new installation ID. `adopt-failure` fails the bundled service's readiness once through a compiled fault and requires the original registration, external service and installation to be restored. `attached` performs an app-only update and requires the exact external service incarnation and registration bytes to be unchanged. The native ledger permits the service label to switch only between its two cataloged registrations, only after the old job is absent and every recorded incarnation has exited, and keeps each superseded generation in history.
-
-To validate adoption into the Rust/Core pair, use a fresh **unseeded** sandbox and build with `bun run live ota build --id <id> --signer cert --initial-layout paired --fixture-continue-old-service`, then exercise `adopt` or `adopt-failure`. Each case needs its own fresh build. The flag is valid only for a paired OTA build; it records the fixed old-service choice in the private fixture lease so the signed fixture Desktop queues its existing "Continue current work" action when Desktop 0.2.4 meets the external service at 0.2.3. Both paired `adopt` and `adopt-failure` builds need this choice: without it, Desktop waits at the old-service choice and never offers adoption. This fixed preset starts Desktop from the verified paired candidate at 0.2.4 while the standalone external service retains the immutable baseline 0.2.3 bytes. The default `bridge` layout remains unchanged. The paired layout also runs takeover scenarios with the candidate Desktop and helper in `current.app` while the external service retains the baseline. Unsupported scenarios are refused before native effects. It preserves the existing single adoption transaction and fault protocol. Success requires Desktop/service 0.2.4 plus exact Root/Core process, parent, incarnation and certificate evidence; restoration requires Desktop 0.2.4 with the original external service version 0.2.3 and no surviving candidate Root/Core. These checks supplement the native journal; declaring a paired layout or passing an app-only update is not paired adoption evidence. Keep first standard cleanup and the actual report with each case.
-
-For adoption evidence, add `--baseline-process-type Standard --baseline-request-stages` to that build. The harness requires request stages whenever a Standard baseline is combined with `--fixture-continue-old-service`. They overlay a bounded request-stage tracing module on the published baseline source and are recorded in `source-snapshot.json`. The published bridge registers its service with `ProcessType=Standard`, and `pacer update` (v0.4.0 and later) reinstalls a Background registration as Standard, so this matches the registration real installations have (the fixture adds only the bounded request-stage tracing). The default baseline is the legacy `Background` registration. Under sustained disk load from other work on the host, a Background service at launchd darwinbg priority has been observed blocking its main thread in a file-system call for minutes. The desktop then logs `native update authority unavailable … Native update storage failed` (a native handshake timeout) and does not offer adoption until the service recovers, which can take many minutes or not happen during the run. Treat Background-baseline runs as an explicitly labeled legacy scenario, run on a quiet host. Report a stall under contention as UNVERIFIED, with load and `iostat` captured, not as a product failure.
+The old updater's `live ota` modes, its takeover, adoption and own-link fixtures and
+their certificate-signed builds were removed with that updater
+([ADR 0036](../decisions/0036-service-ownership-without-helper.md)). Desktop update
+and service-ownership behavior is validated with `live app-update` below. Fixture
+apps have their own identifiers, `dev.pacer.desktop.fixture` and
+`dev.pacer.desktop.fixture.cli`, compiled in with the `ota-fixture` feature; they
+run only inside their compile-time lease (home, port and service label).
 
 ### The app's own updater (ADR 0034)
 
@@ -441,7 +398,7 @@ bun run live app-update observe --id app-update-check <label>
 bun run live app-update stop --id app-update-check
 ```
 
-`build` reserves the same compile lease as `live ota build`, generates a disposable updater key, and compiles both apps with `--features ota-fixture` and `PACER_UPDATE_FIXTURE_FEED=http://127.0.0.1:<port>/`. A fixture build reads `stable-2.json` and, on the nightly channel, `nightly-2.json` under that address. It writes the signed B archive and `stable-2.json` into the feed folder. Scenarios change the feed folder's files (a corrupt archive, a nightly feed) between runs. Temporary files go to `<sandbox>/app-update/tmp`.
+`build` reserves a compile lease (home, port and service label under `<sandbox>/ota/`), generates a disposable updater key, and compiles both apps with `--features ota-fixture` and `PACER_UPDATE_FIXTURE_FEED=http://127.0.0.1:<port>/`. A fixture build reads `stable-2.json` and, on the nightly channel, `nightly-2.json` under that address. It writes the signed B archive and `stable-2.json` into the feed folder. Scenarios change the feed folder's files (a corrupt archive, a nightly feed) between runs. Temporary files go to `<sandbox>/app-update/tmp`.
 
 A fixture app exits at start unless `HOME` and `PACER_HOME` are the lease's home and `PACER_PORT` is its port. Its relaunch after an update passes those variables to `open`, so the new version starts in the same sandbox. The fixtures use the TypeScript CLI as the bundled `pacer` and ad-hoc code signatures; they do not prove the Rust/core pair, the release certificate or Gatekeeper.
 
@@ -451,42 +408,13 @@ A fixture app exits at start unless `HOME` and `PACER_HOME` are the lease's home
 
 `PACER_LIVE_ROOT=<absolute path ending in /.work/live>` places every sandbox there instead of `<checkout>/.work/live`. Use a path on the boot volume when the checkout is on an external disk, because macOS asks about removable volumes and launchd refuses logs there. The harness refuses a root inside the real install (`~/.pacer`, `/Applications/pacer.app` and the other guarded paths), and every path an option names (a hold file, a planted home, the installed fixture app) must resolve inside its sandbox, so `..` cannot leave it.
 
-Two opt-in variables help a live S8 run of `live ota exercise`:
-
-- `PACER_LIVE_OTA_UPDATE_FEED=http://127.0.0.1:<port>/` at `ota build` points the candidate's own updater at a loopback feed instead of the default dead address `http://127.0.0.1:9/`. Any other form is refused.
-- `PACER_LIVE_OTA_HOLD_BEFORE_RESTART=<file inside the sandbox>` makes the exercise write that file once the candidate is downloaded and wait up to 15 minutes for `<file>.go` before it asks for the install, so a person or agent can start work under the old service first. The file must not exist yet.
-
-### Service takeover fixture
-
-Build each takeover scenario from a fresh sandbox with `bun run live ota build --id <id> --signer cert --initial-layout paired`. The certificate SHA-1 is compiled into the lease. The build records two ordinary standalone CLIs without native OTA authority or fixture policy, signed ad hoc and hashed in the lease ledger. The fixed `--ota-fixture-attach-takeover` helper registers only `<fixture home>/.local/bin/pacer`, copied from the staged candidate CLI. The second CLI supplies a changed identity for the dismissal probe. Preflight must prove that this regular file fails the lease's static release verification before the desktop starts. Consent has `keep: false`; no symlink is seeded. The real service label, terminal command and data home are excluded.
-
-`takeover` confirms replacement of the detected service before the version gate. It requires a committed takeover journal, the bundled CLI as the registered and loaded service, the service snapshot's desktop update ownership `managed`, Settings → Updates without the replaced-service reason, unchanged `token` and `strategy.yaml`, unchanged original command bytes, and no relink. `takeover-relink` also requires a timestamped backup and a symlink to the bundled CLI. `takeover-dismiss` requires **Not now** to persist, Settings → Updates to show the replaced-service reason and **Review service replacement** (which must reopen the bundled page), a relaunch with the same executable identity to skip the offer, and a changed binary to re-offer the choice. `takeover-failure` consumes the compiled `takeover-startup` checkpoint and requires restoration of the original registration and running executable identity, then the **Kept your current service** page. `takeover-crash` consumes `takeover-switch`, exits the helper after the registration switch, and requires the in-progress page while the independent recovery job restores the original service, no desktop install, start or sign-in in that interval, then the restored page. When the source-built CLI remains the service (`takeover-dismiss`, `takeover-failure`, `takeover-crash`), the driver ends its own fixture desktop before completing, and cleanup stops only that exact verified service, because the CLI has no OTA authority to acknowledge fixture cleanup. Each journal step records `outcome` (`ok` or `failed`); restored and recovery-failed journals carry a short public reason code such as `verify:unavailable` or `interrupted:switch-registration`, which the desktop maps to plain copy. Every page check also rejects internal state names and reason codes in the page text.
-
-First-run consent scenarios start from the same paired attach, but seed neither `consent.json` nor `owner.json`. The driver walks Welcome → Consent → Existing. `consent-use-app` clicks **Use this app's pacer**, requires the terminal command to stay a regular file (no symlink) while the takeover journal is still pending, a committed takeover journal with relink-after-commit (timestamped backup plus symlink), `owner.json` owner `desktop`, Settings → Updates without the replaced-service reason, and no managed-install retry loop in `evidence/native-desktop.log` (including `managed service install refused`). `consent-plain-existing` clicks **Agree and continue** then **Keep mine**, requires `keep:true` and `cli-choice.json`, no takeover journal and no relink. `consent-use-app-busy` seeds a queued task before UseApp, requires the app to stay usable and log a wait for tasks/terminals with no journal while busy (and no early relink during that wait), then a commit with relink once the hold is cleared. `consent-use-app-dismiss` reaches **Review service replacement** → **Not now** while the hold is pending (Settings may already be open after connect), requires a persisted dismissal, no early relink, and no journal after idle. `consent-use-app-restart` quits mid-wait, clears the hold, relaunches, and requires the normal ADR 0011 offer with no automatic move and no early relink. `consent-gone-formula` seeds `owner.json` owner `cli` naming the attached path and deletes that program before Desktop starts so the KeepAlive job stays listed against a missing binary; Welcome → Consent (**Agree and continue**) must rewrite the registration to `Contents/Resources/pacer` with the fixture `HOME`/`PACER_HOME`/`PACER_PORT`, load the bundled service, answer through the public proxy, leave `owner.json` owner `desktop`, show Settings ready, leave real-app evidence unchanged, and never log `managed service install refused`.
-
-Own-link repair scenarios use `--ota-fixture-attach-own-link` instead of attach-takeover: `owner.json` owner `desktop`, the terminal path is a symlink to the bundled CLI, and the registration's argv[0] names that link while the loaded process is the bundled CLI. Consent is seeded so the desktop connects without onboarding. `own-link-repair` requires exactly one repair commit in `evidence/native-desktop.log` after a watcher-interval settle, the registration rewritten to `Contents/Resources/pacer`, the service answering, Settings ready without the progress page, and the symlink unchanged. `own-link-repair-failure` consumes the compiled `own-link-bootstrap` checkpoint after bootout and registration rewrite, requires the original registration bytes restored and loaded, the exact `original registration restored; not retrying this launch` log line once (and zero `restore also failed`), the service answering, no second repair this launch after the watcher settle, and Settings ready with the progress heading absent. Own-link drivers record notes and optional page captures under `evidence/`; they do not require the full takeover screenshot set.
-
-The driver fixes a theme per scenario (light for `takeover`, `takeover-dismiss`, `takeover-crash` and `consent-plain-existing`; dark for the others, plus a dark relaunch in `takeover-dismiss`) and captures the offer, progress, restored and Settings pages under `evidence/` for takeover and consent scenarios. It records a Tab-order check of the offer with default keyboard settings in `takeover-offer-tab-order.json`, and per-scenario observed values in `takeover-observed.json`, `consent-observed.json` or `own-link-observed.json` and the report. No fixture fault reaches the recovery-failed page; report it as UNVERIFIED. Record native and VoiceOver surfaces not exercised as UNVERIFIED.
-
-Successful upgrade and restoration checks also require completed reservation
-release and recovery-job retirement, followed by independent observation of the
-exact Desktop and service incarnations in the readiness proof. A terminal journal
-written before those processes disappear is insufficient evidence of success.
-
-The deliberate `restore-failure` case leaves the service unavailable. Its driver
-therefore requires an authorized terminal native journal, both consumed fault
-receipts, the retained admission reservation and independently observed absence
-of the service and desktop. It does not manufacture a public API response while
-the service is down. Successful upgrade and rollback still require matching
-public status and fresh native readiness proofs.
-
-After a successful exercise, cleanup uses only the helper's fixed compiled-lease retirement operation. It reserves admission, verifies and gracefully closes exact native desktop peers, waits for their incarnations to exit, and retires only the ledger-owned jobs before removing disposable copies. Unknown processes or registrations, incomplete exercise, and `recovery-failed` preserve all resources for diagnosis. Keep data and recovery files in place; do not use a reinstall or an unscoped manager command as cleanup. Developer signatures cannot establish production signing, notarization, other-architecture or delivery evidence.
-
-A fixture baseline that failed before becoming ready has a separate constrained cleanup path. It requires the original driver, source service and desktop to have exited, no update request or transaction ever armed, and exact signed diagnostics compiled for that same lease. The diagnostics reserve idle admission before retiring the unique recorded job; unavailable or uncertain proof preserves the sandbox. Diagnostic corrections retain prior binaries, descriptors and source fingerprints in an append-only history (at most four attempts). This mechanism accepts no arbitrary command, process, service label or build key, and is absent from production authority.
-
-### Certificate-signed fixtures
-
-The legacy-to-paired builder requires `bun run live ota build --id <id> --signer cert`; its ad-hoc default is refused. It signs both fixture versions with one disposable self-signed code-signing certificate. The certificate's SHA-1 is compiled into the fixture lease, so every native check also pins it, as an interim release build pins the project certificate. The private keychain is deleted after the build. Use it to exercise the interim signer's requirement strings end to end (`upgrade`, `startup-failure`, `adopt`). Cleanup diagnostics for a failed startup are unavailable for certificate-signed fixtures. A disposable certificate is not evidence for the release certificate, CI signing, Gatekeeper or the first-install flow.
+To validate "Use the app's service" (ADR 0036), launch A with a service registered to
+another executable under the lease's label and no `owner.json`, or `owner.json` with
+owner `cli`: the offer page appears, and **Use the app's service** must record owner
+`desktop`, optionally move the lease home's `~/.local/bin/pacer` to a
+`pacer.pre-app-*` backup, pause running work and register the service to A's CLI.
+The harness has no fixed driver for this yet; record it with `observe` and report what
+was not exercised as UNVERIFIED.
 
 ## Agent control commands
 
@@ -496,14 +424,7 @@ native `desktop` targets through `targets`, `inspect`, `act`, `wait`, `assert`,
 coordinate input additionally carries a recent capture ID. Delivered or uncertain
 actions attempt an automatic evidence capture and are never repeated implicitly.
 
-Native desktop control can also bind to the existing Desktop after a completed,
-committed managed OTA `upgrade` fixture. The harness rechecks its compiled lease,
-signed candidate bundle, native transaction/readiness proof, exact jobs and process
-incarnations, guarded service identity and authenticated capture windows. This
-binding stays in memory: it does not populate ordinary desktop ownership fields
-or let generic teardown stop an OTA participant. Native ledger retirement remains
-responsible for that process. Never edit session metadata or launch a second
-Desktop to make control pass.
+
 
 This enrollment refuses active, failed, restored, adoption and attached
 transactions, missing capture workers, uncertain identity and restarted processes.
@@ -604,36 +525,6 @@ separate evidence for applicable launch paths. Ordinary guarded
 Run `bun run live up --id core-repair --seed ui`, then `bun run live repair --id core-repair`. This fixed mode builds a Rust front door and two compiled Bun cores in the owned sandbox. It exercises missing and mismatched core repair, checksum and version-smoke rejection, and disabled/read-only installation directories against an own-version loopback feed. Successful cases require the exact verified core bytes, an unchanged front door and no repeat download on the next invocation. Refusals require the previous core to remain unchanged; disabled/read-only cases must make zero feed requests.
 
 The command accepts only a sandbox ID and uses the updater fixture's canonical ownership and evidence checks. Each case gets a private install directory, HOME and temporary directory. It accepts no binary, command, URL or scenario override, and grants no authority to ordinary guarded commands. On macOS it refuses a real local signing identity before and after each scenario. It also compares those compiled artifacts' stdio, HTTP authentication/rejection headers, SSE and WebSocket frames using disposable services and a deterministic Unix-socket peer under the fixture's private temporary directory. Finally, the actual shell installer installs a fixed0.0.2 pair into a private prefix, and that installed front door updates both files to0.0.3 with fixed `--no-restart --no-reinstall`, preserving exact backups. The installed pair also downgrades through its updater to a fixed single-binary bridge. The bridge replaces the front door and ignores the stale `pacer-core`; that companion and its backup remain byte-identical, while `pacer.bak` retains the previous Rust front door. A fixed private preload positive control also checks that ambient runtime options cannot alter the core through the front door's version probe or command invocation. The same private fixture checks setup-help forwarding, generates and invokes a Codex hook with the Rust `PACER_BIN`, and captures the fixed service installer registrations before deliberately refusing activation and verifying rollback. Those captures do not claim a loaded manager service or successful onboarding. No executor work is delegated. This validates core repair, transport forwarding, shell installation, startup environment and CLI paired replacement; it does not certify published channel delivery, production signing, service restart or desktop OTA. Results remain under `repair/<scenario>/result.json` and the live evidence report. Run `live report` and `live down --keep` afterwards.
-
-### Private OTA request diagnostics
-
-The guard proxy appends best-effort HTTP diagnostics for the six fixed fixture
-update operations to `evidence/ota-request-trace.jsonl` in its own session. Each
-request gets a fresh random diagnostic correlation ID, operation, fixed stage
-and outcome, elapsed milliseconds, and HTTP status when available. Request IDs,
-nonces, tokens, bodies, paths and arbitrary error text are excluded. Non-update
-traffic does not produce these events. There is no diagnostics endpoint or flag.
-
-Stages cover `body` collection and JSON parsing, `initial-policy` recorded-request
-checks, `native-ownership` inspection, `final-policy` recheck, `forward` dispatch
-or D8 refusal, and `upstream` response headers or transport error. `start` without
-a terminal outcome locates the last observed boundary; it does not establish why
-execution stopped. An upstream `response` records header arrival, not completion
-of a streamed body, transaction admission, native restart, readiness or cleanup.
-Wrong-method requests to those same fixed paths can reach the upstream under the
-existing proxy policy; their forwarding traces do not establish authorization.
-
-The file is private (0600), and its session/evidence directories must be canonical,
-owned and private (0700). Symlinked, multiply linked, nonregular and incorrectly
-permissioned files are refused. A non-waiting private append lock bounds the file
-to 1 MiB; full files, lock contention, stale locks and any observer/write failure
-silently omit diagnostics without changing authorization or HTTP behavior. The
-writer rechecks directory and opened-file identities before writing; like the
-harness's other private files, it assumes no hostile concurrent same-user edits.
-Missing or capped traces remain inconclusive. Do not reset requests, leases or
-native resources to obtain a new trace. Synthetic loopback forwarding/refusal
-checks validate these diagnostics only; native update/tray/retirement acceptance
-remains UNVERIFIED until independently exercised.
 
 Native accessibility inspection binds the selected visible CG window to a unique
 AXWindow with the exact owned PID, matching title and global rectangle (at most

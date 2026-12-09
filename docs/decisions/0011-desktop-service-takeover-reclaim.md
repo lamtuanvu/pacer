@@ -2,7 +2,7 @@
 
 Date: 2026-10-28
 
-Status: Proposed. Accepted when the maintainer merges it.
+Status: Superseded by [ADR 0036](0036-service-ownership-without-helper.md) (2026-12-09): taking over the service is a change of the recorded owner, and the app's service sync registers the service. The takeover transaction, its helper, journal, recovery job and restore proof were removed. Original status: proposed.
 
 Context: [takeover reclaim design](../specs/2026-10-28-desktop-service-takeover-reclaim-design.md), [ADR 0001](0001-desktop-ota.md), [legacy bootstrap design](../specs/2026-10-22-desktop-legacy-service-bootstrap-design.md).
 
