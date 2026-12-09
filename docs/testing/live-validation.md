@@ -413,8 +413,21 @@ another executable under the lease's label and no `owner.json`, or `owner.json` 
 owner `cli`: the offer page appears, and **Use the app's service** must record owner
 `desktop`, optionally move the lease home's `~/.local/bin/pacer` to a
 `pacer.pre-app-*` backup, pause running work and register the service to A's CLI.
-The harness has no fixed driver for this yet; record it with `observe` and report what
-was not exercised as UNVERIFIED.
+
+```sh
+bun run live app-update foreign none|cli|keep --id <id>   # service registered to ota/foreign/pacer
+bun run live app-update launch-unseeded --id <id>         # start A without PACER_BIN, as Finder does
+```
+
+`foreign` copies A's bundled CLI to `ota/foreign/pacer` (it carries the same compiled lease),
+makes the lease home's `~/.local/bin/pacer` a plain copy, writes consent (`keep` records
+**Keep mine**), writes `owner.json` with owner `cli` (`cli`, `keep`) or none (`none`), and runs
+the copy's `service install`. It refuses while the desktop runs or when `owner.json` exists.
+`launch-unseeded` seeds only the keychain stub, logs target and login PATH, so without
+consent it also drives the first-run Welcome/Consent flow. The app makes the takeover offer
+only when it was started without `PACER_BIN`; `launch` sets it, so use `launch-unseeded`.
+A fixture build only unloads the lease's own recovery label, never
+`com.pacer.takeover-recovery.*`; validate that cleanup by its unit tests.
 
 ## Agent control commands
 
