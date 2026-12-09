@@ -82,7 +82,7 @@ export function ServiceMoveNotice({ connection, retry = retryServiceMove }: { co
       <strong>{move.title}</strong>
       <p>{move.reason}</p>
     </div>
-    <Disclosure summary="Details"><p>{move.detail}</p></Disclosure>
+    <Disclosure summary="Technical details"><code className="pc-code-wrap">{move.detail}</code></Disclosure>
     {!move.reinstall && <div><Button busy={busy} onClick={() => void again()}>Try again</Button></div>}
     <ErrorMessage error={error}/>
   </Stack>;

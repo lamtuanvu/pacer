@@ -117,6 +117,8 @@ pub struct OwnedInstall {
     error: Option<String>,
     /// The failure cannot clear by trying again (the bundled CLI is missing).
     reinstall: bool,
+    /// The notification for this run of failures was shown.
+    notified: bool,
 }
 impl OwnedInstall {
     pub fn backoff(failures: u32) -> std::time::Duration {
@@ -127,7 +129,7 @@ impl OwnedInstall {
         self.failures = self.failures.saturating_add(1);
         self.retry_at = Some(now + Self::backoff(self.failures));
         self.error = Some(error.into());
-        self.failures == 1
+        !std::mem::replace(&mut self.notified, true)
     }
     /// A failure no retry can fix: no automatic retries until the user reinstalls pacer
     /// (which restarts the app) or chooses Try again.
@@ -135,16 +137,19 @@ impl OwnedInstall {
         self.failures = self.failures.saturating_add(1);
         self.retry_at = None;
         self.error = Some(error.into());
-        self.reinstall = true;
-        self.failures == 1
+        self.notified = true;
+        // Notify when the reinstall advice is new, even after earlier retryable failures.
+        !std::mem::replace(&mut self.reinstall, true)
     }
     pub fn succeeded(&mut self) {
         *self = Self::default();
     }
     /// "Try again": the next connection installs at once.
+    /// A failure after it waits from the start again (20 s).
     pub fn retry_now(&mut self) {
         self.retry_at = None;
         self.reinstall = false;
+        self.failures = 0;
     }
     /// The last failure holds off the next install: its wait has not ended, or it needs a
     /// reinstall.
@@ -168,6 +173,10 @@ pub const OWNED_INSTALL_HEADLINE: &str = "pacer couldn't move the service to thi
 pub fn owned_install_reason(install: &OwnedInstall) -> &'static str {
     if install.reinstall {
         "This copy of pacer is missing its command-line tool. Reinstall pacer to fix it."
+    } else if install.error.as_deref().is_some_and(|error| {
+        ["EACCES", "EPERM", "Permission denied", "Operation not permitted"].iter().any(|word| error.contains(word))
+    }) {
+        "pacer doesn't have permission to register the service with this app's copy. pacer tries again automatically."
     } else if install.error.as_deref().is_some_and(|error| error.contains("timed out")) {
         "Registering the service with this app's copy took too long. pacer tries again automatically."
     } else {
@@ -211,11 +220,28 @@ pub fn unusable_old_service_page(page: &str, owned_install_failing: bool) -> boo
     owned_install_failing && matches!(page, "oldService" | "protocol")
 }
 
-/// An app newer than its service, while the owned install that would update the service is
-/// failing, keeps using that service as if the user chose to: the app stays usable and
-/// Settings shows the failure. Otherwise the user's own choice stands.
-pub fn accepted_old_service<'a>(owned_install_failing: bool, live: Option<&'a str>, accepted: Option<&'a str>) -> Option<&'a str> {
-    if owned_install_failing { live } else { accepted }
+/// While the owned install that would update an **older** service is failing, the app keeps
+/// using that service as if the user chose to: the app stays usable, shows the older-service
+/// indicators, and Settings shows the failure. A service whose release can't be compared
+/// (a prerelease, a dev build, another executable's version) still gets its review page.
+/// Returns the version to record as accepted, if any.
+pub fn implicit_old_service_ack(owned_install_failing: bool, app: &str, live: Option<&str>) -> Option<String> {
+    (owned_install_failing && service_release(app, live) == ServiceRelease::Older).then(|| live.unwrap_or("").to_owned())
+}
+
+/// The CLI's own error output, bounded and without URLs or lines naming a token, for the
+/// failure detail and the log.
+pub fn cli_error_tail(stderr: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr);
+    let words: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.to_ascii_lowercase().contains("token"))
+        .flat_map(str::split_whitespace)
+        .filter(|word| !word.contains("://"))
+        .collect();
+    let chars: Vec<char> = words.join(" ").chars().collect();
+    let tail: String = chars[chars.len().saturating_sub(300)..].iter().collect();
+    (!tail.is_empty()).then_some(tail)
 }
 
 /// A process's executable path, for the event replay identity. `None` when unknown.
@@ -3994,12 +4020,46 @@ mod desktop_connection_tests {
     }
 
     #[test]
+    fn try_again_restarts_the_wait_and_reinstall_advice_always_notifies() {
+        let now = std::time::Instant::now();
+        let mut install = OwnedInstall::default();
+        assert!(install.failed(now, "a"));
+        for _ in 0..4 {
+            assert!(!install.failed(now, "a"), "one notification per run");
+        }
+        assert_eq!(install.retry_in(now), Some(300));
+        install.retry_now();
+        assert!(!install.failed(now, "a"), "Try again does not re-notify");
+        assert_eq!(install.retry_in(now), Some(20), "the wait starts over after Try again");
+        // F1 wording: a permission error reads as such.
+        install.failed(now, "pacer service install failed (exit status: 1): Error: EACCES: permission denied");
+        assert!(owned_install_reason(&install).contains("permission"));
+        // N29: the reinstall advice is new, so it notifies even after earlier failures.
+        assert!(install.failed_for_good("the app's bundled pacer command is missing"));
+        assert!(!install.failed_for_good("the app's bundled pacer command is missing"));
+    }
+
+    #[test]
+    fn the_cli_error_tail_is_bounded_and_drops_urls_and_tokens() {
+        assert_eq!(cli_error_tail(b""), None);
+        let tail = cli_error_tail(b"Error: EACCES: permission denied, open '/x/plist'\nsee https://example.test/help\nPACER token abc123\n").unwrap();
+        assert_eq!(tail, "Error: EACCES: permission denied, open '/x/plist' see");
+        let long = "x".repeat(1000);
+        assert_eq!(cli_error_tail(long.as_bytes()).unwrap().len(), 300);
+    }
+
+    #[test]
     fn a_failing_owned_install_keeps_an_older_service_usable() {
         // S5: the usual case is an app newer than its service. While the install that would
         // update it is failing, the app keeps using it instead of the outdated-service page.
-        assert_eq!(service_gate("1.1.0", Some("1.0.0"), accepted_old_service(false, Some("1.0.0"), None)), ServiceGate::ExplainOlder);
-        assert_eq!(service_gate("1.1.0", Some("1.0.0"), accepted_old_service(true, Some("1.0.0"), None)), ServiceGate::Open);
-        assert_eq!(accepted_old_service(false, Some("1.0.0"), Some("0.9.0")), Some("0.9.0"));
+        let gate = |failing: bool, live: &str| service_gate("1.1.0", Some(live), implicit_old_service_ack(failing, "1.1.0", Some(live)).as_deref());
+        assert_eq!(gate(false, "1.0.0"), ServiceGate::ExplainOlder);
+        assert_eq!(gate(true, "1.0.0"), ServiceGate::Open);
+        assert_eq!(implicit_old_service_ack(true, "1.1.0", Some("1.0.0")).as_deref(), Some("1.0.0"));
+        // S8: only an older release; one that can't be compared keeps its review page.
+        assert_eq!(implicit_old_service_ack(true, "1.1.0", Some("1.1.0-dev")), None);
+        assert_eq!(gate(true, "1.1.0-dev"), ServiceGate::ExplainUnknown);
+        assert_eq!(implicit_old_service_ack(true, "1.1.0", Some("1.2.0")), None);
         // A service too old to use at all shows the failure instead of the protocol pages.
         assert!(unusable_old_service_page("oldService", true));
         assert!(unusable_old_service_page("protocol", true));

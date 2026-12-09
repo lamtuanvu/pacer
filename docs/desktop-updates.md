@@ -155,7 +155,7 @@ If the install fails while the current service still answers, the app resumes th
 work it paused and keeps using that service, even when it is older than the app.
 The first failure is a notification ("pacer couldn't move the service to this
 app's copy"), and **Settings → Updates** shows the same headline, the reason in
-plain words, the error under **Details**, and **Try again**. The app tries again on
+plain words, the error under **Technical details**, and **Try again**. The app tries again on
 its own, after 20 seconds for the first three failures, then every 5 minutes, and
 pauses work only right before each try. **Try again** tries at once. If the app's
 own command-line tool is missing, it does not retry and says to reinstall pacer.

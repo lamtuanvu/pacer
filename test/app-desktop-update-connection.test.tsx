@@ -107,6 +107,8 @@ test("a failed move of the service shows plain words, the raw error as a detail 
   expect(status).not.toContain("exit status");
   expect(html).toContain("<details");
   expect(html).not.toContain("<details open");
+  expect(html).toContain("<summary>Technical details</summary>");
+  expect(html).toContain('<code class="pc-code-wrap">pacer service install failed (exit status: 1)</code>');
   expect(html).toContain("pacer service install failed (exit status: 1)");
   // No countdown that would re-announce on every poll.
   expect(html).not.toMatch(/in \d+ (s|min)/);

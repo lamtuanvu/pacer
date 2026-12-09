@@ -662,7 +662,11 @@ impl Cli {
             .map_err(|_| "CLI timed out")?
             .map_err(|_| "Unable to run pacer")?;
         if !out.status.success() {
-            return Err(format!("pacer {} failed ({})", args.join(" "), out.status));
+            // The CLI's own reason (for example EACCES), bounded and without URLs or tokens.
+            return Err(match logic::cli_error_tail(&out.stderr) {
+                Some(tail) => format!("pacer {} failed ({}): {tail}", args.join(" "), out.status),
+                None => format!("pacer {} failed ({})", args.join(" "), out.status),
+            });
         }
         String::from_utf8(out.stdout).map_err(|_| "Invalid CLI output".into())
     }
@@ -1235,14 +1239,20 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
             }
         }
     }
-    let accepted = app.state::<Shell>().old_service_ack.lock().unwrap().clone();
     // While the install that would update an older service is failing, the app keeps using it
-    // and Settings shows the failure, instead of the outdated-service page.
+    // as if the user chose to (with the older-service title and tray label) and Settings shows
+    // the failure, instead of the outdated-service page.
     let failing = app.state::<Shell>().owned_install.lock().unwrap().failing();
+    if let Some(version) =
+        logic::implicit_old_service_ack(failing, env!("CARGO_PKG_VERSION"), session.service_version.as_deref())
+    {
+        *app.state::<Shell>().old_service_ack.lock().unwrap() = Some(version);
+    }
+    let accepted = app.state::<Shell>().old_service_ack.lock().unwrap().clone();
     let gate = logic::service_gate(
         env!("CARGO_PKG_VERSION"),
         session.service_version.as_deref(),
-        logic::accepted_old_service(failing, session.service_version.as_deref(), accepted.as_deref()),
+        accepted.as_deref(),
     );
     if gate != logic::ServiceGate::Open {
         let page = if gate == logic::ServiceGate::ExplainOlder {
