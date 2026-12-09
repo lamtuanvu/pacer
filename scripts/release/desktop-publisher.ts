@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { DesktopChannel, DesktopPublisher } from "./desktop-feed";
-import { channelVersion, DESKTOP_FEED_FILE, DESKTOP_FEED_FILE_2 } from "./desktop-feed";
+import { channelVersion, DESKTOP_FEED_FILE } from "./desktop-feed";
 import { FEED_REPO as repo, githubFeedFilePublisher, githubRequest, localFeedFilePublisher, type FeedFilePublisher } from "./cli-feed";
 
 const message = (channel: DesktopChannel, version: string) => `release: desktop ${channel} ${version}\n\nSigned-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>`;
@@ -46,23 +46,14 @@ export function githubDesktopPublisher(version: string, token: string, channel: 
     },
     readFeed: () => readFeed(feeds, channel),
     compareAndSwap: (expected, feed) => feeds.compareAndSwap(feedFile, expected, feed),
-    mirrorFeed: feed => mirrorFeed(feeds, channel, feed),
   };
 }
 
-/** The channel's feed file. The branch starts with stable.json; the first nightly promotion creates nightly.json. */
+/** The channel's feed file. The branch has stable-2.json since 0.23.0; the first nightly promotion created nightly-2.json. */
 async function readFeed(feeds: FeedFilePublisher, channel: DesktopChannel): Promise<{ head: string | null; feed: string | null }> {
   const { head, text } = await feeds.readFile(DESKTOP_FEED_FILE[channel]);
   if (head && text === null && channel === "stable") throw Error("Existing desktop branch has no stable feed");
   return { head, feed: text };
-}
-
-/** Writes the second-generation feed file when it differs; a lost reply is settled by reading it back. */
-async function mirrorFeed(feeds: FeedFilePublisher, channel: DesktopChannel, feed: string): Promise<void> {
-  const file = DESKTOP_FEED_FILE_2[channel], current = await feeds.readFile(file);
-  if (current.text === feed) return;
-  try { await feeds.compareAndSwap(file, current.head, feed); }
-  catch (error) { if ((await feeds.readFile(file)).text !== feed) throw error; }
 }
 
 /** Explicit fixture backend: only local assets and a local bare Git repository, no network transport. */
@@ -78,6 +69,5 @@ export async function localFixturePublisher(root: string, version: string, chann
     async createAsset(name, bytes) { writeFileSync(path(name), bytes, { flag: "wx", mode: 0o600 }); },
     readFeed: () => readFeed(feeds, channel),
     compareAndSwap: (expected, feed) => feeds.compareAndSwap(feedFile, expected, feed),
-    mirrorFeed: feed => mirrorFeed(feeds, channel, feed),
   };
 }
