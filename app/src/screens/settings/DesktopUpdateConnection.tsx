@@ -63,7 +63,7 @@ export function ServiceTakeoverOffer({ connection, open = openDesktopTakeover }:
   const view = desktopConnectionView(connection);
   if (!view.takeoverAction) return null;
   return <Stack space="compact">
-    <p role="status">The pacer service was replaced by another build.</p>
+    <p role="status">The pacer service runs another copy of pacer, not this app's.</p>
     <TakeoverButton view={view} open={open}/>
   </Stack>;
 }

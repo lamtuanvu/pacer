@@ -18,8 +18,8 @@ test("supported takeover reason offers only the bundled shell page", async () =>
   const connection = await readDesktopUpdateConnection(host);
   expect(connection?.reason).toBe("service-takeover");
   const html = renderToString(<DesktopUpdateConnection connection={connection}/>);
-  expect(html).toContain("The pacer service was replaced by another build. Automatic updates are paused.");
-  expect(html).toContain(">Review service replacement</button>");
+  expect(html).toContain("The pacer service runs another copy of pacer, not this app's.");
+  expect(html).toContain(">Use the app's service</button>");
   // The control sits outside the live status region, so it is not announced as status.
   const status = html.slice(html.indexOf('role="status"'), html.indexOf("</div>", html.indexOf('role="status"')));
   expect(status).not.toContain("<button");
@@ -30,10 +30,10 @@ test("supported takeover reason offers only the bundled shell page", async () =>
 
 test("a takeover page that cannot be opened is reported in plain copy", async () => {
   const view = desktopConnectionView({ state: "unavailable", reason: "service-takeover" });
-  expect(view.takeoverAction).toBe("Review service replacement");
+  expect(view.takeoverAction).toBe("Use the app's service");
   expect(await reviewServiceReplacement(async () => {}, view.takeoverError)).toBeNull();
   const error = await reviewServiceReplacement(async () => { throw new Error("No service takeover was detected"); }, view.takeoverError);
-  expect(error?.message).toBe("The service replacement page couldn't be opened. The service may have changed; check again in a moment.");
+  expect(error?.message).toBe("The page for using the app's service couldn't be opened. The service may have changed; check again in a moment.");
   // Older shells without the command fail the same visible way.
   expect((await reviewServiceReplacement(() => openDesktopTakeover({}), view.takeoverError))?.message).toBe(view.takeoverError);
   for (const reason of ["service-identity", "connection", "handshake", null]) {

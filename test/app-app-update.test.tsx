@@ -29,13 +29,13 @@ test("the channel shown is pacer's update_channel setting, not the last check's"
 
 test("the service replacement offer stays reachable, without the old updater's diagnostics", () => {
   const offered = render(base, "1.0.0", { initialConnection: { state: "unavailable", reason: "service-takeover" } });
-  expect(offered).toContain("The pacer service was replaced by another build.");
-  expect(offered).toContain("Review service replacement");
+  expect(offered).toContain("The pacer service runs another copy of pacer, not this app's.");
+  expect(offered).toContain("Use the app's service");
   expect(offered).not.toContain("Automatic desktop updates are unavailable");
   expect(offered).not.toContain("Automatic updates are paused");
   for (const reason of ["service-identity", "handshake", "connection"] as const) {
     const html = render(base, "1.0.0", { initialConnection: { state: "unavailable", reason } });
-    expect(html).not.toContain("Review service replacement");
+    expect(html).not.toContain("Use the app's service");
     expect(html).not.toContain("Automatic desktop updates are unavailable");
     expect(html).not.toContain("desktop update");
   }
