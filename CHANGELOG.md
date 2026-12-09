@@ -4,6 +4,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-09
+
 ### Added
 
 - Workflow authors get three options for design runs, all optional and unused by the `pacer-dev` workflows. A fan-out may `join: settled`: it waits until no branch is running, succeeds when at least one branch succeeded, fails only when all failed, and adds `failedBranches` to the join result. A code step or fan-out `each` may say `review: person`: only the person accepts, rejects or sends back its work, and agents are refused on it (`task.review`, `dispatch.review`, `pacer review`, and skipping the parked step), with no `review_due` wake-up for the orchestrator. A `human` step's `question` may carry `link: { canvas }`, a template that must resolve to a canvas project id (otherwise the step fails to start); the question then reports `link: { canvas }` and the app shows **Open canvas**, a disabled link when the canvas is not open, and a "Revision in progress" pill while approval waits for the author to answer the comments. See [the workflow frame design](docs/specs/2026-11-19-workflow-frame-design.md).
