@@ -88,10 +88,9 @@ export function startServer(
   sweepAtomicWriteTmps(initialCtx.pacerHome);
   sweepLedgerTmps(initialCtx);
   // The pre-ledger usage store is gone, and ledger files no account reads age out.
-  try {
-    removeLegacyUsageStore(initialCtx);
-    pruneLedger({ ...initialCtx, now: Date.now() / 1000 });
-  } catch { /* A missing strategy on a brand-new home is fine; the first edit seeds accounts. */ }
+  // Each on its own: an old file that cannot be deleted must not stop the prune, on this start or the next.
+  try { removeLegacyUsageStore(initialCtx); } catch { /* retried at the next start */ }
+  try { pruneLedger({ ...initialCtx, now: Date.now() / 1000 }); } catch { /* A missing strategy on a brand-new home is fine; the first edit seeds accounts. */ }
   const token = ensureToken(initialCtx);
   reconcileAdmissionSync(initialCtx);
   // Ensure dispatch + workflow schemas before core-ready / listeners: recoverOrphanTurns

@@ -61,6 +61,24 @@ reporting but cannot execute tasks or become an installed planner.
 Read-only Orca discovery runs without inherited terminal or session caller
 attestation, so a caller's Orca context is not used as pacer's identity.
 
+## Where usage figures come from
+
+pacer reads only what each agent already reports. It makes no provider call of its own for these figures and uses no credential ([ADR 0035](decisions/0035-usage-ledger.md)).
+
+| Account | Source | Updates when |
+| --- | --- | --- |
+| Claude | Limits Claude Code hands to pacer's status line, and the event stream of a Claude run pacer started | A Claude Code session on that login is open, or pacer runs a Claude task |
+| Codex | Rate limits in Codex's own session logs, local and on configured hosts | Codex runs, or a host is checked |
+| BytePlus plan | `arkcli usage plan` | pacer computes status (a running service asks about once a minute), or you refresh |
+| Metered endpoint | `opencode stats` against the account's weekly cap | pacer computes status (a running service asks about once a minute), or you refresh |
+| Others | Limits learned from failed runs | A run hits a limit |
+
+A reading is saved once per signed-in login, under `usage/` in the pacer home, not once per account. Two Claude accounts on the same login show the same figure, and the Usage popover says that they share a login. A Claude Code session in a folder that is not an account updates the account on the same login, or no account.
+
+A figure nobody has reported for a while reads "Last reported 13d ago". pacer stops routing on it once it is older than 24 hours (2 hours for a window of 6 hours or less). For a Claude account, open a Claude Code session on that login or choose **Check usage**, which runs a small Claude Code task with your consent. The refresh button in the Usage popover appears only when some account has a source pacer can ask again.
+
+After an upgrade to the version that introduced this, each account shows "No usage figure" until its first report.
+
 ## Endpoint accounts (OpenCode)
 
 Run `pacer account add` and choose **Model endpoint (OpenCode)**. pacer first
@@ -348,7 +366,7 @@ provider limitation description). `limits.refresh` remains a passive refresh
 operation and never supplies consent for a Claude task.
 
 Claude executor checks collect quota windows from Claude Code's own structured
-test-task output into that account's usage cache. This works for default,
+test-task output and save them as that login's usage reading. This works for default,
 pacer-managed and linked Orca accounts without installing a planner status line
 or reading credentials. If usage was missing or stale, the check verifies it
 again after the test task; missing quota telemetry fails **Usage readable** with
