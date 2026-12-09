@@ -214,6 +214,7 @@ pub const V3_ONLY_OPS: &[&str] = &[
     "canvas.kind.list",
     "canvas.kind.enable",
     "canvas.kind.disable",
+    "canvas.kind.start",
     "canvas.kind.build",
     "plugin.tool.list",
     "plugin.tool.call",

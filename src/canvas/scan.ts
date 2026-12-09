@@ -19,7 +19,7 @@ import {
   bumpProject, canvasDatabase, getProject, listApprovals, listViews, recordRevision, saveViewIndex, setIndexHash, upsertView,
   viewIndex, type ProjectRow, type ViewRow,
 } from "./store";
-import { BASE_VIEW, checkoutBranch, discoverViews, settleBaseRoot, viewAuthors } from "./views";
+import { BASE_VIEW, checkoutBranch, discoverViews, isDirectory, settleBaseRoot, viewAuthors } from "./views";
 
 export interface BoardState extends BoardEntry {
   view: string;
@@ -218,7 +218,8 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
   const stored = prev ? null : viewIndex(ctx, projectId, BASE_VIEW);
   let indexBoards = prev?.indexBoards ?? stored?.boards ?? [];
   let indexSections = prev?.indexSections ?? (stored?.sections ?? []).map(({ id, title }) => ({ id, title }));
-  if (base.state === "ok") {
+  // A base folder not created yet (baseNotCreated) has no index to read: it is empty, with no error.
+  if (base.state === "ok" && isDirectory(base.root)) {
     const index = readIndex(base.root);
     let indexError: string | null;
     if (index.result.ok) {

@@ -263,6 +263,8 @@ function writeResetMarker(ctx: Ctx, id: string): void {
 }
 
 export class PluginRegistry {
+  /** Plugins whose workflow definitions are being synced by this registry: one sync at a time each. */
+  private readonly workflowSyncs = new Set<string>();
   private readonly hostLeases = new HostLeaseBroker({ validate: (lease, authority) => this.validateHostLease(lease, authority) });
   private readonly hostCallGenerations = new WeakMap<CallAuthority, string>();
   private readonly hostCallerFetch = new WeakMap<CallAuthority, HostCallerFetchAdmission>();
@@ -1830,7 +1832,13 @@ export class PluginRegistry {
         this.setState(ctx, e, "needs_grant", `needs a grant for ${parts.join(", ") || "no capabilities"}`);
         return;
       }
-      if (!ENABLED.has(e.state) && e.state !== "failing") this.setState(ctx, e, "idle");
+      if (!ENABLED.has(e.state) && e.state !== "failing") {
+        const was = e.state;
+        this.setState(ctx, e, "idle");
+        // Turned on here or in another process (a terminal's `pacer canvas enable`, whose own sync ends with it): this
+        // registry syncs the plugin's workflows, so the service that starts runs has them.
+        if ((was === "disabled" || was === "needs_grant") && Object.hasOwn(m.contributes, "workflow")) this.syncWorkflows(ctx, e.id);
+      }
     };
     for (const b of this.deps.bundled) {
       const fresh = !this.entries.has(b.manifest.id);
@@ -1880,6 +1888,15 @@ export class PluginRegistry {
       apply(this.entry(folder, refusal ? null : m, false, dir), refusal, cfg.installed[folder] ?? null);
     }
     for (const [id, e] of this.entries) if (!seen.has(id)) { this.retireObservations(e);void this.stop(e); this.entries.delete(id); }
+  }
+
+  /** Sync a plugin's workflow definitions in the background, unless this registry is syncing them already. */
+  private syncWorkflows(ctx: Ctx, id: string): void {
+    if (this.workflowSyncs.has(id)) return;
+    this.workflowSyncs.add(id);
+    void import("../workflow/plugin-sync").then(({ syncPluginWorkflows }) => syncPluginWorkflows(ctx, id))
+      .catch(error => { appendPluginLog(ctx, id, "workflow", error instanceof Error ? error.message : String(error)); })
+      .finally(() => { this.workflowSyncs.delete(id); });
   }
 
   /** Whether this bundled plugin is off until the person grants it. */
@@ -3057,12 +3074,7 @@ export class PluginRegistry {
     e.crashes = []; e.nextStartAt = 0;
     if (e.state === "failing") e.state = "idle";
     this.refresh(ctx);
-    if (Object.hasOwn(m.contributes, "workflow")) {
-      const { syncPluginWorkflows } = await import("../workflow/plugin-sync");
-      void syncPluginWorkflows(ctx, id).catch(error => {
-        appendPluginLog(ctx, id, "workflow", error instanceof Error ? error.message : String(error));
-      });
-    }
+    if (Object.hasOwn(m.contributes, "workflow")) this.syncWorkflows(ctx, id);
     const skillNotes = await this.syncSkills(ctx, id, true);
     // Last, so a service that sees the marker sees an enable that is done. With the native host the owner takes no marker
     // (`refresh` ignores it), so a marker that cannot be written is nothing to report.

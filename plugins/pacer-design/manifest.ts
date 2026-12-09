@@ -1,7 +1,14 @@
 import type { PluginManifest } from "@pacer/plugin";
 
 /** The one place the design canvas kind is named. The core knows kinds only through a plugin's `canvasCheck` contribution. */
-export const DESIGN_KIND = { id: "design", title: "Design", handoffTool: "handoff" } as const;
+export const DESIGN_KIND = {
+  id: "design", title: "Design",
+  // The run's workflow, and the one for each variant count the person can pick (the frame has no per-branch condition: see workflows.ts).
+  startWorkflow: "pacer-design/design",
+  startVariants: { 1: "pacer-design/design-single", 2: "pacer-design/design", 3: "pacer-design/design-three" },
+  // The tool canvas.kind.build calls for the build brief and acceptance points.
+  handoffTool: "handoff",
+} as const;
 
 /** The tools and, under the same names, the commands (`pacer x pacer-design <name>`). */
 export const DESIGN_TOOLS = [
@@ -22,6 +29,8 @@ export const manifest = {
     canvasCheck: { kind: DESIGN_KIND },
     mcpTools: DESIGN_TOOLS.map(tool => ({ name: tool.name, description: tool.description, inputSchema: { type: "object", properties: tool.properties, required: [...tool.required], additionalProperties: false } })),
     commands: DESIGN_TOOLS.map(tool => ({ name: tool.name, summary: tool.summary })),
+    // One template, three variant counts (the frame has no per-branch condition and takes no run input but the brief): see index.ts.
+    workflow: { design: { title: "Design" }, "design-single": { title: "Design, one variant" }, "design-three": { title: "Design, three variants" } },
     agentSkill: { skills: [{ name: "pacer-design", description: "Design boards on pacer's canvas with a design system, check them, and revise them with the person's comments.", file: "skill/design.md" }] },
   },
   // `canvas.projects` grants the registered canvas project folders (and the design system sources they link) to one call, through `fs.tree`.

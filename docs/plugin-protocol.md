@@ -348,6 +348,18 @@ SDKs: `@pacer/plugin` (TypeScript) and `pacer-plugin` (Rust).
                   "minLength": 1,
                   "maxLength": 128
                 },
+                "startVariants": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^[1-9]$"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
                 "handoffTool": {
                   "$ref": "#/$defs/pluginContributionName"
                 }
@@ -1862,6 +1874,18 @@ Params:
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 128
+                    },
+                    "startVariants": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[1-9]$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
                     },
                     "handoffTool": {
                       "$ref": "#/$defs/pluginContributionName"

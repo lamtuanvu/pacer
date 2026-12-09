@@ -26,6 +26,8 @@ import { liveHref } from "./live-links";
 import { useTaskContext } from "../task-shared";
 import { BoardButton, RunQuestionCard, useRunViewStyles, ArtifactLink, ArtifactText, type FetchText } from "./run-shared";
 import { RunStrip } from "./RunStrip";
+import { CanvasLink, folderOfBrief } from "../canvas/CanvasLink";
+import { RunStrip as DesignStrip } from "../canvas/RunStrip";
 import { ConversationRail } from "./ConversationRail";
 import { BrainstormBoard } from "./BrainstormBoard";
 import { ReviewerPanel } from "./ReviewerPanel";
@@ -218,10 +220,14 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
         ) : null}
 
         {active === "overview" && <>
-          <section className="rv-section" aria-label="Steps">
-            <h2 className="rv-title">Steps</h2>
-            <RunStrip steps={stripSteps(view.input.detail, view.input.questions ?? [])} />
-          </section>
+          <CanvasLink run={run} steps={view.input.detail.steps as never} api={api as never} canList={ops.has("canvas.project.list")} query={query} revision={detailState?.stamp} />
+          {folderOfBrief(run.brief)
+            // A run started from the canvas reads as the canvas strip does (the same steps in the same words).
+            ? <DesignStrip runId={runId} query={query} showOpenRun={false} />
+            : <section className="rv-section" aria-label="Steps">
+              <h2 className="rv-title">Steps</h2>
+              <RunStrip steps={stripSteps(view.input.detail, view.input.questions ?? [])} />
+            </section>}
           {openQuestions.length ? (
             <section className="rv-section" aria-label="Needs your answer">
               <h2 className="rv-title">Needs your answer</h2>

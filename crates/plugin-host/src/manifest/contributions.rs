@@ -168,7 +168,13 @@ fn canvas_check(id: &str, value: &Value, tools: &HashSet<&str>) -> Result<(), St
         .ok_or_else(|| "contributes.canvasCheck.kind is an object".to_string())?;
     only_keys(
         kind,
-        &["id", "title", "startWorkflow", "handoffTool"],
+        &[
+            "id",
+            "title",
+            "startWorkflow",
+            "startVariants",
+            "handoffTool",
+        ],
         "the canvas kind",
     )?;
     if !name_ok(text(kind, "id", 1, 64)?) {
@@ -184,6 +190,29 @@ fn canvas_check(id: &str, value: &Value, tools: &HashSet<&str>) -> Result<(), St
             return Err(format!(
                 "startWorkflow is {id}/<workflow name>: a workflow of this plugin"
             ));
+        }
+    }
+    if let Some(variants) = kind.get("startVariants") {
+        let variants = variants
+            .as_object()
+            .ok_or_else(|| "startVariants is an object".to_string())?;
+        for (count, flow) in variants {
+            let digit = count.len() == 1 && matches!(count.as_bytes()[0], b'1'..=b'9');
+            if !digit {
+                return Err("startVariants is keyed by a variant count, 1 to 9".into());
+            }
+            let flow = flow
+                .as_str()
+                .filter(|flow| (1..=128).contains(&flow.chars().count()))
+                .ok_or_else(|| "a startVariants workflow is 1-128 characters".to_string())?;
+            let own = flow
+                .split_once('/')
+                .filter(|(owner, name)| *owner == id && workflow_name_ok(name));
+            if own.is_none() {
+                return Err(format!(
+                    "a startVariants workflow is {id}/<workflow name>: a workflow of this plugin"
+                ));
+            }
         }
     }
     if kind.contains_key("handoffTool") {

@@ -106,7 +106,7 @@ test("a board that is not approved by the service's record is refused, whatever 
 test("an unknown workflow is refused with the installed ones before anything is written; a missing default says so", async () => {
   const { ctx, id, folder } = await world();
   const refused = await code(build(ctx, id, { workflow: "t/none" }));
-  expect(refused).toMatchObject({ code: "not_found", message: expect.stringContaining("Installed workflows: pacer-dev/feature") });
+  expect(refused).toMatchObject({ code: "not_found", message: expect.stringMatching(/Installed workflows: (?:[^ ]+, )*pacer-dev\/feature(?:,|$)/) });
   expect(existsSync(join(folder, "handoff"))).toBe(false);
   await shutdownPlugins(ctx);
   const bare = await world({ flow: false });

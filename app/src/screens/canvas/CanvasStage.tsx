@@ -2,6 +2,8 @@
 import type { ComponentChildren, JSX, RefObject } from "preact";
 import type { BoardState } from "../../../../src/canvas/scan";
 import { Kbd } from "../../ds/Kbd";
+import { Pill } from "../../ds/Pill";
+import { Glyph } from "./Glyph";
 import type { BoardView } from "../runs/live-board-view";
 import { BoardFrame } from "./BoardFrame";
 import type { Comments } from "./use-comments";
@@ -50,8 +52,13 @@ export function sectionAnchors(boards: LaidOutBoard[], titles: Map<string, strin
   }));
 }
 
-export function CanvasStage({ boards, previewBase, origin, view, viewport, stageRef, handlers, dragging, selected, onSelect, sections, label, theme, reload = 0, comments, findingFor, buildFor, children }: {
+/** A branch that failed and wrote no board: its slot sits where the board would have, in canvas units. */
+export interface FailedSlot { branch: string; x: number; y: number; w: number; h: number; agent?: string }
+
+export function CanvasStage({ boards, failed = [], previewBase, origin, view, viewport, stageRef, handlers, dragging, selected, onSelect, sections, label, theme, reload = 0, comments, findingFor, buildFor, children }: {
   boards: LaidOutBoard[];
+  /** Branches of the project's run that failed; each gets a slot that says so. */
+  failed?: FailedSlot[];
   previewBase: string;
   origin: string;
   view: BoardView;
@@ -86,6 +93,13 @@ export function CanvasStage({ boards, previewBase, origin, view, viewport, stage
       {boards.map(b => <BoardFrame key={b.key} board={b} previewBase={previewBase} origin={origin} zoom={view.k} frameWidth={b.frameWidth} live={live.has(b.key)} reload={reload} comments={comments} finding={findingFor?.(b) ?? null} build={buildFor?.(b) ?? null}
         selected={selected === b.key} baseTitle={b.variantOf ? titles.get(b.variantOf) : b.incoming ? titles.get(b.id) : undefined}
         onSelect={() => onSelect(b.key)} position={{ x: b.x * view.k, y: b.y * view.k }} />)}
+      {failed.map(f => <div key={f.branch} className="cv-board cv-failed" data-failed-branch={f.branch} style={{ transform: `translate(${f.x * view.k}px, ${f.y * view.k}px)` }}>
+        <div className="cv-board__head"><span className="cv-board__title">Branch {f.branch}</span>{f.agent && <span className="cv-cap">{f.agent}</span>}<span className="cv-grow" /><Pill tone="bad">Failed</Pill></div>
+        <div className="cv-board__box cv-failed__box">
+          <svg className="cv-sizer" aria-hidden="true" width={Math.max(1, f.w * view.k)} height={Math.max(1, f.h * view.k)} />
+          <div className="cv-placeholder cv-failed__text"><strong><Glyph d="M6 6l12 12M18 6L6 18" />Branch {f.branch} failed</strong><span>No board was written. The run goes on with the others.</span></div>
+        </div>
+      </div>)}
     </div>
     <p className="cv-hint cv-cap" aria-hidden="true">Drag or arrow keys to pan · <Kbd size="sm">+</Kbd> <Kbd size="sm">−</Kbd> zoom · <Kbd size="sm">0</Kbd> fits{comments?.enabled && <> · <Kbd size="sm">C</Kbd> comment</>}</p>
     {children}

@@ -84,9 +84,12 @@ export async function apiCommand(args: string[], ctx: Ctx, deps: {
       protocol: 3, allowFallback: !ctx.env.PACER_PORT,
       ...(longOp ? { timeoutMs: 360_000 } : {}),
     })))();
-    const hello = await client.hello();
     const op = action === 'call' ? name! : `api.${action}`;
-    if (!hello.protocol.startsWith('3.') || !hello.ops.includes(op)) throw new ApiError('unknown_op', 'The selected service does not support this operation', 'Use pacer api list --json; upgrade the service if discovery is unavailable.');
+    // A grant bearer (pwg_, prg_) reaches POST /v3/ops/* only: both front doors refuse it /v3/hello. Its call goes
+    // straight to the operation, which the service authorizes and answers with unknown_op when it does not have it.
+    const scoped = !deps.connect && !!(ctx.env.PACER_WORK_GRANT || ctx.env.PACER_RUN_GRANT);
+    const hello = scoped ? null : await client.hello();
+    if (hello && (!hello.protocol.startsWith('3.') || !hello.ops.includes(op))) throw new ApiError('unknown_op', 'The selected service does not support this operation', 'Use pacer api list --json; upgrade the service if discovery is unavailable.');
     const result = await client.call(op, action === 'describe' ? { name } : action === 'list' ? {
       ...(flags['--prefix'] !== undefined ? { prefix: flags['--prefix'] } : {}),
       ...(flags['--search'] !== undefined ? { search: flags['--search'] } : {}),

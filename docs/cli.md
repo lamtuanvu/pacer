@@ -281,6 +281,7 @@ pacer canvas build <id> <board>... [--workflow <id>]
 pacer canvas kinds
 pacer canvas enable <kind> [--yes]
 pacer canvas disable <kind>
+pacer canvas start <kind> --brief <text> [--repo <path>] [--title <t>] [--input key=value]...
 ```
 
 `show` prints one line per board: id, status, view, problem (`-` when none) and title.
@@ -330,6 +331,16 @@ duration of a call; an executor's call reaches only the projects inside its own 
 `disable <kind>` reverses all three. Both are for the person at a terminal, outside executor and
 planner sessions; `canvas.kind.enable` with `preview: true` shows the same plan to anyone who may
 use the operations. The core names no kind: its id and title come from the plugin's manifest.
+
+`start <kind>` starts the workflow a kind offers (`pacer canvas start design --brief "A pricing page"`
+starts a design run) and prints the run id, the workflow and the project folder. It is the person's, like
+`enable`: an agent, in an executor or planner session, is refused. The kind has to be on, otherwise it says
+`Turn on <title> first`. The project lives in `<kind>/<slug>/` in the repository (`--repo`, default the current
+repository), where the slug is the title (default: the brief's first line) lowercased, with every run of other
+characters turned into `-`, at most 48 characters; a folder that exists, or that another run has planned,
+gets `-2`, `-3`. The first line of the run's brief names the folder (`Project folder: design/<slug>/`).
+`--input variants=<n>` picks the number of variants the kind offers (for design: 1 to 3, default 2);
+any other input is refused. The operation is `canvas.kind.start`.
 
 `screenshot` needs a running service (an executor takes it in its own process, under its worktree's scope) and Chrome, Chromium, Edge or Brave on its machine;
 `PACER_CANVAS_BROWSER`, in the service's environment, names a browser's program elsewhere. It

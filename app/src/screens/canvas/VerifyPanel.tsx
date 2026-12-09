@@ -114,7 +114,7 @@ export function VerifyPanel(p: VerifyPanelProps) {
   const offer = board.status === "approved" && !board.incoming && !board.problem && p.human && p.canBuild && (view.kind === "none" || view.kind === "stale");
   const again = view.kind === "stale";
   const command = `pacer canvas build ${p.projectId} ${board.id}`;
-  const runLine = p.started && <div className="cv-run"><span className="cv-label">Build run</span><code className="cv-mono">{p.workflow}</code><Pill tone="info">Started</Pill><ButtonLink href={p.started.href} size="sm">Open run</ButtonLink></div>;
+  const runLine = p.started && <div className="cv-buildrun"><span className="cv-label">Build run</span><code className="cv-mono">{p.workflow}</code><Pill tone="info">Started</Pill><ButtonLink href={p.started.href} size="sm">Open run</ButtonLink></div>;
 
   let body;
   if (p.compared.state === "error") body = <p className="cv-error" role="alert">{p.compared.message}</p>;

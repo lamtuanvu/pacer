@@ -1,4 +1,5 @@
 import { isUpgradeOperation, UPGRADE_REFUSAL } from "./caller-policy";
+import { assertPersonReview } from "../workflow/person-review";
 import { sharedHandover, triggerHandover } from "../tasks/handover-service";
 import { runningWork, workCounts } from "../service/running-work";
 import { restartAfterUpdate } from "../service";
@@ -582,6 +583,7 @@ export const OPS: Record<string, OpDef> = {
       .refine(p => p.verdict !== "retry" || !!p.executor?.trim(), "retry requires an executor"),
     handler: async (ctx, p, deps) => {
       if ((p.verdict === "send_back" || p.verdict === "retry") && isExecutorSession(ctx)) throw new CoreError("not_allowed", EXECUTOR_DELEGATE_ERROR);
+      assertPersonReview(ctx, p.id, deps);
       const work=getWork(ctx,p.id)?readTask(ctx,p.id):null;
       let result: unknown;
       if(work&&!(p.verdict==="send_back"&&core.tasks.canContinue(ctx,work))){
@@ -673,7 +675,7 @@ export const OPS: Record<string, OpDef> = {
   "dispatch.list": op({ description: "Page through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`. A run step row carries runStep: true. An orchestrate or workflow-root row carries engineOwned: true. exclude_run_steps omits run steps and those engine-owned rows before the page limit, for the ordinary Tasks screen and the Dispatch ledger. An unfiltered list and dispatch by id still return them.", params:z.object({relation:z.enum(["roots","children","all"]).optional(),state:z.enum(["queued","running","done","partial","failed","limit","stopped","needs_input"]).optional(),repo:z.string().min(1).optional(),before:id.optional(),limit:z.number().int().min(1).max(100).optional(),exclude_run_steps:z.boolean().optional()}),handler:(ctx,p)=>listWork(ctx,{...p,excludeRunSteps:p.exclude_run_steps}) }),
   "dispatch.events": op({ description: "Scoped work timeline after a monotonic cursor.", params:z.object({id,after:z.number().int().nonnegative().optional()}),handler:(ctx,p)=>scopedWorkEvents(ctx,p.id,p.after??0) }),
   "dispatch.wait": op({ description: "Wait for a work item to settle.", params:z.object({id,timeout_s:z.number().int().min(1).max(3000).optional()}),handler:async(ctx,p)=>summarizeTask(await waitWork(ctx,p.id,p.timeout_s??600)) }),
-  "dispatch.review": op({ description: "Review a child work item after its required children are accepted.", params:z.object({id,accepted:z.boolean(),note:z.string().max(2000).optional(),expect_rev:z.number().int().positive()}),handler:(ctx,p)=>reviewWork(ctx,p.id,p.accepted,p.note,p.expect_rev) }),
+  "dispatch.review": op({ description: "Review a child work item after its required children are accepted.", params:z.object({id,accepted:z.boolean(),note:z.string().max(2000).optional(),expect_rev:z.number().int().positive()}),handler:(ctx,p,deps)=>{assertPersonReview(ctx,p.id,deps);return reviewWork(ctx,p.id,p.accepted,p.note,p.expect_rev);} }),
   "dispatch.retry": op({ description: "Retry a settled managed work item in the same lineage and worktree with a new attempt.", params:z.object({id,expect_rev:z.number().int().positive(),requestId:id,feedback:z.string().max(2000).optional()}),handler:async(ctx,p,deps)=>summarizeTask(await retryWork(ctx,p.id,{expectRev:p.expect_rev,requestId:p.requestId,feedback:p.feedback},deps.spawnRunner??spawnRunner)) }),
   "dispatch.answer": op({ description: "Answer a managed executor question and resume the same work item.", params:z.object({id,expect_rev:z.number().int().positive(),requestId:id,text:z.string().min(1).max(2000)}),handler:async(ctx,p,deps)=>summarizeTask(await answerWork(ctx,p.id,{expectRev:p.expect_rev,requestId:p.requestId,text:p.text},deps.spawnRunner??spawnRunner)) }),
   "dispatch.stop": op({ description: "Stop a work subtree at the expected revision.", params:z.object({id,expect_rev}),handler:(ctx,p)=>summarizeTask(stopWork(ctx,p.id,p.expect_rev)) }),

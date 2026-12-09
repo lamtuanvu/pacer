@@ -8982,5 +8982,138 @@
         }
       }
     }
+  },
+  {
+    "name": "p4-start-variants-own",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/feature",
+            "startVariants": {
+              "1": "fx-good/feature-single",
+              "2": "fx-good/feature"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p4-start-variants-other-plugin",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/feature",
+            "startVariants": {
+              "1": "other/feature"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p4-start-variants-bad-count",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/feature",
+            "startVariants": {
+              "10": "fx-good/feature"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p4-start-variants-zero",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/feature",
+            "startVariants": {
+              "0": "fx-good/feature"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p4-start-variants-not-a-workflow",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/feature",
+            "startVariants": {
+              "1": "feature"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "p4-start-variants-not-an-object",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "contributes": {
+        "canvasCheck": {
+          "kind": {
+            "id": "design",
+            "title": "Design",
+            "startWorkflow": "fx-good/feature",
+            "startVariants": [
+              "fx-good/feature"
+            ]
+          }
+        }
+      }
+    }
   }
 ]

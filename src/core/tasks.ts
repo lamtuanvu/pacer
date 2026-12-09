@@ -367,6 +367,10 @@ export async function review(
     if(current.review||current.retriedBy!==initialTask.retriedBy||current.state!==initialTask.state)checkRev(ctx,current,initialTask.rev);
     return record(verdict,executor,current.rev);
   });
+  if (verdict === "reject") {
+    // A rejected variant has no author left to answer its canvas comments.
+    try { (await import("../canvas/run-link")).dismissAuthorThreads(ctx, id); } catch (error) { console.warn(`pacer: ${id}: its canvas comments were not closed: ${error instanceof Error ? error.message : String(error)}`); }
+  }
   await autoCleanTask(ctx, id);
   return { task: apiTask(ctx, task) };
   }); } catch(error) {

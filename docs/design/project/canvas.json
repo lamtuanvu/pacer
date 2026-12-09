@@ -507,6 +507,13 @@
       "w": 1100,
       "h": 680,
       "title": "Assistant v2 · 5 · Composer: / commands and @ mentions"
+    },
+    "CanvasNewDesign.dc.html": {
+      "h": 12700,
+      "title": "29h · Canvas new design: start form, run strip, run view link",
+      "w": 1460,
+      "x": 3040,
+      "y": 30528
     }
   },
   "createdOnFiles": {
@@ -687,6 +694,7 @@
     "CanvasFindings.dc.html",
     "CanvasSystem.dc.html",
     "CanvasEnable.dc.html",
+    "CanvasNewDesign.dc.html",
     "CanvasVerify.dc.html",
     "AssistantSheet2.dc.html",
     "AssistantFull.dc.html",
