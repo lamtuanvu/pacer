@@ -1,7 +1,7 @@
 /**
  * Fixtures for the desktop app's own updater (ADR 0034). Both versions are built from this
  * checkout: A (0.2.3) is installed, B (0.2.4) is offered over a loopback feed in the Tauri
- * static format. The compile lease is the same one `live ota build` reserves, so the apps run
+ * static format. The compile lease (scripts/live/ota.ts) makes the apps run
  * only against this sandbox's home, port and launchd label.
  */
 import { statSync, symlinkSync, chmodSync, closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -14,7 +14,7 @@ import { rustTarget, writeRelease } from "../release/build";
 import { stageDesktopPackage } from "../release/desktop";
 import { desktopAssetName, digest, verifyUpdateSignature } from "../release/desktop-feed";
 import { assetFile, hostTarget } from "../../src/update/manifest";
-import { fixtureEnvironment, seedFixtureConsent } from "./ota-native";
+import { seedFixtureConsent } from "./ota-native";
 
 const VERSIONS = ["0.2.3", "0.2.4"] as const;
 /** C: a newer release for scenarios that need a second update (nightly, failure-page install). Outside the lease. */
@@ -74,9 +74,7 @@ export async function buildAppUpdateFixtures(id: string, cargoTarget?: string): 
       const sidecar = join(binaries, `pacer-${rustTarget(target)}`);
       copyFileSync(join(release, assetFile(target)), sidecar, constants.COPYFILE_EXCL); chmodSync(sidecar, 0o755);
       await run([process.execPath, cli, "build", "--bundles", "app", "--no-sign", "--features", "ota-fixture", "--", "--offline", "--locked"], join(source, "desktop"));
-      await run(["cargo", "build", "--offline", "--locked", "--release", "--features", "ota-fixture", "--bin", "pacer-update-helper"], join(source, "desktop/src-tauri"));
       cpSync(join(targetDir, "release/bundle/macos/pacer.app"), join(release, "pacer.app"), { recursive: true });
-      copyFileSync(join(targetDir, "release/pacer-update-helper"), join(release, "pacer-update-helper")); chmodSync(join(release, "pacer-update-helper"), 0o755);
       const stage = await stageDesktopPackage(source, release, ARCH, { run: argv => run(argv), bundleId: "dev.pacer.desktop.fixture" }), app = join(stage, "pacer.app");
       const metadataPath = join(app, "Contents/Resources/pacer-release.json"), metadata = JSON.parse(readFileSync(metadataPath, "utf8")); metadata.fixture = true; writeFileSync(metadataPath, JSON.stringify(metadata) + "\n");
       const entitlement = join(directory, "cli-entitlements.plist"); writeFileSync(entitlement, '<plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>', { mode: 0o600 });
@@ -123,21 +121,15 @@ export function finishAppUpdateBuild(id: string, publicKey: string): void {
   const url = new URL(feed.platforms[`darwin-${ARCH}`].url), signature: string = feed.platforms[`darwin-${ARCH}`].signature;
   const archive = readFileSync(archivePath);
   verifyUpdateSignature(archive, signature, publicKey, "0.2.4");
-  for (const path of [state.currentApp, state.candidateApp, join(state.root, "external"), join(state.root, "feed"), join(state.root, "artifacts")]) rmSync(path, { recursive: true, force: true });
-  // The lease's takeover CLIs are unused here; the release CLI stands in for both.
-  for (const [index, side] of ["baseline", "candidate"].entries()) {
-    const path = join(state.nativeFixture!.buildRoot, side, "takeover-pacer");
-    rmSync(path, { force: true });
-    copyFileSync(join(state.nativeFixture!.buildRoot, side, "release", VERSIONS[index]!, assetFile(hostTarget()!)), path); chmodSync(path, 0o755);
-  }
-  finishOtaBuild(id, { archive, feed: Buffer.from(JSON.stringify(feed)) });
+  rmSync(state.currentApp, { recursive: true, force: true });
+  finishOtaBuild(id);
   const ledger: AppUpdateLedger = { schema: 1, feedPort: Number(url.port), publicKey, archive: archivePath, signature, feedDir, built: [...VERSIONS] };
   writeFileSync(ledgerPath(session), JSON.stringify(ledger, null, 2) + "\n", { mode: 0o600 });
 }
 
 /**
- * The lease coordinates, read without the old updater's ledger validation: under the new
- * updater the bundled CLI registers the service itself, so the ledger never records it.
+ * The lease coordinates, read straight from the record: the bundled CLI registers the service
+ * itself, so the lease never records it.
  */
 export function lease(id: string): { root: string; nonce: string; pacerHome: string; innerPort: number; currentApp: string; serviceLabel: string; phase: string } {
   const session = loadSession(id), record = JSON.parse(readFileSync(join(session.root, "ota", "record.json"), "utf8"));
@@ -234,7 +226,7 @@ export function stopOwned(id: string): string[] {
 
 /** Puts A back as the installed app (between scenarios); the desktop must not be running. */
 export function resetInstalledApp(id: string): void {
-  // The raw lease record: the OTA ledger check refuses registrations the bundled CLI wrote.
+  // The raw lease record, as `lease` reads it.
   const session = loadSession(id), state = JSON.parse(readFileSync(join(session.root, "ota", "record.json"), "utf8")) as { currentApp: string; sources: { path: string }[] };
   const currentApp = insideSandbox(state.currentApp, session.root, "the installed fixture app");
   if (currentApp !== join(session.root, "ota", "current.app")) throw Error("The lease's installed app is not ota/current.app");

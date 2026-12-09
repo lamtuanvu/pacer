@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { atomicWrite, checkout, type Session } from "../core";
 import { ControlError, MAX_IMAGE_BYTES, type Action, type CaptureResult, type Observation, type SurfaceAdapter, type Target } from "./contract";
 import { operationContext, type OperationContext } from "./deadline";
-import { resolveDesktopControlBinding, assertSameControlBinding } from "./ota-binding";
-import type { DesktopControlBinding } from "./ota-binding-proof";
+import { resolveDesktopControlBinding, assertSameControlBinding } from "./desktop-binding";
+import type { DesktopControlBinding } from "./desktop-binding";
 
 async function helperPath(): Promise<string> {
   if (process.platform !== "darwin") throw new ControlError("unsupported_capability", "native desktop control requires macOS");
@@ -52,7 +52,7 @@ export async function createDesktopAdapter(session: Session): Promise<SurfaceAda
   // authority collection, native observation or input outside that clock.
   let binding: DesktopControlBinding | undefined;
   // Dispatch may offer a separate diagnostic capture clock after a failed act.
-  // An expired original request must not start another OTA collection or input.
+  // An expired original request must not start another collection or input.
   let requestClock: OperationContext | undefined;
   async function verify(clock?: OperationContext): Promise<DesktopControlBinding> {
     requestClock ??= clock;
@@ -64,26 +64,13 @@ export async function createDesktopAdapter(session: Session): Promise<SurfaceAda
     else binding = current;
     return current;
   }
-  function verifyWindow(current: DesktopControlBinding, target: Target): void {
-    if (current.source !== "ota") return;
-    const identity = current.identity;
-    if (target.pid !== identity.pid || target.start_identity !== identity.start_identity ||
-        target.generation !== `${identity.start_identity}:${target.window_id}` ||
-        !current.windows?.some(w => w.window_id === target.window_id && w.label === target.native_label && w.client_id === target.client_id))
-      throw new ControlError("stale_reference", "OTA window authority changed", "not_delivered");
-  }
   const snapshots = new Map<string, Observation>();
   async function targets(clock?: OperationContext): Promise<Target[]> {
     const current = await verify(clock), identity = current.identity;
     const result = await nativeCommand({ command: "targets", pid: identity.pid, start_identity: identity.start_identity }, clock);
     let reported: Array<{window_id: string; label: "main" | "tray"; pid: number; client_id: string}> = [];
-    if (current.source === "ota") reported = current.windows!;
-    else try { reported = await serviceOp(session, "desktop.capture.targets", {}, clock); } catch { /* Older releases use external observation with explicit native IDs. */ }
-    const windows = result.windows.filter((window: {window_id: string}) => current.source !== "ota" ||
-      current.windows!.filter(w => w.pid === identity.pid && w.window_id === window.window_id).length === 1);
-    if (current.source === "ota" && windows.length === 0)
-      throw new ControlError("stale_reference", "no registered OTA window is visible");
-    return windows.map((window: {window_id: string; title: string; bounds: {X: number; Y: number; Width: number; Height: number}}): Target => ({
+    try { reported = await serviceOp(session, "desktop.capture.targets", {}, clock); } catch { /* Older releases use external observation with explicit native IDs. */ }
+    return result.windows.map((window: {window_id: string; title: string; bounds: {X: number; Y: number; Width: number; Height: number}}): Target => ({
       id: reported.find(entry => entry.pid === identity.pid && entry.window_id === window.window_id)?.label ?? `window-${window.window_id}`,
       client_id: reported.find(entry => entry.pid === identity.pid && entry.window_id === window.window_id)?.client_id,
       native_label: reported.find(entry => entry.pid === identity.pid && entry.window_id === window.window_id)?.label, surface: "desktop", pid: identity.pid, start_identity: identity.start_identity,
@@ -94,7 +81,6 @@ export async function createDesktopAdapter(session: Session): Promise<SurfaceAda
   }
   async function inspect(target: Target, clock?: OperationContext): Promise<Observation> {
     const current = await verify(clock), identity = current.identity;
-    verifyWindow(current, target);
     const value = await nativeCommand({ command: "inspect", pid: identity.pid, start_identity: identity.start_identity, window_id: target.window_id }, clock);
     const revision = createHash("sha256").update(JSON.stringify([target.generation, value])).digest("hex").slice(0, 24);
     const observation = { target, revision, elements: value.elements, truncated: value.truncated };
@@ -115,11 +101,9 @@ export async function createDesktopAdapter(session: Session): Promise<SurfaceAda
         const x = target.bounds!.x + action.x! * target.bounds!.width / image.width;
         const y = target.bounds!.y + action.y! * target.bounds!.height / image.height;
         const authority = await verify(clock), identity = authority.identity;
-        verifyWindow(authority, target);
         return nativeCommand({ command: "act", pid: identity.pid, start_identity: identity.start_identity, window_id: target.window_id, expected_bounds: target.bounds, action: { ...action, x, y } }, clock);
       }
       const authority = await verify(clock), identity = authority.identity;
-      verifyWindow(authority, target);
       return nativeCommand({ command: "act", pid: identity.pid, start_identity: identity.start_identity, window_id: target.window_id, action }, clock);
     },
     capture: async (target, mode, _captureId, clock): Promise<CaptureResult> => {
@@ -130,18 +114,17 @@ export async function createDesktopAdapter(session: Session): Promise<SurfaceAda
         const observe = () => budget.context.read(async (): Promise<CaptureResult> => {
           const clock = budget.context;
           const authority = await verify(clock), identity = authority.identity;
-          verifyWindow(authority, target);
-          try {
+            try {
             if (!target.native_label) throw new ControlError("capture_unavailable", "desktop did not report a label for this native window");
             const capture = await selfCapture(session, mode, target.native_label, target.client_id, target.window_id, clock, authority);
-            verifyWindow(await verify(clock), target);
+            await verify(clock);
             return capture;
           }
           catch (error) {
             // Window evidence may fall back to external window capture. Never substitute content.
-            if (mode !== "window" || authority.source === "ota") throw error;
+            if (mode !== "window") throw error;
             // Recheck ordinary ownership before external window observation.
-            verifyWindow(await verify(clock), target);
+            await verify(clock);
             const capture = await nativeCommand({ command: "capture", pid: identity.pid, start_identity: identity.start_identity, window_id: target.window_id }, clock);
             return { method: "external-window", bytes: Buffer.from(capture.png, "base64"), mime: "image/png", width: capture.width, height: capture.height, scale: capture.scale, warnings: [{ code: "self_capture_unavailable", message: String(error) }] };
           }

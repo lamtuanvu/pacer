@@ -4,7 +4,7 @@ import { tmpDir } from "./helpers";
 
 // Real adapter/dispatch/deadline code; synthetic observer and authority collectors.
 // No native helper/compiler/application is executed.
-test("lazy OTA collection and per-action cancellation cannot deliver late input", async () => {
+test("lazy desktop collection and per-action cancellation cannot deliver late input", async () => {
   const root = tmpDir(), script = join(root, "deadline-probe.ts");
   const control = join(import.meta.dir, "../scripts/live/control");
   await Bun.write(script, `
@@ -21,13 +21,17 @@ test("lazy OTA collection and per-action cancellation cannot deliver late input"
     mock.module(${JSON.stringify(join(control, "../core.ts"))}, () => ({checkout:root, atomicWrite:(path,bytes)=>writeFileSync(path,bytes)}));
     let calls = 0, inputs = 0, delayFrom = 1, finish, completed = 0, failInput = false;
     let gate = new Promise(resolve => finish = resolve);
-    const binding = { source:"ota", identity:{pid:123,start_identity:"owned"}, appSha256:"a".repeat(64), version:"0.2.4",
+    const binding = { source:"ordinary", identity:{pid:123,start_identity:"owned"}, appSha256:"a".repeat(64), version:"0.2.4",
       transactionId:"tx",installationId:"installation",windows:[{pid:123,window_id:"456",label:"main",client_id:"client"}] };
-    mock.module(${JSON.stringify(join(control, "ota-binding.ts"))}, () => ({
+    mock.module(${JSON.stringify(join(control, "desktop-binding.ts"))}, () => ({
       resolveDesktopControlBinding:async()=>{calls++;if(calls>=delayFrom){await gate;completed++;}return binding;},
       assertSameControlBinding:()=>{},
     }));
     const output = value => new Response(JSON.stringify(value)).body;
+    // The owned desktop reports its window labels through the sandbox service.
+    mkdirSync(join(root,"home"),{recursive:true}); writeFileSync(join(root,"home/token"),"token");
+    globalThis.fetch = async () => new Response(JSON.stringify({result:[{pid:123,window_id:"456",label:"main",client_id:"client"}]}));
+    const session = {root,port:1};
     Bun.spawn = (argv, options) => {
       if (argv[0] === "/usr/bin/swiftc") writeFileSync(argv.at(-1),"synthetic observer bytes");
       if (argv[0].endsWith("pacer-native-control")) {
@@ -42,7 +46,7 @@ test("lazy OTA collection and per-action cancellation cannot deliver late input"
     const { createDesktopAdapter } = await import(${JSON.stringify(join(control, "desktop.ts"))});
     const { dispatch } = await import(${JSON.stringify(join(control, "dispatch.ts"))});
     // Release only if the old constructor incorrectly attempts collection.
-    const creating = createDesktopAdapter({});
+    const creating = createDesktopAdapter(session);
     const initial = await Promise.race([creating.then(adapter=>({adapter})),Bun.sleep(100).then(()=>null)]);
     const lazy = calls === 0 && initial !== null;
     if (!initial) finish();
@@ -55,7 +59,7 @@ test("lazy OTA collection and per-action cancellation cannot deliver late input"
     finish(); await pending; await Bun.sleep(5); results.push(inputs === 0);
     // Now permit targets/initial inspection but delay authority during act preflight.
     calls = 0; completed = 0; delayFrom = Infinity; gate = new Promise(resolve=>finish=resolve);
-    const current = await createDesktopAdapter({});
+    const current = await createDesktopAdapter(session);
     delayFrom = calls + 3;
     const action = dispatch({command:"act",surface:"desktop",target:"main",action:{kind:"key",key:"ENTER"},timeout_ms:20},current);
     const returned = await Promise.race([action,Bun.sleep(150).then(()=>null)]);
@@ -65,7 +69,7 @@ test("lazy OTA collection and per-action cancellation cannot deliver late input"
     // Dispatch closes its original timer; capture must not inherit a fresh budget.
     calls = 0; completed = 0; inputs = 0; delayFrom = 5; failInput = true;
     gate = new Promise(resolve=>finish=resolve);
-    const diagnosticAdapter = await createDesktopAdapter({});
+    const diagnosticAdapter = await createDesktopAdapter(session);
     const diagnostic = dispatch({command:"act",surface:"desktop",target:"main",action:{kind:"key",key:"ENTER"},timeout_ms:100},diagnosticAdapter);
     const diagnosticEarly = await Promise.race([diagnostic,Bun.sleep(130).then(()=>null)]);
     results.push(diagnosticEarly?.error?.code === "observer_unavailable" && completed === 0 && inputs === 1 && calls === 5);
@@ -85,7 +89,7 @@ test("normal desktop doctor returns at its collection deadline", async () => {
     import { mock } from "bun:test";
     let finish, completed = false, nativeCalls = 0;
     const gate = new Promise(resolve=>finish=resolve);
-    mock.module(${JSON.stringify(join(control, "ota-binding.ts"))},()=>({resolveDesktopControlBinding:async()=>{await gate;completed=true;return {identity:{pid:123,start_identity:"owned"}};},assertSameControlBinding:()=>{}}));
+    mock.module(${JSON.stringify(join(control, "desktop-binding.ts"))},()=>({resolveDesktopControlBinding:async()=>{await gate;completed=true;return {identity:{pid:123,start_identity:"owned"}};},assertSameControlBinding:()=>{}}));
     mock.module(${JSON.stringify(join(control, "desktop.ts"))},()=>({nativeCommand:async()=>{nativeCalls++;return {accessibility:true,screen_capture:true};}}));
     const { desktopDoctor } = await import(${JSON.stringify(join(control, "doctor.ts"))});
     const pending = desktopDoctor({},false,10);
