@@ -257,7 +257,18 @@ impl<'de> ::serde::Deserialize<'de> for CanvasAttachParamsView {
 ///      "pattern": "^cnv_[a-z2-7]{10}$"
 ///    },
 ///    "pictures": {
-///      "type": "boolean"
+///      "anyOf": [
+///        {
+///          "type": "boolean"
+///        },
+///        {
+///          "type": "string",
+///          "enum": [
+///            "built",
+///            "board"
+///          ]
+///        }
+///      ]
 ///    },
 ///    "view": {
 ///      "type": "string",
@@ -274,7 +285,7 @@ pub struct CanvasBoardGetParams {
     pub board: CanvasBoardGetParamsBoard,
     pub id: CanvasBoardGetParamsId,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-    pub pictures: ::std::option::Option<bool>,
+    pub pictures: ::std::option::Option<CanvasBoardGetParamsPictures>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub view: ::std::option::Option<CanvasBoardGetParamsView>,
 }
@@ -386,6 +397,135 @@ impl<'de> ::serde::Deserialize<'de> for CanvasBoardGetParamsId {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+///`CanvasBoardGetParamsPictures`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "anyOf": [
+///    {
+///      "type": "boolean"
+///    },
+///    {
+///      "type": "string",
+///      "enum": [
+///        "built",
+///        "board"
+///      ]
+///    }
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum CanvasBoardGetParamsPictures {
+    Variant0(bool),
+    Variant1(CanvasBoardGetParamsPicturesVariant1),
+}
+impl ::std::convert::From<&Self> for CanvasBoardGetParamsPictures {
+    fn from(value: &CanvasBoardGetParamsPictures) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for CanvasBoardGetParamsPictures {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if let Ok(v) = value.parse() {
+            Ok(Self::Variant0(v))
+        } else if let Ok(v) = value.parse() {
+            Ok(Self::Variant1(v))
+        } else {
+            Err("string conversion failed for all variants".into())
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasBoardGetParamsPictures {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for CanvasBoardGetParamsPictures {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match self {
+            Self::Variant0(x) => x.fmt(f),
+            Self::Variant1(x) => x.fmt(f),
+        }
+    }
+}
+impl ::std::convert::From<bool> for CanvasBoardGetParamsPictures {
+    fn from(value: bool) -> Self {
+        Self::Variant0(value)
+    }
+}
+impl ::std::convert::From<CanvasBoardGetParamsPicturesVariant1> for CanvasBoardGetParamsPictures {
+    fn from(value: CanvasBoardGetParamsPicturesVariant1) -> Self {
+        Self::Variant1(value)
+    }
+}
+///`CanvasBoardGetParamsPicturesVariant1`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "enum": [
+///    "built",
+///    "board"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum CanvasBoardGetParamsPicturesVariant1 {
+    #[serde(rename = "built")]
+    Built,
+    #[serde(rename = "board")]
+    Board,
+}
+impl ::std::convert::From<&Self> for CanvasBoardGetParamsPicturesVariant1 {
+    fn from(value: &CanvasBoardGetParamsPicturesVariant1) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for CanvasBoardGetParamsPicturesVariant1 {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Built => f.write_str("built"),
+            Self::Board => f.write_str("board"),
+        }
+    }
+}
+impl ::std::str::FromStr for CanvasBoardGetParamsPicturesVariant1 {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "built" => Ok(Self::Built),
+            "board" => Ok(Self::Board),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasBoardGetParamsPicturesVariant1 {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
     }
 }
 ///`CanvasBoardGetParamsView`

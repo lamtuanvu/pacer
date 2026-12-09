@@ -7,7 +7,7 @@ import { TaskContext } from "../app/src/screens/task-shared";
 import { CanvasPage } from "../app/src/screens/canvas/CanvasPage";
 import { sliderKey, sliderValueText, sliderWords } from "../app/src/screens/canvas/BuiltCompare";
 import { attemptWords, sentences, buildHeader, buildView, clock, diffRows } from "../app/src/screens/canvas/verify-model";
-import type { Attempt, Compared } from "../app/src/screens/canvas/verify-model";
+import type { Attempt, Compared } from "../app/src/data/canvas";
 import type { ApiEvent } from "../src/api/protocol";
 import { domText, installDom, mount, tick, until, unmount, type TestDom } from "./app-setup-health-dom";
 import { boardState, fakeClient, PROJECT_ID, projectState, type Handler } from "./app-canvas-fixtures";
@@ -197,6 +197,22 @@ test("3 mismatches read '3 differences' in text, each with property, expected an
   expect(text(root)).toContain("Differs"); expect(text(root)).toContain("Missing");
 });
 
+test("a build run's handoff and its task's result read as the task's, on the base board", async () => {
+  const from = "task:t_abcdefgh";
+  const { root } = await open(project(approved({ handoff: { ...HANDOFF, from }, verify: { matched: 5, mismatches: 3, at: 1, stale: false } })), { compared: COMPARED({ result: { ...COMPARED().result, from } }) });
+  await build(root);
+  expect(text(root)).toContain("3 differences on Sign in · A");
+  expect(text(root)).toContain("Checked byTask t_abcdefgh");
+  expect(text(root)).toContain("HandoffIn task t_abcdefgh's build run");
+});
+
+test("a cut list says how many differences there are and that only the first are listed", async () => {
+  const { root } = await open(project(approved({ handoff: HANDOFF, verify: { matched: 5, mismatches: 303, at: 1, stale: false } })), { compared: COMPARED({ result: { ...COMPARED().result, omitted: 300 } }) });
+  await build(root);
+  expect(text(root)).toContain("303 differences on Sign in · A");
+  expect(text(root)).toContain("3 are listed; 300 more were found and are not listed.");
+});
+
 test("selecting a difference highlights its element on the board through the bridge; again clears it", async () => {
   const { root } = await open(project(WITH()), { compared: COMPARED() });
   const board = await load(root, "Sign in · A");
@@ -219,7 +235,8 @@ test("Compare shows the board's picture and the built screen's, each with an acc
   expect(imgs.map(i => attr(i, "alt"))).toEqual(["Sign in · A as designed, 1200 × 800", "Built screen at http://127.0.0.1:5173/, 1200 × 800"]);
   // No picture loads from a URL of the page's or the service's: only from memory (the desktop policy allows `blob:`).
   expect(imgs.map(i => attr(i, "src")?.slice(0, 5))).toEqual(["blob:", "blob:"]);
-  expect(calls.filter(c => c.op === "canvas.board.get" && c.params.pictures === true)).toHaveLength(1);
+  // One picture per call (M3): each answer stays within the service's budget for one response.
+  expect(calls.filter(c => c.op === "canvas.board.get" && c.params.pictures).map(c => c.params.pictures).sort()).toEqual(["board", "built"]);
   expect(text(root)).not.toContain("Out of date");
 });
 
@@ -327,6 +344,9 @@ test("a refusal reads as sentences, labels the address as given, and matches the
   expect(all(root).some(n => n.tagName === "path" && attr(n, "d")?.startsWith("M12 3a9 9 0 1 0"))).toBe(true);
   const copy = button(root, /^Copy verify command$/);
   expect(all(copy).some(n => n.tagName === "svg")).toBe(true);
+  // Each address is one unbreakable code span, so a line breaks only between addresses (L-9, UI-11).
+  const spans = all(root).filter(n => n.tagName === "code" && String(attr(n, "class")).includes("cv-nowrap")).map(n => text(n));
+  expect(spans).toEqual(expect.arrayContaining(["http://127.0.0.1:<port>/", "http://[::1]:<port>/", "http://localhost:<port>/"]));
 });
 
 test("the selected segment of Show, Compare as and Status carries a check mark", async () => {

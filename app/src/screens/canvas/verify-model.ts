@@ -1,18 +1,15 @@
 /** What the canvas says about a build, in words: the handoff, the latest comparison and each difference. Pure, so a test can read it. */
 import type { BoardState } from "../../../../src/canvas/scan";
-import type { VerifyResult } from "../../../../src/canvas/verify-schema";
+import type { StoredVerifyResult } from "../../../../src/canvas/verify-schema";
 import { clock as sharedClock } from "../../../../src/view-model/time";
+import type { Attempt } from "../../data/canvas";
 import { SEVERITY_WORDS, type HeaderCount } from "./findings-model";
-import type { Attempt } from "../../../../src/canvas/shots";
 
-/** The latest comparison of a board as `canvas.board.get` returns it (`compared`), with the pictures' ids. */
-/** The last verify that failed before it made a result, as `canvas.board.get` returns it (`attempt`). */
-export type { Attempt };
-/** What the Build tab says of a failed verify, from its reason code: a refusal, a timeout (naming its limit) or another failure. */
 /** A refusal's words as sentences: the plugin's message and hint arrive as fragments ("only … verified", "Use …; a LAN address … loaded."). */
 export const sentences = (...parts: (string | undefined)[]): string =>
   parts.filter((p): p is string => !!p).flatMap(p => p.split(/;\s+/)).map(t => t.trim()).filter(Boolean)
     .map(t => (t[0]!.toUpperCase() + t.slice(1)).replace(/([^.!?])$/, "$1.")).join(" ");
+/** What the Build tab says of a failed verify, from its reason code: a refusal, a timeout (naming its limit) or another failure. */
 export function attemptWords(a: Attempt): { title: string; lead: string; body: string; next: string | null } {
   if (a.code === "timeout") return { title: "Verify timed out", lead: "The last attempt ran out of time. No result was recorded.",
     body: `The built screen was not loaded and measured within ${Math.round((a.limitMs ?? 30_000) / 1000)} s (the limit of ${a.limit ?? "the page report"}).`, next: "Check that the dev server answers, then run verify again." };
@@ -20,12 +17,13 @@ export function attemptWords(a: Attempt): { title: string; lead: string; body: s
   return { title: "Verify failed", lead: "The last attempt failed. No result was recorded.", body: [a.message, a.hint].filter(Boolean).join(" "), next: "Run verify again once the cause is fixed." };
 }
 
-export interface Compared {
-  result: VerifyResult;
-  /** The board changed after the comparison: its result describes older content. */
-  stale: boolean;
-  shots: { built: string | null; board: string | null; viewport: { w: number; h: number }; theme: "light" | "dark"; at: number } | null;
-}
+/** The view a result or handoff came from, in words: "task:t_x" reads "Task t_x". */
+export const fromWords = (from: string): string => {
+  const [kind, id] = [from.slice(0, from.indexOf(":")), from.slice(from.indexOf(":") + 1)];
+  return `${kind === "task" ? "Task" : "Checkout"} ${id}`;
+};
+/** How many differences a result found: the listed ones and the ones a cut list left out. */
+export const foundCount = (result: Pick<StoredVerifyResult, "mismatches" | "omitted">): number => result.mismatches.length + (result.omitted ?? 0);
 
 /** A time as every surface reads it (UI-17): "10:41" today, "Yesterday 10:41", the weekday within a week, else the date. `ms` is a Unix time in milliseconds. */
 export const clock = (ms: number, now: number = Date.now()): string => sharedClock(ms / 1000, now / 1000);
@@ -49,7 +47,7 @@ export function buildHeader(b: Pick<BoardState, "handoff" | "verify">): HeaderCo
 /** One row of the difference list: the property, what the board expects and what was built. */
 export type Rect = { x: number; y: number; w: number; h: number };
 export interface Diff { key: string; selector: string; kind: "style" | "text" | "missing"; property: string; expected: string; actual: string; rects?: { board?: Rect; built?: Rect } }
-export function diffRows(result: VerifyResult): Diff[] {
+export function diffRows(result: StoredVerifyResult): Diff[] {
   return result.mismatches.map((m): Diff => {
     const at = m.rects ? { rects: m.rects } : {};
     return m.kind === "style" ? { key: m.key, selector: m.selector, kind: m.kind, property: m.property, expected: m.expected, actual: m.actual, ...at }

@@ -5,7 +5,8 @@ import type { BoardState } from "../../../../src/canvas/scan";
 import { IconButton } from "../../ds/Button";
 import { Glyph } from "./Glyph";
 import { SEVERITY_WORDS } from "./findings-model";
-import { clock, size, type Compared, type Diff, type Rect } from "./verify-model";
+import type { Compared } from "../../data/canvas";
+import { clock, size, type Diff, type Rect } from "./verify-model";
 
 /** The slider's divider moves this many percent for an arrow key. */
 export const SLIDER_STEP = 5;

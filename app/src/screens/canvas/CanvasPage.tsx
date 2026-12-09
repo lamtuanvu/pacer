@@ -31,7 +31,8 @@ import { DisableDesign, EnableDesign } from "./EnableDesign";
 import { CHECKING, countsOf, isCheckingNote, findingsOf, headerCount, NOT_CHECKED, SEVERITY_WORDS } from "./findings-model";
 import { Glyph } from "./Glyph";
 import { BuiltCompare, type PicturesState } from "./BuiltCompare";
-import { buildHeader, diffRows, type Compared } from "./verify-model";
+import type { Compared } from "../../data/canvas";
+import { buildHeader, diffRows } from "./verify-model";
 import type { ComparedState } from "./VerifyPanel";
 import { runsHref } from "./build-links";
 

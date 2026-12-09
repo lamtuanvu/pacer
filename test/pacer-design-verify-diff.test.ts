@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { acceptFile } from "../plugins/pacer-design/handoff/accept";
 import { selectPoints } from "../plugins/pacer-design/handoff/select";
-import { diffPoints } from "../plugins/pacer-design/verify/diff";
+import { capMismatches, diffPoints } from "../plugins/pacer-design/verify/diff";
 import { matchPoints } from "../plugins/pacer-design/verify/match";
 import { el, report, tokens } from "./fixtures/design/check-helpers";
 
@@ -103,4 +103,17 @@ test("each difference carries where the element is on the board and on the built
   // A point written by an older handoff has no board position; a missing element has no built one.
   const old = { ...accept, points: accept.points.map(({ rect: _rect, ...p }) => p) };
   expect(diffPoints(old, built({ "#go": { rect: { x: 10, y: 20, w: 122, h: 40 } } })).mismatches[0]!.rects).toEqual({ built: { x: 10, y: 20, w: 122, h: 40 } });
+});
+
+test("a long list of differences is cut to the host's limit, keeping every missing element, and says how many were left out", () => {
+  const style = (i: number) => ({ key: `p${i % 70}`, selector: `#e${i}`, kind: "style" as const, property: "color", expected: "a", actual: "b" });
+  const missing = (i: number) => ({ key: `m${i}`, selector: `#m${i}`, kind: "missing" as const });
+  const list = [...Array.from({ length: 700 }, (_, i) => style(i)), ...Array.from({ length: 10 }, (_, i) => missing(i))];
+  const cut = capMismatches(list, 500);
+  expect(cut.mismatches.length).toBe(500);
+  expect(cut.omitted).toBe(210);
+  expect(cut.mismatches.filter(m => m.kind === "missing").length).toBe(10);
+  // The kept ones stay in their order.
+  expect(cut.mismatches[0]).toEqual(style(0));
+  expect(capMismatches(list.slice(0, 20), 500)).toEqual({ mismatches: list.slice(0, 20), omitted: 0 });
 });

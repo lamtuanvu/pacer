@@ -10,7 +10,19 @@ export type Mismatch =
   | { key: string; selector: string; kind: "missing"; rects?: Rects }
   | { key: string; selector: string; kind: "style"; property: string; expected: string; actual: string; rects?: Rects }
   | { key: string; selector: string; kind: "text"; expected: string; actual: string; rects?: Rects };
-export interface VerifyResult { board: string; hash: string; url: string; matched: number; mismatches: Mismatch[]; extraElements: number; at: number }
+export interface VerifyResult { board: string; hash: string; url: string; matched: number; mismatches: Mismatch[]; extraElements: number; at: number; omitted?: number }
+
+/**
+ * Cuts a list of differences to `max`, keeping every missing element (the host recounts the matched points from them) and then the
+ * others in order; the kept ones stay in their order. `omitted` is how many were left out.
+ */
+export function capMismatches(list: readonly Mismatch[], max: number): { mismatches: Mismatch[]; omitted: number } {
+  if (list.length <= max) return { mismatches: [...list], omitted: 0 };
+  const missing = list.filter(m => m.kind === "missing").length;
+  let room = Math.max(0, max - missing);
+  const mismatches = list.filter(m => m.kind === "missing" || room-- > 0).slice(0, max);
+  return { mismatches, omitted: list.length - mismatches.length };
+}
 
 /** Lengths are equal within this many pixels. */
 export const LENGTH_TOLERANCE_PX = 1;

@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import type { Ctx } from "../types";
 import { canvasDatabase } from "./store";
-import { verifyResultSchema, type VerifyResult } from "./verify-schema";
+import { storedVerifySchema, type StoredVerifyResult } from "./verify-schema";
 import { line } from "./text";
 
 export { FINDING_SEVERITIES, groupFindings, rowKey } from "./finding-rows";
@@ -196,20 +196,20 @@ export function readGate(ctx: Ctx, projectId: string, keyOf: (view: string, file
 export interface VerifySummary { matched: number; mismatches: number; at: number; stale: boolean }
 
 /** Keeps the latest comparison of a board in a view, replacing the one before. The time is pacer's, not the plugin's. */
-export function recordVerify(ctx: Ctx, projectId: string, view: string, board: string, result: VerifyResult): VerifyResult {
+export function recordVerify(ctx: Ctx, projectId: string, view: string, board: string, result: StoredVerifyResult): StoredVerifyResult {
   const stored = { ...result, board, at: Date.now() };
   canvasDatabase(ctx).query(
     `INSERT INTO canvas_verify(project_id, view, board, hash, matched, mismatches, result, at) VALUES(?,?,?,?,?,?,?,?)
      ON CONFLICT(project_id, view, board) DO UPDATE SET hash = excluded.hash, matched = excluded.matched, mismatches = excluded.mismatches, result = excluded.result, at = excluded.at`,
-  ).run(projectId, view, board, stored.hash, stored.matched, stored.mismatches.length, JSON.stringify(stored), stored.at);
+  ).run(projectId, view, board, stored.hash, stored.matched, stored.mismatches.length + (stored.omitted ?? 0), JSON.stringify(stored), stored.at);
   return stored;
 }
 
 /** The latest comparison of a board in a view, or null. */
-export function storedVerify(ctx: Ctx, projectId: string, view: string, board: string): VerifyResult | null {
+export function storedVerify(ctx: Ctx, projectId: string, view: string, board: string): StoredVerifyResult | null {
   const row = canvasDatabase(ctx).query<{ result: string }, [string, string, string]>("SELECT result FROM canvas_verify WHERE project_id = ? AND view = ? AND board = ?").get(projectId, view, board);
   if (!row) return null;
-  const parsed = verifyResultSchema.safeParse(JSON.parse(row.result));
+  const parsed = storedVerifySchema.safeParse(JSON.parse(row.result));
   return parsed.success ? parsed.data : null;
 }
 

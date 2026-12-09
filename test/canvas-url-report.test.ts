@@ -8,7 +8,7 @@ import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { findBrowser } from "../src/canvas/browser-find";
 import { stopScreenshots } from "../src/canvas/screenshot";
-import { registerOwnPort } from "../src/serve/own-ports";
+import { ownPorts, publishOwnPorts, registerOwnPort } from "../src/serve/own-ports";
 import { assertLoopbackUrl, isLoopbackHost, reportUrl, URL_REPORT_TIMEOUT_MS } from "../src/canvas/url-report";
 import { fakeCtx, tmpDir } from "./helpers";
 import { ELEMENT, fakeBrowser } from "./fixtures/fake-browser";
@@ -227,3 +227,19 @@ realTest("a real server that accepts the connection and drops it without a page 
     expect(e.hint).toContain("closed the connection without sending a page");
   } finally { sockets.forEach(s => s.destroy()); silent.close(); }
 }, 60000);
+
+test("the ports a running service published are pacer's own for another process of the same home too, until it stops (M5)", () => {
+  const ctx = fakeCtx();
+  mkdirSync(ctx.pacerHome, { recursive: true });
+  expect(ownPorts(ctx).has(6123)).toBe(false);
+  const undo = publishOwnPorts(ctx.pacerHome, [6123, 6124]);
+  try {
+    // What a CLI-local plugin call sees: nothing registered in its own process, the service's file read.
+    expect([...ownPorts(ctx)]).toEqual(expect.arrayContaining([6123, 6124]));
+    expect(ownPorts({ ...ctx, pacerHome: join(ctx.pacerHome, "other") }).has(6123)).toBe(false);
+  } finally { undo(); }
+  expect(ownPorts(ctx).has(6123)).toBe(false);
+  // A file a service that is gone left behind does not count.
+  writeFileSync(join(ctx.pacerHome, "state", "own-ports.json"), JSON.stringify({ pid: 2 ** 22 + 7, ports: [6125] }));
+  expect(ownPorts(ctx).has(6125)).toBe(false);
+});

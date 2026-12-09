@@ -1837,7 +1837,7 @@ Params JSON Schema:
 
 ### `canvas.board.get`
 
-One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one. When a built screen was compared with the board, with `pictures: true`, also the two pictures' PNG bytes in base64 (`compared.pictures`, null for one that is missing or over 8 MB), for a client that cannot load them from the picture route; also `attempt` (the last verify that failed before a result: address, reason code, time, and the limit when time ran out) and `compared`: the latest result (its differences, each with the selector, property, expected and actual), whether the board changed since, and the ids of the two pictures (served at /v3/canvas/<project>/shots/<id>).
+One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one. When a built screen was compared with the board, with `pictures`, also the pictures' PNG bytes in base64 (`compared.pictures`), for a client that cannot load them from the picture route: pictures set to built or board sends that one; `true` sends both while together they fit in 8 MB, and names one left out in `compared.pictures.next` to ask for alone; a picture that is missing or over 8 MB is null; also `attempt` (the last verify that failed before a result: address, reason code, time, and the limit when time ran out) and `compared`: the latest result (its differences, each with the selector, property, expected and actual), whether the board changed since, and the ids of the two pictures (served at /v3/canvas/<project>/shots/<id>).
 
 Params JSON Schema:
 
@@ -1859,7 +1859,18 @@ Params JSON Schema:
       "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
     },
     "pictures": {
-      "type": "boolean"
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string",
+          "enum": [
+            "built",
+            "board"
+          ]
+        }
+      ]
     }
   },
   "required": [
@@ -2637,7 +2648,7 @@ Params JSON Schema:
 
 ### `canvas.kind.build`
 
-Start a build run from approved boards, as the person: the project's kind names a handoff tool, which is called as the person's own tool call and writes the build brief and acceptance points into the project folder; then a workflow run (default pacer-dev/feature) starts with a brief that names those files by repository-relative path and the command that checks each built screen against its board. Only boards the service holds an approval of for their current content are accepted (never canvas.json's word). An unknown workflow is refused with the installed ones. Needs the running service. Only for the person.
+Start a build run from approved boards, as the person: the project's kind names a handoff tool, which is called as the person's own tool call and returns the build brief and acceptance points without writing them; a workflow run (default pacer-dev/feature) starts, and its run branch gets one commit with those files before its first step, so every step's worktree has them. The person's checkout, index and branch are not changed. Refused (conflict, 'commit the design first: <paths>') while the project folder has uncommitted changes outside its handoff folder, because the run builds from the committed boards. The run's brief names the files by repository-relative path and the command that checks each built screen against its board. Only boards the service holds an approval of for their current content are accepted (never canvas.json's word). An unknown workflow is refused with the installed ones. Needs the running service. Only for the person.
 
 Params JSON Schema:
 

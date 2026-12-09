@@ -9,7 +9,8 @@ import { STATUS_WORDS } from "./BoardFrame";
 import { BoardStatusBlock } from "./FindingsPanel";
 import { Glyph } from "./Glyph";
 import { SEVERITY_WORDS } from "./findings-model";
-import { attemptWords, buildView, clock, diffLabel, diffRows, diffWord, differences, size, type Attempt, type Compared, type Diff } from "./verify-model";
+import type { Attempt, Compared } from "../../data/canvas";
+import { attemptWords, buildView, clock, diffLabel, diffRows, diffWord, differences, foundCount, fromWords, size, type Diff } from "./verify-model";
 
 const WARN = SEVERITY_WORDS.warn.glyph;
 const EYE = "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM9 12a3 3 0 1 0 6 0 3 3 0 0 0-6 0";
@@ -58,11 +59,18 @@ function DiffRow({ d, picked, onPick }: { d: Diff; picked: boolean; onPick: () =
   </SelectableRow>;
 }
 
+/** An address in words such as http://[::1]:<port>/ or http://127.0.0.1:5173/. */
+const ADDRESS = /(https?:\/\/\S+?)(?=[.,;]?(?:\s|$))/g;
+/** Text with each address in it as one code span that never breaks inside (UI-11): a line breaks only between addresses. */
+function addressed(text: string) {
+  return text.split(ADDRESS).map((part, i) => i % 2 ? <code key={i} className="cv-mono cv-nowrap">{part}</code> : part);
+}
+
 /** A verify that failed before it made a result (board: Verify refused, Verify timed out): what happened, to which address, and the reason code. */
 function AttemptNotice({ attempt, copy, copied }: { attempt: Attempt; copy: () => void; copied: string }) {
   const w = attemptWords(attempt);
   return <><div className="cv-notice cv-notice--bad cv-notice--wide cv-notice--attempt" role="alert"><Glyph d={FAILED} /><span className="cv-notice__text"><strong>{w.title}</strong>
-    <span>{w.body}</span>
+    <span>{addressed(w.body)}</span>
     <Facts bare rows={[[attempt.code === "timeout" ? "Address" : "Address given", attempt.url], ["Reason", attempt.code]]} />
     {w.next && <span>{w.next}</span>}</span></div>
     <div className="cv-attempt__copy"><Button className="cv-attempt__btn" onClick={copy}><Glyph d={COPY} />Copy verify command</Button><span className="sr-only" role="status" aria-live="polite">{copied}</span></div></>;
@@ -121,14 +129,14 @@ export function VerifyPanel(p: VerifyPanelProps) {
       {runLine}
       {view.why === "approved" && !p.canBuild && <div className="cv-notice cv-notice--info cv-notice--wide" role="status"><Glyph d={SEVERITY_WORDS.info.glyph} /><span className="cv-notice__text"><span>Building from a board needs a design plugin that is turned on and offers a handoff.</span></span></div>}
       {view.why === "approved" && p.canBuild && p.human && <ol className="cv-steps">
-        {[["Hands the board off", <>Writes the build brief and the acceptance points next to the board: <code className="cv-mono">handoff/{board.id}.md</code> and <code className="cv-mono">handoff/{board.id}.accept.json</code></>],
+        {[["Hands the board off", <>Writes the build brief and the acceptance points, <code className="cv-mono">handoff/{board.id}.md</code> and <code className="cv-mono">handoff/{board.id}.accept.json</code>, on the build run's own branch. Your checkout is not changed. The boards must be committed.</>],
           ["Starts a build run", <>Workflow <code className="cv-mono">{p.workflow}</code>, in the repository that holds this project. Its brief names both files.</>],
           ["The run checks its work", <>Before it says done, it runs verify against the screen it built. The result shows on this tab.</>]].map(([head, text], i) =>
           <li key={i} className="cv-effect"><span className="cv-effect__n" aria-hidden="true">{i + 1}</span><span className="cv-effect__body"><strong>{head}</strong><span className="cv-cap">{text}</span></span></li>)}
       </ol>}
     </div>;
   } else if (view.kind === "handed") body = <div className="cv-verify__main">
-    <div className="cv-fsum"><strong>Handed off</strong><span className="cv-cap">{handoff ? `${clock(handoff.at)} · ${handoff.points} acceptance ${handoff.points === 1 ? "point" : "points"} · ${size(handoff.viewport)}, ${handoff.theme}` : ""}</span></div>
+    <div className="cv-fsum"><strong>Handed off</strong><span className="cv-cap">{handoff ? `${clock(handoff.at)} · ${handoff.points} acceptance ${handoff.points === 1 ? "point" : "points"} · ${size(handoff.viewport)}, ${handoff.theme}${handoff.from ? ` · in ${fromWords(handoff.from).replace(/^T/, "t")}'s build run` : ""}` : ""}</span></div>
     {runLine}
     {attempt ? <>
       <div className="cv-fsum"><strong>Not verified yet</strong><span className="cv-cap">{attemptWords(attempt).lead}</span></div>
@@ -149,7 +157,14 @@ export function VerifyPanel(p: VerifyPanelProps) {
     {runLine}
   </div>;
   else {
-    const n = rows.length;
+    const n = data ? foundCount(data.result) : rows.length, omitted = data?.result.omitted ?? 0;
+    const facts: [string, string][] = data ? [
+      ["Built", data.result.url],
+      ["Checked", `${clock(data.result.at)}${data.shots ? ` · ${size(data.shots.viewport)}, ${data.shots.theme}` : ""}`],
+      ...(data.result.from ? [["Checked by", fromWords(data.result.from)] as [string, string]] : []),
+      ...(handoff ? [["Handed off", clock(handoff.at)] as [string, string]] : []),
+      ...(handoff?.from ? [["Handoff", `In ${fromWords(handoff.from).replace(/^T/, "t")}'s build run`] as [string, string]] : []),
+    ] : [];
     body = <div className="cv-verify__main">
       <div className="cv-fsum" role="status">
         <strong>{n ? `${differences(n)} on ${title}` : `No differences on ${title}`}</strong>
@@ -157,11 +172,12 @@ export function VerifyPanel(p: VerifyPanelProps) {
       </div>
       {p.compared.state === "loading" && !data && <p className="cv-cap cv-pad">Loading the result…</p>}
       {attempt && (!data || attempt.at > data.result.at) && <AttemptNotice attempt={attempt} copy={() => void copy()} copied={copied} />}
-      {data && <Facts rows={[["Built", data.result.url], ["Checked", `${clock(data.result.at)}${data.shots ? ` · ${size(data.shots.viewport)}, ${data.shots.theme}` : ""}`], ...(handoff ? [["Handed off", clock(handoff.at)] as [string, string]] : [])]} />}
+      {data && <Facts rows={facts} />}
       {runLine}
       {n > 0 && <section className="cv-fgroup" aria-label="Differences">
         <div className="cv-fgroup__head"><Glyph d={WARN} /><span className="cv-label">Differences</span><span className="cv-cap">{n}</span></div>
         {rows.map(d => <DiffRow key={d.key} d={d} picked={p.picked === d.key} onPick={() => p.onPick(p.picked === d.key ? null : d.key)} />)}
+        {omitted > 0 && <p className="cv-cap cv-pad">{rows.length} are listed; {omitted} more were found and are not listed.</p>}
       </section>}
     </div>;
   }

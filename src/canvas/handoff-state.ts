@@ -5,7 +5,11 @@ import { statSync } from "node:fs";
 import { resolveInProject, readBoardFile } from "./files";
 
 /** The handoff of a board: `stale` once the board's content is not the one the handoff was written for. */
-export interface HandoffSummary { at: number; points: number; viewport: { w: number; h: number }; theme: "light" | "dark"; stale: boolean }
+export interface HandoffSummary {
+  at: number; points: number; viewport: { w: number; h: number }; theme: "light" | "dark"; stale: boolean;
+  /** The task view whose folder holds it, when the base view's folder has none (a build run's handoff is on its branch only). */
+  from?: string;
+}
 
 /** The acceptance file of a board, relative to the project folder. */
 export const handoffFile = (board: string): string => `handoff/${board}.accept.json`;

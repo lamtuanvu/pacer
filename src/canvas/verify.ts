@@ -14,7 +14,7 @@ import { projectState } from "./scan";
 import { registerShots } from "./shots";
 import { forgetStored } from "./stored";
 import { reportUrl, URL_REPORT_TIMEOUT_MS } from "./url-report";
-import type { VerifyResult } from "./verify-schema";
+import type { StoredVerifyResult } from "./verify-schema";
 import { BASE_VIEW } from "./views";
 import { pokeCanvas } from "./watch";
 
@@ -89,14 +89,26 @@ export function storeBuiltReport(ctx: Ctx, projectId: string, report: LayoutRepo
   return path;
 }
 
-/** Records a comparison for a board in a view (the caller's own) and tells subscribers (one board event). */
-export async function recordComparison(ctx: Ctx, projectId: string, view: string, boardId: string, result: VerifyResult, pictures?: RunPictures): Promise<void> {
+/** Records a comparison for a board in a view (see `resultView`) and tells subscribers (one board event). */
+export async function recordComparison(ctx: Ctx, projectId: string, view: string, boardId: string, result: StoredVerifyResult, pictures?: RunPictures): Promise<void> {
   const state = projectState(ctx, projectId);
   if (!state.boards.some(b => b.id === boardId && (b.view === view || b.view === BASE_VIEW))) throw new CoreError("not_found", `unknown board ${boardId}`);
   const stored = recordVerify(ctx, projectId, view, boardId, result);
   // The pictures are tied to this result by its time: a result recorded without a run's pictures shows none.
   if (pictures) registerShots(ctx, projectId, view, boardId, pictures, stored.at);
   await pokeCanvas(ctx, projectId);
+}
+
+/**
+ * Where the result of a verify made in `view` belongs. A board the caller's view changed (it shows as that view's own board) is the
+ * view's work and keeps its result. A board the view left as base has it shows only as the base board: the agent compared its built
+ * screen with that board, so the result is the base board's, noted with the view it came from. Recording it under the view would
+ * leave it on a board nobody sees, and the check schedule would sweep it as a gone board.
+ */
+export function resultView(ctx: Ctx, projectId: string, view: string, boardId: string): { view: string; from?: string } {
+  if (view === BASE_VIEW) return { view };
+  const own = projectState(ctx, projectId).boards.some(b => b.view === view && b.id === boardId);
+  return own ? { view } : { view: BASE_VIEW, from: view };
 }
 
 /** Removes the picture of a verify run that will not be recorded. */

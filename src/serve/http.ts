@@ -53,7 +53,7 @@ import { brokerTick } from "../messaging/broker";
 import { callerWake } from "./caller-wake";
 
 import { DEFAULT_PORT } from "./constants";
-import { registerOwnPort } from "./own-ports";
+import { publishOwnPorts, registerOwnPort } from "./own-ports";
 import { writeJsonAtomic, sweepAtomicWriteTmps } from "../fsutil";
 import { sweepUsageState } from "../plugins/usage-state";
 import { pruneOrphanUsageStores } from "../usage/store";
@@ -847,7 +847,8 @@ export function startServer(
   void desktopUpdates.start().catch(() => { console.error("pacer: desktop update startup requires recovery"); });
   const history = startTaskHistory(initialCtx);
   const unregisterJobs = registerJobDaemon(initialCtx);
-  const unregisterPorts = [server.port!, publicPort, opts.port ?? 0].map(registerOwnPort);
+  const listening = [server.port!, publicPort, opts.port ?? 0];
+  const unregisterPorts = [...listening.map(registerOwnPort), publishOwnPorts(initialCtx.pacerHome, listening)];
   refreshSnapshot();
   let busy = false;
   const tick = () => {

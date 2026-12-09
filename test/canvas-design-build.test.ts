@@ -16,9 +16,17 @@ import { dirname } from "node:path";
 import { reportKey, reportPath } from "../src/canvas/report";
 import { recordApproval } from "../src/canvas/store";
 import { el, report } from "./fixtures/design/check-helpers";
-import { tmpDir } from "./helpers";
+import { realRun, tmpDir } from "./helpers";
 import { fakeCtx } from "./install-plugin-fixtures";
 import { readdirSync } from "node:fs";
+import { gitInfo } from "../src/core/git";
+import { createTaskWorktree, resolveWorktreeBase } from "../src/supervisor/worktree";
+import { listTasks, updateTask } from "../src/tasks/store";
+import { registerWork } from "../src/dispatch/work";
+import { callPluginTool } from "../src/plugins/tool-call";
+import { storedVerify } from "../src/canvas/findings";
+import { projectState } from "../src/canvas/scan";
+import { fakeBrowser } from "./fixtures/fake-browser";
 
 const HUMAN = { participant: "human", inService: true as const };
 const HTML = "<!doctype html><title>Home</title><h1>Welcome back</h1>";
@@ -39,11 +47,12 @@ function stub(): OpDeps {
   const delegate: OpDeps["delegate"] = async (ctx, input: DelegateInput) => createTask(ctx, { brief: input.brief, kind: input.kind ?? null, requestedExecutor: null, timeoutS: 600, ...(input.title !== undefined ? { title: input.title } : {}), ...(input.requestId !== undefined ? { requestId: input.requestId } : {}) });
   return { delegate };
 }
+const gitOut = (dir: string, ...a: string[]) => { const r = Bun.spawnSync(["git", ...a], { cwd: dir }); if (r.exitCode) throw Error(r.stderr.toString()); return r.stdout.toString().trim(); };
 const git = (dir: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-c", "user.email=t@example.com", "-c", "user.name=t", ...a], { cwd: dir }); if (r.exitCode) throw Error(r.stderr.toString()); };
 
-async function world(options: { flow?: boolean; approve?: boolean; atRoot?: boolean; name?: string } = {}) {
+async function world(options: { flow?: boolean; approve?: boolean; atRoot?: boolean; name?: string; browser?: string } = {}) {
   const top = realpathSync(tmpDir());
-  const ctx = fakeCtx({ home: join(top, "home") });
+  const ctx = fakeCtx({ home: join(top, "home"), run: realRun, ...(options.browser ? { env: { PACER_CANVAS_BROWSER: options.browser } } : {}) });
   mkdirSync(ctx.pacerHome, { recursive: true });
   writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\nproviders: {claude-code: {}, codex: {}}\n");
   const repo = join(top, "repo"), folder = options.atRoot ? repo : join(repo, "design");
@@ -112,8 +121,16 @@ test("an approved board is handed off and a run starts with repository-relative 
     const out = await build(ctx, id, {}) as any;
     expect(out.workflow).toBe("pacer-dev/feature");
     expect(out.handoff).toEqual(["design/handoff/home.md", "design/handoff/home.accept.json"]);
-    expect(existsSync(join(folder, "handoff", "home.accept.json"))).toBe(true);
+    // The handoff is the run's: committed on its branch, never written into the person's checkout, index or branch.
+    expect(existsSync(join(folder, "handoff"))).toBe(false);
+    const repo = dirOf(folder);
+    expect(gitOut(repo, "status", "--porcelain")).toBe("");
+    expect(gitOut(repo, "rev-list", "--count", "main")).toBe("1");
     const run = getRun(ctx, out.run.id)!;
+    expect(run.branch).toMatch(/^pacer\/run-/);
+    expect(gitOut(repo, "rev-list", "--count", `main..${run.branch}`)).toBe("1");
+    expect(gitOut(repo, "diff", "--name-only", "main", run.branch!).split("\n").sort()).toEqual(["design/handoff/home.accept.json", "design/handoff/home.md"]);
+    expect(JSON.parse(gitOut(repo, "show", `${run.branch}:design/handoff/home.accept.json`))).toMatchObject({ board: "home", hash: sha(HTML) });
     expect(run).toMatchObject({ workflow: "pacer-dev/feature", repo: dirOf(folder), origin: "human" });
     expect(run.brief).toContain("design/handoff/home.md");
     expect(run.brief).toContain("design/handoff/home.accept.json");
@@ -132,7 +149,8 @@ test("the core names no kind: the handoff tool comes from the contribution", () 
 });
 
 const forged = (text: string) => spyOn(toolCall, "callPluginTool").mockResolvedValue({ content: [{ type: "text", text }], isError: false });
-const result = (over: object = {}) => JSON.stringify({ written: ["handoff/home.md", "handoff/home.accept.json"], boards: [{ board: "home", hash: "a".repeat(64), points: 1, verify: true }], ...over });
+const files = (...paths: string[]) => paths.map(path => ({ path, text: "x" }));
+const result = (over: object = {}) => JSON.stringify({ written: [], files: files("handoff/home.md", "handoff/home.accept.json"), boards: [{ board: "home", hash: "a".repeat(64), points: 1, verify: true }], ...over });
 
 test("the verify command is the core's own, from validated ids: a command string from the plugin never reaches the brief", async () => {
   const { ctx, id } = await world();
@@ -147,9 +165,12 @@ test("the verify command is the core's own, from validated ids: a command string
 
 test("a forged handoff result is refused: paths outside the project, boards that were not asked for, or not a result", async () => {
   for (const [what, text] of [
-    ["parent path", result({ written: ["../../etc/passwd"] })],
-    ["absolute path", result({ written: ["/etc/passwd"] })],
-    ["newline in a path", result({ written: ["handoff/a\nb.md"] })],
+    ["parent path", result({ files: files("../../etc/passwd") })],
+    ["absolute path", result({ files: files("/etc/passwd") })],
+    ["newline in a path", result({ files: files("handoff/a\nb.md") })],
+    ["no files", result({ files: [] })],
+    ["a file twice", result({ files: files("handoff/a.md", "handoff/a.md") })],
+    ["a file without text", result({ files: [{ path: "handoff/a.md" }] })],
     ["extra board", result({ boards: [{ board: "home", hash: "a".repeat(64), verify: true }, { board: "other", hash: "b".repeat(64), verify: true }] })],
     ["no boards", result({ boards: [] })],
     ["bad hash", result({ boards: [{ board: "home", hash: "x", verify: true }] })],
@@ -164,7 +185,7 @@ test("a forged handoff result is refused: paths outside the project, boards that
 
 test("with the project at the repository root, a path that climbs out after joining is refused", async () => {
   const { ctx, id } = await world({ atRoot: true });
-  const spy = forged(result({ written: ["a/../../x"] }));
+  const spy = forged(result({ files: files("a/../../x") }));
   try { expect(await code(build(ctx, id, {}))).toMatchObject({ code: "conflict" }); } finally { spy.mockRestore(); await shutdownPlugins(ctx); }
 });
 
@@ -192,5 +213,60 @@ test("a disabled kind is refused, an executor is refused through the op, and a d
     expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length).toBe(1);
     await callOp(ctx, "canvas.kind.disable", { kind: "design" }, HUMAN);
     expect(await code(build(ctx, id, {}))).toMatchObject({ code: "conflict", message: expect.stringContaining("is off") });
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("a build is refused while the approved boards or the project folder have uncommitted changes, and nothing is written or started", async () => {
+  for (const [what, change, path] of [
+    ["changed board", (folder: string) => writeFileSync(join(folder, "boards", "other.html"), "<p>edited</p>"), "design/boards/other.html"],
+    ["new file", (folder: string) => writeFileSync(join(folder, "notes.md"), "draft"), "design/notes.md"],
+  ] as const) {
+    const { ctx, id, folder, repo } = await world();
+    try {
+      change(folder);
+      const refused = await code(build(ctx, id, {}));
+      expect(refused, what).toMatchObject({ code: "conflict", message: expect.stringContaining(`commit the design first: ${path}`) });
+      expect(existsSync(join(folder, "handoff")), what).toBe(false);
+      expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length, what).toBe(0);
+      expect(gitOut(repo, "branch", "--list", "pacer/*"), what).toBe("");
+    } finally { await shutdownPlugins(ctx); }
+  }
+});
+
+test("an uncommitted earlier handoff in the person's folder does not block a build and is left as it was", async () => {
+  const { ctx, id, folder, repo } = await world();
+  try {
+    mkdirSync(join(folder, "handoff"), { recursive: true });
+    writeFileSync(join(folder, "handoff", "home.md"), "mine");
+    const out = await build(ctx, id, {}) as any;
+    expect(readFileSync(join(folder, "handoff", "home.md"), "utf8")).toBe("mine");
+    expect(gitOut(repo, "show", `${getRun(ctx, out.run.id)!.branch}:design/handoff/home.md`)).not.toBe("mine");
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("approve, build: the step's real worktree holds the handoff, and verify there finds it and records the result on the base board", async () => {
+  const fake = fakeBrowser("ok", shown, { w: 1440, h: 900 });
+  const { ctx, id, repo } = await world({ browser: fake.path });
+  try {
+    const out = await build(ctx, id, {}) as any;
+    const step = listTasks(ctx).find(t => t.brief.repo === repo && t.brief.goal.includes("This step is build"))!;
+    expect(step.brief.base).toBe(getRun(ctx, out.run.id)!.branch);
+    // The worktree is made the way a delegated step's is: from the base its brief names.
+    const info = await gitInfo(ctx.run, repo);
+    if ("error" in info) throw Error(info.error);
+    const base = await resolveWorktreeBase(ctx, info.top, step.brief);
+    if ("error" in base) throw Error(base.error);
+    const wt = await createTaskWorktree(ctx, info, step.id, base.sha);
+    if ("error" in wt) throw Error(wt.error);
+    updateTask(ctx, step.id, t => { t.state = "running"; t.worktree = realpathSync(wt.path); });
+    // The service's scan finds the step's worktree as the task's view of the project.
+    expect(projectState(ctx, id).views.map(v => v.view)).toContain(`task:${step.id}`);
+    for (const file of out.handoff as string[]) expect(existsSync(join(wt.workdir, file)), file).toBe(true);
+    registerWork(ctx, step.id, { allowDelegation: true });
+    const caller = { kind: "executor" as const, taskId: step.id, workdir: realpathSync(wt.workdir) };
+    const done = await callPluginTool(ctx, "pacer-design", "verify", { project: id, board: "home", url: "http://127.0.0.1:5173/" }, caller);
+    expect(done.isError, done.content[0]!.text).toBe(false);
+    expect(storedVerify(ctx, id, "base", "home")).toMatchObject({ hash: sha(HTML), from: `task:${step.id}` });
+    expect(gitOut(repo, "status", "--porcelain")).toBe("");
   } finally { await shutdownPlugins(ctx); }
 });

@@ -13,7 +13,13 @@ const BOARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const WIDTHS = { phone: 375, tablet: 768, desktop: 1440 } as const;
 const REPORT_FILES_MAX = 64, COMPONENTS_MAX = 50, BOARDS_MAX = 12;
 
-export interface HandoffResult { written: string[]; boards: { board: string; hash: string; points: number; verify: boolean }[]; notes: string[] }
+export interface HandoffResult {
+  written: string[];
+  /** With `write: false`: the files the handoff would write, for a caller that commits them elsewhere (a build run's branch). */
+  files?: { path: string; text: string }[];
+  boards: { board: string; hash: string; points: number; verify: boolean }[];
+  notes: string[];
+}
 interface Entry { id: string; file: string; title: string; status: string; viewport?: keyof typeof WIDTHS }
 
 /** The board entries of canvas.json with the fields a brief needs. */
@@ -72,8 +78,10 @@ async function tokensOf(project: Folder, dir: string, notes: string[]): Promise<
  * no network. The layout reports (`reports`) and the approval records (`approvals`) are folders the host granted for this call;
  * the tool never asks for a render itself.
  */
-export async function handoff(input: { project?: unknown; boards?: unknown; board?: unknown }, host: HostClient): Promise<HandoffResult> {
+export async function handoff(input: { project?: unknown; boards?: unknown; board?: unknown; write?: unknown }, host: HostClient): Promise<HandoffResult> {
   if (input.board !== undefined) throw new ToolError("handoff takes boards (a list of board ids), not board");
+  if (input.write !== undefined && typeof input.write !== "boolean") throw new ToolError("write is true or false");
+  const write = input.write !== false;
   if (input.boards !== undefined && (!Array.isArray(input.boards) || input.boards.some(b => typeof b !== "string"))) throw new ToolError("boards is a list of board ids");
   if (Array.isArray(input.boards) && !input.boards.length) throw new ToolError("boards names at least one board; leave it out for every approved board");
   const { project } = await projectAccess(host, input.project);
@@ -119,14 +127,15 @@ export async function handoff(input: { project?: unknown; boards?: unknown; boar
     if (!report) throw new ToolError(`no_renderer: there is no current layout report of board ${entry.id}${reports === null ? " (this call was granted none)" : ""}. Render it first: open the project's canvas in pacer (a page must show it), run \`pacer canvas check ${String(input.project)} --board ${entry.id}\` (MCP canvas_check_run with board; it renders the board in both themes), then run handoff again`);
     plan.push({ entry, report, hash });
   }
-  // Every board has its report: write them together.
-  const result: HandoffResult = { written: [], boards: [], notes };
+  // Every board has its report: write them together, or hand them back unwritten.
+  const result: HandoffResult = { written: [], ...(write ? {} : { files: [] }), boards: [], notes };
   for (const { entry, report, hash } of plan) {
     const accept = acceptFile({ board: entry.id, hash, viewport: report.viewport, theme: report.theme, points: selectPoints(report, tokens, undefined, components) });
     const md = briefMarkdown({ name }, entry, accept, { rulesPath: `${info.systemDir}/RULES.md`, tokensPath: `${info.systemDir}/tokens.json` }, components);
-    await project.write(`handoff/${entry.id}.md`, md);
-    await project.write(`handoff/${entry.id}.accept.json`, `${JSON.stringify(accept, null, 2)}\n`);
-    result.written.push(`handoff/${entry.id}.md`, `handoff/${entry.id}.accept.json`);
+    const files = [{ path: `handoff/${entry.id}.md`, text: md }, { path: `handoff/${entry.id}.accept.json`, text: `${JSON.stringify(accept, null, 2)}\n` }];
+    for (const f of files) {
+      if (write) { await project.write(f.path, f.text); result.written.push(f.path); } else result.files!.push(f);
+    }
     result.boards.push({ board: entry.id, hash, points: accept.points.length, verify: true });
   }
   return result;

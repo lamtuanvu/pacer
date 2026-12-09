@@ -5,6 +5,7 @@
 .cv-label { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--ink-muted); }
 .cv-cap { font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--ink-muted); }
 .cv-mono { font-family: var(--font-mono); font-size: var(--type-code-size); }
+.cv-nowrap { white-space: nowrap; }
 .cv-muted { color: var(--ink-muted); }
 .cv-strong { color: var(--ink); font-weight: var(--type-body-strong-weight); }
 .cv-error { color: var(--bad-fg); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }

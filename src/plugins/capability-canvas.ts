@@ -6,9 +6,10 @@ import { CoreError } from "../core/errors";
 import { readBoardFile } from "../canvas/files";
 import { projectState } from "../canvas/scan";
 import { pokeCanvas } from "../canvas/watch";
-import { builtReport, discardPictures, fileHash, recordComparison, type RunPictures } from "../canvas/verify";
+import { builtReport, discardPictures, fileHash, recordComparison, resultView, type RunPictures } from "../canvas/verify";
 import { recordAttempt } from "../canvas/shots";
 import { URL_REPORT_TIMEOUT_MS } from "../canvas/url-report";
+import { VERIFY_MISMATCHES_MAX, type VerifyResult } from "../canvas/verify-schema";
 import type { CallAuthority } from "./authority";
 import { BUILT_REPORT_FILE, CANVAS_METHODS } from "./canvas-protocol";
 
@@ -49,6 +50,70 @@ function boardHash(ctx: CallAuthority["ctx"], project: string, view: string, roo
   return hash;
 }
 
+type Canvas = NonNullable<CallAuthority["resources"]["canvas"]>;
+type UrlInput = { board: string; url: string; viewport: { w: number; h: number }; theme: "light" | "dark" };
+type ResultInput = { board: string; hash: string; url: string; matched: number; extraElements: number; omitted?: number; mismatches: { key: string; kind: string }[] };
+
+/** What the person sees under Build when a verify fails before a result: the address, the reason code, and the limit when time ran out. */
+function noteFailure(ctx: CallAuthority["ctx"], canvas: Canvas, input: UrlInput, error: CoreError): void {
+  const unavailable = error.code === "unavailable", timeout = unavailable && error.message === "timeout";
+  const place = resultView(ctx, canvas.project, canvas.view, input.board);
+  recordAttempt(ctx, canvas.project, place.view, input.board, {
+    url: input.url,
+    code: unavailable ? error.message : error.code,
+    message: unavailable ? (error.hint ?? error.message) : error.message,
+    ...(!unavailable && error.hint ? { hint: error.hint } : {}),
+    at: Date.now(),
+    ...(timeout ? { limitMs: URL_REPORT_TIMEOUT_MS, limit: "the page report" } : {}),
+  });
+}
+
+async function urlReport(authority: CallAuthority, ctx: CallAuthority["ctx"], canvas: Canvas, input: UrlInput): Promise<unknown> {
+  const where = { view: canvas.view, root: canvas.root };
+  // The handoff must be for the board as it is: the host reads both files itself.
+  const now = boardHash(ctx, canvas.project, where.view, where.root, input.board), accept = readAccept(where.root, input.board);
+  if (accept.for !== now) throw new CoreError("conflict", "Handoff is out of date; run handoff again");
+  let built;
+  try { built = await builtReport(ctx, canvas.project, input.board, input, where, { run: true }); }
+  catch (error) {
+    if (error instanceof CoreError && error.code !== "conflict" && !ctx.operation?.signal?.aborted) {
+      try { noteFailure(ctx, canvas, input, error); await pokeCanvas(ctx, canvas.project); } catch { /* the failure itself is what the caller gets */ }
+    }
+    throw error;
+  }
+  const pictures: RunPictures = { built: built.screenshot, board: built.boardScreenshot, viewport: input.viewport, theme: input.theme };
+  if (built.report.hash !== now) { discardPictures(built.screenshot); throw new CoreError("conflict", "the board changed while it was reported", "Run verify again."); }
+  writeBuilt(canvas.built, JSON.stringify(built.report));
+  const memory = reported.get(authority) ?? new Map<string, Seen>();
+  memory.set(input.board, { url: input.url, boardHash: now, acceptHash: accept.hash, points: accept.points, elements: built.report.elements.length, truncated: built.report.truncated, pictures });
+  reported.set(authority, memory);
+  return { report: BUILT_REPORT_FILE, elements: built.report.elements.length, truncated: built.report.truncated, hash: now, screenshot: built.screenshot, boardScreenshot: built.boardScreenshot, boardScreenshotWhy: built.boardScreenshotWhy };
+}
+
+/** The counts the host can recompute from the report and the handoff's points; a list cut at the limit keeps every missing element. */
+function fitsReport(result: ResultInput, seen: Seen): boolean {
+  const missing = new Set(result.mismatches.filter(m => m.kind === "missing").map(m => m.key));
+  if (result.omitted !== undefined && result.mismatches.length !== VERIFY_MISMATCHES_MAX) return false;
+  if (result.mismatches.some(m => !seen.points.has(m.key)) || seen.truncated) return false;
+  return result.matched === seen.points.size - missing.size && result.extraElements === seen.elements - result.matched;
+}
+
+async function verifyRecord(authority: CallAuthority, ctx: CallAuthority["ctx"], canvas: Canvas, board: string, result: ResultInput): Promise<unknown> {
+  // A result is accepted only for a report this call made, and only as far as the host can check it against what it read itself.
+  const seen = reported.get(authority)?.get(board);
+  if (result.board !== board) throw new CoreError("invalid_input", "the result is for another board");
+  if (!seen) throw new CoreError("not_allowed", "no built screen was reported for this board in this call; a result is recorded only for one the host reported");
+  if (result.url !== seen.url) throw new CoreError("not_allowed", "the result is for another address than the one reported");
+  const nowBoard = boardHash(ctx, canvas.project, canvas.view, canvas.root, board), nowAccept = readAccept(canvas.root, board);
+  if (nowBoard !== seen.boardHash || nowAccept.hash !== seen.acceptHash || nowAccept.for !== nowBoard) throw new CoreError("conflict", "Handoff is out of date; run handoff again");
+  if (result.hash !== seen.boardHash) throw new CoreError("not_allowed", "the result's hash is not the board's content that was reported");
+  if (!fitsReport(result, seen)) throw new CoreError("not_allowed", "the result does not fit the report and the handoff's points");
+  const place = resultView(ctx, canvas.project, canvas.view, board);
+  const stored = { ...(result as VerifyResult), hash: seen.boardHash, ...(place.from ? { from: place.from } : {}) };
+  await recordComparison(ctx, canvas.project, place.view, board, stored, seen.pictures);
+  return { ok: true };
+}
+
 export async function answerCanvas(authority: CallAuthority, method: string, params: unknown): Promise<unknown> {
   authority.assertGranted("canvas.projects");
   const canvas = authority.resources.canvas;
@@ -59,43 +124,6 @@ export async function answerCanvas(authority: CallAuthority, method: string, par
   const p = def.params.parse(params) as Record<string, any>;
   // The call's own signal: a caller that goes away ends the browser.
   const ctx = { ...authority.ctx, operation: { ...authority.ctx.operation, signal: authority.signal } };
-  const where = { view: canvas.view, root: canvas.root };
-  if (method === "capability.canvas.urlReport") {
-    // The handoff must be for the board as it is: the host reads both files itself.
-    const now = boardHash(ctx, canvas.project, where.view, where.root, p.board), accept = readAccept(where.root, p.board);
-    if (accept.for !== now) throw new CoreError("conflict", "Handoff is out of date; run handoff again");
-    const input = p as { url: string; viewport: { w: number; h: number }; theme: "light" | "dark" };
-    let built;
-    try { built = await builtReport(ctx, canvas.project, p.board, input, where, { run: true }); }
-    catch (error) {
-      // What the person sees under Build: the address, the reason code, and the limit when time ran out.
-      if (error instanceof CoreError && error.code !== "conflict" && !ctx.operation?.signal?.aborted) {
-        const timeout = error.code === "unavailable" && error.message === "timeout";
-        try { recordAttempt(ctx, canvas.project, where.view, p.board, { url: input.url, code: error.code === "unavailable" ? error.message : error.code, message: error.code === "unavailable" ? (error.hint ?? error.message) : error.message, ...(error.code !== "unavailable" && error.hint ? { hint: error.hint } : {}), at: Date.now(), ...(timeout ? { limitMs: URL_REPORT_TIMEOUT_MS, limit: "the page report" } : {}) }); await pokeCanvas(ctx, canvas.project); } catch { /* the failure itself is what the caller gets */ }
-      }
-      throw error;
-    }
-    const pictures: RunPictures = { built: built.screenshot, board: built.boardScreenshot, viewport: input.viewport, theme: input.theme };
-    if (built.report.hash !== now) { discardPictures(built.screenshot); throw new CoreError("conflict", "the board changed while it was reported", "Run verify again."); }
-    writeBuilt(canvas.built, JSON.stringify(built.report));
-    const memory = reported.get(authority) ?? new Map<string, Seen>();
-    memory.set(p.board, { url: p.url, boardHash: now, acceptHash: accept.hash, points: accept.points, elements: built.report.elements.length, truncated: built.report.truncated, pictures });
-    reported.set(authority, memory);
-    return { report: BUILT_REPORT_FILE, elements: built.report.elements.length, truncated: built.report.truncated, hash: now, screenshot: built.screenshot, boardScreenshot: built.boardScreenshot, boardScreenshotWhy: built.boardScreenshotWhy };
-  }
-  // A result is accepted only for a report this call made, and only as far as the host can check it against what it read itself.
-  const seen = reported.get(authority)?.get(p.board);
-  const result = p.result as { board: string; hash: string; url: string; matched: number; extraElements: number; mismatches: { key: string; kind: string }[] };
-  if (result.board !== p.board) throw new CoreError("invalid_input", "the result is for another board");
-  if (!seen) throw new CoreError("not_allowed", "no built screen was reported for this board in this call; a result is recorded only for one the host reported");
-  if (result.url !== seen.url) throw new CoreError("not_allowed", "the result is for another address than the one reported");
-  const nowBoard = boardHash(ctx, canvas.project, where.view, where.root, p.board), nowAccept = readAccept(where.root, p.board);
-  if (nowBoard !== seen.boardHash || nowAccept.hash !== seen.acceptHash || nowAccept.for !== nowBoard) throw new CoreError("conflict", "Handoff is out of date; run handoff again");
-  if (result.hash !== seen.boardHash) throw new CoreError("not_allowed", "the result's hash is not the board's content that was reported");
-  // Counts the host can recompute from the report and the handoff's points.
-  const missing = new Set(result.mismatches.filter(m => m.kind === "missing").map(m => m.key));
-  if (result.mismatches.some(m => !seen.points.has(m.key)) || result.matched !== seen.points.size - missing.size || result.extraElements !== seen.elements - result.matched || seen.truncated)
-    throw new CoreError("not_allowed", "the result does not fit the report and the handoff's points");
-  await recordComparison(ctx, canvas.project, where.view, p.board, { ...p.result, hash: seen.boardHash }, seen.pictures);
-  return { ok: true };
+  if (method === "capability.canvas.urlReport") return urlReport(authority, ctx, canvas, p as UrlInput);
+  return verifyRecord(authority, ctx, canvas, p.board, p.result as ResultInput);
 }

@@ -742,6 +742,11 @@ pub struct CapabilityCanvasUrlReportResult {
 ///          },
 ///          "maxItems": 500
 ///        },
+///        "omitted": {
+///          "type": "integer",
+///          "maximum": 1000000.0,
+///          "minimum": 1.0
+///        },
 ///        "url": {
 ///          "type": "string",
 ///          "maxLength": 2048
@@ -1109,6 +1114,11 @@ impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasVerifyRecordParamsBoard 
 ///      },
 ///      "maxItems": 500
 ///    },
+///    "omitted": {
+///      "type": "integer",
+///      "maximum": 1000000.0,
+///      "minimum": 1.0
+///    },
 ///    "url": {
 ///      "type": "string",
 ///      "maxLength": 2048
@@ -1128,6 +1138,8 @@ pub struct CapabilityCanvasVerifyRecordParamsResult {
     pub hash: CapabilityCanvasVerifyRecordParamsResultHash,
     pub matched: i64,
     pub mismatches: ::std::vec::Vec<CapabilityCanvasVerifyRecordParamsResultMismatchesItem>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub omitted: ::std::option::Option<::std::num::NonZeroU64>,
     pub url: CapabilityCanvasVerifyRecordParamsResultUrl,
 }
 ///`CapabilityCanvasVerifyRecordParamsResultBoard`

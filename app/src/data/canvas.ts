@@ -10,7 +10,18 @@ import type { BoardStatus } from "../../../src/canvas/schema";
 import type { RevisionRow, SendMode } from "../../../src/canvas/store";
 import type { Finding } from "../../../src/canvas/finding-rows";
 import type { KindInfo, KindPreview } from "../../../src/canvas/kinds";
-import type { Attempt, Compared } from "../screens/canvas/verify-model";
+import type { Attempt } from "../../../src/canvas/shots";
+import type { StoredVerifyResult } from "../../../src/canvas/verify-schema";
+
+/** The last verify that failed before it made a result, as `canvas.board.get` returns it (`attempt`). */
+export type { Attempt };
+/** The latest comparison of a board as `canvas.board.get` returns it (`compared`), with the pictures' ids. */
+export interface Compared {
+  result: StoredVerifyResult;
+  /** The board changed after the comparison: its result describes older content. */
+  stale: boolean;
+  shots: { built: string | null; board: string | null; viewport: { w: number; h: number }; theme: "light" | "dark"; at: number } | null;
+}
 
 /** A minimal observable value: the app has no signals library, so the store keeps its own. */
 export interface Signal<T> { value: T; subscribe(listener: (value: T) => void): () => void }
@@ -336,14 +347,18 @@ export function canvasStore(client: CanvasClient) {
     const id = state.value?.project.id;
     const none = { ids: { built: null, board: null }, built: null, board: null };
     if (!id) return none;
-    const got = await client.call<{ compared?: { shots?: { built: string | null; board: string | null } | null; pictures?: { built: string | null; board: string | null } } }>("canvas.board.get", { id, board: board.id, view: board.view, pictures: true });
-    const shots = got?.compared?.shots, pictures = got?.compared?.pictures;
-    if (!shots || !pictures) return none;
-    const blob = (b64: string | null): Blob | null => {
+    // One picture per call, so each answer stays within the service's budget for one response.
+    type Got = { compared?: { shots?: { built: string | null; board: string | null } | null; pictures?: { built: string | null; board: string | null } } };
+    const read = (role: "built" | "board") => client.call<Got>("canvas.board.get", { id, board: board.id, view: board.view, pictures: role });
+    const [built, boardPicture] = await Promise.all([read("built"), read("board")]);
+    const shots = built?.compared?.shots;
+    // Both answers must be of the same run: a later run between the two calls shows none until the next read.
+    if (!shots || boardPicture?.compared?.shots?.built !== shots.built || boardPicture?.compared?.shots?.board !== shots.board) return none;
+    const blob = (b64: string | null | undefined): Blob | null => {
       if (!b64) return null;
       try { const bin = atob(b64), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); return new Blob([bytes], { type: "image/png" }); } catch { return null; }
     };
-    return { ids: { built: shots.built, board: shots.board }, built: blob(pictures.built), board: blob(pictures.board) };
+    return { ids: { built: shots.built, board: shots.board }, built: blob(built.compared?.pictures?.built), board: blob(boardPicture.compared?.pictures?.board) };
   }
   /** Hands boards off and starts a build run, as the person. A failure throws with the service's own words. */
   async function buildBoards(boards: string[]): Promise<BuildStarted> {

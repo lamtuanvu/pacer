@@ -27,8 +27,10 @@ export interface BuildPlan {
   repo: string;
   title: string;
   brief: string;
-  /** Repository-relative paths of the files the handoff wrote. */
+  /** Repository-relative paths of the handoff's files, which the run commits on its own branch before its first step. */
   handoff: string[];
+  /** The handoff's files by repository-relative path: the run's seed, never written into the person's checkout. */
+  files: { path: string; text: string }[];
   boards: string[];
 }
 
@@ -49,26 +51,35 @@ export function assertBuildWorkflow(ctx: Ctx, requested: string | undefined): st
   throw new CoreError("not_found", `${what}. Installed workflows: ${list}`, requested === undefined ? "Name one with --workflow <id>." : `Pick one of: ${list}`, { installed });
 }
 
-interface HandoffOut { written: string[]; boards: { board: string; hash: string; verify: boolean }[] }
+interface HandoffOut { files: { path: string; text: string }[]; boards: { board: string; hash: string; verify: boolean }[] }
+const HANDOFF_FILE_MAX = 1024 * 1024;
 const bad = (why: string) => new CoreError("conflict", `the handoff tool answered with something that is not a handoff of the boards asked for (${why})`);
+
+/** A file name the plugin gave, as a path that stays inside the project folder. */
+function plainPath(path: unknown): string {
+  if (typeof path !== "string" || !SAFE_PATH.test(path)) throw bad("a file name is not plain");
+  const clean = posix.normalize(path);
+  if (clean !== path || clean.startsWith("../") || clean === ".." || clean.startsWith("/") || clean.split("/").includes("..")) throw bad("a file is outside the project folder");
+  return clean;
+}
+
 /** What a plugin says is data: it must be exactly the boards asked for, and files that stay inside the project folder. */
 function parseHandoff(text: string, asked: readonly string[]): HandoffOut {
   let raw: any;
   try { raw = JSON.parse(text); } catch { throw bad("not JSON"); }
-  if (!raw || !Array.isArray(raw.written) || raw.written.length > 4 * BUILD_BOARDS_MAX || !Array.isArray(raw.boards)) throw bad("wrong shape");
-  const written: string[] = raw.written.map((path: unknown) => {
-    if (typeof path !== "string" || !SAFE_PATH.test(path)) throw bad("a file name is not plain");
-    const clean = posix.normalize(path);
-    if (clean !== path || clean.startsWith("../") || clean === ".." || clean.startsWith("/") || clean.split("/").includes("..")) throw bad("a file is outside the project folder");
-    return clean;
+  if (!raw || !Array.isArray(raw.files) || !raw.files.length || raw.files.length > 4 * BUILD_BOARDS_MAX || !Array.isArray(raw.boards)) throw bad("wrong shape");
+  const files = raw.files.map((f: any) => {
+    if (!f || typeof f.text !== "string" || f.text.length > HANDOFF_FILE_MAX) throw bad("a file has no text, or too much");
+    return { path: plainPath(f.path), text: f.text };
   });
+  if (new Set(files.map((f: { path: string }) => f.path)).size !== files.length) throw bad("a file is named twice");
   const boards = raw.boards.map((b: any) => {
     if (!b || typeof b.board !== "string" || typeof b.hash !== "string" || !/^[0-9a-f]{64}$/.test(b.hash)) throw bad("a board entry is not valid");
     return { board: b.board, hash: b.hash, verify: b.verify === true };
   });
   const names = boards.map((b: { board: string }) => b.board);
   if (new Set(names).size !== names.length || names.length !== asked.length || asked.some(id => !names.includes(id))) throw bad("other boards than asked for");
-  return { written, boards };
+  return { files, boards };
 }
 const SAFE_PATH = /^[A-Za-z0-9_][A-Za-z0-9_. @+-]*(\/[A-Za-z0-9_.@+-][A-Za-z0-9_. @+-]*)*$/;
 
@@ -93,12 +104,16 @@ export async function planBuild(ctx: Ctx, project: ProjectRow & { root: string }
   const prefix = relative(repo, project.root).split(sep).join("/");
   if (prefix.startsWith("..") || (prefix !== "" && !SAFE_PATH.test(prefix))) throw new CoreError("invalid_input", "the project folder is outside its repository or has an unusual name");
 
-  const out = await callPluginTool(ctx, kind.plugin, kind.handoffTool, { project: project.id, boards }, { kind: "user" });
+  await assertCommitted(ctx, repo, prefix);
+
+  // The handoff comes back unwritten: the run commits it on its own branch, so the person's checkout, index and branch stay as they are.
+  const out = await callPluginTool(ctx, kind.plugin, kind.handoffTool, { project: project.id, boards, write: false }, { kind: "user" });
   const text = out.content.map(c => c.text).join("\n");
   if (out.isError) throw new CoreError("conflict", `the handoff did not run: ${plain(text, 600)}`);
   const done = parseHandoff(text, boards);
   // Joined and normalised again: nothing may climb out of the repository, with or without a prefix.
-  const handoff = done.written.map(path => posix.normalize(prefix ? `${prefix}/${path}` : path));
+  const files = done.files.map(f => ({ path: posix.normalize(prefix ? `${prefix}/${f.path}` : f.path), text: f.text }));
+  const handoff = files.map(f => f.path);
   if (handoff.some(path => path === ".." || path.startsWith("../") || path.startsWith("/"))) throw bad("a file is outside the repository");
   // The command is the core's: the kind's plugin id and ids checked against their grammars. The plugin only says whether the tool exists.
   if (!PLUGIN_ID.test(kind.plugin) || !projectIdRe.test(project.id)) throw new CoreError("conflict", "the project or plugin id is not valid");
@@ -116,12 +131,28 @@ export async function planBuild(ctx: Ctx, project: ProjectRow & { root: string }
     "",
     "The .md file of each board is its build brief; the .accept.json file lists the measurable acceptance points. Do not edit the boards or the handoff files; if a board must change, say so in your result.",
     "",
-    "When a screen runs on this machine, check it against its board (replace <port> with the port you serve it on, on 127.0.0.1 or localhost):",
+    "When a screen runs on this machine, check it against its board (replace <port> with the port you serve it on, on 127.0.0.1, [::1] or localhost):",
     ...checks,
     "",
     "A delegated agent may not hold the plugin tools. If you cannot run the check, do not skip it silently and do not claim the screen matches: report in your result that the check needs the planner or the person, with the board and the address the screen runs on.",
   ].join("\n");
-  return { workflow, repo, title: plain(`Build ${boards.join(", ")} from the handoff`, 120), brief, handoff, boards };
+  return { workflow, repo, title: plain(`Build ${boards.join(", ")} from the handoff`, 120), brief, handoff, files, boards };
+}
+
+const SHOWN_PATHS_MAX = 10;
+/**
+ * A build reads the boards as the run's branch has them, which is the committed design: anything uncommitted in the project folder
+ * (a changed or new board, an edited canvas.json, a new file) would not be what the agent builds from, so the build is refused
+ * until it is committed. The project's own handoff folder is left out: the build writes its handoff on the run's branch.
+ */
+async function assertCommitted(ctx: Ctx, repo: string, prefix: string): Promise<void> {
+  const status = await ctx.run(["git", "-C", repo, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", prefix || "."], 30_000);
+  if (status.code !== 0) throw new CoreError("unavailable", "git could not say whether the design is committed", plain(status.stderr, 300));
+  const handoffDir = prefix ? `${prefix}/handoff/` : "handoff/";
+  const paths = status.stdout.split("\0").filter(Boolean).map(entry => entry.slice(3)).filter(path => !path.startsWith(handoffDir));
+  if (!paths.length) return;
+  const shown = paths.slice(0, SHOWN_PATHS_MAX).join(", ") + (paths.length > SHOWN_PATHS_MAX ? ` and ${paths.length - SHOWN_PATHS_MAX} more` : "");
+  throw new CoreError("conflict", `commit the design first: ${shown}`, "A build run starts from the committed boards; commit or put back these changes, then build again.", { uncommitted: paths.slice(0, 100) });
 }
 
 /** A double submit: a run still going for the same repository, workflow and brief (the brief names the boards' content) is the first one's. */

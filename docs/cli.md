@@ -317,7 +317,7 @@ changed since, is shown as `draft` ("checking") rather than `ready`. Checks run 
 service only: `board set --status approved` from a terminal reads what the service has
 stored for the content, and says to start pacer when it is not running.
 
-`build` is the person's step after approval, answered by the running service: it refuses a board the service holds no approval of for its current content (canvas.json's word does not count), calls the kind's own handoff tool as the person's tool call, and starts a run (default workflow `pacer-dev/feature`; an unknown one is refused with the installed list) whose brief names the handoff files by repository-relative path and the command that checks each built screen.
+`build` is the person's step after approval, answered by the running service: it refuses a board the service holds no approval of for its current content (canvas.json's word does not count), refuses with "commit the design first: <paths>" while the project folder has uncommitted changes (its `handoff/` folder aside), calls the kind's own handoff tool as the person's tool call without writing into your checkout, and starts a run (default workflow `pacer-dev/feature`; an unknown one is refused with the installed list). The handoff files are committed on the run's own branch before its first step, so each step's worktree has them; your checkout, index and branch are not changed. The run's brief names the handoff files by repository-relative path and the command that checks each built screen.
 
 `kinds` lists the canvas kinds that plugins offer and whether each is on. A kind is off in a
 fresh home, so a fresh install behaves as before. `enable <kind>` is the person's one step: it

@@ -64,7 +64,7 @@ import { recoverRejectedResumes, settleOrchestratorTaskForEndedRun, settleTurn, 
 import { rejectedResumeOwed } from "./planner-session";
 import { ensureRootWorkNode, isWorkNodeRun, startStepTask } from "./worknode";
 import { installGeneratedDefinition } from "./generate";
-import { adoptGeneratedBranches, ensureRunBranch, mergeTaskOnAccept, taskWorkMerged } from "./branch";
+import { adoptGeneratedBranches, ensureRunBranch, mergeTaskOnAccept, seedRunBranch, taskWorkMerged, type RunSeed } from "./branch";
 import {
   adoptRetriedStep, awaitsReview, failedBranchActions, fanoutJoined, isActionableFailedStep, isHeldBranch, needsReview, pruneAbandonedConflicts, resumedForFollowUp,
   REVIEW_REJECTED,
@@ -1403,7 +1403,7 @@ export async function startPendingEntries(
 
 export async function startRun(
   ctx: Ctx,
-  input: { workflow: string; repo: string; brief: string; title?: string; priority?: RunPriority; publish?: "draft"; origin?: string },
+  input: { workflow: string; repo: string; brief: string; title?: string; priority?: RunPriority; publish?: "draft"; origin?: string; seed?: RunSeed },
   spawn?: SpawnRunner,
   deps: EngineDeps = defaultEngineDeps,
   child?: {
@@ -1506,6 +1506,9 @@ export async function startRun(
   await publishRunChange(ctx, getRun(ctx, run.id) ?? run); // clients see the run even when its start then fails
   const held = await withEntryLease(ctx, run.id, entryOwner, async (ctl) => {
     ctl.renew();
+    // Files the run starts with go on its branch before anything can start a step, so every step's worktree has them.
+    if (input.seed && !child) await seedRunBranch(ctx, getRun(ctx, run.id)!, input.seed);
+    if (!ctl.renew()) return getRun(ctx, run.id) ?? run;
     let live = getRun(ctx, run.id)!;
     // Apply mode-driven pause before the entry step so strict/emergency never
     // starts a background (or normal) step that should already be paused.

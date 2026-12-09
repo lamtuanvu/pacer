@@ -591,10 +591,39 @@ const boardSet = z.object({
 });
 
 /** A comparison picture's PNG as base64, for a client that shows it from memory (the desktop page cannot load the service's address); null when missing or too large. */
-const PICTURE_MAX_BYTES = 8 * 1024 * 1024;
-function pictureBytes(ctx: Ctx, projectId: string, id: string | null): string | null {
-  const file = id ? shotFile(ctx, projectId, id) : null;
-  try { const f = file ? Bun.file(file) : null; return f && f.size <= PICTURE_MAX_BYTES ? readFileSync(file!).toString("base64") : null; } catch { return null; }
+/** The most picture bytes one canvas.board.get answers with (before base64): one picture, or both while they fit together. */
+const PICTURES_MAX_BYTES = 8 * 1024 * 1024;
+type Shots = NonNullable<ReturnType<typeof latestShots>>;
+type PictureRole = "built" | "board";
+
+/**
+ * The comparison's pictures as base64, within one response's budget. `true` asks for both: the built screen's first, then the
+ * board's while the two fit together; one left out is named in `next`, for a call that asks for it by name. A name asks for that
+ * one only. A picture that is missing, or over the budget on its own, is null.
+ */
+function pictureBytes(ctx: Ctx, projectId: string, shots: Shots, asked: true | PictureRole): { built: string | null; board: string | null; next?: PictureRole[] } {
+  const out: { built: string | null; board: string | null; next?: PictureRole[] } = { built: null, board: null };
+  let left = PICTURES_MAX_BYTES;
+  for (const role of asked === true ? (["built", "board"] as const) : [asked]) {
+    const file = shots[role] ? shotFile(ctx, projectId, shots[role]!) : null;
+    let size: number;
+    try { size = file ? statSync(file).size : -1; } catch { size = -1; }
+    if (size < 0 || size > PICTURES_MAX_BYTES) continue;
+    if (size > left) { (out.next ??= []).push(role); continue; }
+    try { out[role] = readFileSync(file!).toString("base64"); left -= size; } catch { /* gone since: none */ }
+  }
+  return out;
+}
+
+/** What canvas.board.get says of the board's latest comparison: the result, whether the board changed since, and the run's pictures. */
+function comparedOf(ctx: Ctx, projectId: string, board: { id: string; view: string; hash: string | null }, pictures: boolean | PictureRole | undefined) {
+  const result = storedVerify(ctx, projectId, board.view, board.id);
+  if (!result) return {};
+  // The pictures are the ones of the run that made this result; a result recorded without them (or after a later run) shows none.
+  const latest = latestShots(ctx, projectId, board.view, board.id);
+  const shots = latest && latest.at === result.at ? latest : null;
+  const bytes = pictures && shots ? { pictures: pictureBytes(ctx, projectId, shots, pictures) } : {};
+  return { compared: { result, stale: result.hash !== board.hash, shots, ...bytes } };
 }
 
 export const canvasOps: Record<string, OpDef> = {
@@ -710,15 +739,12 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.board.get": op({
-    description: "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one. When a built screen was compared with the board, with `pictures: true`, also the two pictures' PNG bytes in base64 (`compared.pictures`, null for one that is missing or over 8 MB), for a client that cannot load them from the picture route; also `attempt` (the last verify that failed before a result: address, reason code, time, and the limit when time ran out) and `compared`: the latest result (its differences, each with the selector, property, expected and actual), whether the board changed since, and the ids of the two pictures (served at /v3/canvas/<project>/shots/<id>).",
-    params: z.object({ id: projectId, board: boardId, view: view.optional(), pictures: z.boolean().optional() }),
+    description: "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one. When a built screen was compared with the board, with `pictures`, also the pictures' PNG bytes in base64 (`compared.pictures`), for a client that cannot load them from the picture route: pictures set to built or board sends that one; `true` sends both while together they fit in 8 MB, and names one left out in `compared.pictures.next` to ask for alone; a picture that is missing or over 8 MB is null; also `attempt` (the last verify that failed before a result: address, reason code, time, and the limit when time ran out) and `compared`: the latest result (its differences, each with the selector, property, expected and actual), whether the board changed since, and the ids of the two pictures (served at /v3/canvas/<project>/shots/<id>).",
+    params: z.object({ id: projectId, board: boardId, view: view.optional(), pictures: z.union([z.boolean(), z.enum(["built", "board"])]).optional() }),
     handler: (ctx, p) => {
       const { project, board } = boardFor(ctx, p);
-      const result = storedVerify(ctx, project.id, board.view, board.id);
-      // The pictures are the ones of the run that made this result; a result recorded without them (or after a later run) shows none.
-      const shots = result ? latestShots(ctx, project.id, board.view, board.id) : null;
       const attempt = lastAttempt(ctx, project.id, board.view, board.id);
-      return { ...board, preview_url: previewUrl(project, board), ...(result ? { compared: { result, stale: result.hash !== board.hash, shots: shots && shots.at === result.at ? shots : null, ...(p.pictures && shots && shots.at === result.at ? { pictures: { built: pictureBytes(ctx, project.id, shots.built), board: pictureBytes(ctx, project.id, shots.board) } } : {}) } } : {}), ...(attempt ? { attempt } : {}) };
+      return { ...board, preview_url: previewUrl(project, board), ...comparedOf(ctx, project.id, board, p.pictures), ...(attempt ? { attempt } : {}) };
     },
   }),
   "canvas.board.report": op({
@@ -863,7 +889,7 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.kind.build": op({
-    description: "Start a build run from approved boards, as the person: the project's kind names a handoff tool, which is called as the person's own tool call and writes the build brief and acceptance points into the project folder; then a workflow run (default pacer-dev/feature) starts with a brief that names those files by repository-relative path and the command that checks each built screen against its board. Only boards the service holds an approval of for their current content are accepted (never canvas.json's word). An unknown workflow is refused with the installed ones. Needs the running service. Only for the person.",
+    description: "Start a build run from approved boards, as the person: the project's kind names a handoff tool, which is called as the person's own tool call and returns the build brief and acceptance points without writing them; a workflow run (default pacer-dev/feature) starts, and its run branch gets one commit with those files before its first step, so every step's worktree has them. The person's checkout, index and branch are not changed. Refused (conflict, 'commit the design first: <paths>') while the project folder has uncommitted changes outside its handoff folder, because the run builds from the committed boards. The run's brief names the files by repository-relative path and the command that checks each built screen against its board. Only boards the service holds an approval of for their current content are accepted (never canvas.json's word). An unknown workflow is refused with the installed ones. Needs the running service. Only for the person.",
     params: z.object({ id: projectId, boards: z.array(boardId).min(1).max(BUILD_BOARDS_MAX), workflow: z.string().min(1).max(256).optional() }).strict(),
     handler: async (ctx, p, deps) => {
       assertCanvasCall(ctx, "canvas.kind.build", p, deps);
@@ -873,7 +899,8 @@ export const canvasOps: Record<string, OpDef> = {
       const first = existingBuildRun(ctx, plan);
       if (first) return { run: first, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
       const { deps: engine, spawn } = engineDeps(deps);
-      const run = await startRun(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, title: plan.title, origin: "human" }, spawn, engine);
+      const seed = { message: `design: hand off ${plan.boards.join(", ")} for the build run`, files: plan.files };
+      const run = await startRun(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, title: plan.title, origin: "human", seed }, spawn, engine);
       return { run, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
     },
   }),

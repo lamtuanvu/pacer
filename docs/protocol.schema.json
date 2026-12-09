@@ -1243,7 +1243,18 @@
           "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
         },
         "pictures": {
-          "type": "boolean"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "built",
+                "board"
+              ]
+            }
+          ]
         }
       },
       "required": [

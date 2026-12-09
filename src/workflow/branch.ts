@@ -4,7 +4,8 @@
 // serialized by withMergeLock. Spec: "Run branch beyond the happy path".
 import { createHash, randomBytes } from "node:crypto";
 import { basename, join } from "node:path";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
 import { withLock } from "../core/lock";
@@ -124,6 +125,47 @@ export async function ensureRunBranch(ctx: Ctx, of: RunRow): Promise<RunBranchIn
     return { branch: run.branch, base_ref: run.baseRef, base_sha: run.baseSha };
   }
   return withMergeLock(ctx, run.id, () => ensureRunBranchUnlocked(ctx, run));
+}
+
+/** Files a run starts with: committed on its branch before its first step, so every step's worktree has them. */
+export interface RunSeed { message: string; files: { path: string; text: string }[] }
+
+/**
+ * Creates the run branch (as ensureRunBranch does) and commits `seed` on it as one commit, with git plumbing and an index of its
+ * own (GIT_INDEX_FILE in a temporary folder): the person's checkout, index, HEAD and branch are never touched. A branch that already
+ * moved past its base was seeded before and is left as it is.
+ */
+export async function seedRunBranch(ctx: Ctx, of: RunRow, seed: RunSeed): Promise<RunBranchInfo> {
+  const run = branchOwner(ctx, of);
+  return withMergeLock(ctx, run.id, async () => {
+    const info = await ensureRunBranchUnlocked(ctx, run);
+    const top = await resolveRepoTop(ctx, run.repo);
+    const git = async (args: string[], env: Record<string, string | undefined>, stdin?: string): Promise<string> => {
+      const r = await ctx.run(["git", "-C", top, ...args], 30_000, { env, ...(stdin !== undefined ? { stdin } : {}) });
+      if (r.code !== 0) throw new CoreError("unavailable", `cannot seed the run branch: ${cleanLine(r.stderr) || `exit ${r.code}`}`);
+      return r.stdout.trim();
+    };
+    const quiet = gitQuietEnv(ctx);
+    const ref = `refs/heads/${info.branch}`;
+    const tip = await git(["rev-parse", "--verify", ref], quiet);
+    if (tip !== info.base_sha) return info;
+    const dir = mkdtempSync(join(tmpdir(), "pacer-seed-"));
+    try {
+      const env = { ...quiet, GIT_INDEX_FILE: join(dir, "index") };
+      await git(["read-tree", tip], env);
+      for (const file of seed.files) {
+        const blob = await git(["hash-object", "-w", "--stdin"], env, file.text);
+        await git(["update-index", "--add", "--cacheinfo", `100644,${blob},${file.path}`], env);
+      }
+      const tree = await git(["write-tree"], env);
+      const signoff = mergeSignoffEnabled(top) ? "\n\nSigned-off-by: pacer <pacer@localhost>" : "";
+      const commit = await git(["-c", "user.email=pacer@localhost", "-c", "user.name=pacer", "commit-tree", tree, "-p", tip, "-m", `${seed.message}${signoff}`], env);
+      await git(["update-ref", "-m", "pacer: seed run branch", ref, commit, tip], env);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    return info;
+  });
 }
 
 function integrationPath(ctx: Ctx, top: string, runId: string): string {

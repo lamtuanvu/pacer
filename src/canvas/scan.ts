@@ -243,10 +243,21 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
     return v ? { verify: { matched: v.matched, mismatches: v.mismatches, at: v.at, stale: v.hash !== hash } } : {};
   };
   const attemptOf = (view: string, id: string): { attempt?: { at: number } } => { const at = attempts.get(JSON.stringify([view, id])); return at === undefined ? {} : { attempt: { at } }; };
-  /** The board's handoff, in the base view's folder only (a handoff is written next to the person's boards). */
+  /**
+   * The board's handoff: the one in the base view's folder (a person's own handoff), else the latest one in a task's view. A build run
+   * commits its handoff on the run's branch only, so its steps' worktrees hold it and the person's folder does not; it is shown on the
+   * base board, noted with the task's view.
+   */
   const handoffOf = (id: string, hash: string | null): { handoff?: HandoffSummary } => {
-    const h = base.state === "ok" ? readHandoff(base.root, id, hash) : null;
-    return h ? { handoff: h } : {};
+    const own = base.state === "ok" ? readHandoff(base.root, id, hash) : null;
+    if (own) return { handoff: own };
+    let latest: HandoffSummary | null = null;
+    for (const v of views) {
+      if (!v.taskId || v.state !== "ok") continue;
+      const h = readHandoff(v.root, id, hash);
+      if (h && (!latest || h.at > latest.at)) latest = { ...h, from: v.view };
+    }
+    return latest ? { handoff: latest } : {};
   };
   const baseBoards: BoardState[] = [];
   for (const entry of indexBoards) {

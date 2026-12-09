@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { PluginError, type HostClient } from "@pacer/plugin";
 import { readReport } from "../checks";
 import { parseAccept, staleBy } from "../handoff/accept";
-import { diffPoints, type VerifyResult } from "../verify/diff";
+import { capMismatches, diffPoints, type VerifyResult } from "../verify/diff";
 import { folder, projectAccess, ToolError } from "./access";
 import { readIndex } from "./check";
 
@@ -58,8 +58,9 @@ export async function verify(input: { project?: unknown; board?: unknown; url?: 
   const notes: string[] = [];
   if (made.truncated) throw new ToolError("The built screen has more elements than one report holds, so acceptance points may be missing from it. Verify a smaller screen or a view with less on it.");
   const full = diffPoints(accept, built, { url: input.url, at: Date.now() });
-  if (full.mismatches.length > MISMATCHES_MAX) notes.push(`${full.mismatches.length} differences were found; the first ${MISMATCHES_MAX} are kept`);
-  const result: VerifyResult = { ...full, mismatches: full.mismatches.slice(0, MISMATCHES_MAX) };
+  const cut = capMismatches(full.mismatches, MISMATCHES_MAX);
+  if (cut.omitted) notes.push(`${full.mismatches.length} differences were found; ${MISMATCHES_MAX} are listed (every missing element among them) and ${cut.omitted} are left out`);
+  const result: VerifyResult = { ...full, mismatches: cut.mismatches, ...(cut.omitted ? { omitted: cut.omitted } : {}) };
   try { await host.call("capability.canvas.verifyRecord", { board, result }); }
   catch (error) { throw hostFailure(error); }
   if (made.boardScreenshot === null) notes.push(`no picture of the board was made: ${made.boardScreenshotWhy ?? "the host's browser could not show it"}`);

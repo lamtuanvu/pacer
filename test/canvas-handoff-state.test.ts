@@ -130,3 +130,23 @@ test("a handoff file is parsed again only when it changed", () => {
   writeFileSync(file, accept(sha("<p>one</p>"), { points: [{}, {}, {}, {}, {}] }));
   expect(home(ctx, project.id).handoff).toMatchObject({ points: 5 });
 });
+
+test("pictures are bounded per response: one at a time when asked by name, and both only while they fit together", async () => {
+  const { ctx, project } = setup();
+  const { recordVerify } = await import("../src/canvas/findings");
+  const { registerShots } = await import("../src/canvas/shots");
+  const hash = home(ctx, project.id).hash!;
+  const dir = join(ctx.pacerHome, "canvas", "built", project.id, "home"); mkdirSync(dir, { recursive: true });
+  const built = join(dir, "1440x900-light-run-cccc.png"), board = join(dir, "1440x900-light-board.png");
+  writeFileSync(built, Buffer.alloc(5 * 1024 * 1024, 1)); writeFileSync(board, Buffer.alloc(5 * 1024 * 1024, 2));
+  const stored = recordVerify(ctx, project.id, "base", "home", { board: "home", hash, url: "http://127.0.0.1:5173/", matched: 1, extraElements: 0, at: 1, mismatches: [] });
+  registerShots(ctx, project.id, "base", "home", { built, board, viewport: { w: 1440, h: 900 }, theme: "light" }, stored.at);
+  type Got = { compared: { pictures: { built: string | null; board: string | null; next?: string[] } } };
+  const both = await callOp(ctx, "canvas.board.get", { id: project.id, board: "home", pictures: true }) as Got;
+  expect(both.compared.pictures.built).not.toBeNull();
+  expect(both.compared.pictures.board).toBeNull();
+  expect(both.compared.pictures.next).toEqual(["board"]);
+  const one = await callOp(ctx, "canvas.board.get", { id: project.id, board: "home", pictures: "board" }) as Got;
+  expect(one.compared.pictures.built).toBeNull();
+  expect(Buffer.from(one.compared.pictures.board!, "base64")[0]).toBe(2);
+});
