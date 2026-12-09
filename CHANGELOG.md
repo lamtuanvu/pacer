@@ -15,6 +15,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - Behaviour change: a run whose publish fails in a repository with no `origin` now fails with a clear message instead of asking for the approval again and looping. This also applies to `pacer-dev` runs.
 - A client that holds a work or run grant (`pwg_`, `prg_`) skips the hello call. The service still authorizes every call.
 
+### Fixed
+
+- The plugin crates changed by the design canvas are bumped so the release can publish them: `pacer-plugin-protocol` 0.8.0, `pacer-plugin-contribution-protocol` 0.2.0 and the SDK `pacer-plugin` 0.9.0. Nothing was published.
+
 ## [0.23.0] - 2026-12-09
 
 ### Added
