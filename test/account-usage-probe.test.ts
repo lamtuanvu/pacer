@@ -4,7 +4,8 @@ import {join} from "node:path";
 import {executorEnv} from "../src/exec/process";
 import {probeClaudeUsage} from "../src/usage/claude-probe";
 import {loadStrategy} from "../src/config/strategy";
-import {claudeCacheFile} from "../src/usage/claude";
+import {readAccountLedger} from "../src/usage/owner";
+import {fileClaudeReading} from "./usage-ledger-fixtures";
 import {fakeCtx} from "./helpers";
 function setup(named=true){
  const ctx=fakeCtx({now:1800000000,env:{CLAUDE_CONFIG_DIR:'/wrong-planner',CLAUDECODE:'parent',PACER_REPORT_TOKEN:'secret'}});
@@ -25,17 +26,18 @@ for(const named of [true,false])test(`consented probe selects ${named?'named':'d
   return {code:0,stdout:telemetry,stderr:'',timedOut:false};
  });
  expect(existsSync(cwd)).toBe(false);
- expect(JSON.parse(readFileSync(claudeCacheFile(ctx,account),'utf8'))).toMatchObject({captured_at:ctx.now,seven_day:{used_percentage:33}});
+ expect(readAccountLedger(ctx,account)).toMatchObject({capturedAt:ctx.now,windows:[{name:'weekly',usedPct:33},{name:'5h',usedPct:10}]});
+ expect(existsSync(join(ctx.pacerHome,'cache'))).toBe(false);
 });
 test('successful process without new telemetry cannot reuse a prior complete reading',async()=>{
- const {ctx,account}=setup();mkdirSync(join(ctx.pacerHome,'cache'),{recursive:true});const path=claudeCacheFile(ctx,account);writeFileSync(path,'prior');
+ const {ctx,account}=setup();fileClaudeReading(ctx,{seven_day:{used_percentage:12,resets_at:ctx.now+3600}},account,ctx.now-60);
  await expect(probeClaudeUsage(ctx,account,async()=>({code:0,stdout:'OK',stderr:'',timedOut:false}))).rejects.toThrow('No new usage observation');
- expect(readFileSync(path,'utf8')).toBe('prior');
+ expect(readAccountLedger(ctx,account)).toMatchObject({capturedAt:ctx.now-60,windows:[{name:'weekly',usedPct:12}]});
 });
 test('failed process keeps old telemetry and does not expose process output',async()=>{
  const {ctx,account}=setup();
  await expect(probeClaudeUsage(ctx,account,async()=>({code:1,stdout:telemetry,stderr:'private provider secret',timedOut:false}))).rejects.toThrow('Check this account’s sign-in');
- expect(existsSync(claudeCacheFile(ctx,account))).toBe(false);
+ expect(readAccountLedger(ctx,account).capturedAt).toBeNull();
 });
 test('account job bypasses a current cached Claude reading after collecting complete telemetry',async()=>{
  const {fakeCtx:pluginCtx,cleanupUsageFixtures}=await import('./usage-plugin-fixtures');
@@ -45,7 +47,8 @@ test('account job bypasses a current cached Claude reading after collecting comp
  writeFileSync(join(ctx.pacerHome,'strategy.yaml'),JSON.stringify({planner:{agent:'claude-code',account:'work'},accounts:{work:{kind:'claude',home:join(ctx.home,'work')}},runners:{},routing:[]}));
  const strategy=loadStrategy(ctx),account=strategy.accounts.work;
  mkdirSync(account.home!,{recursive:true});
- mkdirSync(join(ctx.pacerHome,'cache'),{recursive:true});writeFileSync(claudeCacheFile(ctx,account),JSON.stringify({captured_at:ctx.now-100,seven_day:{used_percentage:12,resets_at:ctx.now+3600},five_hour:{used_percentage:1,resets_at:ctx.now+3600}}));
+ const {fileClaudeReading}=await import('./usage-ledger-fixtures');
+ fileClaudeReading(ctx,{seven_day:{used_percentage:12,resets_at:ctx.now+3600},five_hour:{used_percentage:1,resets_at:ctx.now+3600}},account,ctx.now-100);
  try {
   const before=await readAccountUsage(ctx,account,[]);expect(before.windows[0]?.usedPct).toBe(12);
   const job=await checkAccountUsage(ctx,'work',true,{probe:(ctx,account)=>probeClaudeUsage(ctx,account,async()=>({code:0,stdout:telemetry,stderr:'',timedOut:false}))});

@@ -5,7 +5,8 @@ import { internalErrorCode } from "../src/install/doctor-remedy";
 import { PluginProcess } from "../src/plugins/process";
 import { tmpDir } from "./helpers";
 
-type Raiser = "pacer" | "plugin";
+// "reading": the plugin answers with a reading that itself reports a failure and a code.
+type Raiser = "pacer" | "plugin" | "reading";
 
 // The plugin boundaries are mocked in a child process so the mocks never leak into other test files.
 async function doctorChecks(raiser: Raiser): Promise<Record<string, unknown>> {
@@ -22,7 +23,8 @@ async function doctorChecks(raiser: Raiser): Promise<Record<string, unknown>> {
       : pluginReplyError({ message, ...(code === "plugin_unavailable" ? {} : { data: { code } }) });
     const broker = await import(${path("plugins/usage-broker.ts")});
     mock.module(${path("plugins/usage-broker.ts")}, () => ({ ...broker, readPluginUsage: async (_ctx, cfg) => {
-      if (cfg.id === "claude-code") throw fail("plugin_unavailable", "usage source is unavailable");
+      // Claude usage comes from the ledger, not a plugin read; Codex is the plugin-read account here.
+      if (cfg.id === "codex" && ${JSON.stringify(raiser)} !== "reading") throw fail("plugin_unavailable", "usage source is unavailable");
       return { windows: [], capturedAt: null, stale: false, error: "plugin reported a failure", errorCode: "plugin_unavailable" };
     } }));
     const install = await import(${path("plugins/planner-install.ts")});
@@ -60,8 +62,9 @@ const pluginReading = { level: "warn", evidence: null, remedy: "agent" };
 
 test("pacer-internal codes reach the doctor through usage status, integration freshness and the planner check", async () => {
   expect(await doctorChecks("pacer")).toEqual({
-    "Usage claude-code": internal,
-    "Usage codex": pluginReading,
+    // Claude usage is read from the ledger; with nothing reported yet it is a plain note, not a pacer failure.
+    "Usage claude-code": { level: "warn", evidence: null, remedy: "review" },
+    "Usage codex": internal,
     "Integration freshness codex": internal,
     "Planner check codex": internal,
   });
@@ -71,7 +74,10 @@ test("a plugin's thrown error reply is the plugin's failure, whatever code it ch
   const checks = await doctorChecks("plugin");
   expect(Object.keys(checks)).toEqual(["Usage claude-code", "Usage codex", "Integration freshness codex", "Planner check codex"]);
   for (const check of Object.values(checks)) expect(check).not.toMatchObject({ remedy: "internal" });
-  expect(checks["Usage codex"]).toEqual(pluginReading);
+}, 30000);
+
+test("a plugin's own reading cannot claim a pacer-internal code", async () => {
+  expect((await doctorChecks("reading"))["Usage codex"]).toEqual(pluginReading);
 }, 30000);
 
 test("the transport marks a plugin's JSON-RPC error reply, and only errors pacer raises count as internal", async () => {

@@ -195,10 +195,12 @@ export async function runDoctor(ctx: Ctx, deps: { status?: (ctx: Ctx) => Promise
     const s = await (deps.service ? deps.service() : serviceBackend(ctx).status());
     const good = s.installed && s.running && s.healthy && s.binaryMatches;
     const reinstall = !s.installed || !s.binaryMatches;
+    // Installed but not loaded: a restart has nothing to restart, so the remedy loads the registration.
+    const unloaded = s.installed && s.loaded === false;
     checks.push({ name: "Service", level: good ? "ok" : "warn",
-      detail: `installed: ${s.installed}; running: ${s.running}; healthy: ${s.healthy}; binary matches current: ${s.binaryMatches}`,
-      ...(!good ? { fix: reinstall ? "pacer service install" : "pacer service restart",
-        remedy: remedies.service(reinstall ? "Install service" : "Restart service") } : {}) });
+      detail: `installed: ${s.installed}; ${unloaded ? "loaded: false; " : ""}running: ${s.running}; healthy: ${s.healthy}; binary matches current: ${s.binaryMatches}`,
+      ...(!good ? { fix: reinstall || unloaded ? "pacer service install" : "pacer service restart",
+        remedy: remedies.service(reinstall ? "Install service" : unloaded ? "Start service" : "Restart service") } : {}) });
   } catch (e) { checks.push({ name: "Service", level: "info", detail: errorText(e) }); }
   const hostSocket = await hostSocketCheck(ctx);
   if (hostSocket) checks.push(hostSocket);

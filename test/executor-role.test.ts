@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
+import { fileClaudeReading } from "./usage-ledger-fixtures";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { main } from "../src/cli";
 import { isExecutorSession } from "../src/install/role";
 import { io } from "../src/install/stdin";
-import { claudeCachePaths } from "../src/usage/claude";
 import { fakeCtx, withLoginIndicators } from "./helpers";
 
 const commands = [
@@ -20,9 +20,7 @@ for (const command of commands) {
       writeFileSync(join(ctx.pacerHome, "strategy.yaml"), `planner: ${condition === "different planner" ? "codex" : "claude-code"}\nproviders:\n  claude-code: {}\n  codex: { usage: reactive }\n`);
       withLoginIndicators(ctx);
       // Exercise a measured planner: cold-start guards intentionally allow subagents.
-      const cache = claudeCachePaths(ctx)[0];
-      mkdirSync(dirname(cache), { recursive: true });
-      writeFileSync(cache, JSON.stringify({ seven_day: { used_percentage: 50, resets_at: ctx.now + 3 * 86400 }, captured_at: ctx.now }));
+      fileClaudeReading(ctx, { seven_day: { used_percentage: 50, resets_at: ctx.now + 3 * 86400 } });
       const worktree = join(ctx.home, "orca/workspaces/repo/pacer-t-20261011-140500-abcd-codex/src");
       const oldCwd = process.cwd();
       const original = io.readStdin;

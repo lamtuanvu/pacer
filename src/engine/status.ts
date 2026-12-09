@@ -112,7 +112,8 @@ function anyStale(windows: WindowStatus[], reported: ReadonlySet<string>): boole
  *  current fact, so a limited record is fresh even when the reading under it has aged. */
 function freshnessOf(reading: { error?: string; stale: boolean }, binding: WindowStatus | null, windows: WindowStatus[], limit: UsageLimit | null = null): UsageFreshness {
   if (limit) return "fresh";
-  return reading.error || reading.stale || binding?.stale ? "historical" : windows.length ? "fresh" : "unknown";
+  // A failed read is reported beside the record; it never ages a reading (ADR 0035).
+  return reading.stale || binding?.stale ? "historical" : windows.length ? "fresh" : "unknown";
 }
 
 /** The binding fact's time. Reactive and unmetered records observe only an active limit (D2);
@@ -280,7 +281,7 @@ export async function computeStatus(
     const eligibility = evaluateEligibility({ now: ctx.now, scope, usage, budgetRequired: !unlimited, allowPaid: account.allowPaid,
       evidence: snapshot.evidence, restrictions: [] });
     // A stale or failed reading is history for the account record too (D7); evaluated once here.
-    const accountEligibility: import("../evidence/types").EligibilityDecision = (reading.error || reading.stale) && eligibility.state === "eligible"
+    const accountEligibility: import("../evidence/types").EligibilityDecision = reading.stale && eligibility.state === "eligible"
       ? { ...eligibility, state: "uncertain" as const, reasons: [{ code: "refresh_failed", evidenceIds: [] }] } : eligibility;
     return { account, runners, reading: reconciledReading, reported, windows, binding, verdict, endpointReason, endpointNotTested: endpoint.state === "not_tested", scope, snapshot, eligibility: accountEligibility, usage, unlimited };
   }));
@@ -327,7 +328,7 @@ export async function computeStatus(
     }
     provider.eligibility = evaluateEligibility({ now: ctx.now, scope: runnerScope,
       usage, budgetRequired: !unlimited, allowPaid: account.allowPaid, evidence: snapshot.evidence, restrictions });
-    if ((reading.error || reading.stale) && provider.eligibility.state === "eligible") {
+    if (reading.stale && provider.eligibility.state === "eligible") {
       provider.eligibility = { ...provider.eligibility, state: "uncertain", reasons: [{ code: "refresh_failed", evidenceIds: [] }] };
     }
     // The runner's one usage record: limits and facts that cover its configured model scope.

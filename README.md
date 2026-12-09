@@ -86,6 +86,8 @@ pacer --version
 
 ### Updating pacer
 
+The macOS desktop app updates itself and pauses and resumes running tasks around the update; see [desktop updates](docs/desktop-updates.md). For a CLI installation:
+
 Run `pacer update`, or choose **Install** in **Settings → Updates**. The service restarts onto the new version and running work is kept running: agents and terminal commands are not interrupted. Each task's runner hands over to the new version, and open sessions keep their current host. The update reports what happened, for example "Updated to v0.13.1. 2 tasks and 1 session kept running; 0 stayed on the previous runner." This starts with the first update *from* a version that has the feature; see [Service management](docs/install.md#terminal-and-servers).
 
 ### macOS desktop app
@@ -97,7 +99,7 @@ Desktop releases are signed with the project's own code-signing certificate unti
 
 Alternatively, from a terminal: `xattr -dr com.apple.quarantine /Applications/pacer.app`.
 
-In-app updates are verified against the same pinned certificate and a separate update signature, and install without further prompts. The cask sets `auto_updates`, so plain `brew upgrade` leaves the app alone unless you pass `--greedy`. The cask conflicts with the CLI formula (`brew install lamtuanvu/tap/pacer`): uninstall one before installing the other. To switch from the formula, run `brew uninstall pacer`, then `brew install --cask lamtuanvu/tap/pacer`, then accept Welcome/Consent; settings and tasks in `~/.pacer` are kept. `brew uninstall --cask pacer` only quits and removes the app; full removal is `pacer uninstall --all`.
+In-app updates are verified against the update signing key built into the app, and install without further prompts ([how updates work](docs/desktop-updates.md)). The cask sets `auto_updates`, so plain `brew upgrade` leaves the app alone unless you pass `--greedy`. The cask conflicts with the CLI formula (`brew install lamtuanvu/tap/pacer`): uninstall one before installing the other. To switch from the formula, run `brew uninstall pacer`, then `brew install --cask lamtuanvu/tap/pacer`, then accept Welcome/Consent; settings and tasks in `~/.pacer` are kept. `brew uninstall --cask pacer` only quits and removes the app; full removal is `pacer uninstall --all`.
 
 Install the CLI with `npm install -g @lamtuanvu/pacer` or `brew install lamtuanvu/tap/pacer`. The command stays `pacer`.
 
@@ -219,7 +221,7 @@ Plugins. To disconnect a single agent, use
 
 pacer sends no telemetry. Its budget and activity readers use these local sources:
 
-- Claude rate-limit caches: `~/.pacer/cache/claude-rate-limits.json` and `~/.claude/state/budget/claude.json` (the newest available file).
+- Claude rate limits: the figures Claude Code hands to pacer's status line and prints in the event stream of a run pacer started. pacer saves them under `~/.pacer/usage/`, once per signed-in login. To tell logins apart it reads two id fields (account and organisation) from Claude Code's own `.claude.json`; it uses no credential and makes no provider call of its own.
 - Codex rate limits: tails of recent `~/.codex/sessions/**/rollout-*.jsonl` files.
 - Active-hour learning: timestamps extracted from `~/.claude/projects/*/*.jsonl` and Codex rollout logs over the last 28 days. The files themselves are read locally, including their other contents; the activity profile retains hour counts.
 - pacer's own strategy, caches, limit/block marks, task records, executor output logs, decision logs, installation manifests and local link/service state under `~/.pacer` (or `PACER_HOME`).

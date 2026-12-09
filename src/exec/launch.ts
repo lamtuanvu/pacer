@@ -195,15 +195,16 @@ export function remoteLaunch(cfg: ProviderCfg, workdir: string, runDir = workdir
   return { argv: launch.argv, lastMessageFile };
 }
 
-/** Resume the agent's conversation in an interactive terminal, without a new prompt. */
-export function resumeLaunchFor(cfg: ProviderCfg, sessionId: string, worktree: string, runDir: string, trustRoot = worktree): Launch {
+/** Resume the agent's conversation in an interactive terminal; `prompt`, when given, is its first new message. */
+export function resumeLaunchFor(cfg: ProviderCfg, sessionId: string, worktree: string, runDir: string, trustRoot = worktree, prompt?: string): Launch {
   const agent = cfg.via === "opencode" ? "opencode" : parseRunnerId(cfg.id)?.agent ?? cfg.id;
   const models = cfg.model ? [agent === "codex" || agent === "opencode" ? "-m" : "--model", cfg.model] : [];
-  const argv = agent === "codex" ? ["codex", "-c", codexTrust(worktree, trustRoot), "-c", "check_for_update_on_startup=false", "resume", "--no-daemon", "-C", worktree, "--dangerously-bypass-approvals-and-sandbox", "--add-dir", runDir, ...models, sessionId]
-    : agent === "claude-code" ? ["claude", "--dangerously-skip-permissions", ...models, "--resume", sessionId]
-    : agent === "grok" ? grokLaunch(worktree, cfg.model, true, undefined, sessionId, true).argv
-    : agent === "cursor" ? ["cursor-agent", "--force", "--trust", "--sandbox", "disabled", "--workspace", worktree, ...models, "--resume", sessionId]
-    : agent === "opencode" ? ["opencode", "--standalone", "--auto", "--session", sessionId] : null;
+  const tail = prompt === undefined ? [] : ["--", prompt];
+  const argv = agent === "codex" ? ["codex", "-c", codexTrust(worktree, trustRoot), "-c", "check_for_update_on_startup=false", "resume", "--no-daemon", "-C", worktree, "--dangerously-bypass-approvals-and-sandbox", "--add-dir", runDir, ...models, sessionId, ...(prompt === undefined ? [] : [prompt])]
+    : agent === "claude-code" ? ["claude", "--dangerously-skip-permissions", ...models, "--resume", sessionId, ...tail]
+    : agent === "grok" ? [...grokLaunch(worktree, cfg.model, true, undefined, sessionId, true).argv, ...tail]
+    : agent === "cursor" ? ["cursor-agent", "--force", "--trust", "--sandbox", "disabled", "--workspace", worktree, ...models, "--resume", sessionId, ...tail]
+    : agent === "opencode" ? ["opencode", "--standalone", "--auto", "--session", sessionId, ...(prompt === undefined ? [] : ["--prompt", prompt])] : null;
   if (!argv) throw Error(`no resume launcher for provider "${cfg.id}"`);
   return {cwd: worktree, argv};
 }

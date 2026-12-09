@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { fileClaudeReading } from "./usage-ledger-fixtures";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli";
@@ -207,16 +208,14 @@ for (const usageSource of [undefined, "orca"] as const) {
     writeFileSync(join(logs, "rollout-test.jsonl"), JSON.stringify({
       rate_limits: { primary: { used_percent: 27, window_minutes: 10080, resets_at: now + 86400 } },
     }) + "\n");
-    mkdirSync(join(ctx.pacerHome, "cache"), { recursive: true });
-    writeFileSync(join(ctx.pacerHome, "cache", "claude-rate-limits.work.json"), JSON.stringify({
-      seven_day: { used_percentage: 42, resets_at: now + 86400 }, captured_at: now,
-    }));
+    mkdirSync(join(ctx.env.PACER_ORCA_USER_DATA, "claude-profiles", "cl-team", "home"), { recursive: true });
     const s = validateStrategy({
       accounts: {
         work: { kind: "claude", orca_account: "cl-team", usage_source: usageSource },
         team: { kind: "codex", orca_account: "cx-team", usage_source: usageSource },
       }, planner: "claude-code#work", routing: [{ default: ["codex#team"] }],
     }, "test");
+    fileClaudeReading(ctx, { seven_day: { used_percentage: 42, resets_at: now + 86400 } }, s.accounts.work);
     const st = await computeStatus(ctx, s, { profile: null });
     expect(st.accounts.find(a => a.name === "work")).toMatchObject({ source: "status-line", usedPct: 42 });
     expect(st.accounts.find(a => a.name === "team")).toMatchObject({ source: "session-log", usedPct: 27 });

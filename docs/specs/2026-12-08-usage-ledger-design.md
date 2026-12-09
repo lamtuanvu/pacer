@@ -2,7 +2,7 @@
 
 Date: 2026-12-08
 
-Status: Proposed. Awaiting maintainer approval. A decision record (ADR 0035) is written with the first implementation PR.
+Status: Approved by the maintainer on 2026-12-08 and built. The decision record is [ADR 0035](../decisions/0035-usage-ledger.md).
 
 Supersedes decision 6 of [ADR 0030](../decisions/0030-account-usage-single-owner.md) (the core-owned usage cache keyed by evidence identity) and the input side of the [account usage single owner design](2026-11-20-account-usage-single-owner-design.md). The `UsageState` record, `usageView` and the cross-surface agreement test from ADR 0030 stay.
 
@@ -86,14 +86,14 @@ Rules:
 
 - **Newest capture wins.** A writer reads the file, and writes only if its `capturedAt` is newer. A reading with a future `capturedAt` is rejected. There is no lock: the rename is atomic, so the file is always one complete reading. Two writers racing within the same instant may leave the slightly older of two near-identical readings, which the next refresh replaces.
 - **pacer's window names.** Writers map provider names to the names the rest of pacer uses (`weekly`, `5h`, and so on) and supply `lengthS`. The ledger never holds a provider's raw field names.
-- **Whole-reading replacement.** A reading replaces all windows at once. Windows are keyed by `name`; a name appears once.
+- **A reading replaces the windows it reports.** Windows are keyed by `name`; a name appears once. A window the new reading omits stays, with a `capturedAt` of its own, only while it still says something: it is inside its freshness cap, or it was exhausted and has not reset. Sources report different sets (Claude Code's task stream reports the week only), and a weekly-only reading must not erase a five-hour limit a session reported minutes ago. A window whose reset has passed is dropped by the next write.
 - **Atomic, private, tidy.** Written with a temp file opened `wx` and renamed (SEC-7), mode 0600 in a 0700 directory. The temp file is removed in a `finally`. Service start sweeps leftover `*.tmp` files in the ledger directory.
 - **Write throttle.** An unchanged reading is rewritten at most once every 30 s, so a busy status line does not churn the disk but `capturedAt` still advances.
 - **No error, no staleness flag, no history in the file.** The file holds the last good reading and nothing else.
 
 The ledger replaces `cache/claude-rate-limits*.json`, `state/usage/*.json`, `cache/remote-usage/*.json`, the in-process memo, request coalescing and read timeout in `src/usage/index.ts`, and the persisted `quota_observed` facts in `state/evidence/*.json`.
 
-Ledger files are removed in two cases. When an account is removed, its owner file is deleted unless another configured account resolves to the same owner. A file no configured account resolves to (an unlinked login) is deleted once its reading is older than 7 days.
+A reading belongs to its owner, not to an account, so removing an account does not delete it: another account or another strategy may read the same login. A file no configured account in any strategy under the pacer home reads (an unlinked login, the owner of a removed account) is deleted once its reading is older than 7 days. An account removed and added again still ignores readings from before its removal when deciding eligibility, as the evidence lifetime boundary of ADR 0030 requires; the deprecated raw reading in diagnostics may still show them until a new one is reported.
 
 ### 2. Who owns a reading
 
@@ -127,11 +127,17 @@ The login id is resolved on each status-line run. If reading `.claude.json` on e
 | Metered spend (`opencode stats`) | The service's usage loop | Reads OpenCode's local database through its CLI. Writes `spendUsd`, no windows |
 | Explicit "Check usage" | Only when the user presses it | Existing paid Claude turn and Codex app-server read. Results go through the same writers |
 
+Collection for Codex, the plan command and metered spend is also triggered by a status computation, at most once a minute per source, so a one-shot CLI process sees current figures without a running service. Collection and display stay separate: what is shown always comes from the ledger, and a collection that fails adds an error beside the reading and changes nothing else. Two cases are shown without being filed: a source reading that carries no time (a log line without a timestamp) is shown as a reading of unknown age, and a read-only context (a strategy preview) shows what the source just said.
+
+What a source says about the account itself (not signed in, no subscription, credits) is recorded with the time it was said: with the reading when both come from the same collection, otherwise as an observation of its own, so an account that has just lost its subscription is excluded at once.
+
+Codex can return several samples from its logs. The newest is the reading; older ones are filed first, so a window only they carry follows the rule for omitted windows. Two different samples with the same timestamp no longer raise an evidence conflict: the ledger keeps one.
+
 Writers are the only code that parses provider data. They run in the process that has the data; none is a prerequisite for reading. The status-line and stream writers exist only in TypeScript today (`src/install/statusline.ts`, `src/usage/claude.ts`; the Rust status line only renders) and stay there. The Codex writer owns the log cursor store (`state/codex-cursors.json`) that the usage broker builds today. The paid "Check usage" turn (`src/usage/claude-probe.ts`) writes through the stream writer.
 
 ### 4. Who reads
 
-One function, `readLedger(agentKind, ownerId)`, in TypeScript with a Rust twin. It reads and validates one file in-process. There is no subprocess, timeout, memo or lock on the read path. A missing or invalid file is "no reading".
+One function, `readLedger(agentKind, ownerId)`, in TypeScript (the Rust side receives usage records from the TypeScript status computation and does not read usage files). It reads and validates one file in-process. There is no subprocess, timeout, memo or lock on the read path. A missing or invalid file is "no reading".
 
 An account resolves its owner at read time:
 
@@ -149,7 +155,11 @@ The evidence store today holds two different things in its `budget` list, and th
 
 The rule that a newer healthy measurement clears a limit mark survives. It runs in the status computation with the ledger reading as the measurement. Availability facts whose deadline comes from a window's deadline take it from the ledger reading.
 
-The evidence `revision` is the optimistic check for task eligibility, and today a new reading advances it. The check must still notice a new reading, for example by including the ledger `capturedAt` in what is compared.
+The evidence `revision` is the optimistic check for task eligibility, and today a new reading advances it. The stored evidence keeps a digest of the last measured windows seen (not the windows), so a new reading still advances the revision.
+
+The executor guard, which decides exhaustion without a status computation, reads the measured windows from the ledger the same way.
+
+A record with no reading has freshness `unknown`, not `historical`, whether or not a note says why nothing was reported. A reading failure no longer makes eligibility `uncertain: refresh_failed`.
 
 ### 5. Freshness
 
@@ -233,7 +243,7 @@ Routing during that gap treats a missing figure as it does today (`budget_expire
 2. A Claude session in a folder no account uses, signed in to a login an account does use: the account updates.
 3. A Claude session whose login belongs to no account: no account changes; diagnostics list one unlinked login.
 4. An older capture arriving after a newer one does not replace it.
-5. A reader error (unreadable file, invalid JSON) leaves freshness of the last shown value unchanged and reports the error separately.
+5. A source that fails to answer leaves the last reading and its freshness unchanged and reports the error separately. A ledger file that cannot be understood is no reading (`unknown`), never an old one.
 6. A window never appears twice in `UsageState.windows`, for any sequence of writes.
 7. A 38-day-old reading is `old`, is not rewritten, and is not used for routing.
 8. The ADR 0030 cross-surface agreement test passes with the ledger as the only source.

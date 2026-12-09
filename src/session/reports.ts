@@ -182,8 +182,10 @@ function reportRun(path: string): {dir: string; home: string; id: string; attemp
   const invalid = () => Error("invalid PACER_RUN_DIR layout; expected <pacerHome>/runs/<task-id>/<attempt> without symlink escapes");
   let dir: string;
   try { dir = realpathSync(path); } catch { throw invalid(); }
-  const attempt = basename(dir), id = basename(dirname(dir)), runs = dirname(dirname(dir)), home = dirname(runs);
-  if (basename(runs) !== "runs" || !isTaskId(id) || !/^[1-9][0-9]*$/.test(attempt)) throw invalid();
+  // A run resumed after a pause keeps its attempt number: runs/<task-id>/<attempt>-resume<n> (src/tasks/pause.ts).
+  const name = /^([1-9][0-9]*)(?:-resume[1-9][0-9]*)?$/.exec(basename(dir)), id = basename(dirname(dir)), runs = dirname(dirname(dir)), home = dirname(runs);
+  if (basename(runs) !== "runs" || !isTaskId(id) || !name) throw invalid();
+  const attempt = name[1]!;
   // A whole-directory alias is allowed, but components of a supplied runs layout
   // cannot redirect a run into a different home, task or attempt.
   const supplied = resolve(path), suppliedRuns = dirname(dirname(supplied));

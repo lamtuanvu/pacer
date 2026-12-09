@@ -168,7 +168,7 @@ test('Agents never present stale measured account usage as current pace', () => 
   const html = renderAgents({...state,snapshot:{...state.snapshot,at:now,accounts:[{name:'team',agent:'codex',signedIn:true,usageState:record}]}}, {initialAccounts:accounts as any});
   expect(html).toMatch(new RegExp(`aria-label="Usage" class="pc-agent-card"><span class="pc-agent-card__caption">Usage</span><span><span class="pc-pill[^>]*>(?:<span[^>]*>[^<]*</span>)?${label}</span>`));
   expect(html).toContain('17% of week');
-  if (overrides.freshness) expect(html).toContain('Reading 24h old · refresh');
+  if (overrides.freshness) expect(html).toContain('Last reported 1d ago');
  }
 });
 
@@ -267,7 +267,7 @@ test('Settings and host executors share uncertainty; retained account usage is h
  const uncertain={...executor,eligibility:decision};
  const snapshot={...state.snapshot,at:1000,executors:[uncertain],accounts:[{name:settings.accounts![0]!.name,agent:'codex',signedIn:true,usageState:usageStateFor({usedPct:61,window:'5h',stale:true,capturedAt:null},1000)}]};
  const agents=renderAgents({...state,snapshot},{initialAccounts:settings.accounts as any});
- expect(agents).toContain('Skipped');expect(agents).toContain('Reading of unknown age · refresh');
+ expect(agents).toContain('Skipped');expect(agents).toContain('Last reported at an unknown time');
  const remote=render(<HostDetail alias="devbox" initialData={{...host,executors:[uncertain] as any}}/>);
  expect(remote).toContain('Uncertain fallback');
  const known={...uncertain,eligibility:{...decision,evaluatedAt:state.snapshot.at??Date.now()/1000,evidenceAgeS:10800}};
@@ -327,7 +327,7 @@ test('historical endpoint usage keeps its weekly spend and cap', () => {
  const record = { ...usageStateFor({usedPct:64, window:'weekly', verdict:'OK', stale:true}, Date.now()/1000), spend:{usdWeek:3.2, capUsdWeek:5} };
  const html = renderAgents({...state, snapshot: {...state.snapshot, accounts: [{name, agent: 'opencode', signedIn: true, usageState: record}]}}, {initialAccounts: settings.accounts as any});
  expect(html).toContain('$3.20 of $5 this week');
- expect(html).toContain('Reading 26h old · refresh');
+ expect(html).toContain('Last reported 1d ago');
 });
 
 test('Updates identifies the service and preserves failed-check status', () => {

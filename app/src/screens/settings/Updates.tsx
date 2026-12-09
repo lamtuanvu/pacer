@@ -4,22 +4,23 @@ import { ImmediateSetting } from "./ImmediateSetting";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { Checkbox, Disclosure, Switch } from "../../ds/Controls";
 import type { UpdateStatus } from "../../../../src/update/desktop/types";
-import { desktopUpdateView, desktopUpdateFeedback, desktopAdoptionConfirmation, updateIntent, channelCatchUpNote, NIGHTLY_CHANNEL_WARNING, type DesktopAction } from "../../../../src/view-model/updates";
-import { SegmentedControl } from "../../ds/Patterns";
+import { desktopUpdateView, desktopUpdateFeedback, desktopAdoptionConfirmation, updateIntent, type DesktopAction } from "../../../../src/view-model/updates";
 import { useActions } from "../../data/action-context";
 import { Button, ButtonLink, TextAction } from "../../ds/Button";
 import { StatusPill } from "../../ds/StatusPill";
 import { useDialogs } from "../../ds/useDialogs";
 import { ErrorMessage, useTaskContext } from "../task-shared";
 import type { ConfigData } from "../../model/strategy";
-import { DesktopUpdateConnection } from "./DesktopUpdateConnection";
-import { readDesktopVersion, readDesktopUpdateConnection, type DesktopUpdateConnection as Connection } from "../../data/desktop";
+import { DesktopUpdateConnection, useDesktopUpdateConnection } from "./DesktopUpdateConnection";
+import { readDesktopVersion } from "../../data/desktop";
 import { updateModel } from "../../model/settings";
 import { desktopUpdateModel } from "../../../../src/view-model/updates";
 import { SettingRow } from "../../ds/SettingRow";
 import { Feedback, ResourceState, time, useOperation, useResource, useSettingsStyles } from "./shared";
 import { ServiceBuildGuidance } from "./ServiceBuildGuidance";
 import { RunningWork } from "./RunningWork";
+import { AppUpdateSection, useAppUpdate } from "./AppUpdate";
+import { UpdateChannel } from "./UpdateChannel";
 
 /** Offers a line break after each `/`, so long paths wrap between segments rather than mid-name. */
 function PathText({ path }: { path: string }) {
@@ -90,6 +91,10 @@ export function UpdatesSection({ initialData, initialConfig }: { initialData?: U
   const { state } = useTaskContext();
   const updates = state.snapshot?.desktopUpdates;
   const serviceVersion = state.version ?? initialData?.current;
+  const app = useAppUpdate();
+  // A shell with its own updater (ADR 0034) owns this section; the service-driven update below is for older shells.
+  if (platform.desktop && !app.loaded) return null;
+  if (platform.desktop && app.state) return <><ServiceBuildGuidance appUpdates diagnostic={state.desktopBuildDiagnostic} connected={state.connected} serviceVersion={serviceVersion}/><AppUpdateSection update={app.state} serviceVersion={serviceVersion} set={app.set} initialConfig={initialConfig}/></>;
   return <>{platform.desktop && <ServiceBuildGuidance diagnostic={state.desktopBuildDiagnostic} connected={state.connected} serviceVersion={serviceVersion}/>} {updates?.length ? <DesktopUpdates updates={updates} serviceVersion={serviceVersion} initialConfig={initialConfig}/> : <LegacyUpdatesSection initialData={initialData} initialConfig={initialConfig}/>}</>;
 }
 function DesktopUpdates({ updates, serviceVersion, initialConfig }: { updates: UpdateStatus[]; serviceVersion?: string | null; initialConfig?: ConfigData }) {
@@ -148,24 +153,7 @@ function LegacyUpdatesSection({initialData, initialConfig}: {initialData?: Updat
     );
     return () => { active = false; };
   }, [native]);
-  const [connection, setConnection] = useState<Connection | null>({ state: "connecting", reason: null });
-  useEffect(() => {
-    if (!native) return;
-    let active = true, reading = false;
-    const refresh = async () => {
-      if (!active || (typeof document !== "undefined" && document.visibilityState !== "visible")) return;
-      if (reading) return;
-      reading = true;
-      try { const value = await readDesktopUpdateConnection(); if (active) setConnection(value); }
-      catch { if (active) setConnection(null); }
-      finally { reading = false; }
-    };
-    void refresh();
-    const timer = setInterval(() => void refresh(), 5000);
-    const onVisibility = () => { if (document.visibilityState === "visible") void refresh(); };
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
-    return () => { active = false; clearInterval(timer); if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility); };
-  }, [native]);
+  const connection = useDesktopUpdateConnection(native);
   const service = updateModel(query.data, false);
   return <section id="updates" className="pc-preferences-section" aria-labelledby="updates-h"><h2 id="updates-h" className="pc-settings-board__label">Updates</h2>
     {dialogs.dialog}
@@ -195,13 +183,4 @@ function AutomaticUpdateCheck({ busy = false, initialData, checkedAt }: { busy?:
   const id = useId();
   const config = useResource<ConfigData>("config.get", {}, initialData);
   return <><SettingRow controlId={id} variant="board" label="Check automatically" description={`Once a day, in the background.${checkedAt ? ` Last checked ${time(checkedAt)}.` : ""}`}><ImmediateSetting value={config.data?.keys.update_check?.value !== false} operation={value => ({op:"config.set",params:{key:"update_check",value}})} onSaved={config.reload}>{(value, change, saving) => <label className="pc-checkbox pc-checkbox--bare"><Switch id={id} size="sm" aria-label="Check automatically" checked={value} disabled={!config.data||busy||saving} onChange={event => change(event.currentTarget.checked)}/></label>}</ImmediateSetting></SettingRow><ResourceState resource={config}><span/></ResourceState></>;
-}
-
-/** Stable or nightly releases for this desktop. A successful change asks for a check on the new channel. */
-function UpdateChannel({ installed, initialData, disabled, onSaved }: { installed: string; initialData?: ConfigData; disabled: boolean; onSaved: () => void }) {
-  const { state } = useTaskContext();
-  const config = useResource<ConfigData>("config.get", {}, initialData);
-  const channel = config.data?.keys.update_channel?.value === "nightly" ? "nightly" : "stable";
-  const note = config.data ? channelCatchUpNote(installed, channel) : null;
-  return <><SettingRow variant="board" label="Update channel" description={channel === "nightly" ? NIGHTLY_CHANNEL_WARNING : undefined}><ImmediateSetting value={channel} operation={value => ({op:"config.set",params:{key:"update_channel",value}})} onSaved={() => { config.reload(); onSaved(); }}>{(value, change, saving) => <SegmentedControl variant="board" label="Update channel" value={value} disabled={!config.data||disabled||saving||!state.connected} options={[{value:"stable",label:"Stable"},{value:"nightly",label:"Nightly"}]} onChange={next => change(next === "nightly" ? "nightly" : "stable")}/>}</ImmediateSetting></SettingRow>{note && <p className="u3-muted">{note}</p>}<ResourceState resource={config}><span/></ResourceState></>;
 }

@@ -10,7 +10,7 @@
 //! SSH shell): the bridge carries `{"kind": <op>, "params": <the original params>}`, Core runs
 //! that operation, and its result or error is the reply unchanged. Jobs, the local checkout
 //! search, SSH probes, clones, identity writes, clean mutations and the terminal opener through
-//! the bundled plugins, one-use grants, `state/host-checks.json` and the remote usage cache
+//! the bundled plugins, one-use grants, `state/host-checks.json` and the remote usage readings
 //! stay in Core. Over stdio those requests are forwarded instead, so the core child keeps
 //! answering pipelined requests while a job runs.
 #![allow(clippy::result_large_err)]

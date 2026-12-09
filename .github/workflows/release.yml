@@ -923,5 +923,7 @@ jobs:
             dist/desktop-feed-fixture/report.json
             dist/desktop-feed-fixture/stable.json
             dist/desktop-feed-fixture/nightly.json
+            dist/desktop-feed-fixture/stable-2.json
+            dist/desktop-feed-fixture/nightly-2.json
           if-no-files-found: error
           retention-days: 7
