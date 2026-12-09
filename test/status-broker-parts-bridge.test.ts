@@ -175,8 +175,8 @@ test("cacheOnly answers read-only parts from cached readings and writes nothing"
   expect(files(ctx)).toEqual(before);
   expect(cached).toEqual(await reference());
   expect(cached.providers.map((p: ProviderStatus) => p.id)).toEqual(["claude-code", "codex"]);
-  // Nothing was cached and no usage source was read, so every account is stale with no reading.
-  for (const account of cached.accounts) expect([account.stale, account.capturedAt]).toEqual([true, null]);
+  // Nothing was filed and no usage source was read, so every account has no reading: an absent reading is not a stale one.
+  for (const account of cached.accounts) expect([account.stale, account.capturedAt]).toEqual([false, null]);
   await withServer(ctx, async post => {
     const started = await settled(ctx);
     const http = await post(JSON.stringify({ cacheOnly: true }));
@@ -222,7 +222,7 @@ test("draft mode is read-only, also with cacheOnly", async () => {
   const draft = { from: "wide" };
   const cached = JSON.parse(await stdio(ctx, { key: KEY, draft, cacheOnly: true })).result;
   expect(cached.draft.providers.map((p: ProviderStatus) => p.id)).toEqual(["claude-code", "codex", "cursor"]);
-  for (const account of cached.draft.accounts) expect([account.stale, account.capturedAt]).toEqual([true, null]);
+  for (const account of cached.draft.accounts) expect([account.stale, account.capturedAt]).toEqual([false, null]);
   expect(files(ctx)).toEqual(before);
   await stdio(ctx, { key: KEY, draft });
   expect(files(ctx)).toEqual(before);

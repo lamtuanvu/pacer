@@ -1353,6 +1353,11 @@ mod tests {
             "allow-desktop-update-connection",
             "allow-takeover-open",
             "allow-native-validation-setup",
+            "allow-app-update-state",
+            "allow-app-update-check",
+            "allow-app-update-install",
+            "allow-app-update-configure",
+            "allow-app-update-download-page",
             "allow-windowMinimize",
             "allow-windowToggleMaximize",
             "allow-windowClose",
@@ -1375,6 +1380,11 @@ mod tests {
             "allow-tray-login-item",
             "allow-app-quit",
             "allow-session-expired",
+            "allow-app-update-state",
+            "allow-app-update-install",
+            "allow-app-update-download-page",
+            "core:event:allow-listen",
+            "core:event:allow-unlisten",
         ];
         assert_eq!(main["permissions"], json!(&expected_main[..]));
         assert_eq!(tray["permissions"], json!(expected_tray));

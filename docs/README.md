@@ -13,6 +13,7 @@ pacer delegates coding work according to subscription usage and pace. Start with
 - [Client protocol 3.0](protocol.md): HTTP + SSE and JSON-RPC transports, errors, events and operation schemas.
 - [Protocol 2.x overlap](protocol-v2.md): compatibility API, served for one more pacer minor release.
 - [Desktop app](../desktop/README.md): the recommended way to install and set up pacer.
+- [Desktop updates](desktop-updates.md): how the macOS app updates itself, running tasks, failures and recovery.
 - [Live validation](testing/live-validation.md): sandbox service, real executors, surface checks and CT-11 evidence.
 
 `pacer --help` lists commands. `pacer doctor` checks local setup. The [design spec](specs/2026-10-11-pacer-design.md) records architecture and historical design intent; use these user docs and CLI help for current behavior.

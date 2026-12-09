@@ -29,19 +29,6 @@ pub fn window_words(window: &str) -> String {
     }
 }
 
-fn age_words(seconds: f64) -> String {
-    let s = seconds.floor().max(0.);
-    if s < 60. {
-        format!("{}s", number(s))
-    } else if s < 3600. {
-        format!("{}m", number((s / 60.).floor()))
-    } else if s < 7. * 86400. {
-        format!("{}h", number((s / 3600.).floor()))
-    } else {
-        format!("{}d", number((s / 86400.).floor()))
-    }
-}
-
 /// Calendar pieces for a timestamp (UTC, matching the dashboard's fixed UTC theme).
 fn clock_parts(at: f64, now: f64) -> Option<(i64, String, String, String)> {
     let d = DateTime::<Utc>::from_timestamp_millis((at * 1000.).trunc() as i64)?;
@@ -87,12 +74,9 @@ pub fn freshness_words(state: &V, now: f64) -> String {
         }
         "historical" => {
             if state["observedAt"].is_null() {
-                "Reading of unknown age · refresh".into()
+                "Last reported at an unknown time".into()
             } else {
-                format!(
-                    "Reading {} old · refresh",
-                    age_words(now - num(&state["observedAt"]))
-                )
+                format!("Last reported {}", ago(num(&state["observedAt"]), now))
             }
         }
         _ => String::new(),
@@ -258,14 +242,14 @@ mod tests {
                 &state(json!({"freshness":"historical","observedAt": hist_at})),
                 now
             ),
-            "Reading 26h old · refresh"
+            "Last reported 1d ago"
         );
         assert_eq!(
             freshness_words(
                 &state(json!({"freshness":"historical","observedAt": null})),
                 now
             ),
-            "Reading of unknown age · refresh"
+            "Last reported at an unknown time"
         );
     }
 }

@@ -217,7 +217,7 @@ Each warning or failure from `pacer doctor` names one remedy. When it has a comm
 
 Only one installation owns the service, the `pacer` command, updates and agent hooks at a time: the CLI, or the desktop app once you accept its Welcome/Consent screen (see [ADR 0021](decisions/0021-single-installation-owner.md)). The owner is recorded at `$PACER_HOME/owner.json`. When the app owns it, `pacer update`, `pacer service install|uninstall` and `pacer uninstall --all` exit with code 2 and point you at **Settings** in the app. Run the guarded command with `--release-ownership` (and `--force` if tasks or terminal sessions are running) to hand the installation back to this CLI: it restores a `pacer.pre-app-*` terminal-command backup if one exists, re-registers the service from this CLI, and records the CLI as owner.
 
-Upgrading the service keeps running work; updating the desktop app waits for it instead (see [Open work](desktop-updates.md#open-work)). `pacer update`, the service's **Install** button and `pacer service install|restart` restart the service onto the new version without stopping agents or terminal commands. After the new service passes its health check, each task's runner hands its live attempt to a runner of the new version, which reattaches to the same agent. Session hosts keep running; a session whose host is more than three minor releases older shows **Reopen to update**. The command reports how many tasks and sessions kept running and how many stayed on the previous runner; it waits up to 60 seconds for runners to hand over. `pacer status` and **Settings → Updates** list work still on an older runner or host. Delegated tasks cannot run `pacer update` or `pacer service install|restart|uninstall` ("upgrades are not allowed from a delegated task"). This guards against an accidental self-upgrade; it is not a security boundary.
+Upgrading the service keeps running work. Updating the desktop app pauses running tasks and resumes them afterwards (see [Running tasks](desktop-updates.md#running-tasks)). `pacer update`, the service's **Install** button and `pacer service install|restart` restart the service onto the new version without stopping agents or terminal commands. After the new service passes its health check, each task's runner hands its live attempt to a runner of the new version, which reattaches to the same agent. Session hosts keep running; a session whose host is more than three minor releases older shows **Reopen to update**. The command reports how many tasks and sessions kept running and how many stayed on the previous runner; it waits up to 60 seconds for runners to hand over. `pacer status` and **Settings → Updates** list work still on an older runner or host. Delegated tasks cannot run `pacer update` or `pacer service install|restart|uninstall` ("upgrades are not allowed from a delegated task"). This guards against an accidental self-upgrade; it is not a security boundary.
 
 The guarantee starts with the first upgrade *from* a version that contains it. The first upgrade into this version still runs the old update code. On Linux, that first upgrade also uses the old unit, so it stops running work; finish or stop running tasks before it.
 
@@ -262,9 +262,12 @@ Orca Settings > Plugins.
 
 ## Desktop app updates on macOS
 
-Replace the installed `pacer.app` bundle with the new version at the same path.
-The running app checks its executable and bundle version every 30 seconds and
-restarts itself from the replacement bundle after a short delay. It keeps the
+The app updates itself: choose **Install** in **Settings → Updates**, or leave
+automatic installs on. See [Desktop updates](desktop-updates.md).
+
+You can also replace the installed `pacer.app` bundle with a newer one at the same
+path. The running app checks its executable and bundle version every 30 seconds
+and restarts itself from the replacement bundle after a short delay. It keeps the
 main window's visibility and route, and the tray reconnects to the service to
 restore its status. Replacing the app also updates its bundled CLI;
 `pacer update` directs app installs to download the new app instead. If you chose

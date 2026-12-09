@@ -10,7 +10,7 @@ export interface Account {
   /** The account's one usage record (ADR 0030); every surface renders usageView over it. */
   usageState?: UsageState;
   /** Raw provider readings, diagnostics only (ADR 0030). */
-  diagnostics?: { readings?: { availability?: { state: string; reason: string } }[] };
+  diagnostics?: { readings?: { availability?: { state: string; reason: string } }[]; owner?: { kind: string; shared: boolean } };
 }
 
 /** The account's one usage record: account.list's usageState, with the snapshot's identical record as fallback. */

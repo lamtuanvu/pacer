@@ -1,12 +1,12 @@
 // The hooks `pacer install` writes into an agent's user settings also run inside a planner turn and a delegating
 // worker, which hold a scoped grant. A refusal there exits 2, which blocks the agent's prompts, stops and tools.
 import { expect, test } from "bun:test";
+import { fileClaudeReading } from "./usage-ledger-fixtures";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { main } from "../src/cli";
 import { io } from "../src/install/stdin";
 import type { Ctx } from "../src/types";
-import { claudeCachePaths } from "../src/usage/claude";
 import { fakeCtx, withLoginIndicators } from "./helpers";
 
 const ORCHESTRATOR = { PACER_ROLE: "orchestrator", PACER_RUN_GRANT: "prg_fixture", PACER_TASK_ID: "t-20261126-000000-abcd" };
@@ -26,9 +26,7 @@ function plannerCtx(env: Record<string, string> = {}): Ctx {
   mkdirSync(ctx.pacerHome, { recursive: true });
   writeFileSync(`${ctx.pacerHome}/strategy.yaml`, "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: { usage: reactive }\n");
   withLoginIndicators(ctx);
-  const cache = claudeCachePaths(ctx)[0]!;
-  mkdirSync(dirname(cache), { recursive: true });
-  writeFileSync(cache, JSON.stringify({ seven_day: { used_percentage: 50, resets_at: ctx.now + 3 * 86400 }, captured_at: ctx.now }));
+  fileClaudeReading(ctx, { seven_day: { used_percentage: 50, resets_at: ctx.now + 3 * 86400 } });
   return ctx;
 }
 

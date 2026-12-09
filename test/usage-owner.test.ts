@@ -198,4 +198,14 @@ test("the login ids are picked out of the login object only, however the file is
   expect(claudeLoginOwner(ctx, folder)).toBeNull();
   writeFileSync(file, '{"oauthAccount": {"accountUuid": "acct-aaaa"');
   expect(claudeLoginOwner(ctx, folder)).toBeNull();
+  // Only the top-level login counts: an earlier nested copy, a value that equals the key and an escaped quote next to a brace do not confuse it.
+  writeFileSync(file, JSON.stringify({ cache: { oauthAccount: LOGIN_B }, note: "oauthAccount", tricky: 'a"}{', list: [{ oauthAccount: LOGIN_B }], oauthAccount: LOGIN_A }));
+  expect(claudeLoginOwner(ctx, folder)).toEqual(expected);
+  writeFileSync(file, JSON.stringify({ cache: { oauthAccount: LOGIN_B } }));
+  expect(claudeLoginOwner(ctx, folder)).toBeNull();
+  writeFileSync(file, `{"oauthAccount": ${JSON.stringify(LOGIN_B)}, "oauthAccount": null}`);
+  expect(claudeLoginOwner(ctx, folder)).toBeNull();
+  // A repeated top-level key resolves to the last one, as a JSON parser does.
+  writeFileSync(file, `{"oauthAccount": ${JSON.stringify(LOGIN_B)}, "oauthAccount": ${JSON.stringify(LOGIN_A)}}`);
+  expect(claudeLoginOwner(ctx, folder)).toEqual(expected);
 });

@@ -3,8 +3,9 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { buildDesktopFeed, DESKTOP_ARCHES, desktopAssetName, desktopDiskImageName, digest, publishDesktopRelease, type DesktopChannel, type DesktopReleaseOptions } from "./desktop-feed";
+import { buildDesktopFeed, DESKTOP_ARCHES, DESKTOP_FEED_FILE, DESKTOP_FEED_FILE_2, desktopAssetName, desktopDiskImageName, digest, publishDesktopRelease, type DesktopChannel, type DesktopReleaseOptions } from "./desktop-feed";
 import { localFixturePublisher } from "./desktop-publisher";
+import { localFeedFilePublisher } from "./cli-feed";
 import { FIXTURE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
 
 export async function fixtureFeedDryRun(root: string) {
@@ -67,7 +68,14 @@ export async function fixtureFeedDryRun(root: string) {
     const nightlyFeed = await buildDesktopFeed(nightlyRelease, nightlyVersion, options, "nightly");
     if (nightlyFirst.feed !== nightlyFeed) throw Error("Fixture nightly feed mismatch");
     writeFileSync(join(root, "nightly.json"), nightlyFeed);
-    const report = { mode: "fixture", signatures, immutableRetry: "PASS", cas: "PASS", nightly: "PASS", feedSha256: digest(Buffer.from(feed)), production: "UNVERIFIED", native: "UNVERIFIED", detail: "Real Tauri signatures and local Git CAS; data-only archives and disk images, no Apple signing/notarization/native installation or remote publication" };
+    // Read both second-generation feeds back from the feed repository (ADR 0034).
+    const repository = localFeedFilePublisher(join(root, "local", "feed.git"));
+    for (const channel of ["stable", "nightly"] as const) {
+      const file = DESKTOP_FEED_FILE_2[channel], mirrored = (await repository.readFile(file)).text;
+      if (mirrored === null || mirrored !== (await repository.readFile(DESKTOP_FEED_FILE[channel])).text) throw Error(`Fixture ${file} differs from ${DESKTOP_FEED_FILE[channel]}`);
+      writeFileSync(join(root, file), mirrored);
+    }
+    const report = { mode: "fixture", signatures, immutableRetry: "PASS", cas: "PASS", nightly: "PASS", secondGeneration: "PASS", feedSha256: digest(Buffer.from(feed)), feeds: Object.fromEntries([...Object.values(DESKTOP_FEED_FILE), ...Object.values(DESKTOP_FEED_FILE_2)].map(name => [name, digest(readFileSync(join(root, name)))])), production: "UNVERIFIED", native: "UNVERIFIED", detail: "Real Tauri signatures and local Git CAS; data-only archives and disk images, no Apple signing/notarization/native installation or remote publication" };
     writeFileSync(join(root, "report.json"), JSON.stringify(report, null, 2) + "\n");
     return report;
   } finally { rmSync(privateDir, { recursive: true, force: true }); }

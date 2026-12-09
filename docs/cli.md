@@ -581,7 +581,9 @@ or `<base>/cli-nightly.json` with `PACER_RELEASE_BASE`. `update-check.json` reco
 channel it was computed for, so switching channels refreshes the next check.
 
 With the desktop app installed, Settings › Updates also offers a Stable/Nightly
-choice that sets the same key. `pacer config set update_channel stable` switches back. pacer never downgrades: an
+choice that sets the same key (see
+[desktop update channel](desktop-updates.md#update-channel)).
+`pacer config set update_channel stable` switches back. pacer never downgrades: an
 installed nightly stays until a stable release newer than it ships. `pacer update --to
 <version>` still installs exactly the version given, on either channel.
 

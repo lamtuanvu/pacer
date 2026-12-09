@@ -33,7 +33,7 @@ Executor sessions cannot launch onward work through generic calls.
 
 Calls use v3. Without a service, locally supported operations may run in process.
 An explicit `PACER_PORT` requires that service; failures/refusals never retry
-locally. Sessions, attachments, connected page controls and desktop updates need
+locally. Sessions, attachments and connected page controls need
 a running service and their relevant workers. `api --stdio` keeps its v2 default
 and supports explicit v3 negotiation; see [the protocol](protocol.md).
 
@@ -143,7 +143,7 @@ All registry operations have discoverable input schemas; inspect before calling.
 | Host details/config/check/accounts/repo mapping/setup/clean/terminal/remove | app Hosts; TUI host actions | `host.*`; host CLI | SSH/identity/consent and remote approval; job/facts/status |
 | Plugins install/enable/disable/remove/diagnose | app Plugins; TUI diagnostics | `plugin.*`; plugin CLI | Capability grant consent; plugin state/doctor |
 | CLI/service update check/apply and jobs | app/TUI Updates | `update.check/apply`, `job.get/list/cancel`; `update` | Installed format; job result/version |
-| Desktop update configure/check/download/restart/cancel/adopt | app/TUI/native update notice | `desktop.update.*`; `desktop-update` | Verified connected installation, observed revision/version, request ID; update status |
+| Desktop app updates | desktop Settings › Updates and update notice | none: the app updates itself ([desktop updates](desktop-updates.md)); `desktop.update.*` serves older desktop versions | Desktop app |
 | Appearance and open a screen | app Appearance; tray links/native Open | `client.control.request` theme/navigation; `open <screen>` | Target page; acknowledged result; per-device storage |
 | Native main-window and tray controls, quit | desktop titlebar/menu/tray | `client.control.request` window/tray/quit | Connected native target; acknowledgment or honest unknown outcome |
 | Native launch at login | native preference command | `client.control.request` launch-at-login | Native/OS support; acknowledgment or required OS approval |
