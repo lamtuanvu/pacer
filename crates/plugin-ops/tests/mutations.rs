@@ -668,17 +668,29 @@ async fn enable_refuses_a_plugin_that_is_off_by_default_like_typescript() {
     let before = std::fs::read_to_string(ctx.pacer_home.join("strategy.yaml")).unwrap();
     for grant in [false, true] {
         let error = ops
-            .call(&ctx, &mut host, "plugin.enable", json!({"id":"fx-ui","grant":grant}))
+            .call(
+                &ctx,
+                &mut host,
+                "plugin.enable",
+                json!({"id":"fx-ui","grant":grant}),
+            )
             .await
             .unwrap_err();
         assert_eq!(error.code, Code::NotAllowed);
-        assert!(error.message.contains("canvas kind it serves, not with plugin enable"));
+        assert!(
+            error
+                .message
+                .contains("canvas kind it serves, not with plugin enable")
+        );
         assert_eq!(
             error.hint.as_deref(),
             Some("Run pacer canvas kinds, then pacer canvas enable <kind> in your own terminal.")
         );
     }
-    assert_eq!(std::fs::read_to_string(ctx.pacer_home.join("strategy.yaml")).unwrap(), before);
+    assert_eq!(
+        std::fs::read_to_string(ctx.pacer_home.join("strategy.yaml")).unwrap(),
+        before
+    );
     // The snapshot Core sends carries the flag; an older snapshot without it is a plugin that is not off by default.
     let entry: Entry = serde_json::from_value(json!({"id":"a","manifest":null,"bundled":true,"offByDefault":true,"grant":null,"state":"disabled","error":null,"pid":null,"served":[],"protocol":null,"restarts":0})).unwrap();
     assert!(entry.off_by_default);
