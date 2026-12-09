@@ -9,7 +9,10 @@ export function verifyExerciseOutcome(scenario: string, installationId: string, 
   if (expected === null) throw Error("This fixed scenario must not reach a native outcome");
   const manifest = JSON.parse(manifestBytes.toString("utf8"));
   const offlineFailure = scenario === "restore-failure" && phase === undefined;
-  if ((!offlineFailure && phase !== expected) || journal.state !== (expected === "complete" ? "committed" : expected) || manifest.binding?.transactionId !== transactionId || manifest.binding?.installationId !== installationId || journal.manifestSha256 !== createHash("sha256").update(manifestBytes).digest("hex")) throw Error("Native journal completion differs from public outcome");
+  // A candidate on ADR 0034 reports an older updater's finished install as idle; the committed
+  // journal and its readiness proof below remain the evidence.
+  const publicOutcome = expected === "complete" && phase === "idle" ? "complete" : phase;
+  if ((!offlineFailure && publicOutcome !== expected) || journal.state !== (expected === "complete" ? "committed" : expected) || manifest.binding?.transactionId !== transactionId || manifest.binding?.installationId !== installationId || journal.manifestSha256 !== createHash("sha256").update(manifestBytes).digest("hex")) throw Error("Native journal completion differs from public outcome");
   if (expected === "recovery-failed") return;
   const proof = readinessProofSchema.parse(expected === "complete" ? journal.verificationProof : journal.restorationProof);
   const version = expected === "complete" ? "0.2.4" : "0.2.3";

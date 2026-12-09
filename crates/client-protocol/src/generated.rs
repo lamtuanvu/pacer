@@ -16465,3 +16465,53 @@ impl ::std::default::Default for VersionGetParams {
         Self {}
     }
 }
+///`WorkPauseParams`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "properties": {
+///    "wait_s": {
+///      "type": "number",
+///      "maximum": 30.0,
+///      "minimum": 0.0
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct WorkPauseParams {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub wait_s: ::std::option::Option<f64>,
+}
+impl ::std::default::Default for WorkPauseParams {
+    fn default() -> Self {
+        Self {
+            wait_s: Default::default(),
+        }
+    }
+}
+///`WorkResumeParams`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct WorkResumeParams {}
+impl ::std::default::Default for WorkResumeParams {
+    fn default() -> Self {
+        Self {}
+    }
+}
