@@ -4,6 +4,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-09
+
 ### Fixed
 
 - pacer no longer writes or reads the per-account Claude usage caches (`cache/claude-rate-limits*.json`), the remote Codex usage cache or the old usage store. The service deletes them at start, and every usage figure comes from the one reading per login under `usage/` ([ADR 0035](docs/decisions/0035-usage-ledger.md)). Each account shows "No usage figure" until its first report after the upgrade. The legacy `~/.claude/state/budget/claude.json` file is no longer a source.
