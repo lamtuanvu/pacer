@@ -15,7 +15,11 @@ interface Entry { path: string; board: string; view: string; role: "built" | "bo
 /** `at` is the stored result's `at`: the pictures belong to that run of verify and to no other. */
 interface Latest { built: string | null; board: string | null; viewport: { w: number; h: number }; theme: "light" | "dark"; at: number }
 /** The last verify that failed before it made a result: what was asked and why it did not happen. */
-export interface Attempt { url: string; code: string; message: string; hint?: string; at: number; limitMs?: number; limit?: string }
+export interface Attempt {
+  url: string; code: string; message: string; hint?: string; at: number; limitMs?: number; limit?: string;
+  /** The task (or checkout) view whose agent made the attempt, when it is kept on the base board (P3-R39). */
+  from?: string;
+}
 interface Index { v: 1; shots: Record<string, Entry>; latest: Record<string, Latest>; attempts?: Record<string, Attempt> }
 
 // Scans read this file on every board event, so it is parsed again only when it changed on disk.

@@ -202,8 +202,15 @@ test("a build run's handoff and its task's result read as the task's, on the bas
   const { root } = await open(project(approved({ handoff: { ...HANDOFF, from }, verify: { matched: 5, mismatches: 3, at: 1, stale: false } })), { compared: COMPARED({ result: { ...COMPARED().result, from } }) });
   await build(root);
   expect(text(root)).toContain("3 differences on Sign in · A");
-  expect(text(root)).toContain("Checked byTask t_abcdefgh");
+  // An agent's check is labelled as the task's, never as the person's (P3-R39).
+  expect(text(root)).toContain("Checked byThe agent of task t_abcdefgh, not you");
   expect(text(root)).toContain("HandoffIn task t_abcdefgh's build run");
+});
+
+test("a task's failed attempt on the base board says it was the task's", async () => {
+  const { root } = await open(project(approved({ handoff: { ...HANDOFF, from: "task:t_abcdefgh" }, attempt: { at: 1 } })), { compared: null, attempt: ATTEMPT({ from: "task:t_abcdefgh" }) });
+  await build(root);
+  expect(text(root)).toContain("Tried byThe agent of task t_abcdefgh, not you");
 });
 
 test("a cut list says how many differences there are and that only the first are listed", async () => {

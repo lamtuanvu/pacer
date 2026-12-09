@@ -899,7 +899,7 @@ export const canvasOps: Record<string, OpDef> = {
       const first = existingBuildRun(ctx, plan);
       if (first) return { run: first, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
       const { deps: engine, spawn } = engineDeps(deps);
-      const seed = { message: `design: hand off ${plan.boards.join(", ")} for the build run`, files: plan.files };
+      const seed = { message: `design: hand off ${plan.boards.join(", ")} for the build run`, files: plan.files, base: plan.base };
       const run = await startRun(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, title: plan.title, origin: "human", seed }, spawn, engine);
       return { run, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
     },

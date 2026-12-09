@@ -39,7 +39,7 @@ import {
   clearEntrySeed, ENTRY_START_TRANSIENT_MAX, ENTRY_START_TRANSIENT_MIN_S,
   entryLeaseSeconds, fireEdge, getDefinition,
   getRun, insertFanoutBranches, insertJoinStep, isGeneratedRun,
-  insertRun, insertStep, leaseNow,
+  insertRun, insertStep, leaseNow, newRunId,
   listQuestions, liveRuns, liveRunsNeedingEntry, newEntryOwner,
   recordDecision, resetEntryStartAttempts, rootRunId,
   runEntityValue, setGraphStatus, setPublishOptIn,
@@ -64,7 +64,7 @@ import { recoverRejectedResumes, settleOrchestratorTaskForEndedRun, settleTurn, 
 import { rejectedResumeOwed } from "./planner-session";
 import { ensureRootWorkNode, isWorkNodeRun, startStepTask } from "./worknode";
 import { installGeneratedDefinition } from "./generate";
-import { adoptGeneratedBranches, ensureRunBranch, mergeTaskOnAccept, seedRunBranch, taskWorkMerged, type RunSeed } from "./branch";
+import { adoptGeneratedBranches, createSeededBranch, dropSeededBranch, ensureRunBranch, mergeTaskOnAccept, runBranchName, taskWorkMerged, type RunSeed } from "./branch";
 import {
   adoptRetriedStep, awaitsReview, failedBranchActions, fanoutJoined, isActionableFailedStep, isHeldBranch, needsReview, pruneAbandonedConflicts, resumedForFollowUp,
   REVIEW_REJECTED,
@@ -1476,7 +1476,12 @@ export async function startRun(
     : undefined;
   const leaseAtInsert = leaseNow(ctx);
   const leaseS = entryLeaseSeconds(ctx);
-  const run = insertRun(ctx, {
+  // A seeded run's branch (its base plus one commit of the seed) exists before its row, and the row is written with it: no tick or
+  // resume can find the run runnable without its seed. A row that cannot be written takes the branch back.
+  const seeded = input.seed && !child ? { id: newRunId(), base: input.seed.base } : undefined;
+  if (seeded) await createSeededBranch(ctx, input.repo, runBranchName(seeded.id), input.seed!);
+  const insert = (): RunRow => insertRun(ctx, {
+    ...(seeded ? { id: seeded.id, runBranch: { branch: runBranchName(seeded.id), base_ref: seeded.base.ref, base_sha: seeded.base.sha } } : {}),
     workflow: def.id,
     version: def.version,
     repo: input.repo,
@@ -1502,13 +1507,13 @@ export async function startRun(
       ...(parentStepMode ? { stepMode: parentStepMode } : {}),
     } : {}),
   });
+  let run: RunRow;
+  try { run = insert(); }
+  catch (error) { if (seeded) await dropSeededBranch(ctx, input.repo, runBranchName(seeded.id)); throw error; }
   if (child ? child.publishOptIn === "draft" : input.publish === "draft") setPublishOptIn(ctx, run.id, "draft");
   await publishRunChange(ctx, getRun(ctx, run.id) ?? run); // clients see the run even when its start then fails
   const held = await withEntryLease(ctx, run.id, entryOwner, async (ctl) => {
     ctl.renew();
-    // Files the run starts with go on its branch before anything can start a step, so every step's worktree has them.
-    if (input.seed && !child) await seedRunBranch(ctx, getRun(ctx, run.id)!, input.seed);
-    if (!ctl.renew()) return getRun(ctx, run.id) ?? run;
     let live = getRun(ctx, run.id)!;
     // Apply mode-driven pause before the entry step so strict/emergency never
     // starts a background (or normal) step that should already be paused.

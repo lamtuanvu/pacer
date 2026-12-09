@@ -10,7 +10,7 @@ import { BoardStatusBlock } from "./FindingsPanel";
 import { Glyph } from "./Glyph";
 import { SEVERITY_WORDS } from "./findings-model";
 import type { Attempt, Compared } from "../../data/canvas";
-import { attemptWords, buildView, clock, diffLabel, diffRows, diffWord, differences, foundCount, fromWords, size, type Diff } from "./verify-model";
+import { attemptWords, buildView, byWords, clock, diffLabel, diffRows, diffWord, differences, foundCount, fromWords, size, type Diff } from "./verify-model";
 
 const WARN = SEVERITY_WORDS.warn.glyph;
 const EYE = "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM9 12a3 3 0 1 0 6 0 3 3 0 0 0-6 0";
@@ -71,7 +71,7 @@ function AttemptNotice({ attempt, copy, copied }: { attempt: Attempt; copy: () =
   const w = attemptWords(attempt);
   return <><div className="cv-notice cv-notice--bad cv-notice--wide cv-notice--attempt" role="alert"><Glyph d={FAILED} /><span className="cv-notice__text"><strong>{w.title}</strong>
     <span>{addressed(w.body)}</span>
-    <Facts bare rows={[[attempt.code === "timeout" ? "Address" : "Address given", attempt.url], ["Reason", attempt.code]]} />
+    <Facts bare rows={[[attempt.code === "timeout" ? "Address" : "Address given", attempt.url], ["Reason", attempt.code], ...(attempt.from ? [["Tried by", byWords(attempt.from)] as [string, string]] : [])]} />
     {w.next && <span>{w.next}</span>}</span></div>
     <div className="cv-attempt__copy"><Button className="cv-attempt__btn" onClick={copy}><Glyph d={COPY} />Copy verify command</Button><span className="sr-only" role="status" aria-live="polite">{copied}</span></div></>;
 }
@@ -161,7 +161,7 @@ export function VerifyPanel(p: VerifyPanelProps) {
     const facts: [string, string][] = data ? [
       ["Built", data.result.url],
       ["Checked", `${clock(data.result.at)}${data.shots ? ` · ${size(data.shots.viewport)}, ${data.shots.theme}` : ""}`],
-      ...(data.result.from ? [["Checked by", fromWords(data.result.from)] as [string, string]] : []),
+      ...(data.result.from ? [["Checked by", byWords(data.result.from)] as [string, string]] : []),
       ...(handoff ? [["Handed off", clock(handoff.at)] as [string, string]] : []),
       ...(handoff?.from ? [["Handoff", `In ${fromWords(handoff.from).replace(/^T/, "t")}'s build run`] as [string, string]] : []),
     ] : [];

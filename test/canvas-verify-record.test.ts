@@ -190,6 +190,10 @@ test("an executor's verify of a board it did not edit is the base board's result
     expect(state.views.map(v => v.view)).toContain(view);
     expect(state.boards.map(b => b.view)).toEqual(["base"]);
     const executor = { kind: "executor" as const, taskId: task.id, workdir: real };
+    // A refused attempt by the task is the base board's too, and says it is the task's (P3-R39).
+    const refusedOut = await callPluginTool(ctx, "pacer-design", "verify", { project: id, board: "home", url: "http://192.168.1.20:5173/" }, executor);
+    expect(refusedOut.isError).toBe(true);
+    expect(lastAttempt(ctx, id, "base", "home")).toMatchObject({ code: "invalid_input", from: view });
     const out = await callPluginTool(ctx, "pacer-design", "verify", { project: id, board: "home", url: URL_OK }, executor);
     expect(out.isError, out.content[0]!.text).toBe(false);
     expect(storedVerify(ctx, id, view, "home")).toBeNull();

@@ -11,6 +11,7 @@ import { shutdownPlugins } from "../src/plugins";
 import { createTask, readTask } from "../src/tasks/store";
 import type { DelegateInput } from "../src/tasks/api";
 import { getRun } from "../src/workflow/store";
+import { startRun } from "../src/workflow/engine";
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import { reportKey, reportPath } from "../src/canvas/report";
@@ -50,11 +51,11 @@ function stub(): OpDeps {
 const gitOut = (dir: string, ...a: string[]) => { const r = Bun.spawnSync(["git", ...a], { cwd: dir }); if (r.exitCode) throw Error(r.stderr.toString()); return r.stdout.toString().trim(); };
 const git = (dir: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-c", "user.email=t@example.com", "-c", "user.name=t", ...a], { cwd: dir }); if (r.exitCode) throw Error(r.stderr.toString()); };
 
-async function world(options: { flow?: boolean; approve?: boolean; atRoot?: boolean; name?: string; browser?: string } = {}) {
+async function world(options: { flow?: boolean; approve?: boolean; atRoot?: boolean; name?: string; browser?: string; strategy?: string } = {}) {
   const top = realpathSync(tmpDir());
   const ctx = fakeCtx({ home: join(top, "home"), run: realRun, ...(options.browser ? { env: { PACER_CANVAS_BROWSER: options.browser } } : {}) });
   mkdirSync(ctx.pacerHome, { recursive: true });
-  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\nproviders: {claude-code: {}, codex: {}}\n");
+  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), `planner: claude-code\nproviders: {claude-code: {}, codex: {}}\n${options.strategy ?? ""}`);
   const repo = join(top, "repo"), folder = options.atRoot ? repo : join(repo, "design");
   mkdirSync(join(folder, "boards"), { recursive: true });
   writeFileSync(join(folder, "boards", "home.html"), HTML);
@@ -136,6 +137,7 @@ test("an approved board is handed off and a run starts with repository-relative 
     expect(run.brief).toContain("design/handoff/home.accept.json");
     expect(run.brief).toContain(`pacer x pacer-design verify --project ${id} --board home --url http://127.0.0.1:<port>/`);
     expect(run.brief).toContain("needs the planner or the person");
+    expect(run.brief).toContain(`writes it there (\`pacer x pacer-design handoff --project ${id} --boards home\`), then runs the check.`);
     expect(run.brief).not.toContain(folder);
     expect(run.brief).not.toContain(ctx.home);
     expect(run.brief.length).toBeLessThanOrEqual(8000);
@@ -171,6 +173,8 @@ test("a forged handoff result is refused: paths outside the project, boards that
     ["no files", result({ files: [] })],
     ["a file twice", result({ files: files("handoff/a.md", "handoff/a.md") })],
     ["a file without text", result({ files: [{ path: "handoff/a.md" }] })],
+    ["a file outside handoff/", result({ files: files("handoff/home.md", "canvas.json") })],
+    ["a handoff/ lookalike", result({ files: files("handoffs/home.md") })],
     ["extra board", result({ boards: [{ board: "home", hash: "a".repeat(64), verify: true }, { board: "other", hash: "b".repeat(64), verify: true }] })],
     ["no boards", result({ boards: [] })],
     ["bad hash", result({ boards: [{ board: "home", hash: "x", verify: true }] })],
@@ -268,5 +272,56 @@ test("approve, build: the step's real worktree holds the handoff, and verify the
     expect(done.isError, done.content[0]!.text).toBe(false);
     expect(storedVerify(ctx, id, "base", "home")).toMatchObject({ hash: sha(HTML), from: `task:${step.id}` });
     expect(gitOut(repo, "status", "--porcelain")).toBe("");
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("the run's configured base must hold the design: a board committed only on the person's branch is refused with its path (N1)", async () => {
+  const { ctx, id, folder, repo } = await world({ strategy: "execution: {base_branch: main}\n" });
+  try {
+    git(repo, "checkout", "-q", "-b", "feature");
+    writeFileSync(join(folder, "boards", "other.html"), "<p>only on feature</p>");
+    git(repo, "commit", "-qam", "feature board");
+    const refused = await code(build(ctx, id, {}));
+    expect(refused).toMatchObject({ code: "conflict", message: expect.stringMatching(/base main does not have the design you approved: design\/boards\/other\.html$/) });
+    expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length).toBe(0);
+    expect(gitOut(repo, "branch", "--list", "pacer/*")).toBe("");
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("with a configured base that holds the design, the run branch is seeded on that base, not on the person's HEAD (N1)", async () => {
+  const { ctx, id, repo } = await world({ strategy: "execution: {base_branch: main}\n" });
+  try {
+    git(repo, "checkout", "-q", "-b", "feature");
+    writeFileSync(join(repo, "README.md"), "outside the design");
+    git(repo, "add", "."); git(repo, "commit", "-qm", "unrelated");
+    const run = getRun(ctx, ((await build(ctx, id, {})) as any).run.id)!;
+    expect(run.baseSha).toBe(gitOut(repo, "rev-parse", "main"));
+    expect(gitOut(repo, "rev-parse", `${run.branch}^`)).toBe(gitOut(repo, "rev-parse", "main"));
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("a seeded run is never runnable without its seed: the first step's delegation already sees the seeded branch (N5)", async () => {
+  const { ctx, id, repo } = await world();
+  const seen: string[] = [];
+  const delegate: OpDeps["delegate"] = async (c, input: DelegateInput) => {
+    if (input.brief.base) seen.push(gitOut(repo, "ls-tree", "-r", "--name-only", input.brief.base, "design/handoff"));
+    return stub().delegate!(c, input);
+  };
+  try {
+    const out = await callOp(ctx, "canvas.kind.build", { id, boards: ["home"] }, { delegate, ...HUMAN }) as any;
+    expect(seen).toEqual(["design/handoff/home.accept.json\ndesign/handoff/home.md"]);
+    // The branch was there before the row: the run row carries it from its first read.
+    expect(getRun(ctx, out.run.id)!.branch).toBe(`pacer/run-${out.run.id.slice(4)}`);
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("a seed that cannot be committed leaves no run and no branch behind (N5)", async () => {
+  const { ctx, repo } = await world();
+  try {
+    const sha = gitOut(repo, "rev-parse", "HEAD");
+    const seed = { message: "x", files: [{ path: ".git/hooks/x", text: "x" }], base: { ref: "main", sha } };
+    await expect(startRun(ctx, { workflow: "pacer-dev/feature", repo, brief: "b", seed }, undefined, undefined)).rejects.toThrow();
+    expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length).toBe(0);
+    expect(gitOut(repo, "branch", "--list", "pacer/*")).toBe("");
   } finally { await shutdownPlugins(ctx); }
 });

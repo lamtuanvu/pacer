@@ -31,10 +31,10 @@ interface Seen { url: string; boardHash: string; acceptHash: string; points: Set
 const reported = new WeakMap<CallAuthority, Map<string, Seen>>();
 
 /** The handoff's acceptance file as the host reads it from the call's view folder: its hash, the board hash it says it was written for, and its point keys. */
-function readAccept(root: string, board: string): { hash: string; for: string; points: Set<string> } {
+function readAccept(root: string, board: string, project: string): { hash: string; for: string; points: Set<string> } {
   let read;
   try { read = readBoardFile(root, `handoff/${board}.accept.json`); } catch { read = null; }
-  if (!read || !("hash" in read)) throw new CoreError("not_found", `board ${board} has no handoff (handoff/${board}.accept.json); run handoff first`);
+  if (!read || !("hash" in read)) throw new CoreError("not_found", `board ${board} has no handoff in this folder (handoff/${board}.accept.json); a build run's handoff is on the run's branch`, `Write one here with pacer x pacer-design handoff --project ${project} --boards ${board}, then run verify again.`);
   let raw: { board?: unknown; hash?: unknown; points?: unknown };
   try { raw = JSON.parse(new TextDecoder().decode(read.bytes)); } catch { throw new CoreError("invalid_input", "the handoff's acceptance file is not valid JSON"); }
   if (raw.board !== board || typeof raw.hash !== "string" || !Array.isArray(raw.points)) throw new CoreError("invalid_input", "the handoff's acceptance file is not one for this board");
@@ -65,13 +65,14 @@ function noteFailure(ctx: CallAuthority["ctx"], canvas: Canvas, input: UrlInput,
     ...(!unavailable && error.hint ? { hint: error.hint } : {}),
     at: Date.now(),
     ...(timeout ? { limitMs: URL_REPORT_TIMEOUT_MS, limit: "the page report" } : {}),
+    ...(place.from ? { from: place.from } : {}),
   });
 }
 
 async function urlReport(authority: CallAuthority, ctx: CallAuthority["ctx"], canvas: Canvas, input: UrlInput): Promise<unknown> {
   const where = { view: canvas.view, root: canvas.root };
   // The handoff must be for the board as it is: the host reads both files itself.
-  const now = boardHash(ctx, canvas.project, where.view, where.root, input.board), accept = readAccept(where.root, input.board);
+  const now = boardHash(ctx, canvas.project, where.view, where.root, input.board), accept = readAccept(where.root, input.board, canvas.project);
   if (accept.for !== now) throw new CoreError("conflict", "Handoff is out of date; run handoff again");
   let built;
   try { built = await builtReport(ctx, canvas.project, input.board, input, where, { run: true }); }
@@ -104,7 +105,7 @@ async function verifyRecord(authority: CallAuthority, ctx: CallAuthority["ctx"],
   if (result.board !== board) throw new CoreError("invalid_input", "the result is for another board");
   if (!seen) throw new CoreError("not_allowed", "no built screen was reported for this board in this call; a result is recorded only for one the host reported");
   if (result.url !== seen.url) throw new CoreError("not_allowed", "the result is for another address than the one reported");
-  const nowBoard = boardHash(ctx, canvas.project, canvas.view, canvas.root, board), nowAccept = readAccept(canvas.root, board);
+  const nowBoard = boardHash(ctx, canvas.project, canvas.view, canvas.root, board), nowAccept = readAccept(canvas.root, board, canvas.project);
   if (nowBoard !== seen.boardHash || nowAccept.hash !== seen.acceptHash || nowAccept.for !== nowBoard) throw new CoreError("conflict", "Handoff is out of date; run handoff again");
   if (result.hash !== seen.boardHash) throw new CoreError("not_allowed", "the result's hash is not the board's content that was reported");
   if (!fitsReport(result, seen)) throw new CoreError("not_allowed", "the result does not fit the report and the handoff's points");

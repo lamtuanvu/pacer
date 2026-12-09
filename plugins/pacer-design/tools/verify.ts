@@ -13,6 +13,13 @@ const URL_MAX = 2048;
 
 export interface VerifyOutput { result: VerifyResult; screenshots: { built: string | null; board: string | null }; notes: string[] }
 
+/**
+ * No handoff in the folder verify reads. After `pacer canvas build` this is expected in the person's checkout: the build commits its
+ * handoff on the run's branch only. Handoff is deterministic, so writing one here for the same board content gives the same points.
+ */
+export const noHandoff = (project: string, board: string): string =>
+  `board ${board} has no handoff in this folder (handoff/${board}.accept.json). A build run's handoff is on the run's branch, not in your checkout. Write one here with pacer x pacer-design handoff --project ${project} --boards ${board}, then run verify again.`;
+
 /** What the host said when it refused or failed a request, in the tool's own words: its code first, as the other tools do. */
 function hostFailure(error: unknown): ToolError {
   if (!(error instanceof PluginError)) return new ToolError(error instanceof Error ? error.message : String(error));
@@ -40,7 +47,7 @@ export async function verify(input: { project?: unknown; board?: unknown; url?: 
   if (!entry) throw new ToolError(`the project has no board ${board}`);
   const acceptText = await project.read(`handoff/${board}.accept.json`);
   const accept = acceptText === null ? null : parseAccept(acceptText);
-  if (!accept || accept.board !== board) throw new ToolError(`board ${board} has no handoff (handoff/${board}.accept.json); run handoff first`);
+  if (!accept || accept.board !== board) throw new ToolError(noHandoff(String(input.project), board));
   const bytes = await project.readBytes(entry.file);
   if (bytes === null) throw new ToolError(`the board file ${entry.file} does not exist`);
   // The board changed after the handoff: the points no longer describe it.

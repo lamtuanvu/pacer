@@ -22,6 +22,8 @@ export const fromWords = (from: string): string => {
   const [kind, id] = [from.slice(0, from.indexOf(":")), from.slice(from.indexOf(":") + 1)];
   return `${kind === "task" ? "Task" : "Checkout"} ${id}`;
 };
+/** Who made a check kept on the base board for a task (P3-R39): always the task's agent, never the person. */
+export const byWords = (from: string): string => from.startsWith("task:") ? `The agent of task ${from.slice(5)}, not you` : `${fromWords(from)}, not you`;
 /** How many differences a result found: the listed ones and the ones a cut list left out. */
 export const foundCount = (result: Pick<StoredVerifyResult, "mismatches" | "omitted">): number => result.mismatches.length + (result.omitted ?? 0);
 
