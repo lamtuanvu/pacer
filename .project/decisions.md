@@ -291,6 +291,18 @@ Scope: PR #1477 only. It covers UI-2, UI-18, UI-24 and CT-11 for these observati
 
 The live run on the reviewed head passed five rows and left these open. Unit, interleave and parity tests, the independent code review and typecheck passed. The exception expires when the next release is published.
 
+### UI24-1519 — desktop updates are never blocked, merge before the remaining UI and live checks
+
+Granted by @lamtuanvu on 2026-12-09 in chat ("ok", then "merge your work and trigger new release"), after the planner listed the open checks below.
+
+Scope: PR #1519 only. It covers UI-2, UI-24 and CT-11 for these items, which stay open at merge:
+- VoiceOver on Settings → Updates, the update notice, the tray update row and the shell failure pages.
+- The real Tauri window and native tray popover, and the independent QA report.
+- Re-review of the UI follow-ups in `9f0233f31`.
+- The maintenance timeout path, and a harness-green run of a released v0.22.1 app updating into this branch. Run 2 of that scenario passed on the product checks: the install committed, the new app signed in, and it owns a healthy service.
+
+CI, the desktop Rust tests, typecheck, the UI source check, live validation of the other scenarios and independent project reviews 1 to 6 passed; review 6's should-fix findings are fixed. The ARCH-1/ARCH-2 question about app-only update commands and the REL-9 feed-list amendment stay open. The exception expires when the next release is published.
+
 
 ## Open decisions
 
