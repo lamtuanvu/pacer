@@ -280,7 +280,13 @@ pub fn cli_error_tail(stderr: &[u8], home: Option<&str>) -> Option<String> {
         None => line.to_owned(),
     };
     let chars: Vec<char> = line.chars().collect();
-    Some(chars[chars.len().saturating_sub(200)..].iter().collect())
+    if chars.len() <= 200 {
+        return Some(line);
+    }
+    // Keep the end, starting at a word, never mid-word.
+    let tail: String = chars[chars.len() - 200..].iter().collect();
+    let start = tail.find(char::is_whitespace).map_or(0, |space| space + 1);
+    Some(format!("…{}", &tail[start..]))
 }
 
 /// A process's executable path, for the event replay identity. `None` when unknown.
@@ -4144,7 +4150,13 @@ mod desktop_connection_tests {
             assert_eq!(cli_error_tail(line.as_bytes(), None), None, "{line}");
         }
         let long = "x".repeat(1000);
-        assert_eq!(cli_error_tail(long.as_bytes(), None).unwrap().chars().count(), 200);
+        assert_eq!(cli_error_tail(long.as_bytes(), None).unwrap().chars().count(), 201);
+        // A cut starts at a word: never "rvice: EACCES".
+        let words = format!("{} pacer service: EACCES: permission denied", "pacer service install failed ".repeat(10));
+        let tail = cli_error_tail(words.as_bytes(), None).unwrap();
+        assert!(tail.starts_with("…pacer ") || tail.starts_with("…service ") || tail.starts_with("…install ") || tail.starts_with("…failed "), "{tail}");
+        assert!(tail.ends_with("EACCES: permission denied"));
+        assert!(tail.chars().count() <= 201);
     }
 
     #[test]

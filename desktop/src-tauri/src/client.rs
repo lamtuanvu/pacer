@@ -344,12 +344,38 @@ async fn owned_restart_decision(
     (decision, elsewhere)
 }
 
+/// An app bundle whose own CLI is missing runs on the terminal's copy, which it cannot move
+/// the service to: once that is confirmed (`logic::MissingCli`), say that only reinstalling
+/// pacer fixes it. Called at start and every few seconds while connected, so the minute's
+/// second check also happens when the app never leaves its session.
+fn check_missing_cli(app: &AppHandle, missing: bool) {
+    let updating = app
+        .try_state::<crate::app_update::AppUpdate>()
+        .is_some_and(|updates| updates.state().phase == crate::app_update::Phase::Installing)
+        || crate::relaunch_pending(app);
+    let confirmed = app.state::<Shell>().missing_cli.lock().unwrap().observe(missing, updating, std::time::Instant::now());
+    if confirmed && !app.state::<Shell>().owned_install.lock().unwrap().needs_reinstall() {
+        owned_install_failed(app, "this app's bundled pacer command is missing or incomplete", true);
+    }
+}
+
+fn running_bundle_app() -> bool {
+    std::env::current_exe().ok().is_some_and(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"))
+}
+
 /// While connected after a failed owned install: when its wait ends (or Try again clears it),
 /// decide again and end the session for the install, or clear the failure if the service no
 /// longer needs one. Work is paused only by the install itself.
 async fn watch_owned_install_retry(app: &AppHandle, cli: &Cli, session: &Session) -> Result<(), String> {
+    let bundle_app = running_bundle_app();
+    let mut ticks: u32 = 0;
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
+        // Every 10 s is plenty for the minute-long missing-CLI confirmation.
+        ticks = ticks.wrapping_add(1);
+        if bundle_app && ticks % 5 == 0 {
+            check_missing_cli(app, bundled_binary().is_none());
+        }
         let due = {
             let shell = app.state::<Shell>();
             let install = shell.owned_install.lock().unwrap();
@@ -2290,20 +2316,7 @@ impl FirstRun {
             crate::diagnostic_recovery(app, &logic::diagnosis(page, None));
             return OnboardingGate::Wait;
         }
-        // An app bundle whose own CLI is missing runs on the terminal's copy, which it cannot
-        // move the service to: say once that only reinstalling pacer fixes it.
-        let updating = app
-            .try_state::<crate::app_update::AppUpdate>()
-            .is_some_and(|updates| updates.state().phase == crate::app_update::Phase::Installing)
-            || crate::relaunch_pending(app);
-        let confirmed = app.state::<Shell>().missing_cli.lock().unwrap().observe(
-            bundle_app && bundled.is_none(),
-            updating,
-            std::time::Instant::now(),
-        );
-        if confirmed && !app.state::<Shell>().owned_install.lock().unwrap().needs_reinstall() {
-            owned_install_failed(app, "this app's bundled pacer command is missing or incomplete", true);
-        }
+        check_missing_cli(app, bundle_app && bundled.is_none());
         if missing_link(&home, bundled.as_deref(), &config)
             && !self.signed_in
             && !app.state::<Shell>().relink_dismissed.load(Ordering::SeqCst)
