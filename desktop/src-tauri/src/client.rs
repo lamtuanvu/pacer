@@ -173,8 +173,9 @@ fn service_label() -> String {
 }
 
 /// Whether the owner's loaded service job runs another executable than this app's CLI
-/// (ADR 0036): a CLI install, a formula, or the terminal link. Service sync then registers it
-/// to the app. Unknown (nothing loaded, unreadable) is not "elsewhere".
+/// (ADR 0036): a CLI install, a formula, or a terminal link that no longer resolves to the
+/// app's CLI. Service sync then registers it to the app. Unknown (nothing loaded,
+/// unreadable) is not "elsewhere".
 async fn registered_elsewhere(pacer_home: &Path) -> bool {
     let Some(bundled) = bundled_binary() else { return false };
     loaded_program(pacer_home, service_port())
@@ -250,6 +251,8 @@ async fn count_session_work(session: &Session) -> (Option<usize>, Option<usize>)
 async fn perform_owned_service_restart(app: &AppHandle, cli: &Cli) {
     let Some(bundled) = bundled_binary() else {
         desktop_log!("pacer lifecycle: owned service restart failed: bundled pacer CLI is missing");
+        owned_install_failed(app, "the app's bundled pacer command is missing");
+        crate::recovery(app, "starting");
         return;
     };
     let restart_cli = Cli {
@@ -270,27 +273,86 @@ async fn perform_owned_service_restart(app: &AppHandle, cli: &Cli) {
             crate::recovery(app, "starting");
         }
         Err(error) => {
-            desktop_log!("pacer lifecycle: owned service restart failed: {error}; retrying after a wait");
+            desktop_log!("pacer lifecycle: owned service restart failed: {error}; keeping the current service and retrying after a wait");
             resume_paused_work().await;
-            let shell = app.state::<Shell>();
-            let now = std::time::Instant::now();
-            shell.owned_install.lock().unwrap().failed(now, &error);
-            // The wait, not the once-per-launch mark, limits the next try.
-            shell.service_restart_attempted_pairs.lock().unwrap().clear();
-            show_owned_install_failure(app, now);
+            owned_install_failed(app, &error);
+            // The old service still answers: reconnect to it. Settings shows the failure.
+            crate::recovery(app, "starting");
         }
     }
 }
 
-/// The service failure page for an owned install that failed while the old service still
-/// answers: the reason, the wait before the next try, **Try again**, and the app's own update.
-fn show_owned_install_failure(app: &AppHandle, now: std::time::Instant) {
-    let Some((error, wait)) = app.state::<Shell>().owned_install.lock().unwrap().waiting(now) else {
-        return;
-    };
-    let mut detail = logic::diagnosis("stuck", None);
-    detail.error = Some(logic::owned_install_failure(&error, wait));
-    crate::diagnostic_recovery(app, &detail);
+/// Records a failed owned install and its wait (ADR 0034 service sync). The app keeps using
+/// the service that answers; Settings → Updates shows the reason with **Try again**, and the
+/// first failure of a run is also a notification.
+fn owned_install_failed(app: &AppHandle, error: &str) {
+    let shell = app.state::<Shell>();
+    let first = shell.owned_install.lock().unwrap().failed(std::time::Instant::now(), error);
+    // The wait, not the once-per-launch mark, limits the next try (`watch_owned_install_retry`).
+    shell.service_restart_attempted_pairs.lock().unwrap().clear();
+    if first {
+        #[cfg(not(feature = "ota-fixture"))]
+        crate::notify(
+            app,
+            crate::notifications::Notification {
+                title: "pacer couldn't move the service to the app".into(),
+                body: "pacer keeps using the current service and tries again. Settings › Updates shows why.".into(),
+                route: "#/settings/updates".into(),
+                actions: Vec::new(),
+                key: None,
+                client_id: None,
+            },
+        );
+    }
+}
+
+/// Whether an owned install is due for the connected service: a version that differs from the
+/// app, an unloaded job, or (for the owner) a job registered to another executable.
+async fn owned_restart_decision(
+    cli: &Cli,
+    live_service: Option<&str>,
+    job_state: logic::JobState,
+    already_attempted: bool,
+) -> (logic::ServiceRestartDecision, bool) {
+    let owner = recorded_owner(&cli.pacer_home);
+    let owned_job = !owner && owned_service_restartable(&cli.pacer_home).await;
+    let elsewhere = owner && registered_elsewhere(&cli.pacer_home).await;
+    let decision = logic::service_restart_decision(logic::ServiceRestartInput {
+        app: env!("CARGO_PKG_VERSION"),
+        live_service,
+        job_state,
+        owner,
+        owned: owned_job,
+        registered_elsewhere: elsewhere,
+        attached: matches!(job_state, logic::JobState::Foreign),
+        already_attempted,
+    });
+    (decision, elsewhere)
+}
+
+/// While connected after a failed owned install: when its wait ends (or Try again clears it),
+/// decide again and end the session for the install, or clear the failure if the service no
+/// longer needs one. Work is paused only by the install itself.
+async fn watch_owned_install_retry(app: &AppHandle, cli: &Cli, session: &Session) -> Result<(), String> {
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let due = {
+            let shell = app.state::<Shell>();
+            let install = shell.owned_install.lock().unwrap();
+            install.failing() && install.waiting(std::time::Instant::now()).is_none()
+        };
+        if !due {
+            continue;
+        }
+        let (job, _) = job_state(&cli.pacer_home, service_port()).await;
+        let (decision, _) = owned_restart_decision(cli, session.service_version(), job, false).await;
+        if decision == logic::ServiceRestartDecision::Restart {
+            desktop_log!("pacer lifecycle: retrying the owned service install");
+            return Err("owned-service-restart-ready".into());
+        }
+        desktop_log!("pacer lifecycle: the service no longer needs the owned install; clearing its failure");
+        app.state::<Shell>().owned_install.lock().unwrap().succeeded();
+    }
 }
 
 fn missing_link(home: &Path, bundled: Option<&Path>, config: &Path) -> bool {
@@ -1134,39 +1196,32 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
         .lock()
         .unwrap()
         .contains(&(service_version.clone(), app_version.clone()));
-    let owner = recorded_owner(&cli.pacer_home);
-    let owned_job = !owner && owned_service_restartable(&cli.pacer_home).await;
-    let elsewhere = owner && registered_elsewhere(&cli.pacer_home).await;
-    let restart_decision = logic::service_restart_decision(logic::ServiceRestartInput {
-        app: env!("CARGO_PKG_VERSION"),
-        live_service: session.service_version.as_deref(),
-        job_state,
-        owner,
-        owned: owned_job,
-        registered_elsewhere: elsewhere,
-        attached,
-        already_attempted,
-    });
-    if restart_decision == logic::ServiceRestartDecision::Restart
-        && owner
-        && app.state::<Shell>().owned_install.lock().unwrap().waiting(std::time::Instant::now()).is_some()
-    {
-        // The last install failed: keep its failure page up until the wait ends or Try again.
-        show_owned_install_failure(app, std::time::Instant::now());
-        return Err(logic::OWNED_INSTALL_WAIT.into());
-    }
-    if restart_decision == logic::ServiceRestartDecision::Restart {
-        app.state::<Shell>()
-            .service_restart_attempted_pairs
-            .lock()
-            .unwrap()
-            .insert((service_version.clone(), app_version.clone()));
-        desktop_log!(
-            "pacer lifecycle: registering the owned service {} (registered elsewhere: {elsewhere}) to app {}",
-            service_version,
-            app_version
-        );
-        return Err("owned-service-restart-ready".into());
+    let (restart_decision, elsewhere) =
+        owned_restart_decision(cli, session.service_version.as_deref(), job_state, already_attempted).await;
+    let waiting = app.state::<Shell>().owned_install.lock().unwrap().waiting(std::time::Instant::now()).is_some();
+    match logic::owned_install_gate(restart_decision, waiting) {
+        logic::OwnedInstallGate::Install => {
+            app.state::<Shell>()
+                .service_restart_attempted_pairs
+                .lock()
+                .unwrap()
+                .insert((service_version.clone(), app_version.clone()));
+            desktop_log!(
+                "pacer lifecycle: registering the owned service {} (registered elsewhere: {elsewhere}) to app {}",
+                service_version,
+                app_version
+            );
+            return Err("owned-service-restart-ready".into());
+        }
+        // The last install failed: keep using this service until its wait ends.
+        logic::OwnedInstallGate::Wait => {}
+        logic::OwnedInstallGate::Nothing => {
+            // Converged some other way (a lifecycle install, a fix from a terminal): no failure to show.
+            let (wanted, _) = owned_restart_decision(cli, session.service_version.as_deref(), job_state, false).await;
+            if wanted != logic::ServiceRestartDecision::Restart {
+                app.state::<Shell>().owned_install.lock().unwrap().succeeded();
+            }
+        }
     }
     let accepted = app.state::<Shell>().old_service_ack.lock().unwrap().clone();
     let gate = logic::service_gate(
@@ -1487,6 +1542,7 @@ async fn keep_session_alive(
     tokio::select! {
         result = listen(app, session, client_id, &cli.pacer_home, reached_connected) => result,
         result = heartbeat(app, session, client_id) => result,
+        result = watch_owned_install_retry(app, cli, session) => result,
         _ = async {
             if let Some(token) = capture_token.as_deref() {
                 if crate::capture::worker(app, session, client_id, token).await.is_err() {
@@ -2378,10 +2434,7 @@ pub async fn run(app: AppHandle) {
                 .lock()
                 .unwrap()
                 .as_ref()
-                .is_some_and(|d| {
-                    matches!(d.page, "outdatedService" | "unverifiedService" | "takeover")
-                        || (d.page == "stuck" && app.state::<Shell>().owned_install.lock().unwrap().failing())
-                });
+                .is_some_and(|d| matches!(d.page, "outdatedService" | "unverifiedService" | "takeover"));
         if !holding_version_page {
             crate::diagnostic_recovery(&app, &detail);
         }
@@ -2425,6 +2478,7 @@ pub async fn run(app: AppHandle) {
                             desktop_log!("pacer lifecycle: automatic {name} succeeded");
                             if *name == "install" {
                                 action_job = logic::JobState::Stopped;
+                                app.state::<Shell>().owned_install.lock().unwrap().succeeded();
                             }
                         }
                     }

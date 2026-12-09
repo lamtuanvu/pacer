@@ -127,6 +127,7 @@ fn main() {
             "native_titlebar_supported",
             "desktop_update_connection",
             "takeover_open",
+            "service_move_retry",
             "native_validation_setup",
             "app_update_state",
             "app_update_check",

@@ -29,6 +29,7 @@ export interface Platform {
   readDesktopVersion(): Promise<string | null>;
   readDesktopUpdateConnection(): Promise<DesktopUpdateConnection | null>;
   openDesktopTakeover(): Promise<void>;
+  retryServiceMove(): Promise<void>;
   readAppUpdate(): Promise<import('./native').AppUpdateState | null>;
   runAppUpdate(command: import('./native').AppUpdateCommand): Promise<import('./native').AppUpdateState | null>;
   configureAppUpdate(settings: { auto: boolean }): Promise<import('./native').AppUpdateState | null>;

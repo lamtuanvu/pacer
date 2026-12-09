@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToString } from "preact-render-to-string";
-import { openDesktopTakeover, readDesktopUpdateConnection } from "../app/src/data/desktop";
-import { DesktopUpdateConnection, reviewServiceReplacement } from "../app/src/screens/settings/DesktopUpdateConnection";
+import { openDesktopTakeover, readDesktopUpdateConnection, retryServiceMove } from "../app/src/data/desktop";
+import { DesktopUpdateConnection, ServiceMoveNotice, reviewServiceReplacement, serviceMoveWait } from "../app/src/screens/settings/DesktopUpdateConnection";
 import { desktopConnectionView } from "../src/view-model/updates";
 
 test("native update connection is read independently of the service snapshot", async () => {
@@ -88,4 +88,27 @@ test("handshake and future reasons or error kinds degrade without losing the vie
   expect(await read({ state: "unavailable", reason: "handshake", error: "busy" })).toEqual({ state: "unavailable", reason: "handshake" });
   for (const reason of [5, {}, true]) await expect(read({ state: "unavailable", reason })).rejects.toThrow("update connection");
   await expect(read({ state: "bogus", reason: "handshake" })).rejects.toThrow("update connection");
+});
+
+test("a failed move of the service shows the reason, the next try and Try again, without blocking", async () => {
+  const calls: string[] = [];
+  const host = { __TAURI__: { core: { invoke: async (command: string) => {
+    calls.push(command);
+    return command === "desktop_update_connection" ? { state: "unsupported", reason: null, serviceMove: { error: "pacer service install failed (exit status: 1)", retryIn: 245.7 } } : undefined;
+  } } } };
+  const connection = await readDesktopUpdateConnection(host);
+  expect(connection?.serviceMove).toEqual({ error: "pacer service install failed (exit status: 1)", retryIn: 245 });
+  const html = renderToString(<ServiceMoveNotice connection={connection} retry={() => retryServiceMove(host)}/>);
+  expect(html).toContain("pacer couldn't move the service to this app's copy");
+  expect(html).toContain("pacer service install failed (exit status: 1). pacer keeps using the current service and tries again in 5 min.");
+  expect(html).toContain(">Try again</button>");
+  await retryServiceMove(host);
+  expect(calls).toEqual(["desktop_update_connection", "service_move_retry"]);
+  expect(serviceMoveWait(20)).toBe("in 20 s");
+  expect(serviceMoveWait(0)).toBe("shortly");
+  // Nothing failed, or a malformed field from another desktop: no notice.
+  expect(renderToString(<ServiceMoveNotice connection={{ state: "unsupported", reason: null }}/>)).toBe("");
+  const odd = await readDesktopUpdateConnection({ __TAURI__: { core: { invoke: async () => ({ state: "unsupported", reason: null, serviceMove: { error: 1 } }) } } });
+  expect(odd?.serviceMove).toBeUndefined();
+  await expect(retryServiceMove({})).rejects.toThrow("Service move unavailable");
 });

@@ -183,6 +183,13 @@ fn desktop_update_connection(
         .as_ref()
         .is_some_and(|items| items.iter().any(|item| item == "service-takeover"));
     let mut result = logic::desktop_update_connection(takeover && supports_takeover);
+    // A failed move of the service to the app, while the app keeps using the current one.
+    if let Some(notice) = logic::owned_install_notice(
+        &app.state::<Shell>().owned_install.lock().unwrap(),
+        std::time::Instant::now(),
+    ) {
+        result["serviceMove"] = notice;
+    }
     if let (Some(user_home), Some(bundled), Ok(config)) = (
         std::env::var_os("HOME"),
         client::bundled_binary(),
@@ -198,6 +205,13 @@ fn desktop_update_connection(
         }
     }
     Ok(result)
+}
+/// "Try again" for a failed move of the service to the app: the next pass installs at once.
+#[tauri::command]
+fn service_move_retry(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
+    authorized(&window, &app)?;
+    app.state::<Shell>().owned_install.lock().unwrap().retry_now();
+    Ok(())
 }
 /// Opens the bundled confirmation page for "Use the app's service". The service's page can
 /// only ask for it; the choice is made on the bundled page.
@@ -1334,6 +1348,7 @@ fn main() {
             native_titlebar_supported,
             desktop_update_connection,
             takeover_open,
+            service_move_retry,
             native_validation_setup,
             app_update::app_update_state,
             app_update::app_update_check,

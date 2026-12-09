@@ -105,13 +105,11 @@ pub fn is_app_program(program: &Path, bundled: &Path) -> bool {
     same_program(program, bundled)
 }
 
-/// The connect error while an owned install that failed waits for its next try. The
-/// failure page stays up meanwhile; **Try again** retries at once.
-pub const OWNED_INSTALL_WAIT: &str = "owned-service-install-wait";
-
 /// Failed owned installs (`service install` from the app's CLI) while the old service still
-/// answers. Each failure shows the service failure page and waits before the next try: 20 s
-/// for the first three, then 5 minutes (ADR 0034 service sync).
+/// answers. The app stays connected to that service, Settings shows the reason with
+/// **Try again**, and the next try waits: 20 s for the first three failures, then 5 minutes
+/// (ADR 0034 service sync). The wait applies to every owned install, with or without an
+/// owner record.
 #[derive(Debug, Default)]
 pub struct OwnedInstall {
     failures: u32,
@@ -122,10 +120,12 @@ impl OwnedInstall {
     pub fn backoff(failures: u32) -> std::time::Duration {
         std::time::Duration::from_secs(if failures <= 3 { 20 } else { 300 })
     }
-    pub fn failed(&mut self, now: std::time::Instant, error: &str) {
+    /// Records a failure; true for the first of a run, which the app also notifies about.
+    pub fn failed(&mut self, now: std::time::Instant, error: &str) -> bool {
         self.failures = self.failures.saturating_add(1);
         self.retry_at = Some(now + Self::backoff(self.failures));
         self.error = Some(error.into());
+        self.failures == 1
     }
     pub fn succeeded(&mut self) {
         *self = Self::default();
@@ -146,10 +146,29 @@ impl OwnedInstall {
     }
 }
 
-/// The failure page's error line for a failed owned install.
-pub fn owned_install_failure(error: &str, wait_secs: u64) -> String {
-    let wait = if wait_secs >= 60 { format!("{} min", wait_secs.div_ceil(60)) } else { format!("{wait_secs} s") };
-    format!("pacer couldn't move the service to this app's copy ({error}). It tries again in {wait}; Try again retries now")
+/// What a connection does about an owned install the restart decision asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnedInstallGate {
+    /// Pause work and install now.
+    Install,
+    /// The last install failed and its wait has not ended: keep using the current service.
+    Wait,
+    /// Nothing to install.
+    Nothing,
+}
+pub fn owned_install_gate(decision: ServiceRestartDecision, waiting: bool) -> OwnedInstallGate {
+    match (decision, waiting) {
+        (ServiceRestartDecision::Restart, true) => OwnedInstallGate::Wait,
+        (ServiceRestartDecision::Restart, false) => OwnedInstallGate::Install,
+        _ => OwnedInstallGate::Nothing,
+    }
+}
+
+/// Settings' view of a failed owned install: the reason and the seconds until the next try.
+pub fn owned_install_notice(install: &OwnedInstall, now: std::time::Instant) -> Option<serde_json::Value> {
+    let error = install.error.as_deref()?;
+    let retry_in = install.waiting(now).map_or(0, |(_, wait)| wait);
+    Some(serde_json::json!({ "error": error, "retryIn": retry_in }))
 }
 
 /// A process's executable path, for the event replay identity. `None` when unknown.
@@ -244,7 +263,7 @@ pub enum ConnectErrorKind {
 pub fn classify_connect_error(error: &str, session_present: bool) -> ConnectErrorKind {
     if is_service_move_ready(error) {
         ConnectErrorKind::ServiceMove
-    } else if matches!(error, "outdatedService" | "unverifiedService" | "takeover" | OWNED_INSTALL_WAIT) {
+    } else if matches!(error, "outdatedService" | "unverifiedService" | "takeover") {
         ConnectErrorKind::WaitForUserChoice
     } else if session_present && session_reuse_eligible(error) {
         ConnectErrorKind::TrySessionReuse
@@ -2885,18 +2904,9 @@ mod tests {
     fn connect_error_dispatch_is_identical_for_connected_and_resume() {
         // Move-ready and version/takeover ends from a resumed session must classify
         // like the same codes from connected() — never as Recover.
-        for code in ["owned-service-restart-ready"] {
-            assert_eq!(
-                classify_connect_error(code, true),
-                ConnectErrorKind::ServiceMove,
-                "{code}"
-            );
-            assert_eq!(
-                classify_connect_error(code, false),
-                ConnectErrorKind::ServiceMove,
-                "{code}"
-            );
-        }
+        let code = "owned-service-restart-ready";
+        assert_eq!(classify_connect_error(code, true), ConnectErrorKind::ServiceMove);
+        assert_eq!(classify_connect_error(code, false), ConnectErrorKind::ServiceMove);
         for code in ["outdatedService", "unverifiedService", "takeover"] {
             assert_eq!(
                 classify_connect_error(code, true),
@@ -3895,12 +3905,12 @@ mod desktop_connection_tests {
         let mut install = OwnedInstall::default();
         assert_eq!(install.waiting(now), None);
         assert!(!install.failing());
-        install.failed(now, "pacer service install failed (exit status: 1)");
+        assert!(install.failed(now, "pacer service install failed (exit status: 1)"), "the first failure notifies");
         let (error, wait) = install.waiting(now).unwrap();
         assert_eq!((error.as_str(), wait), ("pacer service install failed (exit status: 1)", 20));
         assert!(install.waiting(now + Duration::from_secs(20)).is_none(), "due again after 20 s");
         for _ in 0..3 {
-            install.failed(now, "x");
+            assert!(!install.failed(now, "x"));
         }
         assert_eq!(install.waiting(now).unwrap().1, 300, "five minutes after three failures");
         install.retry_now();
@@ -3908,12 +3918,33 @@ mod desktop_connection_tests {
         assert!(install.failing());
         install.succeeded();
         assert!(!install.failing());
-        assert_eq!(classify_connect_error(OWNED_INSTALL_WAIT, false), ConnectErrorKind::WaitForUserChoice);
         assert_eq!(classify_connect_error("owned-service-restart-ready", true), ConnectErrorKind::ServiceMove);
-        let text = owned_install_failure("disk full", 300);
-        assert!(text.starts_with("pacer couldn't move the service to this app's copy (disk full)."));
-        assert!(text.contains("5 min") && text.contains("Try again"));
-        assert!(owned_install_failure("x", 12).contains("12 s"));
+        assert!(owned_install_notice(&install, now).is_none(), "nothing to show after a success");
+        install.failed(now, "disk full");
+        assert_eq!(owned_install_notice(&install, now), Some(serde_json::json!({"error":"disk full","retryIn":20})));
+    }
+
+    #[test]
+    fn the_wait_holds_every_owned_install_with_or_without_an_owner_record() {
+        // B3: a job that runs the app's CLI with no owner.json is an owned job too.
+        let input = |owner: bool, owned: bool| ServiceRestartInput {
+            app: "1.0.0",
+            live_service: Some("0.9.0"),
+            job_state: JobState::Running,
+            owner,
+            owned,
+            registered_elsewhere: false,
+            attached: false,
+            already_attempted: false,
+        };
+        for (owner, owned) in [(true, false), (false, true)] {
+            let decision = service_restart_decision(input(owner, owned));
+            assert_eq!(decision, ServiceRestartDecision::Restart, "owner {owner}");
+            // While the last failure waits, no pause and no install: keep the current service.
+            assert_eq!(owned_install_gate(decision, true), OwnedInstallGate::Wait, "owner {owner}");
+            assert_eq!(owned_install_gate(decision, false), OwnedInstallGate::Install, "owner {owner}");
+        }
+        assert_eq!(owned_install_gate(service_restart_decision(input(false, false)), true), OwnedInstallGate::Nothing);
     }
 
     #[test]

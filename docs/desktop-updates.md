@@ -151,10 +151,12 @@ register the bundle path itself. Before it replaces a service that is answering,
 it asks that service to pause running work, which the new service resumes. This
 is the same step after an update, a crash, a manual install or a takeover.
 
-If the install fails, the app shows the reason on the service failure page with
-**Try again**, **Install the latest version** and **Download the latest version**,
-resumes the work it paused, and tries again on its own: after 20 seconds for the
-first three failures, then every 5 minutes. **Try again** tries at once.
+If the install fails while the current service still answers, the app resumes the
+work it paused and keeps using that service. A notification says so the first
+time, and **Settings → Updates** shows the reason with **Try again**. The app tries
+again on its own, after 20 seconds for the first three failures, then every 5
+minutes, and pauses work only right before each try. **Try again** tries at once.
+When no service answers, the failure goes to the service failure page as above.
 
 A service that answers but refuses sign-in for 30 seconds is registered again.
 Because that restarts running agents, the next such attempts wait 5, then 15, then
@@ -236,9 +238,9 @@ app's CLI, as above; the new service resumes the paused work. A service too old 
 pause stops its work, which resumes as after a crash. Settings and task data stay in
 the same home, and the other executable is never run, changed or deleted.
 
-There is no automatic way back. If the app cannot register its service, it shows
-the service failure page and tries again as described above; if the app's service
-does not start, the same page offers **Install the latest version** and
+There is no automatic way back. If the app cannot register its service, it keeps
+the current service and tries again as described above; if the app's service does
+not start, the service failure page offers **Install the latest version** and
 **Download the latest version**. To return to the other installation, hand it back with
 `pacer update --release-ownership` (see Ownership).
 

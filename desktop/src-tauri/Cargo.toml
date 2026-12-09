@@ -60,8 +60,6 @@ tauri-plugin-positioner = { version = "2", features = ["tray-icon"] }
 tauri-plugin-updater = { path = "../vendor/tauri-plugin-updater", version = "=2.14.0", default-features = false, features = ["rustls-tls", "no-elevation"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-security-framework = "3.7"
-core-foundation = "0.10"
 block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "objc2", "CGImage"] }

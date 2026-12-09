@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { readDesktopUpdateConnection, type DesktopUpdateConnection as Connection } from "../../data/desktop";
 import { desktopConnectionView } from "../../../../src/view-model/updates";
-import { openDesktopTakeover } from "../../data/desktop";
+import { openDesktopTakeover, retryServiceMove } from "../../data/desktop";
 import { Button } from "../../ds/Button";
 import { Stack } from "../../ds/Page";
 import { ErrorMessage } from "../task-shared";
@@ -55,6 +55,37 @@ export function DesktopUpdateConnection({ connection, open = openDesktopTakeover
   return <Stack space="compact">
     <div role="status" aria-live="polite"><strong>{view.label}</strong><p>{view.detail}</p>{view.terminalNote && <p>{view.terminalNote}</p>}</div>
     <TakeoverButton view={view} open={open}/>
+  </Stack>;
+}
+
+/** "In 5 min" / "in 20 s" for the next automatic try. */
+export function serviceMoveWait(seconds: number): string {
+  return seconds >= 60 ? `in ${Math.ceil(seconds / 60)} min` : seconds > 0 ? `in ${seconds} s` : "shortly";
+}
+
+/**
+ * A failed move of the service to this app's copy. The app keeps using the current service;
+ * this says why, when it tries again, and offers Try again (ADR 0034 service sync).
+ */
+export function ServiceMoveNotice({ connection, retry = retryServiceMove }: { connection: Connection | null; retry?: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+  const move = connection?.serviceMove;
+  if (!move) return null;
+  const again = async () => {
+    setBusy(true);
+    setError(null);
+    try { await retry(); }
+    catch { setError(new Error("pacer couldn't start another try. Quit and reopen pacer to try again.")); }
+    setBusy(false);
+  };
+  return <Stack space="compact">
+    <div role="status">
+      <strong>pacer couldn't move the service to this app's copy</strong>
+      <p>{move.error}. pacer keeps using the current service and tries again {serviceMoveWait(move.retryIn)}.</p>
+    </div>
+    <div><Button busy={busy} onClick={() => void again()}>Try again</Button></div>
+    <ErrorMessage error={error}/>
   </Stack>;
 }
 
