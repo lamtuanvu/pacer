@@ -551,7 +551,7 @@ impl ::std::convert::From<CanvasCheckParamsPluginContributionName> for ::std::st
 impl ::std::str::FromStr for CanvasCheckParamsPluginContributionName {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_6(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CanvasCheckParamsPluginContributionName {
@@ -635,7 +635,7 @@ impl ::std::convert::From<CanvasCheckParamsProjectId> for ::std::string::String 
 impl ::std::str::FromStr for CanvasCheckParamsProjectId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_6(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CanvasCheckParamsProjectId {
@@ -1454,6 +1454,1924 @@ impl ::std::convert::TryFrom<&str> for CanvasCheckResultFindingsItemViewport {
         value.parse()
     }
 }
+///`CapabilityCanvasUrlReportParams`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "required": [
+///    "board",
+///    "theme",
+///    "url",
+///    "viewport"
+///  ],
+///  "properties": {
+///    "board": {
+///      "type": "string",
+///      "maxLength": 128,
+///      "minLength": 1
+///    },
+///    "theme": {
+///      "type": "string",
+///      "enum": [
+///        "light",
+///        "dark"
+///      ]
+///    },
+///    "url": {
+///      "type": "string",
+///      "maxLength": 2048,
+///      "minLength": 1
+///    },
+///    "viewport": {
+///      "type": "object",
+///      "required": [
+///        "h",
+///        "w"
+///      ],
+///      "properties": {
+///        "h": {
+///          "type": "integer",
+///          "maximum": 8000.0,
+///          "minimum": 1.0
+///        },
+///        "w": {
+///          "type": "integer",
+///          "maximum": 8000.0,
+///          "minimum": 1.0
+///        }
+///      },
+///      "additionalProperties": false
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityCanvasUrlReportParams {
+    pub board: CapabilityCanvasUrlReportParamsBoard,
+    pub theme: CapabilityCanvasUrlReportParamsTheme,
+    pub url: CapabilityCanvasUrlReportParamsUrl,
+    pub viewport: CapabilityCanvasUrlReportParamsViewport,
+}
+///`CapabilityCanvasUrlReportParamsBoard`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 128,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CapabilityCanvasUrlReportParamsBoard(::std::string::String);
+impl ::std::ops::Deref for CapabilityCanvasUrlReportParamsBoard {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CapabilityCanvasUrlReportParamsBoard> for ::std::string::String {
+    fn from(value: CapabilityCanvasUrlReportParamsBoard) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CapabilityCanvasUrlReportParamsBoard {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        validate_string_1(value, Self)
+    }
+}
+impl ::std::convert::TryFrom<&str> for CapabilityCanvasUrlReportParamsBoard {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasUrlReportParamsBoard {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
+}
+///`CapabilityCanvasUrlReportParamsTheme`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "enum": [
+///    "light",
+///    "dark"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum CapabilityCanvasUrlReportParamsTheme {
+    #[serde(rename = "light")]
+    Light,
+    #[serde(rename = "dark")]
+    Dark,
+}
+impl ::std::convert::From<&Self> for CapabilityCanvasUrlReportParamsTheme {
+    fn from(value: &CapabilityCanvasUrlReportParamsTheme) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for CapabilityCanvasUrlReportParamsTheme {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Light => f.write_str("light"),
+            Self::Dark => f.write_str("dark"),
+        }
+    }
+}
+impl ::std::str::FromStr for CapabilityCanvasUrlReportParamsTheme {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "light" => Ok(Self::Light),
+            "dark" => Ok(Self::Dark),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for CapabilityCanvasUrlReportParamsTheme {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///`CapabilityCanvasUrlReportParamsUrl`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 2048,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CapabilityCanvasUrlReportParamsUrl(::std::string::String);
+impl ::std::ops::Deref for CapabilityCanvasUrlReportParamsUrl {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CapabilityCanvasUrlReportParamsUrl> for ::std::string::String {
+    fn from(value: CapabilityCanvasUrlReportParamsUrl) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CapabilityCanvasUrlReportParamsUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 2048usize {
+            return Err("longer than 2048 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for CapabilityCanvasUrlReportParamsUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasUrlReportParamsUrl {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
+}
+///`CapabilityCanvasUrlReportParamsViewport`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "required": [
+///    "h",
+///    "w"
+///  ],
+///  "properties": {
+///    "h": {
+///      "type": "integer",
+///      "maximum": 8000.0,
+///      "minimum": 1.0
+///    },
+///    "w": {
+///      "type": "integer",
+///      "maximum": 8000.0,
+///      "minimum": 1.0
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityCanvasUrlReportParamsViewport {
+    pub h: ::std::num::NonZeroU64,
+    pub w: ::std::num::NonZeroU64,
+}
+///`CapabilityCanvasUrlReportResult`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "required": [
+///    "boardScreenshot",
+///    "boardScreenshotWhy",
+///    "elements",
+///    "hash",
+///    "report",
+///    "screenshot",
+///    "truncated"
+///  ],
+///  "properties": {
+///    "boardScreenshot": {
+///      "type": [
+///        "string",
+///        "null"
+///      ]
+///    },
+///    "boardScreenshotWhy": {
+///      "type": [
+///        "string",
+///        "null"
+///      ]
+///    },
+///    "elements": {
+///      "type": "integer",
+///      "maximum": 9007199254740991.0,
+///      "minimum": 0.0
+///    },
+///    "hash": {
+///      "type": "string"
+///    },
+///    "report": {
+///      "type": "string",
+///      "const": "report.json"
+///    },
+///    "screenshot": {
+///      "type": [
+///        "string",
+///        "null"
+///      ]
+///    },
+///    "truncated": {
+///      "type": "boolean"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityCanvasUrlReportResult {
+    #[serde(rename = "boardScreenshot")]
+    pub board_screenshot: ::std::option::Option<::std::string::String>,
+    #[serde(rename = "boardScreenshotWhy")]
+    pub board_screenshot_why: ::std::option::Option<::std::string::String>,
+    pub elements: i64,
+    pub hash: ::std::string::String,
+    pub report: ::std::string::String,
+    pub screenshot: ::std::option::Option<::std::string::String>,
+    pub truncated: bool,
+}
+///`CapabilityCanvasVerifyRecordParams`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "required": [
+///    "board",
+///    "result"
+///  ],
+///  "properties": {
+///    "board": {
+///      "type": "string",
+///      "maxLength": 128,
+///      "minLength": 1
+///    },
+///    "result": {
+///      "type": "object",
+///      "required": [
+///        "at",
+///        "board",
+///        "extraElements",
+///        "hash",
+///        "matched",
+///        "mismatches",
+///        "url"
+///      ],
+///      "properties": {
+///        "at": {
+///          "type": "number"
+///        },
+///        "board": {
+///          "type": "string",
+///          "maxLength": 128,
+///          "minLength": 1
+///        },
+///        "extraElements": {
+///          "type": "integer",
+///          "maximum": 1000000.0,
+///          "minimum": 0.0
+///        },
+///        "hash": {
+///          "type": "string",
+///          "pattern": "^[0-9a-f]{64}$"
+///        },
+///        "matched": {
+///          "type": "integer",
+///          "maximum": 100000.0,
+///          "minimum": 0.0
+///        },
+///        "mismatches": {
+///          "type": "array",
+///          "items": {
+///            "oneOf": [
+///              {
+///                "type": "object",
+///                "required": [
+///                  "key",
+///                  "kind",
+///                  "selector"
+///                ],
+///                "properties": {
+///                  "key": {
+///                    "type": "string",
+///                    "maxLength": 500
+///                  },
+///                  "kind": {
+///                    "type": "string",
+///                    "const": "missing"
+///                  },
+///                  "rects": {
+///                    "type": "object",
+///                    "properties": {
+///                      "board": {
+///                        "type": "object",
+///                        "required": [
+///                          "h",
+///                          "w",
+///                          "x",
+///                          "y"
+///                        ],
+///                        "properties": {
+///                          "h": {
+///                            "type": "number"
+///                          },
+///                          "w": {
+///                            "type": "number"
+///                          },
+///                          "x": {
+///                            "type": "number"
+///                          },
+///                          "y": {
+///                            "type": "number"
+///                          }
+///                        },
+///                        "additionalProperties": false
+///                      },
+///                      "built": {
+///                        "type": "object",
+///                        "required": [
+///                          "h",
+///                          "w",
+///                          "x",
+///                          "y"
+///                        ],
+///                        "properties": {
+///                          "h": {
+///                            "type": "number"
+///                          },
+///                          "w": {
+///                            "type": "number"
+///                          },
+///                          "x": {
+///                            "type": "number"
+///                          },
+///                          "y": {
+///                            "type": "number"
+///                          }
+///                        },
+///                        "additionalProperties": false
+///                      }
+///                    },
+///                    "additionalProperties": false
+///                  },
+///                  "selector": {
+///                    "type": "string",
+///                    "maxLength": 500
+///                  }
+///                },
+///                "additionalProperties": false
+///              },
+///              {
+///                "type": "object",
+///                "required": [
+///                  "actual",
+///                  "expected",
+///                  "key",
+///                  "kind",
+///                  "property",
+///                  "selector"
+///                ],
+///                "properties": {
+///                  "actual": {
+///                    "type": "string",
+///                    "maxLength": 500
+///                  },
+///                  "expected": {
+///                    "type": "string",
+///                    "maxLength": 500
+///                  },
+///                  "key": {
+///                    "type": "string",
+///                    "maxLength": 500
+///                  },
+///                  "kind": {
+///                    "type": "string",
+///                    "const": "style"
+///                  },
+///                  "property": {
+///                    "type": "string",
+///                    "maxLength": 500
+///                  },
+///                  "rects": {
+///                    "type": "object",
+///                    "properties": {
+///                      "board": {
+///                        "type": "object",
+///                        "required": [
+///                          "h",
+///                          "w",
+///                          "x",
+///                          "y"
+///                        ],
+///                        "properties": {
+///                          "h": {
+///                            "type": "number"
+///                          },
+///                          "w": {
+///                            "type": "number"
+///                          },
+///                          "x": {
+///                            "type": "number"
+///                          },
+///                          "y": {
+///                            "type": "number"
+///                          }
+///                        },
+///                        "additionalProperties": false
+///                      },
+///                      "built": {
+///                        "type": "object",
+///                        "required": [
+///                          "h",
+///                          "w",
+///                          "x",
+///                          "y"
+///                        ],
+///                        "properties": {
+///                          "h": {
+///                            "type": "number"
+///                          },
+///                          "w": {
+///                            "type": "number"
+///                          },
+///                          "x": {
+///                            "type": "number"
+///                          },
+///                          "y": {
+///                            "type": "number"
+///                          }
+///                        },
+///                        "additionalProperties": false
+///                      }
+///                    },
+///                    "additionalProperties": false
+///                  },
+///                  "selector": {
+///                    "type": "string",
+///                    "maxLength": 500
+///                  }
+///                },
+///                "additionalProperties": false
+///              },
+///              {
+///                "type": "object",
+///                "required": [
+///                  "actual",
+///                  "expected",
+///                  "key",
+///                  "kind",
+///                  "selector"
+///                ],
+///                "properties": {
+///                  "actual": {
+///                    "type": "string",
+///                    "maxLength": 500
+///                  },
+///                  "expected": {
+///                    "type": "string",
+///                    "maxLength": 500
+///                  },
+///                  "key": {
+///                    "type": "string",
+///                    "maxLength": 500
+///                  },
+///                  "kind": {
+///                    "type": "string",
+///                    "const": "text"
+///                  },
+///                  "rects": {
+///                    "type": "object",
+///                    "properties": {
+///                      "board": {
+///                        "type": "object",
+///                        "required": [
+///                          "h",
+///                          "w",
+///                          "x",
+///                          "y"
+///                        ],
+///                        "properties": {
+///                          "h": {
+///                            "type": "number"
+///                          },
+///                          "w": {
+///                            "type": "number"
+///                          },
+///                          "x": {
+///                            "type": "number"
+///                          },
+///                          "y": {
+///                            "type": "number"
+///                          }
+///                        },
+///                        "additionalProperties": false
+///                      },
+///                      "built": {
+///                        "type": "object",
+///                        "required": [
+///                          "h",
+///                          "w",
+///                          "x",
+///                          "y"
+///                        ],
+///                        "properties": {
+///                          "h": {
+///                            "type": "number"
+///                          },
+///                          "w": {
+///                            "type": "number"
+///                          },
+///                          "x": {
+///                            "type": "number"
+///                          },
+///                          "y": {
+///                            "type": "number"
+///                          }
+///                        },
+///                        "additionalProperties": false
+///                      }
+///                    },
+///                    "additionalProperties": false
+///                  },
+///                  "selector": {
+///                    "type": "string",
+///                    "maxLength": 500
+///                  }
+///                },
+///                "additionalProperties": false
+///              }
+///            ]
+///          },
+///          "maxItems": 500
+///        },
+///        "omitted": {
+///          "type": "integer",
+///          "maximum": 1000000.0,
+///          "minimum": 1.0
+///        },
+///        "url": {
+///          "type": "string",
+///          "maxLength": 2048
+///        }
+///      },
+///      "additionalProperties": false
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityCanvasVerifyRecordParams {
+    pub board: CapabilityCanvasVerifyRecordParamsBoard,
+    pub result: CapabilityCanvasVerifyRecordParamsResult,
+}
+///`CapabilityCanvasVerifyRecordParamsBoard`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 128,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CapabilityCanvasVerifyRecordParamsBoard(::std::string::String);
+impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsBoard {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsBoard> for ::std::string::String {
+    fn from(value: CapabilityCanvasVerifyRecordParamsBoard) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsBoard {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        validate_string_1(value, Self)
+    }
+}
+impl ::std::convert::TryFrom<&str> for CapabilityCanvasVerifyRecordParamsBoard {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasVerifyRecordParamsBoard {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
+}
+///`CapabilityCanvasVerifyRecordParamsResult`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "required": [
+///    "at",
+///    "board",
+///    "extraElements",
+///    "hash",
+///    "matched",
+///    "mismatches",
+///    "url"
+///  ],
+///  "properties": {
+///    "at": {
+///      "type": "number"
+///    },
+///    "board": {
+///      "type": "string",
+///      "maxLength": 128,
+///      "minLength": 1
+///    },
+///    "extraElements": {
+///      "type": "integer",
+///      "maximum": 1000000.0,
+///      "minimum": 0.0
+///    },
+///    "hash": {
+///      "type": "string",
+///      "pattern": "^[0-9a-f]{64}$"
+///    },
+///    "matched": {
+///      "type": "integer",
+///      "maximum": 100000.0,
+///      "minimum": 0.0
+///    },
+///    "mismatches": {
+///      "type": "array",
+///      "items": {
+///        "oneOf": [
+///          {
+///            "type": "object",
+///            "required": [
+///              "key",
+///              "kind",
+///              "selector"
+///            ],
+///            "properties": {
+///              "key": {
+///                "type": "string",
+///                "maxLength": 500
+///              },
+///              "kind": {
+///                "type": "string",
+///                "const": "missing"
+///              },
+///              "rects": {
+///                "type": "object",
+///                "properties": {
+///                  "board": {
+///                    "type": "object",
+///                    "required": [
+///                      "h",
+///                      "w",
+///                      "x",
+///                      "y"
+///                    ],
+///                    "properties": {
+///                      "h": {
+///                        "type": "number"
+///                      },
+///                      "w": {
+///                        "type": "number"
+///                      },
+///                      "x": {
+///                        "type": "number"
+///                      },
+///                      "y": {
+///                        "type": "number"
+///                      }
+///                    },
+///                    "additionalProperties": false
+///                  },
+///                  "built": {
+///                    "type": "object",
+///                    "required": [
+///                      "h",
+///                      "w",
+///                      "x",
+///                      "y"
+///                    ],
+///                    "properties": {
+///                      "h": {
+///                        "type": "number"
+///                      },
+///                      "w": {
+///                        "type": "number"
+///                      },
+///                      "x": {
+///                        "type": "number"
+///                      },
+///                      "y": {
+///                        "type": "number"
+///                      }
+///                    },
+///                    "additionalProperties": false
+///                  }
+///                },
+///                "additionalProperties": false
+///              },
+///              "selector": {
+///                "type": "string",
+///                "maxLength": 500
+///              }
+///            },
+///            "additionalProperties": false
+///          },
+///          {
+///            "type": "object",
+///            "required": [
+///              "actual",
+///              "expected",
+///              "key",
+///              "kind",
+///              "property",
+///              "selector"
+///            ],
+///            "properties": {
+///              "actual": {
+///                "type": "string",
+///                "maxLength": 500
+///              },
+///              "expected": {
+///                "type": "string",
+///                "maxLength": 500
+///              },
+///              "key": {
+///                "type": "string",
+///                "maxLength": 500
+///              },
+///              "kind": {
+///                "type": "string",
+///                "const": "style"
+///              },
+///              "property": {
+///                "type": "string",
+///                "maxLength": 500
+///              },
+///              "rects": {
+///                "type": "object",
+///                "properties": {
+///                  "board": {
+///                    "type": "object",
+///                    "required": [
+///                      "h",
+///                      "w",
+///                      "x",
+///                      "y"
+///                    ],
+///                    "properties": {
+///                      "h": {
+///                        "type": "number"
+///                      },
+///                      "w": {
+///                        "type": "number"
+///                      },
+///                      "x": {
+///                        "type": "number"
+///                      },
+///                      "y": {
+///                        "type": "number"
+///                      }
+///                    },
+///                    "additionalProperties": false
+///                  },
+///                  "built": {
+///                    "type": "object",
+///                    "required": [
+///                      "h",
+///                      "w",
+///                      "x",
+///                      "y"
+///                    ],
+///                    "properties": {
+///                      "h": {
+///                        "type": "number"
+///                      },
+///                      "w": {
+///                        "type": "number"
+///                      },
+///                      "x": {
+///                        "type": "number"
+///                      },
+///                      "y": {
+///                        "type": "number"
+///                      }
+///                    },
+///                    "additionalProperties": false
+///                  }
+///                },
+///                "additionalProperties": false
+///              },
+///              "selector": {
+///                "type": "string",
+///                "maxLength": 500
+///              }
+///            },
+///            "additionalProperties": false
+///          },
+///          {
+///            "type": "object",
+///            "required": [
+///              "actual",
+///              "expected",
+///              "key",
+///              "kind",
+///              "selector"
+///            ],
+///            "properties": {
+///              "actual": {
+///                "type": "string",
+///                "maxLength": 500
+///              },
+///              "expected": {
+///                "type": "string",
+///                "maxLength": 500
+///              },
+///              "key": {
+///                "type": "string",
+///                "maxLength": 500
+///              },
+///              "kind": {
+///                "type": "string",
+///                "const": "text"
+///              },
+///              "rects": {
+///                "type": "object",
+///                "properties": {
+///                  "board": {
+///                    "type": "object",
+///                    "required": [
+///                      "h",
+///                      "w",
+///                      "x",
+///                      "y"
+///                    ],
+///                    "properties": {
+///                      "h": {
+///                        "type": "number"
+///                      },
+///                      "w": {
+///                        "type": "number"
+///                      },
+///                      "x": {
+///                        "type": "number"
+///                      },
+///                      "y": {
+///                        "type": "number"
+///                      }
+///                    },
+///                    "additionalProperties": false
+///                  },
+///                  "built": {
+///                    "type": "object",
+///                    "required": [
+///                      "h",
+///                      "w",
+///                      "x",
+///                      "y"
+///                    ],
+///                    "properties": {
+///                      "h": {
+///                        "type": "number"
+///                      },
+///                      "w": {
+///                        "type": "number"
+///                      },
+///                      "x": {
+///                        "type": "number"
+///                      },
+///                      "y": {
+///                        "type": "number"
+///                      }
+///                    },
+///                    "additionalProperties": false
+///                  }
+///                },
+///                "additionalProperties": false
+///              },
+///              "selector": {
+///                "type": "string",
+///                "maxLength": 500
+///              }
+///            },
+///            "additionalProperties": false
+///          }
+///        ]
+///      },
+///      "maxItems": 500
+///    },
+///    "omitted": {
+///      "type": "integer",
+///      "maximum": 1000000.0,
+///      "minimum": 1.0
+///    },
+///    "url": {
+///      "type": "string",
+///      "maxLength": 2048
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityCanvasVerifyRecordParamsResult {
+    pub at: f64,
+    pub board: CapabilityCanvasVerifyRecordParamsResultBoard,
+    #[serde(rename = "extraElements")]
+    pub extra_elements: i64,
+    pub hash: CapabilityCanvasVerifyRecordParamsResultHash,
+    pub matched: i64,
+    pub mismatches: ::std::vec::Vec<CapabilityCanvasVerifyRecordParamsResultMismatchesItem>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub omitted: ::std::option::Option<::std::num::NonZeroU64>,
+    pub url: CapabilityCanvasVerifyRecordParamsResultUrl,
+}
+///`CapabilityCanvasVerifyRecordParamsResultBoard`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 128,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CapabilityCanvasVerifyRecordParamsResultBoard(::std::string::String);
+impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultBoard {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultBoard> for ::std::string::String {
+    fn from(value: CapabilityCanvasVerifyRecordParamsResultBoard) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultBoard {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        validate_string_1(value, Self)
+    }
+}
+impl ::std::convert::TryFrom<&str> for CapabilityCanvasVerifyRecordParamsResultBoard {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasVerifyRecordParamsResultBoard {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
+}
+///`CapabilityCanvasVerifyRecordParamsResultHash`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "pattern": "^[0-9a-f]{64}$"
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CapabilityCanvasVerifyRecordParamsResultHash(::std::string::String);
+impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultHash {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultHash> for ::std::string::String {
+    fn from(value: CapabilityCanvasVerifyRecordParamsResultHash) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultHash {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[0-9a-f]{64}$").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for CapabilityCanvasVerifyRecordParamsResultHash {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasVerifyRecordParamsResultHash {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
+}
+///`CapabilityCanvasVerifyRecordParamsResultMismatchesItem`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "oneOf": [
+///    {
+///      "type": "object",
+///      "required": [
+///        "key",
+///        "kind",
+///        "selector"
+///      ],
+///      "properties": {
+///        "key": {
+///          "type": "string",
+///          "maxLength": 500
+///        },
+///        "kind": {
+///          "type": "string",
+///          "const": "missing"
+///        },
+///        "rects": {
+///          "type": "object",
+///          "properties": {
+///            "board": {
+///              "type": "object",
+///              "required": [
+///                "h",
+///                "w",
+///                "x",
+///                "y"
+///              ],
+///              "properties": {
+///                "h": {
+///                  "type": "number"
+///                },
+///                "w": {
+///                  "type": "number"
+///                },
+///                "x": {
+///                  "type": "number"
+///                },
+///                "y": {
+///                  "type": "number"
+///                }
+///              },
+///              "additionalProperties": false
+///            },
+///            "built": {
+///              "type": "object",
+///              "required": [
+///                "h",
+///                "w",
+///                "x",
+///                "y"
+///              ],
+///              "properties": {
+///                "h": {
+///                  "type": "number"
+///                },
+///                "w": {
+///                  "type": "number"
+///                },
+///                "x": {
+///                  "type": "number"
+///                },
+///                "y": {
+///                  "type": "number"
+///                }
+///              },
+///              "additionalProperties": false
+///            }
+///          },
+///          "additionalProperties": false
+///        },
+///        "selector": {
+///          "type": "string",
+///          "maxLength": 500
+///        }
+///      },
+///      "additionalProperties": false
+///    },
+///    {
+///      "type": "object",
+///      "required": [
+///        "actual",
+///        "expected",
+///        "key",
+///        "kind",
+///        "property",
+///        "selector"
+///      ],
+///      "properties": {
+///        "actual": {
+///          "type": "string",
+///          "maxLength": 500
+///        },
+///        "expected": {
+///          "type": "string",
+///          "maxLength": 500
+///        },
+///        "key": {
+///          "type": "string",
+///          "maxLength": 500
+///        },
+///        "kind": {
+///          "type": "string",
+///          "const": "style"
+///        },
+///        "property": {
+///          "type": "string",
+///          "maxLength": 500
+///        },
+///        "rects": {
+///          "type": "object",
+///          "properties": {
+///            "board": {
+///              "type": "object",
+///              "required": [
+///                "h",
+///                "w",
+///                "x",
+///                "y"
+///              ],
+///              "properties": {
+///                "h": {
+///                  "type": "number"
+///                },
+///                "w": {
+///                  "type": "number"
+///                },
+///                "x": {
+///                  "type": "number"
+///                },
+///                "y": {
+///                  "type": "number"
+///                }
+///              },
+///              "additionalProperties": false
+///            },
+///            "built": {
+///              "type": "object",
+///              "required": [
+///                "h",
+///                "w",
+///                "x",
+///                "y"
+///              ],
+///              "properties": {
+///                "h": {
+///                  "type": "number"
+///                },
+///                "w": {
+///                  "type": "number"
+///                },
+///                "x": {
+///                  "type": "number"
+///                },
+///                "y": {
+///                  "type": "number"
+///                }
+///              },
+///              "additionalProperties": false
+///            }
+///          },
+///          "additionalProperties": false
+///        },
+///        "selector": {
+///          "type": "string",
+///          "maxLength": 500
+///        }
+///      },
+///      "additionalProperties": false
+///    },
+///    {
+///      "type": "object",
+///      "required": [
+///        "actual",
+///        "expected",
+///        "key",
+///        "kind",
+///        "selector"
+///      ],
+///      "properties": {
+///        "actual": {
+///          "type": "string",
+///          "maxLength": 500
+///        },
+///        "expected": {
+///          "type": "string",
+///          "maxLength": 500
+///        },
+///        "key": {
+///          "type": "string",
+///          "maxLength": 500
+///        },
+///        "kind": {
+///          "type": "string",
+///          "const": "text"
+///        },
+///        "rects": {
+///          "type": "object",
+///          "properties": {
+///            "board": {
+///              "type": "object",
+///              "required": [
+///                "h",
+///                "w",
+///                "x",
+///                "y"
+///              ],
+///              "properties": {
+///                "h": {
+///                  "type": "number"
+///                },
+///                "w": {
+///                  "type": "number"
+///                },
+///                "x": {
+///                  "type": "number"
+///                },
+///                "y": {
+///                  "type": "number"
+///                }
+///              },
+///              "additionalProperties": false
+///            },
+///            "built": {
+///              "type": "object",
+///              "required": [
+///                "h",
+///                "w",
+///                "x",
+///                "y"
+///              ],
+///              "properties": {
+///                "h": {
+///                  "type": "number"
+///                },
+///                "w": {
+///                  "type": "number"
+///                },
+///                "x": {
+///                  "type": "number"
+///                },
+///                "y": {
+///                  "type": "number"
+///                }
+///              },
+///              "additionalProperties": false
+///            }
+///          },
+///          "additionalProperties": false
+///        },
+///        "selector": {
+///          "type": "string",
+///          "maxLength": 500
+///        }
+///      },
+///      "additionalProperties": false
+///    }
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum CapabilityCanvasVerifyRecordParamsResultMismatchesItem {
+    #[serde(rename = "missing")]
+    Missing {
+        key: CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        rects: ::std::option::Option<CapabilityCanvasVerifyRecordParamsResultMismatchesItemRects>,
+        selector: CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector,
+    },
+    #[serde(rename = "style")]
+    Style {
+        actual: CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual,
+        expected: CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected,
+        key: CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey,
+        property: CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        rects: ::std::option::Option<CapabilityCanvasVerifyRecordParamsResultMismatchesItemRects>,
+        selector: CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector,
+    },
+    #[serde(rename = "text")]
+    Text {
+        actual: CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual,
+        expected: CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected,
+        key: CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        rects: ::std::option::Option<CapabilityCanvasVerifyRecordParamsResultMismatchesItemRects>,
+        selector: CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector,
+    },
+}
+impl ::std::convert::From<&Self> for CapabilityCanvasVerifyRecordParamsResultMismatchesItem {
+    fn from(value: &CapabilityCanvasVerifyRecordParamsResultMismatchesItem) -> Self {
+        value.clone()
+    }
+}
+///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 500
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual(::std::string::String);
+impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual>
+    for ::std::string::String
+{
+    fn from(value: CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        validate_string_5(value, Self)
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
+}
+///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 500
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected(::std::string::String);
+impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected>
+    for ::std::string::String
+{
+    fn from(value: CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        validate_string_5(value, Self)
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
+}
+///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 500
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey(::std::string::String);
+impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey>
+    for ::std::string::String
+{
+    fn from(value: CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        validate_string_5(value, Self)
+    }
+}
+impl ::std::convert::TryFrom<&str> for CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
+}
+///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 500
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty(::std::string::String);
+impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty>
+    for ::std::string::String
+{
+    fn from(value: CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        validate_string_5(value, Self)
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
+}
+///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemRects`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "properties": {
+///    "board": {
+///      "type": "object",
+///      "required": [
+///        "h",
+///        "w",
+///        "x",
+///        "y"
+///      ],
+///      "properties": {
+///        "h": {
+///          "type": "number"
+///        },
+///        "w": {
+///          "type": "number"
+///        },
+///        "x": {
+///          "type": "number"
+///        },
+///        "y": {
+///          "type": "number"
+///        }
+///      },
+///      "additionalProperties": false
+///    },
+///    "built": {
+///      "type": "object",
+///      "required": [
+///        "h",
+///        "w",
+///        "x",
+///        "y"
+///      ],
+///      "properties": {
+///        "h": {
+///          "type": "number"
+///        },
+///        "w": {
+///          "type": "number"
+///        },
+///        "x": {
+///          "type": "number"
+///        },
+///        "y": {
+///          "type": "number"
+///        }
+///      },
+///      "additionalProperties": false
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemRects {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub board:
+        ::std::option::Option<CapabilityCanvasVerifyRecordParamsResultMismatchesItemRectsBoard>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub built:
+        ::std::option::Option<CapabilityCanvasVerifyRecordParamsResultMismatchesItemRectsBuilt>,
+}
+impl ::std::default::Default for CapabilityCanvasVerifyRecordParamsResultMismatchesItemRects {
+    fn default() -> Self {
+        Self {
+            board: Default::default(),
+            built: Default::default(),
+        }
+    }
+}
+///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemRectsBoard`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "required": [
+///    "h",
+///    "w",
+///    "x",
+///    "y"
+///  ],
+///  "properties": {
+///    "h": {
+///      "type": "number"
+///    },
+///    "w": {
+///      "type": "number"
+///    },
+///    "x": {
+///      "type": "number"
+///    },
+///    "y": {
+///      "type": "number"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemRectsBoard {
+    pub h: f64,
+    pub w: f64,
+    pub x: f64,
+    pub y: f64,
+}
+///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemRectsBuilt`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "required": [
+///    "h",
+///    "w",
+///    "x",
+///    "y"
+///  ],
+///  "properties": {
+///    "h": {
+///      "type": "number"
+///    },
+///    "w": {
+///      "type": "number"
+///    },
+///    "x": {
+///      "type": "number"
+///    },
+///    "y": {
+///      "type": "number"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemRectsBuilt {
+    pub h: f64,
+    pub w: f64,
+    pub x: f64,
+    pub y: f64,
+}
+///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 500
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector(::std::string::String);
+impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector>
+    for ::std::string::String
+{
+    fn from(value: CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        validate_string_5(value, Self)
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
+}
+///`CapabilityCanvasVerifyRecordParamsResultUrl`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 2048
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CapabilityCanvasVerifyRecordParamsResultUrl(::std::string::String);
+impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultUrl {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultUrl> for ::std::string::String {
+    fn from(value: CapabilityCanvasVerifyRecordParamsResultUrl) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 2048usize {
+            return Err("longer than 2048 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for CapabilityCanvasVerifyRecordParamsResultUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasVerifyRecordParamsResultUrl {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        deserialize_validated_string(deserializer)
+    }
+}
+///`CapabilityCanvasVerifyRecordResult`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "required": [
+///    "ok"
+///  ],
+///  "properties": {
+///    "ok": {
+///      "type": "boolean",
+///      "const": true
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityCanvasVerifyRecordResult {
+    pub ok: bool,
+}
 ///`CapabilityFsTreeListParams`
 ///
 /// <details><summary>JSON schema</summary>
@@ -1618,7 +3536,7 @@ impl ::std::convert::From<CapabilityFsTreeListParamsTree> for ::std::string::Str
 impl ::std::str::FromStr for CapabilityFsTreeListParamsTree {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_6(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsTreeListParamsTree {
@@ -2013,7 +3931,7 @@ impl ::std::convert::From<CapabilityFsTreeReadParamsTree> for ::std::string::Str
 impl ::std::str::FromStr for CapabilityFsTreeReadParamsTree {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_6(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsTreeReadParamsTree {
@@ -2422,7 +4340,7 @@ impl ::std::convert::From<CapabilityFsTreeRootsResultTreesItemTree> for ::std::s
 impl ::std::str::FromStr for CapabilityFsTreeRootsResultTreesItemTree {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_6(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsTreeRootsResultTreesItemTree {
@@ -2599,7 +4517,7 @@ impl ::std::convert::From<CapabilityFsTreeWriteParamsTree> for ::std::string::St
 impl ::std::str::FromStr for CapabilityFsTreeWriteParamsTree {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_6(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsTreeWriteParamsTree {
@@ -3083,7 +5001,7 @@ impl ::std::convert::From<CommandRunParamsPluginContributionName> for ::std::str
 impl ::std::str::FromStr for CommandRunParamsPluginContributionName {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_6(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CommandRunParamsPluginContributionName {
@@ -3660,7 +5578,7 @@ impl ::std::convert::From<McpToolCallParamsPluginContributionName> for ::std::st
 impl ::std::str::FromStr for McpToolCallParamsPluginContributionName {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_6(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for McpToolCallParamsPluginContributionName {
@@ -3967,6 +5885,15 @@ fn validate_string_5<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
+    if value.chars().count() > 500usize {
+        return Err("longer than 500 characters".into());
+    }
+    Ok(construct(value.to_string()))
+}
+fn validate_string_6<T>(
+    value: &str,
+    construct: impl FnOnce(::std::string::String) -> T,
+) -> ::std::result::Result<T, self::error::ConversionError> {
     if value.chars().count() > 64usize {
         return Err("longer than 64 characters".into());
     }
@@ -3975,7 +5902,7 @@ fn validate_string_5<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_6<T>(
+fn validate_string_7<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {

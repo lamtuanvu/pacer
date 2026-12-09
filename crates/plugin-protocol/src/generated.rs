@@ -86,7 +86,7 @@ impl ::std::convert::From<CallMetadataCapabilityCall> for ::std::string::String 
 impl ::std::str::FromStr for CallMetadataCapabilityCall {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CallMetadataCapabilityCall {
@@ -102,1921 +102,6 @@ impl<'de> ::serde::Deserialize<'de> for CallMetadataCapabilityCall {
     {
         deserialize_validated_string(deserializer)
     }
-}
-///`CapabilityCanvasUrlReportParams`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "object",
-///  "required": [
-///    "board",
-///    "theme",
-///    "url",
-///    "viewport"
-///  ],
-///  "properties": {
-///    "board": {
-///      "type": "string",
-///      "maxLength": 128,
-///      "minLength": 1
-///    },
-///    "theme": {
-///      "type": "string",
-///      "enum": [
-///        "light",
-///        "dark"
-///      ]
-///    },
-///    "url": {
-///      "type": "string",
-///      "maxLength": 2048,
-///      "minLength": 1
-///    },
-///    "viewport": {
-///      "type": "object",
-///      "required": [
-///        "h",
-///        "w"
-///      ],
-///      "properties": {
-///        "h": {
-///          "type": "integer",
-///          "maximum": 8000.0,
-///          "minimum": 1.0
-///        },
-///        "w": {
-///          "type": "integer",
-///          "maximum": 8000.0,
-///          "minimum": 1.0
-///        }
-///      },
-///      "additionalProperties": false
-///    }
-///  },
-///  "additionalProperties": false
-///}
-/// ```
-/// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct CapabilityCanvasUrlReportParams {
-    pub board: CapabilityCanvasUrlReportParamsBoard,
-    pub theme: CapabilityCanvasUrlReportParamsTheme,
-    pub url: CapabilityCanvasUrlReportParamsUrl,
-    pub viewport: CapabilityCanvasUrlReportParamsViewport,
-}
-///`CapabilityCanvasUrlReportParamsBoard`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "string",
-///  "maxLength": 128,
-///  "minLength": 1
-///}
-/// ```
-/// </details>
-#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct CapabilityCanvasUrlReportParamsBoard(::std::string::String);
-impl ::std::ops::Deref for CapabilityCanvasUrlReportParamsBoard {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<CapabilityCanvasUrlReportParamsBoard> for ::std::string::String {
-    fn from(value: CapabilityCanvasUrlReportParamsBoard) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for CapabilityCanvasUrlReportParamsBoard {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_2(value, Self)
-    }
-}
-impl ::std::convert::TryFrom<&str> for CapabilityCanvasUrlReportParamsBoard {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasUrlReportParamsBoard {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        deserialize_validated_string(deserializer)
-    }
-}
-///`CapabilityCanvasUrlReportParamsTheme`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "string",
-///  "enum": [
-///    "light",
-///    "dark"
-///  ]
-///}
-/// ```
-/// </details>
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum CapabilityCanvasUrlReportParamsTheme {
-    #[serde(rename = "light")]
-    Light,
-    #[serde(rename = "dark")]
-    Dark,
-}
-impl ::std::convert::From<&Self> for CapabilityCanvasUrlReportParamsTheme {
-    fn from(value: &CapabilityCanvasUrlReportParamsTheme) -> Self {
-        value.clone()
-    }
-}
-impl ::std::fmt::Display for CapabilityCanvasUrlReportParamsTheme {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::Light => f.write_str("light"),
-            Self::Dark => f.write_str("dark"),
-        }
-    }
-}
-impl ::std::str::FromStr for CapabilityCanvasUrlReportParamsTheme {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "light" => Ok(Self::Light),
-            "dark" => Ok(Self::Dark),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for CapabilityCanvasUrlReportParamsTheme {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-///`CapabilityCanvasUrlReportParamsUrl`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "string",
-///  "maxLength": 2048,
-///  "minLength": 1
-///}
-/// ```
-/// </details>
-#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct CapabilityCanvasUrlReportParamsUrl(::std::string::String);
-impl ::std::ops::Deref for CapabilityCanvasUrlReportParamsUrl {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<CapabilityCanvasUrlReportParamsUrl> for ::std::string::String {
-    fn from(value: CapabilityCanvasUrlReportParamsUrl) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for CapabilityCanvasUrlReportParamsUrl {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 2048usize {
-            return Err("longer than 2048 characters".into());
-        }
-        if value.chars().count() < 1usize {
-            return Err("shorter than 1 characters".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<&str> for CapabilityCanvasUrlReportParamsUrl {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasUrlReportParamsUrl {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        deserialize_validated_string(deserializer)
-    }
-}
-///`CapabilityCanvasUrlReportParamsViewport`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "object",
-///  "required": [
-///    "h",
-///    "w"
-///  ],
-///  "properties": {
-///    "h": {
-///      "type": "integer",
-///      "maximum": 8000.0,
-///      "minimum": 1.0
-///    },
-///    "w": {
-///      "type": "integer",
-///      "maximum": 8000.0,
-///      "minimum": 1.0
-///    }
-///  },
-///  "additionalProperties": false
-///}
-/// ```
-/// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct CapabilityCanvasUrlReportParamsViewport {
-    pub h: ::std::num::NonZeroU64,
-    pub w: ::std::num::NonZeroU64,
-}
-///`CapabilityCanvasUrlReportResult`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "object",
-///  "required": [
-///    "boardScreenshot",
-///    "boardScreenshotWhy",
-///    "elements",
-///    "hash",
-///    "report",
-///    "screenshot",
-///    "truncated"
-///  ],
-///  "properties": {
-///    "boardScreenshot": {
-///      "type": [
-///        "string",
-///        "null"
-///      ]
-///    },
-///    "boardScreenshotWhy": {
-///      "type": [
-///        "string",
-///        "null"
-///      ]
-///    },
-///    "elements": {
-///      "type": "integer",
-///      "maximum": 9007199254740991.0,
-///      "minimum": 0.0
-///    },
-///    "hash": {
-///      "type": "string"
-///    },
-///    "report": {
-///      "type": "string",
-///      "const": "report.json"
-///    },
-///    "screenshot": {
-///      "type": [
-///        "string",
-///        "null"
-///      ]
-///    },
-///    "truncated": {
-///      "type": "boolean"
-///    }
-///  },
-///  "additionalProperties": false
-///}
-/// ```
-/// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct CapabilityCanvasUrlReportResult {
-    #[serde(rename = "boardScreenshot")]
-    pub board_screenshot: ::std::option::Option<::std::string::String>,
-    #[serde(rename = "boardScreenshotWhy")]
-    pub board_screenshot_why: ::std::option::Option<::std::string::String>,
-    pub elements: i64,
-    pub hash: ::std::string::String,
-    pub report: ::std::string::String,
-    pub screenshot: ::std::option::Option<::std::string::String>,
-    pub truncated: bool,
-}
-///`CapabilityCanvasVerifyRecordParams`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "object",
-///  "required": [
-///    "board",
-///    "result"
-///  ],
-///  "properties": {
-///    "board": {
-///      "type": "string",
-///      "maxLength": 128,
-///      "minLength": 1
-///    },
-///    "result": {
-///      "type": "object",
-///      "required": [
-///        "at",
-///        "board",
-///        "extraElements",
-///        "hash",
-///        "matched",
-///        "mismatches",
-///        "url"
-///      ],
-///      "properties": {
-///        "at": {
-///          "type": "number"
-///        },
-///        "board": {
-///          "type": "string",
-///          "maxLength": 128,
-///          "minLength": 1
-///        },
-///        "extraElements": {
-///          "type": "integer",
-///          "maximum": 1000000.0,
-///          "minimum": 0.0
-///        },
-///        "hash": {
-///          "type": "string",
-///          "pattern": "^[0-9a-f]{64}$"
-///        },
-///        "matched": {
-///          "type": "integer",
-///          "maximum": 100000.0,
-///          "minimum": 0.0
-///        },
-///        "mismatches": {
-///          "type": "array",
-///          "items": {
-///            "oneOf": [
-///              {
-///                "type": "object",
-///                "required": [
-///                  "key",
-///                  "kind",
-///                  "selector"
-///                ],
-///                "properties": {
-///                  "key": {
-///                    "type": "string",
-///                    "maxLength": 500
-///                  },
-///                  "kind": {
-///                    "type": "string",
-///                    "const": "missing"
-///                  },
-///                  "rects": {
-///                    "type": "object",
-///                    "properties": {
-///                      "board": {
-///                        "type": "object",
-///                        "required": [
-///                          "h",
-///                          "w",
-///                          "x",
-///                          "y"
-///                        ],
-///                        "properties": {
-///                          "h": {
-///                            "type": "number"
-///                          },
-///                          "w": {
-///                            "type": "number"
-///                          },
-///                          "x": {
-///                            "type": "number"
-///                          },
-///                          "y": {
-///                            "type": "number"
-///                          }
-///                        },
-///                        "additionalProperties": false
-///                      },
-///                      "built": {
-///                        "type": "object",
-///                        "required": [
-///                          "h",
-///                          "w",
-///                          "x",
-///                          "y"
-///                        ],
-///                        "properties": {
-///                          "h": {
-///                            "type": "number"
-///                          },
-///                          "w": {
-///                            "type": "number"
-///                          },
-///                          "x": {
-///                            "type": "number"
-///                          },
-///                          "y": {
-///                            "type": "number"
-///                          }
-///                        },
-///                        "additionalProperties": false
-///                      }
-///                    },
-///                    "additionalProperties": false
-///                  },
-///                  "selector": {
-///                    "type": "string",
-///                    "maxLength": 500
-///                  }
-///                },
-///                "additionalProperties": false
-///              },
-///              {
-///                "type": "object",
-///                "required": [
-///                  "actual",
-///                  "expected",
-///                  "key",
-///                  "kind",
-///                  "property",
-///                  "selector"
-///                ],
-///                "properties": {
-///                  "actual": {
-///                    "type": "string",
-///                    "maxLength": 500
-///                  },
-///                  "expected": {
-///                    "type": "string",
-///                    "maxLength": 500
-///                  },
-///                  "key": {
-///                    "type": "string",
-///                    "maxLength": 500
-///                  },
-///                  "kind": {
-///                    "type": "string",
-///                    "const": "style"
-///                  },
-///                  "property": {
-///                    "type": "string",
-///                    "maxLength": 500
-///                  },
-///                  "rects": {
-///                    "type": "object",
-///                    "properties": {
-///                      "board": {
-///                        "type": "object",
-///                        "required": [
-///                          "h",
-///                          "w",
-///                          "x",
-///                          "y"
-///                        ],
-///                        "properties": {
-///                          "h": {
-///                            "type": "number"
-///                          },
-///                          "w": {
-///                            "type": "number"
-///                          },
-///                          "x": {
-///                            "type": "number"
-///                          },
-///                          "y": {
-///                            "type": "number"
-///                          }
-///                        },
-///                        "additionalProperties": false
-///                      },
-///                      "built": {
-///                        "type": "object",
-///                        "required": [
-///                          "h",
-///                          "w",
-///                          "x",
-///                          "y"
-///                        ],
-///                        "properties": {
-///                          "h": {
-///                            "type": "number"
-///                          },
-///                          "w": {
-///                            "type": "number"
-///                          },
-///                          "x": {
-///                            "type": "number"
-///                          },
-///                          "y": {
-///                            "type": "number"
-///                          }
-///                        },
-///                        "additionalProperties": false
-///                      }
-///                    },
-///                    "additionalProperties": false
-///                  },
-///                  "selector": {
-///                    "type": "string",
-///                    "maxLength": 500
-///                  }
-///                },
-///                "additionalProperties": false
-///              },
-///              {
-///                "type": "object",
-///                "required": [
-///                  "actual",
-///                  "expected",
-///                  "key",
-///                  "kind",
-///                  "selector"
-///                ],
-///                "properties": {
-///                  "actual": {
-///                    "type": "string",
-///                    "maxLength": 500
-///                  },
-///                  "expected": {
-///                    "type": "string",
-///                    "maxLength": 500
-///                  },
-///                  "key": {
-///                    "type": "string",
-///                    "maxLength": 500
-///                  },
-///                  "kind": {
-///                    "type": "string",
-///                    "const": "text"
-///                  },
-///                  "rects": {
-///                    "type": "object",
-///                    "properties": {
-///                      "board": {
-///                        "type": "object",
-///                        "required": [
-///                          "h",
-///                          "w",
-///                          "x",
-///                          "y"
-///                        ],
-///                        "properties": {
-///                          "h": {
-///                            "type": "number"
-///                          },
-///                          "w": {
-///                            "type": "number"
-///                          },
-///                          "x": {
-///                            "type": "number"
-///                          },
-///                          "y": {
-///                            "type": "number"
-///                          }
-///                        },
-///                        "additionalProperties": false
-///                      },
-///                      "built": {
-///                        "type": "object",
-///                        "required": [
-///                          "h",
-///                          "w",
-///                          "x",
-///                          "y"
-///                        ],
-///                        "properties": {
-///                          "h": {
-///                            "type": "number"
-///                          },
-///                          "w": {
-///                            "type": "number"
-///                          },
-///                          "x": {
-///                            "type": "number"
-///                          },
-///                          "y": {
-///                            "type": "number"
-///                          }
-///                        },
-///                        "additionalProperties": false
-///                      }
-///                    },
-///                    "additionalProperties": false
-///                  },
-///                  "selector": {
-///                    "type": "string",
-///                    "maxLength": 500
-///                  }
-///                },
-///                "additionalProperties": false
-///              }
-///            ]
-///          },
-///          "maxItems": 500
-///        },
-///        "omitted": {
-///          "type": "integer",
-///          "maximum": 1000000.0,
-///          "minimum": 1.0
-///        },
-///        "url": {
-///          "type": "string",
-///          "maxLength": 2048
-///        }
-///      },
-///      "additionalProperties": false
-///    }
-///  },
-///  "additionalProperties": false
-///}
-/// ```
-/// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct CapabilityCanvasVerifyRecordParams {
-    pub board: CapabilityCanvasVerifyRecordParamsBoard,
-    pub result: CapabilityCanvasVerifyRecordParamsResult,
-}
-///`CapabilityCanvasVerifyRecordParamsBoard`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "string",
-///  "maxLength": 128,
-///  "minLength": 1
-///}
-/// ```
-/// </details>
-#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct CapabilityCanvasVerifyRecordParamsBoard(::std::string::String);
-impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsBoard {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsBoard> for ::std::string::String {
-    fn from(value: CapabilityCanvasVerifyRecordParamsBoard) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsBoard {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_2(value, Self)
-    }
-}
-impl ::std::convert::TryFrom<&str> for CapabilityCanvasVerifyRecordParamsBoard {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasVerifyRecordParamsBoard {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        deserialize_validated_string(deserializer)
-    }
-}
-///`CapabilityCanvasVerifyRecordParamsResult`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "object",
-///  "required": [
-///    "at",
-///    "board",
-///    "extraElements",
-///    "hash",
-///    "matched",
-///    "mismatches",
-///    "url"
-///  ],
-///  "properties": {
-///    "at": {
-///      "type": "number"
-///    },
-///    "board": {
-///      "type": "string",
-///      "maxLength": 128,
-///      "minLength": 1
-///    },
-///    "extraElements": {
-///      "type": "integer",
-///      "maximum": 1000000.0,
-///      "minimum": 0.0
-///    },
-///    "hash": {
-///      "type": "string",
-///      "pattern": "^[0-9a-f]{64}$"
-///    },
-///    "matched": {
-///      "type": "integer",
-///      "maximum": 100000.0,
-///      "minimum": 0.0
-///    },
-///    "mismatches": {
-///      "type": "array",
-///      "items": {
-///        "oneOf": [
-///          {
-///            "type": "object",
-///            "required": [
-///              "key",
-///              "kind",
-///              "selector"
-///            ],
-///            "properties": {
-///              "key": {
-///                "type": "string",
-///                "maxLength": 500
-///              },
-///              "kind": {
-///                "type": "string",
-///                "const": "missing"
-///              },
-///              "rects": {
-///                "type": "object",
-///                "properties": {
-///                  "board": {
-///                    "type": "object",
-///                    "required": [
-///                      "h",
-///                      "w",
-///                      "x",
-///                      "y"
-///                    ],
-///                    "properties": {
-///                      "h": {
-///                        "type": "number"
-///                      },
-///                      "w": {
-///                        "type": "number"
-///                      },
-///                      "x": {
-///                        "type": "number"
-///                      },
-///                      "y": {
-///                        "type": "number"
-///                      }
-///                    },
-///                    "additionalProperties": false
-///                  },
-///                  "built": {
-///                    "type": "object",
-///                    "required": [
-///                      "h",
-///                      "w",
-///                      "x",
-///                      "y"
-///                    ],
-///                    "properties": {
-///                      "h": {
-///                        "type": "number"
-///                      },
-///                      "w": {
-///                        "type": "number"
-///                      },
-///                      "x": {
-///                        "type": "number"
-///                      },
-///                      "y": {
-///                        "type": "number"
-///                      }
-///                    },
-///                    "additionalProperties": false
-///                  }
-///                },
-///                "additionalProperties": false
-///              },
-///              "selector": {
-///                "type": "string",
-///                "maxLength": 500
-///              }
-///            },
-///            "additionalProperties": false
-///          },
-///          {
-///            "type": "object",
-///            "required": [
-///              "actual",
-///              "expected",
-///              "key",
-///              "kind",
-///              "property",
-///              "selector"
-///            ],
-///            "properties": {
-///              "actual": {
-///                "type": "string",
-///                "maxLength": 500
-///              },
-///              "expected": {
-///                "type": "string",
-///                "maxLength": 500
-///              },
-///              "key": {
-///                "type": "string",
-///                "maxLength": 500
-///              },
-///              "kind": {
-///                "type": "string",
-///                "const": "style"
-///              },
-///              "property": {
-///                "type": "string",
-///                "maxLength": 500
-///              },
-///              "rects": {
-///                "type": "object",
-///                "properties": {
-///                  "board": {
-///                    "type": "object",
-///                    "required": [
-///                      "h",
-///                      "w",
-///                      "x",
-///                      "y"
-///                    ],
-///                    "properties": {
-///                      "h": {
-///                        "type": "number"
-///                      },
-///                      "w": {
-///                        "type": "number"
-///                      },
-///                      "x": {
-///                        "type": "number"
-///                      },
-///                      "y": {
-///                        "type": "number"
-///                      }
-///                    },
-///                    "additionalProperties": false
-///                  },
-///                  "built": {
-///                    "type": "object",
-///                    "required": [
-///                      "h",
-///                      "w",
-///                      "x",
-///                      "y"
-///                    ],
-///                    "properties": {
-///                      "h": {
-///                        "type": "number"
-///                      },
-///                      "w": {
-///                        "type": "number"
-///                      },
-///                      "x": {
-///                        "type": "number"
-///                      },
-///                      "y": {
-///                        "type": "number"
-///                      }
-///                    },
-///                    "additionalProperties": false
-///                  }
-///                },
-///                "additionalProperties": false
-///              },
-///              "selector": {
-///                "type": "string",
-///                "maxLength": 500
-///              }
-///            },
-///            "additionalProperties": false
-///          },
-///          {
-///            "type": "object",
-///            "required": [
-///              "actual",
-///              "expected",
-///              "key",
-///              "kind",
-///              "selector"
-///            ],
-///            "properties": {
-///              "actual": {
-///                "type": "string",
-///                "maxLength": 500
-///              },
-///              "expected": {
-///                "type": "string",
-///                "maxLength": 500
-///              },
-///              "key": {
-///                "type": "string",
-///                "maxLength": 500
-///              },
-///              "kind": {
-///                "type": "string",
-///                "const": "text"
-///              },
-///              "rects": {
-///                "type": "object",
-///                "properties": {
-///                  "board": {
-///                    "type": "object",
-///                    "required": [
-///                      "h",
-///                      "w",
-///                      "x",
-///                      "y"
-///                    ],
-///                    "properties": {
-///                      "h": {
-///                        "type": "number"
-///                      },
-///                      "w": {
-///                        "type": "number"
-///                      },
-///                      "x": {
-///                        "type": "number"
-///                      },
-///                      "y": {
-///                        "type": "number"
-///                      }
-///                    },
-///                    "additionalProperties": false
-///                  },
-///                  "built": {
-///                    "type": "object",
-///                    "required": [
-///                      "h",
-///                      "w",
-///                      "x",
-///                      "y"
-///                    ],
-///                    "properties": {
-///                      "h": {
-///                        "type": "number"
-///                      },
-///                      "w": {
-///                        "type": "number"
-///                      },
-///                      "x": {
-///                        "type": "number"
-///                      },
-///                      "y": {
-///                        "type": "number"
-///                      }
-///                    },
-///                    "additionalProperties": false
-///                  }
-///                },
-///                "additionalProperties": false
-///              },
-///              "selector": {
-///                "type": "string",
-///                "maxLength": 500
-///              }
-///            },
-///            "additionalProperties": false
-///          }
-///        ]
-///      },
-///      "maxItems": 500
-///    },
-///    "omitted": {
-///      "type": "integer",
-///      "maximum": 1000000.0,
-///      "minimum": 1.0
-///    },
-///    "url": {
-///      "type": "string",
-///      "maxLength": 2048
-///    }
-///  },
-///  "additionalProperties": false
-///}
-/// ```
-/// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct CapabilityCanvasVerifyRecordParamsResult {
-    pub at: f64,
-    pub board: CapabilityCanvasVerifyRecordParamsResultBoard,
-    #[serde(rename = "extraElements")]
-    pub extra_elements: i64,
-    pub hash: CapabilityCanvasVerifyRecordParamsResultHash,
-    pub matched: i64,
-    pub mismatches: ::std::vec::Vec<CapabilityCanvasVerifyRecordParamsResultMismatchesItem>,
-    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-    pub omitted: ::std::option::Option<::std::num::NonZeroU64>,
-    pub url: CapabilityCanvasVerifyRecordParamsResultUrl,
-}
-///`CapabilityCanvasVerifyRecordParamsResultBoard`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "string",
-///  "maxLength": 128,
-///  "minLength": 1
-///}
-/// ```
-/// </details>
-#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct CapabilityCanvasVerifyRecordParamsResultBoard(::std::string::String);
-impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultBoard {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultBoard> for ::std::string::String {
-    fn from(value: CapabilityCanvasVerifyRecordParamsResultBoard) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultBoard {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_2(value, Self)
-    }
-}
-impl ::std::convert::TryFrom<&str> for CapabilityCanvasVerifyRecordParamsResultBoard {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasVerifyRecordParamsResultBoard {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        deserialize_validated_string(deserializer)
-    }
-}
-///`CapabilityCanvasVerifyRecordParamsResultHash`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "string",
-///  "pattern": "^[0-9a-f]{64}$"
-///}
-/// ```
-/// </details>
-#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct CapabilityCanvasVerifyRecordParamsResultHash(::std::string::String);
-impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultHash {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultHash> for ::std::string::String {
-    fn from(value: CapabilityCanvasVerifyRecordParamsResultHash) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultHash {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
-            ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[0-9a-f]{64}$").unwrap());
-        if PATTERN.find(value).is_none() {
-            return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<&str> for CapabilityCanvasVerifyRecordParamsResultHash {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasVerifyRecordParamsResultHash {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        deserialize_validated_string(deserializer)
-    }
-}
-///`CapabilityCanvasVerifyRecordParamsResultMismatchesItem`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "oneOf": [
-///    {
-///      "type": "object",
-///      "required": [
-///        "key",
-///        "kind",
-///        "selector"
-///      ],
-///      "properties": {
-///        "key": {
-///          "type": "string",
-///          "maxLength": 500
-///        },
-///        "kind": {
-///          "type": "string",
-///          "const": "missing"
-///        },
-///        "rects": {
-///          "type": "object",
-///          "properties": {
-///            "board": {
-///              "type": "object",
-///              "required": [
-///                "h",
-///                "w",
-///                "x",
-///                "y"
-///              ],
-///              "properties": {
-///                "h": {
-///                  "type": "number"
-///                },
-///                "w": {
-///                  "type": "number"
-///                },
-///                "x": {
-///                  "type": "number"
-///                },
-///                "y": {
-///                  "type": "number"
-///                }
-///              },
-///              "additionalProperties": false
-///            },
-///            "built": {
-///              "type": "object",
-///              "required": [
-///                "h",
-///                "w",
-///                "x",
-///                "y"
-///              ],
-///              "properties": {
-///                "h": {
-///                  "type": "number"
-///                },
-///                "w": {
-///                  "type": "number"
-///                },
-///                "x": {
-///                  "type": "number"
-///                },
-///                "y": {
-///                  "type": "number"
-///                }
-///              },
-///              "additionalProperties": false
-///            }
-///          },
-///          "additionalProperties": false
-///        },
-///        "selector": {
-///          "type": "string",
-///          "maxLength": 500
-///        }
-///      },
-///      "additionalProperties": false
-///    },
-///    {
-///      "type": "object",
-///      "required": [
-///        "actual",
-///        "expected",
-///        "key",
-///        "kind",
-///        "property",
-///        "selector"
-///      ],
-///      "properties": {
-///        "actual": {
-///          "type": "string",
-///          "maxLength": 500
-///        },
-///        "expected": {
-///          "type": "string",
-///          "maxLength": 500
-///        },
-///        "key": {
-///          "type": "string",
-///          "maxLength": 500
-///        },
-///        "kind": {
-///          "type": "string",
-///          "const": "style"
-///        },
-///        "property": {
-///          "type": "string",
-///          "maxLength": 500
-///        },
-///        "rects": {
-///          "type": "object",
-///          "properties": {
-///            "board": {
-///              "type": "object",
-///              "required": [
-///                "h",
-///                "w",
-///                "x",
-///                "y"
-///              ],
-///              "properties": {
-///                "h": {
-///                  "type": "number"
-///                },
-///                "w": {
-///                  "type": "number"
-///                },
-///                "x": {
-///                  "type": "number"
-///                },
-///                "y": {
-///                  "type": "number"
-///                }
-///              },
-///              "additionalProperties": false
-///            },
-///            "built": {
-///              "type": "object",
-///              "required": [
-///                "h",
-///                "w",
-///                "x",
-///                "y"
-///              ],
-///              "properties": {
-///                "h": {
-///                  "type": "number"
-///                },
-///                "w": {
-///                  "type": "number"
-///                },
-///                "x": {
-///                  "type": "number"
-///                },
-///                "y": {
-///                  "type": "number"
-///                }
-///              },
-///              "additionalProperties": false
-///            }
-///          },
-///          "additionalProperties": false
-///        },
-///        "selector": {
-///          "type": "string",
-///          "maxLength": 500
-///        }
-///      },
-///      "additionalProperties": false
-///    },
-///    {
-///      "type": "object",
-///      "required": [
-///        "actual",
-///        "expected",
-///        "key",
-///        "kind",
-///        "selector"
-///      ],
-///      "properties": {
-///        "actual": {
-///          "type": "string",
-///          "maxLength": 500
-///        },
-///        "expected": {
-///          "type": "string",
-///          "maxLength": 500
-///        },
-///        "key": {
-///          "type": "string",
-///          "maxLength": 500
-///        },
-///        "kind": {
-///          "type": "string",
-///          "const": "text"
-///        },
-///        "rects": {
-///          "type": "object",
-///          "properties": {
-///            "board": {
-///              "type": "object",
-///              "required": [
-///                "h",
-///                "w",
-///                "x",
-///                "y"
-///              ],
-///              "properties": {
-///                "h": {
-///                  "type": "number"
-///                },
-///                "w": {
-///                  "type": "number"
-///                },
-///                "x": {
-///                  "type": "number"
-///                },
-///                "y": {
-///                  "type": "number"
-///                }
-///              },
-///              "additionalProperties": false
-///            },
-///            "built": {
-///              "type": "object",
-///              "required": [
-///                "h",
-///                "w",
-///                "x",
-///                "y"
-///              ],
-///              "properties": {
-///                "h": {
-///                  "type": "number"
-///                },
-///                "w": {
-///                  "type": "number"
-///                },
-///                "x": {
-///                  "type": "number"
-///                },
-///                "y": {
-///                  "type": "number"
-///                }
-///              },
-///              "additionalProperties": false
-///            }
-///          },
-///          "additionalProperties": false
-///        },
-///        "selector": {
-///          "type": "string",
-///          "maxLength": 500
-///        }
-///      },
-///      "additionalProperties": false
-///    }
-///  ]
-///}
-/// ```
-/// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(tag = "kind", deny_unknown_fields)]
-pub enum CapabilityCanvasVerifyRecordParamsResultMismatchesItem {
-    #[serde(rename = "missing")]
-    Missing {
-        key: CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        rects: ::std::option::Option<CapabilityCanvasVerifyRecordParamsResultMismatchesItemRects>,
-        selector: CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector,
-    },
-    #[serde(rename = "style")]
-    Style {
-        actual: CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual,
-        expected: CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected,
-        key: CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey,
-        property: CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        rects: ::std::option::Option<CapabilityCanvasVerifyRecordParamsResultMismatchesItemRects>,
-        selector: CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector,
-    },
-    #[serde(rename = "text")]
-    Text {
-        actual: CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual,
-        expected: CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected,
-        key: CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        rects: ::std::option::Option<CapabilityCanvasVerifyRecordParamsResultMismatchesItemRects>,
-        selector: CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector,
-    },
-}
-impl ::std::convert::From<&Self> for CapabilityCanvasVerifyRecordParamsResultMismatchesItem {
-    fn from(value: &CapabilityCanvasVerifyRecordParamsResultMismatchesItem) -> Self {
-        value.clone()
-    }
-}
-///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "string",
-///  "maxLength": 500
-///}
-/// ```
-/// </details>
-#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual(::std::string::String);
-impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual>
-    for ::std::string::String
-{
-    fn from(value: CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_9(value, Self)
-    }
-}
-impl ::std::convert::TryFrom<&str>
-    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual
-{
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl<'de> ::serde::Deserialize<'de>
-    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemActual
-{
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        deserialize_validated_string(deserializer)
-    }
-}
-///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "string",
-///  "maxLength": 500
-///}
-/// ```
-/// </details>
-#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected(::std::string::String);
-impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected>
-    for ::std::string::String
-{
-    fn from(value: CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_9(value, Self)
-    }
-}
-impl ::std::convert::TryFrom<&str>
-    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected
-{
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl<'de> ::serde::Deserialize<'de>
-    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemExpected
-{
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        deserialize_validated_string(deserializer)
-    }
-}
-///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "string",
-///  "maxLength": 500
-///}
-/// ```
-/// </details>
-#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey(::std::string::String);
-impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey>
-    for ::std::string::String
-{
-    fn from(value: CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_9(value, Self)
-    }
-}
-impl ::std::convert::TryFrom<&str> for CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasVerifyRecordParamsResultMismatchesItemKey {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        deserialize_validated_string(deserializer)
-    }
-}
-///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "string",
-///  "maxLength": 500
-///}
-/// ```
-/// </details>
-#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty(::std::string::String);
-impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty>
-    for ::std::string::String
-{
-    fn from(value: CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_9(value, Self)
-    }
-}
-impl ::std::convert::TryFrom<&str>
-    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty
-{
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl<'de> ::serde::Deserialize<'de>
-    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemProperty
-{
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        deserialize_validated_string(deserializer)
-    }
-}
-///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemRects`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "object",
-///  "properties": {
-///    "board": {
-///      "type": "object",
-///      "required": [
-///        "h",
-///        "w",
-///        "x",
-///        "y"
-///      ],
-///      "properties": {
-///        "h": {
-///          "type": "number"
-///        },
-///        "w": {
-///          "type": "number"
-///        },
-///        "x": {
-///          "type": "number"
-///        },
-///        "y": {
-///          "type": "number"
-///        }
-///      },
-///      "additionalProperties": false
-///    },
-///    "built": {
-///      "type": "object",
-///      "required": [
-///        "h",
-///        "w",
-///        "x",
-///        "y"
-///      ],
-///      "properties": {
-///        "h": {
-///          "type": "number"
-///        },
-///        "w": {
-///          "type": "number"
-///        },
-///        "x": {
-///          "type": "number"
-///        },
-///        "y": {
-///          "type": "number"
-///        }
-///      },
-///      "additionalProperties": false
-///    }
-///  },
-///  "additionalProperties": false
-///}
-/// ```
-/// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemRects {
-    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-    pub board:
-        ::std::option::Option<CapabilityCanvasVerifyRecordParamsResultMismatchesItemRectsBoard>,
-    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-    pub built:
-        ::std::option::Option<CapabilityCanvasVerifyRecordParamsResultMismatchesItemRectsBuilt>,
-}
-impl ::std::default::Default for CapabilityCanvasVerifyRecordParamsResultMismatchesItemRects {
-    fn default() -> Self {
-        Self {
-            board: Default::default(),
-            built: Default::default(),
-        }
-    }
-}
-///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemRectsBoard`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "object",
-///  "required": [
-///    "h",
-///    "w",
-///    "x",
-///    "y"
-///  ],
-///  "properties": {
-///    "h": {
-///      "type": "number"
-///    },
-///    "w": {
-///      "type": "number"
-///    },
-///    "x": {
-///      "type": "number"
-///    },
-///    "y": {
-///      "type": "number"
-///    }
-///  },
-///  "additionalProperties": false
-///}
-/// ```
-/// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemRectsBoard {
-    pub h: f64,
-    pub w: f64,
-    pub x: f64,
-    pub y: f64,
-}
-///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemRectsBuilt`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "object",
-///  "required": [
-///    "h",
-///    "w",
-///    "x",
-///    "y"
-///  ],
-///  "properties": {
-///    "h": {
-///      "type": "number"
-///    },
-///    "w": {
-///      "type": "number"
-///    },
-///    "x": {
-///      "type": "number"
-///    },
-///    "y": {
-///      "type": "number"
-///    }
-///  },
-///  "additionalProperties": false
-///}
-/// ```
-/// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemRectsBuilt {
-    pub h: f64,
-    pub w: f64,
-    pub x: f64,
-    pub y: f64,
-}
-///`CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "string",
-///  "maxLength": 500
-///}
-/// ```
-/// </details>
-#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector(::std::string::String);
-impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector>
-    for ::std::string::String
-{
-    fn from(value: CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_9(value, Self)
-    }
-}
-impl ::std::convert::TryFrom<&str>
-    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector
-{
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl<'de> ::serde::Deserialize<'de>
-    for CapabilityCanvasVerifyRecordParamsResultMismatchesItemSelector
-{
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        deserialize_validated_string(deserializer)
-    }
-}
-///`CapabilityCanvasVerifyRecordParamsResultUrl`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "string",
-///  "maxLength": 2048
-///}
-/// ```
-/// </details>
-#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct CapabilityCanvasVerifyRecordParamsResultUrl(::std::string::String);
-impl ::std::ops::Deref for CapabilityCanvasVerifyRecordParamsResultUrl {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<CapabilityCanvasVerifyRecordParamsResultUrl> for ::std::string::String {
-    fn from(value: CapabilityCanvasVerifyRecordParamsResultUrl) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for CapabilityCanvasVerifyRecordParamsResultUrl {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_4(value, Self)
-    }
-}
-impl ::std::convert::TryFrom<&str> for CapabilityCanvasVerifyRecordParamsResultUrl {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for CapabilityCanvasVerifyRecordParamsResultUrl {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        deserialize_validated_string(deserializer)
-    }
-}
-///`CapabilityCanvasVerifyRecordResult`
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "type": "object",
-///  "required": [
-///    "ok"
-///  ],
-///  "properties": {
-///    "ok": {
-///      "type": "boolean",
-///      "const": true
-///    }
-///  },
-///  "additionalProperties": false
-///}
-/// ```
-/// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct CapabilityCanvasVerifyRecordResult {
-    pub ok: bool,
 }
 ///`CapabilityConfigGetParams`
 ///
@@ -2217,7 +302,7 @@ impl ::std::convert::From<CapabilityFsBeginWriteParamsPath> for ::std::string::S
 impl ::std::str::FromStr for CapabilityFsBeginWriteParamsPath {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsBeginWriteParamsPath {
@@ -2289,7 +374,7 @@ impl ::std::convert::From<CapabilityFsBeginWriteResultHandle> for ::std::string:
 impl ::std::str::FromStr for CapabilityFsBeginWriteResultHandle {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsBeginWriteResultHandle {
@@ -2361,7 +446,7 @@ impl ::std::convert::From<CapabilityFsCommitWriteParamsHandle> for ::std::string
 impl ::std::str::FromStr for CapabilityFsCommitWriteParamsHandle {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsCommitWriteParamsHandle {
@@ -2472,7 +557,7 @@ impl ::std::convert::From<CapabilityFsListParamsDir> for ::std::string::String {
 impl ::std::str::FromStr for CapabilityFsListParamsDir {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsListParamsDir {
@@ -2518,7 +603,7 @@ impl ::std::convert::From<CapabilityFsListParamsGlob> for ::std::string::String 
 impl ::std::str::FromStr for CapabilityFsListParamsGlob {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsListParamsGlob {
@@ -2695,7 +780,7 @@ impl ::std::convert::From<CapabilityFsListResultFilesItemPath> for ::std::string
 impl ::std::str::FromStr for CapabilityFsListResultFilesItemPath {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsListResultFilesItemPath {
@@ -2767,7 +852,7 @@ impl ::std::convert::From<CapabilityFsMkdirParamsPath> for ::std::string::String
 impl ::std::str::FromStr for CapabilityFsMkdirParamsPath {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsMkdirParamsPath {
@@ -2864,7 +949,7 @@ impl ::std::convert::From<CapabilityFsReadParamsPath> for ::std::string::String 
 impl ::std::str::FromStr for CapabilityFsReadParamsPath {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsReadParamsPath {
@@ -3040,7 +1125,7 @@ impl ::std::convert::From<CapabilityFsReadRangeParamsPath> for ::std::string::St
 impl ::std::str::FromStr for CapabilityFsReadRangeParamsPath {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsReadRangeParamsPath {
@@ -3182,7 +1267,7 @@ impl ::std::convert::From<CapabilityFsReadRangeResultVariant0Base64> for ::std::
 impl ::std::str::FromStr for CapabilityFsReadRangeResultVariant0Base64 {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_7(value, Self)
+        validate_string_6(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsReadRangeResultVariant0Base64 {
@@ -3288,7 +1373,7 @@ impl ::std::convert::From<CapabilityFsReadRangeResultVariant0InfoPath> for ::std
 impl ::std::str::FromStr for CapabilityFsReadRangeResultVariant0InfoPath {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsReadRangeResultVariant0InfoPath {
@@ -3510,7 +1595,7 @@ impl ::std::convert::From<CapabilityFsReadResultVariant2RangedPath> for ::std::s
 impl ::std::str::FromStr for CapabilityFsReadResultVariant2RangedPath {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsReadResultVariant2RangedPath {
@@ -3582,7 +1667,7 @@ impl ::std::convert::From<CapabilityFsReleaseWriteParamsHandle> for ::std::strin
 impl ::std::str::FromStr for CapabilityFsReleaseWriteParamsHandle {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsReleaseWriteParamsHandle {
@@ -3684,7 +1769,7 @@ impl ::std::convert::From<CapabilityFsRemoveParamsPath> for ::std::string::Strin
 impl ::std::str::FromStr for CapabilityFsRemoveParamsPath {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsRemoveParamsPath {
@@ -3781,7 +1866,7 @@ impl ::std::convert::From<CapabilityFsStatParamsPath> for ::std::string::String 
 impl ::std::str::FromStr for CapabilityFsStatParamsPath {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsStatParamsPath {
@@ -3928,7 +2013,7 @@ impl ::std::convert::From<CapabilityFsStatResultInfoPath> for ::std::string::Str
 impl ::std::str::FromStr for CapabilityFsStatResultInfoPath {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsStatResultInfoPath {
@@ -4082,7 +2167,7 @@ impl ::std::convert::From<CapabilityFsWriteChunkParamsHandle> for ::std::string:
 impl ::std::str::FromStr for CapabilityFsWriteChunkParamsHandle {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsWriteChunkParamsHandle {
@@ -4191,7 +2276,7 @@ impl ::std::convert::From<CapabilityFsWriteParamsPath> for ::std::string::String
 impl ::std::str::FromStr for CapabilityFsWriteParamsPath {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityFsWriteParamsPath {
@@ -4347,7 +2432,7 @@ impl ::std::convert::From<CapabilityIdentitySignParamsPurpose> for ::std::string
 impl ::std::str::FromStr for CapabilityIdentitySignParamsPurpose {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_21(value, Self)
+        validate_string_19(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityIdentitySignParamsPurpose {
@@ -4655,7 +2740,7 @@ impl ::std::convert::From<CapabilityNetHttpBodyBeginResultHandle> for ::std::str
 impl ::std::str::FromStr for CapabilityNetHttpBodyBeginResultHandle {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityNetHttpBodyBeginResultHandle {
@@ -4741,7 +2826,7 @@ impl ::std::convert::From<CapabilityNetHttpBodyReadChunkParamsHandle> for ::std:
 impl ::std::str::FromStr for CapabilityNetHttpBodyReadChunkParamsHandle {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityNetHttpBodyReadChunkParamsHandle {
@@ -4813,7 +2898,7 @@ impl ::std::convert::From<CapabilityNetHttpBodyReadChunkResultBase64> for ::std:
 impl ::std::str::FromStr for CapabilityNetHttpBodyReadChunkResultBase64 {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_6(value, Self)
+        validate_string_5(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityNetHttpBodyReadChunkResultBase64 {
@@ -4885,7 +2970,7 @@ impl ::std::convert::From<CapabilityNetHttpBodyReleaseParamsHandle> for ::std::s
 impl ::std::str::FromStr for CapabilityNetHttpBodyReleaseParamsHandle {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityNetHttpBodyReleaseParamsHandle {
@@ -4996,7 +3081,7 @@ impl ::std::convert::From<CapabilityNetHttpBodyStageChunkParamsBase64> for ::std
 impl ::std::str::FromStr for CapabilityNetHttpBodyStageChunkParamsBase64 {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_6(value, Self)
+        validate_string_5(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityNetHttpBodyStageChunkParamsBase64 {
@@ -5042,7 +3127,7 @@ impl ::std::convert::From<CapabilityNetHttpBodyStageChunkParamsHandle> for ::std
 impl ::std::str::FromStr for CapabilityNetHttpBodyStageChunkParamsHandle {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityNetHttpBodyStageChunkParamsHandle {
@@ -5246,7 +3331,7 @@ impl ::std::convert::From<CapabilityNetHttpParamsAuthorizationSecretRef> for ::s
 impl ::std::str::FromStr for CapabilityNetHttpParamsAuthorizationSecretRef {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_15(value, Self)
+        validate_string_13(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityNetHttpParamsAuthorizationSecretRef {
@@ -5333,7 +3418,7 @@ impl ::std::convert::From<CapabilityNetHttpParamsBodyVariant1Handle> for ::std::
 impl ::std::str::FromStr for CapabilityNetHttpParamsBodyVariant1Handle {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityNetHttpParamsBodyVariant1Handle {
@@ -5562,7 +3647,7 @@ impl ::std::convert::From<CapabilityNetHttpResultBodyVariant1Handle> for ::std::
 impl ::std::str::FromStr for CapabilityNetHttpResultBodyVariant1Handle {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityNetHttpResultBodyVariant1Handle {
@@ -5633,7 +3718,7 @@ impl ::std::convert::From<CapabilitySecretsCheckParamsRef> for ::std::string::St
 impl ::std::str::FromStr for CapabilitySecretsCheckParamsRef {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_15(value, Self)
+        validate_string_13(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilitySecretsCheckParamsRef {
@@ -5728,7 +3813,7 @@ impl ::std::convert::From<CapabilitySecretsResolveParamsRef> for ::std::string::
 impl ::std::str::FromStr for CapabilitySecretsResolveParamsRef {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_15(value, Self)
+        validate_string_13(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilitySecretsResolveParamsRef {
@@ -5827,7 +3912,7 @@ impl ::std::convert::From<CapabilityUsageStateBeginParamsStore> for ::std::strin
 impl ::std::str::FromStr for CapabilityUsageStateBeginParamsStore {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityUsageStateBeginParamsStore {
@@ -5918,7 +4003,7 @@ impl ::std::convert::From<CapabilityUsageStateBeginResultLease> for ::std::strin
 impl ::std::str::FromStr for CapabilityUsageStateBeginResultLease {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityUsageStateBeginResultLease {
@@ -5995,7 +4080,7 @@ impl ::std::convert::From<CapabilityUsageStateCommitParamsLease> for ::std::stri
 impl ::std::str::FromStr for CapabilityUsageStateCommitParamsLease {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityUsageStateCommitParamsLease {
@@ -6105,7 +4190,7 @@ impl ::std::convert::From<CapabilityUsageStateReadChunkParamsLease> for ::std::s
 impl ::std::str::FromStr for CapabilityUsageStateReadChunkParamsLease {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityUsageStateReadChunkParamsLease {
@@ -6177,7 +4262,7 @@ impl ::std::convert::From<CapabilityUsageStateReadChunkResultBase64> for ::std::
 impl ::std::str::FromStr for CapabilityUsageStateReadChunkResultBase64 {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_7(value, Self)
+        validate_string_6(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityUsageStateReadChunkResultBase64 {
@@ -6249,7 +4334,7 @@ impl ::std::convert::From<CapabilityUsageStateReleaseParamsLease> for ::std::str
 impl ::std::str::FromStr for CapabilityUsageStateReleaseParamsLease {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityUsageStateReleaseParamsLease {
@@ -6360,7 +4445,7 @@ impl ::std::convert::From<CapabilityUsageStateStageChunkParamsBase64> for ::std:
 impl ::std::str::FromStr for CapabilityUsageStateStageChunkParamsBase64 {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_7(value, Self)
+        validate_string_6(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityUsageStateStageChunkParamsBase64 {
@@ -6406,7 +4491,7 @@ impl ::std::convert::From<CapabilityUsageStateStageChunkParamsLease> for ::std::
 impl ::std::str::FromStr for CapabilityUsageStateStageChunkParamsLease {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for CapabilityUsageStateStageChunkParamsLease {
@@ -7426,7 +5511,7 @@ impl ::std::convert::From<EndpointLaunchEnvParamsAccountKeyRef> for ::std::strin
 impl ::std::str::FromStr for EndpointLaunchEnvParamsAccountKeyRef {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_15(value, Self)
+        validate_string_13(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for EndpointLaunchEnvParamsAccountKeyRef {
@@ -7646,7 +5731,7 @@ impl ::std::convert::From<EndpointLaunchEnvParamsAccountsItemKeyRef> for ::std::
 impl ::std::str::FromStr for EndpointLaunchEnvParamsAccountsItemKeyRef {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_15(value, Self)
+        validate_string_13(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for EndpointLaunchEnvParamsAccountsItemKeyRef {
@@ -7873,7 +5958,7 @@ impl ::std::convert::From<EndpointLaunchEnvResultSecretEnvValue> for ::std::stri
 impl ::std::str::FromStr for EndpointLaunchEnvResultSecretEnvValue {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_15(value, Self)
+        validate_string_13(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for EndpointLaunchEnvResultSecretEnvValue {
@@ -7969,7 +6054,7 @@ impl ::std::convert::From<EndpointModelsParamsKeyRef> for ::std::string::String 
 impl ::std::str::FromStr for EndpointModelsParamsKeyRef {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_15(value, Self)
+        validate_string_13(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for EndpointModelsParamsKeyRef {
@@ -8453,7 +6538,7 @@ impl ::std::convert::From<EndpointTestParamsAccountKeyRef> for ::std::string::St
 impl ::std::str::FromStr for EndpointTestParamsAccountKeyRef {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_15(value, Self)
+        validate_string_13(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for EndpointTestParamsAccountKeyRef {
@@ -8673,7 +6758,7 @@ impl ::std::convert::From<EndpointTestParamsAccountsItemKeyRef> for ::std::strin
 impl ::std::str::FromStr for EndpointTestParamsAccountsItemKeyRef {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_15(value, Self)
+        validate_string_13(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for EndpointTestParamsAccountsItemKeyRef {
@@ -8811,7 +6896,7 @@ impl ::std::convert::From<EndpointTestParamsConfigRef> for ::std::string::String
 impl ::std::str::FromStr for EndpointTestParamsConfigRef {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_15(value, Self)
+        validate_string_13(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for EndpointTestParamsConfigRef {
@@ -9586,7 +7671,7 @@ impl ::std::convert::From<HelloParamsFeaturesItem> for ::std::string::String {
 impl ::std::str::FromStr for HelloParamsFeaturesItem {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_12(value, Self)
+        validate_string_10(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for HelloParamsFeaturesItem {
@@ -11015,7 +9100,7 @@ impl ::std::convert::From<HelloParamsManifestContributesAgentSkillSkillsItemFile
 impl ::std::str::FromStr for HelloParamsManifestContributesAgentSkillSkillsItemFile {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for HelloParamsManifestContributesAgentSkillSkillsItemFile {
@@ -11240,7 +9325,7 @@ impl ::std::convert::From<HelloParamsManifestContributesCanvasCheckKindTitle>
 impl ::std::str::FromStr for HelloParamsManifestContributesCanvasCheckKindTitle {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_12(value, Self)
+        validate_string_10(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for HelloParamsManifestContributesCanvasCheckKindTitle {
@@ -11319,7 +9404,7 @@ impl ::std::convert::From<HelloParamsManifestContributesCommandsItemSummary>
 impl ::std::str::FromStr for HelloParamsManifestContributesCommandsItemSummary {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for HelloParamsManifestContributesCommandsItemSummary {
@@ -11592,7 +9677,7 @@ impl ::std::convert::From<HelloParamsManifestContributesWorkflowKey> for ::std::
 impl ::std::str::FromStr for HelloParamsManifestContributesWorkflowKey {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_13(value, Self)
+        validate_string_11(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for HelloParamsManifestContributesWorkflowKey {
@@ -11761,7 +9846,7 @@ impl ::std::convert::From<HelloParamsManifestHost> for ::std::string::String {
 impl ::std::str::FromStr for HelloParamsManifestHost {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_16(value, Self)
+        validate_string_14(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for HelloParamsManifestHost {
@@ -11806,7 +9891,7 @@ impl ::std::convert::From<HelloParamsManifestId> for ::std::string::String {
 impl ::std::str::FromStr for HelloParamsManifestId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_21(value, Self)
+        validate_string_19(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for HelloParamsManifestId {
@@ -12010,7 +10095,7 @@ impl ::std::convert::From<HelloParamsPluginContributionName> for ::std::string::
 impl ::std::str::FromStr for HelloParamsPluginContributionName {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_21(value, Self)
+        validate_string_19(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for HelloParamsPluginContributionName {
@@ -12559,7 +10644,7 @@ impl ::std::convert::From<HelloResultFeaturesItem> for ::std::string::String {
 impl ::std::str::FromStr for HelloResultFeaturesItem {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_12(value, Self)
+        validate_string_10(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for HelloResultFeaturesItem {
@@ -13840,7 +11925,7 @@ impl ::std::convert::From<ManifestContributesAgentSkillSkillsItemFile> for ::std
 impl ::std::str::FromStr for ManifestContributesAgentSkillSkillsItemFile {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ManifestContributesAgentSkillSkillsItemFile {
@@ -14062,7 +12147,7 @@ impl ::std::convert::From<ManifestContributesCanvasCheckKindTitle> for ::std::st
 impl ::std::str::FromStr for ManifestContributesCanvasCheckKindTitle {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_12(value, Self)
+        validate_string_10(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ManifestContributesCanvasCheckKindTitle {
@@ -14139,7 +12224,7 @@ impl ::std::convert::From<ManifestContributesCommandsItemSummary> for ::std::str
 impl ::std::str::FromStr for ManifestContributesCommandsItemSummary {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ManifestContributesCommandsItemSummary {
@@ -14412,7 +12497,7 @@ impl ::std::convert::From<ManifestContributesWorkflowKey> for ::std::string::Str
 impl ::std::str::FromStr for ManifestContributesWorkflowKey {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_13(value, Self)
+        validate_string_11(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ManifestContributesWorkflowKey {
@@ -14579,7 +12664,7 @@ impl ::std::convert::From<ManifestHost> for ::std::string::String {
 impl ::std::str::FromStr for ManifestHost {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_16(value, Self)
+        validate_string_14(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ManifestHost {
@@ -14624,7 +12709,7 @@ impl ::std::convert::From<ManifestId> for ::std::string::String {
 impl ::std::str::FromStr for ManifestId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_21(value, Self)
+        validate_string_19(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ManifestId {
@@ -14715,7 +12800,7 @@ impl ::std::convert::From<ManifestPluginContributionName> for ::std::string::Str
 impl ::std::str::FromStr for ManifestPluginContributionName {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_21(value, Self)
+        validate_string_19(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ManifestPluginContributionName {
@@ -15289,7 +13374,10 @@ impl ::std::convert::From<NotifierDeliverParamsBody> for ::std::string::String {
 impl ::std::str::FromStr for NotifierDeliverParamsBody {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_4(value, Self)
+        if value.chars().count() > 2048usize {
+            return Err("longer than 2048 characters".into());
+        }
+        Ok(Self(value.to_string()))
     }
 }
 impl ::std::convert::TryFrom<&str> for NotifierDeliverParamsBody {
@@ -15643,7 +13731,7 @@ impl ::std::convert::From<ObservationObserveParamsScopeAccount> for ::std::strin
 impl ::std::str::FromStr for ObservationObserveParamsScopeAccount {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ObservationObserveParamsScopeAccount {
@@ -15752,7 +13840,7 @@ impl ::std::convert::From<ObservationObserveParamsScopeBindingExact> for ::std::
 impl ::std::str::FromStr for ObservationObserveParamsScopeBindingExact {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ObservationObserveParamsScopeBindingExact {
@@ -15798,7 +13886,7 @@ impl ::std::convert::From<ObservationObserveParamsScopeRunner> for ::std::string
 impl ::std::str::FromStr for ObservationObserveParamsScopeRunner {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ObservationObserveParamsScopeRunner {
@@ -16456,7 +14544,7 @@ impl ::std::convert::From<ObservationObserveResultItemScopeAccount> for ::std::s
 impl ::std::str::FromStr for ObservationObserveResultItemScopeAccount {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ObservationObserveResultItemScopeAccount {
@@ -16565,7 +14653,7 @@ impl ::std::convert::From<ObservationObserveResultItemScopeBindingExact> for ::s
 impl ::std::str::FromStr for ObservationObserveResultItemScopeBindingExact {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ObservationObserveResultItemScopeBindingExact {
@@ -16611,7 +14699,7 @@ impl ::std::convert::From<ObservationObserveResultItemScopeRunner> for ::std::st
 impl ::std::str::FromStr for ObservationObserveResultItemScopeRunner {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ObservationObserveResultItemScopeRunner {
@@ -16657,7 +14745,7 @@ impl ::std::convert::From<ObservationObserveResultItemSource> for ::std::string:
 impl ::std::str::FromStr for ObservationObserveResultItemSource {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ObservationObserveResultItemSource {
@@ -16920,7 +15008,7 @@ impl ::std::convert::From<ObservationObserveResultItemValueModel> for ::std::str
 impl ::std::str::FromStr for ObservationObserveResultItemValueModel {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ObservationObserveResultItemValueModel {
@@ -17028,7 +15116,7 @@ impl ::std::convert::From<ObservationObserveResultItemValueModelsItemId> for ::s
 impl ::std::str::FromStr for ObservationObserveResultItemValueModelsItemId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ObservationObserveResultItemValueModelsItemId {
@@ -17076,7 +15164,7 @@ impl ::std::convert::From<ObservationObserveResultItemValueModelsItemStrengthsIt
 impl ::std::str::FromStr for ObservationObserveResultItemValueModelsItemStrengthsItem {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ObservationObserveResultItemValueModelsItemStrengthsItem {
@@ -17245,7 +15333,7 @@ impl ::std::convert::From<ObservationObserveResultItemValueWindowsItemPool>
 impl ::std::str::FromStr for ObservationObserveResultItemValueWindowsItemPool {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ObservationObserveResultItemValueWindowsItemPool {
@@ -17453,7 +15541,7 @@ impl ::std::convert::From<PairingStartParamsName> for ::std::string::String {
 impl ::std::str::FromStr for PairingStartParamsName {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_11(value, Self)
+        validate_string_9(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for PairingStartParamsName {
@@ -17563,7 +15651,7 @@ impl ::std::convert::From<RemoteCallerFetchParamsAlias> for ::std::string::Strin
 impl ::std::str::FromStr for RemoteCallerFetchParamsAlias {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_19(value, Self)
+        validate_string_17(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerFetchParamsAlias {
@@ -17679,7 +15767,7 @@ impl ::std::convert::From<RemoteCallerIdentityParamsAlias> for ::std::string::St
 impl ::std::str::FromStr for RemoteCallerIdentityParamsAlias {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_19(value, Self)
+        validate_string_17(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerIdentityParamsAlias {
@@ -17725,7 +15813,7 @@ impl ::std::convert::From<RemoteCallerIdentityParamsEmail> for ::std::string::St
 impl ::std::str::FromStr for RemoteCallerIdentityParamsEmail {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerIdentityParamsEmail {
@@ -17771,7 +15859,7 @@ impl ::std::convert::From<RemoteCallerIdentityParamsName> for ::std::string::Str
 impl ::std::str::FromStr for RemoteCallerIdentityParamsName {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_5(value, Self)
+        validate_string_4(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerIdentityParamsName {
@@ -17817,7 +15905,7 @@ impl ::std::convert::From<RemoteCallerIdentityParamsPath> for ::std::string::Str
 impl ::std::str::FromStr for RemoteCallerIdentityParamsPath {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerIdentityParamsPath {
@@ -17906,7 +15994,7 @@ impl ::std::convert::From<RemoteCallerIdentityResultStderr> for ::std::string::S
 impl ::std::str::FromStr for RemoteCallerIdentityResultStderr {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_10(value, Self)
+        validate_string_8(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerIdentityResultStderr {
@@ -17951,7 +16039,7 @@ impl ::std::convert::From<RemoteCallerIdentityResultStdout> for ::std::string::S
 impl ::std::str::FromStr for RemoteCallerIdentityResultStdout {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_10(value, Self)
+        validate_string_8(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerIdentityResultStdout {
@@ -18028,7 +16116,7 @@ impl ::std::convert::From<RemoteCallerQuestionReadParamsAlias> for ::std::string
 impl ::std::str::FromStr for RemoteCallerQuestionReadParamsAlias {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_19(value, Self)
+        validate_string_17(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerQuestionReadParamsAlias {
@@ -18074,7 +16162,7 @@ impl ::std::convert::From<RemoteCallerQuestionReadParamsPath> for ::std::string:
 impl ::std::str::FromStr for RemoteCallerQuestionReadParamsPath {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerQuestionReadParamsPath {
@@ -18163,7 +16251,7 @@ impl ::std::convert::From<RemoteCallerQuestionReadResultStderr> for ::std::strin
 impl ::std::str::FromStr for RemoteCallerQuestionReadResultStderr {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_10(value, Self)
+        validate_string_8(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerQuestionReadResultStderr {
@@ -18208,7 +16296,7 @@ impl ::std::convert::From<RemoteCallerQuestionReadResultStdout> for ::std::strin
 impl ::std::str::FromStr for RemoteCallerQuestionReadResultStdout {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_10(value, Self)
+        validate_string_8(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerQuestionReadResultStdout {
@@ -18278,7 +16366,7 @@ impl ::std::convert::From<RemoteCallerReachabilityParamsAlias> for ::std::string
 impl ::std::str::FromStr for RemoteCallerReachabilityParamsAlias {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_19(value, Self)
+        validate_string_17(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerReachabilityParamsAlias {
@@ -18379,7 +16467,7 @@ impl ::std::convert::From<RemoteCallerUsageReadParamsAlias> for ::std::string::S
 impl ::std::str::FromStr for RemoteCallerUsageReadParamsAlias {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_19(value, Self)
+        validate_string_17(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerUsageReadParamsAlias {
@@ -18425,7 +16513,7 @@ impl ::std::convert::From<RemoteCallerUsageReadParamsHome> for ::std::string::St
 impl ::std::str::FromStr for RemoteCallerUsageReadParamsHome {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerUsageReadParamsHome {
@@ -18514,7 +16602,7 @@ impl ::std::convert::From<RemoteCallerUsageReadResultStderr> for ::std::string::
 impl ::std::str::FromStr for RemoteCallerUsageReadResultStderr {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_10(value, Self)
+        validate_string_8(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerUsageReadResultStderr {
@@ -18559,7 +16647,7 @@ impl ::std::convert::From<RemoteCallerUsageReadResultStdout> for ::std::string::
 impl ::std::str::FromStr for RemoteCallerUsageReadResultStdout {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_10(value, Self)
+        validate_string_8(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for RemoteCallerUsageReadResultStdout {
@@ -18671,7 +16759,7 @@ impl ::std::convert::From<ResultChunkParamsBase64> for ::std::string::String {
 impl ::std::str::FromStr for ResultChunkParamsBase64 {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_7(value, Self)
+        validate_string_6(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for ResultChunkParamsBase64 {
@@ -18756,7 +16844,7 @@ impl ::std::convert::From<StreamAckParamsStreamId> for ::std::string::String {
 impl ::std::str::FromStr for StreamAckParamsStreamId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_18(value, Self)
+        validate_string_16(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for StreamAckParamsStreamId {
@@ -18867,7 +16955,7 @@ impl ::std::convert::From<StreamInputAckParamsStreamId> for ::std::string::Strin
 impl ::std::str::FromStr for StreamInputAckParamsStreamId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_18(value, Self)
+        validate_string_16(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for StreamInputAckParamsStreamId {
@@ -18988,7 +17076,7 @@ impl ::std::convert::From<StreamInputFrameBase64> for ::std::string::String {
 impl ::std::str::FromStr for StreamInputFrameBase64 {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_14(value, Self)
+        validate_string_12(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for StreamInputFrameBase64 {
@@ -19033,7 +17121,7 @@ impl ::std::convert::From<StreamInputFrameStreamId> for ::std::string::String {
 impl ::std::str::FromStr for StreamInputFrameStreamId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_18(value, Self)
+        validate_string_16(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for StreamInputFrameStreamId {
@@ -19121,7 +17209,7 @@ impl ::std::convert::From<StreamProgressEventBase64> for ::std::string::String {
 impl ::std::str::FromStr for StreamProgressEventBase64 {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_14(value, Self)
+        validate_string_12(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for StreamProgressEventBase64 {
@@ -19166,7 +17254,7 @@ impl ::std::convert::From<StreamProgressEventStreamId> for ::std::string::String
 impl ::std::str::FromStr for StreamProgressEventStreamId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_18(value, Self)
+        validate_string_16(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for StreamProgressEventStreamId {
@@ -19526,7 +17614,7 @@ impl ::std::convert::From<UiActionParamsContextTaskId> for ::std::string::String
 impl ::std::str::FromStr for UiActionParamsContextTaskId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_17(value, Self)
+        validate_string_15(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for UiActionParamsContextTaskId {
@@ -19632,7 +17720,7 @@ impl ::std::convert::From<UiActionParamsId> for ::std::string::String {
 impl ::std::str::FromStr for UiActionParamsId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_20(value, Self)
+        validate_string_18(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for UiActionParamsId {
@@ -19789,7 +17877,7 @@ impl ::std::convert::From<UiActionParamsValuesKey> for ::std::string::String {
 impl ::std::str::FromStr for UiActionParamsValuesKey {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_11(value, Self)
+        validate_string_9(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for UiActionParamsValuesKey {
@@ -20303,7 +18391,7 @@ impl ::std::convert::From<UiRenderParamsContextTaskId> for ::std::string::String
 impl ::std::str::FromStr for UiRenderParamsContextTaskId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_17(value, Self)
+        validate_string_15(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for UiRenderParamsContextTaskId {
@@ -20409,7 +18497,7 @@ impl ::std::convert::From<UiRenderParamsId> for ::std::string::String {
 impl ::std::str::FromStr for UiRenderParamsId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_20(value, Self)
+        validate_string_18(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for UiRenderParamsId {
@@ -20521,7 +18609,7 @@ impl ::std::convert::From<UiRenderParamsView> for ::std::string::String {
 impl ::std::str::FromStr for UiRenderParamsView {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_12(value, Self)
+        validate_string_10(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for UiRenderParamsView {
@@ -20635,7 +18723,7 @@ impl ::std::convert::From<UiSettingsValidateParamsId> for ::std::string::String 
 impl ::std::str::FromStr for UiSettingsValidateParamsId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_20(value, Self)
+        validate_string_18(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for UiSettingsValidateParamsId {
@@ -21427,7 +19515,7 @@ impl ::std::convert::From<UsageReadParamsResourcesClaudeFilesItem> for ::std::st
 impl ::std::str::FromStr for UsageReadParamsResourcesClaudeFilesItem {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for UsageReadParamsResourcesClaudeFilesItem {
@@ -21473,7 +19561,7 @@ impl ::std::convert::From<UsageReadParamsResourcesCodexSessions> for ::std::stri
 impl ::std::str::FromStr for UsageReadParamsResourcesCodexSessions {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        validate_string_8(value, Self)
+        validate_string_7(value, Self)
     }
 }
 impl ::std::convert::TryFrom<&str> for UsageReadParamsResourcesCodexSessions {
@@ -23835,15 +21923,6 @@ fn validate_string_4<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
-    if value.chars().count() > 2048usize {
-        return Err("longer than 2048 characters".into());
-    }
-    Ok(construct(value.to_string()))
-}
-fn validate_string_5<T>(
-    value: &str,
-    construct: impl FnOnce(::std::string::String) -> T,
-) -> ::std::result::Result<T, self::error::ConversionError> {
     if value.chars().count() > 256usize {
         return Err("longer than 256 characters".into());
     }
@@ -23852,7 +21931,7 @@ fn validate_string_5<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_6<T>(
+fn validate_string_5<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -23873,7 +21952,7 @@ fn validate_string_6<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_7<T>(
+fn validate_string_6<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -23892,7 +21971,7 @@ fn validate_string_7<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_8<T>(
+fn validate_string_7<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -23904,16 +21983,7 @@ fn validate_string_8<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_9<T>(
-    value: &str,
-    construct: impl FnOnce(::std::string::String) -> T,
-) -> ::std::result::Result<T, self::error::ConversionError> {
-    if value.chars().count() > 500usize {
-        return Err("longer than 500 characters".into());
-    }
-    Ok(construct(value.to_string()))
-}
-fn validate_string_10<T>(
+fn validate_string_8<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -23922,7 +21992,7 @@ fn validate_string_10<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_11<T>(
+fn validate_string_9<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -23931,7 +22001,7 @@ fn validate_string_11<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_12<T>(
+fn validate_string_10<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -23943,7 +22013,7 @@ fn validate_string_12<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_13<T>(
+fn validate_string_11<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -23960,7 +22030,7 @@ fn validate_string_13<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_14<T>(
+fn validate_string_12<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -23982,7 +22052,7 @@ fn validate_string_14<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_15<T>(
+fn validate_string_13<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -24000,7 +22070,7 @@ fn validate_string_15<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_16<T>(
+fn validate_string_14<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -24012,7 +22082,7 @@ fn validate_string_16<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_17<T>(
+fn validate_string_15<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -24023,7 +22093,7 @@ fn validate_string_17<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_18<T>(
+fn validate_string_16<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -24041,7 +22111,7 @@ fn validate_string_18<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_19<T>(
+fn validate_string_17<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -24052,7 +22122,7 @@ fn validate_string_19<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_20<T>(
+fn validate_string_18<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
@@ -24063,7 +22133,7 @@ fn validate_string_20<T>(
     }
     Ok(construct(value.to_string()))
 }
-fn validate_string_21<T>(
+fn validate_string_19<T>(
     value: &str,
     construct: impl FnOnce(::std::string::String) -> T,
 ) -> ::std::result::Result<T, self::error::ConversionError> {
