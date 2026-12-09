@@ -10,7 +10,7 @@ import { branchOwner, getDefinition, getRun, listQuestions, openQuestionsLinkedT
 import { listAttachments } from "./attach";
 import { COMMENT_TEXT_LIMIT, addThread, dismissThreads, listThreads, type Thread } from "./comments";
 import { publishThreads } from "./publish";
-import { canvasDatabase, getProject, listViews, listRevisions, viewIndex } from "./store";
+import { canvasDatabase, getProject, listViews, listRevisions, runsOfProject, viewIndex } from "./store";
 import { BASE_VIEW } from "./views";
 
 const LIVE = ["running", "waiting"];
@@ -40,6 +40,15 @@ export function runOfProject(ctx: Ctx, projectId: string): { runId: string; step
   const waiting = openQuestionsLinkedTo(ctx, projectId)[0];
   if (waiting) return { runId: waiting.runId, step: waiting.stepId };
   let ended: { runId: string; step: string } | null = null;
+  // The run a canvas kind started for this project (canvas.kind.start): known from its first step on, before any task touches the project.
+  for (const runId of runsOfProject(ctx, projectId)) {
+    const run = getRun(ctx, runId);
+    if (!run) continue;
+    const latest = stepsOfRun(ctx, runId).reduce<StepRow | null>((a, b) => !a || b.startedAt >= a.startedAt ? b : a, null);
+    const link = { runId, step: latest?.stepId ?? "" };
+    if (isLive(run)) return link;
+    ended ??= link;
+  }
   for (const taskId of projectTaskIds(ctx, projectId)) {
     const step = stepByTaskLineage(ctx, taskId);
     if (!step) continue;

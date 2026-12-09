@@ -7,7 +7,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { listTasksWhere, taskStoreVersion } from "../tasks/store";
 import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
-import { addCheckout, canvasDatabase, listCheckouts, listViews, removeCheckout, setProjectRoot, type ProjectRow, type ViewRow } from "./store";
+import { addCheckout, baseEverSeen, canvasDatabase, listCheckouts, listViews, removeCheckout, setProjectRoot, type ProjectRow, type ViewRow } from "./store";
 
 export const BASE_VIEW = "base";
 export const taskView = (taskId: string): string => `task:${taskId}`;
@@ -130,7 +130,7 @@ export interface ProjectPlace { root: string; repo: string | null; relPath: stri
  * folder's path inside its checkout. The base folder is the main checkout's copy when it
  * holds a canvas.json, else `folder` itself. `opened` is set when `folder` lies in another checkout.
  */
-export function projectPlace(folder: string): ProjectPlace {
+export function projectPlace(folder: string, o: { taskCheckout?: (top: string) => boolean } = {}): ProjectPlace {
   const top = gitToplevel(folder);
   if (top === null) return { root: folder, repo: null, relPath: null, commonDir: null, opened: null };
   const relPath = relative(top, folder).split(sep).join("/");
@@ -140,8 +140,29 @@ export function projectPlace(folder: string): ProjectPlace {
   if (realMain && realMain !== top) {
     const copy = join(realMain, relPath);
     if (hasIndexFile(copy)) return { root: realOr(copy), repo: realMain, relPath, commonDir, opened: { top } };
+    // A task's worktree is that task's view, never the base: the base is the main checkout's copy even before it exists there
+    // (a run's work reaches it through review and publish), so it is not lost when the worktree is removed.
+    if (isDirectory(realMain) && o.taskCheckout?.(top)) return { root: copy, repo: realMain, relPath, commonDir, opened: { top } };
   }
   return { root: folder, repo: top, relPath, commonDir, opened: null };
+}
+
+/** Where a project planned in `repo` at `folder` (relative, e.g. `design/sign-in/`) will live: its base in the main checkout. Null outside git. */
+export function plannedPlace(repo: string, folder: string): Omit<ProjectPlace, "opened"> | null {
+  const top = gitToplevel(realOr(repo));
+  const commonDir = top ? gitCommonDir(top) : null;
+  const main = commonDir ? mainCheckout(commonDir) : null;
+  if (!top || !commonDir || !main) return null;
+  const realMain = realOr(main);
+  const relPath = relative(top, join(realOr(repo), folder)).split(sep).join("/").replace(/\/+$/, "");
+  if (!relPath || relPath.startsWith("..")) return null;
+  return { root: join(realMain, relPath), repo: realMain, relPath, commonDir };
+}
+
+/** Whether the checkout `top` is the worktree of a task that is running or waits for its review. */
+export function taskOwnsCheckout(ctx: Ctx, top: string): boolean {
+  const real = realOr(top);
+  return candidateTasks(ctx).some(t => !!t.worktree && realOr(t.worktree) === real);
 }
 
 /** Whether `folder` holds a canvas.json (even a malformed one): only then is it a project folder fit to be a base. */
@@ -187,10 +208,16 @@ function candidateTasks(ctx: Ctx): TaskRecord[] {
   return tasks;
 }
 
+/** A base folder in the main checkout that was never there yet: a run's project before its work is published. Empty, not missing. */
+export function baseNotCreated(ctx: Ctx, project: ProjectRow): boolean {
+  return project.relPath !== null && !!project.repo && !isDirectory(project.root) && isDirectory(project.repo)
+    && realOr(join(project.repo, project.relPath)) === project.root && !baseEverSeen(ctx, project.id);
+}
+
 export function discoverViews(ctx: Ctx, project: ProjectRow): ViewRow[] {
   const views: ViewRow[] = [{
     projectId: project.id, view: BASE_VIEW, root: project.root, taskId: null,
-    state: isDirectory(project.root) ? "ok" : "missing",
+    state: isDirectory(project.root) || baseNotCreated(ctx, project) ? "ok" : "missing",
   }];
   if (!project.repo || project.relPath === null) return views;
   const common = project.commonDir ?? gitCommonDir(project.repo);

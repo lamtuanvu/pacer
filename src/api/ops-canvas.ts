@@ -29,11 +29,11 @@ import { ASSET_FILE_LIMIT, BOARD_FILE_LIMIT, readBoardFile, readIndexFile, resol
 import { BOARD_STATUSES, canvasIndexSchema, type BoardEntry, type CanvasIndex } from "../canvas/schema";
 import { boardKey, forgetProjectState, projectState, scanProject, writeProjectIndex, type BoardState, type ProjectState } from "../canvas/scan";
 import {
-  bumpProject, clearApproval, closeProject, getProject, listProjects, listRevisions, openProject, readBlob, recordApproval, recordRevision,
+  bumpProject, clearApproval, closeProject, getProject, linkRunProject, listProjects, listRevisions, openProject, readBlob, recordApproval, recordRevision,
   SEND_MODES, setSendMode,
   type ProjectRow,
 } from "../canvas/store";
-import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, projectPlace, rememberCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
+import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, plannedPlace, projectPlace, rememberCheckout, taskOwnsCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
 import { forgetReports, requestReport, type ReportOptions } from "../canvas/report";
 import { dropFindings, FINDINGS_BLOCK, gateBoard, gateRefusal, listFindings, announceBoardFindings, markOverridden, projectCheckers, projectKinds, runChecks } from "../canvas/check";
@@ -305,7 +305,8 @@ function scoped(access: Pick<Access, "taskId">, state: ProjectState): ProjectSta
 
 /** Opens (or reopens) the project whose folder is `folder` (a real path). Another checkout's copy, opened by a person, becomes a plain extra view. */
 function openRoot(ctx: Ctx, folder: string, chosen?: string): ProjectRow {
-  const place = projectPlace(folder);
+  // Opened from a task's worktree (by the task itself or by the person): that worktree is the task's view, and the base stays the main checkout's copy.
+  const place = projectPlace(folder, { taskCheckout: top => executorScope(ctx) !== null || taskOwnsCheckout(ctx, top) });
   const index = chosen === undefined ? readIndexFile(folder) : null;
   const name = chosen ?? (index?.ok ? index.index.name : basename(folder));
   const project = openProject(ctx, { root: place.root, repo: place.repo, relPath: place.relPath, name, commonDir: place.commonDir });
@@ -875,6 +876,13 @@ export const canvasOps: Record<string, OpDef> = {
       let run;
       try { run = await startRunForCaller(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, ...(p.title ? { title: p.title } : {}) }, deps); }
       finally { releaseFolder(plan.repo, plan.folder); }
+      // The run's project is registered at once: its base is the main checkout's copy of the folder (created when the run's work is
+      // published), every step's worktree is a task view of it, and the canvas knows the run from the first step on.
+      const place = plannedPlace(plan.repo, plan.folder);
+      if (place) {
+        const project = openProject(ctx, { ...place, name: p.title ?? plan.folder.replace(/\/$/, "").split("/").at(-1)! });
+        linkRunProject(ctx, project.id, run.id);
+      }
       return { run_id: run.id, run, kind: plan.kind.kind, workflow: plan.workflow, variants: plan.variants, project_path: plan.folder };
     },
   }),

@@ -323,13 +323,19 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
       const repo = pending.repo.replace(/\/+$/, ""), folder = named.replace(/\/+$/, "");
       const found = /^cnv_/.test(named) ? { id: named, name: "the new project" } : store.projects.value.find(p => p.root.replace(/\/+$/, "") === (folder.startsWith("/") ? folder : `${repo}/${folder}`));
       if (!found) return;
-      if (found.id === projectId) { setPending(null); return; }
+      // Already on the run's project: the strip stays on the pending run until the project read names it.
+      if (found.id === projectId) return;
       went.current = `${pending.runId}:${named}`;
       setSaid(`The run made its project, ${found.name}. Showing its canvas.`);
       go(hrefFor(routes.canvas(found.id), query));
     }, () => { /* the strip shows the run; the next change of the run looks again */ });
     return () => { active = false; };
   }, [pending, state?.run?.runId, projectId, app.invalidations.runs]);
+  // The project's run is read again on each run event: a project read before its run was linked (or after it moved on) shows the strip all run.
+  useEffect(() => {
+    if (!projectId || !app.invalidations.runs) return;
+    void store.refreshRun();
+  }, [app.invalidations.runs, projectId]);
   const openNew = () => {
     const home = state?.project.repo ?? null;
     setDraft(d => d.repo && repos.some(r => r.path === d.repo) ? d : { ...d, repo: repos.find(r => r.path === home)?.path ?? repos.find(r => !r.unreachable)?.path ?? "" });

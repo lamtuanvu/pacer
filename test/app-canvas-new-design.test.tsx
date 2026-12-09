@@ -63,7 +63,8 @@ test("variants in progress count the branches done and name the one still drawin
 
 test("a settled fan-out with a failed branch says Settled and names the branch; the run goes on", () => {
   const m = read([row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "failed", { branch: "b", taskId: "tsk_b" }), row("variants", "done"), row("critique", "running")]);
-  expect(words(m, "variants")).toBe("Settled 1 failed");
+  // The chip names the failed branch, as the board's slot does.
+  expect(words(m, "variants")).toBe("Settled branch b failed");
   expect(chip(m, "variants").glyph).toBe("cross");
   expect(chip(m, "critique").now).toBe(true);
   expect(m.failedBranches).toEqual([{ branch: "b", taskId: "tsk_b" }]);
@@ -93,8 +94,28 @@ test("your review waits on the person; a revision is in progress after revise; a
   expect(words(revising, "revise")).toBe("Running");
   expect(revising.sentence).toStartWith("Revision in progress.");
   const approved = read([...base, row("review", "done"), row("approve_publish", "waiting")], { questions: [{ ...answered, answer: "approve" }, { stepId: "approve_publish", status: "open", answerer: "person" }] });
-  expect(words(approved, "revise")).toBe("Skipped");
+  // The revision may still come (approve publishing can ask for a revise): a step not reached is Not started while the run goes on.
+  expect(words(approved, "revise")).toBe("Not started");
   expect(approved.sentence).toBe("Waiting on you: approve publishing this run (push and open a pull request).");
+});
+
+test("the strip's words: an answer with a note reads as plain words, never JSON; steps not reached read Not started; a failed branch is named while the others run", () => {
+  const base = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "done", { branch: "b" }), row("variants", "done"), row("critique", "done")];
+  // A revise answer carries the person's note: the service gives it as the structured answer.
+  for (const answer of ['{"answer":"revise","note":"More air between the fields"}', JSON.stringify({ answer: "revise", note: "x" }), "revise"]) {
+    const revising = read([...base, row("review", "done"), row("revise", "running")], { questions: [{ stepId: "review", status: "answered", answer }] });
+    expect(words(revising, "review")).toBe("Answered: revise");
+  }
+  const several = read([...base, row("review", "done")], { questions: [{ stepId: "review", status: "answered", answer: '["a","b"]' }] });
+  expect(words(several, "review")).toBe("Answered: a, b");
+  // A failed step with nothing running: the run waits for a retry, and the steps after it have not been reached.
+  const stuck = read([row("system", "done"), row("variants", "failed", { branch: "a" }), row("variants", "failed", { branch: "b" })]);
+  expect(["critique", "review", "revise", "approve_publish", "open_pr"].map(id => chip(stuck, id).word)).toEqual(Array(5).fill("Not started"));
+  // A branch failed while the other still draws: the chip names it.
+  const drawing = read([row("system", "done"), row("variants", "failed", { branch: "b" }), row("variants", "running", { branch: "a" })]);
+  expect(words(drawing, "variants")).toBe("Running 0 of 2 done · branch b failed");
+  const two = read([row("system", "done"), row("variants", "failed", { branch: "a" }), row("variants", "failed", { branch: "b" }), row("variants", "done", { branch: "c" }), row("variants", "done")], { definition: { ...def, steps: { ...def.steps, variants: { type: "fanout", branches: ["a", "b", "c"] } } } });
+  expect(words(two, "variants")).toBe("Settled branches a, b failed");
 });
 
 test("a finished run and a paused run say so", () => {
@@ -391,7 +412,7 @@ test("a failed branch gets a slot that says Failed, and a row in the Boards list
   expect(text(all(root).find(n => attr(n, "data-failed-branch") === "b"))).toContain("No board was written. The run goes on with the others.");
   expect(text(all(root).find(n => attr(n, "data-failed-row") === "b"))).toContain("branch b failed, no board");
   expect(text(root)).toContain("Branch b failed. The variants step settled with branch a, so the run went on to Critique.");
-  expect(all(root).some(n => attr(n, "data-step") === "variants" && /Settled · 1 failed/.test(text(n)))).toBe(true);
+  expect(all(root).some(n => attr(n, "data-step") === "variants" && /Settled · branch b failed/.test(text(n)))).toBe(true);
 });
 
 test("the run strip announces a state change in a live region, not its first reading", async () => {
@@ -430,4 +451,35 @@ test("the canvas link is off before the project exists, on after, and off with i
   await mount(dom!, link([{ stepId: "system", attempt: 1, result: { project: PROJECT_ID } }], 3));
   await until(() => text(root).includes("This canvas is not open. The project folder is closed or gone."), 2000);
   expect(isOff(button(root, /^Open canvas$/))).toBe(true);
+});
+
+test("the strip shows on the project page for the whole run: a project read before the run was linked gets its run on the next run event", async () => {
+  // Live: the page read the project while the run had nothing in it yet, and no strip came back until the review.
+  let project: Record<string, unknown> = { ...projectState({ boards: [boardState("sign-in-a")] }), check_kinds: ["design"], run: null };
+  const steps = [row("system", "done"), row("variants", "running", { branch: "a" }), row("variants", "running", { branch: "b" })].map(r => ({ ...r, runId: "run_1" }));
+  const { root, client } = await open({ "canvas.project.get": () => project, "run.get": () => ({ run: RUN, steps, definition: def, questions: [] }), "run.list": () => [] }, { project: project as never });
+  expect(all(root).some(n => attr(n, "data-run") === "run_1")).toBe(false);
+  project = { ...project, run: { runId: "run_1", step: "variants", status: "running", openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: {} } };
+  const bumped: StoreState = { ...stateWith(), invalidations: { runs: 1 } };
+  await mount(dom!, <TaskContext.Provider value={{ state: bumped, api: client as never }}><CanvasPage projectId={PROJECT_ID} board="sign-in-a" query={{ repo: null, scope: null }} /></TaskContext.Provider>);
+  await until(() => all(root).some(n => attr(n, "data-run") === "run_1"), 3000);
+  await until(() => text(root).includes("Branches a, b are still drawing."), 3000);
+});
+
+test("after a start the strip stays on the run's project until the project read names the run", async () => {
+  const steps: unknown[] = [{ ...row("system", "done", { result: { project: PROJECT_ID } }), runId: "run_1" }];
+  const { root, client } = await open({
+    "canvas.kind.start": () => STARTED, "canvas.project.list": () => ({ projects: [] }),
+    "run.get": () => ({ run: RUN, steps, definition: def, questions: [] }), "run.list": () => [],
+  });
+  await fire(button(root, /^New design$/), "click");
+  await typeInto(textarea(root), "Sign-up flow");
+  await submit(root);
+  await until(() => all(root).some(n => attr(n, "data-run") === "run_1"), 3000);
+  // The page is already on the run's project (state.run is still null): further run events keep the strip.
+  for (const runs of [1, 2, 3]) {
+    await mount(dom!, <TaskContext.Provider value={{ state: { ...stateWith(), invalidations: { runs } }, api: client as never }}><CanvasPage projectId={PROJECT_ID} board="sign-in-a" query={{ repo: null, scope: null }} /></TaskContext.Provider>);
+    for (let i = 0; i < 3; i++) await act(async () => { await tick(); });
+    expect(all(root).some(n => attr(n, "data-run") === "run_1")).toBe(true);
+  }
 });

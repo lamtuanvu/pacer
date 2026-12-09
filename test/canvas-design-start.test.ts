@@ -202,3 +202,24 @@ test("a brief that carries its own Project folder line cannot name the folder", 
   const next = await callOp(ctx, "canvas.kind.start", { kind: "design", repo, brief: "x", title: "Elsewhere" }, deps) as any;
   expect(next.project_path).toBe("design/elsewhere/");
 });
+
+test("a start in a git repository registers the run's project at once: based on the main checkout's copy, linked to the run before any step touches it", async () => {
+  const { ctx, repo } = await designOn();
+  Bun.spawnSync(["sh", "-c", "git init -q -b main && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init"], { cwd: repo });
+  const started = await callOp(ctx, "canvas.kind.start", { kind: "design", repo, brief: "A sign-in screen", title: "Sign in" }, fakes()) as any;
+  const listed = await callOp(ctx, "canvas.project.list", {}, HUMAN) as { projects: { id: string; root: string }[] };
+  const project = listed.projects.find(p => p.root === join(realpathSync(repo), "design/sign-in"));
+  expect(project).toBeDefined();
+  // Nothing is created in the person's checkout: the folder appears there when the run is published.
+  expect(existsSync(join(repo, "design/sign-in"))).toBe(false);
+  const got = await callOp(ctx, "canvas.project.get", { id: project!.id }, HUMAN) as any;
+  expect(got.run).toMatchObject({ runId: started.run_id, step: "system" });
+  expect(got.views.map((v: { view: string; state: string }) => [v.view, v.state])).toEqual([["base", "ok"]]);
+  // The system step opening the same folder in its worktree finds the same project.
+  const system = readTask(ctx, stepsOfRun(ctx, started.run_id).find(s => s.stepId === "system")!.taskId!)!;
+  const wt = join(ctx.home, "wt-system");
+  Bun.spawnSync(["git", "worktree", "add", "-q", "-b", "system", wt], { cwd: repo });
+  updateTask(ctx, system.id, t => { t.state = "running"; t.worktree = wt; });
+  const made = await callOp({ ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: system.id } }, "canvas.project.create", { path: join(wt, "design/sign-in"), name: "Sign in" }) as any;
+  expect(made.project.id).toBe(project!.id);
+});

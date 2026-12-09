@@ -126,6 +126,16 @@ export function canvasStore(client: CanvasClient) {
     attachments.value = (next.attachments ?? []).map(a => ({ ...a, seenMs: known.find(k => k.projectId === a.projectId && k.view === a.view && k.attachedAt === a.attachedAt && k.lastSeenAt === a.lastSeenAt)?.seenMs ?? Date.now() }));
     state.value = next;
   }
+  /** Reads the open project's run again (`run` in canvas.project.get), keeping the rest of the state. A failure keeps what was shown. */
+  async function refreshRun(): Promise<void> {
+    const id = state.value?.project.id;
+    if (!id) return;
+    try {
+      const next = await client.call<CanvasProjectState>("canvas.project.get", { id });
+      const current = state.value;
+      if (current?.project.id === id && JSON.stringify(current.run ?? null) !== JSON.stringify(next.run ?? null)) state.value = { ...current, run: next.run ?? null };
+    } catch { /* the next run event reads it again */ }
+  }
   /** Adopt a state a write returned (settled, without preview_base). */
   const adopt = (next: ProjectState) => {
     const current = state.value;
@@ -437,7 +447,7 @@ export function canvasStore(client: CanvasClient) {
   return {
     threads, threadsError, attachments, queuedReason, refused, refreshThreads, addComment, replyTo, setThreadState, sendComments, setSendMode,
     findings, findingsError, readFindings, kinds, kindsError, readKinds, overrideReady, readSystem, initSystem, recheck, previewKind, enableKind, disableKind, startKind, markKindOff,
-    projects, state, message, listError, list, open, setBoard, restore, revisions, openFolder, applyEvent,
+    projects, state, message, listError, list, open, refreshRun, setBoard, restore, revisions, openFolder, applyEvent,
   };
 }
 export type CanvasStore = ReturnType<typeof canvasStore>;

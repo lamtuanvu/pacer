@@ -51,6 +51,24 @@ const glyphFor = (state: ChipState): StripChip["glyph"] =>
 const TONES: Record<ChipState, ChipTone> = { done: "good", answered: "good", running: "info", "needs-you": "warn", waiting: "neutral", failed: "bad", settled: "bad", skipped: "neutral", "not-started": "neutral", stopped: "neutral" };
 const WORDS: Record<ChipState, string> = { done: "Done", answered: "Answered", running: "Running", "needs-you": "Needs you", waiting: "Waiting", failed: "Failed", settled: "Settled", skipped: "Skipped", "not-started": "Not started", stopped: "Stopped" };
 
+/** An answer in plain words: a revise with a note is stored as `{"answer":"revise","note":...}`, several choices as a list. Never JSON on the strip. */
+export function plainAnswer(answer: string): string {
+  const text = answer.trim();
+  if (!/^[[{]/.test(text)) return text;
+  try {
+    const value: unknown = JSON.parse(text);
+    if (Array.isArray(value)) return value.map(v => String(v)).join(", ");
+    if (value && typeof value === "object" && "answer" in value) {
+      const inner = (value as { answer: unknown }).answer;
+      return Array.isArray(inner) ? inner.map(v => String(v)).join(", ") : String(inner);
+    }
+  } catch { /* not JSON: the person's own words */ }
+  return text;
+}
+
+/** The failed branches by name, as the board's slot names them: `branch b failed`, `branches a, b failed`. */
+const failedWords = (names: string[]): string => `${names.length === 1 ? "branch" : "branches"} ${names.join(", ")} failed`;
+
 function chipOf(id: string, state: ChipState, detail?: string, word?: string): StripChip {
   return { id, label: stepLabel(id), state, word: word ?? WORDS[state], ...(detail ? { detail } : {}), now: false, tone: TONES[state], glyph: glyphFor(state) };
 }
@@ -75,14 +93,14 @@ export function stripModel(input: StripInput): StripModel {
       const active = branchRows.filter(r => !reported.includes(r) && !failed.includes(r));
       for (const r of failed) failedBranches.push({ branch: r.branch!, ...(r.taskId ? { taskId: r.taskId } : {}) });
       survivors.set(id, reported.map(r => r.branch!));
-      const failNote = failed.length ? ` · ${failed.length} failed` : "";
+      const failNote = failed.length ? ` · ${failedWords(failed.map(r => r.branch!))}` : "";
       // Every branch has reported and some wait for the person's accept or reject before the fan-out joins.
       const toReview = branchRows.filter(r => stepAwaitsReview(r));
       const joined = rows.some(r => r.branch === undefined);
       if (active.length || branchRows.length < total) chips.push(chipOf(id, "running", `${reported.length} of ${total} done${failNote}`));
       else if (toReview.length && !joined) chips.push(chipOf(id, "needs-you", `${toReview.length} to review`));
       else if (failed.length === total && total > 0) chips.push(chipOf(id, "failed", `${failed.length} of ${total} failed`));
-      else if (failed.length) chips.push(chipOf(id, "settled", `${failed.length} failed`));
+      else if (failed.length) chips.push(chipOf(id, "settled", failedWords(failed.map(r => r.branch!))));
       else chips.push(chipOf(id, "done"));
       continue;
     }
@@ -92,7 +110,7 @@ export function stripModel(input: StripInput): StripModel {
       if (row.status === "waiting" && open) { chips.push(chipOf(id, "needs-you")); continue; }
       if (row.status === "done") {
         const answered = questions.filter(q => q.stepId === id && q.status === "answered" && q.answer).at(-1);
-        chips.push(answered ? chipOf(id, "answered", `${answered.answer}`, "Answered:") : chipOf(id, "done"));
+        chips.push(answered ? chipOf(id, "answered", plainAnswer(answered.answer!), "Answered:") : chipOf(id, "done"));
         continue;
       }
     }
@@ -101,11 +119,11 @@ export function stripModel(input: StripInput): StripModel {
     chips.push(chipOf(id, row.status === "running" ? "running" : row.status === "waiting" ? "waiting" : row.status === "done" ? "done"
       : row.status === "failed" ? "failed" : row.status === "stopped" ? "stopped" : "not-started"));
   }
-  // A step with no row is skipped when the run went past it, ended, or stopped on a failure; otherwise it has not started.
+  // A step with no row is skipped only once the run has ended without it. While the run goes on it has not started: a revision the run went
+  // past can still come (approving publishing can ask for a revise), and the steps after a failed one wait for its retry.
   const terminal = ["done", "failed", "stopped"].includes(input.runStatus);
-  const lastStarted = Math.max(-1, ...chips.map((c, i) => startedAt.has(c.id) ? i : -1));
   const stuck = chips.some(c => c.state === "failed") && !chips.some(c => c.state === "running" || c.state === "needs-you" || c.state === "waiting");
-  chips.forEach((c, i) => { if (c.state === "not-started" && !startedAt.has(c.id) && (terminal || stuck || i < lastStarted)) Object.assign(c, chipOf(c.id, "skipped")); });
+  chips.forEach(c => { if (c.state === "not-started" && !startedAt.has(c.id) && terminal) Object.assign(c, chipOf(c.id, "skipped")); });
 
   const live = chips.filter(c => ["running", "needs-you", "waiting"].includes(c.state)).sort((a, b) => (startedAt.get(b.id) ?? 0) - (startedAt.get(a.id) ?? 0))[0];
   const failedNow = chips.filter(c => c.state === "failed").at(-1);
