@@ -44,6 +44,10 @@ impl LogWriter {
     }
 }
 fn default_path() -> Option<PathBuf> {
+    // Unit tests never write the user's real desktop log.
+    if cfg!(test) {
+        return None;
+    }
     let home = PathBuf::from(std::env::var_os("HOME")?);
     #[cfg(target_os = "macos")]
     let dir = home.join("Library/Logs/pacer");
