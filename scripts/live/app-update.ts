@@ -15,6 +15,7 @@ import { stageDesktopPackage } from "../release/desktop";
 import { desktopAssetName, digest, verifyUpdateSignature } from "../release/desktop-feed";
 import { assetFile, hostTarget } from "../../src/update/manifest";
 import { seedFixtureConsent } from "./ota-native";
+import { assertNotRealInstall } from "../lib/real-install-guard";
 
 const VERSIONS = ["0.2.3", "0.2.4"] as const;
 /** C: a newer release for scenarios that need a second update (nightly, failure-page install). Outside the lease. */
@@ -206,6 +207,9 @@ export async function plantForeignService(id: string, owner: "cli" | "none", kee
   mkdirSync(dirname(foreign), { recursive: true, mode: 0o700 });
   if (!existsSync(foreign)) { copyFileSync(bundled, foreign); chmodSync(foreign, 0o755); }
   const bin = join(state.pacerHome, ".local/bin"), command = join(bin, "pacer");
+  // The lease home's own terminal command, never the user's.
+  assertNotRealInstall(command, "plant a foreign terminal command");
+  assertNotRealInstall(state.pacerHome, "plant a foreign service");
   mkdirSync(bin, { recursive: true, mode: 0o700 });
   if (!lstatExists(command)) { copyFileSync(bundled, command); chmodSync(command, 0o755); }
   // Consent exists (a CLI user who later installed the app); "Keep mine" when asked.
