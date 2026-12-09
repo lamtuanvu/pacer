@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "version": "0.23.0",
+  "notes": "### Added\n\n- The macOS desktop app updates itself, and nothing stops it: choose **Install** and it downloads the release, checks its signature, replaces itself and relaunches, whatever tasks are running and whatever happened to an earlier update. **Install updates automatically** (on by default) installs when the window is not in use, and **Settings → Updates** has the channel and a **Download the latest version** way out if a step fails. Versions up to 0.22.x reach this release through their own updater; if yours is stuck, install the latest `.dmg` over the old app and keep `~/.pacer`. See [desktop updates](docs/desktop-updates.md) and [ADR 0034](docs/decisions/0034-desktop-updates-never-blocked.md).\n- The pages the desktop app shows while its service is down, unusable or another installation's offer **Install the latest version** and **Download the latest version**, and a failed service install checks for a newer release at once.\n- A download that receives nothing for 60 seconds, or runs for 30 minutes, fails with **Try again** and **Download the latest version**. An install asked for during a background check still happens.\n- An app opened where it cannot replace itself, such as straight from Downloads or from a read-only disk, says to move it to Applications and offers only the download.\n- The `work.pause` operation stops running tasks and agent sessions so that a new service can resume them. The desktop app calls it before it replaces itself.\n- Releases publish `stable-2.json` and `nightly-2.json` for the new updater, beside `stable.json` and `nightly.json` and with the same content.\n\n### Changed\n\n- A desktop update no longer waits for running work. Tasks are paused and then resumed with the agent's own session resume, in the same session and worktree, without counting as a retry. A service that starts after a crash or a reboot resumes them the same way.\n- When the desktop app owns the installation, the background service follows it: the app registers, loads or restarts the service with its bundled CLI whenever it is missing, not answering or on another version than the app.\n- A service that answers but keeps refusing sign-in is registered again after 30 seconds, then no sooner than 5, 15 and then every 30 minutes later, so running agents are not restarted in a loop. **Try again** clears the wait.\n- Moving `pacer.app` keeps it the owner of the installation, and the relaunch after an update keeps a custom `PACER_HOME` or `PACER_PORT`.\n- A release is installed only if its signature names its version.\n- After an update installed by a previous version's updater, the new app holds back its service sync, cleanup and automatic installs until that updater exits, for at most ten minutes (three if it had already exited), and leaves the files of an old update that may still be running alone.\n- Settings and the tray take the app's update state from the app itself. The tray popover keeps showing an available update after the service stops. An app from 0.22.x or earlier whose service is newer is told to download the latest app.\n- The new updater follows `update_channel` as before: a nightly install stays on Nightly and is offered the newer of the stable and nightly releases.\n\n### Removed\n\n- Desktop updates no longer roll back, keep a journal or run a recovery job, and the **Recovery needs attention** screen no longer appears. A bad release is fixed by installing a newer one.\n\n### Fixed\n\n- A failed desktop update can no longer leave the service unloaded or block later updates. On launch the app deletes what the old updater left behind under its own pacer home, which frees disk space: its transaction folders held full copies of the app.\n- `pacer service restart` now starts a service that is not loaded instead of failing.",
+  "pub_date": "2026-12-09T04:32:50.000Z",
+  "platforms": {
+    "darwin-aarch64": {
+      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.23.0/desktop-pacer-0.23.0-darwin-aarch64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z2VrNmhxcHlqVXNBa1FWYmRZbWVMSGZtSDk1UEJBanFYQ0VqbDRoT3NxUWJpTDFoZEFHZjRkZUJiWWgxaTE0T1dLa3lPdFZHVndLR0t6amwxYnR2NWdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzkxNTEyCWZpbGU6ZGVza3RvcC1wYWNlci0wLjIzLjAtZGFyd2luLWFhcmNoNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuMjMuMApmcmFZSzhjRG0zQ3RWMllCbmxacjN5WHNUc1J2elliTERtTXc2VUhJL2VMdGlpdmVnVXk0ZlVMbVU5L2V4elNVRXRRRm9pdWd6WTB1ZTcrM3AvdzdBZz09Cg==",
+      "sha256": "cda62894dac7438009e20186157ec77100ba3ca6dcda074d8682b2dbe4949c19",
+      "bundleId": "dev.pacer.desktop",
+      "protocolMajors": [
+        3
+      ],
+      "admissionProtocol": 1,
+      "rollbackCompatible": true
+    },
+    "darwin-x86_64": {
+      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.23.0/desktop-pacer-0.23.0-darwin-x86_64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z2NzbHBWUkdUZTZ3U0J0UnUxM3BJTVl1ZnVFVzR5a01MRmlwQnYrdDFCTXdZREdlTWJ5WlpGREkxZXBXbGpXM1JMdmZWbWI5anFUNTNrbEZUditjWVFnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzkxNDk5CWZpbGU6ZGVza3RvcC1wYWNlci0wLjIzLjAtZGFyd2luLXg4Nl82NC5hcHAudGFyLmd6CXZlcnNpb246MC4yMy4wClFHWXVXbzdRYlV0bnZGd2Y4a0tFcXFYTi94NmRTR0ZTdWxyODY0VzcwZnRINEoxa3hCcklNY1hzVnM1S3MxcExIM3hoeDVONnRkeFF3STZSUnZ6ckJRPT0K",
+      "sha256": "d030676f1a7ac652743816e9dd135ae10877bd0cc80b4597a7c982f3c39cb8d7",
+      "bundleId": "dev.pacer.desktop",
+      "protocolMajors": [
+        3
+      ],
+      "admissionProtocol": 1,
+      "rollbackCompatible": true
+    }
+  }
+}
