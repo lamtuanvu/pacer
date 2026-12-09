@@ -462,6 +462,13 @@
       "x": 1520,
       "y": 30528
     },
+    "CanvasVerify.dc.html": {
+      "h": 12716,
+      "title": "29g · Canvas verify: build from a board, compare the built screen",
+      "w": 1460,
+      "x": 6200,
+      "y": 30528
+    },
     "AssistantSheet2.dc.html": {
       "x": 0,
       "y": 25520,
@@ -688,6 +695,7 @@
     "CanvasSystem.dc.html",
     "CanvasEnable.dc.html",
     "CanvasNewDesign.dc.html",
+    "CanvasVerify.dc.html",
     "AssistantSheet2.dc.html",
     "AssistantFull.dc.html",
     "AssistantPrompt.dc.html",

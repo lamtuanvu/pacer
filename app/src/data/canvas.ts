@@ -11,6 +11,18 @@ import type { BoardStatus } from "../../../src/canvas/schema";
 import type { RevisionRow, SendMode } from "../../../src/canvas/store";
 import type { Finding } from "../../../src/canvas/finding-rows";
 import type { KindInfo, KindPreview } from "../../../src/canvas/kinds";
+import type { Attempt } from "../../../src/canvas/shots";
+import type { StoredVerifyResult } from "../../../src/canvas/verify-schema";
+
+/** The last verify that failed before it made a result, as `canvas.board.get` returns it (`attempt`). */
+export type { Attempt };
+/** The latest comparison of a board as `canvas.board.get` returns it (`compared`), with the pictures' ids. */
+export interface Compared {
+  result: StoredVerifyResult;
+  /** The board changed after the comparison: its result describes older content. */
+  stale: boolean;
+  shots: { built: string | null; board: string | null; viewport: { w: number; h: number }; theme: "light" | "dark"; at: number } | null;
+}
 
 /** A minimal observable value: the app has no signals library, so the store keeps its own. */
 export interface Signal<T> { value: T; subscribe(listener: (value: T) => void): () => void }
@@ -60,6 +72,8 @@ export interface SystemView {
 }
 type PluginToolResult = { isError?: boolean; content?: { type?: string; text?: string }[] };
 export type { Finding, KindInfo, KindPreview };
+/** What `canvas.kind.build` answers: the run it started (or the one already running for the same boards). */
+export interface BuildStarted { run: { id: string }; workflow: string; boards: string[]; handoff: string[] }
 
 export const CONFLICT_MESSAGE = "The canvas changed while you were working. It now shows the latest version; make your change again.";
 export const THREAD_CONFLICT_MESSAGE = "This comment changed while you were writing. It now shows the latest version; your text is kept.";
@@ -338,6 +352,40 @@ export function canvasStore(client: CanvasClient) {
     if (!plugin || !id) throw notOn();
     await callTool(plugin, "system-init", { project: id, mode, ...(force ? { force: true } : {}) });
   }
+  /** The latest comparison of a board with the screen built from it (null when there is none), and the last verify that failed before a result (null when none did). A failure throws. */
+  async function readCompared(board: Pick<BoardState, "id" | "view">): Promise<{ compared: Compared | null; attempt: Attempt | null }> {
+    const id = state.value?.project.id;
+    if (!id) return { compared: null, attempt: null };
+    const got = await client.call<{ compared?: Compared; attempt?: Attempt }>("canvas.board.get", { id, board: board.id, view: board.view });
+    return { compared: got?.compared ?? null, attempt: got?.attempt ?? null };
+  }
+  /**
+   * The two pictures of a comparison as blobs, read through the API client like every other call (the desktop page cannot load the
+   * service's address in an image, and its policy allows `blob:`). The caller makes object URLs from them and revokes those.
+   */
+  async function readPictures(board: Pick<BoardState, "id" | "view">): Promise<{ ids: { built: string | null; board: string | null }; built: Blob | null; board: Blob | null }> {
+    const id = state.value?.project.id;
+    const none = { ids: { built: null, board: null }, built: null, board: null };
+    if (!id) return none;
+    // One picture per call, so each answer stays within the service's budget for one response.
+    type Got = { compared?: { shots?: { built: string | null; board: string | null } | null; pictures?: { built: string | null; board: string | null } } };
+    const read = (role: "built" | "board") => client.call<Got>("canvas.board.get", { id, board: board.id, view: board.view, pictures: role });
+    const [built, boardPicture] = await Promise.all([read("built"), read("board")]);
+    const shots = built?.compared?.shots;
+    // Both answers must be of the same run: a later run between the two calls shows none until the next read.
+    if (!shots || boardPicture?.compared?.shots?.built !== shots.built || boardPicture?.compared?.shots?.board !== shots.board) return none;
+    const blob = (b64: string | null | undefined): Blob | null => {
+      if (!b64) return null;
+      try { const bin = atob(b64), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); return new Blob([bytes], { type: "image/png" }); } catch { return null; }
+    };
+    return { ids: { built: shots.built, board: shots.board }, built: blob(built.compared?.pictures?.built), board: blob(boardPicture.compared?.pictures?.board) };
+  }
+  /** Hands boards off and starts a build run, as the person. A failure throws with the service's own words. */
+  async function buildBoards(boards: string[]): Promise<BuildStarted> {
+    const id = state.value?.project.id;
+    if (!id) throw new Error("No project is open");
+    return client.call<BuildStarted>("canvas.kind.build", { id, boards });
+  }
   /** Checks the board again, now: best effort, the findings arrive as events. */
   function recheck(board: string): void {
     const id = state.value?.project.id;
@@ -446,7 +494,7 @@ export function canvasStore(client: CanvasClient) {
 
   return {
     threads, threadsError, attachments, queuedReason, refused, refreshThreads, addComment, replyTo, setThreadState, sendComments, setSendMode,
-    findings, findingsError, readFindings, kinds, kindsError, readKinds, overrideReady, readSystem, initSystem, recheck, previewKind, enableKind, disableKind, startKind, markKindOff,
+    findings, findingsError, readFindings, kinds, kindsError, readKinds, overrideReady, readSystem, initSystem, recheck, readCompared, readPictures, buildBoards, previewKind, enableKind, disableKind, startKind, markKindOff,
     projects, state, message, listError, list, open, refreshRun, setBoard, restore, revisions, openFolder, applyEvent,
   };
 }

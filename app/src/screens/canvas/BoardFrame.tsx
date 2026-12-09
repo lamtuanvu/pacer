@@ -52,7 +52,7 @@ export function originWords(board: Pick<BoardState, "view" | "author">): string 
 }
 
 /** The board's accessible name: title, origin, status and problem in words (selection is the control's pressed state). */
-export function boardLabel(board: BoardState, baseTitle?: string, finding?: HeaderCount | null): string {
+export function boardLabel(board: BoardState, baseTitle?: string, finding?: HeaderCount | null, build?: HeaderCount | null): string {
   const parts = [board.title || board.id];
   if (board.incoming) parts.push(`incoming from ${checkoutOf(board.view) ? `checkout ${checkoutOf(board.view)}` : authorLabel(board.author)}`);
   parts.push(STATUS_WORDS[board.status]?.label ?? board.status);
@@ -60,6 +60,7 @@ export function boardLabel(board: BoardState, baseTitle?: string, finding?: Head
   if (board.variantOf && baseTitle) parts.push(`variant of ${baseTitle}`);
   if (board.problem) parts.push(PROBLEM_WORDS[board.problem].label.toLowerCase());
   if (finding) parts.push(finding.text.toLowerCase());
+  if (build) parts.push(build.text.toLowerCase());
   return parts.join(", ");
 }
 
@@ -84,7 +85,7 @@ export function PreviewFrame({ src, title, width, height, scale, interactive = t
     width={width} height={height} tabIndex={interactive ? 0 : -1} style={{ transform: `scale(${scale})` }} />;
 }
 
-export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, live, selected, baseTitle, onSelect, position, reload = 0, comments, finding }: {
+export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, live, selected, baseTitle, onSelect, position, reload = 0, comments, finding, build }: {
   board: LaidOutBoard;
   previewBase: string;
   /** The service origin previews load from in the desktop app; empty in the browser (see previewOrigin). */
@@ -104,6 +105,8 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
   comments?: Comments;
   /** What the checks found, as the header says it: "4 blocking", "No findings"; null when no check applies. */
   finding?: HeaderCount | null;
+  /** What the handoff and the built screen's comparison say: "Handed off", "3 differences", "Handoff out of date"; null when there is none. */
+  build?: HeaderCount | null;
 }) {
   const { key } = board, commenting = !!comments?.on;
   /** Where the pointer is, in the frame's own pixels: the board element is exactly its box. */
@@ -113,7 +116,9 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
   const originText = board.incoming ? `${originWords(board)}${board.variantOf && baseTitle ? ` · variant of ${baseTitle}` : ""}` : "";
   const src = previewSrc(previewBase, board, undefined, origin);
   const show = headerParts(frameWidth * zoom, !!board.incoming);
-  const room = finding ? headerRoom(frameWidth * zoom, show) : "none";
+  const room = finding || build ? headerRoom(frameWidth * zoom, show) : "none";
+  // Both pills need the words' room; with less, the build state (the one to act on) keeps the place and the findings stay in the name.
+  const both = !!finding && !!build, showFinding = !!finding && room !== "none" && (!both || room === "full"), showBuild = !!build && room !== "none";
   // The title is the board's control (a toggle button); the box selects on click too, for the mouse. The live
   // preview is not inside the button, so a selected board's frame stays its own focus stop.
   return <div className={`cv-board${selected ? " is-selected" : ""}${board.incoming ? " is-incoming" : ""}`} data-board={key}
@@ -121,7 +126,7 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
     onPointerMove={commenting ? e => { if (e.pointerType === "mouse" && !e.buttons) void comments!.point(key, pointOf(e)); } : undefined} onPointerLeave={commenting ? () => comments!.unpoint() : undefined}>
     <div className="cv-board__head">
       {show.mark && <AgentMark agent={board.author ?? "task"} size={16} labelled={false} />}
-      <Button variant="text" aria-pressed={selected} aria-label={boardLabel(board, baseTitle, finding)} title={title}
+      <Button variant="text" aria-pressed={selected} aria-label={boardLabel(board, baseTitle, finding, build)} title={title}
         onBlur={commenting ? () => comments!.endPick(key) : undefined}
         onClick={e => {
           e.stopPropagation();
@@ -129,8 +134,10 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
           // A click with no pointer is Enter, Space or a screen reader: it picks first, then comments.
           else if (e.detail) comments!.placeBoard(key); else comments!.enter(key);
         }}><span className="cv-board__title">{title}</span></Button>
-      {finding && room !== "none" && <span className="cv-board__finding" data-finding=""><Pill tone={finding.tone} title={finding.text}><Glyph d={finding.glyph} />
+      {finding && showFinding && <span className="cv-board__finding" data-finding=""><Pill tone={finding.tone} title={finding.text}><Glyph d={finding.glyph} />
         {room === "full" ? finding.text : <><span aria-hidden="true">{finding.short}</span><span className="sr-only">{finding.text}</span></>}</Pill></span>}
+      {build && showBuild && <span className="cv-board__finding" data-build=""><Pill tone={build.tone} title={build.text}><Glyph d={build.glyph} />
+        {room === "full" ? build.text : <><span aria-hidden="true">{build.short}</span><span className="sr-only">{build.text}</span></>}</Pill></span>}
       {show.incomingPill && <span className="cv-incoming">Incoming</span>}
       <span className="cv-grow" />
       {show.status && <span className="cv-board__status" title={board.status_note}><Pill tone={status.tone}>{status.label}</Pill></span>}

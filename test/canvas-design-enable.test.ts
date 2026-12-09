@@ -53,8 +53,9 @@ test("enable is for the person; a preview changes nothing and says what the step
 
   const preview = await callOp(planner(ctx), "canvas.kind.enable", { kind: "design", preview: true }) as any;
   expect(preview).toMatchObject({ applied: false, kind: "design", title: "Design", plugin: "pacer-design", enabled: false });
-  expect(preview.will.tools).toEqual(["system-read", "system-init", "check", "critique-rubric"].map(tool => `plugin__pacer-design__${tool}`));
-  expect(preview.will.commands).toEqual(["system-read", "system-init", "check", "critique-rubric"]);
+  expect(preview.will.tools).toEqual(["system-read", "system-init", "check", "handoff", "verify", "critique-rubric"].map(tool => `plugin__pacer-design__${tool}`));
+  expect(preview.will.folders.note).toContain("loopback addresses (127.0.0.1, ::1, localhost) and show their text and pictures to the agent");
+  expect(preview.will.commands).toEqual(["system-read", "system-init", "check", "handoff", "verify", "critique-rubric"]);
   expect(preview.will.capabilities).toEqual(["fs.tree", "canvas.projects"]);
   expect(preview.will.folders.note).toContain("registered canvas project folders");
   expect(preview.will.harnessFiles).toEqual([{ harness: "codex", file: skillPath(ctx) }]);
@@ -78,7 +79,7 @@ test("enable turns the kind on in one step, and disable reverses all three parts
   // 2. planner sessions list its tools, and a delegated agent's list does not gain them from this step
   expect(plannerToolPlugins(ctx).has("pacer-design")).toBe(true);
   expect(listedPluginTools(ctx, "planner").filter(tool => tool.plugin === "pacer-design").map(tool => tool.name)).toEqual(on.kind.tools);
-  expect(on.kind.tools).toHaveLength(4);
+  expect(on.kind.tools).toHaveLength(6);
   // 3. its skill is in the connected harness, next to the pacer skill
   expect(readFileSync(skillPath(ctx), "utf8")).toContain("name: pacer-design");
   expect(on.kind.skills).toEqual([{ name: "pacer-design", installed: true }]);
@@ -265,7 +266,7 @@ test("pacer canvas kinds lists the kind off; enable shows the plan and asks; --y
   const on = await canvasCmd(["enable", "design", "--yes"], ctx, person);
   expect(on).toMatchObject({ code: 0, out: "design: on" });
   expect(existsSync(skillPath(ctx))).toBe(true);
-  expect((await canvasCmd(["kinds"], ctx, person)).out).toMatch(/^design {2}on {2}Design {2}plugin pacer-design \((?:idle|starting|ready)\) {2}4 tools {2}skill pacer-design$/);
+  expect((await canvasCmd(["kinds"], ctx, person)).out).toMatch(/^design {2}on {2}Design {2}plugin pacer-design \((?:idle|starting|ready)\) {2}6 tools {2}skill pacer-design$/);
 
   expect(await canvasCmd(["disable", "design"], ctx, person)).toMatchObject({ code: 0, out: "design: off" });
   expect(existsSync(skillPath(ctx))).toBe(false);

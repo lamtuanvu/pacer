@@ -124,7 +124,7 @@ export function previewKind(ctx: Ctx, kind: string): KindPreview {
       folders: {
         projects: projects.map(project => project.root),
         linkedSources: [...new Set(linked)],
-        note: "Its tools read and write only inside registered canvas project folders, and read the design system sources they link. An agent working in a worktree reaches only the projects inside it.",
+        note: "Its tools read and write only inside registered canvas project folders, and read the design system sources they link. An agent working in a worktree reaches only the projects inside it. Its tools can also load pages on this computer's own loopback addresses (127.0.0.1, ::1, localhost) and show their text and pictures to the agent.",
       },
       harnessFiles: (manifest.contributes.agentSkill?.skills ?? []).flatMap(skill => harnessSkillFiles(ctx, installedSkillName(manifest.id, skill.name))),
     },

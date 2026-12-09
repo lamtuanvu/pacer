@@ -288,6 +288,7 @@ fn plugin_area(name: &str) -> &'static str {
     } else if name.starts_with("mcpTool.")
         || name.starts_with("command.")
         || name.starts_with("canvas.")
+        || name.starts_with("capability.canvas.")
         || name.starts_with("capability.fs.tree.")
     {
         // 1.13.0's tool, command and canvas-check calls and their directory trees. The manifest shapes (`contributes.mcpTools`,

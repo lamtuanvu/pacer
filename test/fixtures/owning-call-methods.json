@@ -2,6 +2,8 @@
   "refusal": "scoped capability requires an active owning call",
   "scoped": {
     "capability.assistant.tool": "assistant.tool",
+    "capability.canvas.urlReport": "canvas.projects",
+    "capability.canvas.verifyRecord": "canvas.projects",
     "capability.fs.beginWrite": "fs.write",
     "capability.fs.commitWrite": "fs.write",
     "capability.fs.list": "fs.read",

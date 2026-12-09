@@ -26,7 +26,7 @@ import { commandArgs } from "./accounts";
 import type { Command, Result } from "./types";
 import { terminalJson, terminalLine, terminalText } from "./terminal-text";
 
-export const USAGE = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved [--override-findings]] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | findings <id> [--board <b>] [--view <view>] [--severity block|warn|info] | check <id> [--board <b>] [--view <view>] | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>] | set <id> [--send-mode batch|immediate] [--forget-check-kinds] | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | kinds | enable <kind> [--yes] | disable <kind> | start <kind> --brief <text> [--repo <path>] [--title <t>] [--input key=value]... | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
+export const USAGE = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved [--override-findings]] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | findings <id> [--board <b>] [--view <view>] [--severity block|warn|info] | check <id> [--board <b>] [--view <view>] | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>] | set <id> [--send-mode batch|immediate] [--forget-check-kinds] | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | build <id> <board>... [--workflow <id>] | kinds | enable <kind> [--yes] | disable <kind> | start <kind> --brief <text> [--repo <path>] [--title <t>] [--input key=value]... | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
 
 /** Test hook: sees every operation call in order. */
 export interface CanvasDeps extends OpDeps {
@@ -275,6 +275,24 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
       const got = await service<{ checked: number; checkers: string[]; findings: Finding[] }>(ctx, "canvas.check.run", { id: pos[0], ...(typeof flags.board === "string" ? { board: flags.board } : {}), ...(typeof flags.view === "string" ? { view: flags.view } : {}) }, deps);
       return ok(got, [terminalLine(`checked ${got.checked} board${got.checked === 1 ? "" : "s"} with ${got.checkers.length ? got.checkers.join(", ") : "no check plugin"}`), renderFindings(got.findings)].join("\n"));
     }
+    if (sub === "build") {
+      const { pos, flags } = parse(rest, ["workflow"], ["json"]);
+      if (pos.length < 2) throw Error(USAGE);
+      const params = { id: pos[0], boards: pos.slice(1), ...(typeof flags.workflow === "string" ? { workflow: flags.workflow } : {}) };
+      // The person's step, answered by the service (it holds the plugin host): this terminal's person is its caller, as for approving.
+      deps.onCall?.("canvas.kind.build", params);
+      assertCallerCanInvoke(ctx, "canvas.kind.build", params);
+      const human = localHuman(ctx, deps.isTTY ?? !!process.stdin.isTTY);
+      const client = await connectClient(ctx, { protocol: 3, allowFallback: false, opDeps: deps }).catch(() => null);
+      let done: { run: { id: string; workflow: string; version?: number }; workflow: string; boards: string[]; handoff: string[] };
+      if (human && client instanceof HttpClient) {
+        try { await client.useHumanSession(); done = await client.call("canvas.kind.build", params); } finally { await client.endHumanSession(); client.close(); }
+      } else {
+        client?.close();
+        throw new CoreError(human ? "unavailable" : "not_allowed", human ? "starting a build needs the running pacer service" : "Starting a build run is for the person, in their own terminal.", human ? "Start pacer, then try again." : undefined);
+      }
+      return ok(done, [terminalLine(`started run ${done.run.id} (${done.workflow}) for ${done.boards.join(", ")}`), ...done.handoff.map(path => terminalLine(`  handoff ${path}`))].join("\n"));
+    }
     if (sub === "kinds") {
       const { pos } = parse(rest, [], ["json"]);
       if (pos.length) throw Error(USAGE);
@@ -438,5 +456,5 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
 }
 
 export const COMMANDS: Command[] = [
-  { name: "canvas", usage: "canvas list|open|create|show|boards|board get|board set|board remove|findings|check|revisions|restore|export|close|screenshot|set|attach|detach|comments|reply|addressed|resolve|reopen|comment|send|wait|kinds|enable|disable|start    design canvas projects, boards and comments", run: (args, ctx) => canvasCmd(args, ctx) },
+  { name: "canvas", usage: "canvas list|open|create|show|boards|board get|board set|board remove|findings|check|revisions|restore|export|close|screenshot|set|attach|detach|comments|reply|addressed|resolve|reopen|comment|send|wait|build|kinds|enable|disable|start    design canvas projects, boards and comments", run: (args, ctx) => canvasCmd(args, ctx) },
 ];

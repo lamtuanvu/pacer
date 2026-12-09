@@ -38,6 +38,7 @@ import { usageReadParams, usageReading } from "./usage-protocol";
 export { usageReadParams, usageReading, usageAccount, usageWindow, callMetadata, type UsageReadParams } from "./usage-protocol";
 import { ENDPOINT_METHODS } from "./endpoint-protocol";
 import { TREE_METHODS, TREE_METHOD_CAPABILITY } from "./tree-protocol";
+import { CANVAS_METHODS, CANVAS_METHOD_CAPABILITY } from "./canvas-protocol";
 import { FS_WRITE_METHODS, FS_WRITE_METHOD_CAPABILITY } from "./write-protocol";
 export { endpointAccount, endpointState, discoveredModel, discoveryResult } from "./endpoint-protocol";
 export { FILE_WRITE_CHUNK_FEATURE, FILE_WRITE_MAX_BYTES, FILE_WRITE_CHUNK_BYTES } from "./write-protocol";
@@ -374,6 +375,7 @@ export const CAPABILITY_METHODS: Record<string, MethodDef> = {
   ...ORCA_CAPABILITY_METHODS,
   ...FS_WRITE_METHODS,
   ...TREE_METHODS,
+  ...CANVAS_METHODS,
   ...HTTP_CAPABILITY_METHODS,
   "capability.assistant.tool": method({ description: "Run one assistant tool for the assistant.reply call in progress: the host's read pipeline (permitted op, parameter parsing, scope, projection, redaction and size cap), with propose_action becoming a card. Answered only under the authority of that call, for its turnId, and only within its tool-round budget.", params: assistantToolParams, result: assistantToolResult, deadlineMs: 30000 }),
   "capability.log": method({ description: "Append a line to the plugin's log file under PACER_HOME/logs/plugins.", params: z.object({ level: z.enum(["debug", "info", "warn", "error"]), message: z.string().max(4096) }), result: z.object({ ok: z.literal(true) }), deadlineMs: 1000 }),
@@ -392,7 +394,7 @@ function isCanonicalBase64(s: string): boolean {
   return s.length % 4 === 0 && Buffer.from(s, "base64").toString("base64") === s;
 }
 
-export const METHOD_CAPABILITY: Readonly<Record<string, Capability>> = { ...HOSTS_METHOD_CAPABILITY, ...POLICY_METHOD_CAPABILITY, ...PLANNER_METHOD_CAPABILITY, ...SCOPED_METHOD_CAPABILITY, ...WORKTREE_METHOD_CAPABILITY, ...ORCA_METHOD_CAPABILITY, ...FS_WRITE_METHOD_CAPABILITY, ...TREE_METHOD_CAPABILITY, ...HTTP_METHOD_CAPABILITY };
+export const METHOD_CAPABILITY: Readonly<Record<string, Capability>> = { ...HOSTS_METHOD_CAPABILITY, ...POLICY_METHOD_CAPABILITY, ...PLANNER_METHOD_CAPABILITY, ...SCOPED_METHOD_CAPABILITY, ...WORKTREE_METHOD_CAPABILITY, ...ORCA_METHOD_CAPABILITY, ...FS_WRITE_METHOD_CAPABILITY, ...TREE_METHOD_CAPABILITY, ...CANVAS_METHOD_CAPABILITY, ...HTTP_METHOD_CAPABILITY };
 
 export function capabilityOf(method: string): Capability | null {
   if (Object.hasOwn(METHOD_CAPABILITY, method)) return METHOD_CAPABILITY[method]!;

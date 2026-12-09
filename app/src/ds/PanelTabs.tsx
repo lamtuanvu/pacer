@@ -5,12 +5,15 @@ import { Icon, type IconName } from "./icons";
 import { Tabs } from "./Patterns";
 
 /** `badgeLabel` names what the badge counts, singular and plural ("unread message"/"unread messages"); it defaults to items. */
-export interface PanelTab { id: string; label: string; icon?: IconName; badge?: number; badgeLabel?: readonly [string, string] }
+export interface PanelTab { id: string; label: string; icon?: IconName; badge?: number; badgeLabel?: readonly [string, string];
+  /** When tabs must drop out, the ones with the lowest number stay longest (the selected tab always stays); default: the tab's place in the list. The strip keeps the list's order. */
+  keep?: number }
 const content = (tab: PanelTab) => <>{tab.icon && <Icon name={tab.icon} />}<span className="pc-panel-tabs__label">{tab.label}</span>
   {!!tab.badge && <CountBadge count={tab.badge} label={(tab.badgeLabel ?? ["item", "items"])[tab.badge === 1 ? 0 : 1]} />}</>;
 
 /**
- * Compact panel tablist. Tabs past maxVisible move into a "+N" menu; the selected tab always stays in the strip.
+ * Compact panel tablist. Tabs past maxVisible move into a "+N" menu, the ones with the highest `keep` (else the last in the list) first;
+ * the selected tab always stays in the strip. The strip shows the tabs that stay in the order of the list.
  * With `id`, tab `id`s and `aria-controls` point at the consumer's panels: `<id>-<tab>-tab` and `<id>-<tab>-panel`.
  */
 export function PanelTabs({ id, label, tabs, value, onChange, maxVisible = 4, compact = false }: {
@@ -22,7 +25,8 @@ export function PanelTabs({ id, label, tabs, value, onChange, maxVisible = 4, co
   // A tab that does not fit whole moves into the menu: the strip shows fewer tabs until none is cut (never fewer than one).
   const [fit, setFit] = useState(maxVisible);
   const chosen = tabs.findIndex(tab => tab.id === value), max = Math.max(1, Math.min(maxVisible, fit));
-  const visible = chosen < max ? tabs.slice(0, max) : [...tabs.slice(0, max - 1), tabs[chosen]!];
+  const stays = new Set(tabs.map((tab, i) => ({ i, rank: i === chosen ? -Infinity : tab.keep ?? i })).sort((a, b) => a.rank - b.rank || a.i - b.i).slice(0, max).map(x => x.i));
+  const visible = tabs.filter((_, i) => stays.has(i));
   const hidden = tabs.filter(tab => !visible.includes(tab));
   const current = visible.some(tab => tab.id === value) ? value : visible[0]?.id;
   useEffect(() => {

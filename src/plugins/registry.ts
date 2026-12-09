@@ -36,6 +36,7 @@ import { prepareWriteAuthority } from "./capability-write";
 import { prepareFilesystemAuthority } from "./capability-fs";
 import { prepareTreeAuthority } from "./capability-tree";
 import { TREE_METHODS } from "./tree-protocol";
+import { CANVAS_METHODS } from "./canvas-protocol";
 import { minimalEnvironment, prepareSpawnAuthority } from "./capability-spawn";
 import { CallAdmission, SESSION_STREAM_SLOTS, SerialCalls } from "./admission";
 import { CallAuthority, createCallAuthority, type CallResources, type HostOperationResource } from "./authority";
@@ -123,6 +124,8 @@ const NATIVE_PLANNER_PRIOR_METHOD = "capability.planner.readPriorRange";
 const NATIVE_WRITE_METHODS = ["capability.fs.write", "capability.fs.mkdir", "capability.fs.remove"];
 /** A call's directory trees stay pinned in Core, which answers every request for them. */
 const NATIVE_TREE_METHODS = Object.keys(TREE_METHODS);
+/** The call's canvas project and what is asked about it stay in Core too (`capability.canvas.*`). */
+const NATIVE_CANVAS_METHODS = Object.keys(CANVAS_METHODS);
 /** Core holds the Orca attempt session, so every Orca effect of an attempt call is answered by Core. */
 const NATIVE_ORCA_METHODS = Object.keys(ORCA_CAPABILITY_METHODS);
 /** A detached stop, inspection or remote stop grant stays in Core, which consumes it once as flag-off does. */
@@ -2795,6 +2798,7 @@ export class PluginRegistry {
     const { orcaAttempt, orcaLive, detachedStop, detachedInspect, remoteStop } = issued ?? {};
     const writes = issued?.writes?.length ? issued.writes : undefined;
     const trees = issued?.trees?.length ? issued.trees : undefined;
+    const canvas = issued?.canvas;
     const point = methodPoint(method);
     // Mirrors the flag-off admission checks (line ~2349): a grant revocation or planner config
     // change during this call must fail it before Core (in withPlannerInstall) commits writes.
@@ -2832,7 +2836,7 @@ export class PluginRegistry {
         const chunked = method === "usage.read" || effects;
         const scopedCoreMethods = [...(issued?.stores.length ? NATIVE_USAGE_STATE_METHODS : []), ...(lease || logReads ? NATIVE_CORE_READ_METHODS : []),
           ...(effects ? NATIVE_PLANNER_COMMAND_METHODS : []), ...(chunked ? [RESULT_CHUNK_METHOD] : []),
-          ...(writes ? NATIVE_WRITE_METHODS : []), ...(trees ? NATIVE_TREE_METHODS : []), ...(orcaAttempt || orcaLive ? NATIVE_ORCA_METHODS : []),
+          ...(writes ? NATIVE_WRITE_METHODS : []), ...(trees ? NATIVE_TREE_METHODS : []), ...(canvas ? NATIVE_CANVAS_METHODS : []), ...(orcaAttempt || orcaLive ? NATIVE_ORCA_METHODS : []),
           ...(detachedStop ? [NATIVE_DETACHED_STOP_METHOD] : []), ...(detachedInspect ? [NATIVE_DETACHED_INSPECT_METHOD] : []),
           ...(remoteStop ? [NATIVE_REMOTE_STOP_METHOD] : [])];
         // The assistant's endpoint key and machine signatures need no owning call (`answerCapability`), so Core answers
@@ -2843,7 +2847,7 @@ export class PluginRegistry {
           ...(assistantTurn && declares("assistant.tool") ? ["capability.assistant.tool"] : []),
           "capability.identity.sign"];
         const local = scopedCoreMethods.length || assistantTurn ? createCallAuthority(ctx, { reads: logReads ? issued!.reads : [], commands: [], stores: issued?.stores ?? [],
-          ...(writes ? { writes } : {}), ...(trees ? { trees } : {}), ...(orcaAttempt ? { orcaAttempt } : {}), ...(orcaLive ? { orcaLive } : {}),
+          ...(writes ? { writes } : {}), ...(trees ? { trees } : {}), ...(canvas ? { canvas } : {}), ...(orcaAttempt ? { orcaAttempt } : {}), ...(orcaLive ? { orcaLive } : {}),
           ...(detachedStop ? { detachedStop } : {}), ...(detachedInspect ? { detachedInspect } : {}),
           ...(remoteStop ? { remoteStop } : {}) }, {
           deadlineMs: deadlineAt, signal, accountHome: options.accountHome,

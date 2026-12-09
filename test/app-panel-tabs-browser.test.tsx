@@ -38,3 +38,37 @@ browserTest("PanelTabs never clips a tab: what does not fit whole moves into the
     }
   } finally { await browser.close(); }
 });
+
+browserTest("the canvas strip drops tabs by priority (ruling P3-R35): Revisions waits in the menu at 320 px only while Build is open", async () => {
+  const build = await Bun.build({ entrypoints: ["test/fixtures/ui/panel-tabs-entry.tsx"], target: "browser", minify: true });
+  expect(build.success).toBe(true);
+  const script = await build.outputs[0]!.text();
+  const css = generateTokensCss(readTokens(join(import.meta.dir, "../app/src/ds"))) + await Bun.file(join(import.meta.dir, "../app/src/ds/components.css")).text();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<style>${css}</style><body class="pc-app"><div id="root"></div></body>`);
+    await page.addScriptTag({ content: script });
+    const strip = async (width: number, value: string) => {
+      await page.evaluate(([w, v]) => (window as unknown as { showCanvas(w: number, v: string): void }).showCanvas(w as number, v as string), [width, value]);
+      await page.waitForTimeout(150);
+      return page.evaluate(() => ({
+        tabs: [...document.querySelectorAll<HTMLElement>('[role="tab"] .pc-panel-tabs__label')].map(l => l.textContent),
+        more: document.querySelector(".pc-panel-tabs__more")?.textContent ?? null,
+        clipped: [...document.querySelectorAll<HTMLElement>(".pc-panel-tabs__label")].filter(l => l.scrollWidth > l.clientWidth + 1).length,
+      }));
+    };
+    // Not Build: the four that stay, in the board's order.
+    const plain = await strip(320, "boards");
+    expect(plain.tabs).toEqual(["Boards", "Findings", "System", "Revisions"]);
+    expect(plain.more).toBe("+2");
+    // Build selected: it stays, Revisions goes, the other three keep their places and the order is the board's.
+    const built = await strip(320, "build");
+    expect(built.tabs).toEqual(["Boards", "Findings", "System", "Build"]);
+    expect(built.more).toBe("+2");
+    for (const s of [plain, built]) expect(s.clipped).toBe(0);
+    // Wide: the order is the board's, Build before Revisions.
+    const wide = await strip(1000, "boards");
+    expect(wide.tabs).toEqual(["Boards", "Findings", "System", "Build", "Revisions"]);
+  } finally { await browser.close(); }
+});

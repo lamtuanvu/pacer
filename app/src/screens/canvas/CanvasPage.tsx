@@ -35,6 +35,11 @@ import { projectOfSteps } from "./CanvasLink";
 import type { StripModel } from "./run-strip-model";
 import { CHECKING, countsOf, isCheckingNote, findingsOf, headerCount, NOT_CHECKED, SEVERITY_WORDS } from "./findings-model";
 import { Glyph } from "./Glyph";
+import { BuiltCompare, type PicturesState } from "./BuiltCompare";
+import type { Compared } from "../../data/canvas";
+import { buildHeader, diffRows } from "./verify-model";
+import type { ComparedState } from "./VerifyPanel";
+import { runsHref } from "./build-links";
 
 export { VIEWPORT_WIDTHS };
 type Viewport = keyof typeof VIEWPORT_WIDTHS;
@@ -116,6 +121,15 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const [runModel, setRunModel] = useState<StripModel | null>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const [compare, setCompare] = useState<{ older: NumberedRevision; newer: NumberedRevision } | null>(null);
+  // The built screen against its board: the latest comparison of the selected board, what the stage shows, and the difference picked.
+  // Kept with the board it was read for: a board that is selected next shows loading, never the one before.
+  const [comparedFor, setCompared] = useState<{ key: string | null; value: ComparedState }>({ key: null, value: { state: "loading" } });
+  const currentKey = selected;
+  const compared: ComparedState = comparedFor.key === currentKey ? comparedFor.value : { state: "loading" };
+  const [showBuilt, setShowBuilt] = useState(false);
+  const [builtAs, setBuiltAs] = useState<"side" | "slider">("side");
+  const [pickedDiff, setPickedDiff] = useState<string | null>(null);
+  const [builds, setBuilds] = useState<Record<string, string>>({});
   // The desktop page comes from the app bundle, so previews load from the service origin its shell reported.
   const origin = previewOrigin(isDesktop(), app.desktopServiceOrigin);
   const supported = !app.features.ops.size || app.features.ops.has("canvas.project.get");
@@ -207,6 +221,51 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     return () => { active = false; };
   }, [store, current?.view, current?.id, current?.hash]);
 
+  // The latest comparison of the selected board, read again when the board, its handoff or its result changes.
+  useEffect(() => {
+    setPickedDiff(null);
+    const key = currentKey;
+    const put = (value: ComparedState) => setCompared({ key, value });
+    if (!current || !checkable) { put({ state: "ready", data: null }); return; }
+    if (!current.handoff && !current.verify && !current.attempt) { put({ state: "ready", data: null }); return; }
+    let active = true;
+    // A reload of the same board keeps what is shown until the new answer comes; another board starts empty.
+    setCompared(was => was.key === key ? was : { key, value: { state: "loading" } });
+    store.readCompared(current).then(
+      ({ compared: data, attempt }) => { if (active) put({ state: "ready", data, attempt }); },
+      (e: unknown) => { if (active) put({ state: "error", message: e instanceof Error ? e.message : String(e) }); });
+    return () => { active = false; };
+  }, [store, current?.view, current?.id, current?.hash, current?.verify?.at, current?.handoff?.at, current?.handoff?.stale, current?.attempt?.at, checkable]);
+  const comparedData: Compared | null = compared.state === "ready" ? compared.data : null;
+  const builtShots = comparedData?.shots && comparedData.shots.built !== null ? comparedData : null;
+  useEffect(() => { if (!builtShots) setShowBuilt(false); }, [!!builtShots]);
+  useEffect(() => { setShowBuilt(false); }, [current?.view, current?.id]);
+  // The pictures: read through the API client as blobs and shown from object URLs, so no image loads from another origin (the desktop policy allows `blob:`).
+  // Read only while Compare is open; the URLs are revoked when the comparison, the board or the view changes.
+  const wantPictures = showBuilt && !!builtShots && !!current;
+  const builtId = builtShots?.shots?.built ?? null, boardId = builtShots?.shots?.board ?? null;
+  const [pictures, setPictures] = useState<PicturesState>({ state: "loading" });
+  useEffect(() => {
+    if (!wantPictures || !current) return;
+    let active = true;
+    const urls: string[] = [];
+    setPictures({ state: "loading" });
+    store.readPictures(current).then(got => {
+      if (!active) return;
+      const make = (b: Blob | null) => { if (!b) return null; const u = URL.createObjectURL(b); urls.push(u); return u; };
+      // Pictures of another run than the one this page was told of are not shown with its result.
+      const same = got.ids.built === builtId && got.ids.board === boardId;
+      setPictures(same ? { state: "ready", built: make(got.built), board: make(got.board) } : { state: "error" });
+    }, () => { if (active) setPictures({ state: "error" }); });
+    return () => { active = false; for (const u of urls) URL.revokeObjectURL(u); };
+  }, [store, wantPictures, current?.id, current?.view, builtId, boardId]);
+  const pickedRow = comparedData && pickedDiff !== null ? diffRows(comparedData.result).find(r => r.key === pickedDiff) ?? null : null;
+  const buildBoard = async () => {
+    if (!current) return;
+    const started = await store.buildBoards([current.id]);
+    setBuilds(b => ({ ...b, [boardKeyOf(current)]: started.run.id }));
+  };
+
   // Camera: fit once per project when its boards arrive; the person's view is kept after that.
   const stageRef = useRef<HTMLElement>(null);
   // A branch of this project's run that failed and wrote no board gets a slot after the boards that did arrive.
@@ -237,7 +296,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
 
   // The stage's size, kept current by a ResizeObserver so a resized window re-culls the frames.
   const baseView = state?.views.find(v => v.view === "base");
-  const stageShown = !!state && boards.length > 0 && !compare && baseView?.state !== "missing";
+  const stageShown = !!state && boards.length > 0 && !compare && !(showBuilt && builtShots) && baseView?.state !== "missing";
   const [stageSize, setStageSize] = useState(FALLBACK_STAGE);
   useEffect(() => {
     const el = stageRef.current;
@@ -279,9 +338,11 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const repos: RepoChoice[] = (app.snapshot?.repos ?? []).map(r => ({ path: r.path, label: r.label, ...(r.unreachable ? { unreachable: true } : {}) }));
   const takenFolders = projects.filter(p => !draft.repo || p.root.startsWith(`${draft.repo.replace(/\/+$/, "")}/`)).flatMap(p => { const parts = p.root.split("/").filter(Boolean); return parts.length > 1 && startable && parts.at(-2) === startable.kind ? [`${startable.kind}/${parts.at(-1)}/`] : []; });
   const runId = state?.run?.runId ?? pending?.runId ?? null;
+  const canBuild = !!onKind?.handoffTool && (!app.features.ops.size || app.features.ops.has("canvas.kind.build"));
   const design = !!kinds?.some(k => k.enabled && (state?.check_kinds ? state.check_kinds.includes(k.kind) : true));
   const noChecks = !!onKind && !design;
   const currentFindings = current ? findingsOf(findings, current) : [];
+  const buildFor = (b: BoardState) => buildHeader(b);
   const findingFor = (b: BoardState) => design ? (isCheckingNote(b.status_note) ? CHECKING : headerCount(findingsOf(findings, b))) : noChecks ? null : findings.length ? headerCount(findingsOf(findings, b)) : offKind ? NOT_CHECKED : null;
   const override = async () => {
     if (!current) return;
@@ -301,7 +362,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     if (current) store.recheck(current.id);
   };
   // A status write that failed says why under the status control when the panel shows one, else at the top of the page.
-  const statusShown = !!current && !current.incoming && (tab === "boards" || (tab === "findings" && design));
+  const statusShown = !!current && !current.incoming && (tab === "boards" || (tab === "findings" && design) || (tab === "build" && design));
   useEffect(() => { setStatusFail(null); }, [current?.view, current?.id]);
   // Focus goes where the person was: a dialog's opener may be gone (hidden, or swapped for its opposite) when it closes.
   useEffect(() => {
@@ -372,6 +433,10 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     onCompare={(older, newer) => setCompare({ older, newer })} onRestore={r => void restore(r)} compareRef={compareButton}
     design={design} failed={failedBranches.map(f => ({ branch: f.branch, ...(agentOf(f.taskId) ? { agent: agentOf(f.taskId)! } : {}) }))} findings={currentFindings} findingsError={findingsError} checksNote={noChecks} status={{ human: true, message: statusShown ? statusFail : null, onOverride: () => void override() }}
     onHighlight={comments.highlight} onRegenerate={regenerate} say={setSaid}
+    build={{ projectId: state.project.id, compared, canBuild, workflow: "pacer-dev/feature", onBuild: buildBoard,
+      started: current && builds[boardKeyOf(current)] ? { run: builds[boardKeyOf(current)]!, href: runsHref(builds[boardKeyOf(current)]!) } : null,
+      picked: pickedDiff, onPick: setPickedDiff,
+      verifyCommand: current && onKind ? `pacer x ${onKind.plugin} verify --project ${state.project.id} --board ${current.id} --url http://127.0.0.1:<port>/` : "" }}
     system={{ projectId: state.project.id, rev: systemRev, read: store.readSystem, create: () => store.initSystem("create"), previewBase: state.preview_base, origin }} />;
 
   const toolbar = <div className="cv-toolbar" role="group" aria-label="Canvas tools">
@@ -385,7 +450,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     {canStart && <Button ref={newButton} variant="primary" size="sm" className="cv-new-design" onClick={openNew} title="New design (a person starts it)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>New design</Button>}
     <span className="cv-grow" />
-    {state && boards.length > 0 && !compare && <>
+    {state && boards.length > 0 && !compare && stageShown && <>
       <div className="cv-toolbar__group" role="group" aria-label="Zoom">
         <IconButton size="sm" variant="quiet" aria-label="Zoom out (−)" title="Zoom out (−)" disabled={pan.view.k <= FIT_ZOOM_MIN} onClick={() => pan.act({ type: "zoom", factor: 1 / ZOOM_STEP })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></IconButton>
         <span className="cv-zoom" aria-hidden="true">{pct}%</span>
@@ -404,6 +469,13 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
           label: <><svg viewBox="0 0 24 24" aria-hidden="true"><path d={VIEWPORT_ICONS[v]} /></svg><span className="sr-only">{v === "desktop" ? "Desktop" : v === "tablet" ? "Tablet" : "Phone"}</span></>,
           buttonProps: { title: `${v === "desktop" ? "Desktop" : v === "tablet" ? "Tablet" : "Phone"} · ${VIEWPORT_WIDTHS[v]} wide` } }))} />}
     </>}
+    {state && current && builtShots && !compare && <span className="cv-toolbar__built" role="group" aria-label="Built screen">
+      <span className="cv-label" id="cv-show-label">Show</span>
+      <SegmentedControl checked label="Show" value={showBuilt ? "compare" : "boards"} onChange={v => setShowBuilt(v === "compare")}
+        options={[{ value: "boards", label: "Boards" }, { value: "compare", label: "Compare", buttonProps: { title: "The built screen beside its board" } }]} />
+      {showBuilt && <><span className="cv-label">Compare as</span>
+        <SegmentedControl checked label="Compare as" value={builtAs} onChange={v => setBuiltAs(v as "side" | "slider")} options={[{ value: "side", label: "Side by side" }, { value: "slider", label: "Slider" }]} /></>}
+    </span>}
   </div>;
 
   let body;
@@ -422,12 +494,13 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   </div>;
   else if (compare && current) body = <RevisionCompare board={current} previewBase={state.preview_base} origin={origin} older={compare.older} newer={compare.newer}
     currentN={revisions?.length ?? compare.newer.n} onRestore={r => void restore(r)} onClose={() => setCompare(null)} busy={busy} />;
+  else if (showBuilt && builtShots && current) body = <BuiltCompare key={`${boardKeyOf(current)}:${builtId}:${boardId}`} board={current} compared={builtShots} mode={builtAs} pictures={pictures} picked={current.handoff?.stale ? null : pickedRow} />;
   else if (!boards.length) body = <div className="cv-stage cv-stage--center"><section className="cv-card" aria-labelledby="cv-noboards-title">
     <h2 id="cv-noboards-title" className="cv-card__title">No boards yet</h2>
     <p className="cv-card__text">Boards appear here as soon as an agent adds them to <code className="cv-mono">canvas.json</code>.</p>
   </section></div>;
   else body = <CanvasStage boards={laidOut} failed={slots} previewBase={state.preview_base} origin={origin} view={pan.view} viewport={stageSize} stageRef={stageRef} handlers={handlers}
-    dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} theme={theme} reload={reload} comments={comments} findingFor={findingFor}>
+    dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} theme={theme} reload={reload} comments={comments} findingFor={findingFor} buildFor={buildFor}>
     {comments.on && <p className="cv-mode"><strong>Comment mode</strong><span>{narrow ? "Tap an element." : <>Click an element, or press <Kbd size="sm">Enter</Kbd> on a focused board. <Kbd size="sm">Esc</Kbd> leaves.</>}</span></p>}
     {comments.composing && !narrow && <Composer comments={comments} stage={stageSize} narrow={false} />}
   </CanvasStage>;

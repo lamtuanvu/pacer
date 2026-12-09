@@ -110,6 +110,10 @@ export function canvasDatabase(ctx: Ctx): Database {
         project_id TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(project_id, kind));
       CREATE TABLE IF NOT EXISTS canvas_check_projects(
         project_id TEXT PRIMARY KEY, applies INTEGER NOT NULL);
+      -- Phase 5: the latest comparison of a built screen with a board (one per board and view): what was compared and the result as the plugin gave it.
+      CREATE TABLE IF NOT EXISTS canvas_verify(
+        project_id TEXT NOT NULL, view TEXT NOT NULL, board TEXT NOT NULL, hash TEXT NOT NULL, matched INTEGER NOT NULL, mismatches INTEGER NOT NULL,
+        result TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project_id, view, board));
       CREATE TABLE IF NOT EXISTS canvas_checks(
         project_id TEXT NOT NULL, view TEXT NOT NULL, board TEXT NOT NULL, key TEXT NOT NULL, signature TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL,
         PRIMARY KEY(project_id, view, board));

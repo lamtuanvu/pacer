@@ -14,6 +14,85 @@ import { REPORT } from "./report-schema";
 
 export { BRIDGE_VERSION } from "./bridge-protocol";
 
+/**
+ * The layout report's collector: how one element is described (`layoutOf`) and which elements are walked and in what order (`walker`).
+ * Shared by the bridge and by the loopback report (url-report.ts), so a board and a built screen are measured by one function.
+ * It expects `win`, `doc`, `mark`, `LIMITS` and `REPORT` in scope.
+ */
+export const LAYOUT_SOURCE = `function words(s) { return String(s || "").slice(0, 10000).replace(/\\s+/g, " ").trim().slice(0, LIMITS.text).trim(); }
+function px(v) { v = parseFloat(v); return isFinite(v) ? Math.round(v * 100) / 100 : 0; }
+var ROLES = { BUTTON: "button", SUMMARY: "button", H1: "heading", H2: "heading", H3: "heading", H4: "heading", H5: "heading", H6: "heading", IMG: "img", NAV: "navigation", MAIN: "main", ASIDE: "complementary", UL: "list", OL: "list", LI: "listitem", TABLE: "table", TR: "row", TD: "cell", TH: "columnheader", TEXTAREA: "textbox", SELECT: "combobox", OPTION: "option", DIALOG: "dialog", FORM: "form", HR: "separator", PROGRESS: "progressbar", METER: "meter", FIELDSET: "group" };
+var INPUTS = { checkbox: "checkbox", radio: "radio", range: "slider", number: "spinbutton", search: "searchbox", button: "button", submit: "button", reset: "button", image: "button" };
+function roleOf(el, tag) {
+  var r = words(el.getAttribute("role")).toLowerCase().split(" ")[0].slice(0, 64);
+  if (r) return r;
+  if (tag === "A" || tag === "AREA") return el.getAttribute("href") === null ? null : "link";
+  if (tag === "INPUT") return INPUTS[el.type] || "textbox";
+  return ROLES[tag] || null;
+}
+function inside(el) {
+  var s = words(el.textContent), q = s ? null : el.querySelector("[aria-label],img[alt]");
+  return s || q && words(q.getAttribute("aria-label") || q.getAttribute("alt")) || "";
+}
+function nameOf(el, tag, role) {
+  var by = el.getAttribute("aria-labelledby"), s = "", i, n;
+  if (by) {
+    by = by.trim().split(/\\s+/);
+    for (i = 0; i < by.length && i < 10; i++) if ((n = doc.getElementById(by[i]))) s += " " + (n.getAttribute("aria-label") || words(n.textContent));
+  }
+  s = words(s) || words(el.getAttribute("aria-label"));
+  if (!s && (tag === "IMG" || tag === "AREA" || el.type === "image")) s = words(el.getAttribute("alt"));
+  if (!s && el.labels) for (i = 0; i < el.labels.length && i < 10; i++) s = words(s + " " + el.labels[i].textContent);
+  if (!s && tag === "INPUT" && role === "button") s = words(el.value || el.type);
+  if (!s && /^svg$/i.test(tag) && (n = el.querySelector("title"))) s = words(n.textContent);
+  if (!s && /^(button|link|heading|tab|menuitem|option|checkbox|radio|switch|cell|columnheader|rowheader|treeitem|tooltip)$/.test(role)) s = inside(el);
+  return s || words(el.getAttribute("title")) || words(el.getAttribute("placeholder")) || null;
+}
+function layoutOf(el, selector) {
+  var c, r, n, i, s = "", tag = el.tagName, role, size, wide, tall, flow;
+  if ((mark && mark.contains(el)) || el.ownerSVGElement || !el.getClientRects().length || (c = win.getComputedStyle(el)).visibility !== "visible") return null;
+  r = el.getBoundingClientRect();
+  for (i = 0, n = el.firstChild; n && i < 50 && s.length < 1000; i++, n = n.nextSibling) if (n.nodeType === 3) s += " " + n.data.slice(0, 1000);
+  role = roleOf(el, tag);
+  size = px(c.fontSize);
+  wide = el.clientWidth > 0 && el.scrollWidth - el.clientWidth > 1;
+  tall = el.clientHeight > 0 && el.scrollHeight - el.clientHeight > 1;
+  flow = c.flexDirection && /^column/.test(c.flexDirection) && /flex/.test(c.display) ? c.rowGap : c.columnGap;
+  function box(a, b) { return ["Top", "Right", "Bottom", "Left"].map(function (k) { return px(c[a + k + b]); }); }
+  function corner(k) { var v = c["border" + k + "Radius"]; return /^[^ ]*%/.test(v) ? px(parseFloat(v) * r.width / 100) : px(v); }
+  return {
+    selector: selector, tag: tag.toLowerCase().slice(0, 64), rect: { x: px(r.left + (win.pageXOffset || 0)), y: px(r.top + (win.pageYOffset || 0)), w: px(r.width), h: px(r.height) }, text: words(s),
+    color: c.color.slice(0, REPORT.style), background: (c.backgroundColor + (c.backgroundImage === "none" ? "" : " " + c.backgroundImage.slice(0, 10000).replace(/url\\((?:"[^"]*"?|[^)]*)\\)?/g, "url()"))).slice(0, REPORT.style),
+    fontFamily: c.fontFamily.slice(0, REPORT.style), fontSize: size, fontWeight: px(c.fontWeight), lineHeight: px(parseFloat(c.lineHeight) || size * 1.2),
+    radius: ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map(corner), padding: box("padding", ""),
+    gap: /flex|grid/.test(c.display) ? px(flow) : null,
+    overflowX: wide, overflowY: tall, clipped: wide && /hidden|clip/.test(c.overflowX) || tall && /hidden|clip/.test(c.overflowY),
+    role: role, name: nameOf(el, tag, role), focusable: el.tabIndex >= 0 && !el.disabled, href: tag === "A" || tag === "AREA" ? (el.getAttribute("href") || "").slice(0, REPORT.href) || null : null
+  };
+}
+function walker() {
+  var all = doc.querySelectorAll("*"), n = Math.min(all.length, REPORT.scan), ids = Object.create(null), nth = new Map(), paths = new Map(), i, id;
+  for (i = 0; i < n; i++) if ((id = all[i].getAttribute("id"))) ids[id] = (ids[id] || 0) + 1;
+  function count(p) {
+    var k = Object.create(null), c = p.children, j, t;
+    for (j = 0; j < c.length; j++) { t = c[j].tagName; nth.set(c[j], k[t] = (k[t] || 0) + 1); }
+    for (j = 0; j < c.length; j++) if (k[c[j].tagName] === 1) nth.set(c[j], 0);
+  }
+  return { all: all, n: n, path: function (el) {
+    var id = el.getAttribute("id"), p = el.parentElement, t = el.tagName.toLowerCase(), s = "";
+    if (id && ids[id] === 1 && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) s = "#" + id;
+    else if (!/^[a-z][a-z0-9-]*$/.test(t)) s = "";
+    else if (!p) s = t;
+    else if (paths.get(p)) {
+      if (!nth.has(el)) count(p);
+      s = paths.get(p) + " > " + t + (nth.get(el) ? ":nth-of-type(" + nth.get(el) + ")" : "");
+    }
+    if (s.length > LIMITS.selector) s = "";
+    paths.set(el, s);
+    return s;
+  } };
+}`;
+
 const BODY = `
 var win = window, doc = document, host = win.parent;
 var post = MessagePort.prototype.postMessage;
@@ -108,79 +187,7 @@ function highlight(s) {
   mark.appendChild(name);
   doc.documentElement.appendChild(mark);
 }
-function words(s) { return String(s || "").slice(0, 10000).replace(/\\s+/g, " ").trim().slice(0, LIMITS.text).trim(); }
-function px(v) { v = parseFloat(v); return isFinite(v) ? Math.round(v * 100) / 100 : 0; }
-var ROLES = { BUTTON: "button", SUMMARY: "button", H1: "heading", H2: "heading", H3: "heading", H4: "heading", H5: "heading", H6: "heading", IMG: "img", NAV: "navigation", MAIN: "main", ASIDE: "complementary", UL: "list", OL: "list", LI: "listitem", TABLE: "table", TR: "row", TD: "cell", TH: "columnheader", TEXTAREA: "textbox", SELECT: "combobox", OPTION: "option", DIALOG: "dialog", FORM: "form", HR: "separator", PROGRESS: "progressbar", METER: "meter", FIELDSET: "group" };
-var INPUTS = { checkbox: "checkbox", radio: "radio", range: "slider", number: "spinbutton", search: "searchbox", button: "button", submit: "button", reset: "button", image: "button" };
-function roleOf(el, tag) {
-  var r = words(el.getAttribute("role")).toLowerCase().split(" ")[0].slice(0, 64);
-  if (r) return r;
-  if (tag === "A" || tag === "AREA") return el.getAttribute("href") === null ? null : "link";
-  if (tag === "INPUT") return INPUTS[el.type] || "textbox";
-  return ROLES[tag] || null;
-}
-function inside(el) {
-  var s = words(el.textContent), q = s ? null : el.querySelector("[aria-label],img[alt]");
-  return s || q && words(q.getAttribute("aria-label") || q.getAttribute("alt")) || "";
-}
-function nameOf(el, tag, role) {
-  var by = el.getAttribute("aria-labelledby"), s = "", i, n;
-  if (by) {
-    by = by.trim().split(/\\s+/);
-    for (i = 0; i < by.length && i < 10; i++) if ((n = doc.getElementById(by[i]))) s += " " + (n.getAttribute("aria-label") || words(n.textContent));
-  }
-  s = words(s) || words(el.getAttribute("aria-label"));
-  if (!s && (tag === "IMG" || tag === "AREA" || el.type === "image")) s = words(el.getAttribute("alt"));
-  if (!s && el.labels) for (i = 0; i < el.labels.length && i < 10; i++) s = words(s + " " + el.labels[i].textContent);
-  if (!s && tag === "INPUT" && role === "button") s = words(el.value || el.type);
-  if (!s && /^svg$/i.test(tag) && (n = el.querySelector("title"))) s = words(n.textContent);
-  if (!s && /^(button|link|heading|tab|menuitem|option|checkbox|radio|switch|cell|columnheader|rowheader|treeitem|tooltip)$/.test(role)) s = inside(el);
-  return s || words(el.getAttribute("title")) || words(el.getAttribute("placeholder")) || null;
-}
-function layoutOf(el, selector) {
-  var c, r, n, i, s = "", tag = el.tagName, role, size, wide, tall, flow;
-  if ((mark && mark.contains(el)) || el.ownerSVGElement || !el.getClientRects().length || (c = win.getComputedStyle(el)).visibility !== "visible") return null;
-  r = el.getBoundingClientRect();
-  for (i = 0, n = el.firstChild; n && i < 50 && s.length < 1000; i++, n = n.nextSibling) if (n.nodeType === 3) s += " " + n.data.slice(0, 1000);
-  role = roleOf(el, tag);
-  size = px(c.fontSize);
-  wide = el.clientWidth > 0 && el.scrollWidth - el.clientWidth > 1;
-  tall = el.clientHeight > 0 && el.scrollHeight - el.clientHeight > 1;
-  flow = c.flexDirection && /^column/.test(c.flexDirection) && /flex/.test(c.display) ? c.rowGap : c.columnGap;
-  function box(a, b) { return ["Top", "Right", "Bottom", "Left"].map(function (k) { return px(c[a + k + b]); }); }
-  function corner(k) { var v = c["border" + k + "Radius"]; return /^[^ ]*%/.test(v) ? px(parseFloat(v) * r.width / 100) : px(v); }
-  return {
-    selector: selector, tag: tag.toLowerCase().slice(0, 64), rect: { x: px(r.left + (win.pageXOffset || 0)), y: px(r.top + (win.pageYOffset || 0)), w: px(r.width), h: px(r.height) }, text: words(s),
-    color: c.color.slice(0, REPORT.style), background: (c.backgroundColor + (c.backgroundImage === "none" ? "" : " " + c.backgroundImage.slice(0, 10000).replace(/url\\((?:"[^"]*"?|[^)]*)\\)?/g, "url()"))).slice(0, REPORT.style),
-    fontFamily: c.fontFamily.slice(0, REPORT.style), fontSize: size, fontWeight: px(c.fontWeight), lineHeight: px(parseFloat(c.lineHeight) || size * 1.2),
-    radius: ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map(corner), padding: box("padding", ""),
-    gap: /flex|grid/.test(c.display) ? px(flow) : null,
-    overflowX: wide, overflowY: tall, clipped: wide && /hidden|clip/.test(c.overflowX) || tall && /hidden|clip/.test(c.overflowY),
-    role: role, name: nameOf(el, tag, role), focusable: el.tabIndex >= 0 && !el.disabled, href: tag === "A" || tag === "AREA" ? (el.getAttribute("href") || "").slice(0, REPORT.href) || null : null
-  };
-}
-function walker() {
-  var all = doc.querySelectorAll("*"), n = Math.min(all.length, REPORT.scan), ids = Object.create(null), nth = new Map(), paths = new Map(), i, id;
-  for (i = 0; i < n; i++) if ((id = all[i].getAttribute("id"))) ids[id] = (ids[id] || 0) + 1;
-  function count(p) {
-    var k = Object.create(null), c = p.children, j, t;
-    for (j = 0; j < c.length; j++) { t = c[j].tagName; nth.set(c[j], k[t] = (k[t] || 0) + 1); }
-    for (j = 0; j < c.length; j++) if (k[c[j].tagName] === 1) nth.set(c[j], 0);
-  }
-  return { all: all, n: n, path: function (el) {
-    var id = el.getAttribute("id"), p = el.parentElement, t = el.tagName.toLowerCase(), s = "";
-    if (id && ids[id] === 1 && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) s = "#" + id;
-    else if (!/^[a-z][a-z0-9-]*$/.test(t)) s = "";
-    else if (!p) s = t;
-    else if (paths.get(p)) {
-      if (!nth.has(el)) count(p);
-      s = paths.get(p) + " > " + t + (nth.get(el) ? ":nth-of-type(" + nth.get(el) + ")" : "");
-    }
-    if (s.length > LIMITS.selector) s = "";
-    paths.set(el, s);
-    return s;
-  } };
-}
+${LAYOUT_SOURCE}
 function report(id) {
   if (reporting) return;
   reporting = true;
@@ -250,3 +257,25 @@ win.addEventListener("message", onInit, true);
 
 /** Indentation is dropped: the script is inlined into every board, and no string in it spans lines. */
 export const BRIDGE_SOURCE = `(function(){"use strict";var LIMITS=${scriptLiteral(LIMITS)};var REPORT=${scriptLiteral(REPORT)};var buildSelector=${buildSelector.toString()};var parseToFrame=${parseToFrame.toString()};${BODY}})();`.replace(/\n +/g, "\n");
+
+
+/**
+ * The same layout report for a page that is not a board: the built screen on a loopback address. pacer evaluates this in an
+ * isolated world of the page (its own copies of the built-in objects, so the page's scripts cannot patch what runs here), after
+ * the page's fonts are ready or 1.5 s, and gets one JSON text back: `{ v: 1, truncated, elements }` within the report's limits.
+ * Nothing is installed in the page and nothing is sent from it.
+ */
+export const PAGE_REPORT_SOURCE = `(async function(){"use strict";var win=window,doc=document,mark=null;var LIMITS=${scriptLiteral(LIMITS)};var REPORT=${scriptLiteral(REPORT)};
+${LAYOUT_SOURCE}
+if (doc.fonts && doc.fonts.ready) await Promise.race([doc.fonts.ready, new Promise(function (r) { setTimeout(r, 1500); })]);
+var w = walker(), els = [], out = 0, total = 0, cut = w.all.length > w.n, at, el, one, len;
+for (at = 0; at < w.n; at++) {
+  one = null;
+  try { el = w.all[at]; one = layoutOf(el, w.path(el)); if (el.shadowRoot) cut = true; } catch (e) { cut = true; }
+  if (!one) continue;
+  len = JSON.stringify(one).length;
+  if (out >= REPORT.elements || total + len > REPORT.total) { cut = true; break; }
+  els.push(one); out++; total += len;
+}
+return JSON.stringify({ v: 1, truncated: cut, elements: els });
+})()`.replace(/\n +/g, "\n");

@@ -20,6 +20,7 @@ import { Database } from "bun:sqlite";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { OpDef, OpDeps } from "./ops";
 import type { Ctx } from "../types";
+import { readFileSync } from "node:fs";
 import { CoreError } from "../core/errors";
 import { isExecutorSession } from "../install/role";
 import { callerParticipant } from "../messaging/participants";
@@ -39,11 +40,17 @@ import { forgetReports, requestReport, type ReportOptions } from "../canvas/repo
 import { dropFindings, FINDINGS_BLOCK, gateBoard, gateRefusal, listFindings, announceBoardFindings, markOverridden, projectCheckers, projectKinds, runChecks } from "../canvas/check";
 import { FINDING_SEVERITIES, forgetKinds, recordOverride, setChecksApply } from "../canvas/findings";
 import { forgetShots, screenshotBoard } from "../canvas/screenshot";
+import { storedVerify } from "../canvas/findings";
+import { lastAttempt, latestShots, shotFile } from "../canvas/shots";
+import { builtReport, forgetBuilt, storeBuiltReport } from "../canvas/verify";
 import { VIEWPORT_WIDTHS } from "../canvas/report-schema";
 import { agentThread, exportThreads } from "../canvas/comments";
 import { listAttachments, publicAttachment } from "../canvas/attach";
 import { reviewContext, runOfProject, type ReviewContext } from "../canvas/run-link";
 import { getDefinition, getRun } from "../workflow/store";
+import { existingBuildRun, planBuild, BUILD_BOARDS_MAX } from "../canvas/build";
+import { startRun } from "../workflow/engine";
+import { engineDeps } from "./ops-workflow";
 import { disableKind, enableKind, listKinds, previewKind } from "../canvas/kinds";
 import { planStart, releaseFolder } from "../canvas/start";
 import { startRunForCaller } from "./ops-workflow";
@@ -128,7 +135,7 @@ export function assertCanvasPathAllowed(ctx: Ctx, path: string): void {
 }
 
 /** The operations an executor never runs: closing the person's project (its preview token, pictures and reports go with it), and removing or restoring a board. */
-const NOT_FOR_EXECUTORS = new Set(["canvas.project.close", "canvas.board.remove", "canvas.board.restore", "canvas.kind.list", "canvas.kind.enable", "canvas.kind.disable", "canvas.kind.start"]);
+const NOT_FOR_EXECUTORS = new Set(["canvas.project.close", "canvas.board.remove", "canvas.board.restore", "canvas.kind.list", "canvas.kind.enable", "canvas.kind.disable", "canvas.kind.start", "canvas.kind.build"]);
 const executorRefusal = (ctx: Ctx, name: string): void => {
   if (NOT_FOR_EXECUTORS.has(name) && (ctx.env.PACER_WORK_GRANT || isExecutorSession(ctx))) throw new CoreError("not_allowed", "PACER_ROLE=executor: closing a canvas project, removing or restoring a board, and canvas kinds are for the person and the planner.");
 };
@@ -138,6 +145,8 @@ function personOnly(name: string, params: Record<string, unknown>): string | nul
   if (name === "canvas.board.set" && params?.status === "approved") return CANVAS_APPROVE_REFUSAL;
   if (name === "canvas.board.set" && params?.override_findings === true) return CANVAS_OVERRIDE_REFUSAL;
   if (name === "canvas.project.set") return "Canvas project settings are for the person.";
+  if (name === "canvas.url.report") return CANVAS_URL_REPORT_REFUSAL;
+  if (name === "canvas.kind.build") return CANVAS_BUILD_REFUSAL;
   // A preview changes nothing; turning a kind on or off is the person's consent (it enables a plugin, opens its tools to planners and writes skills into their harnesses).
   if ((name === "canvas.kind.enable" && params?.preview !== true) || name === "canvas.kind.disable") return CANVAS_KIND_REFUSAL;
   if (name === "canvas.kind.start") return CANVAS_START_REFUSAL;
@@ -163,6 +172,8 @@ function refuseWhileKindIsOff(ctx: Ctx, project: Pick<ProjectRow, "id" | "root">
 }
 
 export const CANVAS_START_REFUSAL = "Starting a run from a canvas kind is for the person: the run spends their agents' time. Agents inside a run never start another this way.";
+export const CANVAS_BUILD_REFUSAL = "Starting a build run from approved boards is for the person (pacer canvas build <id> <board>...): it runs a workflow on their repository.";
+export const CANVAS_URL_REPORT_REFUSAL = "Loading a built screen in a browser is for the person; agents verify a screen with the design plugin's verify tool.";
 export const CANVAS_APPROVE_REFUSAL = "Setting a board's status to approved is for the person; agent callers cannot approve.";
 /** What to do about blocking findings, said to whoever asked: a person can override; an agent fixes them. */
 function refusalHint(ctx: Ctx, deps: OpDeps, id: string, board: string, n: number, unrendered: boolean): string {
@@ -600,6 +611,42 @@ const boardSet = z.object({
   override_findings: z.boolean().optional(),
 });
 
+/** A comparison picture's PNG as base64, for a client that shows it from memory (the desktop page cannot load the service's address); null when missing or too large. */
+/** The most picture bytes one canvas.board.get answers with (before base64): one picture, or both while they fit together. */
+const PICTURES_MAX_BYTES = 8 * 1024 * 1024;
+type Shots = NonNullable<ReturnType<typeof latestShots>>;
+type PictureRole = "built" | "board";
+
+/**
+ * The comparison's pictures as base64, within one response's budget. `true` asks for both: the built screen's first, then the
+ * board's while the two fit together; one left out is named in `next`, for a call that asks for it by name. A name asks for that
+ * one only. A picture that is missing, or over the budget on its own, is null.
+ */
+function pictureBytes(ctx: Ctx, projectId: string, shots: Shots, asked: true | PictureRole): { built: string | null; board: string | null; next?: PictureRole[] } {
+  const out: { built: string | null; board: string | null; next?: PictureRole[] } = { built: null, board: null };
+  let left = PICTURES_MAX_BYTES;
+  for (const role of asked === true ? (["built", "board"] as const) : [asked]) {
+    const file = shots[role] ? shotFile(ctx, projectId, shots[role]!) : null;
+    let size: number;
+    try { size = file ? statSync(file).size : -1; } catch { size = -1; }
+    if (size < 0 || size > PICTURES_MAX_BYTES) continue;
+    if (size > left) { (out.next ??= []).push(role); continue; }
+    try { out[role] = readFileSync(file!).toString("base64"); left -= size; } catch { /* gone since: none */ }
+  }
+  return out;
+}
+
+/** What canvas.board.get says of the board's latest comparison: the result, whether the board changed since, and the run's pictures. */
+function comparedOf(ctx: Ctx, projectId: string, board: { id: string; view: string; hash: string | null }, pictures: boolean | PictureRole | undefined) {
+  const result = storedVerify(ctx, projectId, board.view, board.id);
+  if (!result) return {};
+  // The pictures are the ones of the run that made this result; a result recorded without them (or after a later run) shows none.
+  const latest = latestShots(ctx, projectId, board.view, board.id);
+  const shots = latest && latest.at === result.at ? latest : null;
+  const bytes = pictures && shots ? { pictures: pictureBytes(ctx, projectId, shots, pictures) } : {};
+  return { compared: { result, stale: result.hash !== board.hash, shots, ...bytes } };
+}
+
 export const canvasOps: Record<string, OpDef> = {
   "canvas.project.list": op({
     description: "List the open canvas projects: id, name, base folder, revision, number of base boards and the index error. A project is one entry however many checkouts it was opened from. Executors see only projects in their own worktree.",
@@ -690,6 +737,7 @@ export const canvasOps: Record<string, OpDef> = {
       closeProject(ctx, p.id);
       forgetProjectState(ctx, p.id);
       forgetShots(ctx, p.id);
+      forgetBuilt(ctx, p.id);
       forgetReports(ctx, p.id);
       await dropFindings(ctx, p.id);
       // A project removal implies its boards' removal; both are said, for subscribers that track boards.
@@ -718,11 +766,12 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.board.get": op({
-    description: "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one.",
-    params: z.object({ id: projectId, board: boardId, view: view.optional() }),
+    description: "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one. When a built screen was compared with the board, with `pictures`, also the pictures' PNG bytes in base64 (`compared.pictures`), for a client that cannot load them from the picture route: pictures set to built or board sends that one; `true` sends both while together they fit in 8 MB, and names one left out in `compared.pictures.next` to ask for alone; a picture that is missing or over 8 MB is null; also `attempt` (the last verify that failed before a result: address, reason code, time, and the limit when time ran out) and `compared`: the latest result (its differences, each with the selector, property, expected and actual), whether the board changed since, and the ids of the two pictures (served at /v3/canvas/<project>/shots/<id>).",
+    params: z.object({ id: projectId, board: boardId, view: view.optional(), pictures: z.union([z.boolean(), z.enum(["built", "board"])]).optional() }),
     handler: (ctx, p) => {
       const { project, board } = boardFor(ctx, p);
-      return { ...board, preview_url: previewUrl(project, board) };
+      const attempt = lastAttempt(ctx, project.id, board.view, board.id);
+      return { ...board, preview_url: previewUrl(project, board), ...comparedOf(ctx, project.id, board, p.pictures), ...(attempt ? { attempt } : {}) };
     },
   }),
   "canvas.board.report": op({
@@ -737,6 +786,19 @@ export const canvasOps: Record<string, OpDef> = {
     description: "Show a board in a headless Chrome, Chromium, Edge or Brave on the machine that runs pacer, with no network, and return the path, width and height of a PNG of it. The same board content, shared files, viewport and theme give the stored picture. Without a viewport, the board's own size; without a theme, light. Takes up to 20 seconds. unavailable: no_renderer when no such browser is installed or it does not start, timeout, screenshot_failed.",
     params: renderParams,
     handler: (ctx, p) => screenshotBoard(...renderArgs(ctx, p)),
+  }),
+  "canvas.url.report": op({
+    description: "Show a built screen of this project in a headless Chrome, Chromium, Edge or Brave on the machine that runs pacer and report its computed layout, as canvas.board.report does for a board: the report file's path, whether it was truncated and how many elements it has, a PNG of the built screen and a PNG of the board at the same size (null when it could not be made). Only http://127.0.0.1:<port>/, http://[::1]:<port>/ and http://localhost:<port>/ are loaded, never a port pacer itself listens on (invalid_input for any other address, before a browser starts); a page that goes to another host fails with not_allowed and a request to another host is blocked. Without a viewport, the board's own size; without a theme, light. Person only: an agent verifies a screen with the design plugin's verify tool. Takes up to 30 seconds for the page and the rest of 45 for the board's picture, and needs a running pacer service. unavailable: no_renderer, timeout, report_failed.",
+    params: z.object({ id: projectId, board: boardId, url: z.string().min(1).max(2048), viewport: z.object({ w: z.number().int().min(1).max(8000), h: z.number().int().min(1).max(8000) }).optional(), theme: z.enum(["light", "dark"]).optional() }),
+    handler: async (ctx, p, deps) => {
+      assertCanvasCall(ctx, "canvas.url.report", p, deps);
+      if (!deps.inService) throw new CoreError("not_allowed", "This operation requires a running service", "Start pacer serve, or open the pacer app.");
+      requireProject(ctx, p.id);
+      const [, , boardId, { viewport, theme }] = renderArgs(ctx, { id: p.id, board: p.board, viewport: p.viewport, theme: p.theme });
+      const built = await builtReport(ctx, p.id, boardId, { url: p.url, viewport, theme });
+      const path = storeBuiltReport(ctx, p.id, built.report);
+      return { path, truncated: built.report.truncated, elements: built.report.elements.length, screenshot: built.screenshot, board_screenshot: built.boardScreenshot, board_screenshot_why: built.boardScreenshotWhy };
+    },
   }),
   "canvas.board.set": op({
     description: "Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant and records the person's approval of the board's current content; any other status clears it. Status ready or approved is refused with conflict while a check plugin's blocking finding is open for the board's content; the person can pass override_findings (agent callers get not_allowed), which is kept for that content only. The board is checked first when it was not checked since it last changed.",
@@ -796,7 +858,7 @@ export const canvasOps: Record<string, OpDef> = {
         return rest;
       });
       writeProjectIndex(ctx, p.id, p.expect_rev, validIndex({ ...index, boards }), root, { base: access.view === BASE_VIEW });
-      if (access.view === BASE_VIEW) { clearApproval(ctx, p.id, p.board); forgetShots(ctx, p.id, p.board); forgetReports(ctx, p.id, p.board); }
+      if (access.view === BASE_VIEW) { clearApproval(ctx, p.id, p.board); forgetShots(ctx, p.id, p.board); forgetBuilt(ctx, p.id, p.board); forgetReports(ctx, p.id, p.board); }
       return settled(ctx, access, p.id);
     },
   }),
@@ -884,6 +946,22 @@ export const canvasOps: Record<string, OpDef> = {
         linkRunProject(ctx, project.id, run.id);
       }
       return { run_id: run.id, run, kind: plan.kind.kind, workflow: plan.workflow, variants: plan.variants, project_path: plan.folder };
+    },
+  }),
+  "canvas.kind.build": op({
+    description: "Start a build run from approved boards, as the person: the project's kind names a handoff tool, which is called as the person's own tool call and returns the build brief and acceptance points without writing them; a workflow run (default pacer-dev/feature) starts, and its run branch gets one commit with those files before its first step, so every step's worktree has them. The person's checkout, index and branch are not changed. Refused (conflict, 'commit the design first: <paths>') while the project folder has uncommitted changes outside its handoff folder, because the run builds from the committed boards. The run's brief names the files by repository-relative path and the command that checks each built screen against its board. Only boards the service holds an approval of for their current content are accepted (never canvas.json's word). An unknown workflow is refused with the installed ones. Needs the running service. Only for the person.",
+    params: z.object({ id: projectId, boards: z.array(boardId).min(1).max(BUILD_BOARDS_MAX), workflow: z.string().min(1).max(256).optional() }).strict(),
+    handler: async (ctx, p, deps) => {
+      assertCanvasCall(ctx, "canvas.kind.build", p, deps);
+      if (!deps.inService) throw new CoreError("not_allowed", "This operation requires a running service", "Start pacer serve, or open the pacer app.");
+      const access = requireProjectFiles(ctx, p.id);
+      const plan = await planBuild(ctx, { ...access.project, root: access.root }, { boards: p.boards, ...(p.workflow !== undefined ? { workflow: p.workflow } : {}) });
+      const first = existingBuildRun(ctx, plan);
+      if (first) return { run: first, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
+      const { deps: engine, spawn } = engineDeps(deps);
+      const seed = { message: `design: hand off ${plan.boards.join(", ")} for the build run`, files: plan.files, base: plan.base };
+      const run = await startRun(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, title: plan.title, origin: "human", seed }, spawn, engine);
+      return { run, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
     },
   }),
   "canvas.board.revisions": op({

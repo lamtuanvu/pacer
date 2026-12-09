@@ -13,6 +13,8 @@ const treeSuffix = (projectId: string) => projectId.replace("_", "-");
 /** One granted tree as a folder: text in, text out, every path below the tree. */
 export interface Folder extends SourceFiles {
   write(path: string, text: string): Promise<void>;
+  /** The file's bytes, as stored. */
+  readBytes(path: string): Promise<Uint8Array | null>;
   /** `list`, for a folder that must exist to say it is empty. */
   exists(path: string): Promise<boolean>;
 }
@@ -32,6 +34,7 @@ export function folder(trees: Trees, handle: string, writable: boolean): Folder 
   return {
     async list(dir) { try { return await list(dir); } catch (error) { if (missing(error)) return []; throw error; } },
     async read(path) { try { return decoder.decode(await trees.read(handle, path)); } catch (error) { if (missing(error)) return null; throw error; } },
+    async readBytes(path) { try { return await trees.read(handle, path); } catch (error) { if (missing(error)) return null; throw error; } },
     async exists(path) { try { await list(path); return true; } catch (error) { if (missing(error)) return false; throw error; } },
     async write(path, text) {
       if (!writable) throw new ToolError("this folder is read only");

@@ -17,12 +17,13 @@ import { authorLabel, originWords, PROBLEM_WORDS, STATUS_WORDS } from "./BoardFr
 import { BoardStatusBlock, FindingsPanel } from "./FindingsPanel";
 import { countsOf, isUnverified } from "./findings-model";
 import { SystemPanel } from "./SystemPanel";
+import { VerifyPanel, type VerifyPanelProps } from "./VerifyPanel";
 import { sectionTitle } from "./canvas-layout";
 import { ThreadPanel } from "./ThreadPanel";
 import type { Comments } from "./use-comments";
 import { boardKeyOf } from "./CanvasStage";
 
-export type CanvasPanelTab = "boards" | "findings" | "system" | "revisions" | "comments";
+export type CanvasPanelTab = "boards" | "findings" | "system" | "revisions" | "build" | "comments";
 /** A revision with its 1-based number (oldest first) for display. */
 export type NumberedRevision = RevisionRow & { n: number };
 
@@ -154,7 +155,7 @@ function Revisions({ board, revisions, error, onCompare, onRestore, busy, compar
   </div>;
 }
 
-export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onTab, revisions, revisionsError, onStatus, onCompare, onRestore, busy, compareRef, comments, design, failed, findings, findingsError, status, onHighlight, onRegenerate, say, system, checksNote }: {
+export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onTab, revisions, revisionsError, onStatus, onCompare, onRestore, busy, compareRef, comments, design, failed, findings, findingsError, status, onHighlight, onRegenerate, say, system, checksNote, build }: {
   comments: Comments; boards: BoardState[]; sections: Map<string, string>; selected: BoardState | null; onSelect: (key: string) => void;
   tab: CanvasPanelTab; onTab: (tab: CanvasPanelTab) => void;
   revisions: NumberedRevision[] | null; revisionsError: string | null;
@@ -177,16 +178,21 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
   onHighlight: (boardKey: string, selector: string | null) => void;
   onRegenerate: (plugin: string) => Promise<void>;
   say: (words: string) => void;
+  /** The Build tab: the handoff and the comparison of the selected board. Absent when no design plugin is on. */
+  build?: Omit<VerifyPanelProps, "board" | "boardKey" | "projectId" | "busy" | "human" | "blocking" | "unverified" | "message" | "onStatus" | "onOverride" | "onHighlight" | "say"> & { projectId: string };
   system: { projectId: string; rev: number; read: () => Promise<SystemView | null>; create: () => Promise<void>; previewBase: string; origin: string };
 }) {
   const key = selected ? boardKeyOf(selected) : null;
-  const tabs = [{ id: "boards", label: "Boards", badge: boards.length, badgeLabel: ["board", "boards"] as const },
-    ...(design ? [{ id: "findings", label: "Findings", badge: findings.length, badgeLabel: ["finding", "findings"] as const }, { id: "system", label: "System" }] : []),
-    { id: "revisions", label: "Revisions" },
-    ...(comments.enabled ? [{ id: "comments", label: "Comments", badge: comments.threads.filter(t => t.state !== "resolved").length, badgeLabel: ["open comment", "open comments"] as const }] : [])];
+  // The strip's order is the board's: Boards, Findings, System, Build, Revisions, Comments. When the panel is narrower than the tabs, the
+  // selected tab stays, then Boards, Findings, System and Revisions, then Build, then Comments (`keep`): at 320 px with Build open, Revisions waits in "+N".
+  const tabs = [{ id: "boards", label: "Boards", keep: 0, badge: boards.length, badgeLabel: ["board", "boards"] as const },
+    ...(design ? [{ id: "findings", label: "Findings", keep: 1, badge: findings.length, badgeLabel: ["finding", "findings"] as const }, { id: "system", label: "System", keep: 2 }] : []),
+    ...(design && build ? [{ id: "build", label: "Build", keep: 4 }] : []),
+    { id: "revisions", label: "Revisions", keep: 3 },
+    ...(comments.enabled ? [{ id: "comments", label: "Comments", keep: 5, badge: comments.threads.filter(t => t.state !== "resolved").length, badgeLabel: ["open comment", "open comments"] as const }] : [])];
   const panel = (id: CanvasPanelTab, body: ComponentChildren) => <div id={`cv-panel-${id}-panel`} role="tabpanel" aria-labelledby={`cv-panel-${id}-tab`} className="cv-panel__body">{body}</div>;
   return <div className="cv-panel">
-    <PanelTabs id="cv-panel" label="Canvas panel" compact value={tab} onChange={t => onTab(t as CanvasPanelTab)} tabs={tabs} />
+    <PanelTabs id="cv-panel" label="Canvas panel" compact value={tab} onChange={t => onTab(t as CanvasPanelTab)} tabs={tabs} maxVisible={design && build ? 5 : 4} />
     {tab === "boards"
       ? panel("boards", <>
         <BoardList boards={boards} sections={sections} selected={key} onSelect={onSelect} failed={failed} />
@@ -198,6 +204,10 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
           onStatus={onStatus} onOverride={status.onOverride} onRegenerate={onRegenerate} say={say} />
         : <p className="cv-cap cv-pad">Select a board to see what the checks found.</p>)
       : tab === "system" && design ? panel("system", <SystemPanel {...system} say={say} />)
+      : tab === "build" && design && build ? panel("build", selected && key
+        ? <VerifyPanel {...build} board={selected} boardKey={key} busy={busy} human={status.human} blocking={countsOf(findings).open} unverified={isUnverified(findings)} message={status.message}
+          onStatus={onStatus} onOverride={status.onOverride} onHighlight={onHighlight} say={say} />
+        : <p className="cv-cap cv-pad">Select a board to see its handoff and what was built.</p>)
       : tab === "comments" ? panel("comments", <ThreadPanel comments={comments} boards={boards} selected={selected} revisions={revisions} onCompare={onCompare} />)
       : panel("revisions", selected ? <Revisions board={selected} revisions={revisions} error={revisionsError} onCompare={onCompare} onRestore={onRestore} busy={busy} compareRef={compareRef} />
         : <p className="cv-cap">Select a board to see its revisions.</p>)}
