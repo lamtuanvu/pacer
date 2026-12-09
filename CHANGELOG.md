@@ -4,6 +4,17 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- Workflow authors get three options for design runs, all optional and unused by the `pacer-dev` workflows. A fan-out may `join: settled`: it waits until no branch is running, succeeds when at least one branch succeeded, fails only when all failed, and adds `failedBranches` to the join result. A code step or fan-out `each` may say `review: person`: only the person accepts, rejects or sends back its work, and agents are refused on it (`task.review`, `dispatch.review`, `pacer review`, and skipping the parked step), with no `review_due` wake-up for the orchestrator. A `human` step's `question` may carry `link: { canvas }`, a template that must resolve to a canvas project id (otherwise the step fails to start); the question then reports `link: { canvas }` and the app shows **Open canvas**, a disabled link when the canvas is not open, and a "Revision in progress" pill while approval waits for the author to answer the comments. See [the workflow frame design](docs/specs/2026-11-19-workflow-frame-design.md).
+- `pacer canvas` commands now work for an agent under a work grant: they go to the service on the grant, which names the task. `pacer canvas wait` keeps its connection for its timeout plus 30 seconds.
+
+### Changed
+
+- Behaviour change: a step result with a required key set to `null` is now refused with `invalid_input`, so the agent sees the error and resubmits; it was accepted before.
+- Behaviour change: a run whose publish fails in a repository with no `origin` now fails with a clear message instead of asking for the approval again and looping. This also applies to `pacer-dev` runs.
+- A client that holds a work or run grant (`pwg_`, `prg_`) skips the hello call. The service still authorizes every call.
+
 ### Fixed
 
 - A Claude Code session in a config folder pacer does not know no longer overwrites the default Claude account's usage. Its limits are saved for the account that is signed in to the same Claude login, or for no account, and the status line no longer prints "unknown CLAUDE_CONFIG_DIR; using the default Claude account". This is the first step of the usage ledger ([design](docs/specs/2026-12-08-usage-ledger-design.md)): every usage reading is now also saved once per login under `usage/` in the pacer home; screens still read the previous files until the next step.

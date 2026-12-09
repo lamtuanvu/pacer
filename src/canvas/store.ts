@@ -192,7 +192,14 @@ export function openProject(ctx: Ctx, input: OpenInput): ProjectRow {
 
 /** Records that `runId` was started for this project (canvas.kind.start). */
 export function linkRunProject(ctx: Ctx, projectId: string, runId: string): void {
-  canvasDatabase(ctx).query("INSERT OR IGNORE INTO canvas_run_projects(project_id, run_id, at) VALUES(?,?,?)").run(projectId, runId, Date.now());
+  canvasDatabase(ctx).query("INSERT OR IGNORE INTO canvas_run_projects(project_id, run_id, at) VALUES(?,?,?)").run(projectId, runId, ctx.now);
+}
+
+/** Whether a canvas project was started for this run. A read that creates nothing, so a run of any other workflow never opens the canvas tables. */
+export function runLinkedToCanvas(ctx: Ctx, runId: string): boolean {
+  const db = taskDatabase(ctx);
+  if (!ready.has(db) && db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'canvas_run_projects'").get() === null) return false;
+  return db.query("SELECT 1 FROM canvas_run_projects WHERE run_id = ? LIMIT 1").get(runId) !== null;
 }
 
 /** The runs started for this project, newest first. */

@@ -651,7 +651,7 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.project.get": op({
-    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note.",
+    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note. The person also gets run, the design run started for the project: runId, step, status, openQuestion, revisionPending, failedBranches and boardsByBranch.",
     params: z.object({ id: projectId }),
     handler: (ctx, p, deps) => {
       const access = requireProject(ctx, p.id);

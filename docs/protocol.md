@@ -2839,7 +2839,7 @@ Params JSON Schema:
 
 ### `canvas.project.get`
 
-A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note.
+A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note. The person also gets run, the design run started for the project: runId, step, status, openQuestion, revisionPending, failedBranches and boardsByBranch.
 
 Params JSON Schema:
 
@@ -8059,7 +8059,7 @@ Params JSON Schema:
 
 ### `question.get`
 
-Read one structured run question by id.
+Read one structured run question by id. A question a human step pointed at a canvas project carries link: { canvas } with the project id.
 
 Params JSON Schema:
 
@@ -8082,7 +8082,7 @@ Params JSON Schema:
 
 ### `question.list`
 
-List structured run questions, optionally for one run.
+List structured run questions, optionally for one run. A question a human step pointed at a canvas project carries link: { canvas } with the project id.
 
 Params JSON Schema:
 

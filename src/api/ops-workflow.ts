@@ -1032,7 +1032,7 @@ export const workflowOps: Record<string, OpDef> = {
     }),
   }),
   "question.get": op({
-    description: "Read one structured run question by id.",
+    description: "Read one structured run question by id. A question a human step pointed at a canvas project carries link: { canvas } with the project id.",
     params: z.object({ id: questionId }),
     handler: (ctx, p) => {
       const unknownMsg = `unknown question ${p.id}`;
@@ -1057,7 +1057,7 @@ export const workflowOps: Record<string, OpDef> = {
     },
   }),
   "question.list": op({
-    description: "List structured run questions, optionally for one run.",
+    description: "List structured run questions, optionally for one run. A question a human step pointed at a canvas project carries link: { canvas } with the project id.",
     params: z.object({
       run: runId.optional(),
       status: z.enum(["open", "answered", "withdrawn"]).optional(),

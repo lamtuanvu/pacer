@@ -150,6 +150,30 @@ test("a grant client's wait outlives the 15 s default: `canvas wait --timeout 60
   } finally { release(); server.stop(true); }
 }, 40_000);
 
+test("a grant client's screenshot is not cut at the 15 s default (the client allows a render operation 30 s): still open at 17 s", async () => {
+  const ctx = fakeCtx();
+  let release!: () => void;
+  const held = new Promise<void>(r => { release = r; });
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, async fetch(req) {
+    const { pathname } = new URL(req.url);
+    if (pathname === "/health") return new Response("ok", { headers: { "x-pacer": "1" } });
+    await held;
+    return Response.json({ result: { path: "/tmp/x.png", width: 1, height: 1 } });
+  } });
+  try {
+    const worker: Ctx = { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_PORT: String(server.port), PACER_WORK_GRANT: `pwg_${"a".repeat(64)}` } };
+    const shot = main(["canvas", "screenshot", "cnv_x", "a", "--json"], worker);
+    let early = false;
+    void shot.then(() => { early = true; });
+    await Bun.sleep(17_000);
+    expect(early).toBe(false);
+    release();
+    const done = await shot;
+    expect(done.err).toBe("");
+    expect(done.out).toContain("x.png");
+  } finally { release(); server.stop(true); }
+}, 40_000);
+
 test("refused through the CLI under strict grants: other threads, a foreign lease, other views, a picture outside the worktree, plugin tools", async () => {
   const { ctx, worker, worktree } = await stepWorker();
   const folder = join(worktree, "design/x");
