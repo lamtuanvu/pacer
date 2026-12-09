@@ -297,3 +297,20 @@ test("one observed window stored with and without a stale mark is one fact, not 
   stored.budget.push(evidenceFact(scope, "status-line", at, null, "quota_observed", { ...weekly, usedPct: 40 }));
   expect(reconcileEvidence(stored, emptyEvidence(), at + 60).conflicts).toHaveLength(2);
 });
+
+test("availability facts that agree on state and moment are one observation, not a conflict", () => {
+  const incoming = { ...emptyEvidence(), availability: [
+    evidenceFact(scope, "provider-cli", now, now + 86400, "usage_observed", "ready" as const),
+    evidenceFact(scope, "provider-cli", now, now + 600, "subscription_active", "ready" as const),
+  ] };
+  for (const order of [incoming.availability, [...incoming.availability].reverse()]) {
+    const merged = reconcileEvidence(emptyEvidence(), { ...incoming, availability: order }, now);
+    expect(merged.conflicts).toEqual([]);
+    expect(merged.facts.availability.map(f => f.reason)).toEqual(["subscription_active"]);
+  }
+  const disagreeing = { ...emptyEvidence(), availability: [
+    evidenceFact(scope, "provider-cli", now, now + 600, "usage_observed", "ready" as const),
+    evidenceFact(scope, "provider-cli", now, now + 600, "authentication_failed", "unavailable" as const),
+  ] };
+  expect(reconcileEvidence(emptyEvidence(), disagreeing, now).conflicts).toHaveLength(2);
+});
