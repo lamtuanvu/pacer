@@ -159,7 +159,7 @@ export const AUTHOR_DISMISSED = "Author dismissed: this variant was set aside, s
 /** When a variant is rejected or skipped, close its open threads as author dismissed: resolved, with a note the person sees; the text stays. */
 export function dismissAuthorThreads(ctx: Ctx, taskId: string): string[] {
   // Only a fan-out branch is a variant someone chose between.
-  if (!workflowSchemaPresent(ctx) || stepByTaskLineage(ctx, taskId)?.branch === undefined) return [];
+  if (!workflowSchemaPresent(ctx) || !canvasInUse(ctx) || stepByTaskLineage(ctx, taskId)?.branch === undefined) return [];
   const view = `task:${taskId}`;
   const ids: string[] = [];
   for (const project of canvasDatabase(ctx).query<{ project_id: string }, [string]>("SELECT DISTINCT project_id FROM canvas_threads WHERE view = ?").all(view)) {
