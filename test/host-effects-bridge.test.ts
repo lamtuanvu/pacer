@@ -99,7 +99,7 @@ function normalize(f: Fixture, value: unknown): unknown {
 function stateFiles(f: Fixture) {
   const read = (path: string) => existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null;
   const dir = (path: string) => existsSync(path) ? readdirSync(path).filter(name => name.endsWith(".json")).sort() : [];
-  const jobsDir = join(f.ctx.pacerHome, "state", "jobs"), usageDir = join(f.ctx.pacerHome, "cache", "remote-usage");
+  const jobsDir = join(f.ctx.pacerHome, "state", "jobs"), usageDir = join(f.ctx.pacerHome, "usage", "codex");
   const jobs = dir(jobsDir).map(name => {
     const job = read(join(jobsDir, name)) as Job;
     expect(name).toBe(`${job.id}.json`);
@@ -109,7 +109,8 @@ function stateFiles(f: Fixture) {
   return normalize(f, {
     jobs,
     hostChecks: read(join(f.ctx.pacerHome, "state", "host-checks.json")),
-    usage: Object.fromEntries(dir(usageDir).map(name => [name, read(join(usageDir, name))])),
+    // Readings filed in the usage ledger, one per remote folder; file names are owner ids and differ per home.
+    usage: dir(usageDir).map(name => read(join(usageDir, name))).sort((x, y) => JSON.stringify(x) < JSON.stringify(y) ? -1 : 1),
   });
 }
 
@@ -171,7 +172,7 @@ test("only the four host operations dispatch, with no other request fields, befo
     expect(unparsable.status).toBe(400);
   });
   expect(f.sshCalls()).toBe(0);
-  expect(stateFiles(f)).toEqual({ jobs: [], hostChecks: null, usage: {} });
+  expect(stateFiles(f)).toEqual({ jobs: [], hostChecks: null, usage: [] });
 });
 
 test("the sealed stdio method answers unknown_op for a missing or wrong key and for a work-grant caller", async () => {
@@ -191,7 +192,7 @@ test("the sealed stdio method answers unknown_op for a missing or wrong key and 
     expect(JSON.stringify(out)).not.toContain(KEY);
   }
   expect(f.sshCalls()).toBe(0);
-  expect(stateFiles(f)).toEqual({ jobs: [], hostChecks: null, usage: {} });
+  expect(stateFiles(f)).toEqual({ jobs: [], hostChecks: null, usage: [] });
 });
 
 test("the HTTP route accepts only the internal bearer and refuses cookie and task callers", async () => {
@@ -207,7 +208,7 @@ test("the HTTP route accepts only the internal bearer and refuses cookie and tas
     expect(await post("/_internal/host-effects", body, { ...internal, "x-pacer-auth": "task", "x-pacer-work-grant": "Bearer pet_fixture" })).toEqual({ status: 403, text: "forbidden\n" });
     expect(await post("/_internal/host-effects", body, { ...internal, "x-pacer-auth": "other" })).toEqual({ status: 403, text: "forbidden\n" });
     expect(f.sshCalls()).toBe(0);
-    expect(stateFiles(f)).toEqual({ jobs: [], hostChecks: null, usage: {} });
+    expect(stateFiles(f)).toEqual({ jobs: [], hostChecks: null, usage: [] });
 
     const admitted = await post("/_internal/host-effects", body, { ...internal, "x-pacer-auth": "bearer" });
     expect(admitted.status).toBe(200);
@@ -247,18 +248,18 @@ test("refusals equal the reference operation's errors and write nothing", async 
   });
   for (const f of [a, b]) {
     expect(f.sshCalls()).toBe(0);
-    expect(stateFiles(f)).toEqual({ jobs: [], hostChecks: null, usage: {} });
+    expect(stateFiles(f)).toEqual({ jobs: [], hostChecks: null, usage: [] });
   }
 });
 
-test("host.check over the sealed stdio method writes the same job, host check and usage cache as a direct call", async () => {
+test("host.check over the sealed stdio method writes the same job, host check and usage readings as a direct call", async () => {
   const a = await fixture(), b = await fixture();
   const expected = reply(a, await direct(a.ctx, "host.check", { alias: "box", repo: a.repo }));
   expect(expected).toMatchObject({ result: { job: { kind: "host.check", target: "box", state: "passed" } } });
   expect(reply(b, await stdio(b.ctx, { key: KEY, request: { kind: "host.check", params: { alias: "box", repo: b.repo } } }))).toEqual(expected);
   const files = stateFiles(a);
   expect(files).toMatchObject({ jobs: [{ kind: "host.check", state: "passed" }], hostChecks: { box: { ok: true, at: a.ctx.now } } });
-  expect(Object.keys((files as { usage: object }).usage)).toEqual(["codex.json", "team.json"]);
+  expect((files as { usage: unknown[] }).usage).toHaveLength(2);
   expect(stateFiles(b)).toEqual(files);
   expect(b.sshCalls()).toBe(a.sshCalls());
 }, SSH_JOBS);
@@ -278,7 +279,7 @@ test("host.check over HTTP settles to the same files as a direct call, including
       expect(reply(b, { result: { job: await settled(b.ctx, job.id) } })).toEqual(expected);
     });
     expect(stateFiles(b)).toEqual(stateFiles(a));
-    if (!reachable) expect(stateFiles(a)).toMatchObject({ hostChecks: { box: { ok: false } }, usage: {} });
+    if (!reachable) expect(stateFiles(a)).toMatchObject({ hostChecks: { box: { ok: false } }, usage: [] });
   }
 }, SSH_JOBS);
 
@@ -342,7 +343,7 @@ test("host.clean removes and keeps the same worktrees as a direct call, and dry 
   expect(Object.keys(bridgedPreview as object)).toEqual(["result"]);
   expect(Object.keys((bridgedPreview as { result: object }).result)).toEqual(["worktrees"]);
   expect(worktrees(bridgedPreview)).toEqual(worktrees(preview));
-  expect(stateFiles(b)).toEqual({ jobs: [], hostChecks: null, usage: {} });
+  expect(stateFiles(b)).toEqual({ jobs: [], hostChecks: null, usage: [] });
 
   const expected = reply(a, await direct(a.ctx, "host.clean", { alias: "box" }));
   expect(expected).toMatchObject({ result: { job: { kind: "host.clean", target: "box", state: "failed",

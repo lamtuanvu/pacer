@@ -43,7 +43,6 @@ routing:
 const session = (ctx: Ctx, folder: string | null, now = ctx.now): Ctx =>
   ({ ...ctx, now, env: { ...ctx.env, CLAUDE_CONFIG_DIR: folder ?? undefined } });
 const pct = (ctx: Ctx, a: AccountCfg) => readAccountLedger(ctx, a).windows.find(w => w.name === "weekly")?.usedPct ?? null;
-const oldCache = (ctx: Ctx, name?: string) => join(ctx.pacerHome, "cache", name ? `claude-rate-limits.${name}.json` : "claude-rate-limits.json");
 
 test("Claude Code limits map to pacer's window names", () => {
   expect(claudeWindows({ seven_day: { used_percentage: 29, resets_at: NOW + 60 }, five_hour: { used_percentage: 25, resets_at: null }, seven_day_sonnet: { used_percentage: 3 } }))
@@ -62,8 +61,9 @@ for (const order of ["default first", "work first"] as const) {
     for (const write of order === "default first" ? writes : writes.reverse()) expect(write()).toBe(true);
     expect(pct(ctx, main)).toBe(29);
     expect(pct(ctx, work)).toBe(97);
-    expect((await Bun.file(oldCache(ctx)).json()).seven_day.used_percentage).toBe(29);
-    expect((await Bun.file(oldCache(ctx, "claude-work")).json()).seven_day.used_percentage).toBe(97);
+    // One file per login, and no per-account cache beside it.
+    expect(listLedgerOwners(ctx, "claude")).toHaveLength(2);
+    expect(existsSync(join(ctx.pacerHome, "cache"))).toBe(false);
   });
 }
 
@@ -75,8 +75,8 @@ test("a session in a folder no account uses updates the account that shares its 
   expect(captureClaudeRateLimits(session(ctx, elsewhere), limits(61))).toBe(true);
   expect(pct(ctx, work)).toBe(61);
   expect(pct(ctx, main)).toBeNull();
-  expect((await Bun.file(oldCache(ctx, "claude-work")).json()).seven_day.used_percentage).toBe(61);
-  expect(existsSync(oldCache(ctx))).toBe(false);
+  expect(listLedgerOwners(ctx, "claude")).toHaveLength(1);
+  expect(existsSync(join(ctx.pacerHome, "cache"))).toBe(false);
 });
 
 test("a session whose login belongs to no account changes no account", async () => {
@@ -142,7 +142,7 @@ test("the ledger and the current read path report the same Claude reading", asyn
   } finally { await cleanupUsageFixtures(); }
 });
 
-test("a token session and a ledger that cannot be written never touch another account", async () => {
+test("a token session and a ledger that cannot be written never touch an account", async () => {
   const ctx = fakeCtx({ now: NOW });
   const { main, work } = await twoAccounts(ctx);
   const token = { ...session(ctx, null), env: { ...ctx.env, CLAUDE_CODE_OAUTH_TOKEN: "synthetic-token" } };
@@ -150,12 +150,13 @@ test("a token session and a ledger that cannot be written never touch another ac
   expect(pct(ctx, main)).toBeNull();
   expect(pct(ctx, work)).toBeNull();
   expect(existsSync(join(ctx.pacerHome, "cache"))).toBe(false);
-  // A ledger folder that cannot be created does not undo the capture the current readers use.
+  // A ledger folder that cannot be created is a failed capture, never a reading saved somewhere else;
+  // the status line still renders (it catches this).
   const blocked = fakeCtx({ now: NOW });
-  await twoAccounts(blocked);
+  const { main: blockedMain } = await twoAccounts(blocked);
   writeFileSync(join(blocked.pacerHome, "usage"), "not a directory");
-  expect(captureClaudeRateLimits(session(blocked, null), limits(31))).toBe(true);
-  expect((await Bun.file(oldCache(blocked)).json()).seven_day.used_percentage).toBe(31);
-  const event = JSON.stringify({ type: "rate_limit_event", rate_limit_info: { unifiedWindows: { seven_day: { utilization: 0.42, resetsAt: NOW + 86400 } } } });
-  expect(captureClaudeStreamUsage(blocked, main, event)).toBe(true);
+  expect(() => captureClaudeRateLimits(session(blocked, null), limits(31))).toThrow();
+  expect((await statusLine(session(blocked, null), limits(31))).length).toBeGreaterThan(0);
+  expect(pct(blocked, blockedMain)).toBeNull();
+  expect(existsSync(join(blocked.pacerHome, "cache"))).toBe(false);
 });

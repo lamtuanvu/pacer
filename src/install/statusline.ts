@@ -1,35 +1,10 @@
 import { plannerSessionStatus } from "./role";
-import { resolve } from "node:path";
-import type { AccountCfg } from "../config/accounts";
-import { defaultAccountFolder } from "../exec/account-folder";
-import { claudeCacheFile, claudeWindows } from "../usage/claude";
-import { writeLedger, type LedgerOwner } from "../usage/ledger";
-import { claudeAccountOwner, claudeSessionOwner } from "../usage/owner";
-import { loadStrategy } from "../config/strategy";
-import { writeJsonAtomic } from "../fsutil";
+import { claudeWindows } from "../usage/claude";
+import { writeLedger } from "../usage/ledger";
+import { claudeSessionOwner } from "../usage/owner";
 import { renderLine } from "../render/line";
 import type { Ctx } from "../types";
 import { isObj } from "../util";
-
-/** The config folder of the Claude Code session whose status line this is. */
-function sessionFolder(ctx: Ctx): string {
-  const folder = ctx.env.CLAUDE_CONFIG_DIR;
-  return folder ? resolve(folder) : resolve(ctx.home, ".claude");
-}
-
-/** Configured Claude accounts whose folder has the same owner as this session. */
-function accountsOwnedBy(ctx: Ctx, owner: LedgerOwner): AccountCfg[] {
-  let accounts: AccountCfg[];
-  try { accounts = Object.values(loadStrategy(ctx).accounts); }
-  // Capture still works before a strategy is installed: the home default folder is the default account.
-  catch { return sessionFolder(ctx) === resolve(defaultAccountFolder(ctx, "claude")) ? [DEFAULT_ACCOUNT] : []; }
-  return accounts.filter(account => {
-    if (account.kind !== "claude") return false;
-    const own = claudeAccountOwner(ctx, account);
-    return own !== null && own.kind === owner.kind && own.id === owner.id;
-  });
-}
-const DEFAULT_ACCOUNT = { source: "default" } as AccountCfg;
 
 /**
  * Save the limits Claude Code handed to this status line under whoever is signed in to the
@@ -46,23 +21,16 @@ export function captureClaudeRateLimits(ctx: Ctx, stdin: string): boolean {
   if (!isObj(input) || !isObj(input.rate_limits) || !isObj(input.rate_limits.seven_day)) {
     return false;
   }
-  const owner = claudeSessionOwner(ctx);
-  // The pre-ledger cache file, read until the readers switch to the ledger.
-  for (const account of accountsOwnedBy(ctx, owner)) {
-    writeJsonAtomic(claudeCacheFile(ctx, account), { ...input.rate_limits, captured_at: ctx.now });
-  }
-  // Filing in the ledger must not undo the capture the current readers use.
-  try {
-    const windows = claudeWindows(input.rate_limits);
-    if (windows.length) writeLedger(ctx, "claude", owner, { capturedAt: ctx.now, source: "status-line", windows });
-  } catch { /* the next refresh retries */ }
-  return true;
+  const windows = claudeWindows(input.rate_limits);
+  if (!windows.length) return false;
+  const filed = writeLedger(ctx, "claude", claudeSessionOwner(ctx), { capturedAt: ctx.now, source: "status-line", windows });
+  return filed !== "skipped" && filed !== "rejected";
 }
 
 export async function statusLine(ctx: Ctx, stdin: string): Promise<string> {
   try {
     captureClaudeRateLimits(ctx, stdin);
-  } catch { /* Cache persistence must not prevent budget rendering. */ }
+  } catch { /* Saving the reading must not prevent budget rendering. */ }
   try {
     return renderLine(await plannerSessionStatus(ctx));
   } catch (error) {
