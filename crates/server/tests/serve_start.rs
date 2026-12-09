@@ -37,13 +37,13 @@ async fn serve_child() {
         .local_addr()
         .unwrap()
         .port();
-    // A core that never announces: it keeps the first byte of its stdin, where the front door
-    // writes the secrets frame (no paired native bootstrap channel), and waits.
+    // A core that never announces: it keeps the first line of its stdin, where the front door
+    // writes the secrets frame header (no paired native bootstrap channel), and waits.
     let received = home.join("core-stdin");
     let core = vec![
         "/bin/sh".into(),
         "-c".into(),
-        format!("head -c 1 > '{}'; sleep 30", received.display()),
+        format!("head -n 1 > '{}'; sleep 30", received.display()),
     ];
     let env = HashMap::from([
         (
@@ -69,6 +69,11 @@ async fn serve_child() {
         tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
             .is_ok()
+    );
+    let header = std::fs::read_to_string(&received).unwrap();
+    assert!(
+        header.starts_with("pacer-core-secrets/1 "),
+        "Core got its secrets frame on stdin, not {header:?}"
     );
     serve.abort();
 }
