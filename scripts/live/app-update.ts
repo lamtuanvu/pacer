@@ -7,7 +7,7 @@
 import { statSync, symlinkSync, chmodSync, closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { checkout, freePort, loadSession, record, type Session } from "./core";
+import { checkout, freePort, insideSandbox, loadSession, record, type Session } from "./core";
 import { finishOtaBuild, otaFixturePolicy, readOtaRecord, reserveOtaBuild } from "./ota";
 import { copyFixtureSource, fixtureBuildEnvironment, fixtureCompileCommand, signFixtureBundle } from "./ota-build";
 import { rustTarget, writeRelease } from "../release/build";
@@ -236,9 +236,13 @@ export function stopOwned(id: string): string[] {
 export function resetInstalledApp(id: string): void {
   // The raw lease record: the OTA ledger check refuses registrations the bundled CLI wrote.
   const session = loadSession(id), state = JSON.parse(readFileSync(join(session.root, "ota", "record.json"), "utf8")) as { currentApp: string; sources: { path: string }[] };
-  if (ownPid(session, "desktop")) throw Error("Stop the fixture desktop first");
-  rmSync(state.currentApp, { recursive: true, force: true });
-  cpSync(state.sources[0].path, state.currentApp, { recursive: true, verbatimSymlinks: true, errorOnExist: true });
+  const currentApp = insideSandbox(state.currentApp, session.root, "the installed fixture app");
+  if (currentApp !== join(session.root, "ota", "current.app")) throw Error("The lease's installed app is not ota/current.app");
+  // A relaunched desktop has a new pid, so look for this lease's executable too, as stopOwned does.
+  const running = Bun.spawnSync(["/usr/bin/pgrep", "-f", join(currentApp, "Contents/MacOS/pacer")], { stdout: "pipe" }).stdout.toString().trim();
+  if (ownPid(session, "desktop") || running) throw Error("Stop the fixture desktop first");
+  rmSync(currentApp, { recursive: true, force: true });
+  cpSync(state.sources[0].path, currentApp, { recursive: true, verbatimSymlinks: true, errorOnExist: true });
   record(session, { kind: "note", surface: "harness", text: "Reset current.app to A (0.2.3)" });
 }
 

@@ -12,6 +12,7 @@ import { seedPluginRemove, seedUi, validateSeed } from "./seed";
 import { deleteSandboxKeychainItems, prepareKeychain } from "./keychain";
 import { processIdentity, signalSameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
 import { controlDirPath } from "../../src/remote/ssh";
+import { assertNotRealInstall } from "../lib/real-install-guard";
 
 export const checkout = resolve(import.meta.dir, "../..");
 /**
@@ -24,7 +25,18 @@ export const liveRoot = liveRootFrom(process.env.PACER_LIVE_ROOT, checkout);
 export function liveRootFrom(override: string | undefined, root: string): string {
   if (!override) return join(root, ".work/live");
   if (!isAbsolute(override) || resolve(override) !== override || !override.endsWith("/.work/live")) throw Error("PACER_LIVE_ROOT must be an absolute normalized path ending in /.work/live");
+  assertNotRealInstall(override, "keep live sandboxes there");
   return override;
+}
+/**
+ * `path` resolved, when it lies strictly inside `root` and outside the real install; throws otherwise.
+ * Compares resolved paths, so `..` segments cannot leave the sandbox.
+ */
+export function insideSandbox(path: string, root: string, what: string): string {
+  const target = resolve(path), base = resolve(root);
+  if (!isAbsolute(path) || !target.startsWith(base + "/")) throw Error(`${what} must be inside the sandbox`);
+  assertNotRealInstall(target, `use ${what}`);
+  return target;
 }
 export interface Session {
   id: string;

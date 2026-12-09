@@ -8,7 +8,7 @@ import type { SnapshotV3 } from "../../src/api/read-model/types";
 import type { UpdateStatus } from "../../src/update/desktop/types";
 import { enumerateNativeProcesses } from "../../src/update/desktop/native-os";
 import { ownProcessIdentity, processIdentity, sameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
-import { healthy, loadSession, record, sourceServiceMatchesExecutable } from "./core";
+import { healthy, insideSandbox, loadSession, record, sourceServiceMatchesExecutable } from "./core";
 import { recordOtaEvent } from "./ota-evidence";
 import { assertFixtureLayoutScenario, readOtaRecord, resumeOtaStartup, updateOtaDriverRecord, type OtaOptions } from "./ota";
 import { ACTIVE_WORK_SCENARIOS, MANAGED_SCENARIOS, managedExpectedPhase, newExercise, resumableStartup } from "./ota-exercise-record";
@@ -184,10 +184,10 @@ export async function runManagedExercise(id: string, scenario: string, options: 
     }
     // Opt-in hold for a person or agent to start work under the old service before the install
     // (live validation of ADR 0034, S8): writes <file>, waits up to 15 minutes for <file>.go.
-    const hold = process.env.PACER_LIVE_OTA_HOLD_BEFORE_RESTART;
-    if (hold) {
-      if (!hold.startsWith(session.root + "/")) throw Error("PACER_LIVE_OTA_HOLD_BEFORE_RESTART must be inside the sandbox");
-      writeFileSync(hold, `${new Date().toISOString()} candidate downloaded; waiting for ${hold}.go\n`, { mode: 0o600 });
+    const holdSetting = process.env.PACER_LIVE_OTA_HOLD_BEFORE_RESTART;
+    if (holdSetting) {
+      const hold = insideSandbox(holdSetting, session.root, "PACER_LIVE_OTA_HOLD_BEFORE_RESTART");
+      writeFileSync(hold, `${new Date().toISOString()} candidate downloaded; waiting for ${hold}.go\n`, { mode: 0o600, flag: "wx" });
       const holdEnd = Date.now() + 15 * 60_000;
       while (!existsSync(`${hold}.go`) && Date.now() < holdEnd) await Bun.sleep(1000);
       record(session, { kind: "note", behavior: `OTA ${scenario}`, surface: "harness", text: `Held before restart until ${existsSync(`${hold}.go`) ? "released" : "the 15-minute limit"}` });
