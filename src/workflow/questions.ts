@@ -20,6 +20,7 @@ import { directInputAvailable } from "../session/send";
 import type { GenerateStep, HumanStep } from "./schema";
 import { resolveTemplateText } from "./template";
 import { addRevisionNote, soleAuthorOf } from "../canvas/run-link";
+import { canvasInUse } from "../canvas/store";
 import { deliverDeps, sendThreads } from "../canvas/deliver";
 import type { EngineDeps } from "./engine";
 import {
@@ -437,7 +438,7 @@ export function raiseMissingApprovalQuestions(ctx: Ctx): number {
 /** A revise answer with a note, on a question linked to a canvas project: the note becomes a project thread when the person left no comment, so the revising agent
  *  reads one place. The note is also in the step result, so a failure here (project closed, folder gone) loses nothing. */
 function noteRevisionOnCanvas(ctx: Ctx, q: QuestionRow, answer: string, note: string | undefined, answeredBy: string, spawn?: SpawnRunner): void {
-  if (!q.link || answer !== "revise" || !note?.trim()) return;
+  if (!q.link || answer !== "revise" || !note?.trim() || !canvasInUse(ctx)) return;
   try {
     const thread = addRevisionNote(ctx, q.link.canvas, note.trim(), answeredBy);
     // A note anchored in one author's own view goes to that task now, as the person's comment, through the ordinary comment delivery. With several
