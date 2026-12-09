@@ -1227,6 +1227,7 @@ a.pc-btn--primary:hover{color:var(--ink-on-ink)}
 
 /* SelectionStrip owns shared indicator geometry and motion for all control sites. */
 .pc-selection-strip{position:relative;isolation:isolate;flex-wrap:nowrap}
+.pc-segment-check{width:var(--size-12);height:var(--size-12);fill:none;stroke:currentColor;stroke-width:var(--stroke-icon);stroke-linecap:round;stroke-linejoin:round;flex:none}
 .pc-selection-item{display:flex;align-items:center;min-width:0;flex:none}
 .pc-selection-item>.pc-btn{position:relative;z-index:var(--layer-base)}
 .pc-selection-indicator{position:absolute;top:0;left:0;pointer-events:none;background:var(--ink);border-radius:0;clip-path:inset(calc(100% - var(--stroke-focus)) 0 0);z-index:0}

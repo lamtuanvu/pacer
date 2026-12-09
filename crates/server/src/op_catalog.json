@@ -1388,7 +1388,7 @@
     }
   },
   "canvas.board.get": {
-    "description": "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one.",
+    "description": "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one. When a built screen was compared with the board, with `pictures`, also the pictures' PNG bytes in base64 (`compared.pictures`), for a client that cannot load them from the picture route: pictures set to built or board sends that one; `true` sends both while together they fit in 8 MB, and names one left out in `compared.pictures.next` to ask for alone; a picture that is missing or over 8 MB is null; also `attempt` (the last verify that failed before a result: address, reason code, time, and the limit when time ran out) and `compared`: the latest result (its differences, each with the selector, property, expected and actual), whether the board changed since, and the ids of the two pictures (served at /v3/canvas/<project>/shots/<id>).",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1404,6 +1404,20 @@
         "view": {
           "type": "string",
           "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "pictures": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "built",
+                "board"
+              ]
+            }
+          ]
         }
       },
       "required": [
@@ -2082,6 +2096,38 @@
       "additionalProperties": false
     }
   },
+  "canvas.kind.build": {
+    "description": "Start a build run from approved boards, as the person: the project's kind names a handoff tool, which is called as the person's own tool call and returns the build brief and acceptance points without writing them; a workflow run (default pacer-dev/feature) starts, and its run branch gets one commit with those files before its first step, so every step's worktree has them. The person's checkout, index and branch are not changed. Refused (conflict, 'commit the design first: <paths>') while the project folder has uncommitted changes outside its handoff folder, because the run builds from the committed boards. The run's brief names the files by repository-relative path and the command that checks each built screen against its board. Only boards the service holds an approval of for their current content are accepted (never canvas.json's word). An unknown workflow is refused with the installed ones. Needs the running service. Only for the person.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "boards": {
+          "minItems": 1,
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          }
+        },
+        "workflow": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "id",
+        "boards"
+      ],
+      "additionalProperties": false
+    }
+  },
   "canvas.kind.disable": {
     "description": "Turn a canvas kind off: planner sessions stop listing its tools, its plugin is disabled (its checks stop and no board is held back by it) and its skill is removed from the harnesses it was installed in; a file the person edited is left in place. Only for the person.",
     "params": {
@@ -2259,6 +2305,61 @@
       },
       "required": [
         "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.url.report": {
+    "description": "Show a built screen of this project in a headless Chrome, Chromium, Edge or Brave on the machine that runs pacer and report its computed layout, as canvas.board.report does for a board: the report file's path, whether it was truncated and how many elements it has, a PNG of the built screen and a PNG of the board at the same size (null when it could not be made). Only http://127.0.0.1:<port>/, http://[::1]:<port>/ and http://localhost:<port>/ are loaded, never a port pacer itself listens on (invalid_input for any other address, before a browser starts); a page that goes to another host fails with not_allowed and a request to another host is blocked. Without a viewport, the board's own size; without a theme, light. Person only: an agent verifies a screen with the design plugin's verify tool. Takes up to 30 seconds for the page and the rest of 45 for the board's picture, and needs a running pacer service. unavailable: no_renderer, timeout, report_failed.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "viewport": {
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8000
+            },
+            "h": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8000
+            }
+          },
+          "required": [
+            "w",
+            "h"
+          ],
+          "additionalProperties": false
+        },
+        "theme": {
+          "type": "string",
+          "enum": [
+            "light",
+            "dark"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "board",
+        "url"
       ],
       "additionalProperties": false
     }

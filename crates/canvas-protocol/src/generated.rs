@@ -256,6 +256,20 @@ impl<'de> ::serde::Deserialize<'de> for CanvasAttachParamsView {
 ///      "type": "string",
 ///      "pattern": "^cnv_[a-z2-7]{10}$"
 ///    },
+///    "pictures": {
+///      "anyOf": [
+///        {
+///          "type": "boolean"
+///        },
+///        {
+///          "type": "string",
+///          "enum": [
+///            "built",
+///            "board"
+///          ]
+///        }
+///      ]
+///    },
 ///    "view": {
 ///      "type": "string",
 ///      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
@@ -270,6 +284,8 @@ impl<'de> ::serde::Deserialize<'de> for CanvasAttachParamsView {
 pub struct CanvasBoardGetParams {
     pub board: CanvasBoardGetParamsBoard,
     pub id: CanvasBoardGetParamsId,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub pictures: ::std::option::Option<CanvasBoardGetParamsPictures>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub view: ::std::option::Option<CanvasBoardGetParamsView>,
 }
@@ -381,6 +397,135 @@ impl<'de> ::serde::Deserialize<'de> for CanvasBoardGetParamsId {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+///`CanvasBoardGetParamsPictures`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "anyOf": [
+///    {
+///      "type": "boolean"
+///    },
+///    {
+///      "type": "string",
+///      "enum": [
+///        "built",
+///        "board"
+///      ]
+///    }
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum CanvasBoardGetParamsPictures {
+    Variant0(bool),
+    Variant1(CanvasBoardGetParamsPicturesVariant1),
+}
+impl ::std::convert::From<&Self> for CanvasBoardGetParamsPictures {
+    fn from(value: &CanvasBoardGetParamsPictures) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for CanvasBoardGetParamsPictures {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if let Ok(v) = value.parse() {
+            Ok(Self::Variant0(v))
+        } else if let Ok(v) = value.parse() {
+            Ok(Self::Variant1(v))
+        } else {
+            Err("string conversion failed for all variants".into())
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasBoardGetParamsPictures {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for CanvasBoardGetParamsPictures {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match self {
+            Self::Variant0(x) => x.fmt(f),
+            Self::Variant1(x) => x.fmt(f),
+        }
+    }
+}
+impl ::std::convert::From<bool> for CanvasBoardGetParamsPictures {
+    fn from(value: bool) -> Self {
+        Self::Variant0(value)
+    }
+}
+impl ::std::convert::From<CanvasBoardGetParamsPicturesVariant1> for CanvasBoardGetParamsPictures {
+    fn from(value: CanvasBoardGetParamsPicturesVariant1) -> Self {
+        Self::Variant1(value)
+    }
+}
+///`CanvasBoardGetParamsPicturesVariant1`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "enum": [
+///    "built",
+///    "board"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum CanvasBoardGetParamsPicturesVariant1 {
+    #[serde(rename = "built")]
+    Built,
+    #[serde(rename = "board")]
+    Board,
+}
+impl ::std::convert::From<&Self> for CanvasBoardGetParamsPicturesVariant1 {
+    fn from(value: &CanvasBoardGetParamsPicturesVariant1) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for CanvasBoardGetParamsPicturesVariant1 {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Built => f.write_str("built"),
+            Self::Board => f.write_str("board"),
+        }
+    }
+}
+impl ::std::str::FromStr for CanvasBoardGetParamsPicturesVariant1 {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "built" => Ok(Self::Built),
+            "board" => Ok(Self::Board),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasBoardGetParamsPicturesVariant1 {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
     }
 }
 ///`CanvasBoardGetParamsView`
@@ -5034,6 +5179,215 @@ impl<'de> ::serde::Deserialize<'de> for CanvasFindingListParamsView {
             })
     }
 }
+///`CanvasKindBuildParams`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "required": [
+///    "boards",
+///    "id"
+///  ],
+///  "properties": {
+///    "boards": {
+///      "type": "array",
+///      "items": {
+///        "type": "string",
+///        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+///      },
+///      "maxItems": 12,
+///      "minItems": 1
+///    },
+///    "id": {
+///      "type": "string",
+///      "pattern": "^cnv_[a-z2-7]{10}$"
+///    },
+///    "workflow": {
+///      "type": "string",
+///      "maxLength": 256,
+///      "minLength": 1
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasKindBuildParams {
+    pub boards: ::std::vec::Vec<CanvasKindBuildParamsBoardsItem>,
+    pub id: CanvasKindBuildParamsId,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub workflow: ::std::option::Option<CanvasKindBuildParamsWorkflow>,
+}
+///`CanvasKindBuildParamsBoardsItem`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CanvasKindBuildParamsBoardsItem(::std::string::String);
+impl ::std::ops::Deref for CanvasKindBuildParamsBoardsItem {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CanvasKindBuildParamsBoardsItem> for ::std::string::String {
+    fn from(value: CanvasKindBuildParamsBoardsItem) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CanvasKindBuildParamsBoardsItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::new("^[a-z0-9][a-z0-9-]{0,63}$").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[a-z0-9][a-z0-9-]{0,63}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasKindBuildParamsBoardsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CanvasKindBuildParamsBoardsItem {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`CanvasKindBuildParamsId`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "pattern": "^cnv_[a-z2-7]{10}$"
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CanvasKindBuildParamsId(::std::string::String);
+impl ::std::ops::Deref for CanvasKindBuildParamsId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CanvasKindBuildParamsId> for ::std::string::String {
+    fn from(value: CanvasKindBuildParamsId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CanvasKindBuildParamsId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::new("^cnv_[a-z2-7]{10}$").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^cnv_[a-z2-7]{10}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasKindBuildParamsId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CanvasKindBuildParamsId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`CanvasKindBuildParamsWorkflow`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 256,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CanvasKindBuildParamsWorkflow(::std::string::String);
+impl ::std::ops::Deref for CanvasKindBuildParamsWorkflow {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CanvasKindBuildParamsWorkflow> for ::std::string::String {
+    fn from(value: CanvasKindBuildParamsWorkflow) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CanvasKindBuildParamsWorkflow {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasKindBuildParamsWorkflow {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CanvasKindBuildParamsWorkflow {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
 ///`CanvasKindDisableParams`
 ///
 /// <details><summary>JSON schema</summary>
@@ -5919,6 +6273,335 @@ impl ::std::convert::TryFrom<&str> for CanvasProjectSetParamsSendMode {
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
+}
+///`CanvasUrlReportParams`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "required": [
+///    "board",
+///    "id",
+///    "url"
+///  ],
+///  "properties": {
+///    "board": {
+///      "type": "string",
+///      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+///    },
+///    "id": {
+///      "type": "string",
+///      "pattern": "^cnv_[a-z2-7]{10}$"
+///    },
+///    "theme": {
+///      "type": "string",
+///      "enum": [
+///        "light",
+///        "dark"
+///      ]
+///    },
+///    "url": {
+///      "type": "string",
+///      "maxLength": 2048,
+///      "minLength": 1
+///    },
+///    "viewport": {
+///      "type": "object",
+///      "required": [
+///        "h",
+///        "w"
+///      ],
+///      "properties": {
+///        "h": {
+///          "type": "integer",
+///          "maximum": 8000.0,
+///          "minimum": 1.0
+///        },
+///        "w": {
+///          "type": "integer",
+///          "maximum": 8000.0,
+///          "minimum": 1.0
+///        }
+///      },
+///      "additionalProperties": false
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasUrlReportParams {
+    pub board: CanvasUrlReportParamsBoard,
+    pub id: CanvasUrlReportParamsId,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub theme: ::std::option::Option<CanvasUrlReportParamsTheme>,
+    pub url: CanvasUrlReportParamsUrl,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub viewport: ::std::option::Option<CanvasUrlReportParamsViewport>,
+}
+///`CanvasUrlReportParamsBoard`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CanvasUrlReportParamsBoard(::std::string::String);
+impl ::std::ops::Deref for CanvasUrlReportParamsBoard {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CanvasUrlReportParamsBoard> for ::std::string::String {
+    fn from(value: CanvasUrlReportParamsBoard) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CanvasUrlReportParamsBoard {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::new("^[a-z0-9][a-z0-9-]{0,63}$").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[a-z0-9][a-z0-9-]{0,63}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasUrlReportParamsBoard {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CanvasUrlReportParamsBoard {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`CanvasUrlReportParamsId`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "pattern": "^cnv_[a-z2-7]{10}$"
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CanvasUrlReportParamsId(::std::string::String);
+impl ::std::ops::Deref for CanvasUrlReportParamsId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CanvasUrlReportParamsId> for ::std::string::String {
+    fn from(value: CanvasUrlReportParamsId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CanvasUrlReportParamsId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::new("^cnv_[a-z2-7]{10}$").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^cnv_[a-z2-7]{10}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasUrlReportParamsId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CanvasUrlReportParamsId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`CanvasUrlReportParamsTheme`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "enum": [
+///    "light",
+///    "dark"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum CanvasUrlReportParamsTheme {
+    #[serde(rename = "light")]
+    Light,
+    #[serde(rename = "dark")]
+    Dark,
+}
+impl ::std::convert::From<&Self> for CanvasUrlReportParamsTheme {
+    fn from(value: &CanvasUrlReportParamsTheme) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for CanvasUrlReportParamsTheme {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Light => f.write_str("light"),
+            Self::Dark => f.write_str("dark"),
+        }
+    }
+}
+impl ::std::str::FromStr for CanvasUrlReportParamsTheme {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "light" => Ok(Self::Light),
+            "dark" => Ok(Self::Dark),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasUrlReportParamsTheme {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///`CanvasUrlReportParamsUrl`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 2048,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CanvasUrlReportParamsUrl(::std::string::String);
+impl ::std::ops::Deref for CanvasUrlReportParamsUrl {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CanvasUrlReportParamsUrl> for ::std::string::String {
+    fn from(value: CanvasUrlReportParamsUrl) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CanvasUrlReportParamsUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 2048usize {
+            return Err("longer than 2048 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasUrlReportParamsUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CanvasUrlReportParamsUrl {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`CanvasUrlReportParamsViewport`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "required": [
+///    "h",
+///    "w"
+///  ],
+///  "properties": {
+///    "h": {
+///      "type": "integer",
+///      "maximum": 8000.0,
+///      "minimum": 1.0
+///    },
+///    "w": {
+///      "type": "integer",
+///      "maximum": 8000.0,
+///      "minimum": 1.0
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasUrlReportParamsViewport {
+    pub h: ::std::num::NonZeroU64,
+    pub w: ::std::num::NonZeroU64,
 }
 ///`PacerClientProtocol`
 ///

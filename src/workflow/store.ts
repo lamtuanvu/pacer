@@ -511,6 +511,10 @@ export interface StepRow {
 }
 
 export type NewRun = {
+  /** A run id made beforehand (newRunId), for a run whose branch exists before its row. */
+  id?: string;
+  /** The run branch, written with the row: a run whose first commit is its seed is never runnable without it. */
+  runBranch?: { branch: string; base_ref: string; base_sha: string };
   workflow: string;
   version: number;
   repo: string;
@@ -897,7 +901,7 @@ export function insertRun(ctx: Ctx, r: NewRun): RunRow {
   // Immediate txn: re-check parent person pause + write seed/lease with the row (M3/B2).
   return db.transaction(() => {
     const row: RunRow = {
-      id: newRunId(),
+      id: r.id ?? newRunId(),
       workflow: r.workflow,
       version: r.version,
       repo: r.repo,
@@ -955,6 +959,10 @@ export function insertRun(ctx: Ctx, r: NewRun): RunRow {
           row.entryLeaseUntil ?? null, row.entryOwner ?? null, seedJson, 0,
           row.origin ?? null, row.projectKey ?? null,
         );
+        if (r.runBranch) {
+          db.query("UPDATE workflow_runs SET branch = ?, base_ref = ?, base_sha = ? WHERE id = ?").run(r.runBranch.branch, r.runBranch.base_ref, r.runBranch.base_sha, row.id);
+          row.branch = r.runBranch.branch; row.baseRef = r.runBranch.base_ref; row.baseSha = r.runBranch.base_sha;
+        }
         return row;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);

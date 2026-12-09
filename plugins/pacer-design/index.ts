@@ -1,8 +1,10 @@
 import { canvasCheck, commandRun, mcpToolCall, type Handler, type HostClient } from "@pacer/plugin";
 import { check, checkForHost } from "./tools/check";
 import { critiqueRubric } from "./tools/critique-rubric";
+import { handoff } from "./tools/handoff";
 import { systemInit } from "./tools/system-init";
 import { systemRead } from "./tools/system-read";
+import { verify } from "./tools/verify";
 import { manifest } from "./manifest";
 
 export { manifest } from "./manifest";
@@ -16,6 +18,8 @@ const TOOLS: Record<string, (input: Record<string, unknown>, host: HostClient) =
   "system-init": systemInit,
   "check": check,
   "critique-rubric": critiqueRubric,
+  "handoff": handoff,
+  "verify": verify,
 };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -26,12 +30,18 @@ export function inputOfArgv(argv: readonly string[]): Record<string, unknown> {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     const [flag, joined] = arg.startsWith("--") ? [arg.slice(2).split("=", 1)[0]!, arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : undefined] : [undefined, undefined];
-    if (flag === undefined || !["project", "mode", "from", "force", "board"].includes(flag)) throw new Error(`unexpected argument ${JSON.stringify(arg)}; flags are --project, --board, --mode, --from and --force`);
+    if (flag === undefined || !["project", "mode", "from", "force", "board", "boards", "url", "theme", "viewport"].includes(flag)) throw new Error(`unexpected argument ${JSON.stringify(arg)}; flags are --project, --board, --boards, --url, --theme, --viewport, --mode, --from and --force`);
     if (Object.hasOwn(input, flag)) throw new Error(`--${flag} is given twice`);
     if (flag === "force") { input.force = joined === undefined ? true : joined === "true"; continue; }
     const value = joined ?? argv[++i];
     if (value === undefined) throw new Error(`--${flag} needs a value`);
-    input[flag] = value;
+    if (flag === "viewport") {
+      const m = /^(\d+)x(\d+)$/.exec(value);
+      if (!m) throw new Error("--viewport is <width>x<height>, for example 390x844");
+      input.viewport = { w: Number(m[1]), h: Number(m[2]) };
+      continue;
+    }
+    input[flag] = flag === "boards" ? value.split(",").map(b => b.trim()).filter(Boolean) : value;
   }
   return input;
 }

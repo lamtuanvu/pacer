@@ -152,3 +152,16 @@ function accept(ctx: Ctx, id: string, job: Pending, body: Uint8Array): void {
   pruneReports(ctx.pacerHome, job.path);
   job.report = report;
 }
+
+/** The stored reports of a board for one report key (any viewport and theme), as `{ path, bytes }`. */
+export function storedReportsForKey(ctx: Ctx, projectId: string, board: string, key: string): { path: string; bytes: number }[] {
+  const dir = join(reportsDir(ctx.pacerHome), projectId, board), out: { path: string; bytes: number }[] = [];
+  try {
+    for (const name of readdirSync(dir).sort()) {
+      if (!name.startsWith(`${key}-`) || !name.endsWith(".json")) continue;
+      const st = statSync(join(dir, name));
+      if (st.isFile() && st.size <= REPORT_MAX_BYTES + 4096) out.push({ path: join(dir, name), bytes: st.size });
+    }
+  } catch { /* none yet */ }
+  return out;
+}

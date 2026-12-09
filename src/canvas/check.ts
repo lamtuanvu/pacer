@@ -6,8 +6,7 @@
 // leaves one `info` finding that names it, and the others' findings are kept. A check never blocks the canvas.
 // A board is checked one run at a time and at most one more waits behind it, so a board that changes all the time is
 // not checked over and over; the result of a run is dropped when the content changed while it ran.
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CoreError, raisedByPacer } from "../core/errors";
 import type { EntityData } from "../link/envelope";
@@ -23,6 +22,7 @@ import { linkedSourceRequest } from "../plugins/canvas-grant";
 import { withTrees } from "../plugins/tree-grant";
 import type { Ctx } from "../types";
 import { readIndexFile, resolveInProject } from "./files";
+import { privateFolder } from "./private-copy";
 import {
   checkRecord, CORE_FINDING_SOURCE, rememberedKinds, rememberKind, setChecksApply, FINDING_MESSAGE_MAX, FINDING_RULE_MAX, FINDING_SELECTOR_MAX, forgetFindings, isOverridden, plainText, recordCheck,
   replaceFindings, storedFindings, withIds, type Finding, type FindingDraft, type FindingSeverity,
@@ -226,12 +226,12 @@ export function callResources(ctx: Ctx, manifest: PluginManifest, params: Canvas
     if (source !== null) try { resources = withTrees(ctx, [{ name: "source", ...source, mode: "read" }], resources) ?? resources; } catch { /* not shown */ }
     let reports = params.reports, dispose = none.dispose;
     if (params.reports.length) {
-      const dir = mkdtempSync(join(realpathSync(tmpdir()), "pacer-check-"));
-      dispose = () => rmSync(dir, { recursive: true, force: true });
+      const made = privateFolder("pacer-check-", params.reports.map((r, i) => ({ name: `${i}-${r.theme}.json`, from: r.path })));
+      dispose = made.dispose;
       try {
-        reports = params.reports.map((r, i) => { const copy = join(dir, `${i}-${r.theme}.json`); copyFileSync(r.path, copy); chmodSync(copy, 0o600); return { ...r, path: copy }; });
-        resources = withTrees(ctx, [{ name: "reports", root: dir, mode: "read" }], resources) ?? resources;
-      } catch (error) { dispose(); throw error; }
+        reports = params.reports.map((r, i) => ({ ...r, path: join(made.dir, `${i}-${r.theme}.json`) }));
+        resources = withTrees(ctx, [{ name: "reports", root: made.dir, mode: "read" }], resources) ?? resources;
+      } catch (error) { made.dispose(); throw error; }
     }
     return { resources, assetsPath: null, reports, dispose };
   }
