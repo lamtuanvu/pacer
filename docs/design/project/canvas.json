@@ -441,6 +441,34 @@
       "x": 0,
       "y": 20260
     },
+    "CanvasFindings.dc.html": {
+      "h": 4878,
+      "title": "29d · Canvas findings: panel, override, held states",
+      "w": 1460,
+      "x": 6200,
+      "y": 20260
+    },
+    "CanvasSystem.dc.html": {
+      "h": 5150,
+      "title": "29e · Canvas design system: tokens, components, empty state",
+      "w": 1460,
+      "x": 6200,
+      "y": 25258
+    },
+    "CanvasEnable.dc.html": {
+      "h": 4883,
+      "title": "29f · Canvas enable: one-step consent for a kind",
+      "w": 1460,
+      "x": 1520,
+      "y": 30528
+    },
+    "CanvasVerify.dc.html": {
+      "h": 12716,
+      "title": "29g · Canvas verify: build from a board, compare the built screen",
+      "w": 1460,
+      "x": 6200,
+      "y": 30528
+    },
     "AssistantSheet2.dc.html": {
       "x": 0,
       "y": 25520,
@@ -479,6 +507,13 @@
       "w": 1100,
       "h": 680,
       "title": "Assistant v2 · 5 · Composer: / commands and @ mentions"
+    },
+    "CanvasNewDesign.dc.html": {
+      "h": 12700,
+      "title": "29h · Canvas new design: start form, run strip, run view link",
+      "w": 1460,
+      "x": 3040,
+      "y": 30528
     }
   },
   "createdOnFiles": {
@@ -656,6 +691,11 @@
     "Canvas.dc.html",
     "CanvasEmpty.dc.html",
     "CanvasComments.dc.html",
+    "CanvasFindings.dc.html",
+    "CanvasSystem.dc.html",
+    "CanvasEnable.dc.html",
+    "CanvasNewDesign.dc.html",
+    "CanvasVerify.dc.html",
     "AssistantSheet2.dc.html",
     "AssistantFull.dc.html",
     "AssistantPrompt.dc.html",

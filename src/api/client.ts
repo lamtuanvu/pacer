@@ -17,12 +17,14 @@ export { HttpClient } from "./http-client";
 export { StdioClient } from "./stdio-client";
 
 export async function connectClient(ctx: Ctx, o: { timeoutMs?: number; opDeps?: OpDeps; protocol?: 2 | 3; allowFallback?: boolean; op?: string } = {}): Promise<ApiClient> {
+  // A grant client keeps the caller's timeout: a long operation (a comment wait, an assistant self-test) outlives the default.
+  const timeout = o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {};
   if(ctx.env.PACER_WORK_GRANT){
-    return new HttpClient(`http://127.0.0.1:${ctx.env.PACER_PORT??DEFAULT_PORT}`,ctx.env.PACER_WORK_GRANT,{protocol:3});
+    return new HttpClient(`http://127.0.0.1:${ctx.env.PACER_PORT??DEFAULT_PORT}`,ctx.env.PACER_WORK_GRANT,{protocol:3,...timeout});
   }
   // Run grant: HTTP only with the prg_ bearer. Never the operator token file or in-process fallback (API-5b).
   if(ctx.env.PACER_RUN_GRANT){
-    return new HttpClient(`http://127.0.0.1:${ctx.env.PACER_PORT??DEFAULT_PORT}`,ctx.env.PACER_RUN_GRANT,{protocol:3});
+    return new HttpClient(`http://127.0.0.1:${ctx.env.PACER_PORT??DEFAULT_PORT}`,ctx.env.PACER_RUN_GRANT,{protocol:3,...timeout});
   }
   // Strict step, enforcement credential only: the four reads stay in-process.
   // Any other op still requires a work grant and never uses the operator token.

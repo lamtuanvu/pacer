@@ -13,6 +13,7 @@ import { refreshObservations } from "../dispatch/refresh";
 import { desktopCaptureRoute } from "./desktop-capture";
 import { attachmentRoute } from "./attachment-routes";
 import { artifactRoute } from "./artifact-routes";
+import { canvasShotRoute } from "./canvas-shot-routes";
 import { canvasPreviewRoute } from "./canvas-preview-routes";
 import { canvasReportRoute } from "./canvas-report";
 import { profileDirs, stopScreenshots, sweepProfiles } from "../canvas/screenshot";
@@ -52,6 +53,7 @@ import { brokerTick } from "../messaging/broker";
 import { callerWake } from "./caller-wake";
 
 import { DEFAULT_PORT } from "./constants";
+import { publishOwnPorts, registerOwnPort } from "./own-ports";
 import { writeJsonAtomic, sweepAtomicWriteTmps } from "../fsutil";
 import { sweepUsageState } from "../plugins/usage-state";
 import { pruneLedger, removeLegacyUsageStore } from "../usage/ledger-lifecycle";
@@ -800,6 +802,8 @@ export function startServer(
       if (attachmentResponse) return attachmentResponse;
       const artifactResponse = await artifactRoute(req, getCtx());
       if (artifactResponse) return artifactResponse;
+      const shotResponse = await canvasShotRoute(req, getCtx());
+      if (shotResponse) return shotResponse;
       const captureResponse = await desktopCaptureRoute(req, getCtx());
       if (captureResponse) return captureResponse;
       const reportResponse = await canvasReportRoute(req, getCtx());
@@ -845,6 +849,8 @@ export function startServer(
   void desktopUpdates.start().catch(() => { console.error("pacer: desktop update startup requires recovery"); });
   const history = startTaskHistory(initialCtx);
   const unregisterJobs = registerJobDaemon(initialCtx);
+  const listening = [server.port!, publicPort, opts.port ?? 0];
+  const unregisterPorts = [...listening.map(registerOwnPort), publishOwnPorts(initialCtx.pacerHome, listening)];
   refreshSnapshot();
   let busy = false;
   const tick = () => {
@@ -1111,6 +1117,7 @@ export function startServer(
     listener?.stop();
     readCache.stop();
     unregisterJobs();
+    for (const undo of unregisterPorts) undo();
     stopped = true;
     clearTimeout(cleanStart);
     clearInterval(cleanTimer);

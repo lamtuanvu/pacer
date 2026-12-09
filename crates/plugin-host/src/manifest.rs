@@ -511,6 +511,16 @@ pub fn parse_manifest(raw: Value) -> Result<ParsedManifest, ManifestError> {
             "a manifest with the fs.tree capability sets host to >=1.13.0".into(),
         ));
     }
+    if has_capability("canvas.projects") && !floor_at_least([1, 13, 0]) {
+        return Err(ManifestError::Invalid(
+            "a manifest with the canvas.projects capability sets host to >=1.13.0".into(),
+        ));
+    }
+    if has_capability("canvas.projects") && !has_capability("fs.tree") {
+        return Err(ManifestError::Invalid(
+            "a manifest with the canvas.projects capability also declares fs.tree, through which the project folders are read and written".into(),
+        ));
+    }
     let assistant_reply = contributes
         .and_then(|points| points.get("assistant"))
         .and_then(|value| value.get("reply"))

@@ -923,6 +923,7 @@ fn known_capability(method: &str) -> bool {
         "orca",
         "assistant.tool",
         "fs.tree",
+        "canvas.projects",
     ]
     .iter()
     .any(|capability| name == *capability || name.starts_with(&format!("{capability}.")))

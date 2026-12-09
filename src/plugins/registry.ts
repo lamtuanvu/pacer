@@ -36,6 +36,7 @@ import { prepareWriteAuthority } from "./capability-write";
 import { prepareFilesystemAuthority } from "./capability-fs";
 import { prepareTreeAuthority } from "./capability-tree";
 import { TREE_METHODS } from "./tree-protocol";
+import { CANVAS_METHODS } from "./canvas-protocol";
 import { minimalEnvironment, prepareSpawnAuthority } from "./capability-spawn";
 import { CallAdmission, SESSION_STREAM_SLOTS, SerialCalls } from "./admission";
 import { CallAuthority, createCallAuthority, type CallResources, type HostOperationResource } from "./authority";
@@ -123,6 +124,8 @@ const NATIVE_PLANNER_PRIOR_METHOD = "capability.planner.readPriorRange";
 const NATIVE_WRITE_METHODS = ["capability.fs.write", "capability.fs.mkdir", "capability.fs.remove"];
 /** A call's directory trees stay pinned in Core, which answers every request for them. */
 const NATIVE_TREE_METHODS = Object.keys(TREE_METHODS);
+/** The call's canvas project and what is asked about it stay in Core too (`capability.canvas.*`). */
+const NATIVE_CANVAS_METHODS = Object.keys(CANVAS_METHODS);
 /** Core holds the Orca attempt session, so every Orca effect of an attempt call is answered by Core. */
 const NATIVE_ORCA_METHODS = Object.keys(ORCA_CAPABILITY_METHODS);
 /** A detached stop, inspection or remote stop grant stays in Core, which consumes it once as flag-off does. */
@@ -260,6 +263,8 @@ function writeResetMarker(ctx: Ctx, id: string): void {
 }
 
 export class PluginRegistry {
+  /** Plugins whose workflow definitions are being synced by this registry: one sync at a time each. */
+  private readonly workflowSyncs = new Set<string>();
   private readonly hostLeases = new HostLeaseBroker({ validate: (lease, authority) => this.validateHostLease(lease, authority) });
   private readonly hostCallGenerations = new WeakMap<CallAuthority, string>();
   private readonly hostCallerFetch = new WeakMap<CallAuthority, HostCallerFetchAdmission>();
@@ -1814,8 +1819,9 @@ export class PluginRegistry {
         }
         e.plannerFingerprint=fingerprint;
       }
-      const covered = e.bundled || grantCovers(m, grant);
-      if (cfg.disabled.includes(e.id)) { this.retireObservations(e);void this.stop(e); this.setState(ctx, e, "disabled"); return; }
+      // A bundled plugin that is off by default is on only once the person granted it (`canvas.kind.enable`, `plugin enable`).
+      const covered = (e.bundled && !this.offByDefault(e.id)) || grantCovers(m, grant);
+      if (cfg.disabled.includes(e.id) || (this.offByDefault(e.id) && !grant)) { this.retireObservations(e);void this.stop(e); this.setState(ctx, e, "disabled"); return; }
       if (!covered) {
         const parts = [
           ...m.capabilities.map(c => c.name),
@@ -1826,11 +1832,19 @@ export class PluginRegistry {
         this.setState(ctx, e, "needs_grant", `needs a grant for ${parts.join(", ") || "no capabilities"}`);
         return;
       }
-      if (!ENABLED.has(e.state) && e.state !== "failing") this.setState(ctx, e, "idle");
+      if (!ENABLED.has(e.state) && e.state !== "failing") {
+        const was = e.state;
+        this.setState(ctx, e, "idle");
+        // Turned on here or in another process (a terminal's `pacer canvas enable`, whose own sync ends with it): this
+        // registry syncs the plugin's workflows, so the service that starts runs has them.
+        if ((was === "disabled" || was === "needs_grant") && Object.hasOwn(m.contributes, "workflow")) this.syncWorkflows(ctx, e.id);
+      }
     };
     for (const b of this.deps.bundled) {
       const fresh = !this.entries.has(b.manifest.id);
       const e = this.entry(b.manifest.id, b.manifest, true, null);
+      // A plugin that is off by default starts off: that is its starting state, not a change, so it publishes no plugin event.
+      if (fresh && b.offByDefault === true && !cfg.installed[b.manifest.id]) e.state = "disabled";
       if (this.canonicalClassifier(e)) this.updateGeneration(ctx, e, this.classifierGeneration(this.classifierConfig(ctx)));
       let refusal: string | null = hostRangeAccepts(b.manifest.host, PLUGIN_PROTOCOL_VERSION) ? null : `needs host ${b.manifest.host}; this pacer serves ${PLUGIN_PROTOCOL_VERSION}`;
       // Native bundled plugins are unavailable until a version-matched sibling of pacer-core is present (ADR 0028/0031).
@@ -1844,7 +1858,7 @@ export class PluginRegistry {
           if (fresh) { e.state = "refused"; e.error = refusal; }
         }
       }
-      apply(e, refusal, null);
+      apply(e, refusal, this.offByDefault(b.manifest.id) ? cfg.installed[b.manifest.id] ?? null : null);
     }
     const root = join(ctx.pacerHome, "plugins");
     const folders = existsSync(root) ? readdirSync(root).filter(f => statSync(join(root, f)).isDirectory()) : [];
@@ -1876,6 +1890,18 @@ export class PluginRegistry {
     for (const [id, e] of this.entries) if (!seen.has(id)) { this.retireObservations(e);void this.stop(e); this.entries.delete(id); }
   }
 
+  /** Sync a plugin's workflow definitions in the background, unless this registry is syncing them already. */
+  private syncWorkflows(ctx: Ctx, id: string): void {
+    if (this.workflowSyncs.has(id)) return;
+    this.workflowSyncs.add(id);
+    void import("../workflow/plugin-sync").then(({ syncPluginWorkflows }) => syncPluginWorkflows(ctx, id))
+      .catch(error => { appendPluginLog(ctx, id, "workflow", error instanceof Error ? error.message : String(error)); })
+      .finally(() => { this.workflowSyncs.delete(id); });
+  }
+
+  /** Whether this bundled plugin is off until the person grants it. */
+  offByDefault(id: string): boolean { return this.deps.bundled.some(b => b.manifest.id === id && b.offByDefault === true); }
+
   /** The plugin's current state with no refresh, no start and no event; null when the registry has not loaded it. */
   peek(id: string): PluginState | null { return this.entries.get(id)?.state ?? null; }
 
@@ -1884,7 +1910,7 @@ export class PluginRegistry {
     this.refresh(ctx);
     const cfg = pluginsConfig(ctx);
     return [...this.entries.values()].map(e => ({
-      id: e.id, manifest: e.manifest, bundled: e.bundled, state: e.state, grant: cfg.installed[e.id] ?? null,
+      id: e.id, manifest: e.manifest, bundled: e.bundled, offByDefault: this.offByDefault(e.id), state: e.state, grant: cfg.installed[e.id] ?? null,
       error: e.error, pid: e.process?.pid ?? null, served: e.served,
       protocol: e.pluginProtocol, restarts: e.crashes.length,
       epoch: `${e.nativeIdentity}:${e.nativeUiRevision}`,
@@ -2150,6 +2176,18 @@ export class PluginRegistry {
       else if (e.state === "failing" || (e.state === "needs_grant" && granted[e.id])) out.push({ manifest: e.manifest, unable: e.state });
     }
     return out;
+  }
+
+  /**
+   * Every canvas kind a plugin declares, enabled or not, with the plugin's state. The person turns a kind on (`canvas.kind.enable`)
+   * before any plugin of it checks a board, so a plugin that is off is listed too.
+   */
+  canvasKindPlugins(ctx: Ctx): { manifest: PluginManifest; state: PluginState; bundled: boolean }[] {
+    this.refresh(ctx);
+    return [...this.entries.values()]
+      .filter(e => e.manifest?.contributes.canvasCheck && e.state !== "refused")
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map(e => ({ manifest: e.manifest!, state: e.state, bundled: e.bundled }));
   }
 
   list(ctx: Ctx): PluginInfo[] {
@@ -2760,6 +2798,7 @@ export class PluginRegistry {
     const { orcaAttempt, orcaLive, detachedStop, detachedInspect, remoteStop } = issued ?? {};
     const writes = issued?.writes?.length ? issued.writes : undefined;
     const trees = issued?.trees?.length ? issued.trees : undefined;
+    const canvas = issued?.canvas;
     const point = methodPoint(method);
     // Mirrors the flag-off admission checks (line ~2349): a grant revocation or planner config
     // change during this call must fail it before Core (in withPlannerInstall) commits writes.
@@ -2797,7 +2836,7 @@ export class PluginRegistry {
         const chunked = method === "usage.read" || effects;
         const scopedCoreMethods = [...(issued?.stores.length ? NATIVE_USAGE_STATE_METHODS : []), ...(lease || logReads ? NATIVE_CORE_READ_METHODS : []),
           ...(effects ? NATIVE_PLANNER_COMMAND_METHODS : []), ...(chunked ? [RESULT_CHUNK_METHOD] : []),
-          ...(writes ? NATIVE_WRITE_METHODS : []), ...(trees ? NATIVE_TREE_METHODS : []), ...(orcaAttempt || orcaLive ? NATIVE_ORCA_METHODS : []),
+          ...(writes ? NATIVE_WRITE_METHODS : []), ...(trees ? NATIVE_TREE_METHODS : []), ...(canvas ? NATIVE_CANVAS_METHODS : []), ...(orcaAttempt || orcaLive ? NATIVE_ORCA_METHODS : []),
           ...(detachedStop ? [NATIVE_DETACHED_STOP_METHOD] : []), ...(detachedInspect ? [NATIVE_DETACHED_INSPECT_METHOD] : []),
           ...(remoteStop ? [NATIVE_REMOTE_STOP_METHOD] : [])];
         // The assistant's endpoint key and machine signatures need no owning call (`answerCapability`), so Core answers
@@ -2808,7 +2847,7 @@ export class PluginRegistry {
           ...(assistantTurn && declares("assistant.tool") ? ["capability.assistant.tool"] : []),
           "capability.identity.sign"];
         const local = scopedCoreMethods.length || assistantTurn ? createCallAuthority(ctx, { reads: logReads ? issued!.reads : [], commands: [], stores: issued?.stores ?? [],
-          ...(writes ? { writes } : {}), ...(trees ? { trees } : {}), ...(orcaAttempt ? { orcaAttempt } : {}), ...(orcaLive ? { orcaLive } : {}),
+          ...(writes ? { writes } : {}), ...(trees ? { trees } : {}), ...(canvas ? { canvas } : {}), ...(orcaAttempt ? { orcaAttempt } : {}), ...(orcaLive ? { orcaLive } : {}),
           ...(detachedStop ? { detachedStop } : {}), ...(detachedInspect ? { detachedInspect } : {}),
           ...(remoteStop ? { remoteStop } : {}) }, {
           deadlineMs: deadlineAt, signal, accountHome: options.accountHome,
@@ -3011,7 +3050,7 @@ export class PluginRegistry {
     const current = pluginsConfig(ctx).installed[id];
     const surfaces = surfaceKinds(m);
     const names = consentNames(m);
-    const covered = e.bundled || grantCovers(m, current);
+    const covered = (e.bundled && !this.offByDefault(id)) || grantCovers(m, current);
     if (!covered && !grant) {
       return {
         id, state: "needs_grant", needs,
@@ -3023,7 +3062,7 @@ export class PluginRegistry {
     const renamed = GRANT_NAME_LISTS.some(field => [...(current?.[field] ?? [])].sort().join("\0") !== names[field].join("\0"));
     // Adding a name fails grantCovers (asks again). Removing a name keeps coverage
     // and re-records the shorter list without prompting (D12).
-    if (!e.bundled && (!covered || current?.version !== m.version || current?.policy !== policy || renamed)) {
+    if ((!e.bundled || this.offByDefault(id)) && (!covered || current?.version !== m.version || current?.policy !== policy || renamed)) {
       // A first grant is for a plugin the person has allowed nothing yet, whatever one of the same id left behind.
       if (!current) await setPlannerTools(ctx, id, false);
       await setPluginGrant(ctx, id, {
@@ -3035,12 +3074,7 @@ export class PluginRegistry {
     e.crashes = []; e.nextStartAt = 0;
     if (e.state === "failing") e.state = "idle";
     this.refresh(ctx);
-    if (Object.hasOwn(m.contributes, "workflow")) {
-      const { syncPluginWorkflows } = await import("../workflow/plugin-sync");
-      void syncPluginWorkflows(ctx, id).catch(error => {
-        appendPluginLog(ctx, id, "workflow", error instanceof Error ? error.message : String(error));
-      });
-    }
+    if (Object.hasOwn(m.contributes, "workflow")) this.syncWorkflows(ctx, id);
     const skillNotes = await this.syncSkills(ctx, id, true);
     // Last, so a service that sees the marker sees an enable that is done. With the native host the owner takes no marker
     // (`refresh` ignores it), so a marker that cannot be written is nothing to report.

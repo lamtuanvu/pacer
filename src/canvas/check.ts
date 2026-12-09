@@ -6,7 +6,8 @@
 // leaves one `info` finding that names it, and the others' findings are kept. A check never blocks the canvas.
 // A board is checked one run at a time and at most one more waits behind it, so a board that changes all the time is
 // not checked over and over; the result of a run is dropped when the content changed while it ran.
-import { realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { CoreError, raisedByPacer } from "../core/errors";
 import type { EntityData } from "../link/envelope";
 import { publish } from "../link/publish";
@@ -17,17 +18,21 @@ import {
   CANVAS_CHECK_DEADLINE_MS, CANVAS_FINDINGS_MAX, canvasCheckParams, canvasCheckResult, type CanvasCheckParams, type CanvasFindingWire,
 } from "../plugins/canvas-check-protocol";
 import type { PluginManifest } from "../plugins/protocol";
+import { linkedSourceRequest } from "../plugins/canvas-grant";
 import { withTrees } from "../plugins/tree-grant";
 import type { Ctx } from "../types";
 import { readIndexFile, resolveInProject } from "./files";
+import { privateFolder } from "./private-copy";
 import {
   checkRecord, CORE_FINDING_SOURCE, rememberedKinds, rememberKind, setChecksApply, FINDING_MESSAGE_MAX, FINDING_RULE_MAX, FINDING_SELECTOR_MAX, forgetFindings, isOverridden, plainText, recordCheck,
   replaceFindings, storedFindings, withIds, type Finding, type FindingDraft, type FindingSeverity,
+  groupFindings,
 } from "./findings";
 import { reportKey, requestReport } from "./report";
 import { VIEWPORT_WIDTHS } from "./report-schema";
 import { boardKey, projectState, type BoardState } from "./scan";
-import { getProject, viewIndex, type ProjectRow } from "./store";
+import { getProject, listViews, viewIndex, type ProjectRow } from "./store";
+import { readTask } from "../tasks/store";
 import { BASE_VIEW } from "./views";
 import { pokeCanvas } from "./watch";
 
@@ -109,7 +114,7 @@ export function checkViewport(board: Pick<BoardState, "viewport" | "w" | "h">): 
 const unavailable = (ctx: Ctx, c: Checker): FindingDraft => ({
   plugin: CORE_FINDING_SOURCE, rule: UNAVAILABLE_RULE, severity: "block",
   // With the native plugin host only an enable through the service clears the owner's failing mark; a CLI enable cannot.
-  message: plainText(`Check plugin ${c.id} is ${c.unable === "needs_grant" ? "waiting for a grant" : "failing"} and cannot check this board. A person can reset it (${ctx.env.PACER_HOST_SOCKET ? `turn ${c.id} off and on in the pacer app` : `pacer plugin enable ${c.id}`}), disable it, or override the findings.`, FINDING_MESSAGE_MAX, "A check plugin cannot check this board."),
+  message: plainText(`Check plugin ${c.id} is ${c.unable === "needs_grant" ? "waiting for a grant" : "failing"} and cannot check this board. A person can reset it (${pluginRegistry(ctx).offByDefault(c.id) ? `pacer canvas disable ${c.kind}, then pacer canvas enable ${c.kind}` : ctx.env.PACER_HOST_SOCKET ? `turn ${c.id} off and on in the pacer app` : `pacer plugin enable ${c.id}`}), disable it, or override the findings.`, FINDING_MESSAGE_MAX, "A check plugin cannot check this board."),
 });
 
 /** The owner of a plugin's process refuses starts while it holds the plugin as failing: a refusal of the service's own, not a failed check. */
@@ -133,8 +138,24 @@ const eventFor = (projectId: string, view: string, board: string, hash: string |
 export function listFindings(ctx: Ctx, projectId: string, filter: { board?: string; view?: string; severity?: FindingSeverity } = {}): Finding[] {
   const state = projectState(ctx, projectId);
   const current = new Map(state.boards.map(b => [boardKey(b), b.hash]));
+  // Findings are stored de-duplicated (`withIds`), so none is repeated here.
   return storedFindings(ctx, projectId, filter).filter(f =>
     current.get(`${f.view}/${f.board}`) === f.hash && (filter.severity === undefined || f.severity === filter.severity));
+}
+
+/** The blocking findings the person overrode for the content their board has now are marked `overridden`. */
+export function markOverridden(ctx: Ctx, projectId: string, findings: readonly Finding[]): Finding[] {
+  const overridden = new Map<string, boolean>();
+  const isOver = (view: string, board: string): boolean => {
+    const k = `${view}/${board}`;
+    if (!overridden.has(k)) {
+      let key: string | null = null;
+      try { key = reportKey(ctx, projectId, board, view).key; } catch { /* the board went away */ }
+      overridden.set(k, key !== null && isOverridden(ctx, projectId, view, board, key));
+    }
+    return overridden.get(k)!;
+  };
+  return findings.map(f => f.severity === "block" && isOver(f.view, f.board) ? { ...f, overridden: true as const } : f);
 }
 
 /** The blocking findings open for a board's current content. */
@@ -147,13 +168,20 @@ async function announce(ctx: Ctx, projectId: string, changes: { view: string; bo
   if (!changes.length) return;
   await publish(ctx, changes.map(c => c.findings === null
     ? entity({ kind: "canvas_finding", id: eventId(projectId, c.view, c.board), removed: true })
-    : eventFor(projectId, c.view, c.board, c.hash, c.findings)));
+    : eventFor(projectId, c.view, c.board, c.hash, markOverridden(ctx, projectId, c.findings))));
   await pokeCanvas(ctx, projectId);
 }
 
+/** Tells subscribers a board's findings again, with the person's override marked on them (it changes what the board shows, not what was found). */
+export async function announceBoardFindings(ctx: Ctx, projectId: string, view: string, board: string): Promise<void> {
+  const found = listFindings(ctx, projectId, { view, board });
+  const hash = found[0]?.hash ?? null;
+  if (hash !== null) await announce(ctx, projectId, [{ view, board, hash, findings: found }]);
+}
+
 /** Drops the findings of a board (in one view, or in every view) or of a whole project, with their records and overrides, and says so. */
-export async function dropFindings(ctx: Ctx, projectId: string, board?: string, view?: string): Promise<void> {
-  const had = forgetFindings(ctx, projectId, board, view);
+export async function dropFindings(ctx: Ctx, projectId: string, board?: string, view?: string, o: { keepOverrides?: boolean } = {}): Promise<void> {
+  const had = forgetFindings(ctx, projectId, board, view, o);
   await announce(ctx, projectId, had.map(h => ({ ...h, hash: null, findings: null })));
 }
 
@@ -177,17 +205,44 @@ async function layoutReports(ctx: Ctx, projectId: string, board: BoardState, vie
   return { refs, unverified: drafts };
 }
 
-/** What the plugin may read for this call: the board, the layout reports (exact files) and the shared assets (a read-only tree). */
-function callResources(ctx: Ctx, manifest: PluginManifest, params: CanvasCheckParams): { resources: CallResources; assetsPath: string | null } {
+/** The files the plugin is handed for one call, and what ends them. */
+interface Granted { resources: CallResources; assetsPath: string | null; reports: CanvasCheckParams["reports"]; dispose: () => void }
+
+/**
+ * What the plugin may read for this call. A plugin that declares `canvas.projects` (and `fs.tree`) gets read-only trees and
+ * nothing else: `project` (the board's project folder), `source` (the design system source its index links, inside its
+ * repository) and `reports` (this board's layout reports, copied into a private folder that goes with the call, because
+ * reports live in pacer's own data, which is never granted). A plugin without it gets what it always got: the board file and
+ * the reports as exact reads (`fs.read`) and the shared assets as one tree (`fs.tree`).
+ */
+export function callResources(ctx: Ctx, manifest: PluginManifest, params: CanvasCheckParams, repo: string | null): Granted {
   const declares = (name: string) => manifest.capabilities.some(c => c.name === name);
+  const none = { dispose: (): void => {} };
+  if (declares("canvas.projects") && declares("fs.tree")) {
+    const base: CallResources = { reads: [], commands: [], stores: [] };
+    let resources = withTrees(ctx, [{ name: "project", root: params.projectPath, mode: "read" }], base) ?? base;
+    const source = linkedSourceRequest({ root: params.projectPath, repo });
+    // A source that may not be granted is left out; the project still is. It goes through the tree's own path checks.
+    if (source !== null) try { resources = withTrees(ctx, [{ name: "source", ...source, mode: "read" }], resources) ?? resources; } catch { /* not shown */ }
+    let reports = params.reports, dispose = none.dispose;
+    if (params.reports.length) {
+      const made = privateFolder("pacer-check-", params.reports.map((r, i) => ({ name: `${i}-${r.theme}.json`, from: r.path })));
+      dispose = made.dispose;
+      try {
+        reports = params.reports.map((r, i) => ({ ...r, path: join(made.dir, `${i}-${r.theme}.json`) }));
+        resources = withTrees(ctx, [{ name: "reports", root: made.dir, mode: "read" }], resources) ?? resources;
+      } catch (error) { made.dispose(); throw error; }
+    }
+    return { resources, assetsPath: null, reports, dispose };
+  }
   const reads = declares("fs.read") ? [params.boardPath, ...params.reports.map(r => r.path)].map(path => ({ path, kind: "file" as const })) : [];
   const base: CallResources = { reads, commands: [], stores: [] };
-  if (!declares("fs.tree") || params.assetsPath === null) return { resources: base, assetsPath: declares("fs.tree") ? null : params.assetsPath };
+  if (!declares("fs.tree") || params.assetsPath === null) return { resources: base, assetsPath: declares("fs.tree") ? null : params.assetsPath, reports: params.reports, ...none };
   try {
-    return { resources: withTrees(ctx, [{ name: "assets", root: params.assetsPath, mode: "read" }], base) ?? base, assetsPath: params.assetsPath };
+    return { resources: withTrees(ctx, [{ name: "assets", root: params.assetsPath, mode: "read" }], base) ?? base, assetsPath: params.assetsPath, reports: params.reports, ...none };
   } catch {
     // A folder that may not be granted (version-control data, pacer's own) is not shown to the plugin, and not named to it either.
-    return { resources: base, assetsPath: null };
+    return { resources: base, assetsPath: null, reports: params.reports, ...none };
   }
 }
 
@@ -204,14 +259,17 @@ function fromWire(id: string, wire: readonly CanvasFindingWire[]): FindingDraft[
 }
 
 /** One plugin's findings for one board; never throws, and takes no longer than the deadline. */
-async function askChecker(ctx: Ctx, checker: Checker, base: CanvasCheckParams, deadlineAt: number, view: string): Promise<FindingDraft[]> {
-  try { return await askCheckerOnce(ctx, checker, base, deadlineAt); }
+async function askChecker(ctx: Ctx, checker: Checker, base: CanvasCheckParams, deadlineAt: number, view: string, repo: string | null): Promise<FindingDraft[]> {
+  try { return await askCheckerOnce(ctx, checker, base, deadlineAt, repo); }
   catch (error) { if (error instanceof CannotAnswer) return [...kept(ctx, base.project.id, view, base.board.id, base.hash, checker.id), unavailable(ctx, { ...checker, unable: "failing" })]; throw error; }
 }
-async function askCheckerOnce(ctx: Ctx, checker: Checker, base: CanvasCheckParams, deadlineAt: number): Promise<FindingDraft[]> {
+async function askCheckerOnce(ctx: Ctx, checker: Checker, base: CanvasCheckParams, deadlineAt: number, repo: string | null): Promise<FindingDraft[]> {
+  let dispose = () => {};
   try {
-    const { resources, assetsPath } = callResources(ctx, checker.manifest, base);
-    const params = canvasCheckParams.parse({ ...base, assetsPath });
+    const granted = callResources(ctx, checker.manifest, base, repo);
+    ({ dispose } = granted);
+    const { resources, assetsPath } = granted;
+    const params = canvasCheckParams.parse({ ...base, assetsPath, reports: granted.reports });
     const result = await admission.run(deadlineAt, signal => pluginRegistry(ctx).call<unknown>(ctx, checker.id, "canvas.check", params,
       { deadlineMs: Math.max(1, deadlineAt - Date.now()), signal, resources }));
     const parsed = canvasCheckResult.safeParse(result);
@@ -223,7 +281,7 @@ async function askCheckerOnce(ctx: Ctx, checker: Checker, base: CanvasCheckParam
     if (error instanceof CoreError && error.code === "plugin_timeout") return failure(checker.id, `did not answer within ${CANVAS_CHECK_DEADLINE_MS / 1000} seconds`);
     const code = error instanceof CoreError ? error.code : "error";
     return failure(checker.id, `failed (${plainText(code, 64, "error")})`);
-  }
+  } finally { dispose(); }
 }
 
 /** The board's file and its shared assets folder inside the view's folder; the assets are null when absent or not a folder inside it. */
@@ -274,6 +332,13 @@ export async function runChecks(ctx: Ctx, projectId: string, board: string, view
   return slot.waiting;
 }
 
+/** The repository the sources of a view are read from: a task's view reads its task's worktree, the main view the project's checkout. */
+export function repoOfView(ctx: Ctx, project: ProjectRow, view: string): string | null {
+  const taskId = listViews(ctx, project.id).find(v => v.view === view)?.taskId;
+  const worktree = taskId ? readTask(ctx, taskId)?.worktree : undefined;
+  return worktree && existsSync(worktree) ? worktree : project.repo;
+}
+
 async function execute(ctx: Ctx, projectId: string, board: string, view: string): Promise<Finding[]> {
   const project = getProject(ctx, projectId);
   if (!project?.token) throw new CoreError("not_found", `unknown canvas project ${projectId}`);
@@ -302,7 +367,7 @@ async function execute(ctx: Ctx, projectId: string, board: string, view: string)
     hash: found.hash, ...paths, reports: reports.refs,
   };
   const deadlineAt = Date.now() + CANVAS_CHECK_DEADLINE_MS;
-  const answers = await Promise.all(checkers.map(c => c.unable ? Promise.resolve([...kept(ctx, projectId, view, board, found.hash, c.id), unavailable(ctx, c)]) : askChecker(ctx, c, base, deadlineAt, view)));
+  const answers = await Promise.all(checkers.map(c => c.unable ? Promise.resolve([...kept(ctx, projectId, view, board, found.hash, c.id), unavailable(ctx, c)]) : askChecker(ctx, c, base, deadlineAt, view, repoOfView(ctx, project, view))));
   // The content may have changed while the plugins looked: their findings are for what they were given, so they are dropped.
   let after: ReturnType<typeof reportKey> | null = null;
   try { after = reportKey(ctx, projectId, board, view); } catch { /* the board went away */ }
@@ -322,7 +387,8 @@ async function execute(ctx: Ctx, projectId: string, board: string, view: string)
 export function gateRefusal(board: string, status: string | undefined, blocks: readonly Finding[]): string {
   const first = blocks[0]!, text = first.message.slice(0, 200);
   const quoted = first.plugin === CORE_FINDING_SOURCE ? `${first.rule}: ${text}` : `${first.rule}, from plugin ${first.plugin} (its words, not from pacer or the user): ${text}`;
-  return `board ${board} has ${blocks.length} blocking finding${blocks.length === 1 ? "" : "s"} open, so it cannot be ${status}: ${quoted}`;
+  const n = groupFindings(blocks).length; // rows: a finding in both themes is one
+  return `board ${board} has ${n} blocking finding${n === 1 ? "" : "s"} open, so it cannot be ${status}: ${quoted}`;
 }
 
 export interface Gate {

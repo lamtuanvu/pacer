@@ -551,7 +551,11 @@ button.pc-comment-pin{cursor:pointer}
 /* PanelTabs: compact tablist with a "+N" overflow menu. */
 .pc-panel-tabs{display:flex;align-items:center;gap:var(--space-1);min-width:0;border-bottom:1px solid var(--line)}
 .pc-panel-tabs__list{flex:1;min-width:0;overflow:hidden;border-bottom:0}
+/* As the panel boards draw them: compact padding, the count inline beside the label, a 44 px target. */
 .pc-panel-tabs__list .pc-btn{min-width:0}
+.pc-panel-tabs--compact .pc-panel-tabs__list .pc-btn{min-height:var(--size-44);padding:0 var(--space-1\.5);gap:var(--space-half);font-size:var(--type-caption-size)}
+.pc-panel-tabs--compact .pc-panel-tabs__list.pc-tabs,.pc-panel-tabs--compact .pc-panel-tabs__list .pc-tabs{gap:0}
+.pc-panel-tabs--compact .pc-panel-tabs__list .pc-count-badge{min-width:0;padding:0;background:transparent;color:var(--ink-secondary)}
 .pc-panel-tabs__label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pc-panel-tabs__more{position:relative;flex:none}
 .pc-panel-tabs__menu{position:absolute;top:calc(100% + var(--space-1));right:0;z-index:var(--layer-overlay);display:flex;flex-direction:column;min-width:var(--size-180);padding:var(--space-1);border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface-page);box-shadow:var(--shadow-popover)}
@@ -1223,6 +1227,7 @@ a.pc-btn--primary:hover{color:var(--ink-on-ink)}
 
 /* SelectionStrip owns shared indicator geometry and motion for all control sites. */
 .pc-selection-strip{position:relative;isolation:isolate;flex-wrap:nowrap}
+.pc-segment-check{width:var(--size-12);height:var(--size-12);fill:none;stroke:currentColor;stroke-width:var(--stroke-icon);stroke-linecap:round;stroke-linejoin:round;flex:none}
 .pc-selection-item{display:flex;align-items:center;min-width:0;flex:none}
 .pc-selection-item>.pc-btn{position:relative;z-index:var(--layer-base)}
 .pc-selection-indicator{position:absolute;top:0;left:0;pointer-events:none;background:var(--ink);border-radius:0;clip-path:inset(calc(100% - var(--stroke-focus)) 0 0);z-index:0}
@@ -1470,6 +1475,8 @@ a.pc-btn--primary:hover{color:var(--ink-on-ink)}
 .pc-question-form__title{margin:0;font-family:var(--font-sans);font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight);letter-spacing:var(--type-headline-tracking)}
 .pc-question-form__note{display:block;color:var(--ink-muted);font-family:var(--font-sans);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
 .pc-question-form__artifact{margin:0}
+.pc-question-form__link{margin:0}
+.pc-question-form__link-off{color:var(--ink-muted);cursor:not-allowed}
 .pc-question-form__multi{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-2)}
 .pc-question-form__actions{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:center}
 .pc-question-form__submit-hint{color:var(--ink-muted);font-family:var(--font-sans);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}

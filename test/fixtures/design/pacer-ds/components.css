@@ -1,0 +1,3 @@
+/* A small stand-in for pacer's components.css. */
+.btn { padding: var(--space-2) var(--space-4); border-radius: var(--radius-md); color: var(--ink); }
+.card { background: var(--surface-card); border: 1px solid var(--line); border-radius: var(--radius-lg); }

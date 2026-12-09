@@ -2,9 +2,12 @@
 import type { ComponentChildren, JSX, RefObject } from "preact";
 import type { BoardState } from "../../../../src/canvas/scan";
 import { Kbd } from "../../ds/Kbd";
+import { Pill } from "../../ds/Pill";
+import { Glyph } from "./Glyph";
 import type { BoardView } from "../runs/live-board-view";
 import { BoardFrame } from "./BoardFrame";
 import type { Comments } from "./use-comments";
+import type { HeaderCount } from "./findings-model";
 import { placeIncoming, sectionTitle, visibleBoards } from "./canvas-layout";
 
 export type LaidOutBoard = BoardState & { key: string; frameWidth: number };
@@ -49,8 +52,13 @@ export function sectionAnchors(boards: LaidOutBoard[], titles: Map<string, strin
   }));
 }
 
-export function CanvasStage({ boards, previewBase, origin, view, viewport, stageRef, handlers, dragging, selected, onSelect, sections, label, theme, reload = 0, comments, children }: {
+/** A branch that failed and wrote no board: its slot sits where the board would have, in canvas units. */
+export interface FailedSlot { branch: string; x: number; y: number; w: number; h: number; agent?: string }
+
+export function CanvasStage({ boards, failed = [], previewBase, origin, view, viewport, stageRef, handlers, dragging, selected, onSelect, sections, label, theme, reload = 0, comments, findingFor, buildFor, children }: {
   boards: LaidOutBoard[];
+  /** Branches of the project's run that failed; each gets a slot that says so. */
+  failed?: FailedSlot[];
   previewBase: string;
   origin: string;
   view: BoardView;
@@ -67,6 +75,10 @@ export function CanvasStage({ boards, previewBase, origin, view, viewport, stage
   /** Changes when every frame must load again (canvas.json became readable again). */
   reload?: number;
   comments?: Comments;
+  /** What the checks found for a board, as its header says it; null when no check applies. */
+  findingFor?: (board: LaidOutBoard) => HeaderCount | null;
+  /** What the board's handoff and built-screen comparison say, as its header says it; null when it has no handoff. */
+  buildFor?: (board: LaidOutBoard) => HeaderCount | null;
   /** Drawn over the canvas, in screen pixels (the comment composer). */
   children?: ComponentChildren;
 }) {
@@ -78,9 +90,16 @@ export function CanvasStage({ boards, previewBase, origin, view, viewport, stage
       {sectionAnchors(boards, sections).map(s => <div key={s.id} className="cv-section" style={{ transform: `translate(${s.x * view.k}px, ${s.y * view.k}px)` }}>
         <span className="cv-section__label"><span className="cv-label">{s.title}</span><span className="cv-cap"> · {s.count} {s.count === 1 ? "board" : "boards"}</span></span>
       </div>)}
-      {boards.map(b => <BoardFrame key={b.key} board={b} previewBase={previewBase} origin={origin} zoom={view.k} frameWidth={b.frameWidth} live={live.has(b.key)} reload={reload} comments={comments}
+      {boards.map(b => <BoardFrame key={b.key} board={b} previewBase={previewBase} origin={origin} zoom={view.k} frameWidth={b.frameWidth} live={live.has(b.key)} reload={reload} comments={comments} finding={findingFor?.(b) ?? null} build={buildFor?.(b) ?? null}
         selected={selected === b.key} baseTitle={b.variantOf ? titles.get(b.variantOf) : b.incoming ? titles.get(b.id) : undefined}
         onSelect={() => onSelect(b.key)} position={{ x: b.x * view.k, y: b.y * view.k }} />)}
+      {failed.map(f => <div key={f.branch} className="cv-board cv-failed" data-failed-branch={f.branch} style={{ transform: `translate(${f.x * view.k}px, ${f.y * view.k}px)` }}>
+        <div className="cv-board__head"><span className="cv-board__title">Branch {f.branch}</span>{f.agent && <span className="cv-cap">{f.agent}</span>}<span className="cv-grow" /><Pill tone="bad">Failed</Pill></div>
+        <div className="cv-board__box cv-failed__box">
+          <svg className="cv-sizer" aria-hidden="true" width={Math.max(1, f.w * view.k)} height={Math.max(1, f.h * view.k)} />
+          <div className="cv-placeholder cv-failed__text"><strong><Glyph d="M6 6l12 12M18 6L6 18" />Branch {f.branch} failed</strong><span>No board was written. The run goes on with the others.</span></div>
+        </div>
+      </div>)}
     </div>
     <p className="cv-hint cv-cap" aria-hidden="true">Drag or arrow keys to pan · <Kbd size="sm">+</Kbd> <Kbd size="sm">−</Kbd> zoom · <Kbd size="sm">0</Kbd> fits{comments?.enabled && <> · <Kbd size="sm">C</Kbd> comment</>}</p>
     {children}

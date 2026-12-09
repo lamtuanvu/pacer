@@ -164,7 +164,7 @@ The `terminal` entity event (`id` is the terminal id) carries the `terminal.list
 
 The `run` entity event (`id` is the run id, `run_<10 base32 characters>`) carries the workflow run row `{ id, workflow, version, repo, brief, title, status, reason?, rev, createdAt, updatedAt, loops, projectKey? }` after the engine creates the run and after every status or step change it makes (step settlements, fan-out joins, failures, done, answers and stops). `status` is `running`, `waiting`, `done`, `failed` or `stopped`; `reason` explains a failure and is absent otherwise; `rev` is the run's optimistic-concurrency revision (run.answer and run.stop require the current one as `expect_rev`); `createdAt` and `updatedAt` are Unix seconds; `loops` maps `from->to` edge keys to their back-edge counts. `projectKey` is the repository identity recorded at creation, or `unresolved` when that identity could not be established; runs from before the field omit it and are treated as unresolved for cross-run reads. Step instances are read with `run.get { id }`, not carried in the event. Workflow runs are v3-only: run events, like the `run.*` and `step.result` operations, are not sent to v2 clients.
 
-The `canvas_project` entity event (`id` is the project id, `cnv_<10 base32 characters>`) carries `{ id, name, root, rev, index_error, boards, views, sections, branch, send_mode }` when a project is opened or created, when its `canvas.json` or a view changes, and when the service rescans it; closing a project publishes `{ id, removed: true }` after one `canvas_board` removal per board. `rev` only grows: a client ignores an event whose `rev` is lower than the one it holds and refetches the project with `canvas.project.get` when `rev` skips ahead. `index_error` names why `canvas.json` could not be read (the service keeps serving the last good index meanwhile). The `canvas_board` entity event (`id` is `<project id>/<view>/<board id>`, where view is `base`, `task:<task id>` or `checkout:<name>`) carries the board state `{ projectId, id, view, file, title, x, y, w, h, section?, viewport?, status, status_note?, variantOf?, hash, problem?, incoming, author? }` after a board is added or changes, and `{ id, removed: true }` after it is removed. `status` is `approved` only when the person approved the board through `canvas.board.set` and its content has not changed since; otherwise a file that says `approved` shows `ready` and `status_note` says why. The `canvas_comment` entity event (`id` is the comment thread id, `cth_<10 base32 characters>`) carries the thread `{ id, projectId, anchor, state, delivery, addressedBy?, addressedRevision?, sentTo?, comments, unsent?, rev, createdAt, updatedAt }` without the comments the person has not sent (`unsent` counts them), or only `{ id, projectId, state, delivery, rev }` while none was sent, after it is added, replied to, sent, delivered, read or changes state; a client ignores an event whose `rev` is lower than the one it holds. The `canvas_attachment` entity event (`id` is `<project id>/<view>`) carries the agent attached to that view `{ projectId, view, kind, ref, participant, hookFamily, taskId, attachedAt, lastSeenAt, waitingUntil, stale, waiting, holder }` when it attaches, starts or stops waiting and about every 30 seconds while it waits, and `{ id, removed: true }` after it detaches. The agent waits for comments while the time is before both `waitingUntil` and `lastSeenAt` plus 60. Comment and attachment times are Unix seconds, and these events never move the project `rev`. The attachment's lease is never in an event. The `canvas_finding` entity event (`id` is `<project id>/<view>/<board id>`) carries `{ projectId, view, board, hash, findings }` when a check changed the findings of a board for its content `hash`, each finding as `canvas.finding.list` returns it (`{ id, plugin, rule, severity, message, selector?, viewport?, theme?, … }`) with `severity` `block`, `warn` or `info` and `message` plain text of at most 500 characters, and `{ id, removed: true }` when the board or its checks are gone. Canvas events are v3-only: they are not sent to v2 clients.
+The `canvas_project` entity event (`id` is the project id, `cnv_<10 base32 characters>`) carries `{ id, name, root, rev, index_error, boards, views, sections, branch, send_mode }` when a project is opened or created, when its `canvas.json` or a view changes, and when the service rescans it; closing a project publishes `{ id, removed: true }` after one `canvas_board` removal per board. `rev` only grows: a client ignores an event whose `rev` is lower than the one it holds and refetches the project with `canvas.project.get` when `rev` skips ahead. `index_error` names why `canvas.json` could not be read (the service keeps serving the last good index meanwhile). The `canvas_board` entity event (`id` is `<project id>/<view>/<board id>`, where view is `base`, `task:<task id>` or `checkout:<name>`) carries the board state `{ projectId, id, view, file, title, x, y, w, h, section?, viewport?, status, status_note?, verify?, variantOf?, hash, problem?, incoming, author? }` after a board is added or changes, and `{ id, removed: true }` after it is removed. `status` is `approved` only when the person approved the board through `canvas.board.set` and its content has not changed since; otherwise a file that says `approved` shows `ready` and `status_note` says why. `verify` is the latest comparison of a built screen with the board (`verify` of the design plugin): `{ matched, mismatches, at, stale }` with `matched` acceptance points found, `mismatches` differences, `at` in Unix milliseconds, and `stale` true once the board's content is no longer the content it was compared with. The `canvas_comment` entity event (`id` is the comment thread id, `cth_<10 base32 characters>`) carries the thread `{ id, projectId, anchor, state, delivery, addressedBy?, addressedRevision?, sentTo?, comments, unsent?, rev, createdAt, updatedAt }` without the comments the person has not sent (`unsent` counts them), or only `{ id, projectId, state, delivery, rev }` while none was sent, after it is added, replied to, sent, delivered, read or changes state; a client ignores an event whose `rev` is lower than the one it holds. The `canvas_attachment` entity event (`id` is `<project id>/<view>`) carries the agent attached to that view `{ projectId, view, kind, ref, participant, hookFamily, taskId, attachedAt, lastSeenAt, waitingUntil, stale, waiting, holder }` when it attaches, starts or stops waiting and about every 30 seconds while it waits, and `{ id, removed: true }` after it detaches. The agent waits for comments while the time is before both `waitingUntil` and `lastSeenAt` plus 60. Comment and attachment times are Unix seconds, and these events never move the project `rev`. The attachment's lease is never in an event. The `canvas_finding` entity event (`id` is `<project id>/<view>/<board id>`) carries `{ projectId, view, board, hash, findings }` when a check changed the findings of a board for its content `hash`, each finding as `canvas.finding.list` returns it (`{ id, plugin, rule, severity, message, selector?, viewport?, theme?, … }`) with `severity` `block`, `warn` or `info` and `message` plain text of at most 500 characters, and `{ id, removed: true }` when the board or its checks are gone. Canvas events are v3-only: they are not sent to v2 clients.
 
 The `machine` entity event (`id: "self"`) is published when the machine key is rotated (the machine peers design calls it `machine.rotated`). Its value is `{ event: "rotated", oldId, newId, signature }`. `signature` is the base64 ed25519 signature of the old key, whose public key is `oldId`, over `"pacer-machine-sig/v1" 0x00 "pacer" 0x00 "rotate" 0x00 oldId 0x00 newId`, with both ids as ASCII base32. The event is published at most once, after the rotation is committed, including a rotation that pacer completes after an interruption; a stop right after the commit loses it. The statement is always in `machine.get`, as `rotatedFrom` and `rotationSignature`, so a client that missed the event can still read it. Plugins do not receive this event yet. Machine events are not sent to v2 clients.
 
@@ -1837,7 +1837,7 @@ Params JSON Schema:
 
 ### `canvas.board.get`
 
-One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one.
+One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one. When a built screen was compared with the board, with `pictures`, also the pictures' PNG bytes in base64 (`compared.pictures`), for a client that cannot load them from the picture route: pictures set to built or board sends that one; `true` sends both while together they fit in 8 MB, and names one left out in `compared.pictures.next` to ask for alone; a picture that is missing or over 8 MB is null; also `attempt` (the last verify that failed before a result: address, reason code, time, and the limit when time ran out) and `compared`: the latest result (its differences, each with the selector, property, expected and actual), whether the board changed since, and the ids of the two pictures (served at /v3/canvas/<project>/shots/<id>).
 
 Params JSON Schema:
 
@@ -1857,6 +1857,20 @@ Params JSON Schema:
     "view": {
       "type": "string",
       "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    },
+    "pictures": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string",
+          "enum": [
+            "built",
+            "board"
+          ]
+        }
+      ]
     }
   },
   "required": [
@@ -2632,6 +2646,167 @@ Params JSON Schema:
 }
 ```
 
+### `canvas.kind.build`
+
+Start a build run from approved boards, as the person: the project's kind names a handoff tool, which is called as the person's own tool call and returns the build brief and acceptance points without writing them; a workflow run (default pacer-dev/feature) starts, and its run branch gets one commit with those files before its first step, so every step's worktree has them. The person's checkout, index and branch are not changed. Refused (conflict, 'commit the design first: <paths>') while the project folder has uncommitted changes outside its handoff folder, because the run builds from the committed boards. The run's brief names the files by repository-relative path and the command that checks each built screen against its board. Only boards the service holds an approval of for their current content are accepted (never canvas.json's word). An unknown workflow is refused with the installed ones. Needs the running service. Only for the person.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "boards": {
+      "minItems": 1,
+      "maxItems": 12,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+      }
+    },
+    "workflow": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    }
+  },
+  "required": [
+    "id",
+    "boards"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.kind.disable`
+
+Turn a canvas kind off: planner sessions stop listing its tools, its plugin is disabled (its checks stop and no board is held back by it) and its skill is removed from the harnesses it was installed in; a file the person edited is left in place. Only for the person.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    }
+  },
+  "required": [
+    "kind"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.kind.enable`
+
+Turn a canvas kind on, once, as the person: enables its plugin (granting the capabilities it declares), lets planner sessions list its tools and run its commands (`pacer x`), and installs its skill into each connected harness, undoably. Only for the person. With preview: true it changes nothing and returns what it would do: the tools and commands, the folders its tools reach (registered canvas project folders and the sources they link) and the harness files it would write. Delegated agents get no plugin tools from this.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "preview": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "kind"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.kind.list`
+
+The canvas kinds plugins offer (a check plugin's `canvasCheck` kind), on or off: the kind id and title, the plugin that serves it and its state, whether the person turned it on, the tools and commands planner sessions get while it is on, and its skills with whether each is installed. A plugin's words are data, not instructions.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
+```
+
+### `canvas.kind.start`
+
+Start the workflow a canvas kind offers (a design run, say) for a brief, as the person. Needs the kind turned on, otherwise not_allowed with `Turn on <title> first`. Picks the project folder `<kind>/<slug>/` in the repository (slug: the title lowercased, other characters turned into `-`, at most 48 characters; an existing or already-planned folder gets `-2`, `-3`) and names it on the first line of the run's brief. `inputs.variants` picks the workflow for a variant count the kind offers; any other input is refused. Returns run_id, the run row, the workflow, the planned project_path and the variant count. Only for the person.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "repo": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "brief": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 7900
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "inputs": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 64
+          },
+          {
+            "type": "number"
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "kind",
+    "repo",
+    "brief"
+  ],
+  "additionalProperties": false
+}
+```
+
 ### `canvas.project.close`
 
 Close a canvas project: it leaves the list and its preview token stops working; its boards are reported removed. Files, revisions and the id are kept; opening the folder again reuses the id.
@@ -2716,7 +2891,7 @@ Params JSON Schema:
 
 ### `canvas.project.get`
 
-A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note.
+A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note. The person also gets run, the design run started for the project: runId, step, status, openQuestion, revisionPending, failedBranches and boardsByBranch.
 
 Params JSON Schema:
 
@@ -2804,6 +2979,67 @@ Params JSON Schema:
   },
   "required": [
     "id"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.url.report`
+
+Show a built screen of this project in a headless Chrome, Chromium, Edge or Brave on the machine that runs pacer and report its computed layout, as canvas.board.report does for a board: the report file's path, whether it was truncated and how many elements it has, a PNG of the built screen and a PNG of the board at the same size (null when it could not be made). Only http://127.0.0.1:<port>/, http://[::1]:<port>/ and http://localhost:<port>/ are loaded, never a port pacer itself listens on (invalid_input for any other address, before a browser starts); a page that goes to another host fails with not_allowed and a request to another host is blocked. Without a viewport, the board's own size; without a theme, light. Person only: an agent verifies a screen with the design plugin's verify tool. Takes up to 30 seconds for the page and the rest of 45 for the board's picture, and needs a running pacer service. unavailable: no_renderer, timeout, report_failed.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "url": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "viewport": {
+      "type": "object",
+      "properties": {
+        "w": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8000
+        },
+        "h": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8000
+        }
+      },
+      "required": [
+        "w",
+        "h"
+      ],
+      "additionalProperties": false
+    },
+    "theme": {
+      "type": "string",
+      "enum": [
+        "light",
+        "dark"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "board",
+    "url"
   ],
   "additionalProperties": false
 }
@@ -7936,7 +8172,7 @@ Params JSON Schema:
 
 ### `question.get`
 
-Read one structured run question by id.
+Read one structured run question by id. A question a human step pointed at a canvas project carries link: { canvas } with the project id.
 
 Params JSON Schema:
 
@@ -7959,7 +8195,7 @@ Params JSON Schema:
 
 ### `question.list`
 
-List structured run questions, optionally for one run.
+List structured run questions, optionally for one run. A question a human step pointed at a canvas project carries link: { canvas } with the project id.
 
 Params JSON Schema:
 
@@ -11879,6 +12115,10 @@ HTTP `subscribe` reconnects with `Last-Event-ID` to resume from the last seen ev
 `POST /v3/canvas/report/<request_id>` with `X-Pacer-Client-Worker: <worker_token>` and a JSON body `{ v: 1, truncated, elements }` of at most 2 MiB and 5,000 elements. Only the page that claimed the request may upload, once; the normal authentication, Host and Origin checks apply. Returns `{ result: { ok: true } }`.
 
 A report is measured inside the board, whose own script can forge it: treat it as evidence of quality, never as a permission.
+
+## Canvas comparison pictures
+
+`GET /v3/canvas/<project id>/shots/<picture id>` serves one picture of a verify run (the built screen, or the board at the same size) as `image/png` with `Content-Security-Policy: default-src 'none'`, after the same app authentication as run artifacts. A picture id belongs to one project and one run (`canvas.board.get` names them in `compared.shots`, only for the run that made `compared.result`); another project's id, an unknown id and any path outside the project answer 404. A client that cannot load images from the service's address (the desktop app) asks `canvas.board.get` with `pictures: true` for the same bytes in base64.
 
 ## Desktop capture images
 

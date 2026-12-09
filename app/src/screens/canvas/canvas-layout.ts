@@ -83,3 +83,11 @@ export function headerParts(available: number, incoming: boolean): { mark: boole
   }
   return { mark: incoming && fits(true, false, false), incomingPill: false, status: false };
 }
+
+/** What the board header's finding pill shows: the words, the count alone, or nothing. The title keeps its minimum first. */
+export const HEADER_FINDING_FULL = 104, HEADER_FINDING_SHORT = 44;
+export function headerRoom(available: number, parts: { mark: boolean; incomingPill: boolean; status: boolean }): "full" | "short" | "none" {
+  const used = [HEADER_TITLE_MIN, ...(parts.mark ? [HEADER_MARK] : []), ...(parts.incomingPill ? [HEADER_INCOMING] : []), ...(parts.status ? [HEADER_STATUS] : [])];
+  const room = available - used.reduce((a, b) => a + b, 0) - HEADER_GAP * used.length;
+  return room >= HEADER_FINDING_FULL ? "full" : room >= HEADER_FINDING_SHORT ? "short" : "none";
+}

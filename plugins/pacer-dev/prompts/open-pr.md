@@ -16,4 +16,4 @@ Always finish with `pacer step result`, and always set `published`:
 - Success (the command printed the pull request URL or remote ref): `pacer step result --json '{"published": true, "pr_url": "<url>"}'`.
 - Failure (conflict, not allowed, missing opt-in, body too large, any other error): do not invent a PR URL. `pacer step result --json '{"published": false, "error": "<the command's error>"}'` and stop.
 
-A result that is not `published: true` returns the run to the publish approval (at most 3 times). pacer does not finish an approved run until the publication has really happened.
+A result that is not `published: true` returns the run to the publish approval (at most 3 times). pacer does not finish an approved run until the publication has really happened. When the repository has no remote named origin, another approval cannot help: report the failure the same way and pacer ends the run with that reason.

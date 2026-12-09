@@ -14,6 +14,7 @@
 // row's request id finds the task again (Review Focus: run correctness 2). Every
 // engine-made run or step change publishes the run entity the way ops-workflow does,
 // without blocking or throwing into the engine.
+import { hasOrigin, NO_ORIGIN } from "./publish";
 import type { Ctx } from "../types";
 import type { SpawnRunner } from "../tasks/api";
 import { delegate as delegateTask, stop as stopTaskCore } from "../core/tasks";
@@ -38,8 +39,8 @@ import {
   claimStepAnswer, claimStepReview, claimStepSettlement, fanoutAttempt, insertBranchRetry, clearEntryLease,
   clearEntrySeed, ENTRY_START_TRANSIENT_MAX, ENTRY_START_TRANSIENT_MIN_S,
   entryLeaseSeconds, fireEdge, getDefinition,
-  getRun, insertFanoutBranches, insertJoinStep, isGeneratedRun,
-  insertRun, insertStep, leaseNow,
+  getRun, insertFanoutBranches, insertJoinStep, isGeneratedRun, latestStepResults,
+  insertRun, insertStep, leaseNow, newRunId,
   listQuestions, liveRuns, liveRunsNeedingEntry, newEntryOwner,
   recordDecision, resetEntryStartAttempts, rootRunId,
   runEntityValue, setGraphStatus, setPublishOptIn,
@@ -59,14 +60,15 @@ import { chooseStepChildRunId, completeWakeupRef, enqueueWakeup, liveTurnForTask
 import { budgetForDefinition, serializeBudget, serializeSpent } from "./budget";
 import { canAutoDecide, orchestratorMayApprove } from "./auto";
 import { sanitizeAnswerNote } from "./question-schema";
+import { dismissAuthorThreads } from "../canvas/run-link";
 import { questionEntityValue, raiseHumanStepQuestion, resolveHumanStepQuestion } from "./questions";
 import { recoverRejectedResumes, settleOrchestratorTaskForEndedRun, settleTurn, stopLiveTurnsForRun } from "./orchestrator";
 import { rejectedResumeOwed } from "./planner-session";
 import { ensureRootWorkNode, isWorkNodeRun, startStepTask } from "./worknode";
 import { installGeneratedDefinition } from "./generate";
-import { adoptGeneratedBranches, ensureRunBranch, mergeTaskOnAccept, taskWorkMerged } from "./branch";
+import { adoptGeneratedBranches, createSeededBranch, dropSeededBranch, ensureRunBranch, mergeTaskOnAccept, runBranchName, taskWorkMerged, type RunSeed } from "./branch";
 import {
-  adoptRetriedStep, awaitsReview, failedBranchActions, fanoutJoined, isActionableFailedStep, isHeldBranch, needsReview, pruneAbandonedConflicts, resumedForFollowUp,
+  adoptRetriedStep, awaitsReview, personReviewsRow, failedBranchActions, fanoutJoined, isActionableFailedStep, isHeldBranch, needsReview, pruneAbandonedConflicts, resumedForFollowUp,
   REVIEW_REJECTED,
 } from "./review";
 import { branchReportFor, settleRunGitOnTerminal } from "./cleanup";
@@ -314,13 +316,7 @@ function nextAttempt(ctx: Ctx, runId: string, stepId: string): number {
  *  Rows are ordered by start time, so the newest attempt (and a fan-out's join row)
  *  wins. */
 function stepResults(ctx: Ctx, runId: string): Record<string, { result?: unknown }> {
-  const latest = new Map<string, StepRow>();
-  for (const row of stepsOfRun(ctx, runId)) {
-    if (row.result === undefined) continue;
-    const prior = latest.get(row.stepId);
-    if (!prior || speaksFor(row, prior)) latest.set(row.stepId, row);
-  }
-  return Object.fromEntries([...latest].map(([id, row]) => [id, { result: row.result }]));
+  return latestStepResults(ctx, runId);
 }
 
 /** Publishes a run entity event the way ops-workflow does. publish() already swallows
@@ -1403,7 +1399,7 @@ export async function startPendingEntries(
 
 export async function startRun(
   ctx: Ctx,
-  input: { workflow: string; repo: string; brief: string; title?: string; priority?: RunPriority; publish?: "draft"; origin?: string },
+  input: { workflow: string; repo: string; brief: string; title?: string; priority?: RunPriority; publish?: "draft"; origin?: string; seed?: RunSeed },
   spawn?: SpawnRunner,
   deps: EngineDeps = defaultEngineDeps,
   child?: {
@@ -1476,7 +1472,12 @@ export async function startRun(
     : undefined;
   const leaseAtInsert = leaseNow(ctx);
   const leaseS = entryLeaseSeconds(ctx);
-  const run = insertRun(ctx, {
+  // A seeded run's branch (its base plus one commit of the seed) exists before its row, and the row is written with it: no tick or
+  // resume can find the run runnable without its seed. A row that cannot be written takes the branch back.
+  const seeded = input.seed && !child ? { id: newRunId(), base: input.seed.base } : undefined;
+  if (seeded) await createSeededBranch(ctx, input.repo, runBranchName(seeded.id), input.seed!);
+  const insert = (): RunRow => insertRun(ctx, {
+    ...(seeded ? { id: seeded.id, runBranch: { branch: runBranchName(seeded.id), base_ref: seeded.base.ref, base_sha: seeded.base.sha } } : {}),
     workflow: def.id,
     version: def.version,
     repo: input.repo,
@@ -1502,6 +1503,9 @@ export async function startRun(
       ...(parentStepMode ? { stepMode: parentStepMode } : {}),
     } : {}),
   });
+  let run: RunRow;
+  try { run = insert(); }
+  catch (error) { if (seeded) await dropSeededBranch(ctx, input.repo, runBranchName(seeded.id)); throw error; }
   if (child ? child.publishOptIn === "draft" : input.publish === "draft") setPublishOptIn(ctx, run.id, "draft");
   await publishRunChange(ctx, getRun(ctx, run.id) ?? run); // clients see the run even when its start then fails
   const held = await withEntryLease(ctx, run.id, entryOwner, async (ctl) => {
@@ -1673,7 +1677,9 @@ function resultErrors(result: unknown, schema: StepResultSchema | undefined, ctx
   if (schema === "evidence") return validateEvidenceResult(ctx, runId, result);
   if (!isPlainObject(result)) return ["result must be a JSON object"];
   const lite = schema as JsonSchemaLite | undefined;
-  return (lite?.required ?? []).filter(key => !Object.hasOwn(result, key)).map(key => `missing required key '${key}'`);
+  // A required key must carry a value: `null` is how an agent reports what it could not make (a project, say).
+  return (lite?.required ?? []).flatMap(key => !Object.hasOwn(result, key) ? [`missing required key '${key}'`]
+    : (result as Record<string, unknown>)[key] === null ? [`required key '${key}' is null`] : []);
 }
 
 function runnerToolSources(ctx: Ctx) {
@@ -1892,6 +1898,11 @@ async function openReview(ctx: Ctx, run: RunRow, def: WorkflowDef, row: StepRow,
     await settleReview(ctx, run, def, row, e);
     return;
   }
+  // Only the person reviews this step's work (`review: person`): the run waits for them, and no orchestrator turn is woken to decide it.
+  if (personReviewsRow(def, row)) {
+    await markRunWaiting(ctx, run.id);
+    return;
+  }
   ensureOrchestratorTask(ctx, getRun(ctx, rootRunId(ctx, run.id))!);
   enqueueWakeup(ctx, {
     runId: run.id,
@@ -1952,6 +1963,13 @@ async function settleReview(ctx: Ctx, run: RunRow, def: WorkflowDef, row: StepRo
       closeHeldBranch(ctx, claimed);
       return;
     }
+    // Under `join: settled` the person's reject settles the branch: nothing is owed,
+    // and the join decides with the branches that are left.
+    if (stepDef?.type === "fanout" && settlesOnReject(stepDef, claimed)) {
+      closeHeldBranch(ctx, claimed);
+      await joinFanout(ctx, getRun(ctx, run.id)!, def, claimed, stepDef, e);
+      return;
+    }
     await handleStepFailure(ctx, getRun(ctx, run.id)!, claimed, e.deps);
     return;
   }
@@ -2000,14 +2018,16 @@ export async function joinFanout(ctx: Ctx, run: RunRow, def: WorkflowDef, settle
     if (!row) { branchless.push(branch); continue; }
     if (row.status === "done") done.push(row);
     // A branch the review rejected still owes a retry or a skip: it neither
-    // satisfies nor fails the join.
-    else if (isHeldBranch(row)) running.push(row);
+    // satisfies nor fails the join. Under `settled` the person's reject is that
+    // decision (P3-R33): the branch is settled as failed.
+    else if (isHeldBranch(row)) (settlesOnReject(stepDef, row) ? failed : running).push(row);
     else if (row.status === "failed") failed.push(row);
     else if (row.status === "running" || row.status === "waiting") running.push(row);
     // stopped rows are already out of the attempt (a concurrent failRun stopped them)
   }
   let outcome: "done" | "failed" | null = null;
   if (stepDef.join === "all") outcome = failed.length > 0 ? "failed" : running.length === 0 && branchless.length === 0 ? "done" : null;
+  else if (stepDef.join === "settled") outcome = running.length + branchless.length > 0 ? null : done.length > 0 ? "done" : "failed";
   else if (stepDef.join === "any") outcome = done.length > 0 ? "done" : running.length + branchless.length === 0 ? "failed" : null;
   else {
     const quorum = stepDef.join.quorum;
@@ -2054,6 +2074,7 @@ export async function joinFanout(ctx: Ctx, run: RunRow, def: WorkflowDef, settle
     branches,
     done: done.length,
     failed: failed.length,
+    ...(stepDef.join === "settled" ? { failedBranches: failed.map(r => r.branch!).sort() } : {}),
     ...(verdict !== undefined ? { verdict } : {}),
   };
   // One yield before the join row: a concurrent join of the same attempt (the
@@ -2074,6 +2095,20 @@ export async function joinFanout(ctx: Ctx, run: RunRow, def: WorkflowDef, settle
     return;
   }
   await advanceFrom(ctx, run.id, def, joinRow, result, e);
+}
+
+/** A human step that approves publishing. */
+function publishGate(def: WorkflowDef, stepId: string): boolean {
+  const step = def.steps[stepId];
+  return step?.type === "human" && step.approves === "publish";
+}
+
+/** Whether a step result reports a publication that happened. */
+const publishedResult = (result: unknown): boolean => (result as { published?: unknown } | null | undefined)?.published === true;
+
+/** A branch the person rejected under `join: settled`: settled as failed, owing no retry or skip (P3-R33). */
+function settlesOnReject(stepDef: FanoutStep, row: StepRow): boolean {
+  return stepDef.join === "settled" && row.branch !== undefined && row.status === "failed" && row.error === REVIEW_REJECTED;
 }
 
 function closeHeldBranch(ctx: Ctx, row: StepRow): void {
@@ -2122,6 +2157,13 @@ async function advanceFrom(ctx: Ctx, runId: string, def: WorkflowDef, settled: S
   const matched = matchedEdges(def, run!, stepId, result);
   if (matched.length === 0) {
     await failRun(ctx, runId, `no edge matched after ${stepId}`, undefined, e.deps);
+    markAdvanced();
+    return;
+  }
+  // A publication that failed because the repository has no origin cannot succeed on another approval: the run fails with that reason
+  // instead of asking the person to approve publishing again.
+  if (matched.some(({ edge, index }) => back.has(index) && publishGate(def, edge.to)) && !publishedResult(result) && run && !await hasOrigin(ctx, run.repo).catch(() => true)) {
+    await failRun(ctx, runId, `cannot publish: ${NO_ORIGIN}`, undefined, e.deps);
     markAdvanced();
     return;
   }
@@ -2487,6 +2529,7 @@ export async function skipFailedStep(
     const dismissed = claimFailedStep(ctx, row, input.expectRev, () => {
       return updateStep(ctx, keyOf(row), { advancedAt: ctx.now });
     });
+    closeAuthorThreads(ctx, row);
     pruneAbandonedConflicts(ctx, run.id);
     await publishRunChange(ctx, getRun(ctx, run.id));
     return { run: getRun(ctx, run.id)!, mode: "dismiss", row: dismissed };
@@ -2500,6 +2543,7 @@ export async function skipFailedStep(
   const result = { ...prior, skipped: true };
   const done = claimFailedStep(ctx, row, input.expectRev,
     () => updateStep(ctx, keyOf(row), { status: "done", result, endedAt: ctx.now }));
+  closeAuthorThreads(ctx, row);
   pruneAbandonedConflicts(ctx, run.id);
   await publishRunChange(ctx, getRun(ctx, run.id));
   // A held fan-out branch goes through its join; never advanceFrom one branch row.
@@ -2509,6 +2553,14 @@ export async function skipFailedStep(
     await advanceFrom(ctx, run.id, def, done, result, { deps, spawn });
   }
   return { run: getRun(ctx, run.id)!, mode: "skip", row: done };
+}
+
+/** A branch the person set aside has no author left to answer its canvas comments: they close as author dismissed. */
+function closeAuthorThreads(ctx: Ctx, row: StepRow): void {
+  if (!row.taskId) return;
+  try { dismissAuthorThreads(ctx, row.taskId); } catch (error) {
+    console.warn(`pacer: run ${row.runId}: comments of ${row.taskId} were not closed: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /** Retry a failed step by starting a new attempt. The person passes the run's rev;
@@ -2676,6 +2728,7 @@ export async function answerHumanStep(
       ctx.env.PACER_RUN_GRANT ? "orchestrator" : "person",
       row.branch,
       cleanedNote !== undefined && cleanedNote !== "" ? cleanedNote : undefined,
+      spawn,
     );
   } catch (err) {
     if (!(err instanceof CoreError) || err.code !== "conflict") throw err;

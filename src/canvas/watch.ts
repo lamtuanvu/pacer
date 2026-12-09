@@ -6,7 +6,7 @@ import { watch, type FSWatcher } from "node:fs";
 import { publish as publishOutbox } from "../link/publish";
 import type { Ctx } from "../types";
 import { publishScan, scanEvents, type CanvasEvent } from "./scan";
-import { listProjects, listViews } from "./store";
+import { canvasInUse, listProjects, listViews } from "./store";
 
 export const SCAN_DEBOUNCE_MS = 150;
 export const SCAN_POLL_MS = 5000;
@@ -80,7 +80,8 @@ export function startCanvasWatcher(ctx: () => Ctx, publish: (events: () => Canva
   /** Brings the fs.watch set in line with the open projects and their view roots. */
   const syncWatches = (c: Ctx) => {
     const wanted = new Map<string, Set<string>>();
-    for (const p of listProjects(c)) {
+    // A home that never used the canvas has nothing to watch, and listing projects would create the canvas tables.
+    for (const p of canvasInUse(c) ? listProjects(c) : []) {
       const roots = new Set([p.root, ...listViews(c, p.id).filter(v => v.state === "ok").map(v => v.root)]);
       for (const root of roots) {
         if (!wanted.has(root)) wanted.set(root, new Set());
@@ -128,7 +129,7 @@ export function startCanvasWatcher(ctx: () => Ctx, publish: (events: () => Canva
     let ids: string[];
     try {
       c = ctx();
-      ids = listProjects(c).map(p => p.id);
+      ids = !canvasInUse(c) ? [] : listProjects(c).map(p => p.id);
     } catch { return; }
     for (const id of ids) if (!pending.has(id)) scan(id, c);
     // Once per tick, after the scans have refreshed the views.

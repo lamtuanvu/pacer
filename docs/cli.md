@@ -277,6 +277,11 @@ pacer canvas reopen <thread>
 pacer canvas comment <id> <board> <text> [--at <x>,<y>] [--view <view>]
 pacer canvas send <id> [--new-agent] [--view <view>]
 pacer canvas wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>]
+pacer canvas build <id> <board>... [--workflow <id>]
+pacer canvas kinds
+pacer canvas enable <kind> [--yes]
+pacer canvas disable <kind>
+pacer canvas start <kind> --brief <text> [--repo <path>] [--title <t>] [--input key=value]...
 ```
 
 `show` prints one line per board: id, status, view, problem (`-` when none) and title.
@@ -312,6 +317,30 @@ pacer remembers every `kind` a project's `canvas.json` has named, so changing or
 changed since, is shown as `draft` ("checking") rather than `ready`. Checks run in the pacer
 service only: `board set --status approved` from a terminal reads what the service has
 stored for the content, and says to start pacer when it is not running.
+
+`build` is the person's step after approval, answered by the running service: it refuses a board the service holds no approval of for its current content (canvas.json's word does not count), refuses with "commit the design first: <paths>" while the project folder has uncommitted changes (its `handoff/` folder aside), calls the kind's own handoff tool as the person's tool call without writing into your checkout, and starts a run (default workflow `pacer-dev/feature`; an unknown one is refused with the installed list). The handoff files are committed on the run's own branch before its first step, so each step's worktree has them; your checkout, index and branch are not changed. The run's brief names the handoff files by repository-relative path and the command that checks each built screen.
+
+`kinds` lists the canvas kinds that plugins offer and whether each is on. A kind is off in a
+fresh home, so a fresh install behaves as before. `enable <kind>` is the person's one step: it
+shows what it will do, asks (or takes `--yes`), then enables the plugin that serves the kind and
+grants the capabilities it declares, lets planner sessions list its tools and run its commands
+(`pacer x`, the same opt-in as `pacer plugin tools <id> on`), and installs its skill into each
+connected harness through the installer, undoable like the pacer skill. Its tools reach only the
+registered canvas project folders and the design system sources those projects link, for the
+duration of a call; an executor's call reaches only the projects inside its own worktree.
+`disable <kind>` reverses all three. Both are for the person at a terminal, outside executor and
+planner sessions; `canvas.kind.enable` with `preview: true` shows the same plan to anyone who may
+use the operations. The core names no kind: its id and title come from the plugin's manifest.
+
+`start <kind>` starts the workflow a kind offers (`pacer canvas start design --brief "A pricing page"`
+starts a design run) and prints the run id, the workflow and the project folder. It is the person's, like
+`enable`: an agent, in an executor or planner session, is refused. The kind has to be on, otherwise it says
+`Turn on <title> first`. The project lives in `<kind>/<slug>/` in the repository (`--repo`, default the current
+repository), where the slug is the title (default: the brief's first line) lowercased, with every run of other
+characters turned into `-`, at most 48 characters; a folder that exists, or that another run has planned,
+gets `-2`, `-3`. The first line of the run's brief names the folder (`Project folder: design/<slug>/`).
+`--input variants=<n>` picks the number of variants the kind offers (for design: 1 to 3, default 2);
+any other input is refused. The operation is `canvas.kind.start`.
 
 `screenshot` needs a running service (an executor takes it in its own process, under its worktree's scope) and Chrome, Chromium, Edge or Brave on its machine;
 `PACER_CANVAS_BROWSER`, in the service's environment, names a browser's program elsewhere. It

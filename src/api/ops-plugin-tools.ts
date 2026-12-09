@@ -15,6 +15,7 @@ import { authorizeWorkGrant } from "../dispatch/work";
 import { isExecutorSession, isOrchestratorSession } from "../install/role";
 import { publishConfigChange } from "../core/events";
 import { callerParticipant } from "../messaging/participants";
+import { neverEnabled, OFF_BY_DEFAULT_HINT } from "../core/plugins";
 import { pluginRegistry } from "../plugins";
 import { callPluginTool, listedPluginTools, runPluginCommand } from "../plugins/tool-call";
 import { setPlannerTools } from "../plugins/tool-consent";
@@ -85,7 +86,7 @@ export const pluginToolOps: Record<string, OpDef> = {
         const plugin = pluginRegistry(ctx).list(ctx).find(candidate => candidate.id === p.plugin);
         if (!plugin) throw new CoreError("unknown_plugin", `unknown plugin ${p.plugin}`);
         if (!plugin.contributes.includes("mcpTools") && !plugin.contributes.includes("commands")) throw new CoreError("invalid_input", `plugin ${p.plugin} has no tools or commands`);
-        if (!plugin.bundled && !plugin.grant) throw new CoreError("plugin_unavailable", `plugin ${p.plugin} is not enabled`, `Enable it first: pacer plugin enable ${p.plugin}`);
+        if ((!plugin.bundled && !plugin.grant) || neverEnabled(plugin)) throw new CoreError("plugin_unavailable", `plugin ${p.plugin} is not enabled`, pluginRegistry(ctx).offByDefault(p.plugin) ? OFF_BY_DEFAULT_HINT : `Enable it first: pacer plugin enable ${p.plugin}`);
       }
       await setPlannerTools(ctx, p.plugin, p.allow);
       await publishConfigChange(ctx, "plugins");

@@ -289,3 +289,55 @@ test("sending remembers why a view's comments are still queued, and forgets it o
   expect(store.queuedReason.value).toEqual({});
   expect(store.threads.value[0]!.rev).toBe(1);
 });
+
+test("the design system is read through the project's own check kind, and a missing kind says its title", async () => {
+  const kind = (k: string, plugin: string, enabled: boolean) => ({ kind: k, title: `${k} title`, plugin, state: "enabled", enabled, tools: [], commands: [] });
+  const called: string[] = [];
+  const { store } = await opened({
+    "canvas.project.get": () => ({ ...projectState(), check_kinds: ["second"] }),
+    "canvas.kind.list": () => ({ kinds: [kind("first", "plugin-first", true), kind("second", "plugin-second", true)] }),
+    "plugin.tool.call": (p: Record<string, unknown>) => { called.push(String(p.plugin)); return { content: [{ type: "text", text: JSON.stringify({ system: null }) }] }; },
+  });
+  await store.readKinds();
+  await store.readSystem().catch(() => null);
+  expect(called).toEqual(["plugin-second"]);
+  // The project's kind is off: no other kind answers for it, and the words are the kind's, not a fixed name.
+  await store.readKinds();
+  const off = await opened({
+    "canvas.project.get": () => ({ ...projectState(), check_kinds: ["second"] }),
+    "canvas.kind.list": () => ({ kinds: [kind("first", "plugin-first", true), kind("second", "plugin-second", false)] }),
+  });
+  await off.store.readKinds();
+  await expect(off.store.readSystem()).rejects.toThrow("second title is not turned on");
+});
+
+test("kinds, the project's check kinds and findings are read again after enable and disable, and on plugin and canvas_project events", async () => {
+  let enabled = false, named: string[] = [], listed = 0;
+  const kind = () => ({ kind: "design", title: "Design", plugin: "pacer-design", state: "enabled", enabled, tools: [], commands: [] });
+  const { store } = await opened({
+    "canvas.project.get": () => ({ ...projectState(), check_kinds: named }),
+    "canvas.kind.list": () => { listed++; return { kinds: [kind()] }; },
+    "canvas.kind.enable": () => { enabled = true; named = ["design"]; return {}; },
+    "canvas.kind.disable": () => { enabled = false; return {}; },
+    "canvas.finding.list": () => ({ findings: [] }),
+  });
+  await store.readKinds();
+  expect(store.state.value?.check_kinds).toEqual([]);
+  await store.enableKind("design");
+  expect(store.kinds.value?.[0]?.enabled).toBe(true);
+  expect(store.state.value?.check_kinds).toEqual(["design"]);
+  await store.disableKind("design");
+  expect(store.kinds.value?.[0]?.enabled).toBe(false);
+  // Another window turns it on: the plugin event brings the tabs, with no reload.
+  enabled = true;
+  store.applyEvent(event("plugin", { id: "pacer-design", state: "enabled" }));
+  await settle();
+  expect(store.kinds.value?.[0]?.enabled).toBe(true);
+  // An agent adds the kind to canvas.json: the project event refreshes check_kinds.
+  named = ["design", "other"];
+  const before = listed;
+  store.applyEvent(event("canvas_project", { id: PROJECT_ID, name: "P", root: "/p", rev: store.state.value!.project.rev }, 11));
+  await settle();
+  expect(listed).toBeGreaterThan(before);
+  expect(store.state.value?.check_kinds).toEqual(["design", "other"]);
+});

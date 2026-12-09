@@ -98,8 +98,14 @@ export function reconcileEvidence(previous: AccountEvidence, incoming: AccountEv
       const peers = contemporaries.filter(f => precedence(f.source) === priority);
       // A window is the same observation whether or not a reader had marked it stale; the mark is not part of its identity.
       const unique = [...new Map(peers.map(f => [JSON.stringify([kind === "budget" ? unmarked(f.value as UsageWindow) : f.value, f.validUntil]), f])).values()];
-      if (unique.length > 1) conflicts.push(...unique.map(f => f.id));
-      (facts[kind] as Evidence<unknown>[]).push(...unique);
+      // Availability facts of one source that agree on the state and the moment differ only in how long they hold (one
+      // reading says "subscription active" for 10 minutes, another "usage observed" for a day). That is one observation,
+      // not a disagreement: keep the one that claims the shortest validity, so which of them was read first never shows.
+      // Only for "ready": two blocks that differ in length keep their conflict, so the longer block and its reason are not lost.
+      const agreed = kind === "availability" && unique.length > 1 && unique.every(f => f.value === "ready" && f.source === unique[0]!.source);
+      const kept = agreed ? [[...unique].sort((a, b) => (a.validUntil ?? Infinity) - (b.validUntil ?? Infinity) || (a.id < b.id ? -1 : 1))[0]!] : unique;
+      if (kept.length > 1) conflicts.push(...kept.map(f => f.id));
+      (facts[kind] as Evidence<unknown>[]).push(...kept);
     }
   }
   const measured = facts.budget.filter(f => f.source !== "execution" && f.source !== "configuration" && f.value.name !== "limit"

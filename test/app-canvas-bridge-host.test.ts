@@ -208,3 +208,22 @@ test("a report fails when the board leaves, the bridge closes or there is no boa
   f.load();
   expect(await left).toBeUndefined();
 });
+
+test("highlight asks the board to outline an element, and null clears it", async () => {
+  const f = frame();
+  f.connect();
+  f.load();
+  f.bridge.highlight("input.field-email");
+  f.bridge.highlight(null);
+  await wait();
+  expect(f.docs[0]!.got).toEqual([{ t: "highlight", selector: "input.field-email" }, { t: "highlight", selector: null }]);
+});
+
+test("the bridge script keeps its highlight and the selector label out of the board's own elements", async () => {
+  const { BRIDGE_SOURCE } = await import("../src/canvas/bridge");
+  // The label is text on a child of the mark, and everything inside the mark is skipped when elements are listed.
+  expect(BRIDGE_SOURCE).toContain("name.textContent = s");
+  expect(BRIDGE_SOURCE).toContain("mark.appendChild(name)");
+  expect(BRIDGE_SOURCE.match(/mark && mark\.contains\(el\)/g)).toHaveLength(2);
+  expect(BRIDGE_SOURCE).not.toMatch(/name\.innerHTML|mark\.innerHTML/);
+});

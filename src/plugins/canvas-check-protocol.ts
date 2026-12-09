@@ -19,6 +19,8 @@ export const canvasCheckContribution = z.object({
     title: z.string().min(1).max(64),
     /** Workflow the person can start for this kind: `<this plugin's id>/<workflow name>`. */
     startWorkflow: z.string().min(1).max(128).optional(),
+    /** Workflows for a variant count (the run input `variants`), keyed "1" to "9", each `<this plugin's id>/<workflow name>`; `startWorkflow` is the default. */
+    startVariants: z.record(z.string().regex(/^[1-9]$/), z.string().min(1).max(128)).optional(),
     /** One of this manifest's `mcpTools`: the tool that writes a build brief from approved boards. */
     handoffTool: pluginName.optional(),
   }).strict(),
@@ -37,10 +39,14 @@ export function startWorkflowProblem(pluginId: string, value: string): string | 
 /** Cross-field rules: the workflow is this plugin's, and the hand-off tool is one of this manifest's `mcpTools`. */
 export function canvasCheckIssues(pluginId: string, contribution: CanvasCheckContribution, toolNames: ReadonlySet<string>): ContributionIssue[] {
   const issues: ContributionIssue[] = [];
-  const { startWorkflow, handoffTool } = contribution.kind;
+  const { startWorkflow, startVariants, handoffTool } = contribution.kind;
   const base = ["contributes", "canvasCheck", "kind"];
   const problem = startWorkflow === undefined ? undefined : startWorkflowProblem(pluginId, startWorkflow);
   if (problem) issues.push({ path: [...base, "startWorkflow"], message: problem });
+  for (const [count, workflow] of Object.entries(startVariants ?? {})) {
+    const bad = startWorkflowProblem(pluginId, workflow);
+    if (bad) issues.push({ path: [...base, "startVariants", count], message: bad.replace("startWorkflow", "a startVariants workflow") });
+  }
   if (handoffTool !== undefined && !toolNames.has(handoffTool)) issues.push({ path: [...base, "handoffTool"], message: `handoffTool ${handoffTool} is not declared in contributes.mcpTools` });
   return issues;
 }
@@ -77,7 +83,7 @@ export type CanvasFindingWire = z.infer<typeof canvasFinding>;
 
 export const CANVAS_CHECK_METHODS: Record<string, MethodDef> = {
   "canvas.check": {
-    description: "Check one canvas board. The host passes the board file, the shared assets folder and the layout reports it has; the plugin returns at most 200 findings. A late, failing or malformed check yields one `info` finding and never blocks the canvas; a `block` finding keeps the board from `ready` until the content changes or a person overrides it. The call may read only the board file, the reports it was given and the assets folder, for that call.",
+    description: "Check one canvas board. The host passes the board file, the shared assets folder and the layout reports it has; the plugin returns at most 200 findings. A late, failing or malformed check yields one `info` finding and never blocks the canvas; a `block` finding keeps the board from `ready` until the content changes or a person overrides it. The call may read only the board file, the reports it was given and the assets folder, for that call. A plugin that declares `canvas.projects` (with `fs.tree`) gets instead three read-only trees for that call: `project` (the board's project folder), `source` (the design system source the project links, only when it lies inside the project's repository) and `reports` (a private copy of the layout reports, whose `path` values name the copies); its `assetsPath` is null.",
     params: canvasCheckParams, result: canvasCheckResult, deadlineMs: CANVAS_CHECK_DEADLINE_MS,
   },
 };
