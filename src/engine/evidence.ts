@@ -101,7 +101,8 @@ export function reconcileEvidence(previous: AccountEvidence, incoming: AccountEv
       // Availability facts of one source that agree on the state and the moment differ only in how long they hold (one
       // reading says "subscription active" for 10 minutes, another "usage observed" for a day). That is one observation,
       // not a disagreement: keep the one that claims the shortest validity, so which of them was read first never shows.
-      const agreed = kind === "availability" && unique.length > 1 && unique.every(f => f.value === unique[0]!.value && f.source === unique[0]!.source);
+      // Only for "ready": two blocks that differ in length keep their conflict, so the longer block and its reason are not lost.
+      const agreed = kind === "availability" && unique.length > 1 && unique.every(f => f.value === "ready" && f.source === unique[0]!.source);
       const kept = agreed ? [[...unique].sort((a, b) => (a.validUntil ?? Infinity) - (b.validUntil ?? Infinity) || (a.id < b.id ? -1 : 1))[0]!] : unique;
       if (kept.length > 1) conflicts.push(...kept.map(f => f.id));
       (facts[kind] as Evidence<unknown>[]).push(...kept);

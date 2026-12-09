@@ -313,4 +313,11 @@ test("availability facts that agree on state and moment are one observation, not
     evidenceFact(scope, "provider-cli", now, now + 600, "authentication_failed", "unavailable" as const),
   ] };
   expect(reconcileEvidence(emptyEvidence(), disagreeing, now).conflicts).toHaveLength(2);
+  // Two blocks of different length are not merged: the longer block and its reason stay.
+  const blocks = { ...emptyEvidence(), availability: [
+    evidenceFact(scope, "provider-cli", now, now + 600, "subscription_missing", "unavailable" as const),
+    evidenceFact(scope, "provider-cli", now, now + 86400, "authentication_failed", "unavailable" as const),
+  ] };
+  const kept = reconcileEvidence(emptyEvidence(), blocks, now);
+  expect(kept.facts.availability.map(f => f.reason).sort()).toEqual(["authentication_failed", "subscription_missing"]);
 });
