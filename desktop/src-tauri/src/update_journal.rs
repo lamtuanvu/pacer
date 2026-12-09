@@ -1,16 +1,12 @@
-//! Read-only view of this installation's native update journals, used only to pick
-//! bundled shell copy while the service cannot serve the app.
+//! Read-only view of the one native update journal an old version's update helper
+//! launched this desktop for, used only to pick bundled shell copy during that launch.
 //!
 //! This module never writes, locks, renames or removes anything. It opens every path
 //! component without following symlinks and accepts only private files and directories
 //! owned by this user, the same checks the native update store applies. Any doubt about
-//! a file returns `None`, so the caller keeps its existing page. A result selects copy
+//! a file returns `false`, so the caller keeps its existing page. A result selects copy
 //! only. It is never authority for an update, recovery or service effect.
 use pacer_desktop::ota::{
-    adoption::{
-        journal::{validate_manifest as validate_adoption, AdoptionJournal, AdoptionState},
-        AdoptionManifest,
-    },
     journal::{Journal, TransactionState},
     wire::{AdapterCommand, Installation, WireMessage},
     PreparedManifest,
@@ -25,58 +21,15 @@ use std::{
         unix::{ffi::OsStrExt, fs::MetadataExt},
     },
     path::{Component, Path, PathBuf},
-    time::{Duration, SystemTime},
 };
 
 const MAX_FILE_BYTES: u64 = 1_048_576;
-const MAX_INSTALLATIONS: usize = 64;
-const MAX_TRANSACTIONS: usize = 256;
-/// A restored journal explains a service outage only shortly after restoration.
-/// An old rollback must not be blamed for an unrelated later outage.
-pub const RESTORED_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 /// Identifies this desktop's installation in a manifest target.
 pub struct ThisInstallation {
     pub home: PathBuf,
     pub app: PathBuf,
     pub port: u16,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
-    InProgress,
-    Committed,
-    Restored,
-    RecoveryFailed,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Update,
-    Adoption,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Latest {
-    pub kind: Kind,
-    pub outcome: Outcome,
-    pub modified: SystemTime,
-}
-
-impl Latest {
-    /// The shell copy this record supports. A restored adoption has no bundled page,
-    /// so it keeps the existing one.
-    pub fn copy(&self, now: SystemTime) -> Option<crate::logic::JournalCopy> {
-        match (self.kind, self.outcome) {
-            (_, Outcome::RecoveryFailed) => Some(crate::logic::JournalCopy::RecoveryFailed),
-            (Kind::Update, Outcome::Restored) => now
-                .duration_since(self.modified)
-                .ok()
-                .filter(|age| *age <= RESTORED_WINDOW)
-                .map(|_| crate::logic::JournalCopy::Restored),
-            _ => None,
-        }
-    }
 }
 
 /// Unreadable, foreign or inconsistent state. Callers fall back to their existing page.
@@ -116,21 +69,6 @@ fn open_at(dir: &File, name: &str, flags: i32) -> std::io::Result<File> {
         Ok(unsafe { File::from_raw_fd(fd) })
     }
 }
-/// The entry's own type, without following a symlink.
-fn entry_type(dir: &File, name: &str) -> Checked<libc::mode_t> {
-    let name = CString::new(name).map_err(|_| Uncertain)?;
-    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-    let status = unsafe {
-        libc::fstatat(
-            dir.as_raw_fd(),
-            name.as_ptr(),
-            &mut stat,
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    };
-    require(status == 0)?;
-    Ok(stat.st_mode & libc::S_IFMT)
-}
 fn metadata(file: &File) -> Checked<Metadata> {
     file.metadata().map_err(|_| Uncertain)
 }
@@ -164,7 +102,7 @@ fn child_dir(dir: &File, name: &str) -> Checked<File> {
 }
 
 /// A private, single-link file of this user. `Ok(None)` only when it does not exist.
-fn read_private(dir: &File, name: &str) -> Checked<Option<(Vec<u8>, SystemTime)>> {
+fn read_private(dir: &File, name: &str) -> Checked<Option<Vec<u8>>> {
     let file = match open_at(dir, name, 0) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -193,8 +131,7 @@ fn read_private(dir: &File, name: &str) -> Checked<Option<(Vec<u8>, SystemTime)>
             && after.ctime() == before.ctime()
             && after.ctime_nsec() == before.ctime_nsec(),
     )?;
-    let modified = before.modified().map_err(|_| Uncertain)?;
-    Ok(Some((bytes, modified)))
+    Ok(Some(bytes))
 }
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -227,169 +164,6 @@ fn matches_this(target: &Installation, this: &ThisInstallation) -> bool {
         && target.owner_uid == u64::from(euid())
 }
 
-enum Manifest {
-    Update(PreparedManifest),
-    Adoption(AdoptionManifest),
-}
-struct Record {
-    manifest: Manifest,
-    outcome: Outcome,
-    modified: SystemTime,
-}
-
-/// One transaction directory. `Ok(None)` when it is not a transaction (no manifest).
-fn read_transaction(dir: &File, installation: &str, transaction: &str) -> Checked<Option<Record>> {
-    let update = read_private(dir, "prepared.json")?;
-    let adoption = read_private(dir, "adoption-prepared.json")?;
-    match (update, adoption) {
-        (None, None) => Ok(None),
-        (Some((bytes, prepared)), None) => {
-            let manifest: PreparedManifest =
-                serde_json::from_slice(&bytes).map_err(|_| Uncertain)?;
-            AdapterCommand::Install {
-                binding: manifest.binding.clone(),
-                target: manifest.target.clone(),
-                candidate: manifest.candidate.clone(),
-            }
-            .validate()
-            .map_err(|_| Uncertain)?;
-            require(
-                manifest.schema == 1
-                    && manifest.target.id == installation
-                    && manifest.binding.installation_id == installation
-                    && manifest.transaction_id() == transaction,
-            )?;
-            let (outcome, modified) = match read_private(dir, "journal.json")? {
-                // The manifest precedes the journal; until then the transaction is preparing.
-                None => (Outcome::InProgress, prepared),
-                Some((journal, modified)) => {
-                    let journal: Journal =
-                        serde_json::from_slice(&journal).map_err(|_| Uncertain)?;
-                    journal
-                        .validate(&manifest, &digest(&bytes))
-                        .map_err(|_| Uncertain)?;
-                    let outcome = match journal.state {
-                        TransactionState::Committed => Outcome::Committed,
-                        TransactionState::Restored => Outcome::Restored,
-                        TransactionState::RecoveryFailed => Outcome::RecoveryFailed,
-                        _ => Outcome::InProgress,
-                    };
-                    (outcome, modified)
-                }
-            };
-            Ok(Some(Record {
-                manifest: Manifest::Update(manifest),
-                outcome,
-                modified,
-            }))
-        }
-        (None, Some((bytes, prepared))) => {
-            let manifest: AdoptionManifest =
-                serde_json::from_slice(&bytes).map_err(|_| Uncertain)?;
-            validate_adoption(&manifest).map_err(|_| Uncertain)?;
-            require(
-                manifest.source.target.id == installation
-                    && manifest.binding.installation_id == installation
-                    && manifest.transaction_id() == transaction,
-            )?;
-            let (outcome, modified) = match read_private(dir, "adoption-journal.json")? {
-                None => (Outcome::InProgress, prepared),
-                Some((journal, modified)) => {
-                    let journal: AdoptionJournal =
-                        serde_json::from_slice(&journal).map_err(|_| Uncertain)?;
-                    journal
-                        .validate(&manifest, &digest(&bytes))
-                        .map_err(|_| Uncertain)?;
-                    let outcome = match journal.state {
-                        AdoptionState::Committed => Outcome::Committed,
-                        AdoptionState::Restored => Outcome::Restored,
-                        AdoptionState::RecoveryFailed => Outcome::RecoveryFailed,
-                        _ => Outcome::InProgress,
-                    };
-                    (outcome, modified)
-                }
-            };
-            Ok(Some(Record {
-                manifest: Manifest::Adoption(manifest),
-                outcome,
-                modified,
-            }))
-        }
-        (Some(_), Some(_)) => Err(Uncertain),
-    }
-}
-
-/// Lists subdirectory names. A symlink or an unexpected entry type makes the read uncertain;
-/// regular files and names that cannot be transaction ids are not transactions.
-fn subdirectories(dir: &File, path: &Path, limit: usize) -> Checked<Vec<String>> {
-    same(&metadata(dir)?, &metadata(&open_path(path)?)?)?;
-    let mut names = Vec::new();
-    for entry in std::fs::read_dir(path).map_err(|_| Uncertain)? {
-        let entry = entry.map_err(|_| Uncertain)?;
-        let Ok(name) = entry.file_name().into_string() else {
-            return Err(Uncertain);
-        };
-        if !identifier(&name) {
-            continue;
-        }
-        match entry_type(dir, &name)? {
-            libc::S_IFDIR => names.push(name),
-            libc::S_IFREG => continue,
-            _ => return Err(Uncertain),
-        }
-        require(names.len() <= limit)?;
-    }
-    names.sort();
-    Ok(names)
-}
-
-fn records(this: &ThisInstallation) -> Checked<Vec<Record>> {
-    let Some(native) = native_root(this)? else {
-        return Ok(Vec::new());
-    };
-    let native_path = this.home.join("desktop-updates/native");
-    let mut found = Vec::new();
-    for installation in subdirectories(&native, &native_path, MAX_INSTALLATIONS)? {
-        let installation_dir = child_dir(&native, &installation)?;
-        let installation_path = native_path.join(&installation);
-        for transaction in subdirectories(&installation_dir, &installation_path, MAX_TRANSACTIONS)?
-        {
-            let dir = child_dir(&installation_dir, &transaction)?;
-            if let Some(record) = read_transaction(&dir, &installation, &transaction)? {
-                let target = match &record.manifest {
-                    Manifest::Update(manifest) => &manifest.target,
-                    Manifest::Adoption(manifest) => &manifest.source.target,
-                };
-                // A valid transaction of another installation is not about this desktop.
-                if matches_this(target, this) {
-                    found.push(record);
-                }
-            }
-        }
-    }
-    Ok(found)
-}
-
-/// The most recently written update or adoption transaction for this installation.
-/// `None` when there is none, when two records tie, or when anything is uncertain.
-pub fn latest(this: &ThisInstallation) -> Option<Latest> {
-    let records = records(this).ok()?;
-    let newest = records.iter().map(|record| record.modified).max()?;
-    let mut newest = records.iter().filter(|record| record.modified == newest);
-    let record = newest.next()?;
-    if newest.next().is_some() {
-        return None;
-    }
-    Some(Latest {
-        kind: match record.manifest {
-            Manifest::Update(_) => Kind::Update,
-            Manifest::Adoption(_) => Kind::Adoption,
-        },
-        outcome: record.outcome,
-        modified: record.modified,
-    })
-}
-
 /// Whether the helper launched this desktop to restore the previous version: the ticket's
 /// transaction belongs to this installation, is restoring or restored, and this desktop
 /// is its old release rather than the candidate.
@@ -403,45 +177,50 @@ pub fn restoration_launch(
         require(identifier(installation) && identifier(transaction))?;
         let native = native_root(this)?.ok_or(Uncertain)?;
         let dir = child_dir(&child_dir(&native, installation)?, transaction)?;
-        let record = read_transaction(&dir, installation, transaction)?.ok_or(Uncertain)?;
-        let Manifest::Update(manifest) = &record.manifest else {
-            return Ok(false);
-        };
+        let bytes = read_private(&dir, "prepared.json")?.ok_or(Uncertain)?;
+        // One directory never holds both an update and an adoption.
+        require(read_private(&dir, "adoption-prepared.json")?.is_none())?;
+        let manifest: PreparedManifest = serde_json::from_slice(&bytes).map_err(|_| Uncertain)?;
+        AdapterCommand::Install {
+            binding: manifest.binding.clone(),
+            target: manifest.target.clone(),
+            candidate: manifest.candidate.clone(),
+        }
+        .validate()
+        .map_err(|_| Uncertain)?;
+        require(
+            manifest.schema == 1
+                && manifest.target.id == installation
+                && manifest.binding.installation_id == installation
+                && manifest.transaction_id() == transaction,
+        )?;
+        let journal = read_private(&dir, "journal.json")?.ok_or(Uncertain)?;
+        let journal: Journal = serde_json::from_slice(&journal).map_err(|_| Uncertain)?;
+        journal
+            .validate(&manifest, &digest(&bytes))
+            .map_err(|_| Uncertain)?;
         Ok(matches_this(&manifest.target, this)
-            && matches!(record.outcome, Outcome::InProgress | Outcome::Restored)
-            && restoring_state(&dir, &manifest)?
+            && matches!(
+                journal.state,
+                TransactionState::Restoring | TransactionState::Restored
+            )
             && desktop_version == manifest.target.version
             && desktop_version != manifest.candidate.version)
     };
     check().unwrap_or(false)
 }
 
-fn restoring_state(dir: &File, manifest: &PreparedManifest) -> Checked<bool> {
-    let (bytes, _) = read_private(dir, "journal.json")?.ok_or(Uncertain)?;
-    let journal: Journal = serde_json::from_slice(&bytes).map_err(|_| Uncertain)?;
-    let prepared = read_private(dir, "prepared.json")?.ok_or(Uncertain)?.0;
-    journal
-        .validate(manifest, &digest(&prepared))
-        .map_err(|_| Uncertain)?;
-    Ok(matches!(
-        journal.state,
-        TransactionState::Restoring | TransactionState::Restored
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn takeover_manifest_is_not_update_or_adoption() {
+    fn takeover_manifest_is_not_an_update() {
         let bytes = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../test/fixtures/desktop-update/takeover-manifest.json"));
         assert!(serde_json::from_slice::<PreparedManifest>(bytes).is_err());
-        assert!(serde_json::from_slice::<AdoptionManifest>(bytes).is_err());
         let fixture = fixture();
         let path = private_dirs(&fixture, "inst", "fixture-tx");
-        write(&path.join("adoption-prepared.json"), bytes);
-        let dir = open_path(&path).unwrap();
-        assert!(read_transaction(&dir, "inst", "fixture-tx").is_err());
+        write(&path.join("prepared.json"), bytes);
+        assert!(!restoration_launch(&fixture.this, "inst", "fixture-tx", "1.0.0"));
     }
     use pacer_desktop::ota::{
         journal::OriginalBundleProof,
@@ -551,95 +330,8 @@ mod tests {
         );
         dir
     }
-    fn touch(path: &Path, seconds_ago: u64) {
-        let file = File::options().write(true).open(path).unwrap();
-        file.set_modified(SystemTime::now() - Duration::from_secs(seconds_ago))
-            .unwrap();
-    }
-    fn latest_outcome(fixture: &Fixture) -> Option<Outcome> {
-        latest(&fixture.this).map(|latest| latest.outcome)
-    }
-
-    #[test]
-    fn missing_update_state_selects_nothing() {
-        let fixture = fixture();
-        assert_eq!(latest(&fixture.this), None);
-        private_dirs(&fixture, "inst", "downloads");
-        assert_eq!(latest(&fixture.this), None);
-    }
-
-    #[test]
-    fn newest_terminal_transaction_selects_the_copy() {
-        let fixture = fixture();
-        let failed = update(&fixture, "inst", "tx-1", TransactionState::RecoveryFailed);
-        touch(&failed.join("journal.json"), 60);
-        let found = latest(&fixture.this).unwrap();
-        assert_eq!(found.outcome, Outcome::RecoveryFailed);
-        assert_eq!(
-            found.copy(SystemTime::now()),
-            Some(crate::logic::JournalCopy::RecoveryFailed)
-        );
-        // A newer restored transaction replaces it, but only while the restoration is recent.
-        let restored = update(&fixture, "inst", "tx-2", TransactionState::Restored);
-        touch(&restored.join("journal.json"), 30);
-        let found = latest(&fixture.this).unwrap();
-        assert_eq!(found.outcome, Outcome::Restored);
-        assert_eq!(
-            found.copy(SystemTime::now()),
-            Some(crate::logic::JournalCopy::Restored)
-        );
-        assert_eq!(
-            found.copy(SystemTime::now() + RESTORED_WINDOW + Duration::from_secs(60)),
-            None
-        );
-        // A newer transaction still in progress means no terminal copy applies.
-        let preparing = private_dirs(&fixture, "inst", "tx-3");
-        std::fs::copy(
-            failed.join("prepared.json"),
-            preparing.join("prepared.json"),
-        )
-        .unwrap();
-        assert_eq!(
-            latest(&fixture.this),
-            None,
-            "mismatched manifest is uncertain"
-        );
-        std::fs::remove_file(preparing.join("prepared.json")).unwrap();
-        update(&fixture, "inst", "tx-3", TransactionState::Installing);
-        assert_eq!(latest_outcome(&fixture), Some(Outcome::InProgress));
-        assert_eq!(latest(&fixture.this).unwrap().copy(SystemTime::now()), None);
-    }
-
-    #[test]
-    fn other_installations_are_ignored_and_ties_are_uncertain() {
-        let fixture = fixture();
-        let other = Fixture {
-            _temp: tempfile::tempdir().unwrap(),
-            root: fixture.root.clone(),
-            this: ThisInstallation {
-                home: fixture.this.home.clone(),
-                app: fixture.root.join("Other.app"),
-                port: fixture.this.port,
-            },
-        };
-        let mine = update(&fixture, "inst", "tx-1", TransactionState::Restored);
-        let theirs = update(&other, "other", "tx-9", TransactionState::RecoveryFailed);
-        touch(&mine.join("journal.json"), 120);
-        touch(&theirs.join("journal.json"), 1);
-        assert_eq!(latest_outcome(&fixture), Some(Outcome::Restored));
-        assert_eq!(latest_outcome(&other), Some(Outcome::RecoveryFailed));
-        let second = update(&fixture, "inst", "tx-2", TransactionState::RecoveryFailed);
-        let when = std::fs::metadata(mine.join("journal.json"))
-            .unwrap()
-            .modified()
-            .unwrap();
-        File::options()
-            .write(true)
-            .open(second.join("journal.json"))
-            .unwrap()
-            .set_modified(when)
-            .unwrap();
-        assert_eq!(latest(&fixture.this), None);
+    fn restoring(fixture: &Fixture) -> bool {
+        restoration_launch(&fixture.this, "inst", "tx-1", "1.0.0")
     }
 
     #[test]
@@ -680,18 +372,14 @@ mod tests {
         ];
         for (name, damage) in cases {
             let fixture = fixture();
-            let dir = update(&fixture, "inst", "tx-1", TransactionState::RecoveryFailed);
-            assert_eq!(
-                latest_outcome(&fixture),
-                Some(Outcome::RecoveryFailed),
-                "{name}"
-            );
+            let dir = update(&fixture, "inst", "tx-1", TransactionState::Restoring);
+            assert!(restoring(&fixture), "{name}");
             damage(&dir);
             let before: Vec<_> = std::fs::read_dir(&dir)
                 .unwrap()
                 .map(|entry| entry.unwrap().file_name())
                 .collect();
-            assert_eq!(latest(&fixture.this), None, "{name}");
+            assert!(!restoring(&fixture), "{name}");
             let after: Vec<_> = std::fs::read_dir(&dir)
                 .unwrap()
                 .map(|entry| entry.unwrap().file_name())
@@ -707,137 +395,19 @@ mod tests {
     #[test]
     fn symlinked_state_directories_fail_closed() {
         let fixture = fixture();
-        let dir = update(&fixture, "inst", "tx-1", TransactionState::RecoveryFailed);
+        let dir = update(&fixture, "inst", "tx-1", TransactionState::Restoring);
         let moved = fixture.root.join("moved");
         std::fs::rename(&dir, &moved).unwrap();
         symlink(&moved, &dir).unwrap();
-        assert_eq!(latest(&fixture.this), None);
+        assert!(!restoring(&fixture));
 
         let fixture = self::fixture();
-        update(&fixture, "inst", "tx-1", TransactionState::RecoveryFailed);
+        update(&fixture, "inst", "tx-1", TransactionState::Restoring);
         let updates = fixture.this.home.join("desktop-updates");
         let moved = fixture.root.join("updates");
         std::fs::rename(&updates, &moved).unwrap();
         symlink(&moved, &updates).unwrap();
-        assert_eq!(latest(&fixture.this), None);
-    }
-
-    /// A valid adoption transaction for `fixture`'s installation in `state`.
-    fn adoption(fixture: &Fixture, transaction: &str, state: AdoptionState) -> PathBuf {
-        use pacer_desktop::ota::{
-            adoption::journal::UnchangedRegistration,
-            control::{AdoptionRequestReceipt, AdoptionSource},
-            wire::Ownership,
-            AssetIdentity,
-        };
-        let mut value = fixture_json();
-        value["prepared"]["binding"]["installationId"] = json!("inst");
-        value["prepared"]["binding"]["transactionId"] = json!(transaction);
-        let old: PreparedManifest = serde_json::from_value(value["prepared"].clone()).unwrap();
-        let mut target = old.target.clone();
-        target.id = "inst".into();
-        target.app_path = fixture.this.app.to_str().unwrap().into();
-        target.pacer_home = fixture.this.home.to_str().unwrap().into();
-        target.port = fixture.this.port;
-        target.owner_uid = euid().into();
-        target.ownership = Ownership::Attached;
-        let mut recovery_job = old.recovery_job.clone();
-        recovery_job.helper.relative_path = "pacer-update-helper".into();
-        let manifest = AdoptionManifest {
-            schema: 1,
-            transaction_kind: "adoption".into(),
-            binding: old.binding.clone(),
-            source: AdoptionSource {
-                new_service_executable: format!("{}/Contents/Resources/pacer", target.app_path),
-                target,
-                native_session_id: old.native_session_id.clone(),
-                desktop_client_id: "desktop-client".into(),
-                boot_id: old.requester_boot_id.clone(),
-                desktop: old.old_desktop.clone(),
-                service: old.old_service.clone(),
-                service_version: old.old_service_version.clone(),
-                old_service_executable: "/opt/pacer/bin/pacer".into(),
-            },
-            request: AdoptionRequestReceipt {
-                request_id: "adopt-request".into(),
-                fingerprint: "e".repeat(64),
-            },
-            expected_new_installation_id: "f".repeat(64),
-            managed_launch_id: "a".repeat(64),
-            original_launch_id: "b".repeat(64),
-            old_registration: AssetIdentity {
-                relative_path: "old-registration.plist".into(),
-                sha256: "c".repeat(64),
-            },
-            new_registration: AssetIdentity {
-                relative_path: "new-registration.plist".into(),
-                sha256: "d".repeat(64),
-            },
-            recovery_job,
-        };
-        let bytes = serde_json::to_vec(&manifest).unwrap();
-        let journal = AdoptionJournal {
-            schema: 1,
-            transaction_kind: "adoption".into(),
-            revision: 0,
-            manifest_sha256: digest(&bytes),
-            state,
-            authorization: None,
-            steps: vec![],
-            verification_started: None,
-            restoration_started: None,
-            restoration_history: vec![],
-            recovery_reconnects: vec![],
-            verification_proof: None,
-            restoration_proof: None,
-            unchanged_registration: (state == AdoptionState::Restored).then(|| {
-                UnchangedRegistration {
-                    sha256: manifest.old_registration.sha256.clone(),
-                    observed_at: AwakeStamp {
-                        boot_id: "boot-one".into(),
-                        millis: 10,
-                    },
-                }
-            }),
-            error: None,
-            restoration_cause: None,
-        };
-        journal.validate(&manifest, &digest(&bytes)).unwrap();
-        let dir = private_dirs(fixture, "inst", transaction);
-        write(&dir.join("adoption-prepared.json"), &bytes);
-        write(
-            &dir.join("adoption-journal.json"),
-            &serde_json::to_vec(&journal).unwrap(),
-        );
-        dir
-    }
-
-    #[test]
-    fn adoption_journals_follow_the_same_rule() {
-        let fixture = fixture();
-        let failed = adoption(&fixture, "tx-1", AdoptionState::RecoveryFailed);
-        let found = latest(&fixture.this).unwrap();
-        assert_eq!(
-            (found.kind, found.outcome),
-            (Kind::Adoption, Outcome::RecoveryFailed)
-        );
-        assert_eq!(
-            found.copy(SystemTime::now()),
-            Some(crate::logic::JournalCopy::RecoveryFailed)
-        );
-        // The bundled restored page describes an update, so a restored adoption keeps the default.
-        touch(&failed.join("adoption-journal.json"), 60);
-        adoption(&fixture, "tx-2", AdoptionState::Restored);
-        let found = latest(&fixture.this).unwrap();
-        assert_eq!(found.outcome, Outcome::Restored);
-        assert_eq!(found.copy(SystemTime::now()), None);
-        // Unsafe adoption files fail closed too.
-        mode(&failed.join("adoption-journal.json"), 0o644);
-        assert_eq!(latest(&fixture.this), None);
-        let invalid = self::fixture();
-        let dir = private_dirs(&invalid, "inst", "tx-1");
-        write(&dir.join("adoption-prepared.json"), b"{\"schema\":1}");
-        assert_eq!(latest(&invalid.this), None, "invalid adoption manifest");
+        assert!(!restoring(&fixture));
     }
 
     #[test]

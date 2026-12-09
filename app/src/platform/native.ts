@@ -1,5 +1,10 @@
+import { parseAppUpdate, type AppUpdateState } from '../../../src/view-model/app-update';
+export type { AppUpdateState } from '../../../src/view-model/app-update';
 export interface DesktopHost {
-  __TAURI__?: { core?: import('./ipc').IpcCore };
+  __TAURI__?: {
+    core?: import('./ipc').IpcCore;
+    event?: { listen(name: string, callback: (event: { payload: unknown }) => void): Promise<() => void> };
+  };
 }
 export function desktopHost(): DesktopHost {
   return globalThis as typeof globalThis & DesktopHost;
@@ -75,4 +80,30 @@ export async function readDesktopUpdateConnection(host: DesktopHost = desktopHos
   if (value.reason === "connection" && KNOWN_ERRORS.includes(value.error as string)) result.error = value.error as DesktopUpdateConnection["error"];
   if (value.terminalCommandDifferent !== undefined) result.terminalCommandDifferent = value.terminalCommandDifferent as boolean;
   return result;
+}
+
+export type AppUpdateCommand = "check" | "install" | "download_page";
+/** The app's own updater (ADR 0034). Null in a browser and in a shell that predates it. */
+export async function readAppUpdate(host: DesktopHost = desktopHost()): Promise<AppUpdateState | null> {
+  const invoke = host.__TAURI__?.core?.invoke;
+  if (!invoke) return null;
+  try { return parseAppUpdate(await invoke("app_update_state")); }
+  catch { return null; }
+}
+/** Starts a check or an install, or opens the release page. The shell replies with its new state. */
+export async function runAppUpdate(command: AppUpdateCommand, host: DesktopHost = desktopHost()): Promise<AppUpdateState | null> {
+  const invoke = host.__TAURI__?.core?.invoke;
+  if (!invoke) throw Error("App updates unavailable");
+  return parseAppUpdate(await invoke(`app_update_${command}`));
+}
+export async function configureAppUpdate(settings: { auto: boolean }, host: DesktopHost = desktopHost()): Promise<AppUpdateState | null> {
+  const invoke = host.__TAURI__?.core?.invoke;
+  if (!invoke) throw Error("App updates unavailable");
+  return parseAppUpdate(await invoke("app_update_configure", settings));
+}
+/** Calls back with each state the shell announces. Returns the unsubscribe function. */
+export async function watchAppUpdate(change: (state: AppUpdateState) => void, host: DesktopHost = desktopHost()): Promise<() => void> {
+  const listen = host.__TAURI__?.event?.listen;
+  if (!listen) return () => {};
+  return listen("app-update", event => { const state = parseAppUpdate(event.payload); if (state) change(state); });
 }

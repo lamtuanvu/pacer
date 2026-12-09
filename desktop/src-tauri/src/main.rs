@@ -8,6 +8,7 @@ macro_rules! desktop_log {
 }
 mod actions;
 mod app_menu;
+mod app_update;
 mod approvals;
 mod capture;
 mod client;
@@ -22,6 +23,7 @@ mod notifications;
 mod owner;
 mod permission_setup;
 mod profile;
+mod service_sync;
 mod tray_model;
 mod update_journal;
 
@@ -68,8 +70,26 @@ struct Shell {
     navigation: Mutex<pacer_desktop::ota::control::NavigationState>,
     adoption: Mutex<Option<pacer_desktop::ota::control::AdoptionReconnectPlan>>,
     maintenance: AtomicBool,
+    /// `maintenance` came from an old helper's launch ticket and ends with that launch:
+    /// when the helper exits or after ten minutes (ADR 0034 design, part 3).
+    launch_maintenance: AtomicBool,
+    /// When the native connection last put the app into maintenance (`maintenance` or
+    /// `adoption-reconnect`); `None` once it ended. That maintenance ends by itself too.
+    /// The current episode (its generation and start) of that maintenance: a timer ends
+    /// only the episode it was started for.
+    connection_maintenance: Mutex<Option<(u64, std::time::Instant)>>,
+    connection_maintenance_epoch: std::sync::atomic::AtomicU64,
+    /// An old helper launched this process: its pid (this process's parent then; 1 if it
+    /// was already gone) and when. It may roll the bundle back while it lives.
+    helper_launch: Mutex<Option<(i32, std::time::Instant)>>,
+    /// This app's own update swapped the bundle: its relaunch is committed.
+    relaunch_committed: AtomicBool,
     /// Whether the last snapshot showed an update or adoption transaction in flight.
     update_transaction: AtomicBool,
+    /// "Try again" was clicked: the lifecycle drops its service backoff.
+    retry_service: AtomicBool,
+    /// The last snapshot's menu-bar item without its update indicator, and the indicator shown.
+    tray_base: Mutex<Option<(TrayModel, Option<tray_model::UpdateIndicator>)>>,
     /// Whether the tray icon currently carries the red attention dot.
     tray_alert: AtomicBool,
     #[cfg(target_os = "macos")]
@@ -127,7 +147,14 @@ impl Default for Shell {
             navigation: Mutex::new(Default::default()),
             adoption: Mutex::new(None),
             maintenance: AtomicBool::new(false),
+            launch_maintenance: AtomicBool::new(false),
+            connection_maintenance: Mutex::new(None),
+            connection_maintenance_epoch: Default::default(),
+            helper_launch: Mutex::new(None),
+            relaunch_committed: AtomicBool::new(false),
             update_transaction: AtomicBool::new(false),
+            retry_service: AtomicBool::new(false),
+            tray_base: Mutex::new(None),
             tray_alert: AtomicBool::new(false),
             #[cfg(target_os = "macos")]
             relaunch: Mutex::new(None),
@@ -168,14 +195,14 @@ struct TakeoverView {
 /// Popover width from the TrayPopover board.
 const TRAY_WIDTH: f64 = 340.;
 
-fn authorized(window: &WebviewWindow, app: &AppHandle) -> Result<(), String> {
+pub(crate) fn authorized(window: &WebviewWindow, app: &AppHandle) -> Result<(), String> {
     if window.label() != "main" || !window.url().is_ok_and(|url| shell_url(&url)) {
         return Err("IPC requires the bundled main window".into());
     }
     let _ = app;
     Ok(())
 }
-fn authorized_tray(window: &WebviewWindow, app: &AppHandle) -> Result<(), String> {
+pub(crate) fn authorized_tray(window: &WebviewWindow, app: &AppHandle) -> Result<(), String> {
     if window.label() != "tray" || !window.url().is_ok_and(|url| shell_url(&url)) {
         return Err("IPC requires the bundled tray window".into());
     }
@@ -471,6 +498,7 @@ fn create_tray_window(app: &AppHandle, _origin: &str) -> Result<(), String> {
             if payload.event()==tauri::webview::PageLoadEvent::Finished {
                 *loaded.lock().unwrap()=Some(payload.url().clone());
                 render_diagnosis_in(window.app_handle(),&["tray"]);
+                render_app_update_in(window.app_handle(),&["tray"]);
             }
         })
         .on_navigation(move |url| {
@@ -715,6 +743,23 @@ fn shell_action(app: &AppHandle, url: &Url, current: Option<&Url>, main: bool) -
             }
             return true;
         }
+        if matches!(action, logic::ShellAction::InstallLatest | logic::ShellAction::Download) {
+            // Only the bundled shell (the main window's, or the tray popover's while the
+            // service is down) shows these, on the pages that offer them.
+            if !(bundled && app.state::<Shell>().main_page.lock().unwrap().allows_shell_action(action))
+            {
+                return true;
+            }
+            // The app's own update needs neither the service nor the lifecycle loop, which
+            // may be waiting on a service that does not answer.
+            if action == logic::ShellAction::InstallLatest {
+                desktop_log!("pacer update: install the latest version requested from a service page");
+                app_update::install_latest(app);
+            } else {
+                open_external(&Url::parse(logic::LATEST_RELEASE_URL).unwrap());
+            }
+            return true;
+        }
         if bundled && app.state::<Shell>().main_page.lock().unwrap().allows_shell_action(action)
         {
             // The lifecycle loop is the sole owner of setup and service mutations.
@@ -778,6 +823,27 @@ fn render_diagnosis_in(app: &AppHandle, labels: &[&str]) {
                         let _ = window.eval(logic::shell_delivery("renderShell", &json));
                     }
                 }
+            }
+        }
+    }
+}
+/// Hands the app's own update state to the bundled shell in the main window and the tray
+/// popover, so a page shown while the service is down offers the update (ADR 0034).
+pub(crate) fn render_app_update(app: &AppHandle) {
+    render_app_update_in(app, &["main", "tray"]);
+}
+fn render_app_update_in(app: &AppHandle, labels: &[&str]) {
+    let Some(updates) = app.try_state::<app_update::AppUpdate>() else { return };
+    let Ok(json) = serde_json::to_string(&updates.state()) else { return };
+    for label in labels.iter().copied() {
+        // The tray popover gets it again when its page finishes loading; a delivery before
+        // the shell script runs is queued by `shell_delivery`.
+        if label == "main" && app.state::<Shell>().main_page.lock().unwrap().current().is_none() {
+            continue;
+        }
+        if let Some(window) = app.get_webview_window(label) {
+            if window.url().is_ok_and(|url| shell_url(&url)) {
+                let _ = window.eval(logic::shell_delivery("renderAppUpdate", &json));
             }
         }
     }
@@ -880,8 +946,6 @@ fn recovery(app: &AppHandle, state: &str) {
                     "sessionExpired" => "sessionExpired",
                     "installing" => "installing",
                     "rollingBack" => "rollingBack",
-                    "restored" => "restored",
-                    "recoveryFailed" => "recoveryFailed",
                     _ => "starting",
                 },
                 None,
@@ -916,11 +980,9 @@ fn recovery(app: &AppHandle, state: &str) {
         "protocol" => "Unable to connect to pacer",
         "installing" => "Installing update",
         "rollingBack" => "Restoring the previous version",
-        "restored" => "Previous version restored",
-        "recoveryFailed" => "Recovery needs attention",
         _ => "Starting pacer…",
     };
-    let alert = matches!(state, "stuck" | "recoveryFailed" | "takeoverFailed");
+    let alert = matches!(state, "stuck" | "takeoverFailed");
     shell.tray_alert.store(alert, Ordering::SeqCst);
     set_error_dot(app, alert);
     if changed {
@@ -932,6 +994,7 @@ fn recovery(app: &AppHandle, state: &str) {
                 tooltip: title.into(),
                 alert,
                 transaction: None,
+                adoption: None,
             },
         );
     }
@@ -991,7 +1054,37 @@ fn set_error_dot(app: &AppHandle, error: bool) {
         }
     }
 }
+/// The menu-bar item for a service snapshot, with the app's own update state.
+pub(crate) fn update_tray_snapshot(app: &AppHandle, snapshot: &Value) {
+    let base = TrayModel::without_update(snapshot);
+    let update = current_update_indicator(app);
+    *app.state::<Shell>().tray_base.lock().unwrap() = Some((base.clone(), update));
+    apply_tray(app, base.with_update(update));
+}
+/// Redraws a snapshot's menu-bar item when the app's update state changes what it says.
+pub(crate) fn refresh_tray_update(app: &AppHandle) {
+    let update = current_update_indicator(app);
+    let model = {
+        let shell = app.state::<Shell>();
+        let mut base = shell.tray_base.lock().unwrap();
+        let Some((model, shown)) = base.as_mut().filter(|(_, shown)| *shown != update) else {
+            return;
+        };
+        *shown = update;
+        model.clone().with_update(update)
+    };
+    apply_tray(app, model);
+}
+fn current_update_indicator(app: &AppHandle) -> Option<tray_model::UpdateIndicator> {
+    app.try_state::<app_update::AppUpdate>()
+        .and_then(|updates| tray_model::app_update_indicator(&updates.state()))
+}
+/// A menu-bar item that does not come from a snapshot, such as a recovery page.
 fn update_tray(app: &AppHandle, model: TrayModel) {
+    app.state::<Shell>().tray_base.lock().unwrap().take();
+    apply_tray(app, model);
+}
+fn apply_tray(app: &AppHandle, model: TrayModel) {
     if let Some(transaction) = model.transaction {
         app.state::<Shell>()
             .update_transaction
@@ -1106,7 +1199,7 @@ fn dispatch_action(app: &AppHandle, action: Value) {
                 .await;
             }
             if let Ok(snapshot) = session.json("/v3/snapshot").await {
-                update_tray(&app, TrayModel::from_snapshot(&snapshot));
+                update_tray_snapshot(&app, &snapshot);
             }
         }
     });
@@ -1165,12 +1258,230 @@ fn open_system_settings(pane: String) -> Result<(), String> {
     Ok(())
 }
 
-fn open_external(url: &Url) {
+pub(crate) fn open_external(url: &Url) {
     #[cfg(target_os = "macos")]
     let opener = "/usr/bin/open";
     #[cfg(not(target_os = "macos"))]
     let opener = "xdg-open";
     let _ = std::process::Command::new(opener).arg(url.as_str()).spawn();
+}
+/// Exits through Tauri's normal shutdown and reopens `bundle` once this process is gone,
+/// on the same page and hidden when the window was hidden.
+#[cfg(target_os = "macos")]
+fn schedule_relaunch(app: &AppHandle, bundle: &std::path::Path) {
+    let hidden = app
+        .get_webview_window("main")
+        .is_some_and(|window| !window.is_visible().unwrap_or(true));
+    let route = app.state::<Shell>().route.lock().unwrap().clone();
+    // All variable data is argv. Wait for exit so the single-instance plugin
+    // cannot redirect the new launch back into this obsolete process.
+    // `-g`: nobody asked for this relaunch, so it must not take focus.
+    // `open` starts the new process from launchd's environment, not this one: pass on a
+    // custom pacer home and port (and a fixture's whole sandbox scope) explicitly.
+    let mut command = std::process::Command::new("/bin/sh");
+    command.args(logic::relaunch_argv(
+        std::process::id(),
+        bundle,
+        &route,
+        hidden,
+        logic::relaunch_env_names(cfg!(feature = "ota-fixture")),
+        |name| std::env::var_os(name),
+    ));
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // The Exit event spawns the helper, which waits for this PID to disappear.
+    *app.state::<Shell>().relaunch.lock().unwrap() = Some(command);
+    app.exit(0);
+}
+/// The update replaced this bundle: restart into it.
+/// While an old helper's launch is being verified the relaunch waits, as `watch_bundle`
+/// does: the helper owns this process until its launch ends. The wait shares the install
+/// step's deadline, so a wait that already timed out there is not repeated, and at the
+/// deadline maintenance ends here, so the exit runs the relaunch instead of dropping it.
+pub(crate) fn relaunch_replaced_bundle(app: &AppHandle) {
+    app.state::<Shell>().relaunch_committed.store(true, Ordering::SeqCst);
+    if maintenance_launch(app) {
+        desktop_log!("pacer update: relaunch waits for the previous version's update to finish");
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let host = app_update::host(&app);
+            let started = app_update::installing_since(app.state::<app_update::AppUpdate>().inner())
+                .unwrap_or_else(std::time::Instant::now);
+            if !app_update::wait_out_maintenance(&*host, started).await {
+                desktop_log!("pacer update: maintenance did not end in time; relaunching anyway");
+                abandon_maintenance(&app);
+            }
+            relaunch_now(&app);
+        });
+        return;
+    }
+    relaunch_now(app);
+}
+/// The update's maintenance wait timed out: the app takes its process back from the old
+/// transaction. Maintenance and any adoption hand-off end, as on `resume`.
+pub(crate) fn abandon_maintenance(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    let mut episode = shell.connection_maintenance.lock().unwrap();
+    end_maintenance_locked(&shell, &mut episode);
+}
+/// Ends every kind of maintenance. The caller holds the episode lock, so a `maintenance`
+/// arriving meanwhile starts a new episode after this instead of being wiped by it.
+///
+/// Lock order: `shell.native` (session end holds it while reading a connection's plan),
+/// then the connection's own adoption lock (its reader calls
+/// `begin_connection_maintenance` holding it), then the episode lock
+/// `connection_maintenance`, then the leaves `shell.adoption` and `shell.relaunch`. While the episode lock is held nothing
+/// takes `shell.native`, a connection's lock or `helper_launch`: read those first.
+/// The connection in `shell.native` is never dropped here: it may hold an adoption plan
+/// that session end moves into `shell.adoption`.
+fn end_maintenance_locked(shell: &Shell, episode: &mut Option<(u64, std::time::Instant)>) {
+    episode.take();
+    shell.launch_maintenance.store(false, Ordering::SeqCst);
+    shell.maintenance.store(false, Ordering::SeqCst);
+    shell.adoption.lock().unwrap().take();
+    shell.wake.notify_one();
+}
+/// Whether an adoption hand-off is held: moved into the shell at session end, or still only
+/// on the connection, where the wire `adoption-reconnect` frame stores it.
+fn adoption_held(shell: &Shell) -> bool {
+    let native = shell.native.lock().unwrap().clone();
+    let on_connection = native.is_some_and(|native| native.reconnect_plan().is_some());
+    logic::adoption_held(shell.adoption.lock().unwrap().is_some(), on_connection)
+}
+/// How long ago the old helper launched this process, while it is verifiably still alive:
+/// still this process's parent (launchd, pid 1, adopts this process when it exits).
+fn live_helper(shell: &Shell) -> Option<std::time::Duration> {
+    extern "C" {
+        fn getppid() -> i32;
+    }
+    let (parent, since) = (*shell.helper_launch.lock().unwrap())?;
+    // SAFETY: getppid has no preconditions.
+    (parent > 1 && unsafe { getppid() } == parent).then(|| since.elapsed())
+}
+/// Whatever holds maintenance is still there: the helper that launched this process is
+/// still its parent, an adoption hand-off is held, or the native connection is open, still
+/// in maintenance, and the service's last snapshot still shows its update transaction.
+pub(crate) fn maintenance_owner_alive(app: &AppHandle) -> bool {
+    let shell = app.state::<Shell>();
+    live_helper(&shell).is_some() || adoption_held(&shell) || connection_transaction_in_flight(&shell)
+}
+fn connection_transaction_in_flight(shell: &Shell) -> bool {
+    let native = shell.native.lock().unwrap().clone();
+    native.is_some_and(|native| native.alive() && native.maintenance_active())
+        && shell.update_transaction.load(Ordering::SeqCst)
+}
+/// The native connection put the app into maintenance (`maintenance`, or `adoption-reconnect`
+/// with `restart`). It ends on `resume`, and by itself as `logic::connection_maintenance_over`
+/// decides. A further `maintenance` (including the wire `adoption-reconnect` frame) joins the
+/// running episode; an accepted recovery reconnect restarts its clock. Once this app's own update committed its relaunch, the frame is ignored.
+pub(crate) fn begin_connection_maintenance(app: &AppHandle, restart: bool) {
+    let shell = app.state::<Shell>();
+    let (epoch, started) = {
+        let mut episode = shell.connection_maintenance.lock().unwrap();
+        if !logic::connection_maintenance_accepted(shell.relaunch_committed.load(Ordering::SeqCst)) {
+            desktop_log!("pacer lifecycle: ignored the service's maintenance: this app's update is relaunching");
+            return;
+        }
+        // The connection holds maintenance now; the launch's own end no longer applies.
+        shell.launch_maintenance.store(false, Ordering::SeqCst);
+        shell.maintenance.store(true, Ordering::SeqCst);
+        #[cfg(target_os = "macos")]
+        shell.relaunch.lock().unwrap().take();
+        if episode.is_some() && !restart {
+            return;
+        }
+        let epoch = shell.connection_maintenance_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let now = std::time::Instant::now();
+        *episode = Some((epoch, now));
+        (epoch, now)
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let shell = app.state::<Shell>();
+            // Read the connection and helper first: see the lock order at `end_maintenance_locked`.
+            let alive = shell.native.lock().unwrap().clone().map(|native| native.alive());
+            let helper = live_helper(&shell);
+            let in_flight = connection_transaction_in_flight(&shell);
+            let adoption = adoption_held(&shell);
+            let mut episode = shell.connection_maintenance.lock().unwrap();
+            if episode.map(|(current, _)| current) != Some(epoch) {
+                return;
+            }
+            if !shell.maintenance.load(Ordering::SeqCst) {
+                episode.take();
+                return;
+            }
+            let over = logic::connection_maintenance_over(started.elapsed(), alive, in_flight, adoption, helper);
+            if over {
+                desktop_log!(
+                    "pacer lifecycle: the service's maintenance ended without resume (connection alive={alive:?}, helper alive={}, {} s)",
+                    helper.is_some(),
+                    started.elapsed().as_secs()
+                );
+                end_maintenance_locked(&shell, &mut episode);
+                return;
+            }
+        }
+    });
+}
+/// `resume` ended the native connection's maintenance and any adoption hand-off.
+pub(crate) fn end_connection_maintenance(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    let mut episode = shell.connection_maintenance.lock().unwrap();
+    end_maintenance_locked(&shell, &mut episode);
+}
+fn relaunch_now(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    if let Some(bundle) = app_update::bundle_of_current_exe() {
+        schedule_relaunch(app, &bundle);
+        return;
+    }
+    app.restart();
+}
+/// Ends a launch-ticket maintenance state when the old helper that launched this process
+/// exits (launchd adopts this process) or after ten minutes. Then service sync,
+/// leftover cleanup and automatic updates run normally.
+fn end_launch_maintenance(app: AppHandle) {
+    extern "C" {
+        fn getppid() -> i32;
+    }
+    // SAFETY: getppid has no preconditions.
+    let parent = unsafe { getppid() };
+    let started = std::time::Instant::now();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            // SAFETY: as above.
+            let parent_now = unsafe { getppid() };
+            let shell = app.state::<Shell>();
+            match logic::launch_maintenance_end(
+                shell.launch_maintenance.load(Ordering::SeqCst),
+                parent,
+                parent_now,
+                started.elapsed(),
+            ) {
+                logic::LaunchMaintenance::Over => return,
+                logic::LaunchMaintenance::Continue => continue,
+                logic::LaunchMaintenance::End(reason) => {
+                    let _episode = shell.connection_maintenance.lock().unwrap();
+                    if shell.launch_maintenance.swap(false, Ordering::SeqCst) {
+                        shell.maintenance.store(false, Ordering::SeqCst);
+                        desktop_log!("pacer lifecycle: the previous version's update launch ended ({reason})");
+                        shell.wake.notify_one();
+                    }
+                    return;
+                }
+            }
+        }
+    });
+}
+/// An old version's update helper started this process and is still verifying it.
+pub(crate) fn maintenance_launch(app: &AppHandle) -> bool {
+    app.state::<Shell>().maintenance.load(Ordering::SeqCst)
 }
 /// Only watch packaged macOS launches; development executables have no bundle to reopen.
 #[cfg(target_os = "macos")]
@@ -1195,37 +1506,10 @@ fn watch_bundle(app: AppHandle, executable: std::path::PathBuf, started: logic::
                 }
                 Ok(true) => {}
             }
-            let hidden = app
-                .get_webview_window("main")
-                .is_some_and(|window| !window.is_visible().unwrap_or(true));
-            let route = app.state::<Shell>().route.lock().unwrap().clone();
-            // All variable data is argv. Wait for exit so the single-instance plugin
-            // cannot redirect the new launch back into this obsolete process.
-            // `-g`: nobody asked for this relaunch, so it must not take focus.
-            let mut command = std::process::Command::new("/bin/sh");
-            command.args([
-                "-c",
-                "sleep 1; while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; shift; exec /usr/bin/open -n -g \"$@\"",
-                "pacer-relaunch",
-            ])
-                .arg(std::process::id().to_string())
-                .arg(&bundle)
-                .arg("--args")
-                .arg(format!("--pacer-relaunch-route={route}"));
-            if hidden {
-                command.arg("--pacer-relaunch-hidden");
-            }
-            command
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            // Commit to relaunch only through Tauri's normal shutdown. The Exit
-            // event schedules the helper, which waits for this PID to disappear.
             if app.state::<Shell>().maintenance.load(Ordering::SeqCst) {
                 continue;
             }
-            *app.state::<Shell>().relaunch.lock().unwrap() = Some(command);
-            app.exit(0);
+            schedule_relaunch(&app, &bundle);
             return;
         }
     });
@@ -1252,6 +1536,30 @@ fn forward_to_cli() -> ! {
     std::process::exit(64);
 }
 
+/// A fixture build runs only in its lease's sandbox: the same home for HOME and PACER_HOME,
+/// and the lease's port. Anything else (a Finder launch, a relaunch that lost its
+/// environment) exits before the app touches a home, a log or a service.
+#[cfg(feature = "ota-fixture")]
+fn fixture_scope_guard() {
+    let policy = pacer_desktop::ota::trust::ReleaseTrust::configured()
+        .and_then(|trust| trust.fixture_policy().cloned());
+    let same = |name: &str, expected: &std::path::Path| {
+        std::env::var_os(name)
+            .map(std::path::PathBuf::from)
+            .and_then(|path| path.canonicalize().ok())
+            .is_some_and(|path| path == expected)
+    };
+    let in_scope = policy.as_ref().is_some_and(|policy| {
+        same("HOME", &policy.home)
+            && same("PACER_HOME", &policy.home)
+            && std::env::var("PACER_PORT").ok().and_then(|p| p.parse::<u16>().ok()) == Some(policy.port)
+    });
+    if !in_scope {
+        eprintln!("pacer fixture: refusing to start outside its sandbox home and port");
+        std::process::exit(78);
+    }
+}
+
 fn main() {
     capture::initialize_build_identity();
     // Build smoke checks run before GUI initialization or service discovery.
@@ -1273,6 +1581,8 @@ fn main() {
         Some(first) if logic::cli_invocation(first) => forward_to_cli(),
         _ => {}
     }
+    #[cfg(feature = "ota-fixture")]
+    fixture_scope_guard();
     desktop_log!(
         "pacer lifecycle: desktop starting version {}",
         env!("CARGO_PKG_VERSION")
@@ -1311,6 +1621,15 @@ fn main() {
                     std::process::exit(2);
                 }
                 shell.maintenance.store(ticket.is_some(), Ordering::SeqCst);
+                shell.launch_maintenance.store(ticket.is_some(), Ordering::SeqCst);
+                if ticket.is_some() {
+                    extern "C" {
+                        fn getppid() -> i32;
+                    }
+                    // SAFETY: getppid has no preconditions.
+                    *shell.helper_launch.lock().unwrap() =
+                        Some((unsafe { getppid() }, std::time::Instant::now()));
+                }
                 *shell.navigation.lock().unwrap() =
                     pacer_desktop::ota::control::NavigationState::with_ticket(ticket)
                         .expect("validated native ticket");
@@ -1359,6 +1678,12 @@ fn main() {
                 )
                 .build(),
         );
+    let mut context = tauri::generate_context!();
+    app_update::configure(context.config_mut());
+    let app = match app_update::plugin() {
+        Some(plugin) => app.plugin(plugin),
+        None => app,
+    };
     let app = app
         .manage(ipc_transport::Bridge::default())
         .manage(shell)
@@ -1402,6 +1727,11 @@ fn main() {
             desktop_update_connection,
             takeover_open,
             native_validation_setup,
+            app_update::app_update_state,
+            app_update::app_update_check,
+            app_update::app_update_install,
+            app_update::app_update_configure,
+            app_update::app_update_download_page,
             windowMinimize,
             windowToggleMaximize,
             windowClose,
@@ -1462,6 +1792,7 @@ fn main() {
                             );
                             render_diagnosis(window.app_handle());
                             render_takeover(window.app_handle());
+                            render_app_update(window.app_handle());
                         }
                         if !matches!(payload.url().path(), "/app" | "/app/") {
                             return;
@@ -1581,7 +1912,7 @@ fn main() {
                     }
                 })
                 .build(app)?;
-            update_tray(&handle, TrayModel::from_snapshot(&Value::Null));
+            update_tray_snapshot(&handle, &Value::Null);
             #[cfg(not(feature = "ota-fixture"))]
             {
                 let links = handle.clone();
@@ -1636,10 +1967,21 @@ fn main() {
             if let Some((executable, started)) = bundle_started {
                 watch_bundle(handle.clone(), executable, started);
             }
+            let prefs = app.path().app_config_dir().ok().map(|dir| dir.join("updates.json"));
+            let supported = app_update::supported();
+            app.manage(
+                app_update::AppUpdate::new(env!("CARGO_PKG_VERSION"), supported, prefs)
+                    .at(supported.then(app_update::location).flatten()),
+            );
+            app_update::watch(app_update::host(&handle));
+            if handle.state::<Shell>().launch_maintenance.load(Ordering::SeqCst) {
+                end_launch_maintenance(handle.clone());
+            }
+
             tauri::async_runtime::spawn(client::run(handle));
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("start pacer desktop");
     app.run(|_app, _event| {
         #[cfg(target_os = "macos")]
@@ -1647,11 +1989,15 @@ fn main() {
             tauri::RunEvent::Reopen { .. } => show(_app),
             tauri::RunEvent::Exit => {
                 native_popover::shutdown();
-                if _app.state::<Shell>().maintenance.load(Ordering::SeqCst) {
-                    _app.state::<Shell>().relaunch.lock().unwrap().take();
+                let command = _app.state::<Shell>().relaunch.lock().unwrap().take();
+                if !logic::relaunch_on_exit(
+                    _app.state::<Shell>().maintenance.load(Ordering::SeqCst),
+                    command.is_some(),
+                    _app.state::<Shell>().relaunch_committed.load(Ordering::SeqCst),
+                ) {
                     return;
                 }
-                if let Some(mut command) = _app.state::<Shell>().relaunch.lock().unwrap().take() {
+                if let Some(mut command) = command {
                     if let Err(error) = command.spawn() {
                         desktop_log!("Unable to schedule pacer relaunch: {error}");
                     }

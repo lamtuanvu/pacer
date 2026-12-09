@@ -4,8 +4,42 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-09
+
+### Added
+
+- The macOS desktop app updates itself, and nothing stops it: choose **Install** and it downloads the release, checks its signature, replaces itself and relaunches, whatever tasks are running and whatever happened to an earlier update. **Install updates automatically** (on by default) installs when the window is not in use, and **Settings → Updates** has the channel and a **Download the latest version** way out if a step fails. Versions up to 0.22.x reach this release through their own updater; if yours is stuck, install the latest `.dmg` over the old app and keep `~/.pacer`. See [desktop updates](docs/desktop-updates.md) and [ADR 0034](docs/decisions/0034-desktop-updates-never-blocked.md).
+- The pages the desktop app shows while its service is down, unusable or another installation's offer **Install the latest version** and **Download the latest version**, and a failed service install checks for a newer release at once.
+- A download that receives nothing for 60 seconds, or runs for 30 minutes, fails with **Try again** and **Download the latest version**. An install asked for during a background check still happens.
+- An app opened where it cannot replace itself, such as straight from Downloads or from a read-only disk, says to move it to Applications and offers only the download.
+- The `work.pause` operation stops running tasks and agent sessions so that a new service can resume them. The desktop app calls it before it replaces itself.
+- Releases publish `stable-2.json` and `nightly-2.json` for the new updater, beside `stable.json` and `nightly.json` and with the same content.
+
+### Changed
+
+- A desktop update no longer waits for running work. Tasks are paused and then resumed with the agent's own session resume, in the same session and worktree, without counting as a retry. A service that starts after a crash or a reboot resumes them the same way.
+- When the desktop app owns the installation, the background service follows it: the app registers, loads or restarts the service with its bundled CLI whenever it is missing, not answering or on another version than the app.
+- A service that answers but keeps refusing sign-in is registered again after 30 seconds, then no sooner than 5, 15 and then every 30 minutes later, so running agents are not restarted in a loop. **Try again** clears the wait.
+- Moving `pacer.app` keeps it the owner of the installation, and the relaunch after an update keeps a custom `PACER_HOME` or `PACER_PORT`.
+- A release is installed only if its signature names its version.
+- After an update installed by a previous version's updater, the new app holds back its service sync, cleanup and automatic installs until that updater exits, for at most ten minutes (three if it had already exited), and leaves the files of an old update that may still be running alone.
+- Settings and the tray take the app's update state from the app itself. The tray popover keeps showing an available update after the service stops. An app from 0.22.x or earlier whose service is newer is told to download the latest app.
+- The new updater follows `update_channel` as before: a nightly install stays on Nightly and is offered the newer of the stable and nightly releases.
+
+### Removed
+
+- Desktop updates no longer roll back, keep a journal or run a recovery job, and the **Recovery needs attention** screen no longer appears. A bad release is fixed by installing a newer one.
+
 ### Fixed
 
+- A failed desktop update can no longer leave the service unloaded or block later updates. On launch the app deletes what the old updater left behind under its own pacer home, which frees disk space: its transaction folders held full copies of the app.
+- `pacer service restart` now starts a service that is not loaded instead of failing.
+
+## [0.22.2] - 2026-12-09
+
+### Fixed
+
+- pacer no longer writes or reads the per-account Claude usage caches (`cache/claude-rate-limits*.json`), the remote Codex usage cache or the old usage store. The service deletes them at start, and every usage figure comes from the one reading per login under `usage/` ([ADR 0035](docs/decisions/0035-usage-ledger.md)). Each account shows "No usage figure" until its first report after the upgrade. The legacy `~/.claude/state/budget/claude.json` file is no longer a source.
 - An old usage figure now reads "Last reported 13d ago" on every screen instead of "Reading 13d old · refresh", which offered a refresh that Claude accounts never had. The Usage popover shows its refresh button only when an account has a source pacer can ask again, names who reported each figure ("Reported by Claude Code sessions", "Codex session logs", "Limits learned from failed runs"), and says when an account shares its login with another account.
 - Usage readings are read from the usage ledger everywhere, and each window is stored once ([design](docs/specs/2026-12-08-usage-ledger-design.md)). A usage source that fails to answer no longer turns a recent reading into "Historical usage" or makes the account an uncertain choice: the failure is reported beside the reading, which keeps its own age. The same window is no longer listed two or three times. A Claude Code session in a folder pacer does not list now shows the budget of the account signed in to the same login. An account with no reading reports `freshness: "unknown"` and `stale: false` (it was `"historical"` and `true`); `account.list` diagnostics add `owner` (`kind`, `shared`) and, for Claude accounts, `unlinkedOwners`.
 - A Claude Code session in a config folder pacer does not know no longer overwrites the default Claude account's usage. Its limits are saved for the account that is signed in to the same Claude login, or for no account, and the status line no longer prints "unknown CLAUDE_CONFIG_DIR; using the default Claude account". This is the first step of the usage ledger ([design](docs/specs/2026-12-08-usage-ledger-design.md)): every usage reading is saved once per login under `usage/` in the pacer home.

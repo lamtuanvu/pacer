@@ -2,7 +2,7 @@
 
 Date: 2026-12-08
 
-Status: Proposed. Awaiting maintainer approval. A decision record (ADR 0035) is written with the first implementation PR.
+Status: Approved by the maintainer on 2026-12-08 and built. The decision record is [ADR 0035](../decisions/0035-usage-ledger.md).
 
 Supersedes decision 6 of [ADR 0030](../decisions/0030-account-usage-single-owner.md) (the core-owned usage cache keyed by evidence identity) and the input side of the [account usage single owner design](2026-11-20-account-usage-single-owner-design.md). The `UsageState` record, `usageView` and the cross-surface agreement test from ADR 0030 stay.
 

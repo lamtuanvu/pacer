@@ -46,6 +46,8 @@ import { machineGuard } from "../engine/machine";
 import { killTree } from "../exec/process";
 import { RemoteRunIO } from "../remote/run-io";
 import { readRunLiveness } from "../supervisor/run";
+import { MAX_RESUMES, RESUME_NOTE, deliberatelyPaused, releaseForeignHold, resumePlan } from "./pause";
+import { appendActivity } from "../activity/log";
 import type { Ctx } from "../types";
 import { taskDatabase, createTask, listTasksWhere, readTask, updateTask, withTaskLock } from "./store";
 import { isRecordedStopPending } from "./recorded-stop-pending";
@@ -734,7 +736,8 @@ async function superviseTaskRecord(ctx: Ctx, t: TaskRecord, spawn: SpawnRunner, 
       !!t.remotePrepareIntent);
   const r = deadRun && !run.host ? await readRunLiveness(run.dir) : null;
   if (stopped()) return t;
-  return withTaskLock(ctx, id, () => {
+  let retryPaused = false;
+  const supervised = withTaskLock(ctx, id, () => {
     // Repository IO yields; an independent runner may have settled meanwhile.
     const latest = readTask(ctx, id);
     if (!latest || latest.rev !== t.rev) return latest ?? t;
@@ -752,11 +755,12 @@ async function superviseTaskRecord(ctx: Ctx, t: TaskRecord, spawn: SpawnRunner, 
       });
     }
     const runLive = !!run && (!!run.host || !!(r && (r.alive || r.exit !== null)));
-    const relaunch = (): TaskRecord => {
+    const relaunch = (launching?: (x: TaskRecord) => void): TaskRecord => {
       let lease: string;
       try { lease = beginWorkSync(ctx, { kind: "task", id, label: `Recovering task ${id}` }); }
       catch { return t; } // Keep recovery intent while maintenance or coordination is unavailable.
       updateTask(ctx, id, x => {
+        launching?.(x);
         x.resumeSpawnedAt = ctx.now;
         if (x.handover?.state === "handed-over" && x.handover.replacementAt === undefined) x.handover.replacementAt = ctx.now;
       });
@@ -770,6 +774,38 @@ async function superviseTaskRecord(ctx: Ctx, t: TaskRecord, spawn: SpawnRunner, 
       if (replacementAt === undefined && runLive) return relaunch();
       if (replacementAt === undefined || ctx.now - replacementAt >= 60) return recordStoppedHandover(ctx, t, r?.exit ?? null, spawn);
       return t;
+    }
+    // Paused for an update, or crashed with no live agent and no exit record: continue the same attempt in the
+    // same session (ADR 0034 decision 7). Any agent that may still be alive is left to relaunch() below.
+    const plan = deadRun && r && t.state === "running" ? resumePlan(ctx, latest, r) : null;
+    // Held by the service that paused it, or its agent outlived the wrapper: neither resumed, relaunched nor failed.
+    if (plan === "hold" || plan === "wait") return latest;
+    if (plan === "resume") {
+      if (latest.resumeSpawnedAt && ctx.now - latest.resumeSpawnedAt < 60) return latest;
+      const crash = !deliberatelyPaused(latest);
+      // Counted only once a launch is attempted; a refused launch keeps the intent for the next sweep.
+      const resumed = relaunch(x => {
+        const m = x.pausedForUpdate?.attempt === run!.attempt ? x.pausedForUpdate : undefined;
+        x.pausedForUpdate = { at: m?.at ?? ctx.now, attempt: run!.attempt, resumes: (m?.resumes ?? 0) + (crash ? 1 : 0), ...(crash ? { crash: true } : {}) };
+      });
+      if (resumed.resumeSpawnedAt === ctx.now)
+        appendActivity(ctx, { kind: "update", level: "info", text: `Resuming task ${id} in its agent session`, taskId: id });
+      return resumed;
+    }
+    if (plan === "exhausted" || plan === "retry") {
+      if (plan === "retry") retryPaused = true;
+      return updateTask(ctx, id, x => {
+        if (TERMINAL_STATES.includes(x.state)) return;
+        const m = x.pausedForUpdate;
+        x.attempts.push({ executor: run!.executor, model: x.pendingAttempt?.model ?? null, startedAt: x.attemptStartedAt ?? run!.startedAt,
+          endedAt: ctx.now, exitCode: r!.exit ?? 143, timedOut: false, limitHit: false, log: run!.logFile });
+        delete x.pausedForUpdate; delete x.pendingAttempt; delete x.runnerPid; delete x.childPid; delete x.childIdentity;
+        x.state = "failed";
+        x.result = { status: "failed", executor: run!.executor, model: null, files: "", backend: "direct",
+          report: plan === "retry"
+            ? `Paused so pacer could update. ${run!.executor} cannot resume its agent session, so pacer retried the task once with the note "${RESUME_NOTE}".`
+            : `The agent kept stopping unexpectedly: pacer resumed its session ${m?.resumes ?? MAX_RESUMES} times for this attempt and it stopped again each time. Retry the task to start it again.` };
+      });
     }
     if ((preparedOwnedRun || deadRun) && (runLive || preparedOwnedRun)) {
       // A committed handover gets one immediate replacement; a failed one falls back to the 60 s throttle.
@@ -793,6 +829,46 @@ async function superviseTaskRecord(ctx: Ctx, t: TaskRecord, spawn: SpawnRunner, 
     }
     return t;
   });
+  if (retryPaused) await retryPausedTask(ctx, id, spawn);
+  return readTask(ctx, id) ?? supervised;
+}
+
+/**
+ * A paused task whose agent cannot resume its session (no native resume, or none recorded) runs again once through
+ * the existing retry path with the resume note. A workflow step is left failed for its workflow to retry.
+ */
+async function retryPausedTask(ctx: Ctx, id: string, spawn: SpawnRunner): Promise<void> {
+  try {
+    const [{ isWorkflowExecutorTask }, { retryWork }, core] = await Promise.all([
+      import("../workflow/step-task"), import("../core/work"), import("../core")]);
+    const task = readTask(ctx, id);
+    if (!task || task.state !== "failed" || task.retriedBy || isWorkflowExecutorTask(ctx, id)) return;
+    if (getWork(ctx, id)) await retryWork(ctx, id, { expectRev: task.rev, requestId: `resume-after-update-${id}-${task.rev}`, feedback: RESUME_NOTE }, spawn);
+    else await core.tasks.retry(ctx, id, { expectRev: task.rev, feedback: RESUME_NOTE }, { delegate: (c, input) => core.tasks.delegate(c, input, spawn) });
+  } catch (error) {
+    console.error(`pacer: could not retry paused task ${id}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
+ * Resume paused work and work a crash left without a live agent now, without waiting for the next sweep
+ * (ADR 0034 decision 7). The same decision as the sweep; an agent that survived is left to its relaunch.
+ */
+export async function resumeStalledWork(ctx: Ctx, spawn: SpawnRunner = spawnRunner): Promise<void> {
+  await Bun.sleep(0);
+  for (const t of listTasksWhere(ctx, { states: ["running"] })) {
+    if (!t.run || t.run.host || alive(t.runnerPid) || t.run.attempt <= t.attempts.length) continue;
+    if (!t.pausedForUpdate && !t.run.agentSession) continue;
+    try { await superviseTaskRecord({ ...ctx, now: Date.now() / 1000 }, t, spawn); }
+    catch (error) { console.error(`pacer: could not resume task ${t.id}: ${String(error)}`); }
+    await Bun.sleep(0);
+  }
+}
+
+/** At service start: a pause held by the service before this one (an update) ends here, then paused work resumes. */
+export async function resumeAtStart(ctx: Ctx, spawn: SpawnRunner = spawnRunner): Promise<void> {
+  try { releaseForeignHold(ctx); } catch (error) { console.error(`pacer: could not release the update pause: ${String(error)}`); }
+  await resumeStalledWork(ctx, spawn);
 }
 
 /** Query only active tasks, plus tasks stopped during a handover gap, and yield between records so HTTP can keep serving. */

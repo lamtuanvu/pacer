@@ -8,7 +8,7 @@ Install and authenticate executor CLIs yourself. pacer launches existing tools; 
 | cursor | `cursor-agent -p` | Reactive limits and cooldown; no quota reader. |
 | grok | `grok --prompt-file <file>` | Its own Grok sign-in and reactive cooldown. |
 | agy | `agy -p` | Reactive limits and cooldown; no quota reader. |
-| claude-code | `claude -p` | Local status-line rate-limit cache. Can execute when another tool is planner. |
+| claude-code | `claude -p` | Limits Claude Code reports to the status line and in a run's event stream, saved once per login. Can execute when another tool is planner. |
 | byteplus (configured ID) | `opencode run --agent build -m <model>` | `arkcli usage plan --product coding-plan` when `quota_source: arkcli`. |
 | Any OpenCode-routed ID | `opencode run --agent build -m <model>` | Metered OpenCode stats, reactive marks, unmetered, or ArkCLI quota according to config. |
 

@@ -345,7 +345,16 @@ export function serviceBackend(ctx: Ctx, deps: ServiceDeps = {}): ServiceBackend
     },
     async restart() {
       refuseDevRealLabel();
-      if (mac) { await run(["launchctl", "kickstart", "-k", target]); return; }
+      if (mac) {
+        const r = await ctx.run(["launchctl", "kickstart", "-k", target], 10000);
+        if (r.code === 0) return;
+        const detail = r.stderr || r.stdout || `exit ${r.code}`;
+        // Registered but not loaded (after a failed update, a bootout or a login without it): load the existing registration.
+        if (!/could not find service|not loaded|no such process/i.test(detail) || readText(path) === null)
+          throw new Error(`launchctl kickstart -k ${target}: ${detail}`);
+        await run(["launchctl", "bootstrap", target.slice(0, target.lastIndexOf("/")), path]);
+        return;
+      }
       const text = readText(path);
       if (text !== null) {
         const next = currentUnitText(text);

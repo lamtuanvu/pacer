@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 
 pub const V3_ONLY_OPS: &[&str] = &[
     "service.handover",
+    "work.pause",
+    "work.resume",
     "service.work",
     "snapshot.get",
     "client.control.enroll",

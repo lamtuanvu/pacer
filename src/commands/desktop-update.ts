@@ -54,7 +54,11 @@ export async function desktopUpdateCommand(args: string[], ctx: Ctx, connect: ()
     }
     const status = await client.call<UpdateStatus>(op, params);
     return { code: 0, err: "", out: flags["--json"] ? JSON.stringify(status) : `Desktop ${status.current}: ${status.phase}${status.target ? ` → ${status.target}` : ""}\nInstallation: ${status.installationId} · revision ${status.revision}${status.error ? `\n${status.error.message}` : ""}${status.adoption ? `\n${desktopUpdateView(status).label} · service revision ${status.adoption.revision}\n${status.adoption.currentServiceExecutable} → ${status.adoption.replacementServiceExecutable}\n${status.adoption.serviceLabel} · port ${status.adoption.port}${status.adoption.resultingInstallationId ? `\nInstallation: ${status.adoption.previousInstallationId} → ${status.adoption.resultingInstallationId}` : ""}` : ""}` };
-  } catch (error) { return fail(error instanceof Error ? error.message : "service request failed"); }
+  } catch (error) {
+    // A refusal's hint says where the action lives now (Settings > Updates in the app).
+    const hint = error && typeof error === "object" && typeof (error as { hint?: unknown }).hint === "string" ? ` ${(error as { hint: string }).hint}` : "";
+    return fail(error instanceof Error ? `${error.message}${hint}` : "service request failed");
+  }
   finally { client?.close(); }
 }
 export const COMMANDS: Command[] = [{ name: "desktop-update", usage: DESKTOP_UPDATE_USAGE, run: desktopUpdateCommand }];

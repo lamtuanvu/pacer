@@ -2,7 +2,7 @@
 
 Date: 2026-10-19
 
-Status: Accepted design. Implementation and release validation are tracked separately.
+Status: Superseded in part by [ADR 0034](0034-desktop-updates-never-blocked.md) (2026-12-08): the transaction, recovery, admission and native identity decisions, including their use at install time on either update channel. They still govern updates started by versions up to 0.22.0. Release signing and publication are unchanged. Original status: accepted design; implementation and release validation are tracked separately.
 
 Context: [desktop OTA design](../specs/2026-10-19-desktop-ota-design.md), [clients over the local service](2026-10-16-clients-over-local-service.md).
 

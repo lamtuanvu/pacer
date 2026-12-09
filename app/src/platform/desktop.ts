@@ -9,7 +9,8 @@ export type PlatformHost = native.DesktopHost & Partial<Pick<TrayHost, 'location
 /** Capture the bridge at startup; subsequent shell-global changes cannot switch transports. */
 export function createDesktopPlatform(host: PlatformHost): Platform {
   const invoke = host.__TAURI__?.core?.invoke;
-  const captured = { __TAURI__: { core: invoke ? { invoke } : undefined } };
+  const listen = host.__TAURI__?.event?.listen;
+  const captured = { __TAURI__: { core: invoke ? { invoke } : undefined, event: listen ? { listen } : undefined } };
   return {
     ...createBrowserPlatform(),
     ...createIpcTransport(host.__TAURI__?.core),
@@ -23,6 +24,10 @@ export function createDesktopPlatform(host: PlatformHost): Platform {
     readDesktopVersion: () => native.readDesktopVersion(captured),
     readDesktopUpdateConnection: () => native.readDesktopUpdateConnection(captured),
     openDesktopTakeover: () => native.openDesktopTakeover(captured),
+    readAppUpdate: () => native.readAppUpdate(captured),
+    runAppUpdate: command => native.runAppUpdate(command, captured),
+    configureAppUpdate: settings => native.configureAppUpdate(settings, captured),
+    watchAppUpdate: change => native.watchAppUpdate(change, captured),
     reportSessionEnded: () => { void invoke?.('session_expired').catch(() => { /* shell may already be navigating to recovery */ }); },
     clientControl: async action => { if (!invoke) throw Error('unsupported'); return invoke('client_control', { action }); },
     nativeValidationSupported: (globalThis.navigator?.platform ?? '').startsWith('Mac') && !!invoke,

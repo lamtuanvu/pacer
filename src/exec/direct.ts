@@ -34,9 +34,11 @@ import { hasCommittedWork } from "../remote/committed-work";
 import { pluginRegistry } from "../plugins";
 import { issueConfiguredHostReadFrom } from "../plugins/host-read-from-issuer";
 import { issueConfiguredHostAttemptPreflight } from "../plugins/host-attempt-preflight-issuer";
-import { headlessTurnPath, launchFor, launchModeFor, providerEnv, taskLaunchChoice, resumeHeadlessFor, resumeLaunchFor, type LaunchModeChoice } from "./launch";
+import { headlessTurnPath, launchFor, launchModeFor, providerEnv, taskLaunchChoice, resumeHeadlessFor, resumeLaunchFor, type Launch, type LaunchModeChoice } from "./launch";
+import { deliberatelyPaused, pausedForUpdate, pauseHeld, RESUME_NOTE, runChild } from "../tasks/pause";
+import { processIdentity } from "../update/desktop/process-identity";
 import { planOrchestratorLaunch } from "./orchestrator-launch";
-import { nativeResumeRejected } from "../workflow/planner-session";
+import { nativeResumeRejected, sessionResumeRejected } from "../workflow/planner-session";
 import { claimTurnMessages, renderReplayThread, renderTurnPrompt } from "../messaging/turns";
 import { liveTick } from "../messaging/live";
 import { heldOpenForHuman } from "../messaging/participants";
@@ -49,7 +51,7 @@ import { type ExecResult, executorEnv, execProcess } from "./process";
 import { cachedLoginPath, profileColor, profileKeys, strictServiceEnv, terminalEnv, terminalEnvNote, terminalEnvRecord, terminalUmask, type TerminalEnv } from "./login-env";
 import { recordDefaultFolder, recordRunFolder, withDefaultFolder } from "./account-folder";
 import { buildPrompt } from "./prompt";
-import { localRunIO, readOutput, startRun } from "../supervisor/run";
+import { localRunIO, readOutput, readRun, startRun } from "../supervisor/run";
 import { type SuperviseEnd, supervise } from "../supervisor/supervise";
 import { receiveQuestion, transferBack, transferred } from "../remote/transfer";
 import { taskWorktreePath, taskWorktreesDir, createTaskWorktree, resolveWorktreeBase } from "../supervisor/worktree";
@@ -58,7 +60,9 @@ import { STRICT_INTERACTIVE_REASON, strictClaudeLaunch } from "../dispatch/enfor
 
 export const REPORT_CHARS = 4000;
 
-export interface AttemptOutcome { takeover?: boolean; attempt: Attempt; exec: ExecResult; report: string; backend?: string; worktree?: string; partial?: string; resumeRejected?: boolean }
+export interface AttemptOutcome { takeover?: boolean; attempt: Attempt; exec: ExecResult; report: string; backend?: string; worktree?: string; partial?: string; resumeRejected?: boolean;
+  /** A paused attempt's agent session could not be resumed (src/tasks/pause.ts); the reason, for the task's report. */
+  sessionLost?: string }
 
 export function tail(s: string, n: number): string {
   return s.length > n ? s.slice(-n) : s;
@@ -529,6 +533,96 @@ async function startTakeoverRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, pr
   }
 }
 
+/**
+ * Continue a paused attempt (src/tasks/pause.ts): the same attempt, worktree and agent session, in a fresh run
+ * directory `<attempt>-resume<n>` so the paused run's output stays. Never a fresh prompt: an agent that cannot
+ * resume the session ends the attempt with `sessionLost`.
+ */
+async function startResumeRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, previous: RunRef): Promise<AttemptOutcome> {
+  const session = previous.agentSession!, startedAt = task.attemptStartedAt ?? previous.startedAt;
+  // Each resume of the attempt gets its own directory, so every paused segment's output stays.
+  let n = 1;
+  while (existsSync(`${runDir(ctx, task.id, previous.attempt)}-resume${n}`)) n++;
+  const dir = `${runDir(ctx, task.id, previous.attempt)}-resume${n}`;
+  const interactive = previous.session === "interactive" || existsSync(join(previous.dir, "interactive.json"));
+  const {retryBanner: _banner, waitKey: _wait, idleAlertedAt: _alerted, lastMessageFile: _last, turnResume: _turn, session: _session, ...kept} = previous;
+  const run: RunRef = {...kept, dir, startedAt: Date.now() / 1000};
+  cfg = {...cfg, session: interactive ? "interactive" : "headless"};
+  let note = "", liveAgent: "wrapper" | "orphan" | "held" | undefined;
+  const lost = (reason: string): AttemptOutcome => {
+    try { appendFileSync(run.logFile, `\n--- session resume failed\n${reason}\n`); } catch { /* the run directory keeps the record */ }
+    // No longer waiting for a resume: the runner records this attempt as failed with the reason.
+    updateTask(ctx, task.id, t => { if (t.pausedForUpdate?.attempt === run.attempt) t.pausedForUpdate.resumedAt = Date.now() / 1000; });
+    const result = outcome(cfg, startedAt, {code: 1, stdout: "", stderr: reason, timedOut: false}, run.logFile, reason, true);
+    return {...result, sessionLost: reason, ...(run.mode === "new" ? {worktree: run.workdir} : {})};
+  };
+  const blocker = (): typeof liveAgent => {
+    const latest = readTask(ctx, task.id);
+    return readRun(previous.dir).alive ? "wrapper" : runChild(previous.dir) ? "orphan"
+      : latest && deliberatelyPaused(latest) && pauseHeld(ctx) ? "held" : undefined;
+  };
+  liveAgent = blocker();
+  if (!liveAgent) try {
+    await ensureProviderIntegration(ctx, cfg.id);
+    const base = await executorBase(ctx, run.workdir);
+    note += terminalEnvNote(base);
+    const account = await providerEnv(ctx, cfg);
+    const env = executorEnv(base.env, account, task.id, profileKeys(base));
+    const agent = cfg.via === "opencode" ? "opencode" : parseRunnerId(cfg.id)?.agent ?? cfg.id;
+    if (cfg.via !== "opencode") recordDefaultFolder(ctx, agent, account, base);
+    const loginPath = ctx.env.PACER_ENFORCEMENT_MODE === "strict" ? ctx.env.PATH : cachedLoginPath(ctx.env, ctx.home) ?? ctx.env.PATH;
+    const identity = isCursorFamily(agent) ? await resolveBuildCli(ctx, loginPath, env, agent, false, true) : undefined;
+    if (identity?.reason) throw Error(identity.reason);
+    if (!compatibleBuildSession(session, agent, identity?.kind)) throw Error("the installed CLI is a different product from the one that created this session");
+    const launchCfg = identity?.kind === "grok" ? {...cfg, id: "grok"} : cfg;
+    let launch: Launch;
+    if (interactive) {
+      if (agent === "codex" && cfg.via !== "opencode") await requireCodexInteractive(ctx, env);
+      const trust = agent === "codex" || agent === "claude-code" ? await gitInfo(ctx.run, run.workdir) : null;
+      const trustRoot = trust && !("error" in trust) ? trust.main : task.brief.repo;
+      if (agent === "claude-code") note += await preapproveClaudeTrust(ctx, env, run.mode, run.workdir, trust && !("error" in trust) ? trust.main : undefined);
+      launch = prepareInteractive(agent, dir, resumeLaunchFor(launchCfg, session.id, run.workdir, dir, trustRoot, RESUME_NOTE), {attended: false});
+      env.PACER_HOME = ctx.pacerHome; env.PACER_RUN_DIR = dir; env.PACER_TRANSCRIPT_REPORT = join(dir, "transcript-report.md");
+    } else launch = resumeHeadlessFor(launchCfg, session.id, RESUME_NOTE, run.workdir, dir, task.id);
+    if (identity?.path) launch.argv[0] = identity.path;
+    if (env.PACER_ENFORCEMENT_MODE === "strict" && agent === "claude-code") launch = {...launch, argv: strictClaudeLaunch(ctx, launch.argv, dir)};
+    mkdirSync(dir, {recursive: true, mode: 0o700});
+    writeFileSync(join(dir, "argv"), launch.argv.join(" "), {mode: 0o600});
+    recordEnvironment(dir, base);
+    if (cfg.via !== "opencode") recordRunFolder(dir, ctx, agent, env);
+    if (launch.lastMessageFile) run.lastMessageFile = launch.lastMessageFile;
+    run.startedAt = Date.now() / 1000;
+    // The agent must be gone before a second one starts in its worktree; recheck right before the spawn.
+    // Checked again right before the spawn: paused again meanwhile (held by the pausing service), or an agent is alive.
+    liveAgent = blocker();
+    if (!liveAgent) {
+    // Publish before spawn so run-bound reports validate even from a fast CLI.
+    updateTask(ctx, task.id, t => { t.run = run; });
+    const started = startRun({interactionMode: task.interactionMode, taskId: task.id, dir, argv: launch.argv, cwd: launch.cwd, stdin: launch.stdin, env,
+      ...(interactive ? {session: "interactive" as const} : {}), umask: terminalUmask(base), keepColor: profileColor(base)});
+    if ("error" in started) throw Error(started.error);
+    const child = processIdentity(started.pid);
+    updateTask(ctx, task.id, t => {
+      if (t.pausedForUpdate?.attempt === run.attempt) t.pausedForUpdate.resumedAt = Date.now() / 1000;
+      t.childPid = started.pid; if (child) t.childIdentity = child; else delete t.childIdentity;
+    });
+    }
+  } catch (e) {
+    return lost(`The agent session ${session.id} could not be resumed after the pacer update: ${(e as Error).message}`);
+  }
+  // Never a second agent: reattach to the one that is still alive; it stays paused, so the sweep resumes it after it exits.
+  if (liveAgent === "wrapper") return finishRun(ctx, cfg, task, previous, "", progressPoller(ctx, task, previous));
+  // The task is still paused, so the runner records nothing and leaves it to the sweep.
+  if (liveAgent) return outcome(cfg, startedAt, {code: 1, stdout: "", stderr: `resume deferred (${liveAgent})`, timedOut: false}, run.logFile, "", true);
+  const out = await finishRun(ctx, cfg, task, run, note, progressPoller(ctx, task, run));
+  // One attempt from its first start to its end, across every pause.
+  out.attempt.startedAt = startedAt;
+  if (!interactive && sessionResumeRejected({code: out.exec.code, timedOut: out.exec.timedOut, limitHit: out.attempt.limitHit,
+    stdout: out.exec.stdout, stderr: out.exec.stderr, sessionId: session.id}))
+    out.sessionLost = `The agent session ${session.id} could not be resumed after the pacer update; the agent reported that the session is gone.\n\n${out.report}`;
+  return out;
+}
+
 const launchArgv = (run: RunRef) => { try { return readFileSync(join(run.dir, "argv"), "utf8"); } catch { return ""; } };
 
 /** One executor attempt through the executor's own CLI, under the file-backed supervisor. */
@@ -784,6 +878,11 @@ export async function resumeAttempt(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord
 async function resumeAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord): Promise<AttemptOutcome> {
   if (!task.run) throw new Error(`task ${task.id} has no run to resume`);
   const run = task.run;
+  // A paused attempt whose agent is gone continues in its own session; a live one is reattached below.
+  const latest = readTask(ctx, task.id);
+  // startResumeRun checks the agent process too (an agent can outlive its wrapper) and starts nothing beside it.
+  if (latest && pausedForUpdate(latest) && latest.run?.dir === run.dir && !run.host && run.agentSession && !readRun(run.dir).alive)
+    return startResumeRun(ctx, cfg, latest, run);
   if (run.takeover && !existsSync(join(run.dir,"pid"))) {
     const dir = runDir(ctx,task.id,run.attempt);
     if (existsSync(join(dir,"takeover.json"))) return startTakeoverRun(ctx,cfg,task,{...run,dir,takeover:false},"");

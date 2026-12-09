@@ -38,6 +38,8 @@
 .pc-project-label { display: grid; gap: var(--space-1); margin-bottom: var(--space-2); }
 .pc-project-label strong { overflow-x: auto; white-space: nowrap; }
 .u3-desktop-update { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0; padding-block: var(--space-4); }
+/* The grid gap alone spaces the card; paragraph margins would add to it. */
+.u3-desktop-update > p { margin: 0; }
 .u3-desktop-update + .u3-desktop-update { border-top: 1px solid var(--line); }
 .u3-release-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Service paths are long; the global code style keeps them on one line. */

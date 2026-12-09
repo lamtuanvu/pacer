@@ -51,10 +51,19 @@ export function pruneLedger(ctx: Ctx, keep: ReadonlySet<string> = ledgerOwnersIn
   return removed;
 }
 
-/** The pre-ledger usage store (`state/usage/`); nothing reads it any more. */
+/**
+ * The pre-ledger usage files: the usage store, the remote Codex cache and the Claude rate-limit
+ * caches. Nothing reads them any more, and the default Claude cache could hold another login's figures.
+ */
 export function removeLegacyUsageStore(ctx: Pick<Ctx, "pacerHome" | "readOnly">): void {
   if (ctx.readOnly) return;
   rmSync(join(ctx.pacerHome, "state", "usage"), { recursive: true, force: true });
+  const cache = join(ctx.pacerHome, "cache");
+  rmSync(join(cache, "remote-usage"), { recursive: true, force: true });
+  if (!existsSync(cache)) return;
+  for (const name of readdirSync(cache)) {
+    if (/^claude-rate-limits(\..+)?\.json$/.test(name)) rmSync(join(cache, name), { force: true });
+  }
 }
 
 /** Ledger owners that hold a reading but belong to no configured account, by agent kind. */

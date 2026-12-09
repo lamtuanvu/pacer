@@ -117,13 +117,26 @@ export async function httpDoor(h: Home, mode: Mode, extra: Record<string, string
   };
 }
 
-/** Serve's first background usage refresh runs 3 s after start; waiting for it keeps provider calls countable. */
+/** Accounts whose readings serve's first background refresh stores. */
+const REFRESHED_ACCOUNTS = ["codex", "plan"];
+
+/** True once account.list shows a dated reading for every background-refreshed account. */
+function refreshStored(reply: Reply): boolean {
+  const accounts = Array.isArray(reply.json.result) ? reply.json.result as { name?: string; usageReading?: { capturedAt?: unknown } }[] : [];
+  return REFRESHED_ACCOUNTS.every(name => typeof accounts.find(a => a.name === name)?.usageReading?.capturedAt === "number");
+}
+
+/**
+ * Serve's first background usage refresh runs 3 s after start. Waiting until its readings are stored,
+ * not just until the providers ran, keeps provider calls countable and later replies independent of timing.
+ */
 export async function usageRefreshSettled<T extends Running>(h: Home, door: T): Promise<T> {
   const deadline = Date.now() + 20000;
   while (!existsSync(join(h.home, "arkcli.log")) || !existsSync(join(h.state, "state", "codex-cursors.json"))) {
     if (Date.now() > deadline) break;
     await Bun.sleep(100);
   }
+  await poll(() => door.call("account.list", {}), refreshStored, Math.max(0, deadline - Date.now()));
   await Bun.sleep(500);
   return door;
 }
