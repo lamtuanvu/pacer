@@ -1854,6 +1854,40 @@
       ],
       "additionalProperties": false
     },
+    "CanvasKindDisableParams": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasKindEnableParams": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+        },
+        "preview": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasKindListParams": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
     "CanvasProjectCloseParams": {
       "type": "object",
       "properties": {

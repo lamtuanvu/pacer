@@ -361,6 +361,13 @@ impl MutationOperations {
                         ),
                     ));
                 }
+                if e.off_by_default {
+                    return Err(CoreError::new(
+                        Code::NotAllowed,
+                        format!("plugin {id} is turned on with the canvas kind it serves, not with plugin enable"),
+                    )
+                    .hint("Run pacer canvas kinds, then pacer canvas enable <kind> in your own terminal."));
+                }
                 let cfg = read_config(ctx)?;
                 let current = &cfg["installed"][id];
                 let m = e.manifest();

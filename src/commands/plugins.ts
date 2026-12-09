@@ -18,7 +18,11 @@ const USAGE = "usage: pacer plugin list [--json] | enable <id> [--yes] | disable
 const ORCA_VERBS = ["uninstall", "install", "update", "status"];
 /** Plugin commands share the service's executor-session policy. */
 const callOp = (ctx: Ctx, name: string, params: Record<string, unknown>) => { assertCallerCanInvoke(ctx, name, params); return rawCallOp(ctx, name, params); };
-const fail = (code: number, e: unknown): Result => ({ code, out: "", err: `pacer: ${e instanceof Error ? e.message : String(e)}` });
+/** The refusal, and the hint that says what to do instead, as `pacer api call` prints them. */
+const fail = (code: number, e: unknown): Result => {
+  const said = (e as { hint?: unknown } | null)?.hint, hint = typeof said === "string" ? said : "";
+  return { code, out: "", err: `pacer: ${e instanceof Error ? e.message : String(e)}${hint ? `\n${terminalLine(hint)}` : ""}` };
+};
 
 async function confirm(question: string): Promise<boolean> {
   if (!process.stdin.isTTY) return false;

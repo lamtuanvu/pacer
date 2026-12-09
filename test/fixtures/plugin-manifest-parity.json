@@ -8704,6 +8704,57 @@
     }
   },
   {
+    "name": "canvas-projects-old-host",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.12.0",
+      "capabilities": [
+        {
+          "name": "fs.tree"
+        },
+        {
+          "name": "canvas.projects"
+        }
+      ]
+    }
+  },
+  {
+    "name": "canvas-projects-without-fs-tree",
+    "accepted": false,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "capabilities": [
+        {
+          "name": "canvas.projects"
+        }
+      ]
+    }
+  },
+  {
+    "name": "canvas-projects-current-host",
+    "accepted": true,
+    "manifest": {
+      "id": "fx-good",
+      "version": "1.0.0",
+      "publisher": "fixture",
+      "host": ">=1.13.0",
+      "capabilities": [
+        {
+          "name": "fs.tree"
+        },
+        {
+          "name": "canvas.projects"
+        }
+      ]
+    }
+  },
+  {
     "name": "p113-tool-input-schema-async",
     "accepted": false,
     "manifest": {

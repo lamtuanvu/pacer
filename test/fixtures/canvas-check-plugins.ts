@@ -25,6 +25,8 @@ function checker(self: string) {
     const findings: object[] = [];
     if (text.includes("FAIL")) findings.push({ rule: `${self}.fail`, severity: "block", message: `${self}: fails\u001b[31m here`, selector: "#hero", viewport: "phone", theme: "dark" });
     if (text.includes("WARN")) findings.push({ rule: `${self}.warn`, severity: "warn", message: `${self}: warns` });
+    // The same finding twice, as a plugin that reports an element once per match would.
+    if (text.includes("DUP")) { const dup = { rule: `${self}.dup`, severity: "warn", message: `${self}: twice`, selector: "#same" }; findings.push(dup, dup); }
     say({ id, result: { findings } });
   }
   void (async () => {

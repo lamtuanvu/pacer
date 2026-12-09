@@ -7198,7 +7198,8 @@ impl ::std::convert::TryFrom<&str> for EndpointTestResultState {
 ///          "hosts",
 ///          "orca",
 ///          "assistant.tool",
-///          "fs.tree"
+///          "fs.tree",
+///          "canvas.projects"
 ///        ]
 ///      }
 ///    },
@@ -7244,7 +7245,8 @@ impl ::std::convert::TryFrom<&str> for EndpointTestResultState {
 ///                  "hosts",
 ///                  "orca",
 ///                  "assistant.tool",
-///                  "fs.tree"
+///                  "fs.tree",
+///                  "canvas.projects"
 ///                ]
 ///              },
 ///              "scopes": {
@@ -7711,7 +7713,8 @@ impl<'de> ::serde::Deserialize<'de> for HelloParamsFeaturesItem {
 ///    "hosts",
 ///    "orca",
 ///    "assistant.tool",
-///    "fs.tree"
+///    "fs.tree",
+///    "canvas.projects"
 ///  ]
 ///}
 /// ```
@@ -7765,6 +7768,8 @@ pub enum HelloParamsGrantsItem {
     AssistantTool,
     #[serde(rename = "fs.tree")]
     FsTree,
+    #[serde(rename = "canvas.projects")]
+    CanvasProjects,
 }
 impl ::std::convert::From<&Self> for HelloParamsGrantsItem {
     fn from(value: &HelloParamsGrantsItem) -> Self {
@@ -7792,6 +7797,7 @@ impl ::std::fmt::Display for HelloParamsGrantsItem {
             Self::Orca => f.write_str("orca"),
             Self::AssistantTool => f.write_str("assistant.tool"),
             Self::FsTree => f.write_str("fs.tree"),
+            Self::CanvasProjects => f.write_str("canvas.projects"),
         }
     }
 }
@@ -7817,6 +7823,7 @@ impl ::std::str::FromStr for HelloParamsGrantsItem {
             "orca" => Ok(Self::Orca),
             "assistant.tool" => Ok(Self::AssistantTool),
             "fs.tree" => Ok(Self::FsTree),
+            "canvas.projects" => Ok(Self::CanvasProjects),
             _ => Err("invalid value".into()),
         }
     }
@@ -7874,7 +7881,8 @@ impl ::std::convert::TryFrom<&str> for HelloParamsGrantsItem {
 ///              "hosts",
 ///              "orca",
 ///              "assistant.tool",
-///              "fs.tree"
+///              "fs.tree",
+///              "canvas.projects"
 ///            ]
 ///          },
 ///          "scopes": {
@@ -8295,7 +8303,8 @@ pub struct HelloParamsManifest {
 ///        "hosts",
 ///        "orca",
 ///        "assistant.tool",
-///        "fs.tree"
+///        "fs.tree",
+///        "canvas.projects"
 ///      ]
 ///    },
 ///    "scopes": {
@@ -8342,7 +8351,8 @@ pub struct HelloParamsManifestCapabilitiesItem {
 ///    "hosts",
 ///    "orca",
 ///    "assistant.tool",
-///    "fs.tree"
+///    "fs.tree",
+///    "canvas.projects"
 ///  ]
 ///}
 /// ```
@@ -8396,6 +8406,8 @@ pub enum HelloParamsManifestCapabilitiesItemName {
     AssistantTool,
     #[serde(rename = "fs.tree")]
     FsTree,
+    #[serde(rename = "canvas.projects")]
+    CanvasProjects,
 }
 impl ::std::convert::From<&Self> for HelloParamsManifestCapabilitiesItemName {
     fn from(value: &HelloParamsManifestCapabilitiesItemName) -> Self {
@@ -8423,6 +8435,7 @@ impl ::std::fmt::Display for HelloParamsManifestCapabilitiesItemName {
             Self::Orca => f.write_str("orca"),
             Self::AssistantTool => f.write_str("assistant.tool"),
             Self::FsTree => f.write_str("fs.tree"),
+            Self::CanvasProjects => f.write_str("canvas.projects"),
         }
     }
 }
@@ -8448,6 +8461,7 @@ impl ::std::str::FromStr for HelloParamsManifestCapabilitiesItemName {
             "orca" => Ok(Self::Orca),
             "assistant.tool" => Ok(Self::AssistantTool),
             "fs.tree" => Ok(Self::FsTree),
+            "canvas.projects" => Ok(Self::CanvasProjects),
             _ => Err("invalid value".into()),
         }
     }
@@ -10694,7 +10708,8 @@ impl<'de> ::serde::Deserialize<'de> for HelloResultFeaturesItem {
 ///              "hosts",
 ///              "orca",
 ///              "assistant.tool",
-///              "fs.tree"
+///              "fs.tree",
+///              "canvas.projects"
 ///            ]
 ///          },
 ///          "scopes": {
@@ -11115,7 +11130,8 @@ pub struct Manifest {
 ///        "hosts",
 ///        "orca",
 ///        "assistant.tool",
-///        "fs.tree"
+///        "fs.tree",
+///        "canvas.projects"
 ///      ]
 ///    },
 ///    "scopes": {
@@ -11162,7 +11178,8 @@ pub struct ManifestCapabilitiesItem {
 ///    "hosts",
 ///    "orca",
 ///    "assistant.tool",
-///    "fs.tree"
+///    "fs.tree",
+///    "canvas.projects"
 ///  ]
 ///}
 /// ```
@@ -11216,6 +11233,8 @@ pub enum ManifestCapabilitiesItemName {
     AssistantTool,
     #[serde(rename = "fs.tree")]
     FsTree,
+    #[serde(rename = "canvas.projects")]
+    CanvasProjects,
 }
 impl ::std::convert::From<&Self> for ManifestCapabilitiesItemName {
     fn from(value: &ManifestCapabilitiesItemName) -> Self {
@@ -11243,6 +11262,7 @@ impl ::std::fmt::Display for ManifestCapabilitiesItemName {
             Self::Orca => f.write_str("orca"),
             Self::AssistantTool => f.write_str("assistant.tool"),
             Self::FsTree => f.write_str("fs.tree"),
+            Self::CanvasProjects => f.write_str("canvas.projects"),
         }
     }
 }
@@ -11268,6 +11288,7 @@ impl ::std::str::FromStr for ManifestCapabilitiesItemName {
             "orca" => Ok(Self::Orca),
             "assistant.tool" => Ok(Self::AssistantTool),
             "fs.tree" => Ok(Self::FsTree),
+            "canvas.projects" => Ok(Self::CanvasProjects),
             _ => Err("invalid value".into()),
         }
     }

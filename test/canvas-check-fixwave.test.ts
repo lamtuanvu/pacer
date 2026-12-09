@@ -16,7 +16,7 @@ import { shutdownPlugins } from "../src/plugins";
 import { createTask, updateTask } from "../src/tasks/store";
 import type { Ctx } from "../src/types";
 import { tmpDir } from "./helpers";
-import { checkHome, CHECK_KIND, enableChecker, installChecker } from "./fixtures/canvas-check-plugins";
+import { checkHome, CHECK_KIND, disableChecker, enableChecker, installChecker } from "./fixtures/canvas-check-plugins";
 
 const HUMAN = { participant: "human" };
 const homes: Ctx[] = [];
@@ -122,7 +122,7 @@ test("I2: the schedule rechecks a 'no renderer' board once a page showing the pr
   expect(await checkProject(ctx, id)).toBe(0);
 });
 
-test("I2: a page that connects but cannot render is retried once, not on every pass", async () => {
+test("I2: a page that connects but cannot render is retried once per interval, not on every pass", async () => {
   const { ctx, id } = await setup({ a: "fine" });
   await checkProject(ctx, id);
   page(ctx, id);
@@ -131,6 +131,45 @@ test("I2: a page that connects but cannot render is retried once, not on every p
   const second = await checkProject(ctx, id);
   expect([first, second]).toEqual([1, 0]);
 }, 30_000);
+
+test("acceptance2 bug 1: a retry that fails too does not leave 'no renderer' until a manual check; the next interval tries again", async () => {
+  const { ctx, root, id } = await setup({ a: "fine" });
+  page(ctx, id);
+  // An edit made outside pacer while the page is connected; the page does not answer in time.
+  writeFileSync(join(root, "a.html"), "edited");
+  expect(await checkProject(ctx, id)).toBe(1);
+  expect(listFindings(ctx, id, { board: "a" }).some(f => f.rule === UNVERIFIED_RULE)).toBe(true);
+  page(ctx, id); // a page the service took for gone enrols again on its next poll
+  ctx.now += RETRY_MIN_S + 1;
+  expect(await checkProject(ctx, id)).toBe(1); // the one retry; the page still does not answer
+  expect(listFindings(ctx, id, { board: "a" }).some(f => f.rule === UNVERIFIED_RULE)).toBe(true);
+  // The page can render now: the next interval's retry clears it with no manual check.
+  render(ctx, id, "a");
+  page(ctx, id);
+  ctx.now += RETRY_MIN_S + 1;
+  expect(await checkProject(ctx, id)).toBe(1);
+  expect(listFindings(ctx, id, { board: "a" }).some(f => f.rule === UNVERIFIED_RULE)).toBe(false);
+}, 60_000);
+
+test("acceptance2 bug 2: turning the checks off and on keeps a person's override while the content is unchanged, and ends it when the content changes", async () => {
+  const { ctx, root, id } = await setup({ a: "FAIL base" });
+  await check(ctx, id, "a");
+  await set(ctx, id, "a", { status: "ready", override_findings: true }, HUMAN);
+  const key = reportKey(ctx, id, "a").key;
+  expect(isOverridden(ctx, id, "base", "a", key)).toBe(true);
+  await disableChecker(ctx, "fx-check-a");
+  await checkProject(ctx, id);
+  expect(listFindings(ctx, id, { board: "a" })).toEqual([]);
+  await enableChecker(ctx, "fx-check-a");
+  render(ctx, id, "a");
+  await checkProject(ctx, id);
+  expect(listFindings(ctx, id, { board: "a" }).length).toBeGreaterThan(0);
+  expect(isOverridden(ctx, id, "base", "a", key)).toBe(true);
+  expect((await status(ctx, id, "a")).status).toBe("ready");
+  // A change of content ends the override.
+  writeFileSync(join(root, "a.html"), "FAIL changed");
+  expect(isOverridden(ctx, id, "base", "a", reportKey(ctx, id, "a").key)).toBe(false);
+}, 60_000);
 
 test("I2: a tab that drops and enrols again cannot make the recheck more often than the minimum interval", async () => {
   const { ctx, id } = await setup({ a: "fine" });

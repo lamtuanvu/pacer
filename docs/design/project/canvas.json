@@ -441,6 +441,27 @@
       "x": 0,
       "y": 20260
     },
+    "CanvasFindings.dc.html": {
+      "h": 4878,
+      "title": "29d · Canvas findings: panel, override, held states",
+      "w": 1460,
+      "x": 6200,
+      "y": 20260
+    },
+    "CanvasSystem.dc.html": {
+      "h": 5150,
+      "title": "29e · Canvas design system: tokens, components, empty state",
+      "w": 1460,
+      "x": 6200,
+      "y": 25258
+    },
+    "CanvasEnable.dc.html": {
+      "h": 4883,
+      "title": "29f · Canvas enable: one-step consent for a kind",
+      "w": 1460,
+      "x": 1520,
+      "y": 30528
+    },
     "AssistantSheet2.dc.html": {
       "x": 0,
       "y": 25520,
@@ -656,6 +677,9 @@
     "Canvas.dc.html",
     "CanvasEmpty.dc.html",
     "CanvasComments.dc.html",
+    "CanvasFindings.dc.html",
+    "CanvasSystem.dc.html",
+    "CanvasEnable.dc.html",
     "AssistantSheet2.dc.html",
     "AssistantFull.dc.html",
     "AssistantPrompt.dc.html",

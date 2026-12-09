@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";
 import { LOOPBACK_ORIGIN } from "../../data/store";
-import { headerParts } from "./canvas-layout";
+import { headerParts, headerRoom } from "./canvas-layout";
 import { Pill } from "../../ds/Pill";
 import type { JSX } from "preact";
 import { CommentLayer } from "./CommentLayer";
@@ -12,6 +12,8 @@ import type { Comments } from "./use-comments";
 import { executorLabel } from "../../../../src/view-model/words";
 import type { BoardState } from "../../../../src/canvas/scan";
 import type { BoardStatus } from "../../../../src/canvas/schema";
+import type { HeaderCount } from "./findings-model";
+import { Glyph } from "./Glyph";
 
 /**
  * The one place a board preview URL is built: `[origin]<preview_base><view>/<file>`, plus `?rev=<hash>` for a recorded
@@ -50,13 +52,14 @@ export function originWords(board: Pick<BoardState, "view" | "author">): string 
 }
 
 /** The board's accessible name: title, origin, status and problem in words (selection is the control's pressed state). */
-export function boardLabel(board: BoardState, baseTitle?: string): string {
+export function boardLabel(board: BoardState, baseTitle?: string, finding?: HeaderCount | null): string {
   const parts = [board.title || board.id];
   if (board.incoming) parts.push(`incoming from ${checkoutOf(board.view) ? `checkout ${checkoutOf(board.view)}` : authorLabel(board.author)}`);
   parts.push(STATUS_WORDS[board.status]?.label ?? board.status);
   if (board.status_note) parts.push(board.status_note);
   if (board.variantOf && baseTitle) parts.push(`variant of ${baseTitle}`);
   if (board.problem) parts.push(PROBLEM_WORDS[board.problem].label.toLowerCase());
+  if (finding) parts.push(finding.text.toLowerCase());
   return parts.join(", ");
 }
 
@@ -81,7 +84,7 @@ export function PreviewFrame({ src, title, width, height, scale, interactive = t
     width={width} height={height} tabIndex={interactive ? 0 : -1} style={{ transform: `scale(${scale})` }} />;
 }
 
-export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, live, selected, baseTitle, onSelect, position, reload = 0, comments }: {
+export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, live, selected, baseTitle, onSelect, position, reload = 0, comments, finding }: {
   board: LaidOutBoard;
   previewBase: string;
   /** The service origin previews load from in the desktop app; empty in the browser (see previewOrigin). */
@@ -99,6 +102,8 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
   /** Changes when every frame must load again (the project's canvas.json became readable again). */
   reload?: number;
   comments?: Comments;
+  /** What the checks found, as the header says it: "4 blocking", "No findings"; null when no check applies. */
+  finding?: HeaderCount | null;
 }) {
   const { key } = board, commenting = !!comments?.on;
   /** Where the pointer is, in the frame's own pixels: the board element is exactly its box. */
@@ -108,6 +113,7 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
   const originText = board.incoming ? `${originWords(board)}${board.variantOf && baseTitle ? ` · variant of ${baseTitle}` : ""}` : "";
   const src = previewSrc(previewBase, board, undefined, origin);
   const show = headerParts(frameWidth * zoom, !!board.incoming);
+  const room = finding ? headerRoom(frameWidth * zoom, show) : "none";
   // The title is the board's control (a toggle button); the box selects on click too, for the mouse. The live
   // preview is not inside the button, so a selected board's frame stays its own focus stop.
   return <div className={`cv-board${selected ? " is-selected" : ""}${board.incoming ? " is-incoming" : ""}`} data-board={key}
@@ -115,7 +121,7 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
     onPointerMove={commenting ? e => { if (e.pointerType === "mouse" && !e.buttons) void comments!.point(key, pointOf(e)); } : undefined} onPointerLeave={commenting ? () => comments!.unpoint() : undefined}>
     <div className="cv-board__head">
       {show.mark && <AgentMark agent={board.author ?? "task"} size={16} labelled={false} />}
-      <Button variant="text" aria-pressed={selected} aria-label={boardLabel(board, baseTitle)} title={title}
+      <Button variant="text" aria-pressed={selected} aria-label={boardLabel(board, baseTitle, finding)} title={title}
         onBlur={commenting ? () => comments!.endPick(key) : undefined}
         onClick={e => {
           e.stopPropagation();
@@ -123,6 +129,8 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
           // A click with no pointer is Enter, Space or a screen reader: it picks first, then comments.
           else if (e.detail) comments!.placeBoard(key); else comments!.enter(key);
         }}><span className="cv-board__title">{title}</span></Button>
+      {finding && room !== "none" && <span className="cv-board__finding" data-finding=""><Pill tone={finding.tone} title={finding.text}><Glyph d={finding.glyph} />
+        {room === "full" ? finding.text : <><span aria-hidden="true">{finding.short}</span><span className="sr-only">{finding.text}</span></>}</Pill></span>}
       {show.incomingPill && <span className="cv-incoming">Incoming</span>}
       <span className="cv-grow" />
       {show.status && <span className="cv-board__status" title={board.status_note}><Pill tone={status.tone}>{status.label}</Pill></span>}

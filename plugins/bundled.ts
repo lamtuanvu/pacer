@@ -9,6 +9,8 @@ import { manifest as remoteCallerManifest } from "./pacer-remote-caller/index";
 import { manifest as directExecutorManifest } from "./pacer-exec-direct/manifest";
 import { manifest as orcaExecutorManifest } from "./pacer-exec-orca/manifest";
 import { manifest as pacerDevManifest } from "./pacer-dev/manifest";
+import { manifest as designManifest } from "./pacer-design/manifest";
+import { files as designFiles } from "./pacer-design/files";
 
 /** Single source of truth with the native crate. Imported (not read from disk) so the compiled
  * binary embeds it; a runtime read finds no `crates/` inside the bundle and every compiled pacer exits. */
@@ -35,7 +37,9 @@ export const BUNDLED: BundledPlugin[] = [{manifest:manifestSchema.parse(plannerM
   { manifest: manifestSchema.parse(remoteCallerManifest), main: () => import("./pacer-remote-caller/index") },
   { manifest: manifestSchema.parse(directExecutorManifest), main: () => import("./pacer-exec-direct/index") },
   { manifest: manifestSchema.parse(orcaExecutorManifest), main: () => import("./pacer-exec-orca/index") },
-  { manifest: manifestSchema.parse(pacerDevManifest), main: () => import("./pacer-dev/index") }];
+  { manifest: manifestSchema.parse(pacerDevManifest), main: () => import("./pacer-dev/index") },
+  // Off until the person turns the canvas kind on (`pacer canvas enable design`): a fresh install behaves as before.
+  { manifest: manifestSchema.parse(designManifest), offByDefault: true, main: () => import("./pacer-design/index"), files: designFiles }];
 
 /** Deep-freeze manifests so bun:test `toMatchObject` / asymmetric matchers cannot
  * mutate the shared copies (that left non-cloneable shells and broke plugin start). */

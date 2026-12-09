@@ -7,23 +7,14 @@ import type { Ctx } from "../types";
 import { canvasDatabase } from "./store";
 import { line } from "./text";
 
-export const FINDING_SEVERITIES = ["block", "warn", "info"] as const;
-export type FindingSeverity = (typeof FINDING_SEVERITIES)[number];
+export { FINDING_SEVERITIES, groupFindings, rowKey } from "./finding-rows";
+export type { Finding, FindingRow, FindingSeverity } from "./finding-rows";
+import type { Finding, FindingSeverity } from "./finding-rows";
 export const FINDING_MESSAGE_MAX = 500;
 export const FINDING_RULE_MAX = 128;
 export const FINDING_SELECTOR_MAX = 1024;
 /** The `plugin` of findings pacer itself raises. A plugin with this id is never asked to check (check.ts), so the name cannot be taken over. */
 export const CORE_FINDING_SOURCE = "pacer";
-
-export interface Finding {
-  id: string; projectId: string; board: string; view: string;
-  /** The board's content hash the finding was made for. */
-  hash: string;
-  plugin: string; rule: string; severity: FindingSeverity;
-  /** Plain text, one line, at most 500 characters: the plugin's words are never markup. */
-  message: string;
-  selector?: string; viewport?: "phone" | "tablet" | "desktop"; theme?: "light" | "dark";
-}
 
 /** What a run decided for one finding, before it has an id. */
 export type FindingDraft = Omit<Finding, "id" | "projectId" | "board" | "view" | "hash">;
@@ -36,15 +27,17 @@ export function plainText(text: string, max: number, fallback: string): string {
   return line(text.replace(ESCAPES, ""), max) || fallback;
 }
 
-/** Stable across runs for the same finding on the same board; identical findings get distinct ids. */
+/** Stable across runs for the same finding on the same board. A finding a plugin gives twice is one finding. */
 export function withIds(projectId: string, view: string, board: string, hash: string, drafts: readonly FindingDraft[]): Finding[] {
-  const seen = new Map<string, number>();
-  return drafts.map(d => {
+  const seen = new Set<string>();
+  const out: Finding[] = [];
+  for (const d of drafts) {
     const base = JSON.stringify([projectId, view, board, d.plugin, d.rule, d.severity, d.message, d.selector ?? "", d.viewport ?? "", d.theme ?? ""]);
-    const n = seen.get(base) ?? 0;
-    seen.set(base, n + 1);
-    return { ...d, id: `fnd_${createHash("sha256").update(`${base}\0${n}`).digest("hex").slice(0, 12)}`, projectId, board, view, hash };
-  });
+    if (seen.has(base)) continue;
+    seen.add(base);
+    out.push({ ...d, id: `fnd_${createHash("sha256").update(`${base}\0${0}`).digest("hex").slice(0, 12)}`, projectId, board, view, hash });
+  }
+  return out;
 }
 
 type Row = {
@@ -79,16 +72,17 @@ export function replaceFindings(ctx: Ctx, projectId: string, view: string, board
 /**
  * Drops the findings, check record and override of one board in one view; of a board in every view when no view is
  * given; or of a whole project. A board can be gone from one view (a task's copy was accepted or put back) while the
- * base board stays, so the caller names the view it lost. Returns the boards that had findings.
+ * base board stays, so the caller names the view it lost. `keepOverrides` leaves the person's overrides: they are bound
+ * to content, so they hold again if the same content is checked later (the kind was turned off and on). Returns the boards that had findings.
  */
-export function forgetFindings(ctx: Ctx, projectId: string, board?: string, view?: string): { view: string; board: string }[] {
+export function forgetFindings(ctx: Ctx, projectId: string, board?: string, view?: string, o: { keepOverrides?: boolean } = {}): { view: string; board: string }[] {
   const db = canvasDatabase(ctx);
   return db.transaction(() => {
     const had = db.query<{ view: string; board: string }, [string]>("SELECT DISTINCT view, board FROM canvas_findings WHERE project_id = ?").all(projectId)
       .filter(r => (board === undefined || r.board === board) && (view === undefined || r.view === view));
     const where = ["project_id = ?", ...(board === undefined ? [] : ["board = ?"]), ...(view === undefined ? [] : ["view = ?"])].join(" AND ");
     const args = [projectId, ...(board === undefined ? [] : [board]), ...(view === undefined ? [] : [view])];
-    for (const table of ["canvas_findings", "canvas_checks", "canvas_finding_overrides"]) db.query(`DELETE FROM ${table} WHERE ${where}`).run(...args);
+    for (const table of o.keepOverrides ? ["canvas_findings", "canvas_checks"] : ["canvas_findings", "canvas_checks", "canvas_finding_overrides"]) db.query(`DELETE FROM ${table} WHERE ${where}`).run(...args);
     return had;
   }).immediate();
 }
@@ -159,7 +153,7 @@ export function setChecksApply(ctx: Ctx, projectId: string, applies: boolean): v
 }
 
 /**
- * What a scan needs to show a board's status: the blocking findings open for the board's current content (none once a
+ * What a scan needs to show a board's status: the blocking findings open for the board's current content, counted as rows (a finding in both themes is one; none once a
  * person overrode exactly this content), and whether the board waits for a check. Read once per scan; `keyOf` is the
  * report key of a board as it is now and is only asked for boards that were checked.
  */
@@ -180,7 +174,7 @@ export function readGate(ctx: Ctx, projectId: string, keyOf: (view: string, file
   };
   const blocks = new Map<string, number>();
   for (const r of db.query<{ view: string; board: string; hash: string; n: number }, [string]>(
-    "SELECT view, board, hash, COUNT(*) AS n FROM canvas_findings WHERE project_id = ? AND severity = 'block' GROUP BY view, board, hash").all(projectId))
+    "SELECT view, board, hash, COUNT(DISTINCT json_array(plugin, rule, message, COALESCE(selector, ''), COALESCE(viewport, ''))) AS n FROM canvas_findings WHERE project_id = ? AND severity = 'block' GROUP BY view, board, hash").all(projectId))
     blocks.set(JSON.stringify([r.view, r.board, r.hash]), r.n);
   if (!blocks.size) return { open: () => 0, unchecked };
   const overridden = new Set(db.query<{ view: string; board: string; key: string }, [string]>("SELECT view, board, key FROM canvas_finding_overrides WHERE project_id = ?").all(projectId).map(r => JSON.stringify([r.view, r.board, r.key])));

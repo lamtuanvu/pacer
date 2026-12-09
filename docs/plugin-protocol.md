@@ -30,6 +30,8 @@ Protocol 1.13.0 adds four contributions for plugin tools, commands, canvas check
 
 Protocol 1.13.0 also adds the `fs.tree` capability: the host may grant one call up to 8 directory trees, each `read` or `read-write`. `capability.fs.tree.roots` names them, and `list`, `read` and `write` take a tree's handle and a path inside it. A handle works only for the call it was granted to. Paths are relative, at most 1024 bytes and 32 levels; links are never followed; `.git` and other version-control folders, hard-linked files and special files are refused. A call without trees gets `capability_denied`. This limits what the host does for the plugin; the plugin process itself is not sandboxed.
 
+Protocol 1.13.0 also adds the `canvas.projects` capability, which a manifest declares together with `fs.tree`. For one tool or command call the host then grants the registered design-canvas project folders, read and write, as directory trees named `project-<id>`, and the design system sources those projects link, read only, as `source-<id>`; nothing else. An executor caller gets only the projects inside its own task's worktree. A `canvas.check` call to a plugin that declares `canvas.projects` gets read-only trees instead of the board file, the reports and the assets folder: `project` (the board's project folder), `source` (the design system source the project links, which must lie inside its repository, links followed; for a task's view, inside that task's worktree) and `reports` (a private copy of this board's layout reports, which the `reports` paths then name, removed when the call ends). Its `assetsPath` is null. The person turns this on once, with the canvas kind the plugin declares (`pacer canvas enable <kind>`).
+
 Peers explicitly negotiate `chunkedResults` in hello features. For a large usage result, the plugin sends sequential `$/resultChunk` requests containing the original numeric request id, contiguous byte offset and at most 256 KiB of base64 JSON bytes, with the original call metadata. It waits for each `{ bytes }` acknowledgement, then replies to the original request with `{ _chunkedResult: { bytes } }`. The host resolves only after exact-length complete JSON assembly under the original authority/deadline. Legacy peers keep ordinary replies; chunks never renew authority.
 
 Only a host-issued `hostRunner.stream` call may keep its request open without a whole-call deadline. Its owner signal and exact provider generation revoke it; each directional frame has a five-second acknowledgement deadline. The plugin emits one `$/progress` event with the original numeric request id and a bounded stream frame, then calls `$/streamAck` with the original call metadata. The host acknowledges only after consuming the frame. For viewer input, the host sends one `$/streamInput` notification, then waits for the plugin's `$/streamInputAck` after the brokered SSH write. Each direction has its own sequence starting at zero and one unacknowledged 64 KiB frame. Other progress callbacks keep their fire-and-forget behavior; other hostRunner methods retain finite deadlines. Open streams run in their own small pool and never hold the registry's shared call slots; when that pool is full the host refuses a new stream with `plugin_unavailable`.
@@ -427,7 +429,8 @@ SDKs: `@pacer/plugin` (TypeScript) and `pacer-plugin` (Rust).
               "hosts",
               "orca",
               "assistant.tool",
-              "fs.tree"
+              "fs.tree",
+              "canvas.projects"
             ]
           },
           "scopes": {
@@ -641,7 +644,7 @@ SDKs: `@pacer/plugin` (TypeScript) and `pacer-plugin` (Rust).
 }
 ```
 
-Extension points: `diagnostic`, `agentSession`, `observation`, `decision`, `ui`, `assistant`, `pairing`, `usage`, `classifier`, `notifier`, `endpoint`, `planner`, `policy`, `hostRunner`, `remoteCaller`, `executor`, `workflow`, `mcpTools`, `commands`, `canvasCheck`, `agentSkill` (every plugin serves `diagnostic`). Capabilities: `tasks.read`, `events.subscribe`, `process.spawn`, `fs.read`, `net.http`, `secrets.resolve`, `config.get`, `entitlement.report`, `log`, `identity.sign`, `net.p2p`, `fs.write`, `worktree`, `usage.state`, `hosts`, `orca`, `assistant.tool`, `fs.tree`.
+Extension points: `diagnostic`, `agentSession`, `observation`, `decision`, `ui`, `assistant`, `pairing`, `usage`, `classifier`, `notifier`, `endpoint`, `planner`, `policy`, `hostRunner`, `remoteCaller`, `executor`, `workflow`, `mcpTools`, `commands`, `canvasCheck`, `agentSkill` (every plugin serves `diagnostic`). Capabilities: `tasks.read`, `events.subscribe`, `process.spawn`, `fs.read`, `net.http`, `secrets.resolve`, `config.get`, `entitlement.report`, `log`, `identity.sign`, `net.p2p`, `fs.write`, `worktree`, `usage.state`, `hosts`, `orca`, `assistant.tool`, `fs.tree`, `canvas.projects`.
 
 A manifest with `contributes.pairing` declares the `net.p2p` capability and sets `host` to `>=1.5.0`. `net.p2p` is declarative on the subprocess transport: it is granted and recorded like any capability, but it has no host methods yet.
 
@@ -1941,7 +1944,8 @@ Params:
                   "hosts",
                   "orca",
                   "assistant.tool",
-                  "fs.tree"
+                  "fs.tree",
+                  "canvas.projects"
                 ]
               },
               "scopes": {
@@ -2027,7 +2031,8 @@ Params:
           "hosts",
           "orca",
           "assistant.tool",
-          "fs.tree"
+          "fs.tree",
+          "canvas.projects"
         ]
       }
     }
@@ -8340,7 +8345,7 @@ Result:
 
 ### `canvas.check`
 
-Check one canvas board. The host passes the board file, the shared assets folder and the layout reports it has; the plugin returns at most 200 findings. A late, failing or malformed check yields one `info` finding and never blocks the canvas; a `block` finding keeps the board from `ready` until the content changes or a person overrides it. The call may read only the board file, the reports it was given and the assets folder, for that call.
+Check one canvas board. The host passes the board file, the shared assets folder and the layout reports it has; the plugin returns at most 200 findings. A late, failing or malformed check yields one `info` finding and never blocks the canvas; a `block` finding keeps the board from `ready` until the content changes or a person overrides it. The call may read only the board file, the reports it was given and the assets folder, for that call. A plugin that declares `canvas.projects` (with `fs.tree`) gets instead three read-only trees for that call: `project` (the board's project folder), `source` (the design system source the project links, only when it lies inside the project's repository) and `reports` (a private copy of the layout reports, whose `path` values name the copies); its `assetsPath` is null.
 
 Deadline: 10000 ms.
 

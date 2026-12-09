@@ -35,6 +35,8 @@ export interface FrameBridge {
   /** The next or previous element in reading order; null past the last one, undefined no answer. */
   step(from: string | null, by: 1 | -1): Promise<ElementHit | null | undefined>;
   locate(anchors: { key: string; anchor: Anchor }[]): void;
+  /** Outlines one element of the board, named by its selector; null clears it. */
+  highlight(selector: string | null): void;
   /** The board's computed layout, one at a time; undefined when it did not give a valid one. A board may never answer: the caller keeps the time and calls `close`. */
   report(): Promise<Pick<LayoutReport, "truncated" | "elements"> | undefined>;
   close(): void;
@@ -117,6 +119,7 @@ export function connectFrame(iframe: HTMLIFrameElement, on: FrameEvents, now: ()
       report = { id, seq: 0, elements, done(truncated) { report = null; answer(truncated === undefined ? undefined : { truncated, elements }); } };
       post({ t: "report", id });
     }),
+    highlight(selector) { post({ t: "highlight", selector }); },
     locate(anchors) {
       if (!port) return;
       for (let i = 0; i < anchors.length; i += LOCATE_MAX) {

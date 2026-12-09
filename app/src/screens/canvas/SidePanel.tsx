@@ -1,23 +1,28 @@
 /** The canvas panel: the board list with the selected board's status, and the selected board's revisions. */
-import type { Ref } from "preact";
+import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";
 import { Checkbox } from "../../ds/Controls";
+import type { Finding } from "../../../../src/canvas/finding-rows";
+import type { SystemView } from "../../data/canvas";
 import { PanelTabs } from "../../ds/PanelTabs";
-import { SegmentedControl, SelectableRow } from "../../ds/Patterns";
+import { SelectableRow } from "../../ds/Patterns";
 import { Pill } from "../../ds/Pill";
 import { ago } from "../../../../src/view-model/time";
 import type { BoardState } from "../../../../src/canvas/scan";
-import { BOARD_STATUSES, type BoardStatus } from "../../../../src/canvas/schema";
+import type { BoardStatus } from "../../../../src/canvas/schema";
 import type { RevisionRow } from "../../../../src/canvas/store";
 import { authorLabel, originWords, PROBLEM_WORDS, STATUS_WORDS } from "./BoardFrame";
+import { BoardStatusBlock, FindingsPanel } from "./FindingsPanel";
+import { countsOf, isUnverified } from "./findings-model";
+import { SystemPanel } from "./SystemPanel";
 import { sectionTitle } from "./canvas-layout";
 import { ThreadPanel } from "./ThreadPanel";
 import type { Comments } from "./use-comments";
 import { boardKeyOf } from "./CanvasStage";
 
-export type CanvasPanelTab = "boards" | "revisions" | "comments";
+export type CanvasPanelTab = "boards" | "findings" | "system" | "revisions" | "comments";
 /** A revision with its 1-based number (oldest first) for display. */
 export type NumberedRevision = RevisionRow & { n: number };
 
@@ -75,8 +80,13 @@ export function lastChangeWords(r: Pick<RevisionRow, "author" | "at">, now = now
   return `Last change ${when} by ${authorLabel(r.author)}`;
 }
 
-function SelectedBoard({ board, revisions, onStatus, onShowRevisions, busy }: {
-  board: BoardState; revisions: NumberedRevision[] | null; onStatus: (status: BoardStatus) => void; onShowRevisions: () => void; busy: boolean;
+/** What the Findings and status controls need about the selected board. */
+export interface StatusProps {
+  human: boolean; message: string | null; onOverride: () => void;
+}
+
+function SelectedBoard({ board, revisions, findings, onStatus, onShowRevisions, busy, status: st }: {
+  board: BoardState; revisions: NumberedRevision[] | null; findings: Finding[]; onStatus: (status: BoardStatus) => void; onShowRevisions: () => void; busy: boolean; status: StatusProps;
 }) {
   const revisionCount = revisions?.length ?? null, latest = revisions?.at(-1);
   return <section className="cv-selected" aria-labelledby="cv-selected-title">
@@ -87,12 +97,8 @@ function SelectedBoard({ board, revisions, onStatus, onShowRevisions, busy }: {
       {latest && <span className="cv-cap">{lastChangeWords(latest)}</span>}
       {board.incoming && <span className="cv-cap">Incoming from {originWords(board)}. It reaches the base view when {board.view.startsWith("task:") ? "its task's" : "that checkout's"} changes are merged.</span>}
     </div>
-    {!board.incoming && <div className="cv-selected__status">
-      <span className="cv-label" id="cv-status-label">Status</span>
-      <SegmentedControl label="Status" value={board.status} disabled={busy} onChange={value => onStatus(value as BoardStatus)}
-        options={BOARD_STATUSES.map(s => ({ value: s, label: STATUS_WORDS[s].label }))} />
-      <span className="cv-cap">Agents can set Draft and Ready. Only you can approve.</span>
-    </div>}
+    {!board.incoming && <BoardStatusBlock board={board} title={false} blocking={countsOf(findings).open} unverified={isUnverified(findings)} human={st.human} busy={busy}
+      message={st.message} onStatus={onStatus} onOverride={st.onOverride} />}
     <div><Button size="sm" onClick={onShowRevisions}>Show revisions</Button></div>
   </section>;
 }
@@ -142,7 +148,7 @@ function Revisions({ board, revisions, error, onCompare, onRestore, busy, compar
   </div>;
 }
 
-export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onTab, revisions, revisionsError, onStatus, onCompare, onRestore, busy, compareRef, comments }: {
+export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onTab, revisions, revisionsError, onStatus, onCompare, onRestore, busy, compareRef, comments, design, findings, findingsError, status, onHighlight, onRegenerate, say, system, checksNote }: {
   comments: Comments; boards: BoardState[]; sections: Map<string, string>; selected: BoardState | null; onSelect: (key: string) => void;
   tab: CanvasPanelTab; onTab: (tab: CanvasPanelTab) => void;
   revisions: NumberedRevision[] | null; revisionsError: string | null;
@@ -152,23 +158,40 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
   busy: boolean;
   /** The "Compare selected" button, so closing a compare can return focus to it. */
   compareRef?: Ref<HTMLButtonElement>;
+  /** A check kind is on and covers this project: the Findings and System tabs show. */
+  design: boolean;
+  /** A kind is on but this project names none it serves: the panel says checks do not apply. */
+  checksNote?: boolean;
+  /** The findings made for the selected board's current content. */
+  findings: Finding[];
+  findingsError: string | null;
+  status: StatusProps;
+  onHighlight: (boardKey: string, selector: string | null) => void;
+  onRegenerate: (plugin: string) => Promise<void>;
+  say: (words: string) => void;
+  system: { projectId: string; rev: number; read: () => Promise<SystemView | null>; create: () => Promise<void>; previewBase: string; origin: string };
 }) {
   const key = selected ? boardKeyOf(selected) : null;
+  const tabs = [{ id: "boards", label: "Boards", badge: boards.length, badgeLabel: ["board", "boards"] as const },
+    ...(design ? [{ id: "findings", label: "Findings", badge: findings.length, badgeLabel: ["finding", "findings"] as const }, { id: "system", label: "System" }] : []),
+    { id: "revisions", label: "Revisions" },
+    ...(comments.enabled ? [{ id: "comments", label: "Comments", badge: comments.threads.filter(t => t.state !== "resolved").length, badgeLabel: ["open comment", "open comments"] as const }] : [])];
+  const panel = (id: CanvasPanelTab, body: ComponentChildren) => <div id={`cv-panel-${id}-panel`} role="tabpanel" aria-labelledby={`cv-panel-${id}-tab`} className="cv-panel__body">{body}</div>;
   return <div className="cv-panel">
-    <PanelTabs id="cv-panel" label="Canvas panel" value={tab} onChange={t => onTab(t as CanvasPanelTab)}
-      tabs={[{ id: "boards", label: "Boards", badge: boards.length, badgeLabel: ["board", "boards"] }, { id: "revisions", label: "Revisions" },
-        ...(comments.enabled ? [{ id: "comments", label: "Comments", badge: comments.threads.filter(t => t.state !== "resolved").length, badgeLabel: ["open comment", "open comments"] as const }] : [])]} />
+    <PanelTabs id="cv-panel" label="Canvas panel" compact value={tab} onChange={t => onTab(t as CanvasPanelTab)} tabs={tabs} />
     {tab === "boards"
-      ? <div id="cv-panel-boards-panel" role="tabpanel" aria-labelledby="cv-panel-boards-tab" className="cv-panel__body">
+      ? panel("boards", <>
         <BoardList boards={boards} sections={sections} selected={key} onSelect={onSelect} />
-        {selected && <SelectedBoard board={selected} revisions={revisions} onStatus={onStatus} onShowRevisions={() => onTab("revisions")} busy={busy} />}
-      </div>
-      : tab === "comments" ? <div id="cv-panel-comments-panel" role="tabpanel" aria-labelledby="cv-panel-comments-tab" className="cv-panel__body">
-        <ThreadPanel comments={comments} boards={boards} selected={selected} revisions={revisions} onCompare={onCompare} />
-      </div>
-      : <div id="cv-panel-revisions-panel" role="tabpanel" aria-labelledby="cv-panel-revisions-tab" className="cv-panel__body">
-        {selected ? <Revisions board={selected} revisions={revisions} error={revisionsError} onCompare={onCompare} onRestore={onRestore} busy={busy} compareRef={compareRef} />
-          : <p className="cv-cap">Select a board to see its revisions.</p>}
-      </div>}
+        {checksNote && <p className="cv-cap cv-pad" data-checks-note="">Checks don't apply to this project. Its canvas.json names no kind that a check plugin serves.</p>}
+        {selected && <SelectedBoard board={selected} revisions={revisions} findings={findings} onStatus={onStatus} onShowRevisions={() => onTab("revisions")} busy={busy} status={status} />}
+      </>)
+      : tab === "findings" && design ? panel("findings", selected && key
+        ? <FindingsPanel board={selected} boardKey={key} findings={findings} error={findingsError} onHighlight={onHighlight} human={status.human} busy={busy} message={status.message}
+          onStatus={onStatus} onOverride={status.onOverride} onRegenerate={onRegenerate} say={say} />
+        : <p className="cv-cap cv-pad">Select a board to see what the checks found.</p>)
+      : tab === "system" && design ? panel("system", <SystemPanel {...system} say={say} />)
+      : tab === "comments" ? panel("comments", <ThreadPanel comments={comments} boards={boards} selected={selected} revisions={revisions} onCompare={onCompare} />)
+      : panel("revisions", selected ? <Revisions board={selected} revisions={revisions} error={revisionsError} onCompare={onCompare} onRestore={onRestore} busy={busy} compareRef={compareRef} />
+        : <p className="cv-cap">Select a board to see its revisions.</p>)}
   </div>;
 }

@@ -77,7 +77,7 @@ export type CanvasFindingWire = z.infer<typeof canvasFinding>;
 
 export const CANVAS_CHECK_METHODS: Record<string, MethodDef> = {
   "canvas.check": {
-    description: "Check one canvas board. The host passes the board file, the shared assets folder and the layout reports it has; the plugin returns at most 200 findings. A late, failing or malformed check yields one `info` finding and never blocks the canvas; a `block` finding keeps the board from `ready` until the content changes or a person overrides it. The call may read only the board file, the reports it was given and the assets folder, for that call.",
+    description: "Check one canvas board. The host passes the board file, the shared assets folder and the layout reports it has; the plugin returns at most 200 findings. A late, failing or malformed check yields one `info` finding and never blocks the canvas; a `block` finding keeps the board from `ready` until the content changes or a person overrides it. The call may read only the board file, the reports it was given and the assets folder, for that call. A plugin that declares `canvas.projects` (with `fs.tree`) gets instead three read-only trees for that call: `project` (the board's project folder), `source` (the design system source the project links, only when it lies inside the project's repository) and `reports` (a private copy of the layout reports, whose `path` values name the copies); its `assetsPath` is null.",
     params: canvasCheckParams, result: canvasCheckResult, deadlineMs: CANVAS_CHECK_DEADLINE_MS,
   },
 };

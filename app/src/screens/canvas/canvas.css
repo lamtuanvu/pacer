@@ -165,6 +165,89 @@
 .cv-compare__caption { position: static; margin: 0; }
 .cv-compare .cv-frame { pointer-events: auto; }
 
+/* Findings, status, system and enable (boards CanvasFindings, CanvasSystem, CanvasEnable) */
+.cv-board__finding { flex-shrink: 0; max-width: 50%; }
+.cv-board__finding .pc-pill { max-width: 100%; }
+.cv-pad { padding: var(--space-2\.5) var(--space-3\.5) 0; }
+.cv-notice { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2) var(--space-2\.5); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-page); }
+.cv-notice svg { margin-top: var(--space-half); }
+.cv-notice__text { display: flex; flex-direction: column; gap: var(--space-half); min-width: 0; overflow-wrap: anywhere; }
+.cv-notice--warn { background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn-fg); }
+.cv-notice--bad { background: var(--bad-bg); border-color: var(--bad-line); color: var(--bad-fg); }
+.cv-notice--info { background: var(--info-bg); border-color: var(--line); color: var(--info-fg); }
+.cv-notice--wide { margin: var(--space-1) var(--space-2\.5) var(--space-1\.5); }
+.cv-notice--bar { margin: var(--space-2\.5) var(--space-3); }
+
+/* Status block: the control, why it did not save, and the override, together. */
+.cv-status { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-2); }
+.cv-status__head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.cv-status__row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.cv-status .pc-btn { min-height: var(--size-44); max-width: 100%; white-space: normal; text-align: left; justify-content: flex-start; }
+.cv-override { gap: var(--space-2); }
+
+.cv-findings { display: flex; flex-direction: column; flex-grow: 1; min-height: 0; }
+.cv-fsum { display: flex; flex-direction: column; gap: var(--space-half); padding: var(--space-2\.5) var(--space-3\.5) var(--space-1); }
+.cv-fgroup { display: flex; flex-direction: column; gap: var(--space-1\.5); padding: var(--space-1\.5) var(--space-2\.5); }
+.cv-fgroup__head { display: flex; align-items: center; gap: var(--space-1\.5); padding: var(--space-half) var(--space-1); }
+.cv-fitem { display: flex; flex-direction: column; gap: var(--space-1\.5); }
+.cv-finding { align-items: flex-start; font-weight: var(--type-body-weight); min-height: var(--size-44); padding: var(--space-2) var(--space-2\.5); background: var(--surface-page); }
+.cv-finding[aria-pressed="true"] { border: var(--stroke-focus) solid var(--ink); background: var(--surface-card); }
+.cv-finding--plain { display: flex; border: 1px solid var(--line); border-radius: var(--radius-md); box-sizing: border-box; width: 100%; }
+.cv-finding__text { display: flex; flex-direction: column; gap: var(--space-half); min-width: 0; flex-grow: 1; }
+.cv-finding__top { display: flex; align-items: center; gap: var(--space-1\.5); flex-wrap: wrap; }
+.cv-finding__message { overflow-wrap: anywhere; }
+.cv-finding__selector { color: var(--ink-secondary); overflow-wrap: anywhere; }
+.cv-on { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); }
+/* The panel may sit outside .cv (the shell's right slot), so glyphs carry their own sizing. */
+.cv-glyph.cv-glyph { width: var(--size-16); height: var(--size-16); fill: none; stroke: currentColor; stroke-width: var(--stroke-icon); stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.pc-pill .cv-glyph.cv-glyph, .cv-on .cv-glyph.cv-glyph { width: var(--size-12); height: var(--size-12); }
+.cv-fact { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1\.5); padding: var(--space-2) var(--space-2\.5); border: 1px solid var(--warn-line); border-radius: var(--radius-md); background: var(--warn-bg); color: var(--warn-fg); }
+.cv-fact .cv-cap { color: var(--warn-fg); }
+.cv-regen { min-height: var(--size-44); }
+/* The status block stays in reach at the foot of the Findings list (the comments rule against a sticky send bar is about the thread list). */
+.cv-findings > .cv-status { margin-top: auto; bottom: 0; position: sticky; padding: var(--space-3) var(--space-3\.5); border-top: 1px solid var(--line); background: var(--surface-card); }
+
+/* System */
+.cv-system { display: flex; flex-direction: column; }
+.cv-system__head { display: flex; flex-direction: column; gap: var(--space-half); padding: var(--space-2\.5) var(--space-3\.5) var(--space-1\.5); border-bottom: 1px solid var(--line); }
+.cv-tokens { display: flex; flex-direction: column; gap: var(--space-1\.5); padding: var(--space-2\.5) var(--space-3\.5) var(--space-1); }
+.cv-tokens__list { list-style: none; margin: 0; padding: 0; }
+.cv-token { display: flex; align-items: center; gap: var(--space-2\.5); min-height: var(--size-44); padding: var(--space-1) 0; border-bottom: 1px solid var(--line); }
+.cv-token:last-child { border-bottom: 0; }
+.cv-token__name { display: flex; flex-direction: column; min-width: 0; flex-grow: 1; overflow-wrap: anywhere; }
+.cv-token__value { display: flex; flex-direction: column; align-items: flex-end; text-align: right; flex-shrink: 0; max-width: 45%; overflow-wrap: anywhere; }
+.cv-sw.cv-sw { width: var(--size-32); height: var(--size-32); border-radius: var(--radius-sm); border: 1px solid var(--ink-secondary); flex-shrink: 0; box-sizing: border-box; overflow: hidden; }
+.cv-aa.cv-aa { width: var(--size-56); height: var(--size-40); flex-shrink: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px solid var(--ink-secondary); border-radius: var(--radius-sm); background: var(--surface-page); color: var(--ink); font-family: var(--font-sans); }
+.cv-aa.cv-aa { fill: currentColor; stroke: none; }
+.cv-aa text { font-family: var(--font-sans); }
+.cv-bar.cv-bar { width: var(--size-32); height: var(--size-12); fill: var(--ink-secondary); stroke: none; }
+.cv-sw rect { stroke: none; }
+.cv-components { display: flex; flex-direction: column; gap: var(--space-2\.5); padding: var(--space-2\.5) var(--space-2) var(--space-3); }
+.cv-cmp { display: flex; flex-direction: column; gap: var(--space-1\.5); padding: var(--space-2\.5) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-page); }
+/* The example keeps the project's own colours, whatever the app's theme. */
+.cv-cmp__frame { width: 100%; height: var(--size-120); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-card); color-scheme: light; }
+.cv-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2\.5); padding: var(--space-5) var(--space-3\.5); }
+.cv-empty__title { margin: 0; font-size: var(--type-sheet-title-size); line-height: var(--type-sheet-title-line); font-weight: var(--type-sheet-title-weight); }
+.cv-empty p { margin: 0; }
+.cv-empty .pc-btn { min-height: var(--size-44); }
+
+/* Enable */
+.cv-enable { display: flex; flex-direction: column; gap: var(--space-3); }
+.cv-enable p { margin: 0; }
+.cv-effects { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2\.5); }
+.cv-effect { display: flex; align-items: flex-start; gap: var(--space-2\.5); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-page); }
+.cv-effect__n { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: var(--size-24); height: var(--size-24); box-sizing: border-box; border: var(--stroke-focus) solid var(--ink); border-radius: var(--radius-full); font-weight: var(--type-label-weight); }
+.cv-effect__body { display: flex; flex-direction: column; gap: var(--space-1\.5); min-width: 0; }
+.cv-effect__cap { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-half); }
+.cv-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.cv-chip { padding: 0 var(--space-1\.5); border-radius: var(--radius-xs); background: var(--surface-lane); overflow-wrap: anywhere; }
+.cv-harness { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+.cv-harness code { flex: 1 1 var(--size-200); min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.cv-reach { display: flex; flex-direction: column; gap: var(--space-half); padding: var(--space-2) var(--space-2\.5); border-radius: var(--radius-sm); background: var(--surface-lane); }
+.cv-reach code { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.cv-enable__actions { display: flex; justify-content: flex-end; gap: var(--space-2); bottom: calc(-1 * var(--space-5)); position: sticky; padding: var(--space-2) 0 var(--space-5); background: var(--surface-page); }
+.cv-enable__actions .pc-btn { min-height: var(--size-44); }
+
 @media (max-width: 767px) {
   .cv-hint { display: none; }
   /* The page scrolls as one: nothing sticks over the list, and the Ask pacer button (also in Search) gives way. */
@@ -177,4 +260,8 @@
   .cv-compose__actions { flex-direction: column; align-items: stretch; }
   .cv-body { flex-direction: column; }
   .cv-inline-panel { width: auto; border-left: 0; border-top: 1px solid var(--line); }
+  .cv-findings > .cv-status { position: static; }
+  /* The actions follow the content on a phone, as drawn; the sheet itself scrolls. */
+  .cv-enable__actions { flex-direction: column-reverse; position: static; padding: 0; }
+  .cv-enable__actions .pc-btn { width: 100%; justify-content: center; }
 }

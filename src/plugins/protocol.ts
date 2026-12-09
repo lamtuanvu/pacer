@@ -62,7 +62,7 @@ export const PLUGIN_PROTOCOL_MAJOR = 1;
 export const EXTENSION_POINTS = ["diagnostic", "agentSession", "observation", "decision", "ui", "assistant", "pairing", "usage", "classifier", "notifier", "endpoint", "planner", "policy", "hostRunner", "remoteCaller", "executor", "workflow", "mcpTools", "commands", "canvasCheck", "agentSkill"] as const;
 export type ExtensionPoint = (typeof EXTENSION_POINTS)[number];
 
-export const CAPABILITIES = ["tasks.read", "events.subscribe", "process.spawn", "fs.read", "net.http", "secrets.resolve", "config.get", "entitlement.report", "log", "identity.sign", "net.p2p", "fs.write", "worktree", "usage.state", "hosts", "orca", "assistant.tool", "fs.tree"] as const;
+export const CAPABILITIES = ["tasks.read", "events.subscribe", "process.spawn", "fs.read", "net.http", "secrets.resolve", "config.get", "entitlement.report", "log", "identity.sign", "net.p2p", "fs.write", "worktree", "usage.state", "hosts", "orca", "assistant.tool", "fs.tree", "canvas.projects"] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 /** Extension points and capabilities added in 1.6.0; a manifest that uses one gates on that host. */
 export const M0_EXTENSION_POINTS = ["usage", "classifier", "notifier", "endpoint", "planner", "policy"] as const satisfies readonly ExtensionPoint[];
@@ -145,6 +145,10 @@ export const manifestSchema = z.object({
     ctx.addIssue({ code: "custom", path: ["host"], message: "a manifest with contributes.assistant.reply sets host to >=1.11.0" });
   if (m.capabilities.some(c => c.name === "fs.tree") && !hostFloorAtLeast(m.host, "1.13.0"))
     ctx.addIssue({ code: "custom", path: ["host"], message: "a manifest with the fs.tree capability sets host to >=1.13.0" });
+  if (m.capabilities.some(c => c.name === "canvas.projects") && !hostFloorAtLeast(m.host, "1.13.0"))
+    ctx.addIssue({ code: "custom", path: ["host"], message: "a manifest with the canvas.projects capability sets host to >=1.13.0" });
+  if (m.capabilities.some(c => c.name === "canvas.projects") && !m.capabilities.some(c => c.name === "fs.tree"))
+    ctx.addIssue({ code: "custom", path: ["capabilities"], message: "a manifest with the canvas.projects capability also declares fs.tree, through which the project folders are read and written" });
   if (m.contributes.workflow !== undefined && !hostFloorAtLeast(m.host, "1.12.0"))
     ctx.addIssue({ code: "custom", path: ["host"], message: "a manifest with contributes.workflow sets host to >=1.12.0" });
   if (!hostFloorAtLeast(m.host, "1.13.0"))

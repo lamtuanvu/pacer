@@ -551,7 +551,11 @@ button.pc-comment-pin{cursor:pointer}
 /* PanelTabs: compact tablist with a "+N" overflow menu. */
 .pc-panel-tabs{display:flex;align-items:center;gap:var(--space-1);min-width:0;border-bottom:1px solid var(--line)}
 .pc-panel-tabs__list{flex:1;min-width:0;overflow:hidden;border-bottom:0}
+/* As the panel boards draw them: compact padding, the count inline beside the label, a 44 px target. */
 .pc-panel-tabs__list .pc-btn{min-width:0}
+.pc-panel-tabs--compact .pc-panel-tabs__list .pc-btn{min-height:var(--size-44);padding:0 var(--space-1\.5);gap:var(--space-half);font-size:var(--type-caption-size)}
+.pc-panel-tabs--compact .pc-panel-tabs__list.pc-tabs,.pc-panel-tabs--compact .pc-panel-tabs__list .pc-tabs{gap:0}
+.pc-panel-tabs--compact .pc-panel-tabs__list .pc-count-badge{min-width:0;padding:0;background:transparent;color:var(--ink-secondary)}
 .pc-panel-tabs__label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pc-panel-tabs__more{position:relative;flex:none}
 .pc-panel-tabs__menu{position:absolute;top:calc(100% + var(--space-1));right:0;z-index:var(--layer-overlay);display:flex;flex-direction:column;min-width:var(--size-180);padding:var(--space-1);border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface-page);box-shadow:var(--shadow-popover)}
