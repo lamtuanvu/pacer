@@ -32,6 +32,11 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 - A failed desktop update can no longer leave the service unloaded or block later updates. On launch the app deletes what the old updater left behind under its own pacer home, which frees disk space: its transaction folders held full copies of the app.
 - `pacer service restart` now starts a service that is not loaded instead of failing.
+
+## [0.22.2] - 2026-12-09
+
+### Fixed
+
 - pacer no longer writes or reads the per-account Claude usage caches (`cache/claude-rate-limits*.json`), the remote Codex usage cache or the old usage store. The service deletes them at start, and every usage figure comes from the one reading per login under `usage/` ([ADR 0035](docs/decisions/0035-usage-ledger.md)). Each account shows "No usage figure" until its first report after the upgrade. The legacy `~/.claude/state/budget/claude.json` file is no longer a source.
 - An old usage figure now reads "Last reported 13d ago" on every screen instead of "Reading 13d old · refresh", which offered a refresh that Claude accounts never had. The Usage popover shows its refresh button only when an account has a source pacer can ask again, names who reported each figure ("Reported by Claude Code sessions", "Codex session logs", "Limits learned from failed runs"), and says when an account shares its login with another account.
 - Usage readings are read from the usage ledger everywhere, and each window is stored once ([design](docs/specs/2026-12-08-usage-ledger-design.md)). A usage source that fails to answer no longer turns a recent reading into "Historical usage" or makes the account an uncertain choice: the failure is reported beside the reading, which keeps its own age. The same window is no longer listed two or three times. A Claude Code session in a folder pacer does not list now shows the budget of the account signed in to the same login. An account with no reading reports `freshness: "unknown"` and `stale: false` (it was `"historical"` and `true`); `account.list` diagnostics add `owner` (`kind`, `shared`) and, for Claude accounts, `unlinkedOwners`.
