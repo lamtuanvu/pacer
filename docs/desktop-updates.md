@@ -152,11 +152,16 @@ it asks that service to pause running work, which the new service resumes. This
 is the same step after an update, a crash, a manual install or a takeover.
 
 If the install fails while the current service still answers, the app resumes the
-work it paused and keeps using that service. A notification says so the first
-time, and **Settings → Updates** shows the reason with **Try again**. The app tries
-again on its own, after 20 seconds for the first three failures, then every 5
-minutes, and pauses work only right before each try. **Try again** tries at once.
-When no service answers, the failure goes to the service failure page as above.
+work it paused and keeps using that service, even when it is older than the app.
+The first failure is a notification ("pacer couldn't move the service to this
+app's copy"), and **Settings → Updates** shows the same headline, the reason in
+plain words, the error under **Details**, and **Try again**. The app tries again on
+its own, after 20 seconds for the first three failures, then every 5 minutes, and
+pauses work only right before each try. **Try again** tries at once. If the app's
+own command-line tool is missing, it does not retry and says to reinstall pacer.
+If the current service is too old to use at all, or no service answers, the app
+shows the service failure page instead, with the reason, **Try again**, **Install
+the latest version** and **Download the latest version**.
 
 A service that answers but refuses sign-in for 30 seconds is registered again.
 Because that restarts running agents, the next such attempts wait 5, then 15, then

@@ -251,7 +251,7 @@ async fn count_session_work(session: &Session) -> (Option<usize>, Option<usize>)
 async fn perform_owned_service_restart(app: &AppHandle, cli: &Cli) {
     let Some(bundled) = bundled_binary() else {
         desktop_log!("pacer lifecycle: owned service restart failed: bundled pacer CLI is missing");
-        owned_install_failed(app, "the app's bundled pacer command is missing");
+        owned_install_failed(app, "the app's bundled pacer command is missing", true);
         crate::recovery(app, "starting");
         return;
     };
@@ -275,7 +275,7 @@ async fn perform_owned_service_restart(app: &AppHandle, cli: &Cli) {
         Err(error) => {
             desktop_log!("pacer lifecycle: owned service restart failed: {error}; keeping the current service and retrying after a wait");
             resume_paused_work().await;
-            owned_install_failed(app, &error);
+            owned_install_failed(app, &error, false);
             // The old service still answers: reconnect to it. Settings shows the failure.
             crate::recovery(app, "starting");
         }
@@ -284,10 +284,19 @@ async fn perform_owned_service_restart(app: &AppHandle, cli: &Cli) {
 
 /// Records a failed owned install and its wait (ADR 0034 service sync). The app keeps using
 /// the service that answers; Settings → Updates shows the reason with **Try again**, and the
-/// first failure of a run is also a notification.
-fn owned_install_failed(app: &AppHandle, error: &str) {
+/// first failure of a run is also a notification. A missing bundled CLI (`for_good`) is not
+/// retried: only reinstalling pacer fixes it.
+fn owned_install_failed(app: &AppHandle, error: &str, for_good: bool) {
     let shell = app.state::<Shell>();
-    let first = shell.owned_install.lock().unwrap().failed(std::time::Instant::now(), error);
+    let (first, reason) = {
+        let mut install = shell.owned_install.lock().unwrap();
+        let first = if for_good { install.failed_for_good(error) } else { install.failed(std::time::Instant::now(), error) };
+        match install.retry_in(std::time::Instant::now()) {
+            Some(seconds) => desktop_log!("pacer lifecycle: the next owned install tries in {seconds} s"),
+            None => desktop_log!("pacer lifecycle: no automatic owned install until pacer is reinstalled or Try again"),
+        }
+        (first, logic::owned_install_reason(&install))
+    };
     // The wait, not the once-per-launch mark, limits the next try (`watch_owned_install_retry`).
     shell.service_restart_attempted_pairs.lock().unwrap().clear();
     if first {
@@ -295,8 +304,8 @@ fn owned_install_failed(app: &AppHandle, error: &str) {
         crate::notify(
             app,
             crate::notifications::Notification {
-                title: "pacer couldn't move the service to the app".into(),
-                body: "pacer keeps using the current service and tries again. Settings › Updates shows why.".into(),
+                title: logic::OWNED_INSTALL_HEADLINE.into(),
+                body: reason.into(),
                 route: "#/settings/updates".into(),
                 actions: Vec::new(),
                 key: None,
@@ -339,7 +348,7 @@ async fn watch_owned_install_retry(app: &AppHandle, cli: &Cli, session: &Session
         let due = {
             let shell = app.state::<Shell>();
             let install = shell.owned_install.lock().unwrap();
-            install.failing() && install.waiting(std::time::Instant::now()).is_none()
+            install.failing() && !install.holds(std::time::Instant::now())
         };
         if !due {
             continue;
@@ -1198,8 +1207,8 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
         .contains(&(service_version.clone(), app_version.clone()));
     let (restart_decision, elsewhere) =
         owned_restart_decision(cli, session.service_version.as_deref(), job_state, already_attempted).await;
-    let waiting = app.state::<Shell>().owned_install.lock().unwrap().waiting(std::time::Instant::now()).is_some();
-    match logic::owned_install_gate(restart_decision, waiting) {
+    let held = app.state::<Shell>().owned_install.lock().unwrap().holds(std::time::Instant::now());
+    match logic::owned_install_gate(restart_decision, held) {
         logic::OwnedInstallGate::Install => {
             app.state::<Shell>()
                 .service_restart_attempted_pairs
@@ -1216,18 +1225,24 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
         // The last install failed: keep using this service until its wait ends.
         logic::OwnedInstallGate::Wait => {}
         logic::OwnedInstallGate::Nothing => {
-            // Converged some other way (a lifecycle install, a fix from a terminal): no failure to show.
-            let (wanted, _) = owned_restart_decision(cli, session.service_version.as_deref(), job_state, false).await;
-            if wanted != logic::ServiceRestartDecision::Restart {
-                app.state::<Shell>().owned_install.lock().unwrap().succeeded();
+            // Converged some other way (a lifecycle install, a fix from a terminal): no failure
+            // to show. Only decided again while a failure is on record.
+            if app.state::<Shell>().owned_install.lock().unwrap().failing() {
+                let (wanted, _) = owned_restart_decision(cli, session.service_version.as_deref(), job_state, false).await;
+                if wanted != logic::ServiceRestartDecision::Restart {
+                    app.state::<Shell>().owned_install.lock().unwrap().succeeded();
+                }
             }
         }
     }
     let accepted = app.state::<Shell>().old_service_ack.lock().unwrap().clone();
+    // While the install that would update an older service is failing, the app keeps using it
+    // and Settings shows the failure, instead of the outdated-service page.
+    let failing = app.state::<Shell>().owned_install.lock().unwrap().failing();
     let gate = logic::service_gate(
         env!("CARGO_PKG_VERSION"),
         session.service_version.as_deref(),
-        accepted.as_deref(),
+        logic::accepted_old_service(failing, session.service_version.as_deref(), accepted.as_deref()),
     );
     if gate != logic::ServiceGate::Open {
         let page = if gate == logic::ServiceGate::ExplainOlder {
@@ -2562,10 +2577,20 @@ pub async fn run(app: AppHandle) {
                                         lifecycle.connect_failed(clock.elapsed().as_secs());
                                     }
                                     let page = logic::recovery_page(&error);
-                                    crate::diagnostic_recovery(
-                                        &app,
-                                        &logic::diagnosis(page, None),
-                                    );
+                                    // A service too old to use while the install that would
+                                    // replace it is failing: say why, with Try again.
+                                    let failure = {
+                                        let shell = app.state::<Shell>();
+                                        let install = shell.owned_install.lock().unwrap();
+                                        logic::unusable_old_service_page(page, install.failing())
+                                            .then(|| logic::owned_install_reason(&install))
+                                    };
+                                    let mut detail = logic::diagnosis(page, None);
+                                    if let Some(reason) = failure {
+                                        detail = logic::diagnosis("stuck", None);
+                                        detail.error = Some(format!("{}. {reason}", logic::OWNED_INSTALL_HEADLINE));
+                                    }
+                                    crate::diagnostic_recovery(&app, &detail);
                                     break;
                                 }
                             }

@@ -184,10 +184,7 @@ fn desktop_update_connection(
         .is_some_and(|items| items.iter().any(|item| item == "service-takeover"));
     let mut result = logic::desktop_update_connection(takeover && supports_takeover);
     // A failed move of the service to the app, while the app keeps using the current one.
-    if let Some(notice) = logic::owned_install_notice(
-        &app.state::<Shell>().owned_install.lock().unwrap(),
-        std::time::Instant::now(),
-    ) {
+    if let Some(notice) = logic::owned_install_notice(&app.state::<Shell>().owned_install.lock().unwrap()) {
         result["serviceMove"] = notice;
     }
     if let (Some(user_home), Some(bundled), Ok(config)) = (

@@ -115,6 +115,8 @@ pub struct OwnedInstall {
     failures: u32,
     retry_at: Option<std::time::Instant>,
     error: Option<String>,
+    /// The failure cannot clear by trying again (the bundled CLI is missing).
+    reinstall: bool,
 }
 impl OwnedInstall {
     pub fn backoff(failures: u32) -> std::time::Duration {
@@ -127,22 +129,49 @@ impl OwnedInstall {
         self.error = Some(error.into());
         self.failures == 1
     }
+    /// A failure no retry can fix: no automatic retries until the user reinstalls pacer
+    /// (which restarts the app) or chooses Try again.
+    pub fn failed_for_good(&mut self, error: &str) -> bool {
+        self.failures = self.failures.saturating_add(1);
+        self.retry_at = None;
+        self.error = Some(error.into());
+        self.reinstall = true;
+        self.failures == 1
+    }
     pub fn succeeded(&mut self) {
         *self = Self::default();
     }
     /// "Try again": the next connection installs at once.
     pub fn retry_now(&mut self) {
         self.retry_at = None;
+        self.reinstall = false;
     }
-    /// The failure message while the next try waits, with the seconds left; `None` when an
-    /// install may run now.
-    pub fn waiting(&self, now: std::time::Instant) -> Option<(String, u64)> {
-        let retry_at = self.retry_at.filter(|at| *at > now)?;
-        Some((self.error.clone().unwrap_or_default(), retry_at.duration_since(now).as_secs().max(1)))
+    /// The last failure holds off the next install: its wait has not ended, or it needs a
+    /// reinstall.
+    pub fn holds(&self, now: std::time::Instant) -> bool {
+        self.reinstall || self.retry_at.is_some_and(|at| at > now)
+    }
+    /// Seconds until the next automatic try, for the log; `None` when none is scheduled.
+    pub fn retry_in(&self, now: std::time::Instant) -> Option<u64> {
+        self.retry_at.filter(|at| *at > now).map(|at| at.duration_since(now).as_secs().max(1))
     }
     /// A failure is on record and not yet followed by a successful install.
     pub fn failing(&self) -> bool {
         self.error.is_some()
+    }
+}
+
+/// The headline every surface uses for a failed owned install.
+pub const OWNED_INSTALL_HEADLINE: &str = "pacer couldn't move the service to this app's copy";
+
+/// Plain words for a failed owned install (UI-12). The raw error stays a detail.
+pub fn owned_install_reason(install: &OwnedInstall) -> &'static str {
+    if install.reinstall {
+        "This copy of pacer is missing its command-line tool. Reinstall pacer to fix it."
+    } else if install.error.as_deref().is_some_and(|error| error.contains("timed out")) {
+        "Registering the service with this app's copy took too long. pacer tries again automatically."
+    } else {
+        "The service couldn't be registered with this app's copy. pacer tries again automatically."
     }
 }
 
@@ -156,19 +185,37 @@ pub enum OwnedInstallGate {
     /// Nothing to install.
     Nothing,
 }
-pub fn owned_install_gate(decision: ServiceRestartDecision, waiting: bool) -> OwnedInstallGate {
-    match (decision, waiting) {
+pub fn owned_install_gate(decision: ServiceRestartDecision, held: bool) -> OwnedInstallGate {
+    match (decision, held) {
         (ServiceRestartDecision::Restart, true) => OwnedInstallGate::Wait,
         (ServiceRestartDecision::Restart, false) => OwnedInstallGate::Install,
         _ => OwnedInstallGate::Nothing,
     }
 }
 
-/// Settings' view of a failed owned install: the reason and the seconds until the next try.
-pub fn owned_install_notice(install: &OwnedInstall, now: std::time::Instant) -> Option<serde_json::Value> {
-    let error = install.error.as_deref()?;
-    let retry_in = install.waiting(now).map_or(0, |(_, wait)| wait);
-    Some(serde_json::json!({ "error": error, "retryIn": retry_in }))
+/// Settings' view of a failed owned install: plain words, the raw error as a detail, and
+/// whether only a reinstall helps. Static: no countdown to re-announce (UI-2).
+pub fn owned_install_notice(install: &OwnedInstall) -> Option<serde_json::Value> {
+    let detail = install.error.as_deref()?;
+    Some(serde_json::json!({
+        "title": OWNED_INSTALL_HEADLINE,
+        "reason": owned_install_reason(install),
+        "detail": detail,
+        "reinstall": install.reinstall,
+    }))
+}
+
+/// The old service cannot be used at all (an older protocol) while the owned install that
+/// would replace it is failing: the failure page shows why, with **Try again**, instead.
+pub fn unusable_old_service_page(page: &str, owned_install_failing: bool) -> bool {
+    owned_install_failing && matches!(page, "oldService" | "protocol")
+}
+
+/// An app newer than its service, while the owned install that would update the service is
+/// failing, keeps using that service as if the user chose to: the app stays usable and
+/// Settings shows the failure. Otherwise the user's own choice stands.
+pub fn accepted_old_service<'a>(owned_install_failing: bool, live: Option<&'a str>, accepted: Option<&'a str>) -> Option<&'a str> {
+    if owned_install_failing { live } else { accepted }
 }
 
 /// A process's executable path, for the event replay identity. `None` when unknown.
@@ -3903,25 +3950,61 @@ mod desktop_connection_tests {
         use std::time::{Duration, Instant};
         let now = Instant::now();
         let mut install = OwnedInstall::default();
-        assert_eq!(install.waiting(now), None);
+        assert!(!install.holds(now));
         assert!(!install.failing());
         assert!(install.failed(now, "pacer service install failed (exit status: 1)"), "the first failure notifies");
-        let (error, wait) = install.waiting(now).unwrap();
-        assert_eq!((error.as_str(), wait), ("pacer service install failed (exit status: 1)", 20));
-        assert!(install.waiting(now + Duration::from_secs(20)).is_none(), "due again after 20 s");
+        assert!(install.holds(now));
+        assert_eq!(install.retry_in(now), Some(20));
+        assert!(!install.holds(now + Duration::from_secs(20)), "due again after 20 s");
         for _ in 0..3 {
             assert!(!install.failed(now, "x"));
         }
-        assert_eq!(install.waiting(now).unwrap().1, 300, "five minutes after three failures");
+        assert_eq!(install.retry_in(now), Some(300), "five minutes after three failures");
         install.retry_now();
-        assert!(install.waiting(now).is_none());
+        assert!(!install.holds(now));
         assert!(install.failing());
         install.succeeded();
         assert!(!install.failing());
         assert_eq!(classify_connect_error("owned-service-restart-ready", true), ConnectErrorKind::ServiceMove);
-        assert!(owned_install_notice(&install, now).is_none(), "nothing to show after a success");
-        install.failed(now, "disk full");
-        assert_eq!(owned_install_notice(&install, now), Some(serde_json::json!({"error":"disk full","retryIn":20})));
+    }
+
+    #[test]
+    fn the_notice_uses_plain_words_and_keeps_the_raw_error_as_a_detail() {
+        let now = std::time::Instant::now();
+        let mut install = OwnedInstall::default();
+        assert!(owned_install_notice(&install).is_none(), "nothing to show after a success");
+        install.failed(now, "pacer service install failed (exit status: 1)");
+        let notice = owned_install_notice(&install).unwrap();
+        assert_eq!(notice["title"], OWNED_INSTALL_HEADLINE);
+        assert_eq!(notice["reason"], "The service couldn't be registered with this app's copy. pacer tries again automatically.");
+        assert_eq!(notice["detail"], "pacer service install failed (exit status: 1)");
+        assert_eq!(notice["reinstall"], false);
+        assert!(notice.get("retryIn").is_none(), "no countdown to re-announce");
+        install.failed(now, "CLI timed out");
+        assert!(owned_install_reason(&install).contains("took too long"));
+        // A missing bundled CLI cannot clear by retrying: no automatic retries, say to reinstall.
+        let mut missing = OwnedInstall::default();
+        assert!(missing.failed_for_good("the app's bundled pacer command is missing"));
+        assert!(missing.holds(now + std::time::Duration::from_secs(3600)));
+        assert_eq!(missing.retry_in(now), None);
+        assert!(owned_install_reason(&missing).contains("Reinstall pacer"));
+        assert_eq!(owned_install_notice(&missing).unwrap()["reinstall"], true);
+        missing.retry_now();
+        assert!(!missing.holds(now));
+    }
+
+    #[test]
+    fn a_failing_owned_install_keeps_an_older_service_usable() {
+        // S5: the usual case is an app newer than its service. While the install that would
+        // update it is failing, the app keeps using it instead of the outdated-service page.
+        assert_eq!(service_gate("1.1.0", Some("1.0.0"), accepted_old_service(false, Some("1.0.0"), None)), ServiceGate::ExplainOlder);
+        assert_eq!(service_gate("1.1.0", Some("1.0.0"), accepted_old_service(true, Some("1.0.0"), None)), ServiceGate::Open);
+        assert_eq!(accepted_old_service(false, Some("1.0.0"), Some("0.9.0")), Some("0.9.0"));
+        // A service too old to use at all shows the failure instead of the protocol pages.
+        assert!(unusable_old_service_page("oldService", true));
+        assert!(unusable_old_service_page("protocol", true));
+        assert!(!unusable_old_service_page("oldService", false));
+        assert!(!unusable_old_service_page("starting", true));
     }
 
     #[test]

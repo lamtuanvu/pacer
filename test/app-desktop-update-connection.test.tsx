@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToString } from "preact-render-to-string";
 import { openDesktopTakeover, readDesktopUpdateConnection, retryServiceMove } from "../app/src/data/desktop";
-import { DesktopUpdateConnection, ServiceMoveNotice, reviewServiceReplacement, serviceMoveWait } from "../app/src/screens/settings/DesktopUpdateConnection";
+import { DesktopUpdateConnection, ServiceMoveNotice, reviewServiceReplacement } from "../app/src/screens/settings/DesktopUpdateConnection";
 import { desktopConnectionView } from "../src/view-model/updates";
 
 test("native update connection is read independently of the service snapshot", async () => {
@@ -90,22 +90,33 @@ test("handshake and future reasons or error kinds degrade without losing the vie
   await expect(read({ state: "bogus", reason: "handshake" })).rejects.toThrow("update connection");
 });
 
-test("a failed move of the service shows the reason, the next try and Try again, without blocking", async () => {
+test("a failed move of the service shows plain words, the raw error as a detail and Try again, without blocking", async () => {
   const calls: string[] = [];
+  const move = { title: "pacer couldn't move the service to this app's copy", reason: "The service couldn't be registered with this app's copy. pacer tries again automatically.", detail: "pacer service install failed (exit status: 1)", reinstall: false };
   const host = { __TAURI__: { core: { invoke: async (command: string) => {
     calls.push(command);
-    return command === "desktop_update_connection" ? { state: "unsupported", reason: null, serviceMove: { error: "pacer service install failed (exit status: 1)", retryIn: 245.7 } } : undefined;
+    return command === "desktop_update_connection" ? { state: "unsupported", reason: null, serviceMove: move } : undefined;
   } } } };
   const connection = await readDesktopUpdateConnection(host);
-  expect(connection?.serviceMove).toEqual({ error: "pacer service install failed (exit status: 1)", retryIn: 245 });
+  expect(connection?.serviceMove).toEqual(move);
   const html = renderToString(<ServiceMoveNotice connection={connection} retry={() => retryServiceMove(host)}/>);
-  expect(html).toContain("pacer couldn't move the service to this app's copy");
-  expect(html).toContain("pacer service install failed (exit status: 1). pacer keeps using the current service and tries again in 5 min.");
+  // Plain words in the status region; the command and exit status only inside the closed disclosure.
+  const status = html.slice(html.indexOf('role="status"'), html.indexOf("</div>", html.indexOf('role="status"')));
+  expect(status).toContain("pacer couldn't move the service to this app's copy");
+  expect(status).toContain("pacer tries again automatically.");
+  expect(status).not.toContain("exit status");
+  expect(html).toContain("<details");
+  expect(html).not.toContain("<details open");
+  expect(html).toContain("pacer service install failed (exit status: 1)");
+  // No countdown that would re-announce on every poll.
+  expect(html).not.toMatch(/in \d+ (s|min)/);
   expect(html).toContain(">Try again</button>");
   await retryServiceMove(host);
   expect(calls).toEqual(["desktop_update_connection", "service_move_retry"]);
-  expect(serviceMoveWait(20)).toBe("in 20 s");
-  expect(serviceMoveWait(0)).toBe("shortly");
+  // Only a reinstall helps: no Try again.
+  const reinstall = renderToString(<ServiceMoveNotice connection={{ state: "unsupported", reason: null, serviceMove: { ...move, reason: "This copy of pacer is missing its command-line tool. Reinstall pacer to fix it.", reinstall: true } }}/>);
+  expect(reinstall).toContain("Reinstall pacer");
+  expect(reinstall).not.toContain("Try again");
   // Nothing failed, or a malformed field from another desktop: no notice.
   expect(renderToString(<ServiceMoveNotice connection={{ state: "unsupported", reason: null }}/>)).toBe("");
   const odd = await readDesktopUpdateConnection({ __TAURI__: { core: { invoke: async () => ({ state: "unsupported", reason: null, serviceMove: { error: 1 } }) } } });

@@ -3,6 +3,7 @@ import { readDesktopUpdateConnection, type DesktopUpdateConnection as Connection
 import { desktopConnectionView } from "../../../../src/view-model/updates";
 import { openDesktopTakeover, retryServiceMove } from "../../data/desktop";
 import { Button } from "../../ds/Button";
+import { Disclosure } from "../../ds/Controls";
 import { Stack } from "../../ds/Page";
 import { ErrorMessage } from "../task-shared";
 
@@ -58,14 +59,11 @@ export function DesktopUpdateConnection({ connection, open = openDesktopTakeover
   </Stack>;
 }
 
-/** "In 5 min" / "in 20 s" for the next automatic try. */
-export function serviceMoveWait(seconds: number): string {
-  return seconds >= 60 ? `in ${Math.ceil(seconds / 60)} min` : seconds > 0 ? `in ${seconds} s` : "shortly";
-}
-
 /**
  * A failed move of the service to this app's copy. The app keeps using the current service;
- * this says why, when it tries again, and offers Try again (ADR 0034 service sync).
+ * this says why in plain words, keeps the raw error behind a disclosure (UI-12), and offers
+ * Try again unless only a reinstall helps. The text changes only when the failure does, so
+ * the status region is not re-announced on every poll (UI-2).
  */
 export function ServiceMoveNotice({ connection, retry = retryServiceMove }: { connection: Connection | null; retry?: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
@@ -81,10 +79,11 @@ export function ServiceMoveNotice({ connection, retry = retryServiceMove }: { co
   };
   return <Stack space="compact">
     <div role="status">
-      <strong>pacer couldn't move the service to this app's copy</strong>
-      <p>{move.error}. pacer keeps using the current service and tries again {serviceMoveWait(move.retryIn)}.</p>
+      <strong>{move.title}</strong>
+      <p>{move.reason}</p>
     </div>
-    <div><Button busy={busy} onClick={() => void again()}>Try again</Button></div>
+    <Disclosure summary="Details"><p>{move.detail}</p></Disclosure>
+    {!move.reinstall && <div><Button busy={busy} onClick={() => void again()}>Try again</Button></div>}
     <ErrorMessage error={error}/>
   </Stack>;
 }

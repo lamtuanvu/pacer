@@ -54,7 +54,7 @@ export type DesktopUpdateConnection = {
   error?: "unavailable" | "invalid" | "io" | "busy" | "timeout" | "interrupted" | "recovery-failed";
   terminalCommandDifferent?: boolean;
   /** A failed move of the service to the app, while the app keeps using the current one. */
-  serviceMove?: { error: string; retryIn: number };
+  serviceMove?: { title: string; reason: string; detail: string; reinstall: boolean };
 };
 const KNOWN_REASONS = ["service-identity", "service-takeover", "handshake", "connection"];
 const KNOWN_ERRORS = ["unavailable", "invalid", "io", "busy", "timeout", "interrupted", "recovery-failed"];
@@ -88,8 +88,8 @@ export async function readDesktopUpdateConnection(host: DesktopHost = desktopHos
   if (value.reason === "connection" && KNOWN_ERRORS.includes(value.error as string)) result.error = value.error as DesktopUpdateConnection["error"];
   if (value.terminalCommandDifferent !== undefined) result.terminalCommandDifferent = value.terminalCommandDifferent as boolean;
   const move = value.serviceMove as Record<string, unknown> | undefined;
-  if (move && typeof move.error === "string" && typeof move.retryIn === "number" && Number.isFinite(move.retryIn) && move.retryIn >= 0) {
-    result.serviceMove = { error: move.error, retryIn: Math.floor(move.retryIn) };
+  if (move && typeof move.title === "string" && typeof move.reason === "string" && typeof move.detail === "string" && typeof move.reinstall === "boolean") {
+    result.serviceMove = { title: move.title, reason: move.reason, detail: move.detail, reinstall: move.reinstall };
   }
   return result;
 }
