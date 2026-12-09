@@ -37,8 +37,14 @@ async fn serve_child() {
         .local_addr()
         .unwrap()
         .port();
-    // A core that never announces: the front door keeps its listener up and retries it.
-    let core = vec!["/bin/sh".into(), "-c".into(), "sleep 30".into()];
+    // A core that never announces: it keeps the first byte of its stdin, where the front door
+    // writes the secrets frame (no paired native bootstrap channel), and waits.
+    let received = home.join("core-stdin");
+    let core = vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        format!("head -c 1 > '{}'; sleep 30", received.display()),
+    ];
     let env = HashMap::from([
         (
             "PACER_HOME".to_string(),
