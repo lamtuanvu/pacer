@@ -386,7 +386,6 @@
  "test/desktop-signer-requirement.test.ts": 0.0,
  "test/desktop-stage-cli.test.ts": 0.04,
  "test/desktop-update-admission.test.ts": 1.47,
- "test/desktop-update-bootout-observation.test.ts": 0.1,
  "test/desktop-update-claim-ownership.test.ts": 0.01,
  "test/desktop-update-command.test.ts": 0.0,
  "test/desktop-validation-ipc.test.ts": 0.0,
