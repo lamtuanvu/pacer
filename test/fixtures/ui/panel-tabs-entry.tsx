@@ -14,5 +14,5 @@ const canvasTabs = [{ id: "boards", label: "Boards", keep: 0, badge: 2 }, { id: 
 (window as unknown as { showCanvas(width: number, value: string): void }).showCanvas = (width, value) => {
   const root = document.getElementById("root")!;
   root.style.width = `${width}px`;
-  render(<PanelTabs id="c" label="Canvas panel" tabs={canvasTabs} value={value} onChange={() => {}} maxVisible={5} />, root);
+  render(<PanelTabs id="c" label="Canvas panel" tabs={canvasTabs} value={value} onChange={() => {}} maxVisible={5} compact />, root);
 };

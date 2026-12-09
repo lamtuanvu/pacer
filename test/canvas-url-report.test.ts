@@ -122,12 +122,14 @@ test("a redirect to a host that is not loopback aborts the run with not_allowed 
   expect(running(fake.path)).toEqual([]);
 });
 
-test("a page that takes the connection and never answers is a timeout naming the limit, not report_failed; a refused connection stays report_failed (live P5)", async () => {
-  for (const scenario of ["reset", "timed-out"] as const) {
-    const e = await failure(reportUrl(ctxOf(fakeBrowser(scenario).path), "http://127.0.0.1:5173/", opts));
-    expect(e).toMatchObject({ code: "unavailable", data: { reason: "timeout" } });
-    expect(`${e.message} ${e.hint}`).toMatch(/30 s.*limit of the page report/);
-  }
+test("the browser's own timeout on a silent server is a timeout naming the limit; an instant drop or a refusal is report_failed, worded as such (live P5)", async () => {
+  const e = await failure(reportUrl(ctxOf(fakeBrowser("timed-out").path), "http://127.0.0.1:5173/", opts));
+  expect(e).toMatchObject({ code: "unavailable", data: { reason: "timeout" } });
+  expect(`${e.message} ${e.hint}`).toMatch(/30 s.*limit of the page report/);
+  const dropped = await failure(reportUrl(ctxOf(fakeBrowser("reset").path), "http://127.0.0.1:5173/", opts));
+  expect(dropped).toMatchObject({ code: "unavailable", data: { reason: "report_failed" } });
+  expect(dropped.hint).toContain("closed the connection without sending a page");
+  expect(dropped.hint).not.toContain("30 s");
   expect(await failure(reportUrl(ctxOf(fakeBrowser("refused").path), "http://127.0.0.1:5173/", opts))).toMatchObject({ code: "unavailable", data: { reason: "report_failed" } });
   expect(profiles()).toEqual([]);
 });
@@ -215,13 +217,13 @@ realTest("a real redirect to another host aborts with not_allowed; a server that
   } finally { redirect.stop(); hang.stop(); }
 }, 90000);
 
-realTest("a real server that accepts the connection and then goes silent is a timeout, not report_failed", async () => {
+realTest("a real server that accepts the connection and drops it without a page is report_failed, not a timeout", async () => {
   const sockets: import("node:net").Socket[] = [];
-  const silent = createServer(s => { sockets.push(s); s.on("error", () => {}); setTimeout(() => s.destroy(), 1500); });
+  const silent = createServer(s => { sockets.push(s); s.on("error", () => {}); setTimeout(() => s.destroy(), 500); });
   await new Promise<void>(r => silent.listen(0, "127.0.0.1", r));
   try {
     const e = await failure(reportUrl(realCtx(), `http://127.0.0.1:${(silent.address() as { port: number }).port}/`, { ...opts, timeoutMs: 20000 }));
-    expect(e).toMatchObject({ code: "unavailable", data: { reason: "timeout" } });
-    expect(e.hint ?? e.message).toContain("20 s");
+    expect(e).toMatchObject({ code: "unavailable", data: { reason: "report_failed" } });
+    expect(e.hint).toContain("closed the connection without sending a page");
   } finally { sockets.forEach(s => s.destroy()); silent.close(); }
 }, 60000);

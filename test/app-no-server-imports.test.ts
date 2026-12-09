@@ -12,9 +12,9 @@ function files(dir: string): string[] {
   });
 }
 
-test("the app bundle builds and contains no bun: or node:sqlite import", async () => {
+test("the app bundle builds and contains no bun: or node: builtin import", async () => {
   const built = await buildApp();
-  for (const f of built.filter((x) => x.path.endsWith(".js"))) expect({ file: f.path, server: /["'](bun:[a-z]+|node:sqlite)["']/.test(f.text) }).toEqual({ file: f.path, server: false });
+  for (const f of built.filter((x) => x.path.endsWith(".js"))) expect({ file: f.path, server: /["'](?:bun|node):[a-z_/]+["']/.test(f.text) }).toEqual({ file: f.path, server: false });
 });
 
 test("app code takes findings rows from the storage-free module, never findings.ts", () => {

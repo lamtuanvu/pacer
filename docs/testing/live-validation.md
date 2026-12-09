@@ -179,13 +179,13 @@ The guarded `pacer` runs in the caller's directory when its real path is inside 
 
 Use `live pacer -- ...` for commands: it sets the working directory to the disposable repo, records output and propagates the exit code. For tools that need exports, `bun run live env --id my-change` prints shell-safe exports (also saved in `env.sh`):
 
-The sandbox inherits the outer environment, including an agent harness marker (`AI_AGENT`, `CURSOR_AGENT`, `OPENCODE`, `CLAUDECODE`). With one set, pacer treats the terminal as an agent's, so the steps that are the person's (`canvas build`, `canvas board set --status approved`, `--override-findings`) are refused even from a pty, exactly as the product intends. To exercise them as the person, run from a terminal the person owns, or clear the markers for that call: `env -u AI_AGENT -u CLAUDECODE bun run live pacer --id my-change -- canvas build <id> <board>`. Report the markers you left set as UNVERIFIED for those steps.
-
 ```sh
 eval "$(bun run live env --id my-change)"
 ```
 
 Use those exports in a dedicated shell so later work does not inherit the sandbox. The guarded `pacer` stays first on `PATH`, and `PACER_BIN` points at it. Each guarded call reapplies sandbox env, including calls made by child tools. Do not bypass the wrapper or override the sandbox coordinates.
+
+The sandbox inherits the outer environment, including an agent harness marker (`AI_AGENT`, `CURSOR_AGENT`, `OPENCODE`, `CLAUDECODE`). With one set, pacer treats the terminal as an agent's, so the steps that are the person's (`canvas build`, `canvas board set --status approved`, `--override-findings`) are refused even from a pty, exactly as the product intends. To exercise them as the person, run from a terminal the person owns, or clear the markers for that call: `env -u AI_AGENT -u CURSOR_AGENT -u OPENCODE -u CLAUDECODE bun run live pacer --id my-change -- canvas build <id> <board>`. Report the markers you left set as UNVERIFIED for those steps.
 
 The D3 guard exits **3** with a named rule for `install`, `uninstall`, `init`, `setup`, `statusline`, `update`, `service install|uninstall`, `plugin uninstall|remove`, `account add|rm|login`, `host add|setup|clean|terminal`, `host account add`, every `host repo` form except `list` and `check` (found after flags too), `orca`, `open` without `--print`, and `config set planner` in any spelling (`planner=…`, a different case, flags or `--` separators): the CLI calls `config.set` in-process with `integrations: "install"`, so D8 never sees it, and an unseeded sandbox does not redirect `HOME`, `CODEX_HOME` or `CLAUDE_CONFIG_DIR`. Shadow `launchctl` and `systemctl` binaries also refuse service-manager access. This is an operational guard for cooperative validation, not a security boundary for arbitrary executor code. D8 below guards network API operations. Keep tests within the stated sandbox scope.
 

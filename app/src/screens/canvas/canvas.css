@@ -317,5 +317,4 @@
 .cv-notice--attempt .cv-notice__text { gap: var(--space-1); }
 .cv-facts.cv-facts--bare { margin: 0; padding: 0; background: none; border-radius: 0; gap: var(--space-half); }
 .cv-attempt__copy { margin: 0 var(--space-2\.5) var(--space-2); }
-.cv-attempt__copy .pc-button { width: 100%; justify-content: center; }
-.pc-segment-check { width: var(--size-12); height: var(--size-12); fill: none; stroke: currentColor; stroke-width: var(--stroke-icon); stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.cv-attempt__copy .pc-btn { width: 100%; justify-content: center; }

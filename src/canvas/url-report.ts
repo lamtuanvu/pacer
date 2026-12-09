@@ -57,8 +57,10 @@ const hostOf = (url: string, own: ReadonlySet<number> = new Set()): { loopback: 
   try { const u = new URL(url); return { scheme: u.protocol, loopback: u.protocol === "http:" && isLoopbackHost(u.hostname) && u.username === "" && u.password === "" && !own.has(portOf(u)) }; }
   catch { return { scheme: "", loopback: false }; }
 };
-/** Navigation errors of a connection that was made and then went silent or was dropped without an answer. A refused connection is not among them. */
-const SILENT_ERRORS = /ERR_(?:CONNECTION_)?TIMED_OUT|ERR_EMPTY_RESPONSE|ERR_CONNECTION_(?:RESET|CLOSED)/;
+/** The browser's own give-up on a connection that was made and never answered: the page report's timeout. */
+const SILENT_ERRORS = /ERR_(?:CONNECTION_)?TIMED_OUT/;
+/** A connection that was made and then dropped at once, with no page: not a wait that ran out. */
+const DROPPED_ERRORS = /ERR_EMPTY_RESPONSE|ERR_CONNECTION_(?:RESET|CLOSED)/;
 
 /** Addresses that are the page's own data, not the network. */
 const LOCAL_SCHEMES = new Set(["data:", "blob:", "about:"]);
@@ -108,8 +110,9 @@ async function inspect(dt: Devtools, own: ReadonlySet<number>, url: string, opts
   await page("Emulation.setDeviceMetricsOverride", { width: opts.viewport.w, height: opts.viewport.h, deviceScaleFactor: 1, mobile: false });
   await page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: opts.theme }] });
   const { loaderId, errorText } = await page("Page.navigate", { url });
-  // A server that took the connection and never answered ends as one of these, after the browser's own wait: that is the page report's timeout, not a missing server.
+  // The browser's own wait on a silent server ran out: the page report's timeout. A connection dropped at once is a failure, said as such.
   if (errorText && SILENT_ERRORS.test(errorText)) throw unavailable("timeout", "The built screen was not loaded and measured in time.");
+  if (errorText && DROPPED_ERRORS.test(errorText)) throw unavailable("report_failed", `The server at ${new URL(url).host} closed the connection without sending a page.`);
   if (errorText || !loaderId) throw unavailable("report_failed", `Nothing showed a page at ${new URL(url).host}. Is the dev server running on that port?`);
   await new Promise<void>(resolve => { onLoaded = () => { if (loaded.has(loaderId)) resolve(); }; onLoaded(); });
   await Bun.sleep(SETTLE_MS);
