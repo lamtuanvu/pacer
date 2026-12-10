@@ -142,6 +142,12 @@ test("e2e: an element present with other markup (an id, so another selector) is 
   // Far from where the board has it, another span is not the hint.
   const elsewhere = report([...e2eBoard.slice(0, 4), el({ ...hint, selector: "#password-hint", rect: { ...hint.rect, y: 700 } }), e2eBoard[5]!]);
   expect(diffPoints(e2eAccept, elsewhere).mismatches).toMatchObject([{ key: e2eKey(hint.selector), kind: "missing" }]);
+  // Two same-tag candidates at that place (rows of a list) are ambiguous: the point is still missing, never matched to a neighbour.
+  const twins = report([...e2eBoard.slice(0, 4), el({ ...hint, selector: "#a" }), el({ ...hint, selector: "#b", rect: { ...hint.rect, y: hint.rect.y + 10 } }), e2eBoard[5]!]);
+  expect(diffPoints(e2eAccept, twins).mismatches.filter(m => m.kind === "missing").map(m => m.key)).toEqual([e2eKey(hint.selector)]);
+  // Nor is an element of another size there.
+  const wide = report([...e2eBoard.slice(0, 4), el({ ...hint, selector: "#password-hint", rect: { ...hint.rect, w: 600 } }), e2eBoard[5]!]);
+  expect(diffPoints(e2eAccept, wide).mismatches.filter(m => m.kind === "missing").map(m => m.key)).toEqual([e2eKey(hint.selector)]);
 });
 
 test("a control rebuilt with another tag but the same role and text is found by its role", () => {

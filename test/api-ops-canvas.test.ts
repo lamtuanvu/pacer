@@ -349,6 +349,17 @@ test("executor scope covers every mutating op and the export target", async () =
   expect(readFileSync(join(outside.project.root, "canvas.json"), "utf8")).toContain("Outside");
 });
 
+test("an executor adds a board to its own project in its worktree, draft or ready", async () => {
+  const { executor, mineRoot, mine } = await executorSetup();
+  writeFileSync(join(mineRoot, "b.html"), "<p>b</p>");
+  writeFileSync(join(mineRoot, "c.html"), "<p>c</p>");
+  const added = await callOp(executor, "canvas.board.add", { id: mine.project.id, board: "b", file: "b.html", title: "B", expect_rev: mine.project.rev }) as ProjectState;
+  expect(added.boards.find(b => b.id === "b")).toMatchObject({ status: "draft", file: "b.html" });
+  const ready = await callOp(executor, "canvas.board.add", { id: mine.project.id, board: "c", file: "c.html", title: "C", status: "ready", expect_rev: added.project.rev }) as ProjectState;
+  expect(ready.boards.find(b => b.id === "c")!.status).toBe("ready");
+  expect(JSON.parse(readFileSync(join(mineRoot, "canvas.json"), "utf8")).boards.map((b: { id: string }) => b.id)).toEqual(["a", "b", "c"]);
+});
+
 test("an executor lists findings of its own project and view only", async () => {
   const { ctx, executor, outside, mine } = await executorSetup();
   const put = async (project: string, rule: string) => {

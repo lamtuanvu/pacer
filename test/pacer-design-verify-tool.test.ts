@@ -95,6 +95,21 @@ test("differences are reported and stored; the summary turns stale once the boar
   } finally { await shutdownPlugins(ctx); }
 });
 
+test("the host keeps only short visible labels from the handoff, and only for the listed differences", async () => {
+  const { ctx, id, folder } = await setup(board({ background: "rgb(255, 0, 0)", color: "rgb(1, 2, 3)" }));
+  try {
+    const path = join(folder, "handoff", "home.accept.json"), accept = JSON.parse(readFileSync(path, "utf8"));
+    const go = accept.points.find((p: { selector: string }) => p.selector === "#go"), title = accept.points.find((p: { selector: string }) => p.selector === "#title");
+    for (const [label, kept] of [["button \u202eoG", false], ["button\u200b Go", false], ["x".repeat(200), false], ["a\nb", false], ['button "Go"', true]] as const) {
+      go.label = label; title.label = "heading never listed";
+      writeFileSync(path, JSON.stringify(accept));
+      const out = await verify(ctx, { project: id, board: "home", url: URL_OK, theme: "light" });
+      expect(out.isError).toBeFalsy();
+      expect(storedVerify(ctx, id, "base", "home")!.labels).toEqual(kept ? { [go.key]: label } : undefined);
+    }
+  } finally { await shutdownPlugins(ctx); }
+});
+
 test("a handoff that is out of date fails with conflict, before any browser starts, and stores nothing", async () => {
   const { ctx, id, folder, fake } = await setup();
   try {

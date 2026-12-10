@@ -40,8 +40,8 @@ function readAccept(root: string, board: string, project: string): { hash: strin
   if (raw.board !== board || typeof raw.hash !== "string" || !Array.isArray(raw.points)) throw new CoreError("invalid_input", "the handoff's acceptance file is not one for this board");
   const labels = new Map<string, string>();
   for (const p of raw.points as { key?: unknown; label?: unknown }[]) {
-    // A label is only shown, as text: one that is not a short single line is left out, and the selector names the element instead.
-    if (typeof p?.key === "string" && typeof p.label === "string" && p.label.length <= LABEL_MAX && !/[\u0000-\u001f\u007f-\u009f]/.test(p.label)) labels.set(p.key, p.label);
+    // A label is only shown, as text: one that is not a short single line of visible text (no control, bidi or zero-width characters) is left out, and the selector names the element instead.
+    if (typeof p?.key === "string" && typeof p.label === "string" && p.label.length <= LABEL_MAX && !/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(p.label)) labels.set(p.key, p.label);
   }
   return { hash: read.hash, for: raw.hash, points: new Set(raw.points.map(p => (p as { key?: unknown })?.key).filter((k): k is string => typeof k === "string")), labels };
 }

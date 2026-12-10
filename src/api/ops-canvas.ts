@@ -711,7 +711,8 @@ async function addBoard(ctx: Ctx, p: z.infer<typeof boardAdd>, deps: OpDeps): Pr
   try {
     return await setBoard(ctx, { id: p.id, board: p.board, expect_rev: written.rev, status: "ready" }, deps);
   } catch (error) {
-    if (error instanceof CoreError) throw new CoreError(error.code, `board ${p.board} was added as a draft, but it cannot be ready yet: ${error.message}`, error.hint, error.data);
+    // The board stays in the index: adding it again would be refused, so the hint says how to set it ready later.
+    if (error instanceof CoreError) throw new CoreError(error.code, `board ${p.board} was added as a draft, but it cannot be ready yet: ${error.message}`, [error.hint, `When it can be, set it ready with pacer canvas board set ${p.id} ${p.board} --status ready.`].filter(Boolean).join(" "), error.data);
     throw error;
   }
 }

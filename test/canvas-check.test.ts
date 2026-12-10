@@ -133,6 +133,7 @@ test("board add with ready keeps the board a draft while a blocking finding is o
   const gate = await callOp(ctx, "canvas.board.add", { id, board: "bad", file: "bad.html", title: "Bad", status: "ready", expect_rev: rev }, { inService: true }).catch(e => e);
   expect(gate).toMatchObject({ code: "conflict", data: { reason: "findings_block" } });
   expect((gate as Error).message).toContain("board bad was added as a draft");
+  expect((gate as { hint?: string }).hint).toContain(`pacer canvas board set ${id} bad --status ready`);
   const index = readIndexFile(root);
   expect(index.ok && index.index.boards.find(b => b.id === "bad")).toMatchObject({ status: "draft" });
 }, 60_000);
