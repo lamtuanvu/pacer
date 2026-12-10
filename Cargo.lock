@@ -1570,6 +1570,7 @@ version = "0.2.3"
 dependencies = [
  "flate2",
  "jiff",
+ "pacer-doctor",
  "pacer-foundation",
  "pacer-install",
  "pacer-server",
@@ -1752,6 +1753,22 @@ version = "0.0.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pacer-doctor"
+version = "0.0.0"
+dependencies = [
+ "pacer-account-ops",
+ "pacer-agent-connect",
+ "pacer-config",
+ "pacer-foundation",
+ "pacer-install",
+ "pacer-js-json",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -2242,6 +2259,7 @@ dependencies = [
  "pacer-desktop-capture",
  "pacer-discovery-ops",
  "pacer-dispatch-ops",
+ "pacer-doctor",
  "pacer-engine",
  "pacer-foundation",
  "pacer-install",

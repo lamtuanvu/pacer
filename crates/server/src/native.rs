@@ -312,6 +312,9 @@ pub async fn call_native(
             )
         })?;
         account_list_ops::account_list(ctx, params, parts).await?
+    } else if op.name == "doctor.run" && pacer_foundation::core_off::is_off() {
+        // No core to supply checks: the doctor crate's registry answers and stores the report.
+        pacer_doctor::ops::doctor_run(ctx, params).await?
     } else if needs_core_bridge(op.name) {
         let parsed = p8_bridge_ops::bridge_params(op.name, &params)?;
         let parts = core_bridge_sync.ok_or_else(|| {

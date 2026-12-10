@@ -208,6 +208,8 @@ fn run_core_off(
         let mut service_argv = vec![exe.to_string_lossy().into_owned()];
         service_argv.extend_from_slice(args);
         pacer_server::run_serve_blocking(None, env, port, version, service_argv)
+    } else if words.first() == Some(&"doctor") {
+        pacer_doctor::cli::run(&args[1..], &env)
     } else {
         let verb = words.first().copied().unwrap_or("(no command)");
         eprintln!("pacer: `{verb}` is not available in this build yet (PACER_CORE=off)");
