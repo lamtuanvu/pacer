@@ -34,8 +34,11 @@ pub struct PrunedTask {
     pub bytes_saved: i64,
 }
 
+/// Run artifacts retention moves. The task's own JSON copy (`<id>.json`) is not
+/// one: imported JSON is never written, renamed or deleted (design §3.3, A5).
 fn artifact_name(id: &str, name: &str) -> bool {
     name.starts_with(&format!("{id}."))
+        && name != format!("{id}.json")
         && [".log", ".md", ".bundle", ".json"]
             .iter()
             .any(|ext| name.ends_with(ext))
@@ -43,7 +46,13 @@ fn artifact_name(id: &str, name: &str) -> bool {
 
 fn artifacts(dir: &Path, id: &str, archived: bool) -> Result<Vec<String>> {
     let mut names = Vec::new();
-    for entry in fs::read_dir(dir)? {
+    // A home created after the JSON import ends may have no `tasks/` at all.
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(names),
+        Err(e) => return Err(e.into()),
+    };
+    for entry in entries {
         let name = entry?.file_name().to_string_lossy().into_owned();
         let base = if archived {
             name.strip_suffix(".gz").unwrap_or(&name)
@@ -81,6 +90,68 @@ fn signature(path: &Path) -> Result<(u64, u64, i64, i64)> {
     Ok((0, m.len(), 0, 0))
 }
 
+/// Which `staged` artifact names `archive` still lacks, or None when the
+/// archive holds anything else. Every name already there must have the content
+/// of its source in `task_dir` (`.log.gz` compared decompressed). Two
+/// leftovers are adopted:
+/// - an archive that keeps the task's archived `<id>.json` (A5) and any subset
+///   of the names: a fresh prune into it, or one that crashed part-way through
+///   its per-file moves;
+/// - an archive with exactly the names: a prune whose SQL commit failed after
+///   the archive was in place.
+fn archive_missing(
+    archive: &Path,
+    id: &str,
+    task_dir: &Path,
+    staged: &[std::ffi::OsString],
+) -> Result<Option<Vec<std::ffi::OsString>>> {
+    let json = std::ffi::OsString::from(format!("{id}.json"));
+    let mut present = fs::read_dir(archive)?
+        .map(|entry| entry.map(|e| e.file_name()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let keeps_json = present.contains(&json);
+    present.retain(|name| *name != json);
+    if !present.iter().all(|name| staged.contains(name)) {
+        return Ok(None);
+    }
+    let missing: Vec<_> = staged
+        .iter()
+        .filter(|name| !present.contains(name))
+        .cloned()
+        .collect();
+    if !keeps_json && (present.is_empty() || !missing.is_empty()) {
+        return Ok(None);
+    }
+    for name in &present {
+        let text = name.to_string_lossy();
+        let archived = archive.join(name);
+        let (copy, source) = match text.strip_suffix(".gz") {
+            Some(plain) => {
+                let mut bytes = Vec::new();
+                if GzDecoder::new(File::open(&archived)?)
+                    .read_to_end(&mut bytes)
+                    .is_err()
+                {
+                    return Ok(None);
+                }
+                (bytes, task_dir.join(plain))
+            }
+            None => (fs::read(&archived)?, task_dir.join(name)),
+        };
+        match fs::read(&source) {
+            Ok(bytes) if bytes == copy => {}
+            _ => return Ok(None),
+        }
+    }
+    Ok(Some(missing))
+}
+
+/// Flushes a file or directory to stable storage.
+fn sync_path(path: &Path) -> Result<()> {
+    File::open(path)?.sync_all()?;
+    Ok(())
+}
+
 fn exists(path: &Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
@@ -114,7 +185,9 @@ fn stage(parent: &Path, prefix: &str) -> Result<PathBuf> {
 fn copy_private(from: &Path, to: &Path) -> Result<u64> {
     let mut input = File::open(from)?;
     let mut output = create_private(to)?;
-    Ok(io::copy(&mut input, &mut output)?)
+    let copied = io::copy(&mut input, &mut output)?;
+    output.sync_all()?;
+    Ok(copied)
 }
 
 fn create_private(path: &Path) -> Result<File> {
@@ -159,13 +232,18 @@ fn gzip(from: &Path, to: Option<&Path>) -> Result<u64> {
         }
         encoder.write_all(&chunk[..read])?;
     }
-    Ok(encoder.finish()?.bytes)
+    let bytes = encoder.finish()?.bytes;
+    if let Some(path) = to {
+        sync_path(path)?;
+    }
+    Ok(bytes)
 }
 
 fn gunzip(from: &Path, to: &Path) -> Result<()> {
     let mut decoder = GzDecoder::new(File::open(from)?);
     let mut output = create_private(to)?;
     io::copy(&mut decoder, &mut output)?;
+    output.sync_all()?;
     Ok(())
 }
 
@@ -316,14 +394,28 @@ impl TaskStore {
                     if dry_run {
                         return Ok(true);
                     }
+                    let staged = stage_dir.as_ref().ok_or(StoreError::InvalidRecord)?;
                     if exists(&archive)? {
-                        return Err(StoreError::Conflict);
+                        let moved = fs::read_dir(staged)?
+                            .map(|entry| entry.map(|e| e.file_name()))
+                            .collect::<std::io::Result<Vec<_>>>()?;
+                        // Anything but the archived JSON and earlier copies of
+                        // these very files is a conflict.
+                        let Some(missing) = archive_missing(&archive, &id, &task_dir, &moved)?
+                        else {
+                            return Err(StoreError::Conflict);
+                        };
+                        for name in &missing {
+                            fs::rename(staged.join(name), archive.join(name))?;
+                        }
+                    } else {
+                        fs::rename(staged, &archive)?;
+                        stage_dir = None;
                     }
-                    fs::rename(
-                        stage_dir.as_ref().ok_or(StoreError::InvalidRecord)?,
-                        &archive,
-                    )?;
-                    stage_dir = None;
+                    // The archive must survive a power loss before any source
+                    // is unlinked.
+                    sync_path(&archive)?;
+                    sync_path(archive.parent().ok_or(StoreError::InvalidRecord)?)?;
                     let path = archive.to_string_lossy().into_owned();
                     self.update_locked(
                         &id,
@@ -388,9 +480,6 @@ impl TaskStore {
                 let mut files = Vec::new();
                 for name in &names {
                     sigs.push((name.clone(), signature(&archive.join(name))?));
-                    if name == &format!("{id}.json") {
-                        continue;
-                    }
                     let target_name = name.strip_suffix(".gz").unwrap_or(name);
                     let target = stage_dir.join(target_name);
                     if name.ends_with(".log.gz") {
@@ -413,14 +502,25 @@ impl TaskStore {
                                 return Err(StoreError::Conflict);
                             }
                         }
-                        for name in files.iter().chain(std::iter::once(&format!("{id}.json"))) {
-                            if exists(&task_dir.join(name))? {
-                                return Err(StoreError::Conflict);
+                        // A file already in place with the same bytes was put
+                        // there by a restore whose SQL commit failed: keep it and
+                        // retry the commit. Different bytes are a conflict.
+                        let mut placed = Vec::new();
+                        for name in &files {
+                            let target = task_dir.join(name);
+                            if exists(&target)? {
+                                if fs::read(&target)? != fs::read(stage_dir.join(name))? {
+                                    return Err(StoreError::Conflict);
+                                }
+                                placed.push(name);
                             }
                         }
-                        for name in &files {
+                        for name in files.iter().filter(|name| !placed.contains(name)) {
                             fs::rename(stage_dir.join(name), task_dir.join(name))?;
                         }
+                        // The restored files must survive a power loss before
+                        // the archive copies are unlinked.
+                        sync_path(&task_dir)?;
                         let restored = self.update_locked(
                             id,
                             revision(&task).ok_or(StoreError::InvalidRecord)?,

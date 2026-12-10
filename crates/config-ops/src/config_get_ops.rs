@@ -1,18 +1,11 @@
 //! Native `config.get` via pure settings read model and injected host fields.
 #![allow(clippy::result_large_err)]
-use pacer_config::{
-    settings::{SettingsError, get_settings},
-    strategy::strategy_path,
-};
+use pacer_config::{settings::get_settings, strategy::strategy_path};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
 };
 use serde_json::{Map, Value, json};
-
-pub fn needs_config_host_bridge(op: &str) -> bool {
-    matches!(op, "config.get")
-}
 
 fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::new(Code::InvalidInput, message)
@@ -38,12 +31,9 @@ fn object(params: &Value) -> Result<&Map<String, Value>, CoreError> {
     })
 }
 
-fn broker_unavailable(message: &str) -> OpFuture<'_> {
-    Box::pin(async move { Err(CoreError::new(Code::Unavailable, message)) })
-}
-
-pub fn config_get_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
-    broker_unavailable("config.get requires the config host bridge")
+/// `config.get`: the settings read model over the host fields this process samples itself.
+pub fn config_get_native(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move { config_get(ctx, params, crate::config_host_ops::host_parts(ctx)).await })
 }
 
 pub fn host_fields_for_settings(parts: Value) -> Result<Value, CoreError> {
@@ -71,20 +61,7 @@ pub async fn config_get(ctx: &Ctx, params: Value, parts: Value) -> Result<Value,
         strategy_path(&ctx.pacer_home).map_err(|error| invalid(error.to_string()))?;
     let backend = ctx.env.get("PACER_BACKEND").map(|s| s.as_str());
     let host_fields = host_fields_for_settings(parts)?;
-    get_settings(&path, &name, backend, &host_fields).map_err(map_settings_error)
-}
-
-fn map_settings_error(error: SettingsError) -> CoreError {
-    let code = match error.code {
-        "conflict" => Code::Conflict,
-        "unavailable" => Code::Unavailable,
-        _ => Code::InvalidInput,
-    };
-    let mut out = CoreError::new(code, error.message);
-    if let Some(hint) = error.hint {
-        out = out.hint(hint);
-    }
-    out
+    get_settings(&path, &name, backend, &host_fields).map_err(super::config_writes::settings_error)
 }
 
 #[cfg(test)]
@@ -108,7 +85,7 @@ mod tests {
         let pacer_home = home.clone();
         std::fs::write(
             pacer_home.join("strategy.yaml"),
-            "planner: claude-code\nproviders:\n  claude-code: {}\n",
+            "planner: claude-code\naccounts:\n  claude-code: {kind: claude}\n",
         )
         .unwrap();
         let ctx = Ctx::with(home, pacer_home, HashMap::new(), 1_700_000_000.0);

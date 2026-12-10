@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use pacer_config::settings::{
-    CONFIG_KEYS, PLANNER_INSTALL_FORWARDED, SetOptions, get_settings, set_setting,
+    CONFIG_KEYS, PLANNER_INSTALL_UNAVAILABLE, SetOptions, get_settings, set_setting,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -23,13 +23,12 @@ fn canonical_numbers(value: Value) -> Value {
 
 #[test]
 fn all_pure_settings_match_typescript_results_errors_and_edits() {
-    let cases: Value = serde_json::from_str(include_str!(
-        "../../../test/fixtures/config-settings/settings.json"
-    ))
-    .unwrap();
+    let cases: Value = serde_json::from_str(include_str!("fixtures/settings.json")).unwrap();
     let mut exercised = std::collections::HashSet::new();
     let mut failures = Vec::new();
-    for c in cases["cases"].as_array().unwrap() {
+    let update = std::env::var_os("PACER_UPDATE_GOLDEN").is_some();
+    let mut updated = cases.clone();
+    for (index, c) in cases["cases"].as_array().unwrap().iter().enumerate() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("strategy.yaml");
         let before = c.get("before").unwrap_or(&cases["base"]).as_str().unwrap();
@@ -73,6 +72,9 @@ fn all_pure_settings_match_typescript_results_errors_and_edits() {
         if let Some(index) = expected.get("keys").and_then(Value::as_u64) {
             expected["keys"] = cases["views"][index as usize].clone();
         }
+        if update {
+            updated["cases"][index]["expected"] = actual.clone();
+        }
         let expected = canonical_numbers(expected);
         if actual != expected {
             failures.push(format!(
@@ -80,6 +82,11 @@ fn all_pure_settings_match_typescript_results_errors_and_edits() {
                 c["name"], expected
             ));
         }
+    }
+    if update {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/settings.json");
+        fs::write(path, serde_json::to_string_pretty(&updated).unwrap()).unwrap();
+        return;
     }
     for key in CONFIG_KEYS {
         assert!(exercised.contains(*key), "missing {key}");
@@ -98,10 +105,7 @@ fn read_dependencies_and_backend_override_are_explicit() {
         ExecutionGuardLimits, MachineSignals, TerminalPlatform, compose_host_fields,
         host_fields_from_parts,
     };
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../test/fixtures/config-settings/settings.json"
-    ))
-    .unwrap();
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/settings.json")).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("strategy.yaml");
     fs::write(&path, fixture["base"].as_str().unwrap()).unwrap();
@@ -123,8 +127,8 @@ fn read_dependencies_and_backend_override_are_explicit() {
     assert_eq!(host["machine"]["used"], json!(3));
     assert_eq!(host["planners"], json!(["codex"]));
     for (env, value, source) in [
-        (None, "direct", "default"),
-        (Some(""), "direct", "default"),
+        (None, "auto", "default"),
+        (Some(""), "auto", "default"),
         (Some("orca"), "orca", "env PACER_BACKEND"),
         (Some("other"), "direct", "env PACER_BACKEND"),
     ] {
@@ -146,7 +150,7 @@ fn read_dependencies_and_backend_override_are_explicit() {
     let error = set_setting(&path, "default", "planner", &json!("codex"), install).unwrap_err();
     assert_eq!(
         (error.code, error.message.as_str()),
-        ("unavailable", PLANNER_INSTALL_FORWARDED)
+        ("unavailable", PLANNER_INSTALL_UNAVAILABLE)
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), before);
 }
@@ -155,10 +159,7 @@ fn read_dependencies_and_backend_override_are_explicit() {
 #[test]
 fn settings_writes_are_private_atomic_and_leave_no_temp_files() {
     use std::os::unix::fs::PermissionsExt;
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../test/fixtures/config-settings/settings.json"
-    ))
-    .unwrap();
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/settings.json")).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("strategy.yaml");
     fs::write(&path, fixture["base"].as_str().unwrap()).unwrap();
@@ -222,10 +223,7 @@ fn missing_strategy_matches_typescript_error() {
 
 #[test]
 fn update_channel_defaults_round_trips_and_rejects_other_channels() {
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../test/fixtures/config-settings/settings.json"
-    ))
-    .unwrap();
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/settings.json")).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("strategy.yaml");
     fs::write(&path, fixture["base"].as_str().unwrap()).unwrap();

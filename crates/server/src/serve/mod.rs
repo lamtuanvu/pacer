@@ -676,29 +676,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 None
             };
             let session_sync = None;
-            let task_read_sync = if crate::native::needs_task_read_bridge(op.name) {
-                let id = params
-                    .get("id")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                state.core.target().await.map(|target| {
-                    let id = id.clone();
-                    Box::pin(
-                        async move { crate::native::task_read_sync::http(Some(target), &id).await },
-                    ) as pacer_foundation::api::OpFuture<'_>
-                })
-            } else {
-                None
-            };
-            let config_host_sync = if crate::native::needs_config_host_bridge(op.name) {
-                state.core.target().await.map(|target| {
-                    Box::pin(crate::native::config_host_sync::http(Some(target)))
-                        as pacer_foundation::api::OpFuture<'_>
-                })
-            } else {
-                None
-            };
+            let task_read_sync = None;
             let snapshot_sync = if crate::native::needs_snapshot_bridge(op.name) {
                 state.core.target().await.map(|target| {
                     let parts = Box::pin(crate::native::snapshot_sync::http(Some(target)))
@@ -858,7 +836,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 broker_sync,
                 session_sync,
                 task_read_sync,
-                config_host_sync,
                 snapshot_sync,
                 task_clean_sync,
                 host_read_sync,
@@ -1215,6 +1192,21 @@ pub async fn run_serve(
     let token = auth::ensure_token(&ctx)?;
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     let port = listener.local_addr()?.port();
+    // Core-off, this process owns tasks.db (design §3.3): the writer, the
+    // readers and the one-time JSON import run here, before any request. A
+    // store that cannot open (an I/O error during the import, or a database
+    // that needs the explicit recovery) stops the start: serving without the
+    // owner would answer from short-lived stores that fail the same way.
+    let _task_store = if core_off {
+        let home = ctx.pacer_home.clone();
+        let owner = tokio::task::spawn_blocking(move || pacer_store::StoreOwner::install(home))
+            .await
+            .map_err(io::Error::other)?
+            .map_err(|error| io::Error::other(format!("task store: {error}")))?;
+        Some(owner)
+    } else {
+        None
+    };
     // The internal HTTP listener binds independently. Its desktop integration
     // still needs the actual public port, including explicit/ephemeral binds.
     env.insert("PACER_PORT".into(), port.to_string());

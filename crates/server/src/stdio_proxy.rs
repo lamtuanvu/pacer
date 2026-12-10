@@ -720,7 +720,6 @@ async fn forward_input<
                                 None,
                                 None,
                                 None,
-                                None,
                                 Some(probe),
                                 Some(Box::pin(crate::native::task_review_sync::stdio_effects(
                                     &mut core,
@@ -814,7 +813,6 @@ async fn forward_input<
                                 None,
                                 None,
                                 None,
-                                None,
                                 Some(probe),
                                 Some(Box::pin(crate::native::task_stop_sync::stdio_effects(
                                     &mut core,
@@ -882,7 +880,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
                     );
                     crate::native::status_runtime::pump_frames(
                         status_op,
@@ -891,36 +888,6 @@ async fn forward_input<
                     )
                     .await
                     .unwrap_or_else(pump_failed)
-                } else if crate::native::needs_task_read_bridge(op.name) {
-                    let task_id = params
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    call_native(
-                        &request_ctx,
-                        op,
-                        params,
-                        request.get("id"),
-                        None,
-                        None,
-                        None,
-                        Some(Box::pin(crate::native::task_read_sync::stdio(
-                            &mut core, sync.0, sync.1, &task_id, sync.2,
-                        ))
-                            as pacer_foundation::api::OpFuture<'_>),
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                    )
-                    .await
                 } else if crate::native::needs_task_clean_bridge(op.name) {
                     match crate::native::task_dismiss_ops::ids_from_params(&params) {
                         Ok(ids) => {
@@ -929,7 +896,6 @@ async fn forward_input<
                                 op,
                                 params,
                                 request.get("id"),
-                                None,
                                 None,
                                 None,
                                 None,
@@ -963,7 +929,6 @@ async fn forward_input<
                             op,
                             params,
                             request.get("id"),
-                            None,
                             None,
                             None,
                             None,
@@ -1013,32 +978,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
-                    )
-                    .await
-                } else if crate::native::needs_config_host_bridge(op.name) {
-                    call_native(
-                        &request_ctx,
-                        op,
-                        params,
-                        request.get("id"),
-                        None,
-                        None,
-                        None,
-                        None,
-                        Some(Box::pin(crate::native::config_host_sync::stdio(
-                            &mut core, sync.0, sync.1, sync.2,
-                        ))
-                            as pacer_foundation::api::OpFuture<'_>),
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
                     )
                     .await
                 } else if op.name == "host.set" {
@@ -1072,7 +1011,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
                         Some(Box::pin(crate::native::host_read_sync::stdio(
                             &mut core, sync.0, sync.1, alias_ref, sync.2,
                         ))
@@ -1091,7 +1029,6 @@ async fn forward_input<
                         op,
                         params,
                         request.get("id"),
-                        None,
                         None,
                         None,
                         None,
@@ -1119,7 +1056,6 @@ async fn forward_input<
                                 op,
                                 params,
                                 request.get("id"),
-                                None,
                                 None,
                                 None,
                                 None,
@@ -1156,7 +1092,6 @@ async fn forward_input<
                             &mut core, sync.0, sync.1, op.name, sync.2,
                         ))
                             as pacer_foundation::api::OpFuture<'_>),
-                        None,
                         None,
                         None,
                         None,

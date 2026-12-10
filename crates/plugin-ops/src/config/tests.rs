@@ -59,7 +59,7 @@ fn strategy_link_replacement_preserves_target_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let ctx = pacer_foundation::Ctx::with(root.clone(), root.clone(), Default::default(), 0.0);
-        let before = "planner: claude-code\nproviders:\n  claude-code: {}\n";
+        let before = "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\n";
         fs::write(root.join("target"), before).unwrap();
         if hard {
             fs::hard_link(root.join("target"), root.join("strategy.yaml")).unwrap();

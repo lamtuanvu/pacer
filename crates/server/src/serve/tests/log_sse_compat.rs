@@ -369,7 +369,7 @@ async fn connected_compatibility_read_keeps_native_byte_offsets() {
         first.push_str(&String::from_utf8_lossy(&frame));
     }
     std::fs::write(run.join("stdout"), "before🙂after🦀").unwrap();
-    legacy_json(home.path(), ID, json!(2), "done", &run);
+    settle(home.path());
     let rest = tokio::time::timeout(Duration::from_secs(4), stream.collect())
         .await
         .unwrap()
@@ -379,26 +379,23 @@ async fn connected_compatibility_read_keeps_native_byte_offsets() {
         rest,
         "event: log\ndata: {\"stdout\":\"after🦀\",\"stderr\":\"\"}\n\nevent: done\ndata: {}\n\n"
     );
-    assert_eq!(ts_read(home.path(), ID)["rev"], 2);
+    let row = pacer_store::TaskStore::open(home.path())
+        .unwrap()
+        .read(ID)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row["rev"], 2);
     server.abort();
 }
 
 #[tokio::test]
-async fn legacy_negative_mtime_and_non_numeric_mtime_column_use_ts_read_path() {
-    for old_timestamp in [false, true] {
+async fn a_non_numeric_legacy_json_mtime_column_reads_like_typescript() {
+    // A5: JSON mtimes no longer matter; only the legacy json_mtime column shape remains.
+    {
         let home = tempfile::tempdir().unwrap();
         let run = home.path().join("run");
         task(home.path(), &run, "done");
-        if old_timestamp {
-            // A restored file may predate the Unix epoch; Bun reports negative mtimeMs.
-            std::fs::File::open(home.path().join(format!("tasks/{ID}.json")))
-                .unwrap()
-                .set_times(
-                    std::fs::FileTimes::new()
-                        .set_modified(std::time::UNIX_EPOCH - Duration::from_secs(1)),
-                )
-                .unwrap();
-        } else {
+        {
             let code = format!(
                 "import {{Database}} from 'bun:sqlite'; const d=new Database({}); d.query(\"UPDATE tasks SET json_mtime='legacy' WHERE id=?\").run({}); d.close();",
                 serde_json::to_string(&home.path().join("state/tasks.db")).unwrap(),
@@ -417,7 +414,7 @@ async fn legacy_negative_mtime_and_non_numeric_mtime_column_use_ts_read_path() {
         let (port, server) = compatibility_listener(home.path()).await;
         let native = body(port, ID, 3).await;
         let reference = body(port, ID, 2).await;
-        assert_eq!(native, reference, "old_timestamp={old_timestamp}");
+        assert_eq!(native, reference);
         assert_eq!(native.0, StatusCode::OK);
         server.abort();
     }

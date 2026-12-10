@@ -176,7 +176,7 @@ mod tests {
         let conflict = request_review(&mut store, &id, "Check", Some(2.0), 60.0).unwrap_err();
         assert!(matches!(conflict, RequestReviewError::Conflict { .. }));
         store
-            .update(&id, 3, 70.0, |t| t["state"] = json!("failed"))
+            .update(&id, 3, 70.0, |t| t["state"] = json!("stopped"))
             .unwrap();
         assert!(matches!(
             request_review(&mut store, &id, "Check", None, 70.0),

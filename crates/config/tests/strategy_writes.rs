@@ -16,7 +16,13 @@ fn home() -> tempfile::TempDir {
     for (relative, content) in fixture["files"].as_object().unwrap() {
         let path = dir.path().join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, content.as_str().unwrap()).unwrap();
+        let text = content
+            .as_str()
+            .unwrap()
+            .replace("providers:", "accounts:")
+            .replace("claude-code: {}", "claude-code: {kind: claude}")
+            .replace("codex: {}", "codex: {kind: codex}");
+        fs::write(path, text).unwrap();
     }
     fs::write(dir.path().join("active"), "work\n").unwrap();
     dir

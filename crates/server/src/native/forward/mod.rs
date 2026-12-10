@@ -14,7 +14,6 @@
 pub(crate) mod account;
 pub(crate) mod assistant;
 pub(crate) mod client;
-pub(crate) mod config;
 pub(crate) mod desktop;
 pub(crate) mod discovery;
 pub(crate) mod dispatch;
@@ -38,7 +37,6 @@ type AreaFn = fn(&Ctx, &str, &Value) -> bool;
 
 /// Static table of per-area forward decisions, one entry per area; order is irrelevant (see module docs).
 static AREAS: &[(&str, AreaFn)] = &[
-    ("config", config::stays_forwarded),
     ("status", status::stays_forwarded),
     ("repo", repo::stays_forwarded),
     ("messaging", messaging::stays_forwarded),

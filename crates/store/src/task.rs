@@ -1,4 +1,5 @@
 mod cost_projection;
+use crate::transition::Transition;
 use pacer_foundation::{
     Ctx,
     lock::{LockError, LockOptions, with_lock},
@@ -9,11 +10,9 @@ use rusqlite::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
-    sync::{LazyLock, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -41,6 +40,25 @@ pub enum StoreError {
     Conflict,
     #[error("task id collision")]
     Collision,
+    /// The write's state pair is not an enabled row of the transition table.
+    #[error("task state changed")]
+    StateChanged {
+        transition: Option<&'static str>,
+        from: String,
+        to: String,
+    },
+    /// `tasks.db` does not record the one-time import but the import marker
+    /// says it ran: the database was lost, moved aside or replaced.
+    #[error(
+        "state/tasks.db does not record the one-time task import, but state/json-import.json says it ran: \
+the database was lost, moved aside or replaced. The task JSON is frozen at the cutover, so pacer \
+will not rebuild from it on its own. Stop pacer, restore state/tasks.db from a backup taken after \
+the cutover (one this version of pacer has opened), then start pacer again"
+    )]
+    ImportRecoveryRequired,
+    /// `state/tasks.db` was replaced under a running store owner.
+    #[error("state/tasks.db was replaced while pacer was running; restart pacer")]
+    DatabaseReplaced,
     #[error("process-wide task import tracking lock was poisoned")]
     ImportTrackingPoisoned,
 }
@@ -81,12 +99,36 @@ pub fn is_task_id(id: &str) -> bool {
 fn number(value: Option<&Value>) -> Option<f64> {
     value?.as_f64().filter(|v| v.is_finite())
 }
+/// A double as JavaScript `JSON.stringify` writes it: a whole value below
+/// 1e21 in magnitude is an integer (`600`, not `600.0`; `-0` is `0`; above
+/// 2^53 the double's shortest digits padded with zeros, as JavaScript prints
+/// them). Fractions and larger magnitudes stay doubles.
+pub(crate) fn js_number(n: f64) -> Value {
+    if n.is_finite() && n.fract() == 0.0 && n.abs() < 1e21 {
+        if n == 0.0 {
+            return json!(0);
+        }
+        // Rust's `Display` for f64 prints the shortest round-trip digits
+        // without an exponent, as JavaScript does below 1e21.
+        let digits = n.to_string();
+        if let Ok(i) = digits.parse::<i64>() {
+            return json!(i);
+        }
+        if let Ok(u) = digits.parse::<u64>() {
+            return json!(u);
+        }
+    }
+    json!(n)
+}
+
+/// Normalises an imported copy's numbers as `JSON.stringify(JSON.parse(..))`
+/// would: every number becomes a double, then is written back as JavaScript
+/// prints it.
 fn import_numbers(value: &mut Value) {
     match value {
         Value::Number(n) => {
             if let Some(n) = n.as_f64() {
-                // JSON.parse uses doubles; JSON.stringify writes negative zero as 0.
-                *value = if n == 0.0 { json!(0) } else { json!(n) };
+                *value = js_number(n);
             }
         }
         Value::Array(values) => values.iter_mut().for_each(import_numbers),
@@ -209,7 +251,7 @@ fn row_values(task: &Value, now: f64) -> Result<[SqlValue; 9]> {
         SqlValue::Integer(i64::from(truthy(task.get("archived")))),
     ])
 }
-fn parse_record(text: &str) -> Result<Value> {
+pub(crate) fn parse_record(text: &str) -> Result<Value> {
     let mut value: Value = serde_json::from_str(text)?;
     if value.get("rev").is_none_or(Value::is_null) {
         value["rev"] = json!(1);
@@ -225,19 +267,9 @@ fn system_time_ms(time: SystemTime) -> f64 {
     };
     sign * (duration.as_secs() as f64 * 1000.0 + f64::from(duration.subsec_nanos()) / 1_000_000.0)
 }
+#[cfg(test)]
 fn mtime_ms(path: &Path) -> Result<f64> {
     Ok(system_time_ms(fs::metadata(path)?.modified()?))
-}
-/// A file's import signature: (mtime in ms, inode). TypeScript's
-/// `fileSignature` (`src/tasks/store.ts`) compares the same pair: a temp +
-/// rename rewrite on a filesystem with a coarse clock keeps the mtime but
-/// replaces the inode. On non-unix targets the "inode" is the file length
-/// (see `file_inode`), still more precise than the mtime alone.
-fn file_signature(path: &Path) -> io::Result<(f64, u64)> {
-    let metadata = fs::metadata(path)?;
-    let time = system_time_ms(metadata.modified()?);
-    let ino = file_inode(path)?;
-    Ok((time, ino))
 }
 #[cfg(unix)]
 pub(crate) fn private_dir(path: &Path) -> io::Result<()> {
@@ -268,61 +300,6 @@ fn private_file(path: &Path) -> io::Result<File> {
     }
     Ok(f)
 }
-/// Path of the task's JSON compatibility copy (`tasks/<id>.json`, or the
-/// archived task's `archive/<month>/<id>/<id>.json`).
-fn json_path(home: &Path, task: &Value) -> Result<PathBuf> {
-    let id = field(task, "id").ok_or(StoreError::InvalidRecord)?;
-    let dir = if truthy(task.get("archived")) {
-        let month = archive_month(number(task.get("createdAt")).ok_or(StoreError::InvalidRecord)?)?;
-        let root = home.join("archive");
-        private_dir(&root)?;
-        let month = root.join(month);
-        private_dir(&month)?;
-        month.join(id)
-    } else {
-        home.join("tasks")
-    };
-    private_dir(&dir)?;
-    Ok(dir.join(format!("{id}.json")))
-}
-/// Writes the JSON copy atomically (temp file + rename) and returns the
-/// (mtime, inode) signature read from the renamed file. The stat happens
-/// before the SQLite commit (exactly like TypeScript's
-/// `writeCompatibilityJson`), and the pair is handed to `mark_imported` after
-/// the commit: the marking sees what the write itself observed, not a restat
-/// that could catch a foreign rewrite of the commit window.
-fn write_json(home: &Path, task: &Value) -> Result<(f64, u64)> {
-    let id = field(task, "id").ok_or(StoreError::InvalidRecord)?;
-    let target = json_path(home, task)?;
-    let temp = target.with_file_name(format!(
-        "{id}.{}.{}.tmp",
-        std::process::id(),
-        unique_suffix()
-    ));
-    let result = (|| -> Result<(f64, u64)> {
-        let mut o = OpenOptions::new();
-        o.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            o.mode(0o600);
-        }
-        let mut f = o.open(&temp)?;
-        f.write_all(serde_json::to_string(task)?.as_bytes())?;
-        drop(f);
-        fs::rename(&temp, &target)?;
-        Ok(file_signature(&target)?)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
-    result
-}
-fn unique_suffix() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos())
-}
 pub(crate) fn archive_month(seconds: f64) -> Result<String> {
     // UTC calendar month, matching Date.toISOString().slice(0, 7).
     let days = (seconds / 86_400.0).floor() as i64;
@@ -344,30 +321,38 @@ pub(crate) fn archive_month(seconds: f64) -> Result<String> {
 #[path = "task_selection.rs"]
 mod selection;
 
+#[path = "json_import.rs"]
+pub(crate) mod json_import;
+pub use json_import::{
+    ImportReport, MARKER as JSON_IMPORT_MARKER, RECOVERY_PREFIX as JSON_RECOVERY_PREFIX,
+    recover as recover_from_json,
+};
+
+/// `PRAGMA user_version` of a store this binary has opened (design §3.3).
+pub const SCHEMA_VERSION: i64 = 1;
+
+/// Runs `write` with `synchronous=FULL` (create and transitions) or `NORMAL`,
+/// switched between transactions, and restores `NORMAL` afterwards.
+fn with_sync<T>(
+    db: &mut Connection,
+    full: bool,
+    write: impl FnOnce(&mut Connection) -> Result<T>,
+) -> Result<T> {
+    if full {
+        db.pragma_update(None, "synchronous", "FULL")?;
+    }
+    let result = write(db);
+    if full && let Err(error) = db.pragma_update(None, "synchronous", "NORMAL") {
+        // The write's own outcome stands: a committed write must not be
+        // reported as failed. The connection merely stays at FULL.
+        eprintln!("pacer: task store: cannot restore synchronous=NORMAL: {error}");
+    }
+    result
+}
+
 #[path = "task_log_reader.rs"]
 mod log_reader;
 pub use log_reader::TaskLogReader;
-
-/// Tracks which (db path, inode) pairs have already run a JSON import in
-/// this process, so request-path opens after the first never pay for a
-/// directory scan. Keyed by inode (not path alone) so a replaced home with
-/// the same path but a different underlying file imports again.
-static IMPORTED: LazyLock<Mutex<HashSet<(PathBuf, u64)>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
-
-/// Per database (path, inode), each JSON copy's import signature: file name
-/// -> (mtime in ms, inode). This mirrors TypeScript's per-connection
-/// `imported` map in `src/tasks/store.ts` and shares its lifetime with the
-/// open-skip cache above: the second open in process for the same
-/// (path, inode) reuses the memory, so a same-tick rewrite that keeps the
-/// file's coarse mtime is still detected even though its row's json_mtime
-/// did not change.
-type SignatureMemory = HashMap<(PathBuf, u64), HashMap<String, (f64, u64)>>;
-/// The mutex is only taken briefly (insert, remove, merge): a scan takes its
-/// per-database entry out before opening its SQLite transaction, so the wait
-/// for a busy writer never blocks other stores in the process.
-static FILE_SIGNATURES: LazyLock<Mutex<SignatureMemory>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Same object list as TypeScript `schemaReady` in `src/tasks/store.ts`.
 /// Retries `run` while SQLite reports SQLITE_BUSY, for up to `limit`.
@@ -423,7 +408,6 @@ pub struct TaskStore {
     db: Connection,
     generation: u64,
     inode: u64,
-    directory_stamp: Option<String>,
 }
 #[derive(Default)]
 pub struct TaskFilter<'a> {
@@ -451,10 +435,15 @@ pub struct TaskFilter<'a> {
     pub query: Option<&'a str>,
 }
 impl TaskStore {
+    /// Opens the store and runs the one-time JSON import if the database does
+    /// not record it yet. Refuses ([`StoreError::ImportRecoveryRequired`]) a
+    /// database without the import while the import marker exists.
     pub fn open(home: impl AsRef<Path>) -> Result<Self> {
-        let home = home.as_ref().to_path_buf();
+        Self::open_with(home.as_ref(), true)
+    }
+    fn open_with(home: &Path, import: bool) -> Result<Self> {
+        let home = home.to_path_buf();
         private_dir(&home.join("state"))?;
-        private_dir(&home.join("tasks"))?;
         let path = home.join("state/tasks.db");
         drop(private_file(&path)?);
         let mut db = Connection::open(&path)?;
@@ -500,51 +489,22 @@ impl TaskStore {
             tx.commit()?;
         }
         selection::ensure_index(&db)?;
+        // Forward migration (design §7): the one-time JSON import, then
+        // `user_version=1`. Neither runs again on this database.
+        if import {
+            json_import::ensure(&mut db, &home)?;
+        }
         let inode = file_inode(&path)?;
-        let mut store = Self {
+        Ok(Self {
             home,
             db,
             generation: 1,
             inode,
-            directory_stamp: None,
-        };
-        // Import JSON on the first successful open in this process for this
-        // (path, inode) pair, and whenever the database is new or holds no
-        // tasks: a database recreated at a reused inode (common on Linux) must
-        // still be rebuilt from the JSON copies. Later opens rely on the
-        // TypeScript core's periodic reconcile, which imports into the same
-        // database, instead of importing on every request.
-        let key = (path.clone(), inode);
-        let seen = IMPORTED
-            .lock()
-            .map_err(|_| StoreError::ImportTrackingPoisoned)?
-            .contains(&key);
-        let rebuild = fresh_schema || {
-            let empty: bool =
-                store
-                    .db
-                    .query_row("SELECT NOT EXISTS(SELECT 1 FROM tasks)", [], |r| r.get(0))?;
-            empty && has_task_json(&store.home.join("tasks"))?
-        };
-        if rebuild {
-            // The database was recreated at a reused inode or wiped after a
-            // reset: the remembered signatures describe copies the previous
-            // database held, so forget them and read every copy again.
-            FILE_SIGNATURES
-                .lock()
-                .map_err(|_| StoreError::ImportTrackingPoisoned)?
-                .remove(&key);
-        }
-        if !seen || rebuild {
-            store.import_json()?;
-            // Recorded only after a successful import, so a failed first
-            // import (a busy writer, an unreadable directory) is retried.
-            IMPORTED
-                .lock()
-                .map_err(|_| StoreError::ImportTrackingPoisoned)?
-                .insert(key);
-        }
-        Ok(store)
+        })
+    }
+    /// The inode of `state/tasks.db` this store opened.
+    pub(crate) fn inode(&self) -> u64 {
+        self.inode
     }
     pub(crate) fn refresh(&mut self) -> Result<()> {
         let current = match file_inode(&self.home.join("state/tasks.db")) {
@@ -553,167 +513,21 @@ impl TaskStore {
             Err(e) => return Err(e.into()),
         };
         if current != Some(self.inode) {
+            // Reopening runs `ensure`, which refuses a replacement database
+            // that does not record the import instead of importing again.
             let generation = self.generation + 1;
             *self = Self::open(&self.home)?;
             self.generation = generation;
         }
         Ok(())
     }
-    fn import_json(&mut self) -> Result<usize> {
-        self.import_json_with(false)
-    }
-    /// Force a full JSON import regardless of the cached directory stamp,
-    /// returning the number of task rows actually imported (rows where the
-    /// SQL upsert's revision guard accepted the write). For explicit recovery
-    /// and tests; never called from a request path.
+    /// Run the JSON import pass again over an open store, ignoring the
+    /// marker, and return the number of rows the revision guard accepted.
+    /// Read-only on JSON; for tests, never a request path. The operator
+    /// recovery of a lost database is [`json_import::recover`].
     pub fn reconcile_json(&mut self) -> Result<usize> {
-        self.import_json_with(true)
-    }
-    fn import_json_with(&mut self, force: bool) -> Result<usize> {
-        let dir = self.home.join("tasks");
-        let stamp = directory_stamp(&dir)?;
-        if !force && self.directory_stamp.as_ref() == Some(&stamp) {
-            return Ok(0);
-        }
-        // Take this database's per-file map out of the process-global memory
-        // for the scan: the transaction below must never hold the global
-        // mutex across SQLite's busy wait, or every other store's scan and
-        // every post-commit write in the process stalls behind this import's
-        // writer reservation. The map is only merged back under a short lock
-        // after the scan returns.
-        let key = (self.home.join("state/tasks.db"), self.inode);
-        let mut signatures = FILE_SIGNATURES
-            .lock()
-            .map_err(|_| StoreError::ImportTrackingPoisoned)?
-            .remove(&key)
-            .unwrap_or_default();
-        let result = self.import_json_scan(&dir, stamp, &mut signatures);
-        // Merge (or restore, on a failed scan) the per-file memory back into
-        // the global map under a short lock. A failed scan merges without
-        // overwriting, so marks a concurrent committed write recorded in the
-        // meantime keep the newest entries.
-        if let Ok(mut all) = FILE_SIGNATURES.lock() {
-            let entry = all.entry(key).or_default();
-            for (name, signature) in signatures.drain() {
-                if result.is_ok() {
-                    entry.insert(name, signature);
-                } else {
-                    entry.entry(name).or_insert(signature);
-                }
-            }
-        }
-        result
-    }
-    /// The directory scan itself, run over the per-file signature map
-    /// `import_json_with` took out of `FILE_SIGNATURES`. Nothing here holds
-    /// the process-global mutex: the transaction and its SQLite busy wait
-    /// only affect this database's connection.
-    fn import_json_scan(
-        &mut self,
-        dir: &Path,
-        stamp: String,
-        signatures: &mut HashMap<String, (f64, u64)>,
-    ) -> Result<usize> {
-        let mut imported = 0usize;
-        // The in-memory signature memory is shared in process, like the
-        // open-skip cache and like TypeScript's cached connection
-        // (`src/tasks/store.ts`), so a scan never writes to SQLite merely to
-        // record which copies it already reconciled.
-        let mut present: HashSet<String> = HashSet::new();
-        // Only the copies this scan actually opened are marked committed, after
-        // the transaction (TypeScript marks batch items after its commit too).
-        let mut opened: Vec<(String, (f64, u64))> = Vec::new();
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
-            let raw_name = entry.file_name();
-            let name = raw_name.to_string_lossy();
-            let Some(id) = name.strip_suffix(".json") else {
-                continue;
-            };
-            if !is_task_id(id) {
-                continue;
-            }
-            present.insert(name.to_string());
-            let path = entry.path();
-            let (mtime, ino) = match file_signature(&path) {
-                Ok(signature) => signature,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e.into()),
-            };
-            let signature = (mtime, ino);
-            if let Some(&known) = signatures.get(name.as_ref()) {
-                // A file whose (mtime, inode) still equals what this memory
-                // remembers is the same copy the row already holds. A known
-                // file with a different signature was rewritten (a temp +
-                // rename replaces the inode) and is re-read below even if the
-                // rewrite kept the mtime — do not fall back to the json_mtime
-                // shortcut for it.
-                if known == signature {
-                    continue;
-                }
-            } else {
-                // An unseen copy is trusted through the row's json_mtime, like
-                // TypeScript: the row records the copy's mtime, so an equal one
-                // means the row already holds this very copy. Bun returns
-                // SQLite storage types without coercing text to a number. Only
-                // a numeric json_mtime can strictly equal stat().mtimeMs. The
-                // revision comparison belongs to the SQL UPSERT below, not a
-                // typed read.
-                let row: Option<SqlValue> = tx
-                    .query_row("SELECT json_mtime FROM tasks WHERE id=?", [id], |r| {
-                        r.get(0)
-                    })
-                    .optional()?;
-                let same_mtime = row.is_some_and(|old| match old {
-                    SqlValue::Real(value) => value == mtime,
-                    SqlValue::Integer(value) => value as f64 == mtime,
-                    _ => false,
-                });
-                if same_mtime {
-                    signatures.insert(name.to_string(), signature);
-                    continue;
-                }
-            }
-            let bytes = match fs::read(&path) {
-                Ok(bytes) => bytes,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e.into()),
-            };
-            let Ok(mut task) = serde_json::from_slice::<Value>(&bytes) else {
-                continue;
-            };
-            if task.get("rev").is_none_or(Value::is_null) {
-                task["rev"] = json!(1);
-            }
-            if !valid(&task, id) {
-                continue;
-            }
-            import_numbers(&mut task);
-            // JSON.parse represents integral decimal and exponent forms as integers.
-            task["rev"] = json!(revision(&task).ok_or(StoreError::InvalidRecord)?);
-            let values = row_values(&task, activity_at(&task))?;
-            imported += tx.execute("INSERT INTO tasks(id,rev,state,created_at,updated_at,settled_at,repo,record,archived,json_mtime) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET rev=excluded.rev,state=excluded.state,created_at=excluded.created_at,updated_at=excluded.updated_at,settled_at=excluded.settled_at,repo=excluded.repo,record=excluded.record,archived=excluded.archived,json_mtime=excluded.json_mtime WHERE excluded.rev>tasks.rev OR (excluded.rev=tasks.rev AND (tasks.json_mtime IS NULL OR excluded.json_mtime>tasks.json_mtime))", params_from_iter(values.into_iter().chain([SqlValue::Real(mtime)])))?;
-            opened.push((name.to_string(), signature));
-            if let Some(at) = number(task.get("settledAt")) {
-                tx.execute(
-                    "INSERT OR IGNORE INTO task_first_settle(task_id,at) VALUES(?,?)",
-                    params![id, at],
-                )?;
-            }
-        }
-        tx.commit()?;
-        self.directory_stamp = Some(stamp);
-        // Mark every copy the scan opened, including records the SQL guard
-        // rejected (rescanning them cannot change the row), and forget copies
-        // the directory no longer lists (TypeScript's cleanup after its scan).
-        for (name, signature) in opened {
-            signatures.insert(name, signature);
-        }
-        signatures.retain(|name, _| present.contains(name));
-        Ok(imported)
+        self.refresh()?;
+        Ok(json_import::run(&mut self.db, &self.home)?.imported)
     }
     pub fn version(&mut self) -> Result<String> {
         self.refresh()?;
@@ -833,11 +647,35 @@ impl TaskStore {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         records.into_iter().map(|s| parse_record(&s)).collect()
     }
+    /// Store a record as given, without the transition table: the seed path
+    /// for fixtures and probes only. Production code creates with
+    /// [`Self::create`] / [`Self::create_with`] and changes state through the
+    /// checked update paths; hidden from the docs so later slices do not
+    /// reach for it.
+    #[doc(hidden)]
     pub fn insert(&mut self, task: &Value, now: f64) -> Result<()> {
         self.insert_with(task, now, |_| Ok(()))
     }
+    /// The `create` transition (∅ → queued), committed with `synchronous=FULL`.
+    pub fn create(&mut self, task: &Value, now: f64) -> Result<()> {
+        self.create_with(task, now, |_| Ok(()))
+    }
+    /// The named `create` row with admission rows in the same transaction:
+    /// the production create path. `insert`/`insert_with` stay unchecked seeds.
+    pub fn create_with(
+        &mut self,
+        task: &Value,
+        now: f64,
+        admit: impl FnOnce(&Connection) -> Result<()>,
+    ) -> Result<()> {
+        let state = field(task, "state").ok_or(StoreError::InvalidRecord)?;
+        Transition::Create.check(None, state)?;
+        self.insert_with(task, now, admit)
+    }
     /// Admit related domain rows under the task insert's IMMEDIATE transaction.
-    /// Validation runs before JSON write-through, so rejection leaves no orphan.
+    /// A rejected admission rolls the insert back. No JSON copy is written (A5).
+    /// Seed path only, like [`Self::insert`].
+    #[doc(hidden)]
     pub fn insert_with(
         &mut self,
         task: &Value,
@@ -849,20 +687,45 @@ impl TaskStore {
             return Err(StoreError::InvalidRecord);
         }
         self.refresh()?;
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let values = row_values(task, now)?;
-        if tx.execute("INSERT OR IGNORE INTO tasks(id,rev,state,created_at,updated_at,settled_at,repo,record,archived) VALUES(?,?,?,?,?,?,?,?,?)", params_from_iter(values))? == 0 { return Err(StoreError::Collision); }
-        admit(&tx)?;
-        let (mtime, signature) = write_json(&self.home, task)?;
-        tx.execute(
-            "UPDATE tasks SET json_mtime=? WHERE id=?",
-            params![mtime, id],
-        )?;
-        tx.commit()?;
-        self.mark_imported(task, (mtime, signature));
-        Ok(())
+        with_sync(&mut self.db, true, |db| {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let values = row_values(task, now)?;
+            if tx.execute("INSERT OR IGNORE INTO tasks(id,rev,state,created_at,updated_at,settled_at,repo,record,archived) VALUES(?,?,?,?,?,?,?,?,?)", params_from_iter(values))? == 0 { return Err(StoreError::Collision); }
+            admit(&tx)?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+    /// A named state transition: `mutate` must leave the record in a state the
+    /// row allows from the current one. Durable rows commit with `synchronous=FULL`.
+    pub fn transition(
+        &mut self,
+        id: &str,
+        expected_rev: i64,
+        now: f64,
+        transition: Transition,
+        mutate: impl FnOnce(&mut Value),
+    ) -> Result<Value> {
+        let ctx = Ctx::with(
+            self.home.clone(),
+            self.home.clone(),
+            Default::default(),
+            now,
+        );
+        with_lock(&ctx, &format!("task-{id}"), LockOptions::default(), || {
+            self.update_admitted_locked_inner(
+                id,
+                expected_rev,
+                now,
+                |_, task| {
+                    mutate(task);
+                    Ok(())
+                },
+                no_after,
+                false,
+                Some(transition),
+            )
+        })?
     }
     pub fn update(
         &mut self,
@@ -960,7 +823,7 @@ impl TaskStore {
             now,
         );
         with_lock(&ctx, &format!("task-{id}"), LockOptions::default(), || {
-            self.update_admitted_locked_inner(id, expected_rev, now, mutate, after, false)
+            self.update_admitted_locked_inner(id, expected_rev, now, mutate, after, false, None)
         })?
     }
     /// `update_admitted_then`, but forces the write and revision bump even
@@ -983,7 +846,7 @@ impl TaskStore {
             now,
         );
         with_lock(&ctx, &format!("task-{id}"), LockOptions::default(), || {
-            self.update_admitted_locked_inner(id, expected_rev, now, mutate, after, true)
+            self.update_admitted_locked_inner(id, expected_rev, now, mutate, after, true, None)
         })?
     }
     fn update_admitted_locked(
@@ -994,9 +857,12 @@ impl TaskStore {
         mutate: impl FnOnce(&Connection, &mut Value) -> Result<()>,
         after: impl FnOnce(&Connection, &Value) -> Result<()>,
     ) -> Result<Value> {
-        self.update_admitted_locked_inner(id, expected_rev, now, mutate, after, false)
+        self.update_admitted_locked_inner(id, expected_rev, now, mutate, after, false, None)
     }
     /// `force`: skip the no-op comparison and always write and bump `rev`.
+    /// `named`: the transition the caller names; otherwise it is inferred from
+    /// the state pair. Either way a pair no enabled row allows is refused.
+    #[allow(clippy::too_many_arguments)]
     fn update_admitted_locked_inner(
         &mut self,
         id: &str,
@@ -1005,98 +871,86 @@ impl TaskStore {
         mutate: impl FnOnce(&Connection, &mut Value) -> Result<()>,
         after: impl FnOnce(&Connection, &Value) -> Result<()>,
         force: bool,
+        named: Option<Transition>,
     ) -> Result<Value> {
         if !is_task_id(id) {
             return Err(StoreError::InvalidRecord);
         }
-        let home = self.home.clone();
         self.refresh()?;
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let text: String = tx
-            .query_row("SELECT record FROM tasks WHERE id=?", [id], |r| r.get(0))
-            .optional()?
-            .ok_or_else(|| StoreError::UnknownTask(id.into()))?;
-        let mut task: Value = serde_json::from_str(&text)?;
-        let rev = revision(&task).unwrap_or(1);
-        if rev != expected_rev {
-            return Err(StoreError::Conflict);
-        }
-        let before = task.clone();
-        let prior = field(&task, "state").unwrap_or("").to_owned();
-        mutate(&tx, &mut task)?;
-        let terminal = TERMINAL.contains(&field(&task, "state").ok_or(StoreError::InvalidRecord)?);
-        if terminal && !TERMINAL.contains(&prior.as_str()) {
-            task["settledAt"] = json!(now);
-        }
-        if !terminal {
-            task.as_object_mut()
-                .ok_or(StoreError::InvalidRecord)?
-                .remove("settledAt");
-        }
-        task["id"] = json!(id);
-        // An update that changes nothing writes nothing: no JSON rewrite,
-        // revision bump or row update (TypeScript `updateTask` parity). The
-        // transaction still commits and `after` still runs, so writes the
-        // callbacks made to other tables are kept, as in TypeScript.
-        if !force && task == before {
+        // `synchronous` cannot change inside a transaction, and an unnamed
+        // write's transition is only known after `mutate`: unnamed writes
+        // commit FULL so no state change is ever committed NORMAL.
+        let durable = named.is_none_or(Transition::durable);
+        with_sync(&mut self.db, durable, |db| {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let text: String = tx
+                .query_row("SELECT record FROM tasks WHERE id=?", [id], |r| r.get(0))
+                .optional()?
+                .ok_or_else(|| StoreError::UnknownTask(id.into()))?;
+            let mut task: Value = serde_json::from_str(&text)?;
+            let rev = revision(&task).unwrap_or(1);
+            if rev != expected_rev {
+                return Err(StoreError::Conflict);
+            }
+            let before = task.clone();
+            let prior = field(&task, "state").unwrap_or("").to_owned();
+            mutate(&tx, &mut task)?;
+            let state = field(&task, "state").ok_or(StoreError::InvalidRecord)?;
+            match named {
+                Some(transition) => transition.check(Some(&prior), state)?,
+                None => {
+                    Transition::infer(Some(&prior), state)?;
+                }
+            }
+            // FIX18: `needs_input` waits for the user and is not settled, so it
+            // never carries `settledAt`; every other terminal state does.
+            let settles = |state: &str| TERMINAL.contains(&state) && state != "needs_input";
+            let terminal = settles(state);
+            if terminal && !settles(prior.as_str()) {
+                task["settledAt"] = js_number(now);
+            }
+            if !terminal {
+                task.as_object_mut()
+                    .ok_or(StoreError::InvalidRecord)?
+                    .remove("settledAt");
+            }
+            task["id"] = json!(id);
+            // An update that changes nothing writes nothing: no revision bump
+            // or row update (TypeScript `updateTask` parity). The transaction
+            // still commits and `after` still runs, so writes the callbacks
+            // made to other tables are kept, as in TypeScript.
+            if !force && task == before {
+                after(&tx, &task)?;
+                tx.commit()?;
+                return Ok(task);
+            }
+            task["rev"] = json!(rev + 1);
+            if !valid(&task, id) {
+                return Err(StoreError::InvalidRecord);
+            }
+            if let Some(at) = number(task.get("settledAt")) {
+                tx.execute(
+                    "INSERT OR IGNORE INTO task_first_settle(task_id,at) VALUES(?,?)",
+                    params![id, at],
+                )?;
+            }
+            let values = row_values(
+                &task,
+                if now.is_finite() {
+                    now
+                } else {
+                    current_seconds()
+                },
+            )?;
+            let changed = tx.execute("UPDATE tasks SET rev=?,state=?,created_at=?,updated_at=?,settled_at=?,repo=?,record=?,archived=? WHERE id=? AND rev=?",
+                    params_from_iter(values.into_iter().skip(1).chain([SqlValue::Text(id.into()), SqlValue::Integer(rev)])))?;
+            if changed != 1 {
+                return Err(StoreError::Conflict);
+            }
             after(&tx, &task)?;
             tx.commit()?;
-            return Ok(task);
-        }
-        task["rev"] = json!(rev + 1);
-        if !valid(&task, id) {
-            return Err(StoreError::InvalidRecord);
-        }
-        let (mtime, signature) = write_json(&home, &task)?;
-        if let Some(at) = number(task.get("settledAt")) {
-            tx.execute(
-                "INSERT OR IGNORE INTO task_first_settle(task_id,at) VALUES(?,?)",
-                params![id, at],
-            )?;
-        }
-        let values = row_values(
-            &task,
-            if now.is_finite() {
-                now
-            } else {
-                current_seconds()
-            },
-        )?;
-        let changed = tx.execute("UPDATE tasks SET rev=?,state=?,created_at=?,updated_at=?,settled_at=?,repo=?,record=?,archived=?,json_mtime=? WHERE id=? AND rev=?",
-                params_from_iter(values.into_iter().skip(1).chain([SqlValue::Real(mtime), SqlValue::Text(id.into()), SqlValue::Integer(rev)])))?;
-        if changed != 1 {
-            return Err(StoreError::Conflict);
-        }
-        after(&tx, &task)?;
-        tx.commit()?;
-        self.mark_imported(&task, (mtime, signature));
-        Ok(task)
-    }
-    /// Mirrors TypeScript `markImported`: record the JSON copy a committed
-    /// write just replaced in the in-process signature memory, so the next
-    /// scan skips the file instead of digesting it again. The `(mtime, ino)`
-    /// pair comes from the write's own post-rename stat — no restat after the
-    /// commit, which could otherwise observe a foreign rewrite of the commit
-    /// window. Only a copy in the tasks directory is remembered, exactly like
-    /// the scan's file names; a rollback or a crash leaves the copy to the
-    /// next scan like TypeScript. The memory is best effort: an error here
-    /// only makes the next scan pay the usual stat.
-    fn mark_imported(&self, task: &Value, signature: (f64, u64)) {
-        if truthy(task.get("archived")) {
-            return;
-        }
-        let Some(id) = field(task, "id") else {
-            return;
-        };
-        let key = (self.home.join("state/tasks.db"), self.inode);
-        if let Ok(mut signatures) = FILE_SIGNATURES.lock() {
-            signatures
-                .entry(key)
-                .or_default()
-                .insert(format!("{id}.json"), signature);
-        }
+            Ok(task)
+        })
     }
     pub fn home_path(&self) -> &Path {
         &self.home
@@ -1105,45 +959,20 @@ impl TaskStore {
         &self.home
     }
 }
-/// Whether the tasks directory holds any JSON task copy to rebuild from.
-fn has_task_json(dir: &Path) -> io::Result<bool> {
-    for entry in fs::read_dir(dir)? {
-        if entry?.file_name().to_string_lossy().ends_with(".json") {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
 fn current_seconds() -> f64 {
     std::time::SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())
 }
 #[cfg(unix)]
-fn file_inode(path: &Path) -> io::Result<u64> {
+pub(crate) fn file_inode(path: &Path) -> io::Result<u64> {
     use std::os::unix::fs::MetadataExt;
     Ok(fs::metadata(path)?.ino())
 }
 #[cfg(not(unix))]
-fn file_inode(path: &Path) -> io::Result<u64> {
+pub(crate) fn file_inode(path: &Path) -> io::Result<u64> {
     Ok(fs::metadata(path)?.len())
 }
-#[cfg(unix)]
-fn directory_stamp(path: &Path) -> io::Result<String> {
-    use std::os::unix::fs::MetadataExt;
-    let m = fs::metadata(path)?;
-    Ok(format!(
-        "{}:{}:{}",
-        m.ino(),
-        m.mtime_nsec() as i128 + m.mtime() as i128 * 1_000_000_000,
-        m.ctime_nsec() as i128 + m.ctime() as i128 * 1_000_000_000
-    ))
-}
-#[cfg(not(unix))]
-fn directory_stamp(path: &Path) -> io::Result<String> {
-    Ok(format!("{:?}", fs::metadata(path)?.modified()?))
-}
-
 pub fn retention_eligible(task: &Value, days: i64, now: f64) -> bool {
     if days <= 0
         || truthy(task.get("archived"))
@@ -1213,5 +1042,37 @@ mod retry_busy_tests {
         });
         assert!(result.is_err());
         assert_eq!(calls, 1);
+    }
+}
+
+#[cfg(test)]
+mod sync_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn level(db: &Connection) -> i64 {
+        db.query_row("PRAGMA synchronous", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn durable_writes_run_full_and_restore_normal() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = TaskStore::open(home.path()).unwrap();
+        assert_eq!(level(&store.db), 1);
+        with_sync(&mut store.db, true, |db| {
+            assert_eq!(level(db), 2);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(level(&store.db), 1);
+        let failed: Result<()> = with_sync(&mut store.db, true, |_| Err(StoreError::Conflict));
+        assert!(failed.is_err());
+        assert_eq!(level(&store.db), 1);
+        with_sync(&mut store.db, false, |db| {
+            assert_eq!(level(db), 1);
+            Ok(())
+        })
+        .unwrap();
     }
 }

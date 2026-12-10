@@ -47,14 +47,22 @@ fn append_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub(crate) fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    atomic_private(path, bytes)
+    atomic_private(path, bytes, false)
 }
 
 pub(crate) fn atomic_publication(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    atomic_private(path, bytes)
+    atomic_private(path, bytes, false)
 }
 
-fn atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// An atomic replace that survives power loss: the new file is fsynced before
+/// the rename and its directory after it, so the name never points at
+/// unwritten bytes and the rename itself is on disk when this returns.
+pub(crate) fn atomic_durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    atomic_private(path, bytes, true)?;
+    fs::File::open(path.parent().unwrap_or(Path::new(".")))?.sync_all()
+}
+
+fn atomic_private(path: &Path, bytes: &[u8], durable: bool) -> io::Result<()> {
     let parent = path.parent().unwrap_or(Path::new("."));
     private_dir(parent)?;
     let tmp = path.with_file_name(format!(
@@ -73,6 +81,9 @@ fn atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = options.open(&tmp)?;
     let result = (|| {
         file.write_all(bytes)?;
+        if durable {
+            file.sync_all()?;
+        }
         drop(file);
         fs::rename(&tmp, path)
     })();

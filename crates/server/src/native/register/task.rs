@@ -29,7 +29,7 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "task.get",
-            call: task_get_ops::task_get_stub,
+            call: task_get_ops::task_get_op,
         },
         NativeOp {
             name: "task.attach",

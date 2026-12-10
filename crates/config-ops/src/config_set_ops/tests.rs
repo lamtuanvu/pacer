@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use pacer_foundation::{Ctx, api::Code};
 use serde_json::json;
 
-use super::{PendingEdit, config_set, config_set_stays_forwarded};
+use super::{PendingEdit, config_set};
 
 fn ctx(env: &[(&str, &str)]) -> (tempfile::TempDir, Ctx) {
     let dir = tempfile::tempdir().unwrap();
@@ -12,7 +12,7 @@ fn ctx(env: &[(&str, &str)]) -> (tempfile::TempDir, Ctx) {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(
         home.join("strategy.yaml"),
-        "planner: claude-code\nproviders: {claude-code: {}, codex: {}}\n",
+        "planner: claude-code\naccounts: {claude-code: {kind: claude}, codex: {kind: codex}}\n",
     )
     .unwrap();
     let env: HashMap<String, String> = env
@@ -24,55 +24,25 @@ fn ctx(env: &[(&str, &str)]) -> (tempfile::TempDir, Ctx) {
 }
 
 #[test]
-fn only_changed_planner_installs_and_orca_without_env_forward() {
+fn a_changed_planner_with_install_is_unavailable_until_s2_and_leaves_the_file_alone() {
     let (_dir, plain) = ctx(&[]);
-    let forwarded = |ctx: &Ctx, params| config_set_stays_forwarded(ctx, &params);
-    assert!(forwarded(
-        &plain,
-        json!({"key": "planner", "value": "codex", "integrations": "install"})
-    ));
-    assert!(forwarded(
-        &plain,
-        json!({"key": "execution.backend", "value": "orca"})
-    ));
-    for native in [
-        json!({"key": "planner", "value": "claude-code", "integrations": "install"}),
-        json!({"key": "planner", "value": "codex", "integrations": "skip"}),
-        json!({"key": "planner", "value": "codex"}),
-        json!({"key": "planner", "value": "nobody", "integrations": "install"}),
-        json!({"key": "planner", "value": "Not A Runner", "integrations": "install"}),
-        json!({"key": "execution.backend", "value": "direct"}),
-        json!({"key": "execution.backend", "value": "elsewhere"}),
-        json!({"key": "pacing.policy", "value": "even"}),
-        json!({"key": "nope", "value": 1}),
-    ] {
-        assert!(!forwarded(&plain, native.clone()), "{native}");
-    }
-    let (_dir, env) = ctx(&[("PACER_BACKEND", "orca")]);
-    assert!(!forwarded(
-        &env,
-        json!({"key": "execution.backend", "value": "orca"})
-    ));
-    let (_dir, executor) = ctx(&[("PACER_ROLE", "executor")]);
-    assert!(!forwarded(
-        &executor,
-        json!({"key": "planner", "value": "codex", "integrations": "install"})
-    ));
-}
-
-#[test]
-fn planner_changed_after_the_predicate_replies_like_a_strategy_changed_during_edit() {
-    let (_dir, plain) = ctx(&[]);
-    let params = json!({"key": "planner", "value": "claude-code", "integrations": "install"});
-    assert!(!config_set_stays_forwarded(&plain, &params));
     let path = plain.pacer_home.join("strategy.yaml");
-    let raced = "planner: codex\nproviders: {claude-code: {}, codex: {}}\n";
-    std::fs::write(&path, raced).unwrap();
+    let before = std::fs::read_to_string(&path).unwrap();
+    let params = json!({"key": "planner", "value": "codex", "integrations": "install"});
     let error = config_set(&plain, &params).unwrap_err();
-    assert_eq!(error.code, Code::Conflict);
-    assert_eq!(error.message, "Strategy changed during edit");
-    assert_eq!(error.hint.as_deref(), Some("Refresh and retry."));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), raced);
+    assert_eq!(error.code, Code::Unavailable);
+    assert!(
+        error.message.contains("not available in this build yet"),
+        "{}",
+        error.message
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    for native in [
+        json!({"key": "planner", "value": "codex", "integrations": "skip"}),
+        json!({"key": "execution.backend", "value": "orca"}),
+    ] {
+        assert!(config_set(&plain, &native).is_ok(), "{native}");
+    }
 }
 
 #[test]
@@ -101,4 +71,27 @@ fn held_key_refuses_a_second_edit_of_the_same_setting() {
     assert_eq!(error.hint.as_deref(), Some("Refresh and retry."));
     let other = json!({"key": "pacing.order", "value": ["codex"]});
     assert!(config_set(&plain, &other).is_ok());
+}
+
+#[test]
+fn orca_backend_with_the_core_off_warns_that_orca_runners_are_excluded() {
+    let (_dir, plain) = ctx(&[]);
+    pacer_foundation::core_off::set_off(true);
+    let result = config_set(
+        &plain,
+        &json!({"key": "execution.backend", "value": "orca"}),
+    );
+    pacer_foundation::core_off::set_off(false);
+    let result = result.unwrap();
+    assert_eq!(result["value"], "orca");
+    let warning = result["warning"].as_str().unwrap();
+    assert!(warning.contains("orca backend not available in this build"));
+    assert!(!warning.contains("run directly"));
+    assert!(result.get("warnings").is_none());
+    let direct = config_set(
+        &plain,
+        &json!({"key": "execution.backend", "value": "direct"}),
+    )
+    .unwrap();
+    assert!(direct.get("warning").is_none());
 }

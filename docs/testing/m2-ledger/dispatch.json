@@ -135,15 +135,15 @@
     },
     {
       "name": "dispatch.tierTargets.get",
-      "status": "selective",
+      "status": "native",
       "slice": "M2",
-      "reason": "`pacer-dispatch-ops::tier_targets_ops` reads the difficulty-to-tier mapping with the strategy-file sha256 revision, or the built-in defaults when the setup saves none (`src/core/tier-targets.ts`). An unloadable strategy forwards. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "S1.2: native; reads the active strategy's tier targets with its revision, core-off included. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "dispatch.tierTargets.set",
-      "status": "selective",
+      "status": "native",
       "slice": "M2",
-      "reason": "Zod checks (enum issues, unrecognized keys, then the non-decreasing refine on `targets`), then a revision-checked edit of `dispatch.tierTargets` only under the shared `executor-settings` lock, with legacy migration, endpoint sync and `strategy` publication. An unloadable strategy forwards. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "S1.2: native; revision-checked write of the active strategy. Core-off the endpoint-plugin synchronization is waived (no endpoint plugin is running; the next core start reads the strategy), so a committed write never answers failure. With a core expected and unreachable it is `unavailable`. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "dispatch.tree",

@@ -41,7 +41,7 @@
       "name": "task.get",
       "status": "native",
       "slice": "P3",
-      "reason": "Composed via `pacer_read_model::task_detail` plus Core enrichment through `/_internal/task-read-parts` / `_internal.task-read.parts` (session probe, git diffstat/branch, tokens, retry options, dispatch `work` / `managedSkip`, agent-check acceptance gating, activity timeline tail). TypeScript still owns git, usage broker reads and session lifecycle. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "Store-only detail via `pacer_read_model::task_detail` and the native session probe (S1.1); no Core enrichment bridge. `derived` marks git files unavailable, retry options cached and the timeline partial; tokens, dispatch `work`, agent-check acceptance gating and `current_attempt` are not composed yet. `PACER_FORWARD_OPS` remains the escape hatch."
     },
     {
       "name": "task.hand_back",
@@ -53,7 +53,7 @@
       "name": "task.list",
       "status": "native",
       "slice": "P3",
-      "reason": "Composed via `pacer_read_model::tasks::task_list_page` once Core supplies active sessions and runner liveness through `/_internal/session-probe-parts` (serve) or `_internal.session-probe.parts` (stdio, sealed by the door's config-sync key). TypeScript still owns session lifecycle and `pidAlive`. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "Composed via `pacer_read_model::tasks::task_list_page` with the native session probe (`session_ops::native_session_probe_parts`); no Core bridge. `PACER_FORWARD_OPS` remains the escape hatch."
     },
     {
       "name": "task.log",

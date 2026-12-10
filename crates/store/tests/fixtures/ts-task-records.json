@@ -1,0 +1,4300 @@
+[
+ {
+  "rev": 1,
+  "id": "t-20261029-100000-a000",
+  "createdAt": 1793295701.25,
+  "brief": {
+   "goal": "fix the flaky test #0 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": "hard"
+  },
+  "kind": "implement",
+  "requestedExecutor": "codex",
+  "timeoutS": 600,
+  "state": "queued",
+  "attempts": [],
+  "difficulty": "standard",
+  "difficultySource": "brief",
+  "queue": {
+   "reason": "no_slot",
+   "since": 1793295702.25,
+   "limit": "machine",
+   "capacity": {
+    "used": 1,
+    "max": 1
+   },
+   "position": 0
+  },
+  "repo": {
+   "key": "github.com/acme/app",
+   "top": "$SCRATCH/repo",
+   "originHash": "ffffffffffffffff"
+  },
+  "client": "desktop",
+  "source": {
+   "kind": "panel",
+   "at": 1793295701.25
+  },
+  "requestId": "req-0"
+ },
+ {
+  "rev": 2,
+  "id": "t-20261029-100001-a001",
+  "createdAt": 1793299301,
+  "brief": {
+   "goal": "fix the flaky test #1 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": null
+  },
+  "kind": null,
+  "requestedExecutor": null,
+  "timeoutS": 601,
+  "state": "running",
+  "attempts": [],
+  "executor": "claude-code",
+  "attemptStartedAt": 1793299306,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100001-a001/1",
+   "attempt": 1,
+   "executor": "claude-code",
+   "startedAt": 1793299306,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100001-a001",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100001-a001.claude-code.log",
+   "agentSession": {
+    "id": "sess-1",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40001,
+  "progress": {
+   "phase": "editing",
+   "commits": 1,
+   "updatedAt": 1793299331,
+   "lastChangeAt": 1793299326,
+   "filesChanged": 1
+  },
+  "pendingAttempt": {
+   "routing": {
+    "kind": "implement",
+    "kindSource": "classifier",
+    "rule": "default",
+    "chosen": "claude-code",
+    "why": "first ready executor",
+    "skipped": [
+     {
+      "executor": "claude-code",
+      "reason": "exhausted"
+     }
+    ],
+    "policy": {
+     "source": "project",
+     "repoKey": "github.com/acme/app",
+     "rev": 3,
+     "executors": [
+      "claude-code",
+      "claude-code"
+     ]
+    }
+   },
+   "usageAtStart": {
+    "account": "acct-claude-code",
+    "usedPct": 40.0,
+    "window": "5h",
+    "at": 1793299306,
+    "poolId": null,
+    "resetEpoch": 1793306506,
+    "capturedAt": 1793299306,
+    "observationId": "obs-1793299306",
+    "stale": false
+   },
+   "model": null
+  },
+  "stopPending": {
+   "attempt": 1,
+   "requestedAt": 1793299351,
+   "graceMs": 5000,
+   "reason": "user"
+  },
+  "handover": {
+   "protocol": 1,
+   "pacer": "0.12.0",
+   "identity": {
+    "pid": 40001,
+    "startedAt": 1793299301
+   },
+   "state": "handed-over",
+   "committedAt": 1793299308
+  }
+ },
+ {
+  "rev": 3,
+  "id": "t-20261029-100002-a002",
+  "createdAt": 1793302901,
+  "brief": {
+   "goal": "fix the flaky test #2 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": "opencode",
+  "timeoutS": 602,
+  "state": "done",
+  "attempts": [
+   {
+    "executor": "opencode",
+    "model": null,
+    "startedAt": 1793302906,
+    "endedAt": 1793302967.5,
+    "exitCode": 0,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100002-a002.opencode.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "opencode",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "opencode",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-opencode",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793302906,
+     "poolId": null,
+     "resetEpoch": 1793310106,
+     "capturedAt": 1793302906,
+     "observationId": "obs-1793302906",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-opencode",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793302967,
+     "poolId": null,
+     "resetEpoch": 1793310167,
+     "capturedAt": 1793302967,
+     "observationId": "obs-1793302967",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793302967
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "opencode",
+  "attemptStartedAt": 1793302906,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100002-a002/1",
+   "attempt": 1,
+   "executor": "opencode",
+   "startedAt": 1793302906,
+   "mode": "current",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100002-a002",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100002-a002.opencode.log",
+   "agentSession": {
+    "id": "sess-2",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40002,
+  "progress": {
+   "phase": "testing",
+   "commits": 2,
+   "updatedAt": 1793302931,
+   "lastChangeAt": 1793302926,
+   "filesChanged": 2
+  },
+  "settledAt": 1793303101.75,
+  "result": {
+   "status": "done",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "opencode",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100002-a002",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": true,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100002-a002",
+  "review": {
+   "accepted": true,
+   "kind": "accept",
+   "note": null,
+   "at": 1793303301
+  },
+  "resolved": "reviewed"
+ },
+ {
+  "rev": 4,
+  "id": "t-20261029-100003-a003",
+  "createdAt": 1793306501,
+  "brief": {
+   "goal": "fix the flaky test #3 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": null,
+  "timeoutS": 603,
+  "state": "partial",
+  "attempts": [
+   {
+    "executor": "codex",
+    "model": "gpt-5.2",
+    "startedAt": 1793306506,
+    "endedAt": 1793306567.5,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100003-a003.codex.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "codex",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "codex",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-codex",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793306506,
+     "poolId": null,
+     "resetEpoch": 1793313706,
+     "capturedAt": 1793306506,
+     "observationId": "obs-1793306506",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-codex",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793306567,
+     "poolId": null,
+     "resetEpoch": 1793313767,
+     "capturedAt": 1793306567,
+     "observationId": "obs-1793306567",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793306567
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   },
+   {
+    "executor": "claude-code",
+    "model": "gpt-5.2",
+    "startedAt": 1793306601,
+    "endedAt": 1793306662.5,
+    "exitCode": 0,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100003-a003.claude-code.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "claude-code",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "claude-code",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-claude-code",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793306601,
+     "poolId": null,
+     "resetEpoch": 1793313801,
+     "capturedAt": 1793306601,
+     "observationId": "obs-1793306601",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-claude-code",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793306662,
+     "poolId": null,
+     "resetEpoch": 1793313862,
+     "capturedAt": 1793306662,
+     "observationId": "obs-1793306662",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793306662
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    },
+    "brokenReason": "executor not working: exit 127",
+    "unresponsive": {
+     "pings": 2
+    }
+   }
+  ],
+  "executor": "codex",
+  "attemptStartedAt": 1793306506,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100003-a003/1",
+   "attempt": 1,
+   "executor": "codex",
+   "startedAt": 1793306506,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100003-a003",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100003-a003.codex.log",
+   "agentSession": {
+    "id": "sess-3",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40003,
+  "progress": {
+   "phase": "editing",
+   "commits": 0,
+   "updatedAt": 1793306531,
+   "lastChangeAt": 1793306526,
+   "filesChanged": 3
+  },
+  "settledAt": 1793306701.75,
+  "result": {
+   "status": "partial",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "codex",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100003-a003",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100003-a003",
+  "dismissed": true,
+  "retriedBy": "t-20261029-100011-a00b"
+ },
+ {
+  "rev": 5,
+  "id": "t-20261029-100004-a004",
+  "createdAt": 1793310101.25,
+  "brief": {
+   "goal": "fix the flaky test #4 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": "claude-code",
+  "timeoutS": 604,
+  "state": "failed",
+  "attempts": [
+   {
+    "executor": "claude-code",
+    "model": null,
+    "startedAt": 1793310106.25,
+    "endedAt": 1793310167.75,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": true,
+    "log": "$HOME/.pacer/tasks/t-20261029-100004-a004.claude-code.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "claude-code",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "claude-code",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-claude-code",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793310106.25,
+     "poolId": null,
+     "resetEpoch": 1793317306.25,
+     "capturedAt": 1793310106.25,
+     "observationId": "obs-1793310106",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-claude-code",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793310167.25,
+     "poolId": null,
+     "resetEpoch": 1793317367.25,
+     "capturedAt": 1793310167.25,
+     "observationId": "obs-1793310167",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793310167.25
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "claude-code",
+  "attemptStartedAt": 1793310106.25,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100004-a004/1",
+   "attempt": 1,
+   "executor": "claude-code",
+   "startedAt": 1793310106.25,
+   "mode": "current",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100004-a004",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100004-a004.claude-code.log",
+   "agentSession": {
+    "id": "sess-4",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40004,
+  "progress": {
+   "phase": "editing",
+   "commits": 1,
+   "updatedAt": 1793310131.25,
+   "lastChangeAt": 1793310126.25,
+   "filesChanged": 0
+  },
+  "settledAt": 1793310302.0,
+  "result": {
+   "status": "failed",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "claude-code",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100004-a004",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100004-a004",
+  "reviewRequest": {
+   "note": "please double-check the migration",
+   "at": 1793310511.25
+  }
+ },
+ {
+  "rev": 6,
+  "id": "t-20261029-100005-a005",
+  "createdAt": 1793313701,
+  "brief": {
+   "goal": "fix the flaky test #5 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": "hard"
+  },
+  "kind": null,
+  "requestedExecutor": null,
+  "timeoutS": 605,
+  "state": "limit",
+  "attempts": [
+   {
+    "executor": "opencode",
+    "model": null,
+    "startedAt": 1793313706,
+    "endedAt": 1793313767.5,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100005-a005.opencode.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "opencode",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "opencode",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-opencode",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793313706,
+     "poolId": null,
+     "resetEpoch": 1793320906,
+     "capturedAt": 1793313706,
+     "observationId": "obs-1793313706",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-opencode",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793313767,
+     "poolId": null,
+     "resetEpoch": 1793320967,
+     "capturedAt": 1793313767,
+     "observationId": "obs-1793313767",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793313767
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "opencode",
+  "attemptStartedAt": 1793313706,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100005-a005/1",
+   "attempt": 1,
+   "executor": "opencode",
+   "startedAt": 1793313706,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100005-a005",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100005-a005.opencode.log",
+   "agentSession": {
+    "id": "sess-5",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40005,
+  "progress": {
+   "phase": "editing",
+   "commits": 2,
+   "updatedAt": 1793313731,
+   "lastChangeAt": 1793313726,
+   "filesChanged": 1
+  },
+  "settledAt": 1793313901.75,
+  "result": {
+   "status": "limit",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "opencode",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100005-a005",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100005-a005",
+  "executorFallback": {
+   "requested": "opencode",
+   "reason": "usage limit",
+   "executor": "claude-code"
+  }
+ },
+ {
+  "rev": 7,
+  "id": "t-20261029-100006-a006",
+  "createdAt": 1793317301,
+  "brief": {
+   "goal": "fix the flaky test #6 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": "codex",
+  "timeoutS": 606,
+  "state": "stopped",
+  "attempts": [
+   {
+    "executor": "codex",
+    "model": "gpt-5.2",
+    "startedAt": 1793317306,
+    "endedAt": 1793317367.5,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": true,
+    "log": "$HOME/.pacer/tasks/t-20261029-100006-a006.codex.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "codex",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "codex",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-codex",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793317306,
+     "poolId": null,
+     "resetEpoch": 1793324506,
+     "capturedAt": 1793317306,
+     "observationId": "obs-1793317306",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-codex",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793317367,
+     "poolId": null,
+     "resetEpoch": 1793324567,
+     "capturedAt": 1793317367,
+     "observationId": "obs-1793317367",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793317367
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   },
+   {
+    "executor": "claude-code",
+    "model": "gpt-5.2",
+    "startedAt": 1793317401,
+    "endedAt": 1793317462.5,
+    "exitCode": 0,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100006-a006.claude-code.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "claude-code",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "claude-code",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-claude-code",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793317401,
+     "poolId": null,
+     "resetEpoch": 1793324601,
+     "capturedAt": 1793317401,
+     "observationId": "obs-1793317401",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-claude-code",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793317462,
+     "poolId": null,
+     "resetEpoch": 1793324662,
+     "capturedAt": 1793317462,
+     "observationId": "obs-1793317462",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793317462
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    },
+    "brokenReason": "executor not working: exit 127",
+    "unresponsive": {
+     "pings": 2
+    }
+   }
+  ],
+  "difficulty": "standard",
+  "difficultySource": "brief",
+  "executor": "codex",
+  "attemptStartedAt": 1793317306,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100006-a006/1",
+   "attempt": 1,
+   "executor": "codex",
+   "startedAt": 1793317306,
+   "mode": "current",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100006-a006",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100006-a006.codex.log",
+   "agentSession": {
+    "id": "sess-6",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40006,
+  "progress": {
+   "phase": "editing",
+   "commits": 0,
+   "updatedAt": 1793317331,
+   "lastChangeAt": 1793317326,
+   "filesChanged": 2
+  },
+  "settledAt": 1793317501.75,
+  "result": {
+   "status": "stopped",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "codex",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100006-a006",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100006-a006",
+  "review": {
+   "accepted": false,
+   "kind": null,
+   "note": null,
+   "at": 1793317701
+  },
+  "resolved": "reviewed"
+ },
+ {
+  "rev": 1,
+  "id": "t-20261029-100007-a007",
+  "createdAt": 1793320901,
+  "brief": {
+   "goal": "fix the flaky test #7 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": null,
+  "timeoutS": 607,
+  "state": "needs_input",
+  "attempts": [
+   {
+    "executor": "claude-code",
+    "model": null,
+    "startedAt": 1793320906,
+    "endedAt": 1793320967.5,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100007-a007.claude-code.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "claude-code",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "claude-code",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-claude-code",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793320906,
+     "poolId": null,
+     "resetEpoch": 1793328106,
+     "capturedAt": 1793320906,
+     "observationId": "obs-1793320906",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-claude-code",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793320967,
+     "poolId": null,
+     "resetEpoch": 1793328167,
+     "capturedAt": 1793320967,
+     "observationId": "obs-1793320967",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793320967
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "claude-code",
+  "attemptStartedAt": 1793320906,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100007-a007/1",
+   "attempt": 1,
+   "executor": "claude-code",
+   "startedAt": 1793320906,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100007-a007",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100007-a007.claude-code.log",
+   "agentSession": {
+    "id": "sess-7",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40007,
+  "progress": {
+   "phase": "testing",
+   "commits": 1,
+   "updatedAt": 1793320931,
+   "lastChangeAt": 1793320926,
+   "filesChanged": 3
+  },
+  "settledAt": 1793321101.75,
+  "result": {
+   "status": "needs_input",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "claude-code",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100007-a007",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100007-a007",
+  "question": {
+   "text": "Which database should I use?",
+   "at": 1793321051,
+   "options": [
+    "sqlite",
+    "postgres"
+   ],
+   "answer": {
+    "text": "sqlite",
+    "at": 1793321201
+   }
+  }
+ },
+ {
+  "rev": 2,
+  "id": "t-20261029-100008-a008",
+  "createdAt": 1793324501.25,
+  "brief": {
+   "goal": "fix the flaky test #8 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": "opencode",
+  "timeoutS": 608,
+  "state": "queued",
+  "attempts": [],
+  "queue": {
+   "reason": "no_slot",
+   "since": 1793324502.25,
+   "limit": "machine",
+   "capacity": {
+    "used": 1,
+    "max": 1
+   },
+   "position": 8
+  },
+  "dismissed": true
+ },
+ {
+  "rev": 3,
+  "id": "t-20261029-100009-a009",
+  "createdAt": 1793328101,
+  "brief": {
+   "goal": "fix the flaky test #9 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": null
+  },
+  "kind": null,
+  "requestedExecutor": null,
+  "timeoutS": 609,
+  "state": "running",
+  "attempts": [],
+  "executor": "codex",
+  "attemptStartedAt": 1793328106,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100009-a009/1",
+   "attempt": 1,
+   "executor": "codex",
+   "startedAt": 1793328106,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100009-a009",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100009-a009.codex.log",
+   "agentSession": {
+    "id": "sess-9",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40009,
+  "progress": {
+   "phase": "editing",
+   "commits": 0,
+   "updatedAt": 1793328131,
+   "lastChangeAt": 1793328126,
+   "filesChanged": 1
+  },
+  "pendingAttempt": {
+   "routing": {
+    "kind": "implement",
+    "kindSource": "classifier",
+    "rule": "default",
+    "chosen": "codex",
+    "why": "first ready executor",
+    "skipped": [
+     {
+      "executor": "claude-code",
+      "reason": "exhausted"
+     }
+    ],
+    "policy": {
+     "source": "project",
+     "repoKey": "github.com/acme/app",
+     "rev": 3,
+     "executors": [
+      "codex",
+      "claude-code"
+     ]
+    }
+   },
+   "usageAtStart": {
+    "account": "acct-codex",
+    "usedPct": 40.0,
+    "window": "5h",
+    "at": 1793328106,
+    "poolId": null,
+    "resetEpoch": 1793335306,
+    "capturedAt": 1793328106,
+    "observationId": "obs-1793328106",
+    "stale": false
+   },
+   "model": null
+  },
+  "stopPending": {
+   "attempt": 1,
+   "requestedAt": 1793328151,
+   "graceMs": 5000,
+   "reason": "user"
+  },
+  "handover": {
+   "protocol": 1,
+   "pacer": "0.12.0",
+   "identity": {
+    "pid": 40009,
+    "startedAt": 1793328101
+   },
+   "state": "handed-over",
+   "committedAt": 1793328108
+  },
+  "repo": {
+   "key": "github.com/acme/app",
+   "top": "$SCRATCH/repo",
+   "originHash": "ffffffffffffffff"
+  },
+  "client": "desktop",
+  "source": {
+   "kind": "panel",
+   "at": 1793328101
+  },
+  "requestId": "req-9"
+ },
+ {
+  "rev": 4,
+  "id": "t-20261029-100010-a00a",
+  "createdAt": 1793331701,
+  "brief": {
+   "goal": "fix the flaky test #10 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": "hard"
+  },
+  "kind": "implement",
+  "requestedExecutor": "claude-code",
+  "timeoutS": 610,
+  "state": "done",
+  "attempts": [
+   {
+    "executor": "claude-code",
+    "model": null,
+    "startedAt": 1793331706,
+    "endedAt": 1793331767.5,
+    "exitCode": 0,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100010-a00a.claude-code.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "claude-code",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "claude-code",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-claude-code",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793331706,
+     "poolId": null,
+     "resetEpoch": 1793338906,
+     "capturedAt": 1793331706,
+     "observationId": "obs-1793331706",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-claude-code",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793331767,
+     "poolId": null,
+     "resetEpoch": 1793338967,
+     "capturedAt": 1793331767,
+     "observationId": "obs-1793331767",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793331767
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "claude-code",
+  "attemptStartedAt": 1793331706,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100010-a00a/1",
+   "attempt": 1,
+   "executor": "claude-code",
+   "startedAt": 1793331706,
+   "mode": "current",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100010-a00a",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100010-a00a.claude-code.log",
+   "agentSession": {
+    "id": "sess-10",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40010,
+  "progress": {
+   "phase": "editing",
+   "commits": 1,
+   "updatedAt": 1793331731,
+   "lastChangeAt": 1793331726,
+   "filesChanged": 2
+  },
+  "settledAt": 1793331901.75,
+  "result": {
+   "status": "done",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "claude-code",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100010-a00a",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": true,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100010-a00a",
+  "review": {
+   "accepted": true,
+   "kind": "accept",
+   "note": null,
+   "at": 1793332101
+  },
+  "resolved": "reviewed"
+ },
+ {
+  "rev": 5,
+  "id": "t-20261029-100011-a00b",
+  "createdAt": 1793335301,
+  "brief": {
+   "goal": "fix the flaky test #11 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": null,
+  "timeoutS": 611,
+  "state": "partial",
+  "attempts": [
+   {
+    "executor": "opencode",
+    "model": null,
+    "startedAt": 1793335306,
+    "endedAt": 1793335367.5,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100011-a00b.opencode.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "opencode",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "opencode",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-opencode",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793335306,
+     "poolId": null,
+     "resetEpoch": 1793342506,
+     "capturedAt": 1793335306,
+     "observationId": "obs-1793335306",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-opencode",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793335367,
+     "poolId": null,
+     "resetEpoch": 1793342567,
+     "capturedAt": 1793335367,
+     "observationId": "obs-1793335367",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793335367
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "opencode",
+  "attemptStartedAt": 1793335306,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100011-a00b/1",
+   "attempt": 1,
+   "executor": "opencode",
+   "startedAt": 1793335306,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100011-a00b",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100011-a00b.opencode.log",
+   "agentSession": {
+    "id": "sess-11",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40011,
+  "progress": {
+   "phase": "editing",
+   "commits": 2,
+   "updatedAt": 1793335331,
+   "lastChangeAt": 1793335326,
+   "filesChanged": 3
+  },
+  "settledAt": 1793335501.75,
+  "result": {
+   "status": "partial",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "opencode",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100011-a00b",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100011-a00b",
+  "reviewRequest": {
+   "note": "please double-check the migration",
+   "at": 1793335711
+  },
+  "retryOf": "t-20261029-100003-a003",
+  "title": "Retry of flaky test"
+ },
+ {
+  "rev": 6,
+  "id": "t-20261029-100012-a00c",
+  "createdAt": 1793338901.25,
+  "brief": {
+   "goal": "fix the flaky test #12 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": "codex",
+  "timeoutS": 612,
+  "state": "failed",
+  "attempts": [
+   {
+    "executor": "codex",
+    "model": "gpt-5.2",
+    "startedAt": 1793338906.25,
+    "endedAt": 1793338967.75,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": true,
+    "log": "$HOME/.pacer/tasks/t-20261029-100012-a00c.codex.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "codex",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "codex",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-codex",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793338906.25,
+     "poolId": null,
+     "resetEpoch": 1793346106.25,
+     "capturedAt": 1793338906.25,
+     "observationId": "obs-1793338906",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-codex",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793338967.25,
+     "poolId": null,
+     "resetEpoch": 1793346167.25,
+     "capturedAt": 1793338967.25,
+     "observationId": "obs-1793338967",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793338967.25
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   },
+   {
+    "executor": "claude-code",
+    "model": "gpt-5.2",
+    "startedAt": 1793339001.25,
+    "endedAt": 1793339062.75,
+    "exitCode": 0,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100012-a00c.claude-code.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "claude-code",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "claude-code",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-claude-code",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793339001.25,
+     "poolId": null,
+     "resetEpoch": 1793346201.25,
+     "capturedAt": 1793339001.25,
+     "observationId": "obs-1793339001",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-claude-code",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793339062.25,
+     "poolId": null,
+     "resetEpoch": 1793346262.25,
+     "capturedAt": 1793339062.25,
+     "observationId": "obs-1793339062",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793339062.25
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    },
+    "brokenReason": "executor not working: exit 127",
+    "unresponsive": {
+     "pings": 2
+    }
+   }
+  ],
+  "difficulty": "standard",
+  "difficultySource": "brief",
+  "executor": "codex",
+  "attemptStartedAt": 1793338906.25,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100012-a00c/1",
+   "attempt": 1,
+   "executor": "codex",
+   "startedAt": 1793338906.25,
+   "mode": "current",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100012-a00c",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100012-a00c.codex.log",
+   "agentSession": {
+    "id": "sess-12",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40012,
+  "progress": {
+   "phase": "testing",
+   "commits": 0,
+   "updatedAt": 1793338931.25,
+   "lastChangeAt": 1793338926.25,
+   "filesChanged": 0
+  },
+  "settledAt": 1793339102.0,
+  "result": {
+   "status": "failed",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "codex",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100012-a00c",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100012-a00c"
+ },
+ {
+  "rev": 7,
+  "id": "t-20261029-100013-a00d",
+  "createdAt": 1793342501,
+  "brief": {
+   "goal": "fix the flaky test #13 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": null
+  },
+  "kind": null,
+  "requestedExecutor": null,
+  "timeoutS": 613,
+  "state": "limit",
+  "attempts": [
+   {
+    "executor": "claude-code",
+    "model": null,
+    "startedAt": 1793342506,
+    "endedAt": 1793342567.5,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100013-a00d.claude-code.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "claude-code",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "claude-code",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-claude-code",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793342506,
+     "poolId": null,
+     "resetEpoch": 1793349706,
+     "capturedAt": 1793342506,
+     "observationId": "obs-1793342506",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-claude-code",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793342567,
+     "poolId": null,
+     "resetEpoch": 1793349767,
+     "capturedAt": 1793342567,
+     "observationId": "obs-1793342567",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793342567
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "claude-code",
+  "attemptStartedAt": 1793342506,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100013-a00d/1",
+   "attempt": 1,
+   "executor": "claude-code",
+   "startedAt": 1793342506,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100013-a00d",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100013-a00d.claude-code.log",
+   "agentSession": {
+    "id": "sess-13",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40013,
+  "progress": {
+   "phase": "editing",
+   "commits": 1,
+   "updatedAt": 1793342531,
+   "lastChangeAt": 1793342526,
+   "filesChanged": 1
+  },
+  "settledAt": 1793342701.75,
+  "result": {
+   "status": "limit",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "claude-code",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100013-a00d",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100013-a00d",
+  "executorFallback": {
+   "requested": "claude-code",
+   "reason": "usage limit",
+   "executor": "claude-code"
+  },
+  "dismissed": true
+ },
+ {
+  "rev": 1,
+  "id": "t-20261029-100014-a00e",
+  "createdAt": 1793346101,
+  "brief": {
+   "goal": "fix the flaky test #14 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": "opencode",
+  "timeoutS": 614,
+  "state": "stopped",
+  "attempts": [
+   {
+    "executor": "opencode",
+    "model": null,
+    "startedAt": 1793346106,
+    "endedAt": 1793346167.5,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": true,
+    "log": "$HOME/.pacer/tasks/t-20261029-100014-a00e.opencode.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "opencode",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "opencode",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-opencode",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793346106,
+     "poolId": null,
+     "resetEpoch": 1793353306,
+     "capturedAt": 1793346106,
+     "observationId": "obs-1793346106",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-opencode",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793346167,
+     "poolId": null,
+     "resetEpoch": 1793353367,
+     "capturedAt": 1793346167,
+     "observationId": "obs-1793346167",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793346167
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "opencode",
+  "attemptStartedAt": 1793346106,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100014-a00e/1",
+   "attempt": 1,
+   "executor": "opencode",
+   "startedAt": 1793346106,
+   "mode": "current",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100014-a00e",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100014-a00e.opencode.log",
+   "agentSession": {
+    "id": "sess-14",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40014,
+  "progress": {
+   "phase": "editing",
+   "commits": 2,
+   "updatedAt": 1793346131,
+   "lastChangeAt": 1793346126,
+   "filesChanged": 2
+  },
+  "settledAt": 1793346301.75,
+  "result": {
+   "status": "stopped",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "opencode",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100014-a00e",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100014-a00e",
+  "review": {
+   "accepted": false,
+   "kind": null,
+   "note": null,
+   "at": 1793346501
+  },
+  "resolved": "reviewed"
+ },
+ {
+  "rev": 2,
+  "id": "t-20261029-100015-a00f",
+  "createdAt": 1793349701,
+  "brief": {
+   "goal": "fix the flaky test #15 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": "hard"
+  },
+  "kind": "implement",
+  "requestedExecutor": null,
+  "timeoutS": 615,
+  "state": "needs_input",
+  "attempts": [
+   {
+    "executor": "codex",
+    "model": "gpt-5.2",
+    "startedAt": 1793349706,
+    "endedAt": 1793349767.5,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100015-a00f.codex.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "codex",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "codex",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-codex",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793349706,
+     "poolId": null,
+     "resetEpoch": 1793356906,
+     "capturedAt": 1793349706,
+     "observationId": "obs-1793349706",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-codex",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793349767,
+     "poolId": null,
+     "resetEpoch": 1793356967,
+     "capturedAt": 1793349767,
+     "observationId": "obs-1793349767",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793349767
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   },
+   {
+    "executor": "claude-code",
+    "model": "gpt-5.2",
+    "startedAt": 1793349801,
+    "endedAt": 1793349862.5,
+    "exitCode": 0,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100015-a00f.claude-code.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "claude-code",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "claude-code",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-claude-code",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793349801,
+     "poolId": null,
+     "resetEpoch": 1793357001,
+     "capturedAt": 1793349801,
+     "observationId": "obs-1793349801",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-claude-code",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793349862,
+     "poolId": null,
+     "resetEpoch": 1793357062,
+     "capturedAt": 1793349862,
+     "observationId": "obs-1793349862",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793349862
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    },
+    "brokenReason": "executor not working: exit 127",
+    "unresponsive": {
+     "pings": 2
+    }
+   }
+  ],
+  "executor": "codex",
+  "attemptStartedAt": 1793349706,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100015-a00f/1",
+   "attempt": 1,
+   "executor": "codex",
+   "startedAt": 1793349706,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100015-a00f",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100015-a00f.codex.log",
+   "agentSession": {
+    "id": "sess-15",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40015,
+  "progress": {
+   "phase": "editing",
+   "commits": 0,
+   "updatedAt": 1793349731,
+   "lastChangeAt": 1793349726,
+   "filesChanged": 3
+  },
+  "settledAt": 1793349901.75,
+  "result": {
+   "status": "needs_input",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "codex",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100015-a00f",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100015-a00f",
+  "question": {
+   "text": "Which database should I use?",
+   "at": 1793349851,
+   "options": [
+    "sqlite",
+    "postgres"
+   ],
+   "answer": {
+    "text": "sqlite",
+    "at": 1793350001
+   }
+  }
+ },
+ {
+  "rev": 3,
+  "id": "t-20261029-100016-a010",
+  "createdAt": 1793353301.25,
+  "brief": {
+   "goal": "fix the flaky test #16 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": "claude-code",
+  "timeoutS": 616,
+  "state": "queued",
+  "attempts": [],
+  "queue": {
+   "reason": "no_slot",
+   "since": 1793353302.25,
+   "limit": "machine",
+   "capacity": {
+    "used": 1,
+    "max": 1
+   },
+   "position": 16
+  }
+ },
+ {
+  "rev": 4,
+  "id": "t-20261029-100017-a011",
+  "createdAt": 1793356901,
+  "brief": {
+   "goal": "fix the flaky test #17 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": null
+  },
+  "kind": null,
+  "requestedExecutor": null,
+  "timeoutS": 617,
+  "state": "running",
+  "attempts": [],
+  "executor": "opencode",
+  "attemptStartedAt": 1793356906,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100017-a011/1",
+   "attempt": 1,
+   "executor": "opencode",
+   "startedAt": 1793356906,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100017-a011",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100017-a011.opencode.log",
+   "agentSession": {
+    "id": "sess-17",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40017,
+  "progress": {
+   "phase": "testing",
+   "commits": 2,
+   "updatedAt": 1793356931,
+   "lastChangeAt": 1793356926,
+   "filesChanged": 1
+  },
+  "pendingAttempt": {
+   "routing": {
+    "kind": "implement",
+    "kindSource": "classifier",
+    "rule": "default",
+    "chosen": "opencode",
+    "why": "first ready executor",
+    "skipped": [
+     {
+      "executor": "claude-code",
+      "reason": "exhausted"
+     }
+    ],
+    "policy": {
+     "source": "project",
+     "repoKey": "github.com/acme/app",
+     "rev": 3,
+     "executors": [
+      "opencode",
+      "claude-code"
+     ]
+    }
+   },
+   "usageAtStart": {
+    "account": "acct-opencode",
+    "usedPct": 40.0,
+    "window": "5h",
+    "at": 1793356906,
+    "poolId": null,
+    "resetEpoch": 1793364106,
+    "capturedAt": 1793356906,
+    "observationId": "obs-1793356906",
+    "stale": false
+   },
+   "model": null
+  },
+  "stopPending": {
+   "attempt": 1,
+   "requestedAt": 1793356951,
+   "graceMs": 5000,
+   "reason": "user"
+  },
+  "handover": {
+   "protocol": 1,
+   "pacer": "0.12.0",
+   "identity": {
+    "pid": 40017,
+    "startedAt": 1793356901
+   },
+   "state": "handed-over",
+   "committedAt": 1793356908
+  },
+  "archived": true,
+  "archivePath": "$HOME/.pacer/archive/2026-10/t-20261029-100017-a011"
+ },
+ {
+  "rev": 5,
+  "id": "t-20261029-100018-a012",
+  "createdAt": 1793360501,
+  "brief": {
+   "goal": "fix the flaky test #18 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": "codex",
+  "timeoutS": 618,
+  "state": "done",
+  "attempts": [
+   {
+    "executor": "codex",
+    "model": "gpt-5.2",
+    "startedAt": 1793360506,
+    "endedAt": 1793360567.5,
+    "exitCode": 0,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100018-a012.codex.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "codex",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "codex",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-codex",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793360506,
+     "poolId": null,
+     "resetEpoch": 1793367706,
+     "capturedAt": 1793360506,
+     "observationId": "obs-1793360506",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-codex",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793360567,
+     "poolId": null,
+     "resetEpoch": 1793367767,
+     "capturedAt": 1793360567,
+     "observationId": "obs-1793360567",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793360567
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   },
+   {
+    "executor": "claude-code",
+    "model": "gpt-5.2",
+    "startedAt": 1793360601,
+    "endedAt": 1793360662.5,
+    "exitCode": 0,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100018-a012.claude-code.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "claude-code",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "claude-code",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-claude-code",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793360601,
+     "poolId": null,
+     "resetEpoch": 1793367801,
+     "capturedAt": 1793360601,
+     "observationId": "obs-1793360601",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-claude-code",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793360662,
+     "poolId": null,
+     "resetEpoch": 1793367862,
+     "capturedAt": 1793360662,
+     "observationId": "obs-1793360662",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793360662
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    },
+    "brokenReason": "executor not working: exit 127",
+    "unresponsive": {
+     "pings": 2
+    }
+   }
+  ],
+  "difficulty": "standard",
+  "difficultySource": "brief",
+  "executor": "codex",
+  "attemptStartedAt": 1793360506,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100018-a012/1",
+   "attempt": 1,
+   "executor": "codex",
+   "startedAt": 1793360506,
+   "mode": "current",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100018-a012",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100018-a012.codex.log",
+   "agentSession": {
+    "id": "sess-18",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40018,
+  "progress": {
+   "phase": "editing",
+   "commits": 0,
+   "updatedAt": 1793360531,
+   "lastChangeAt": 1793360526,
+   "filesChanged": 2
+  },
+  "settledAt": 1793360701.75,
+  "result": {
+   "status": "done",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "codex",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100018-a012",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": true,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100018-a012",
+  "review": {
+   "accepted": true,
+   "kind": "accept",
+   "note": null,
+   "at": 1793360901
+  },
+  "resolved": "reviewed",
+  "dismissed": true,
+  "reviewRequest": {
+   "note": "please double-check the migration",
+   "at": 1793360911
+  },
+  "repo": {
+   "key": "github.com/acme/app",
+   "top": "$SCRATCH/repo",
+   "originHash": "ffffffffffffffff"
+  },
+  "client": "desktop",
+  "source": {
+   "kind": "panel",
+   "at": 1793360501
+  },
+  "requestId": "req-18"
+ },
+ {
+  "rev": 6,
+  "id": "t-20261029-100019-a013",
+  "createdAt": 1793364101,
+  "brief": {
+   "goal": "fix the flaky test #19 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": null,
+  "timeoutS": 619,
+  "state": "partial",
+  "attempts": [
+   {
+    "executor": "claude-code",
+    "model": null,
+    "startedAt": 1793364106,
+    "endedAt": 1793364167.5,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100019-a013.claude-code.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "claude-code",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "claude-code",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-claude-code",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793364106,
+     "poolId": null,
+     "resetEpoch": 1793371306,
+     "capturedAt": 1793364106,
+     "observationId": "obs-1793364106",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-claude-code",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793364167,
+     "poolId": null,
+     "resetEpoch": 1793371367,
+     "capturedAt": 1793364167,
+     "observationId": "obs-1793364167",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793364167
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "claude-code",
+  "attemptStartedAt": 1793364106,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100019-a013/1",
+   "attempt": 1,
+   "executor": "claude-code",
+   "startedAt": 1793364106,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100019-a013",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100019-a013.claude-code.log",
+   "agentSession": {
+    "id": "sess-19",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40019,
+  "progress": {
+   "phase": "editing",
+   "commits": 1,
+   "updatedAt": 1793364131,
+   "lastChangeAt": 1793364126,
+   "filesChanged": 3
+  },
+  "settledAt": 1793364301.75,
+  "result": {
+   "status": "partial",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "claude-code",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100019-a013",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100019-a013"
+ },
+ {
+  "rev": 7,
+  "id": "t-20261029-100020-a014",
+  "createdAt": 1793367701.25,
+  "brief": {
+   "goal": "fix the flaky test #20 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": "hard"
+  },
+  "kind": "implement",
+  "requestedExecutor": "opencode",
+  "timeoutS": 620,
+  "state": "failed",
+  "attempts": [
+   {
+    "executor": "opencode",
+    "model": null,
+    "startedAt": 1793367706.25,
+    "endedAt": 1793367767.75,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": true,
+    "log": "$HOME/.pacer/tasks/t-20261029-100020-a014.opencode.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "opencode",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "opencode",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-opencode",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793367706.25,
+     "poolId": null,
+     "resetEpoch": 1793374906.25,
+     "capturedAt": 1793367706.25,
+     "observationId": "obs-1793367706",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-opencode",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793367767.25,
+     "poolId": null,
+     "resetEpoch": 1793374967.25,
+     "capturedAt": 1793367767.25,
+     "observationId": "obs-1793367767",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793367767.25
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "opencode",
+  "attemptStartedAt": 1793367706.25,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100020-a014/1",
+   "attempt": 1,
+   "executor": "opencode",
+   "startedAt": 1793367706.25,
+   "mode": "current",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100020-a014",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100020-a014.opencode.log",
+   "agentSession": {
+    "id": "sess-20",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40020,
+  "progress": {
+   "phase": "editing",
+   "commits": 2,
+   "updatedAt": 1793367731.25,
+   "lastChangeAt": 1793367726.25,
+   "filesChanged": 0
+  },
+  "settledAt": 1793367902.0,
+  "result": {
+   "status": "failed",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "opencode",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100020-a014",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100020-a014"
+ },
+ {
+  "rev": 1,
+  "id": "t-20261029-100021-a015",
+  "createdAt": 1793371301,
+  "brief": {
+   "goal": "fix the flaky test #21 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": null
+  },
+  "kind": null,
+  "requestedExecutor": null,
+  "timeoutS": 621,
+  "state": "limit",
+  "attempts": [
+   {
+    "executor": "codex",
+    "model": "gpt-5.2",
+    "startedAt": 1793371306,
+    "endedAt": 1793371367.5,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100021-a015.codex.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "codex",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "codex",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-codex",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793371306,
+     "poolId": null,
+     "resetEpoch": 1793378506,
+     "capturedAt": 1793371306,
+     "observationId": "obs-1793371306",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-codex",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793371367,
+     "poolId": null,
+     "resetEpoch": 1793378567,
+     "capturedAt": 1793371367,
+     "observationId": "obs-1793371367",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793371367
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   },
+   {
+    "executor": "claude-code",
+    "model": "gpt-5.2",
+    "startedAt": 1793371401,
+    "endedAt": 1793371462.5,
+    "exitCode": 0,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100021-a015.claude-code.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "claude-code",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "claude-code",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-claude-code",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793371401,
+     "poolId": null,
+     "resetEpoch": 1793378601,
+     "capturedAt": 1793371401,
+     "observationId": "obs-1793371401",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-claude-code",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793371462,
+     "poolId": null,
+     "resetEpoch": 1793378662,
+     "capturedAt": 1793371462,
+     "observationId": "obs-1793371462",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793371462
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    },
+    "brokenReason": "executor not working: exit 127",
+    "unresponsive": {
+     "pings": 2
+    }
+   }
+  ],
+  "executor": "codex",
+  "attemptStartedAt": 1793371306,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100021-a015/1",
+   "attempt": 1,
+   "executor": "codex",
+   "startedAt": 1793371306,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100021-a015",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100021-a015.codex.log",
+   "agentSession": {
+    "id": "sess-21",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40021,
+  "progress": {
+   "phase": "editing",
+   "commits": 0,
+   "updatedAt": 1793371331,
+   "lastChangeAt": 1793371326,
+   "filesChanged": 1
+  },
+  "settledAt": 1793371501.75,
+  "result": {
+   "status": "limit",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "codex",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100021-a015",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100021-a015",
+  "executorFallback": {
+   "requested": "codex",
+   "reason": "usage limit",
+   "executor": "claude-code"
+  },
+  "live": {
+   "backend": "direct",
+   "worker": "w-1",
+   "terminal": "term-1",
+   "executor": "codex",
+   "agent": "codex",
+   "since": 1793371310
+  },
+  "interactionMode": "interactive",
+  "interactive": true
+ },
+ {
+  "rev": 2,
+  "id": "t-20261029-100022-a016",
+  "createdAt": 1793374901,
+  "brief": {
+   "goal": "fix the flaky test #22 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": "claude-code",
+  "timeoutS": 622,
+  "state": "stopped",
+  "attempts": [
+   {
+    "executor": "claude-code",
+    "model": null,
+    "startedAt": 1793374906,
+    "endedAt": 1793374967.5,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": true,
+    "log": "$HOME/.pacer/tasks/t-20261029-100022-a016.claude-code.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "claude-code",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "claude-code",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-claude-code",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793374906,
+     "poolId": null,
+     "resetEpoch": 1793382106,
+     "capturedAt": 1793374906,
+     "observationId": "obs-1793374906",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-claude-code",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793374967,
+     "poolId": null,
+     "resetEpoch": 1793382167,
+     "capturedAt": 1793374967,
+     "observationId": "obs-1793374967",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793374967
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "claude-code",
+  "attemptStartedAt": 1793374906,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100022-a016/1",
+   "attempt": 1,
+   "executor": "claude-code",
+   "startedAt": 1793374906,
+   "mode": "current",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100022-a016",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100022-a016.claude-code.log",
+   "agentSession": {
+    "id": "sess-22",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40022,
+  "progress": {
+   "phase": "testing",
+   "commits": 1,
+   "updatedAt": 1793374931,
+   "lastChangeAt": 1793374926,
+   "filesChanged": 2
+  },
+  "settledAt": 1793375101.75,
+  "result": {
+   "status": "stopped",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "claude-code",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100022-a016",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100022-a016",
+  "review": {
+   "accepted": false,
+   "kind": null,
+   "note": null,
+   "at": 1793375301
+  },
+  "resolved": "reviewed"
+ },
+ {
+  "rev": 3,
+  "id": "t-20261029-100023-a017",
+  "createdAt": 1793378501,
+  "brief": {
+   "goal": "fix the flaky test #23 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": null,
+  "timeoutS": 623,
+  "state": "needs_input",
+  "attempts": [
+   {
+    "executor": "opencode",
+    "model": null,
+    "startedAt": 1793378506,
+    "endedAt": 1793378567.5,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100023-a017.opencode.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "opencode",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "opencode",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-opencode",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793378506,
+     "poolId": null,
+     "resetEpoch": 1793385706,
+     "capturedAt": 1793378506,
+     "observationId": "obs-1793378506",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-opencode",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793378567,
+     "poolId": null,
+     "resetEpoch": 1793385767,
+     "capturedAt": 1793378567,
+     "observationId": "obs-1793378567",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793378567
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "opencode",
+  "attemptStartedAt": 1793378506,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100023-a017/1",
+   "attempt": 1,
+   "executor": "opencode",
+   "startedAt": 1793378506,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100023-a017",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100023-a017.opencode.log",
+   "agentSession": {
+    "id": "sess-23",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40023,
+  "progress": {
+   "phase": "editing",
+   "commits": 2,
+   "updatedAt": 1793378531,
+   "lastChangeAt": 1793378526,
+   "filesChanged": 3
+  },
+  "settledAt": 1793378701.75,
+  "result": {
+   "status": "needs_input",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "opencode",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100023-a017",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100023-a017",
+  "question": {
+   "text": "Which database should I use?",
+   "at": 1793378651,
+   "options": [
+    "sqlite",
+    "postgres"
+   ],
+   "answer": {
+    "text": "sqlite",
+    "at": 1793378801
+   }
+  },
+  "dismissed": true
+ },
+ {
+  "rev": 4,
+  "id": "t-20261029-100024-a018",
+  "createdAt": 1793382101.25,
+  "brief": {
+   "goal": "fix the flaky test #24 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": "codex",
+  "timeoutS": 624,
+  "state": "queued",
+  "attempts": [],
+  "difficulty": "standard",
+  "difficultySource": "brief",
+  "queue": {
+   "reason": "no_slot",
+   "since": 1793382102.25,
+   "limit": "machine",
+   "capacity": {
+    "used": 1,
+    "max": 1
+   },
+   "position": 24
+  }
+ },
+ {
+  "rev": 5,
+  "id": "t-20261029-100025-a019",
+  "createdAt": 1793385701,
+  "brief": {
+   "goal": "fix the flaky test #25 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": "hard"
+  },
+  "kind": null,
+  "requestedExecutor": null,
+  "timeoutS": 625,
+  "state": "running",
+  "attempts": [],
+  "executor": "claude-code",
+  "attemptStartedAt": 1793385706,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100025-a019/1",
+   "attempt": 1,
+   "executor": "claude-code",
+   "startedAt": 1793385706,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100025-a019",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100025-a019.claude-code.log",
+   "agentSession": {
+    "id": "sess-25",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40025,
+  "progress": {
+   "phase": "editing",
+   "commits": 1,
+   "updatedAt": 1793385731,
+   "lastChangeAt": 1793385726,
+   "filesChanged": 1
+  },
+  "pendingAttempt": {
+   "routing": {
+    "kind": "implement",
+    "kindSource": "classifier",
+    "rule": "default",
+    "chosen": "claude-code",
+    "why": "first ready executor",
+    "skipped": [
+     {
+      "executor": "claude-code",
+      "reason": "exhausted"
+     }
+    ],
+    "policy": {
+     "source": "project",
+     "repoKey": "github.com/acme/app",
+     "rev": 3,
+     "executors": [
+      "claude-code",
+      "claude-code"
+     ]
+    }
+   },
+   "usageAtStart": {
+    "account": "acct-claude-code",
+    "usedPct": 40.0,
+    "window": "5h",
+    "at": 1793385706,
+    "poolId": null,
+    "resetEpoch": 1793392906,
+    "capturedAt": 1793385706,
+    "observationId": "obs-1793385706",
+    "stale": false
+   },
+   "model": null
+  },
+  "stopPending": {
+   "attempt": 1,
+   "requestedAt": 1793385751,
+   "graceMs": 5000,
+   "reason": "user"
+  },
+  "handover": {
+   "protocol": 1,
+   "pacer": "0.12.0",
+   "identity": {
+    "pid": 40025,
+    "startedAt": 1793385701
+   },
+   "state": "handed-over",
+   "committedAt": 1793385708
+  },
+  "reviewRequest": {
+   "note": "please double-check the migration",
+   "at": 1793386111
+  },
+  "futureField": {
+   "nested": [
+    1,
+    2.5,
+    null,
+    true,
+    {
+     "deep": "value"
+    }
+   ],
+   "n": -3
+  },
+  "managedSkip": {
+   "reason": "no grant"
+  }
+ },
+ {
+  "rev": 6,
+  "id": "t-20261029-100026-a01a",
+  "createdAt": 1793389301,
+  "brief": {
+   "goal": "fix the flaky test #26 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": "opencode",
+  "timeoutS": 626,
+  "state": "done",
+  "attempts": [
+   {
+    "executor": "opencode",
+    "model": null,
+    "startedAt": 1793389306,
+    "endedAt": 1793389367.5,
+    "exitCode": 0,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100026-a01a.opencode.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "opencode",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "opencode",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-opencode",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793389306,
+     "poolId": null,
+     "resetEpoch": 1793396506,
+     "capturedAt": 1793389306,
+     "observationId": "obs-1793389306",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-opencode",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793389367,
+     "poolId": null,
+     "resetEpoch": 1793396567,
+     "capturedAt": 1793389367,
+     "observationId": "obs-1793389367",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793389367
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "opencode",
+  "attemptStartedAt": 1793389306,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100026-a01a/1",
+   "attempt": 1,
+   "executor": "opencode",
+   "startedAt": 1793389306,
+   "mode": "current",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100026-a01a",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100026-a01a.opencode.log",
+   "agentSession": {
+    "id": "sess-26",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40026,
+  "progress": {
+   "phase": "editing",
+   "commits": 2,
+   "updatedAt": 1793389331,
+   "lastChangeAt": 1793389326,
+   "filesChanged": 2
+  },
+  "settledAt": 1793389501.75,
+  "result": {
+   "status": "done",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "opencode",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100026-a01a",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": true,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100026-a01a",
+  "review": {
+   "accepted": true,
+   "kind": "accept",
+   "note": null,
+   "at": 1793389701
+  },
+  "resolved": "reviewed"
+ },
+ {
+  "rev": 7,
+  "id": "t-20261029-100027-a01b",
+  "createdAt": 1793392901,
+  "brief": {
+   "goal": "fix the flaky test #27 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": null,
+  "timeoutS": 627,
+  "state": "partial",
+  "attempts": [
+   {
+    "executor": "codex",
+    "model": "gpt-5.2",
+    "startedAt": 1793392906,
+    "endedAt": 1793392967.5,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100027-a01b.codex.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "codex",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "codex",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-codex",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793392906,
+     "poolId": null,
+     "resetEpoch": 1793400106,
+     "capturedAt": 1793392906,
+     "observationId": "obs-1793392906",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-codex",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793392967,
+     "poolId": null,
+     "resetEpoch": 1793400167,
+     "capturedAt": 1793392967,
+     "observationId": "obs-1793392967",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793392967
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   },
+   {
+    "executor": "claude-code",
+    "model": "gpt-5.2",
+    "startedAt": 1793393001,
+    "endedAt": 1793393062.5,
+    "exitCode": 0,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100027-a01b.claude-code.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "claude-code",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "claude-code",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-claude-code",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793393001,
+     "poolId": null,
+     "resetEpoch": 1793400201,
+     "capturedAt": 1793393001,
+     "observationId": "obs-1793393001",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-claude-code",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793393062,
+     "poolId": null,
+     "resetEpoch": 1793400262,
+     "capturedAt": 1793393062,
+     "observationId": "obs-1793393062",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793393062
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    },
+    "brokenReason": "executor not working: exit 127",
+    "unresponsive": {
+     "pings": 2
+    }
+   }
+  ],
+  "executor": "codex",
+  "attemptStartedAt": 1793392906,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100027-a01b/1",
+   "attempt": 1,
+   "executor": "codex",
+   "startedAt": 1793392906,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100027-a01b",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100027-a01b.codex.log",
+   "agentSession": {
+    "id": "sess-27",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40027,
+  "progress": {
+   "phase": "testing",
+   "commits": 0,
+   "updatedAt": 1793392931,
+   "lastChangeAt": 1793392926,
+   "filesChanged": 3
+  },
+  "settledAt": 1793393101.75,
+  "result": {
+   "status": "partial",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "codex",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100027-a01b",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100027-a01b",
+  "repo": {
+   "key": "github.com/acme/app",
+   "top": "$SCRATCH/repo",
+   "originHash": "ffffffffffffffff"
+  },
+  "client": "desktop",
+  "source": {
+   "kind": "panel",
+   "at": 1793392901
+  },
+  "requestId": "req-27"
+ },
+ {
+  "rev": 1,
+  "id": "t-20261029-100028-a01c",
+  "createdAt": 1793396501.25,
+  "brief": {
+   "goal": "fix the flaky test #28 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": null,
+   "difficulty": null
+  },
+  "kind": "implement",
+  "requestedExecutor": "claude-code",
+  "timeoutS": 628,
+  "state": "failed",
+  "attempts": [
+   {
+    "executor": "claude-code",
+    "model": null,
+    "startedAt": 1793396506.25,
+    "endedAt": 1793396567.75,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": true,
+    "log": "$HOME/.pacer/tasks/t-20261029-100028-a01c.claude-code.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "claude-code",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "claude-code",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-claude-code",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793396506.25,
+     "poolId": null,
+     "resetEpoch": 1793403706.25,
+     "capturedAt": 1793396506.25,
+     "observationId": "obs-1793396506",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-claude-code",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793396567.25,
+     "poolId": null,
+     "resetEpoch": 1793403767.25,
+     "capturedAt": 1793396567.25,
+     "observationId": "obs-1793396567",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793396567.25
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "claude-code",
+  "attemptStartedAt": 1793396506.25,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100028-a01c/1",
+   "attempt": 1,
+   "executor": "claude-code",
+   "startedAt": 1793396506.25,
+   "mode": "current",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100028-a01c",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100028-a01c.claude-code.log",
+   "agentSession": {
+    "id": "sess-28",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40028,
+  "progress": {
+   "phase": "editing",
+   "commits": 1,
+   "updatedAt": 1793396531.25,
+   "lastChangeAt": 1793396526.25,
+   "filesChanged": 0
+  },
+  "settledAt": 1793396702.0,
+  "result": {
+   "status": "failed",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "claude-code",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100028-a01c",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100028-a01c",
+  "dismissed": true,
+  "origin": "human",
+  "machineId": "m-0123456789abcdef",
+  "placement": {
+   "requested": "auto",
+   "mode": "new",
+   "why": "strategy default"
+  }
+ },
+ {
+  "rev": 2,
+  "id": "t-20261029-100029-a01d",
+  "createdAt": 1793400101,
+  "brief": {
+   "goal": "fix the flaky test #29 — ünïcödé ✓",
+   "repo": "$SCRATCH/repo",
+   "context": "see CI log",
+   "scope": "src/",
+   "acceptance": "test -f out.txt",
+   "difficulty": null
+  },
+  "kind": null,
+  "requestedExecutor": null,
+  "timeoutS": 629,
+  "state": "limit",
+  "attempts": [
+   {
+    "executor": "opencode",
+    "model": null,
+    "startedAt": 1793400106,
+    "endedAt": 1793400167.5,
+    "exitCode": -1,
+    "timedOut": false,
+    "limitHit": false,
+    "log": "$HOME/.pacer/tasks/t-20261029-100029-a01d.opencode.log",
+    "routing": {
+     "kind": "implement",
+     "kindSource": "classifier",
+     "rule": "default",
+     "chosen": "opencode",
+     "why": "first ready executor",
+     "skipped": [
+      {
+       "executor": "claude-code",
+       "reason": "exhausted"
+      }
+     ],
+     "policy": {
+      "source": "project",
+      "repoKey": "github.com/acme/app",
+      "rev": 3,
+      "executors": [
+       "opencode",
+       "claude-code"
+      ]
+     }
+    },
+    "usageAtStart": {
+     "account": "acct-opencode",
+     "usedPct": 12.5,
+     "window": "5h",
+     "at": 1793400106,
+     "poolId": null,
+     "resetEpoch": 1793407306,
+     "capturedAt": 1793400106,
+     "observationId": "obs-1793400106",
+     "stale": false
+    },
+    "usageAtEnd": {
+     "account": "acct-opencode",
+     "usedPct": 14.0,
+     "window": "5h",
+     "at": 1793400167,
+     "poolId": null,
+     "resetEpoch": 1793407367,
+     "capturedAt": 1793400167,
+     "observationId": "obs-1793400167",
+     "stale": false
+    },
+    "tokens": {
+     "coverage": "measured",
+     "input": 1200,
+     "cacheRead": null,
+     "cacheWrite": 0,
+     "output": 345,
+     "reasoning": null,
+     "total": 1545,
+     "turns": 3,
+     "source": "executor-json",
+     "selfReported": true,
+     "extractor": "claude-stream-json@1",
+     "capturedAt": 1793400167
+    },
+    "tier": {
+     "requestedDifficulty": "unspecified",
+     "difficultySource": "unspecified",
+     "effectiveDifficulty": "standard",
+     "targetTier": "standard",
+     "selectedTier": null,
+     "reason": "default"
+    }
+   }
+  ],
+  "executor": "opencode",
+  "attemptStartedAt": 1793400106,
+  "run": {
+   "dir": "$HOME/.pacer/runs/t-20261029-100029-a01d/1",
+   "attempt": 1,
+   "executor": "opencode",
+   "startedAt": 1793400106,
+   "mode": "new",
+   "workdir": "$HOME/.pacer/worktrees/app/t-20261029-100029-a01d",
+   "logFile": "$HOME/.pacer/tasks/t-20261029-100029-a01d.opencode.log",
+   "agentSession": {
+    "id": "sess-29",
+    "source": "header"
+   }
+  },
+  "runnerPid": 40029,
+  "progress": {
+   "phase": "editing",
+   "commits": 2,
+   "updatedAt": 1793400131,
+   "lastChangeAt": 1793400126,
+   "filesChanged": 1
+  },
+  "settledAt": 1793400301.75,
+  "result": {
+   "status": "limit",
+   "report": "## Summary\nDid the thing.\n",
+   "executor": "opencode",
+   "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100029-a01d",
+   "files": "3 files changed",
+   "acceptance": {
+    "cmd": "test -f out.txt",
+    "passed": false,
+    "tail": "ok\n",
+    "durationS": 1.25,
+    "machine": null,
+    "exitCode": 0,
+    "shell": "bash"
+   }
+  },
+  "baseBranch": "main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worktree": "$HOME/.pacer/worktrees/app/t-20261029-100029-a01d",
+  "executorFallback": {
+   "requested": "opencode",
+   "reason": "usage limit",
+   "executor": "claude-code"
+  }
+ }
+]

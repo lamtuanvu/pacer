@@ -5,13 +5,9 @@ use pacer_foundation::{
 };
 use pacer_read_model::task_detail::task_detail_by_id;
 use pacer_store::TaskStore;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::session_ops::{SessionProbeParts, native_session_probe_parts};
-
-pub fn needs_task_read_bridge(op: &str) -> bool {
-    matches!(op, "task.get")
-}
 
 fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::new(Code::InvalidInput, message)
@@ -55,66 +51,42 @@ fn parse_id(params: &Value) -> Result<&str, CoreError> {
     Ok(text)
 }
 
-fn merge_enrichment(detail: &mut Map<String, Value>, enrichment: &Value) {
-    let Some(enrich) = enrichment.as_object() else {
-        return;
-    };
-    for (key, value) in enrich {
-        if key == "omitResultAcceptance" {
-            continue;
-        }
-        detail.insert(key.clone(), value.clone());
-    }
+/// Native `task.get`: the store-only detail document (design §3.3). The
+/// TypeScript enrichment (git files, retry options, tokens, the activity
+/// timeline) is not composed here; `derived` marks those parts as
+/// unavailable, cached or partial, and no `current_attempt` is added.
+pub fn task_get_op(ctx: &Ctx, params: Value) -> pacer_foundation::api::OpFuture<'_> {
+    Box::pin(task_get(ctx, params))
 }
 
-pub fn task_get_stub(_: &Ctx, _: Value) -> pacer_foundation::api::OpFuture<'_> {
-    Box::pin(async move {
-        Err(CoreError::new(
-            Code::Unavailable,
-            "task.get requires the task read bridge",
-        ))
-    })
-}
-
-pub async fn task_get(ctx: &Ctx, params: Value, read_parts: Value) -> Result<Value, CoreError> {
+pub async fn task_get(ctx: &Ctx, params: Value) -> Result<Value, CoreError> {
     let id = parse_id(&params)?;
     let probe = native_session_probe_parts(ctx)?;
-    let enrichment = read_parts.get("enrichment").cloned().unwrap_or(Value::Null);
-    let omit = enrichment
-        .get("omitResultAcceptance")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    task_get_with_probe(ctx, id, probe, enrichment, omit).await
+    task_get_with_probe(ctx, id, probe).await
 }
 
 async fn task_get_with_probe(
     ctx: &Ctx,
     id: &str,
     probe: SessionProbeParts,
-    enrichment: Value,
-    omit_result_acceptance: bool,
 ) -> Result<Value, CoreError> {
     let ctx = ctx.clone();
     let id = id.to_owned();
-    tokio::task::spawn_blocking(move || {
-        task_get_native(&ctx, &id, probe, enrichment, omit_result_acceptance)
-    })
-    .await
-    .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
+    tokio::task::spawn_blocking(move || task_get_native(&ctx, &id, probe))
+        .await
+        .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
 }
 
-fn task_get_native(
-    ctx: &Ctx,
-    id: &str,
-    probe: SessionProbeParts,
-    enrichment: Value,
-    omit_result_acceptance: bool,
-) -> Result<Value, CoreError> {
+fn task_get_native(ctx: &Ctx, id: &str, probe: SessionProbeParts) -> Result<Value, CoreError> {
     let mut store = TaskStore::open(&ctx.pacer_home)
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
+    let omit_result_acceptance = store
+        .connection()
+        .map(|db| pacer_store::owner::agent_checks_pending(db, id))
+        .unwrap_or(true);
     let alive_pids = probe.alive_pids;
     let alive = move |pid: i64| alive_pids.contains(&pid);
-    let mut detail = task_detail_by_id(
+    task_detail_by_id(
         ctx,
         &probe.active,
         &mut store,
@@ -127,11 +99,7 @@ fn task_get_native(
             CoreError::new(Code::NotFound, format!("task \"{id}\" not found"))
         }
         other => CoreError::new(Code::Internal, other.to_string()),
-    })?;
-    if let Value::Object(map) = &mut detail {
-        merge_enrichment(map, &enrichment);
-    }
-    Ok(detail)
+    })
 }
 
 #[cfg(test)]

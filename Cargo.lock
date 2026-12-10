@@ -1457,6 +1457,7 @@ version = "0.0.0"
 dependencies = [
  "nix 0.31.3",
  "pacer-foundation",
+ "pacer-store",
  "serde_json",
  "tempfile",
 ]
@@ -2315,6 +2316,7 @@ dependencies = [
  "regex",
  "rusqlite",
  "rustix",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

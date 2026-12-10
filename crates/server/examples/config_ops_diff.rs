@@ -180,8 +180,6 @@ async fn main() -> io::Result<()> {
             || pacer_server::native::runner_attention_stays_forwarded(&ctx, name, &input["params"])
             || pacer_server::native::service_agent_stays_forwarded(&ctx, name, &input["params"])
             || pacer_server::native::status_residue_stays_forwarded(&ctx, name, &input["params"])
-            || (name == "config.set"
-                && pacer_server::native::config_set_stays_forwarded(&ctx, &input["params"]))
         {
             serde_json::to_writer(&mut stdout, &json!({"forwarded":true}))?;
             stdout.write_all(b"\n")?;
@@ -358,12 +356,6 @@ async fn main() -> io::Result<()> {
             stdout.write_all(b"\n")?;
             continue;
         }
-        let host_sync = if name == "config.get" {
-            let host_parts = input.get("hostParts").cloned().unwrap_or(Value::Null);
-            Some(Box::pin(async move { Ok(host_parts) }) as pacer_foundation::api::OpFuture<'_>)
-        } else {
-            None
-        };
         let host_read_sync = if name == "host.list" || name == "host.get" {
             let host_parts = input.get("hostParts").cloned().unwrap_or(Value::Null);
             Some(Box::pin(async move { Ok(host_parts) }) as pacer_foundation::api::OpFuture<'_>)
@@ -420,7 +412,6 @@ async fn main() -> io::Result<()> {
             broker_sync,
             None,
             None,
-            host_sync,
             snapshot_sync,
             None,
             host_read_sync,

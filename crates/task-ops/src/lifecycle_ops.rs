@@ -195,9 +195,9 @@ mod tests {
             .insert(
                 &json!({
                     "id": id,
-                    "rev": 1,
+                    "rev": 2,
                     "brief": {"goal": "Review permissions", "repo": home.to_string_lossy()},
-                    "state": "queued",
+                    "state": "done",
                     "createdAt": now,
                     "attempts": [],
                     "timeoutS": 60,
@@ -205,9 +205,6 @@ mod tests {
                 }),
                 now,
             )
-            .unwrap();
-        store
-            .update(id, 1, now, |t| t["state"] = json!("done"))
             .unwrap();
         let ctx = Ctx::with(home, pacer_home, HashMap::new(), now);
         (dir, ctx, id.into())

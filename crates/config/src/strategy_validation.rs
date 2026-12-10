@@ -940,6 +940,28 @@ fn semver(s: &str) -> bool {
             .all(|x| !x.is_empty() && x.bytes().all(|c| c.is_ascii_digit()))
 }
 
+/// The keys a strategy file may hold, plus `x-` keys for anchors to reuse. An unknown key is an
+/// error at load (FIX1); a legacy
+/// `providers:` file is refused before any key is read (R7a).
+pub(crate) const TOP_LEVEL_KEYS: &[&str] = &[
+    "planner",
+    "accounts",
+    "runners",
+    "hosts",
+    "pacing",
+    "routing",
+    "execution",
+    "classifier",
+    "terminal",
+    "task_retention_days",
+    "plugins",
+    "dispatch",
+    "messaging",
+    "workflows",
+    "update_check",
+    "update_channel",
+];
+
 /// Validate and normalize a strategy without changing its source document.
 pub(crate) fn validate_strategy(
     raw: &Value,
@@ -949,214 +971,150 @@ pub(crate) fn validate_strategy(
     let Some(root) = obj(raw) else {
         return Err(invalid(path, vec!["top level must be a mapping".into()]));
     };
+    if root.contains_key("providers") {
+        return Err(StrategyError::Legacy(path.to_path_buf()));
+    }
     let mut p = Vec::new();
-    let hosts = crate::sections::hosts(raw.get("hosts"), &mut p);
-    let legacy = root.contains_key("providers");
-    if legacy && (root.contains_key("accounts") || root.contains_key("runners")) {
-        p.push("providers cannot be combined with accounts or runners".into());
-    }
-    let planner_ref = field(raw, "planner");
-    let planner_agent = if legacy {
-        planner_ref.as_str().unwrap_or("")
-    } else {
-        planner_ref
-            .as_str()
-            .or_else(|| planner_ref.get("agent").and_then(Value::as_str))
-            .unwrap_or("")
-    }
-    .split(['#', '@'])
-    .next()
-    .unwrap_or("");
-    let raw_planner = raw
-        .get("planner")
-        .filter(|value| !value.is_null())
-        .map(string)
-        .unwrap_or_default();
-    if legacy && !["claude-code", "codex", "cursor", "opencode"].contains(&raw_planner.as_str()) {
+    for key in root
+        .keys()
+        .filter(|k| !TOP_LEVEL_KEYS.contains(&k.as_str()) && !k.starts_with("x-"))
+    {
         p.push(format!(
-            "planner must be one of claude-code, codex, cursor, opencode (got \"{raw_planner}\")"
+            "unknown key \"{key}\" (allowed: {})",
+            TOP_LEVEL_KEYS.join(", ")
         ));
     }
+    let hosts = crate::sections::hosts(raw.get("hosts"), &mut p);
+    let planner_ref = field(raw, "planner");
+    let planner_agent = planner_ref
+        .as_str()
+        .or_else(|| planner_ref.get("agent").and_then(Value::as_str))
+        .unwrap_or("")
+        .split(['#', '@'])
+        .next()
+        .unwrap_or("");
     let mut accounts = Map::new();
     let mut runners = Map::new();
     let mut aliases = Map::new();
     let mut declarations = Map::new();
     let mut providers = Map::new();
-    let mut planner_runner = None;
-    if legacy {
-        let entries = root.get("providers").and_then(obj);
-        if entries.is_none_or(|m| m.is_empty() && planner_agent != "opencode") {
-            p.push("providers must be a non-empty mapping".into());
+    let entries = root.get("accounts").and_then(obj);
+    if entries.is_none_or(|m| m.is_empty() && planner_agent != "opencode") {
+        p.push("accounts must be a non-empty mapping".into());
+    }
+    for (id, value) in entries.into_iter().flat_map(|m| m.iter()) {
+        let Some(c) = obj(value) else {
+            p.push(format!("accounts.{id} must be a mapping"));
+            continue;
+        };
+        let kind = c.get("kind").and_then(Value::as_str).unwrap_or("");
+        let mut cfg = account(id, value, kind, true);
+        validate_account(id, value, &mut cfg, &mut p);
+        accounts.insert(id.clone(), cfg);
+    }
+    for kind in ["claude", "codex", "cursor", "grok", "agy"] {
+        if accounts
+            .values()
+            .filter(|a| a["kind"] == kind && a["home"].is_null() && a["orcaAccount"].is_null())
+            .count()
+            > 1
+        {
+            p.push(format!("accounts: more than one default {kind} account"));
         }
-        for (id, value) in entries.into_iter().flat_map(|m| m.iter()) {
-            let c = if value.is_object() {
-                value.clone()
+    }
+    if root.get("runners").is_some_and(|v| obj(v).is_none()) {
+        p.push("runners must be a mapping".into());
+    }
+    let planner_default = accounts
+        .iter()
+        .filter(|(_, a)| {
+            a["kind"] == agent_kind(planner_agent).unwrap_or("")
+                && a["home"].is_null()
+                && a["orcaAccount"].is_null()
+        })
+        .map(|(id, _)| id.as_str())
+        .collect::<Vec<_>>();
+    let planner_account = planner_ref
+        .get("account")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            if planner_default.len() == 1 {
+                Some(planner_default[0])
             } else {
-                json!({})
-            };
-            let native = ["claude-code", "codex", "cursor", "grok", "agy"].contains(&id.as_str());
-            let via = c.get("via").and_then(Value::as_str);
-            if native && via.is_some() {
-                p.push(format!(
-                    "providers.{id}: native providers cannot set \"via\""
-                ));
+                None
             }
-            if !native && via != Some("opencode") {
-                p.push(format!(
-                    "providers.{id}: non-native providers need via: opencode"
-                ));
-            }
-            let model = c.get("model").map(string);
-            if via == Some("opencode") && model.as_ref().is_none_or(|m| !m.contains('/')) {
-                p.push(format!(
-                    "providers.{id}: model must look like \"<provider>/<model>\""
-                ));
-            }
-            let agent = if via == Some("opencode") {
-                "opencode"
-            } else {
-                id.as_str()
-            };
-            let kind = agent_kind(agent).unwrap_or("endpoint");
-            let cfg = account(id, &c, kind, false);
-            let usage = cfg["usage"].as_str().unwrap_or("");
-            if !["quota", "metered", "reactive", "unmetered"].contains(&usage) {
-                p.push(format!(
-                    "providers.{id}: usage must be one of quota, metered, reactive, unmetered"
-                ));
-            }
-            if ["cursor", "grok", "agy"].contains(&id.as_str()) && usage == "quota" {
-                p.push(format!(
-                    "providers.{id}: quota usage is not available for {id}; use reactive"
-                ));
-            }
-            if !native && usage == "quota" && cfg["quotaSource"] != "arkcli" {
-                p.push(format!(
-                    "providers.{id}: quota usage via opencode needs quota_source: arkcli"
-                ));
-            }
-            if usage == "metered" && cfg["weeklyTokens"].is_null() {
-                p.push(format!(
-                    "providers.{id}: metered usage needs budget.weekly_tokens (e.g. 20M)"
-                ));
-            }
-            if c.get("cooldown").is_some() && duration(field(&c, "cooldown")).is_none() {
-                p.push(format!(
-                    "providers.{id}: cooldown must look like 30m, 6h or 2d"
-                ));
-            }
-            accounts.insert(id.clone(), cfg.clone());
-            let rid = if agent == "opencode" {
-                format!("opencode#{id}")
-            } else {
-                agent.into()
-            };
-            aliases.insert(id.clone(), json!(rid));
-            runners.insert(rid.clone(), runner(&rid, agent, id, &cfg["model"]));
-        }
-        if planner_agent != "opencode" && !accounts.contains_key(planner_agent) {
-            let kind = agent_kind(planner_agent).unwrap_or("endpoint");
-            let cfg = account(planner_agent, &json!({}), kind, false);
-            accounts.insert(planner_agent.into(), cfg.clone());
-            runners.insert(
-                planner_agent.into(),
-                runner(planner_agent, planner_agent, planner_agent, &cfg["model"]),
+        })
+        .unwrap_or(planner_agent);
+    let planner_id = if planner_ref.is_string() {
+        planner_ref.as_str().unwrap_or("").to_owned()
+    } else if !planner_ref.is_object() || planner_agent.is_empty() {
+        "undefined".to_owned()
+    } else if planner_default.as_slice() == [planner_account] {
+        planner_agent.to_owned()
+    } else {
+        format!("{planner_agent}#{planner_account}")
+    };
+    let planner_declaration = if planner_ref.is_object() {
+        planner_ref.clone()
+    } else {
+        json!({})
+    };
+    add_runner(
+        &planner_id,
+        &planner_declaration,
+        &accounts,
+        &hosts,
+        &mut runners,
+        (&mut aliases, &mut declarations),
+        &mut p,
+    );
+    // TypeScript takes the planner identity from the runner its reference resolves to.
+    let planner_runner = aliases
+        .get(&planner_id)
+        .and_then(Value::as_str)
+        .and_then(|id| runners.get(id))
+        .map(|runner| (string(&runner["agent"]), string(&runner["account"])));
+    if runners.values().any(|runner| {
+        runner["host"] != Value::Null
+            && runner["agent"] == planner_agent
+            && runner["account"] == planner_account
+    }) {
+        p.push("the planner can't run on a host".into());
+    }
+    if runners.contains_key(&planner_id)
+        && !["claude-code", "codex", "cursor", "opencode"].contains(&planner_agent)
+    {
+        p.push("planner must be one of claude-code, codex, cursor, opencode".into());
+    }
+    if let Some(entries) = root.get("runners").and_then(obj) {
+        for (id, c) in entries {
+            add_runner(
+                id,
+                c,
+                &accounts,
+                &hosts,
+                &mut runners,
+                (&mut aliases, &mut declarations),
+                &mut p,
             );
         }
-    } else {
-        let entries = root.get("accounts").and_then(obj);
-        if entries.is_none_or(|m| m.is_empty() && planner_agent != "opencode") {
-            p.push("accounts must be a non-empty mapping".into());
-        }
-        for (id, value) in entries.into_iter().flat_map(|m| m.iter()) {
-            let Some(c) = obj(value) else {
-                p.push(format!("accounts.{id} must be a mapping"));
-                continue;
-            };
-            let kind = c.get("kind").and_then(Value::as_str).unwrap_or("");
-            let mut cfg = account(id, value, kind, true);
-            validate_account(id, value, &mut cfg, &mut p);
-            accounts.insert(id.clone(), cfg);
-        }
-        for kind in ["claude", "codex", "cursor", "grok", "agy"] {
-            if accounts
-                .values()
-                .filter(|a| a["kind"] == kind && a["home"].is_null() && a["orcaAccount"].is_null())
-                .count()
-                > 1
-            {
-                p.push(format!("accounts: more than one default {kind} account"));
-            }
-        }
-        if root.get("runners").is_some_and(|v| obj(v).is_none()) {
-            p.push("runners must be a mapping".into());
-        }
-        let planner_default = accounts
-            .iter()
-            .filter(|(_, a)| {
-                a["kind"] == agent_kind(planner_agent).unwrap_or("")
-                    && a["home"].is_null()
-                    && a["orcaAccount"].is_null()
-            })
-            .map(|(id, _)| id.as_str())
-            .collect::<Vec<_>>();
-        let planner_account = planner_ref
-            .get("account")
-            .and_then(Value::as_str)
-            .or_else(|| {
-                if planner_default.len() == 1 {
-                    Some(planner_default[0])
-                } else {
-                    None
-                }
-            })
-            .unwrap_or(planner_agent);
-        let planner_id = if planner_ref.is_string() {
-            planner_ref.as_str().unwrap_or("").to_owned()
-        } else if !planner_ref.is_object() || planner_agent.is_empty() {
-            "undefined".to_owned()
-        } else if planner_default.as_slice() == [planner_account] {
-            planner_agent.to_owned()
-        } else {
-            format!("{planner_agent}#{planner_account}")
-        };
-        let planner_declaration = if planner_ref.is_object() {
-            planner_ref.clone()
-        } else {
-            json!({})
-        };
-        add_runner(
-            &planner_id,
-            &planner_declaration,
-            &accounts,
-            &hosts,
-            &mut runners,
-            (&mut aliases, &mut declarations),
-            &mut p,
-        );
-        // TypeScript takes the planner identity from the runner its reference resolves to.
-        planner_runner = aliases
-            .get(&planner_id)
-            .and_then(Value::as_str)
-            .and_then(|id| runners.get(id))
-            .map(|runner| (string(&runner["agent"]), string(&runner["account"])));
-        if runners.values().any(|runner| {
-            runner["host"] != Value::Null
-                && runner["agent"] == planner_agent
-                && runner["account"] == planner_account
-        }) {
-            p.push("the planner can't run on a host".into());
-        }
-        if runners.contains_key(&planner_id)
-            && !["claude-code", "codex", "cursor", "opencode"].contains(&planner_agent)
-        {
-            p.push("planner must be one of claude-code, codex, cursor, opencode".into());
-        }
-        if let Some(entries) = root.get("runners").and_then(obj) {
-            for (id, c) in entries {
+    }
+    if let Some(rules) = root.get("routing").and_then(Value::as_array) {
+        for rule in rules {
+            let refs = rule
+                .get("default")
+                .or_else(|| rule.get("executors"))
+                .and_then(Value::as_array);
+            for id in refs.into_iter().flatten() {
+                let reference = string(id);
+                let canonical = aliases
+                    .get(&reference)
+                    .and_then(Value::as_str)
+                    .unwrap_or(&reference)
+                    .to_owned();
                 add_runner(
-                    id,
-                    c,
+                    &canonical,
+                    &json!({}),
                     &accounts,
                     &hosts,
                     &mut runners,
@@ -1165,65 +1123,34 @@ pub(crate) fn validate_strategy(
                 );
             }
         }
-        if let Some(rules) = root.get("routing").and_then(Value::as_array) {
-            for rule in rules {
-                let refs = rule
-                    .get("default")
-                    .or_else(|| rule.get("executors"))
-                    .and_then(Value::as_array);
-                for id in refs.into_iter().flatten() {
-                    let reference = string(id);
-                    let canonical = aliases
-                        .get(&reference)
-                        .and_then(Value::as_str)
-                        .unwrap_or(&reference)
-                        .to_owned();
-                    add_runner(
-                        &canonical,
-                        &json!({}),
-                        &accounts,
-                        &hosts,
-                        &mut runners,
-                        (&mut aliases, &mut declarations),
-                        &mut p,
-                    );
-                }
-            }
-        }
     }
-    let planner_account = if legacy {
-        planner_agent
-    } else {
-        planner_ref
-            .get("account")
-            .and_then(Value::as_str)
-            .or_else(|| {
-                accounts
-                    .iter()
-                    .find(|(_, a)| {
-                        a["kind"] == agent_kind(planner_agent).unwrap_or("")
-                            && a["home"].is_null()
-                            && a["orcaAccount"].is_null()
-                    })
-                    .map(|(id, _)| id.as_str())
-            })
-            .unwrap_or(planner_agent)
-    };
+    let planner_account = planner_ref
+        .get("account")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            accounts
+                .iter()
+                .find(|(_, a)| {
+                    a["kind"] == agent_kind(planner_agent).unwrap_or("")
+                        && a["home"].is_null()
+                        && a["orcaAccount"].is_null()
+                })
+                .map(|(id, _)| id.as_str())
+        })
+        .unwrap_or(planner_agent);
     let (planner_agent, planner_account) = match &planner_runner {
         Some((agent, account)) => (agent.as_str(), account.as_str()),
         None => (planner_agent, planner_account),
     };
-    if !legacy {
-        for (id, runner) in &runners {
-            if runner["agent"] == "opencode"
-                && runner["model"]
-                    .as_str()
-                    .is_none_or(|model| !model.contains('/'))
-            {
-                p.push(format!(
-                    "runner {id}: model must look like \"<provider>/<model>\""
-                ));
-            }
+    for (id, runner) in &runners {
+        if runner["agent"] == "opencode"
+            && runner["model"]
+                .as_str()
+                .is_none_or(|model| !model.contains('/'))
+        {
+            p.push(format!(
+                "runner {id}: model must look like \"<provider>/<model>\""
+            ));
         }
     }
     for (id, r) in &runners {
@@ -1258,21 +1185,7 @@ pub(crate) fn validate_strategy(
             .to_owned()
     };
     let order: Vec<String> = match pc.get("order") {
-        None => {
-            if legacy {
-                ["codex", "cursor", "grok", "agy", "opencode"]
-                    .into_iter()
-                    .filter(|id| {
-                        runners.contains_key(*id)
-                            || (*id == "opencode"
-                                && providers.values().any(|p| p["via"] == "opencode"))
-                    })
-                    .map(str::to_owned)
-                    .collect()
-            } else {
-                runners.keys().cloned().collect()
-            }
-        }
+        None => runners.keys().cloned().collect(),
         Some(Value::Array(values)) => values.iter().map(&resolve).collect(),
         _ => {
             p.push("pacing.order must be a list".into());
@@ -1464,43 +1377,7 @@ pub(crate) fn validate_strategy(
         p.push("routing must be a list".into());
     }
     let execution = field(raw, "execution");
-    if let Some(v) = execution.get("auto_clean")
-        && !v.is_boolean()
-    {
-        p.push("execution.auto_clean must be a boolean".into());
-    }
-    if let Some(v) = execution.get("local_max_tasks")
-        && !v.is_null()
-        && v != "unlimited"
-        && js_semantics::safe_integer(v).is_none_or(|n| n < 1.0)
-    {
-        p.push(
-            "execution.local_max_tasks must be a whole number of at least 1, or \"unlimited\""
-                .into(),
-        );
-    }
-    if let Some(v) = execution.get("local_memory_pressure_limit")
-        && !v.is_null()
-        && !matches!(v.as_str(), Some("critical" | "warning" | "off"))
-    {
-        p.push("execution.local_memory_pressure_limit must be critical, warning or off".into());
-    }
-    if let Some(v) = execution.get("local_load_limit")
-        && !v.is_null()
-        && v != "off"
-        && js_semantics::number(v).is_none_or(|n| !n.is_finite() || n <= 0.)
-    {
-        p.push(
-            "execution.local_load_limit must be a positive number (load per CPU core) or \"off\""
-                .into(),
-        );
-    }
-    if let Some(v) = execution.get("launch_mode")
-        && v != "interactive"
-        && v != "headless"
-    {
-        p.push("execution.launch_mode must be interactive or headless".into());
-    }
+    p.extend(crate::execution::problems(raw));
     if let Some(v) = raw.get("update_channel")
         && !v.is_null()
         && !v
@@ -1526,16 +1403,36 @@ pub(crate) fn validate_strategy(
     if root.contains_key("messaging") && messaging.is_none() {
         p.push("messaging: Invalid messaging configuration".into());
     }
+    let workflows = match root.get("workflows") {
+        None => None,
+        Some(w) if !w.is_object() => {
+            p.push("workflows must be a mapping".into());
+            None
+        }
+        Some(w) => match w.get("router") {
+            None => Some("pacer-dev/router".to_owned()),
+            Some(r) if r.as_str().is_some_and(|r| !r.js_trim().is_empty()) => {
+                r.as_str().map(|r| r.js_trim().to_owned())
+            }
+            Some(_) => {
+                p.push("workflows.router must be a non-empty string".into());
+                None
+            }
+        },
+    };
     if !p.is_empty() {
         return Err(invalid(path, p));
     }
-    let mut result = json!({"name":name,"planner":{"agent":planner_agent,"account":planner_account},"accounts":accounts,"hosts":hosts,"runners":runners,"legacy":legacy,"runnerAliases":aliases,"providers":providers,"pacing":pacing,"routing":routing,
+    let mut result = json!({"name":name,"planner":{"agent":planner_agent,"account":planner_account},"accounts":accounts,"hosts":hosts,"runners":runners,"runnerAliases":aliases,"providers":providers,"pacing":pacing,"routing":routing,
         "execution":if execution.is_object(){execution.clone()}else{json!({})},"classifier":if field(raw,"classifier").is_object(){field(raw,"classifier").clone()}else{json!({})},"taskRetentionDays":retention,"plugins":plug});
     if let Some(v) = dispatch {
         result["dispatch"] = v;
     }
     if let Some(v) = messaging {
         result["messaging"] = v;
+    }
+    if let Some(router) = workflows {
+        result["workflows"] = json!({"router": router});
     }
     if let Some(open) = raw.get("terminal").and_then(|t| t.get("open")) {
         let value = string(open);

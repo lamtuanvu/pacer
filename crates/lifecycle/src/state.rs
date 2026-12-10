@@ -53,7 +53,7 @@ impl AdmissionState {
         parent: Option<&str>,
         now: f64,
     ) -> Result<(), AdmissionError> {
-        self.tasks.insert_with(task, now, |db| {
+        self.tasks.create_with(task, now, |db| {
             if let Some(options) = options {
                 register(db, task, options, parent, now).map_err(|e| StoreError::Admission(e.0))?;
             }

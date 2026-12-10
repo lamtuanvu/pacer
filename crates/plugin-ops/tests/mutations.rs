@@ -100,7 +100,7 @@ fn fixture() -> (tempfile::TempDir, Ctx, Host, MutationOperations) {
     let ctx = Ctx::with(home.clone(), home, Default::default(), 0.0);
     fs::write(
         ctx.pacer_home.join("strategy.yaml"),
-        "planner: claude-code\nproviders:\n  claude-code: {}\n# keep me\n",
+        "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\n# keep me\n",
     )
     .unwrap();
     fs::create_dir_all(ctx.pacer_home.join("plugins/fx-ui")).unwrap();

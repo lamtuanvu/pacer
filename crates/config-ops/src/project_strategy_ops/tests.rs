@@ -6,7 +6,7 @@ fn home() -> (tempfile::TempDir, Ctx) {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("strategy.yaml"),
-        "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n  cursor: {}\n",
+        "planner: claude-code\naccounts:\n  claude-code: {kind: claude}\n  codex: {kind: codex}\n  cursor: {kind: cursor, usage: reactive}\nrunners:\n  claude-code: {}\n  codex: {}\n  cursor: {}\n",
     )
     .unwrap();
     let ctx = Ctx::with(
@@ -115,41 +115,32 @@ async fn set_get_list_and_remove_with_revisions() {
     );
 }
 
-#[test]
-fn forwards_only_runtime_text() {
+#[tokio::test]
+async fn a_fifo_policy_file_and_a_legacy_strategy_are_refused_natively() {
     let (dir, ctx) = home();
-    let get = "project.strategy.get";
-    let forwarded = |op: &str, params: Value| project_strategy_stays_forwarded(&ctx, op, &params);
-    assert!(!forwarded(get, json!({"repo": "github.com/a/b"})));
-    assert!(!forwarded("repo.list", json!({"repo": "/x"})));
-    assert!(!forwarded(get, json!({"repo": "/tmp/checkout"})));
-    // Unreadable and invalid policy files fail closed with fixed texts.
-    fs::write(dir.path().join(FILE), "{").unwrap();
-    assert!(!forwarded(get, json!({"repo": "github.com/a/b"})));
-    fs::remove_file(dir.path().join(FILE)).unwrap();
-    fs::create_dir(dir.path().join(FILE)).unwrap();
-    assert!(!forwarded(get, json!({"repo": "github.com/a/b"})));
-    fs::remove_dir(dir.path().join(FILE)).unwrap();
     let fifo = std::process::Command::new("mkfifo")
         .arg(dir.path().join(FILE))
         .status()
         .unwrap();
     assert!(fifo.success());
-    assert!(forwarded(get, json!({"repo": "github.com/a/b"})));
+    let error = project_strategy_list(&ctx, json!({})).await.unwrap_err();
+    assert_eq!(error.code, Code::InvalidInput);
+    assert!(error.message.contains("regular file"), "{}", error.message);
     fs::remove_file(dir.path().join(FILE)).unwrap();
-    // A missing or schema-invalid strategy is native; YAML syntax errors keep Bun's text.
-    fs::write(dir.path().join("strategy.yaml"), "planner: nobody\n").unwrap();
-    assert!(!forwarded("project.strategy.list", json!({})));
-    fs::remove_file(dir.path().join("strategy.yaml")).unwrap();
-    assert!(!forwarded("project.strategy.list", json!({})));
-    fs::write(dir.path().join("strategy.yaml"), "planner: [\n").unwrap();
-    assert!(forwarded("project.strategy.list", json!({})));
-    // Bun reads tab indentation differently; `path.join` keeps an absolute active name inside home.
-    fs::write(dir.path().join("strategy.yaml"), "\tplanner: nobody\n").unwrap();
-    assert!(forwarded("project.strategy.list", json!({})));
-    fs::write(dir.path().join("strategy.yaml"), "planner: nobody\n").unwrap();
-    fs::write(dir.path().join("active"), "/nonexistent/work").unwrap();
-    assert!(forwarded("project.strategy.list", json!({})));
+    fs::write(
+        dir.path().join("strategy.yaml"),
+        "planner: claude-code\nproviders:\n  claude-code: {}\n",
+    )
+    .unwrap();
+    let error = project_strategy_list(&ctx, json!({})).await.unwrap_err();
+    assert_eq!(error.code, Code::InvalidInput);
+    assert!(
+        error
+            .hint
+            .as_deref()
+            .unwrap()
+            .contains("pacer config migrate")
+    );
 }
 
 #[test]
@@ -191,7 +182,7 @@ fn policy_files_read_as_json_parse_does() {
 }
 
 #[tokio::test]
-async fn unloadable_strategies_are_internal_errors() {
+async fn unloadable_strategies_are_invalid_input() {
     let (dir, ctx) = home();
     fs::remove_file(dir.path().join("strategy.yaml")).unwrap();
     let error = project_strategy_list(&ctx, json!({})).await.unwrap_err();
@@ -220,7 +211,7 @@ async fn unloadable_strategies_are_internal_errors() {
     let error = project_strategy_get(&ctx, json!({"repo": "github.com/a/b"}))
         .await
         .unwrap_err();
-    assert_eq!(error.code, Code::Internal);
+    assert_eq!(error.code, Code::InvalidInput);
     assert!(
         error
             .message

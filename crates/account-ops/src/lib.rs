@@ -22,6 +22,12 @@ mod remove;
 #[cfg(test)]
 mod tests;
 
+/// `accountFolder`: the folder an account's agent keeps its state in, if it has one.
+#[must_use]
+pub fn account_folder(ctx: &Ctx, account: &serde_json::Value) -> Option<std::path::PathBuf> {
+    model::account_folder(ctx, account)
+}
+
 /// Whether Rust can rewrite `endpoints/state.json` byte-for-byte as TypeScript
 /// would; an operation that must reset a state forwards otherwise.
 #[must_use]

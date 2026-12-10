@@ -77,25 +77,19 @@ fn invalid_capacity_and_stale_revision_refuse() {
 }
 
 #[test]
-fn legacy_settings_migrate_before_batch_edit() {
-    let home =
-        home_with("# legacy\nplanner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n");
-    let before = fs::read_to_string(home.path().join("strategy.yaml")).unwrap();
-    let base = read_executor_settings(home.path()).unwrap();
+fn a_legacy_strategy_is_refused_and_left_alone() {
+    let text = "# legacy\nplanner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n";
+    let home = home_with(text);
+    let error = read_executor_settings(home.path()).unwrap_err();
+    assert!(error.to_string().contains("providers"), "{error}");
     let result = save_executor_settings(
         home.path(),
-        &json!({
-            "expectedRevision": base["revision"],
-            "order": base["order"],
-            "runners": base["runners"].as_array().unwrap().iter().map(|r| {
-                json!({"id": r["id"], "enabled": r["enabled"], "maxTasks": 2})
-            }).collect::<Vec<_>>(),
-        }),
-    )
-    .unwrap();
-    assert_eq!(result["runners"][0]["maxTasks"], 2);
-    assert_eq!(
-        fs::read_to_string(home.path().join("strategy.yaml.pre-accounts.bak")).unwrap(),
-        before
+        &json!({"expectedRevision": "x", "order": [], "runners": []}),
     );
+    assert!(result.is_err());
+    assert_eq!(
+        fs::read_to_string(home.path().join("strategy.yaml")).unwrap(),
+        text
+    );
+    assert!(!home.path().join("strategy.yaml.pre-accounts.bak").exists());
 }

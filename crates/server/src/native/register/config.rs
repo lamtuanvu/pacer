@@ -21,7 +21,7 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "config.get",
-            call: pacer_config_ops::config_get_ops::config_get_stub,
+            call: pacer_config_ops::config_get_ops::config_get_native,
         },
         NativeOp {
             name: "config.set",
