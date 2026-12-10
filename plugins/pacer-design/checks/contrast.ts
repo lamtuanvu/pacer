@@ -32,11 +32,14 @@ function parents(report: Report): number[] {
 const CANVAS_TOKENS = ["bg", "background", "surface-page", "page", "canvas", "surface.page", "surface.base", "surface"];
 
 /**
- * What is behind everything the report paints: the root's (`html`, else `body`) opaque background when the report has one,
- * else the token that names the page for the report's theme, else white (a browser paints an iframe's canvas white unless
- * the page says otherwise).
+ * What is behind everything the report paints: the page colour the browser rendered for the report's theme when the report
+ * measured one and it is opaque; else the root's (`html`, else `body`) opaque background when the report has one, else the
+ * token that names the page for the report's theme, else white (a browser paints an iframe's canvas white unless the page
+ * says otherwise). Reports made before the page colour was measured have none and use the guess.
  */
 export function pageCanvas(report: Report, tokens: TokenSet | null): Rgba {
+  const measured = report.pageBackground ? parseColor(lead(report.pageBackground)) : null;
+  if (measured && measured[3] >= 1) return measured;
   for (const tag of ["html", "body"]) {
     const root = report.elements.find(e => e.tag === tag);
     const c = root ? parseColor(lead(root.background)) : null;

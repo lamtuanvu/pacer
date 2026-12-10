@@ -96,3 +96,34 @@ test("a pool with no queue refuses at once when full and names itself", async ()
   release(); await Promise.all(held);
   expect(await admission.run(Infinity, async () => 1)).toBe(1);
 });
+
+test("a reserved slot goes only to an owner holding none, and a waiting owner gets it back in turn", async () => {
+  const admission = new CallAdmission(4, 16, "tool call", 1), order: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const hold = (owner: string) => admission.run(Date.now() + 2000, async () => { order.push(owner); await gate; }, undefined, owner);
+  const held = [hold("a"), hold("a"), hold("b")];
+  const waiting = hold("b"); // b already holds one: the last slot is kept
+  await Promise.resolve();
+  expect(order).toEqual(["a", "a", "b"]);
+  const fresh = admission.run(Date.now() + 2000, async () => { order.push("c"); }, undefined, "c");
+  await fresh;
+  expect(order).toEqual(["a", "a", "b", "c"]);
+  release(); await Promise.all([...held, waiting]);
+  expect(order).toEqual(["a", "a", "b", "c", "b"]);
+});
+
+test("calls held back by the reserve count against the queue limit (M3)", async () => {
+  const admission = new CallAdmission(4, 1, "tool call", 1);
+  let release!: () => void, started = 0;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const hold = (owner: string) => admission.run(Date.now() + 2000, async () => { started++; await gate; }, undefined, owner);
+  const held = [hold("a"), hold("a"), hold("b")];
+  const queued = hold("b"); // the reserve keeps it waiting with a slot free
+  await Promise.resolve();
+  expect(started).toBe(3);
+  // The queue is full: one more held-back call is refused, not queued past the limit.
+  await expect(hold("b")).rejects.toMatchObject({ code: "plugin_unavailable", message: expect.stringContaining("capacity exhausted") });
+  release(); await Promise.all([...held, queued]);
+  expect(started).toBe(4);
+});

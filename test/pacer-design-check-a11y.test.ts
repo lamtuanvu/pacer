@@ -1,6 +1,6 @@
 // a11y.contrast, a11y.name and layout.overflow.
 import { expect, test } from "bun:test";
-import { checkBoard } from "../plugins/pacer-design/checks";
+import { checkBoard, readReport } from "../plugins/pacer-design/checks";
 import { el, only, PAGE, report, run, tokens } from "./fixtures/design/check-helpers";
 
 const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
@@ -98,6 +98,25 @@ test("a11y.contrast: the page behind a transparent body is the report's root bac
   const bare = { ...tokens, color: { ink: { light: "#000000" } } };
   expect(only(checkBoard(PAGE, bare, report([text()], { theme: "dark" })), "a11y.contrast")).toEqual([]);
   expect(only(checkBoard(PAGE, bare, report([text({ color: "rgb(250, 250, 250)" })], { theme: "dark" })), "a11y.contrast")).toHaveLength(1);
+});
+
+test("a11y.contrast: a report's measured page colour is the page behind a transparent body, before the theme's token guess", () => {
+  const text = (over: object = {}) => el({ selector: "#t", text: "x", color: "rgb(24, 24, 27)", background: "rgba(0, 0, 0, 0)", ...over });
+  const contrastOf = (elements: ReturnType<typeof el>[], over: object) => only(run(PAGE, report(elements, { theme: "dark", ...over })), "a11y.contrast");
+  // The dark token is dark, so the guess passes light text; the page the browser rendered was white, so light text fails there.
+  expect(contrastOf([text({ color: "rgb(250, 250, 250)" })], {})).toEqual([]);
+  expect(contrastOf([text({ color: "rgb(250, 250, 250)" })], { pageBackground: "rgb(255, 255, 255)" })).toHaveLength(1);
+  expect(contrastOf([text()], { pageBackground: "rgb(255, 255, 255)" })).toEqual([]);
+  // A colour that can't be read, or one that is not opaque, falls back to the guess.
+  for (const pageBackground of ["", "nonsense", "rgba(255, 255, 255, 0.5)"]) expect(contrastOf([text({ color: "rgb(250, 250, 250)" })], { pageBackground })).toEqual([]);
+});
+
+test("readReport keeps a page colour within its bound and accepts a report without one", () => {
+  const raw = { v: 1, board: "a", hash: "h", viewport: { w: 1, h: 1 }, theme: "dark", truncated: false, elements: [] };
+  expect(readReport(raw)).not.toHaveProperty("pageBackground");
+  expect(readReport({ ...raw, pageBackground: "rgb(18, 18, 18)" })!.pageBackground).toBe("rgb(18, 18, 18)");
+  expect(readReport({ ...raw, pageBackground: "x".repeat(500) })!.pageBackground).toHaveLength(200);
+  expect(readReport({ ...raw, pageBackground: 7 })).not.toHaveProperty("pageBackground");
 });
 
 test("a11y.name: decorative images and hidden elements are not judged", () => {

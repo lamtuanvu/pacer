@@ -39,6 +39,7 @@ const BOARDS: Record<string, string> = {
     var d=Object.getOwnPropertyDescriptor(MessagePort.prototype,"onmessage");Object.defineProperty(MessagePort.prototype,"onmessage",{set:function(f){var p=this;d.set.call(p,function(e){
       if(e.data.t==="report")Object.getPrototypeOf(p).__proto__&&window.real.call(p,{t:"report",id:e.data.id,seq:0,last:true,truncated:false,elements:[{selector:"#x",evil:1}]});})}});</script>`,
   leave: `<script>addEventListener("load",function(){location.href="main.html"})</script>`,
+  bare: `<p id=bare>x</p>`,
 };
 BOARDS.forge = BOARDS.forge!.replace("<script>", "<script>window.real=MessagePort.prototype.postMessage;");
 
@@ -81,7 +82,7 @@ async function report(board: string, o: { w?: number; theme?: string; hash?: str
   uploads.length = 0;
   const answer = await page.evaluate(([state, action, leaveMs]) => (window as any).answerReport({ request_id: "req", action }, "worker", { call: async () => state }, () => "", leaveMs ? AbortSignal.timeout(leaveMs) : new AbortController().signal).then(() => "ok", (e: Error) => `failed: ${e.message}`), [projectState, action, o.leaveMs ?? 0] as const) as string;
   expect(await page.evaluate("document.querySelectorAll('iframe').length")).toBe(0);
-  if (answer !== "ok") return { answer, elements: [] as ReportElement[], truncated: false, by: {} as Record<string, ReportElement> };
+  if (answer !== "ok") return { answer, elements: [] as ReportElement[], truncated: false, pageBackground: undefined as string | undefined, by: {} as Record<string, ReportElement> };
   expect(uploads).toMatchObject([{ id: "req", worker: "worker" }]);
   const data = reportUploadSchema.parse(JSON.parse(uploads[0]!.text));
   return { answer, ...data, by: Object.fromEntries(data.elements.map(e => [e.selector, e])) };
@@ -110,6 +111,14 @@ browserTest("the viewport and theme are the ones asked for, and the board keeps 
   expect(wide.by["html"]!.rect.w).toBe(1440);
   expect(wide.by["#title"]).toMatchObject({ fontSize: 32, color: "rgb(238, 238, 238)" });
   expect(wide.by["html > body"]).toMatchObject({ background: "rgb(17, 17, 17)" });
+  // The page colour the browser rendered: the body's, which paints the canvas; and for a board that paints none, the canvas of
+  // the theme's colour scheme, which the preview sets on the board.
+  expect(wide.pageBackground).toBe("rgb(17, 17, 17)");
+  expect((await report("main")).pageBackground).toBe("rgb(255, 255, 255)");
+  expect((await report("bare")).pageBackground).toBe("rgb(255, 255, 255)");
+  const bareDark = (await report("bare", { theme: "dark" })).pageBackground;
+  expect(bareDark).toMatch(/^rgb\(\d+, \d+, \d+\)$/);
+  expect(bareDark).not.toBe("rgb(255, 255, 255)");
   const frame = await page.evaluate(([t, h]) => new Promise<string>(done => { const f = document.createElement("iframe"); f.src = `/canvas-preview/${t}/base/main.html?rev=${h}&theme=dark`; f.onload = () => done("loaded"); document.body.append(f); }), [token, hashes.main] as const);
   expect(frame).toBe("loaded");
   expect(await page.frames().at(-1)!.evaluate("[document.documentElement.className, document.documentElement.style.colorScheme, document.compatMode].join()")).toBe("own theme-dark,dark,CSS1Compat");

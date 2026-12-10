@@ -104,6 +104,10 @@ test("fromFrameSchema accepts every frame message and rejects extra keys and ove
   expect(fromFrameSchema.safeParse({ t: "located", id: 1, items }).success).toBe(false);
   expect(fromFrameSchema.safeParse({ t: "located", id: 1, items: items.slice(0, 200) }).success).toBe(true);
   expect(fromFrameSchema.safeParse({ t: "located", id: 1, items: [{ key: "k", found: true, bySelector: null, byText: null }] }).success).toBe(false);
+  const chunk = { t: "report", id: 1, seq: 0, last: true, truncated: false, elements: [] };
+  expect(fromFrameSchema.safeParse(chunk).success).toBe(true);
+  expect(fromFrameSchema.safeParse({ ...chunk, pageBackground: "rgb(18, 18, 18)" }).success).toBe(true);
+  expect(fromFrameSchema.safeParse({ ...chunk, pageBackground: "x".repeat(201) }).success).toBe(false);
   expect(fromFrameSchema.safeParse({ t: "unknown" }).success).toBe(false);
 });
 

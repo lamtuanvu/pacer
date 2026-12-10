@@ -381,16 +381,23 @@ test("on a phone a row too wide at 30% pans sideways: the chip names the board a
   const { container } = await open({ "canvas.project.get": () => projectState({ boards }) }, { projectId: PROJECT_ID }, stateWith(), true);
   await fitWidth(container);
   expect(chip(container)).toBe("Board 1 of 4 · scroll sideways");
-  // Fit says what it did on a phone, and the board in the middle is said politely.
+  // Fit says what it did on a phone; the board in the middle is said politely only once the person pans, not after a Fit.
   const said = () => all(container).filter(n => attr(n, "role") === "status").map(text);
   expect(said()).toContain("Fitted to the width; scroll down for more rows");
-  expect(said()).toContain("Board 1 of 4");
+  expect(said().some(t => /^Board \d/.test(t))).toBe(false);
   expect(all(container).some(n => /cv-fade--right/.test(attr(n, "class") ?? ""))).toBe(true);
   expect(all(container).some(n => /cv-fade--left/.test(attr(n, "class") ?? ""))).toBe(false);
   for (let i = 0; i < 10; i++) await act(async () => { fire(stage(container), "keydown", { key: "ArrowRight" }); });
   expect(chip(container)).toBe("Board 2 of 4 · scroll sideways");
   expect(said()).toContain("Board 2 of 4");
   expect(all(container).some(n => /cv-fade--left/.test(attr(n, "class") ?? ""))).toBe(true);
+  for (let i = 0; i < 10; i++) await act(async () => { fire(stage(container), "keydown", { key: "ArrowLeft" }); });
+  expect(said()).toContain("Board 1 of 4");
+  // A Fit from board 2 back to board 1 is said by the Fit message alone.
+  for (let i = 0; i < 10; i++) await act(async () => { fire(stage(container), "keydown", { key: "ArrowRight" }); });
+  await act(async () => { fire(stage(container), "keydown", { key: "0" }); await tick(); });
+  expect(chip(container)).toBe("Board 1 of 4 · scroll sideways");
+  expect(said().some(t => /^Board \d/.test(t))).toBe(false);
   await unmount(dom!); dom!.restore(); dom = null;
   const desktop = await open({ "canvas.project.get": () => projectState({ boards }) });
   expect(chip(desktop.container)).toBeUndefined();

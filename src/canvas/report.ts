@@ -44,14 +44,14 @@ export function reportPath(ctx: Ctx, projectId: string, board: string, hash: str
   return join(reportsDir(ctx.pacerHome), projectId, board, `${hash}-${viewport.w}x${viewport.h}-${theme}.json`);
 }
 
-type Meta = Omit<LayoutReport, "truncated" | "elements">;
+type Meta = Omit<LayoutReport, "truncated" | "elements" | "pageBackground">;
 /** The stored report, or null when there is none or it is not the one asked for. */
 function stored(path: string, meta: Meta): LayoutReport | null {
   try {
     // The file holds the upload plus the few fields of `meta`.
     if (statSync(path).size > REPORT_MAX_BYTES + 4096) return null;
-    const { truncated, elements, ...rest } = layoutReportSchema.parse(JSON.parse(readFileSync(path, "utf8")));
-    return Bun.deepEquals(rest, meta) ? { ...rest, truncated, elements } : null;
+    const { truncated, elements, pageBackground, ...rest } = layoutReportSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+    return Bun.deepEquals(rest, meta) ? { ...rest, truncated, elements, ...(pageBackground === undefined ? {} : { pageBackground }) } : null;
   } catch { return null; }
 }
 
@@ -146,7 +146,8 @@ function accept(ctx: Ctx, id: string, job: Pending, body: Uint8Array): void {
   if (now.key !== job.key) throw (job.error = new CoreError("conflict", "the board changed while it was rendered", "Ask for the report again."));
   if (pending.get(id) !== job) throw new CoreError("not_found", "Report request expired or does not exist");
   // A board knows its own address: keep the preview token out of the file.
-  const report = JSON.parse(JSON.stringify({ ...job.meta, truncated: parsed.data.truncated, elements: parsed.data.elements }).replaceAll(now.token, "[token]")) as LayoutReport;
+  const { truncated, elements, pageBackground } = parsed.data;
+  const report = JSON.parse(JSON.stringify({ ...job.meta, truncated, elements, ...(pageBackground === undefined ? {} : { pageBackground }) }).replaceAll(now.token, "[token]")) as LayoutReport;
   writeJsonAtomic(job.path, report);
   pruneOldest(job.path);
   pruneReports(ctx.pacerHome, job.path);
