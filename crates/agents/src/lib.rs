@@ -5,6 +5,7 @@
 //! own the pipes and keep their folded state small, so a restarted service
 //! rebuilds its view by replaying the journal.
 
+pub mod acp;
 pub mod claude;
 pub mod program;
 
@@ -16,6 +17,7 @@ use std::sync::Arc;
 pub fn registry() -> Drivers {
     let mut drivers = Drivers::builtin();
     drivers.register(Arc::new(claude::ClaudeDriver::default()));
+    drivers.register(Arc::new(acp::AcpDriver::default()));
     drivers
 }
 
