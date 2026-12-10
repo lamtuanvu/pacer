@@ -1666,6 +1666,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-decisions"
+version = "0.1.0"
+dependencies = [
+ "icu_collator",
+ "regex",
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
 name = "pacer-desktop-protocol"
 version = "0.0.0"
 dependencies = [
@@ -1828,7 +1841,7 @@ dependencies = [
 name = "pacer-lifecycle"
 version = "0.1.0"
 dependencies = [
- "icu_collator",
+ "pacer-decisions",
  "pacer-foundation",
  "pacer-js-json",
  "pacer-repos",
@@ -1840,7 +1853,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
- "url",
 ]
 
 [[package]]
