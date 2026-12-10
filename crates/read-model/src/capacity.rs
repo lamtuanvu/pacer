@@ -248,10 +248,17 @@ fn eligibility(decision: &Value, now: f64) -> (String, String, Option<String>) {
     };
     (label.into(), detail, age)
 }
+/// Unset is the default cap of 3 (`DEFAULT_LOCAL_MAX_TASKS`); `"unlimited"` is no cap.
 fn local_cap(s: &Value) -> Option<f64> {
-    s["execution"]["local_max_tasks"]
-        .as_f64()
-        .or(s["execution"]["localMaxTasks"].as_f64())
+    let raw = match &s["execution"]["local_max_tasks"] {
+        Value::Null => &s["execution"]["localMaxTasks"],
+        v => v,
+    };
+    match raw {
+        Value::Null => Some(3.0),
+        v if v == "unlimited" => None,
+        v => v.as_f64(),
+    }
 }
 pub(crate) fn jobs(ctx: &Ctx) -> Vec<Value> {
     let mut out = Vec::new();

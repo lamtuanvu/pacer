@@ -4,7 +4,7 @@ import { validateStrategy } from "../src/config/strategy";
 
 test("idle minutes: optional integers, fail after idle", () => {
   expect(validateExecution({ idle_after_min: 5, idle_fail_min: 20 })).toMatchObject({ idleAfterS: 300, idleFailS: 1200 });
-  expect(validateExecution(undefined)).toEqual({ autoClean: true, localMaxTasks: null, localMemoryPressureLimit: "critical", localLoadLimit: null, backend: "auto", worktree: "child-of-current", baseBranch: null });
+  expect(validateExecution(undefined)).toEqual({ autoClean: true, localMaxTasks: 3, localMemoryPressureLimit: "critical", localLoadLimit: null, backend: "auto", worktree: "child-of-current", baseBranch: null });
   for (const bad of [{ idle_after_min: 0 }, { idle_fail_min: 1.5 }, { idle_after_min: 30, idle_fail_min: 10 }, { idle_after_min: "5" }]) {
     expect(() => validateExecution(bad)).toThrow(ExecutionError);
   }
@@ -36,7 +36,7 @@ test("the no-progress window defaults to 30 min, and after idle_after_min when t
 });
 
 test("a missing or empty execution section uses the defaults", () => {
-  expect(validateExecution(undefined)).toEqual({ autoClean: true, localMaxTasks: null, localMemoryPressureLimit: "critical", localLoadLimit: null, backend: "auto", worktree: "child-of-current", baseBranch: null });
+  expect(validateExecution(undefined)).toEqual({ autoClean: true, localMaxTasks: 3, localMemoryPressureLimit: "critical", localLoadLimit: null, backend: "auto", worktree: "child-of-current", baseBranch: null });
   expect(validateExecution(null)).toEqual(DEFAULT_EXECUTION);
   expect(validateExecution({})).toEqual(DEFAULT_EXECUTION);
   const s = validateStrategy({ planner: "claude-code", providers: { "claude-code": {} } }, "/x");
@@ -45,7 +45,7 @@ test("a missing or empty execution section uses the defaults", () => {
 
 test("valid values are read", () => {
   expect(validateExecution({ backend: "orca", worktree: "current", base_branch: "origin/main" }))
-    .toEqual({ autoClean: true, localMaxTasks: null, localMemoryPressureLimit: "critical", localLoadLimit: null, backend: "orca", worktree: "current", baseBranch: "origin/main" });
+    .toEqual({ autoClean: true, localMaxTasks: 3, localMemoryPressureLimit: "critical", localLoadLimit: null, backend: "orca", worktree: "current", baseBranch: "origin/main" });
   expect(validateExecution({ backend: "direct" }).backend).toBe("direct");
   const s = validateStrategy({ planner: "claude-code", providers: { "claude-code": {} }, execution: { worktree: "current" } }, "/x");
   expect(validateExecution(s.execution).worktree).toBe("current");
@@ -87,8 +87,8 @@ test("explicit base_branch preserves new-child default unless worktree is explic
  expect(validateExecution({base_branch:"release",worktree:"child-of-current"}).worktree).toBe("child-of-current");
 });
 
-test("local capacity: unlimited by default, explicit caps kept, guard settings validated", () => {
-  expect(validateExecution({}).localMaxTasks).toBeNull();
+test("local capacity: 3 by default, unlimited on request, explicit caps kept, guard settings validated", () => {
+  expect(validateExecution({}).localMaxTasks).toBe(3);
   expect(validateExecution({ local_max_tasks: "unlimited" }).localMaxTasks).toBeNull();
   // Existing strategies with a numeric cap keep it, including caps above the old 16 ceiling.
   expect(validateExecution({ local_max_tasks: 3 }).localMaxTasks).toBe(3);

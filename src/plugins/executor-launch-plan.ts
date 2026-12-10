@@ -1,4 +1,5 @@
 import { existsSync, statSync, realpathSync } from "node:fs";
+import { buildCacheEnabled, buildCacheEnv } from "../exec/build-cache";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ProviderCfg } from "../config/strategy";
@@ -59,6 +60,8 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
   const env = executorEnv(base.env, account, task.id, profileKeys(base),
     task.kind === "orchestrate" && typeof ctx.env.PACER_RUN_GRANT === "string"
       ? { runGrant: ctx.env.PACER_RUN_GRANT } : undefined);
+  const cache = buildCacheEnv(env, buildCacheEnabled(input.execution), task.brief.repo);
+  Object.assign(env, cache);
   const agent = cfg.via === "opencode" ? "opencode" : parseRunnerId(cfg.id)?.agent ?? cfg.id;
   if (cfg.via !== "opencode") recordDefaultFolder(ctx, agent, account, base);
   // Keep the executable grant and create-chat on the same host-selected PATH as routing.

@@ -16,8 +16,15 @@ export type WorktreeMode = (typeof WORKTREE_MODES)[number];
 export const MEMORY_PRESSURE_LIMITS = ["critical", "warning", "off"] as const;
 export type MemoryPressureLimit = (typeof MEMORY_PRESSURE_LIMITS)[number];
 
+/** Local tasks that run at once when `execution.local_max_tasks` is unset. */
+export const DEFAULT_LOCAL_MAX_TASKS = 3;
+/** Days a settled task keeps its run logs when `execution.run_log_days` is unset. */
+export const DEFAULT_RUN_LOG_DAYS = 7;
+/** Settled tasks whose run logs are kept when `execution.run_log_max` is unset. */
+export const DEFAULT_RUN_LOG_MAX = 200;
+
 export interface ExecutionCfg {
-  /** Hard cap on local tasks; null means no fixed cap. */
+  /** Hard cap on local tasks; null means no fixed cap ("unlimited"). */
   localMaxTasks?: number | null;
   localMemoryPressureLimit?: MemoryPressureLimit;
   /** 1-minute load average per CPU core; null means off. */
@@ -31,15 +38,21 @@ export interface ExecutionCfg {
   baseBranch: string | null;
   registerRepos?: boolean;
   autoClean?: boolean;
+  /** Share compiled Rust dependencies across tasks through sccache when it is installed. */
+  buildCache?: boolean;
+  /** Settled tasks' run logs are pruned after this many days; 0 keeps them by age. */
+  runLogDays?: number;
+  /** At most this many settled tasks keep their run logs; 0 means no count limit. */
+  runLogMax?: number;
   idleAfterS?: number;
   idleFailS?: number;
   transientRetryS?: number;
   noProgressS?: number;
 }
 
-export const DEFAULT_EXECUTION: ExecutionCfg = { autoClean: true, localMaxTasks: null, localMemoryPressureLimit: "critical", localLoadLimit: null, backend: "auto", worktree: "child-of-current", baseBranch: null };
+export const DEFAULT_EXECUTION: ExecutionCfg = { autoClean: true, localMaxTasks: DEFAULT_LOCAL_MAX_TASKS, localMemoryPressureLimit: "critical", localLoadLimit: null, backend: "auto", worktree: "child-of-current", baseBranch: null };
 
-const KEYS = ["auto_clean", "local_max_tasks", "local_memory_pressure_limit", "local_load_limit", "launch_mode", "session", "session_log_mb", "session_retention_days", "backend", "worktree", "base_branch", "registerRepos", "register_repos", "idle_after_min", "idle_fail_min", "transient_retry_min", "no_progress_min"];
+const KEYS = ["auto_clean", "build_cache", "run_log_days", "run_log_max", "local_max_tasks", "local_memory_pressure_limit", "local_load_limit", "launch_mode", "session", "session_log_mb", "session_retention_days", "backend", "worktree", "base_branch", "registerRepos", "register_repos", "idle_after_min", "idle_fail_min", "transient_retry_min", "no_progress_min"];
 
 export class ExecutionError extends Error {
   constructor(readonly problems: string[]) {
@@ -52,13 +65,14 @@ export const LOCAL_MAX_TASKS_ERROR = 'execution.local_max_tasks must be a whole 
 export const LOCAL_MEMORY_PRESSURE_LIMIT_ERROR = "execution.local_memory_pressure_limit must be critical, warning or off";
 export const LOCAL_LOAD_LIMIT_ERROR = 'execution.local_load_limit must be a positive number (load per CPU core) or "off"';
 
-/** Unset or "unlimited" means no fixed local cap; a whole number >= 1 is a hard cap. */
+/** Unset means the default cap, "unlimited" means no fixed local cap; a whole number >= 1 is a hard cap. */
 export function localMaxTasksProblem(v: unknown): boolean {
   if (v === undefined || v === null || v === "unlimited") return false;
   return typeof v !== "number" || !Number.isSafeInteger(v) || v < 1;
 }
 export function parseLocalMaxTasks(v: unknown): number | null {
-  return typeof v === "number" ? v : null;
+  if (typeof v === "number") return v;
+  return v === "unlimited" ? null : DEFAULT_LOCAL_MAX_TASKS;
 }
 /** Unset or "off" means no load ceiling. */
 export function localLoadLimitProblem(v: unknown): boolean {
@@ -99,6 +113,11 @@ export function validateExecution(raw: unknown): ExecutionCfg {
     }
   }
   if (raw.auto_clean !== undefined && typeof raw.auto_clean !== "boolean") p.push("execution.auto_clean must be a boolean");
+  if (raw.build_cache !== undefined && typeof raw.build_cache !== "boolean") p.push("execution.build_cache must be a boolean");
+  for (const [key, max] of [["run_log_days", 3650], ["run_log_max", 100000]] as const) {
+    const v = raw[key];
+    if (v !== undefined && (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > max)) p.push(`execution.${key} must be an integer between 0 and ${max}`);
+  }
   const registerRepos=raw.registerRepos??raw.register_repos;
   if(registerRepos!==undefined&&typeof registerRepos!=="boolean")p.push("execution.registerRepos must be a boolean");
   const mins = (k: string): number | undefined => {
@@ -122,6 +141,9 @@ export function validateExecution(raw: unknown): ExecutionCfg {
   if (p.length) throw new ExecutionError(p);
   return {
     autoClean: raw.auto_clean === undefined ? true : raw.auto_clean as boolean,
+    ...(raw.build_cache !== undefined ? {buildCache: raw.build_cache as boolean} : {}),
+    ...(raw.run_log_days !== undefined ? {runLogDays: raw.run_log_days as number} : {}),
+    ...(raw.run_log_max !== undefined ? {runLogMax: raw.run_log_max as number} : {}),
     ...(raw.launch_mode !== undefined ? {launchMode: raw.launch_mode as LaunchMode} : {}),
     ...(raw.session !== undefined ? {session: raw.session as "pty" | "pipe"} : {}),
     ...(raw.session_log_mb !== undefined ? {sessionLogMb: raw.session_log_mb as number} : {}),

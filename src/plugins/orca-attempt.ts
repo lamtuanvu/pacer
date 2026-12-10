@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { buildCacheConfigured, buildCacheEnv, buildCacheNote } from "../exec/build-cache";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { beginWorkSync, bindOrcaWorkSync, finishOrcaWorkSync, finishWorkSync } from "../tasks/admission";
@@ -309,6 +310,10 @@ export class OrcaAttemptSession {
       const agent = p.agent === "claude" ? "claude-code" : "codex", home = p.agent === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
       const base = await deps.terminalEnv(ctx).catch((e): TerminalEnv => ({env: ctx.env, source: "service", reason: String(e)}));
       recordDefaultFolder(ctx, agent, accountEnv, base);
+      // The Orca terminal's own environment decides PATH, so look for sccache there (src/exec/build-cache.ts).
+      const cache = buildCacheEnv(base.env, buildCacheConfigured(ctx), task.brief.repo);
+      identity.push(...Object.entries(cache).map(([key, value]) => `${key}=${value}`));
+      if (cache.RUSTC_WRAPPER) this.log(buildCacheNote(cache).trim());
       const profileHome = !(home in accountEnv) && profileKeys(base).includes(home) ? base.env[home] : undefined;
       const folders: Record<string, string> = {...(profileHome?.startsWith("/") ? {[home]: profileHome} : {}), ...accountEnv};
       const unset = home in folders ? [] : ["-u", home];

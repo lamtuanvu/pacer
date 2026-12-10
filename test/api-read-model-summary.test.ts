@@ -170,17 +170,20 @@ test("machine snapshot capacity counts local runs across executors and excludes 
 test("3.0 clients still read a numeric machine.max: the cap when set, otherwise MAX_SAFE_INTEGER", () => {
  const ctx=fakeCtx(),{st,s}=capacityFixture();
  const build=()=>buildReadModel(ctx,{status:st,strategy:s,tasks:[],hosts:[],setup:{checkedAt:ctx.now,complete:true,ready:true,items:[]}}).machine;
+ expect(build()).toMatchObject({max:3,hardCap:3,unlimited:false});
+ s.execution.local_max_tasks="unlimited";
  const unlimited=build();
  expect(typeof unlimited.max).toBe("number");
  expect(unlimited).toMatchObject({max:Number.MAX_SAFE_INTEGER,hardCap:null,unlimited:true});
  // A pre-change client computing free slots as max - used still sees room.
  expect(unlimited.max-unlimited.used).toBeGreaterThan(0);
- s.execution.local_max_tasks=3;
- expect(build()).toMatchObject({max:3,hardCap:3,unlimited:false});
+ s.execution.local_max_tasks=5;
+ expect(build()).toMatchObject({max:5,hardCap:5,unlimited:false});
 });
 
-test("machine snapshot reports no fixed cap by default and what the guard sees", () => {
+test("machine snapshot reports no fixed cap when unlimited and what the guard sees", () => {
  const ctx=fakeCtx(),{st,s}=capacityFixture();
+ s.execution.local_max_tasks="unlimited";
  const build=()=>buildReadModel(ctx,{status:st,strategy:s,tasks:[],hosts:[],setup:{checkedAt:ctx.now,complete:true,ready:true,items:[]}}).machine;
  try{
   setMachineReaders({pressure:()=>2,load:()=>({avg1:59,cores:12})});

@@ -5,6 +5,9 @@ use crate::yaml_value::Value;
 pub(crate) fn validate(raw: &Value) -> Result<(), SettingsError> {
     const KEYS: &[&str] = &[
         "auto_clean",
+        "build_cache",
+        "run_log_days",
+        "run_log_max",
         "local_max_tasks",
         "local_memory_pressure_limit",
         "local_load_limit",
@@ -66,6 +69,19 @@ pub(crate) fn validate(raw: &Value) -> Result<(), SettingsError> {
         })
     }) {
         problems.push("execution.base_branch must be a branch or ref name without spaces that does not start with \"-\"".into());
+    }
+    if raw.get("build_cache").is_some_and(|v| !v.is_boolean()) {
+        problems.push("execution.build_cache must be a boolean".into());
+    }
+    for (key, max) in [("run_log_days", 3650.), ("run_log_max", 100000.)] {
+        if raw.get(key).is_some_and(|v| {
+            v.as_f64()
+                .is_none_or(|n| n.fract() != 0. || n < 0. || n > max)
+        }) {
+            problems.push(format!(
+                "execution.{key} must be an integer between 0 and {max}"
+            ));
+        }
     }
     if raw
         .get("registerRepos")
@@ -142,6 +158,30 @@ mod tests {
 
     fn check(yaml: &str) -> Result<(), String> {
         validate(&crate::doc::parse_yaml_value(yaml).unwrap()).map_err(|e| e.message)
+    }
+
+    #[test]
+    fn disk_release_keys_match_typescript_validation() {
+        assert_eq!(
+            check("build_cache: false\nrun_log_days: 0\nrun_log_max: 200\n"),
+            Ok(())
+        );
+        assert!(
+            check("build_cache: yes\n")
+                .unwrap_err()
+                .contains("execution.build_cache must be a boolean")
+        );
+        for (key, bad) in [
+            ("run_log_days", "-1"),
+            ("run_log_days", "3651"),
+            ("run_log_max", "1.5"),
+        ] {
+            let message = check(&format!("{key}: {bad}\n")).unwrap_err();
+            assert!(
+                message.contains(&format!("execution.{key} must be an integer between 0 and")),
+                "{key}={bad}: {message}"
+            );
+        }
     }
 
     #[test]
