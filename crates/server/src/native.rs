@@ -110,6 +110,7 @@ pub use forward::status::stays_forwarded as status_residue_stays_forwarded;
 pub(crate) use task_dismiss_ops::{needs_task_clean_bridge, workflow_hold_stays_forwarded};
 pub(crate) use task_review_ops::needs_task_review_bridge;
 pub(crate) use task_stop_ops::needs_task_stop_bridge;
+pub(crate) use task_stop_ops::task_stop_native;
 
 /// Operations a front door answers without a Core plugin channel (examples, parity tools).
 pub fn registry(forward: &str) -> Registry<'static> {

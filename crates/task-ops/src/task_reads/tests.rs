@@ -363,7 +363,9 @@ fn task_summary_exposes_attempt_model_account_and_the_in_flight_attempt() {
             "executor": "opencode#ark",
             "account": "ark",
             "model": "chosen/model",
-            "started_at": 1200.0
+            "started_at": 1200.0,
+            "phase": null,
+            "harness_session": null
         })
     );
     let settled = summarize_api_task(&json!({

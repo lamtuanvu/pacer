@@ -70,6 +70,18 @@ fn live(rows: &[Proc]) -> impl Iterator<Item = &Proc> {
 /// `guard` is called before every signal; false aborts (the caller lost
 /// ownership of the run).
 pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) -> Orphan {
+    stop_orphaned_run_with(dir, grace, guard, false)
+}
+
+/// [`stop_orphaned_run`] when the caller knows the wrapper is gone for certain (its own reaper
+/// collected it): a live process now at the wrapper's pid is then a reused pid whatever its
+/// birth time says, and does not stop the scan (N16).
+pub fn stop_orphaned_run_with(
+    dir: &Path,
+    grace: Duration,
+    guard: &dyn Fn() -> bool,
+    wrapper_reaped: bool,
+) -> Orphan {
     let Some(wrapper) = crate::launch::read_pid(dir).filter(|&p| p > 1) else {
         return Orphan::Refused;
     };
@@ -84,7 +96,7 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
         Some(c) => Some(c.at + SLOP_S),
         None => run_start(dir).map(|t| t + SLOP_S),
     };
-    if wrapper_running(&rows, wrapper, dir, limit) {
+    if !wrapper_reaped && wrapper_running(&rows, wrapper, dir, limit) {
         return Orphan::Refused;
     }
     let Some(child) = child else {
@@ -97,23 +109,33 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
         return Orphan::Refused;
     };
     let in_window = |birth: i64| birth >= start - SLOP_S && birth <= child.at + SLOP_S;
-    // The recorded child anchors the group to this run.
-    let Some(anchor) = live(&rows).find(|p| p.pid == child.pid && p.pgid == child.pgid) else {
-        return Orphan::Refused;
+    // The recorded child anchors the group to this run. When it is gone but members remain
+    // (the agent exited and left background tools in its group), the group is still ours if
+    // no live member has pid == pgid (a new group of that id would need a new leader, and an id
+    // in use by a group is not handed out) and every member was born inside the run (N14).
+    let anchor_birth = match live(&rows).find(|p| p.pid == child.pid && p.pgid == child.pgid) {
+        Some(anchor) => {
+            // Same birth as recorded, and inside the run's window: a pid reused by another
+            // process fails one or the other.
+            if anchor
+                .birth()
+                .is_none_or(|b| (b - child.birth).abs() > 1 || !in_window(b))
+            {
+                return Orphan::Refused;
+            }
+            Some(anchor.lstart.clone())
+        }
+        None => {
+            let leaderless = !live(&rows).any(|p| p.pgid == child.pgid && p.pid == child.pgid);
+            let born_in_run = live(&rows)
+                .filter(|p| p.pgid == child.pgid)
+                .all(|p| p.birth().is_some_and(|b| b >= start - SLOP_S));
+            if !leaderless || !born_in_run {
+                return Orphan::Refused;
+            }
+            None
+        }
     };
-    // Same birth as recorded, and inside the run's window: a pid reused by
-    // another process fails one or the other.
-    if anchor
-        .birth()
-        .is_none_or(|b| (b - child.birth).abs() > 1 || !in_window(b))
-    {
-        return Orphan::Refused;
-    }
-    let anchor_birth = anchor.lstart.clone();
-    // TODO(S1.10, N14): when the anchor is gone but members remain, accept
-    // the group if no live member has pid == pgid and every member was born
-    // inside [start - 2 s, now]. Until then such a group is `Refused` (this
-    // matches the TypeScript scan).
     for (sig, wait) in [
         (Signal::SIGTERM, grace.min(Duration::from_secs(25))),
         (Signal::SIGKILL, Duration::from_secs(1)),
@@ -126,7 +148,7 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
             let Some(rows) = table() else {
                 return Orphan::Refused;
             };
-            if wrapper_running(&rows, wrapper, dir, Some(child.at + SLOP_S)) {
+            if !wrapper_reaped && wrapper_running(&rows, wrapper, dir, Some(child.at + SLOP_S)) {
                 return Orphan::Refused;
             }
             let members: Vec<&Proc> = live(&rows).filter(|p| p.pgid == child.pgid).collect();
@@ -137,7 +159,7 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
             // is the same process, and no member predates the run.
             if members
                 .iter()
-                .any(|p| p.pid == child.pid && p.lstart != anchor_birth)
+                .any(|p| p.pid == child.pid && Some(&p.lstart) != anchor_birth.as_ref())
                 || members
                     .iter()
                     .any(|p| p.birth().is_none_or(|b| b < start - SLOP_S))

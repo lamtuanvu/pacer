@@ -13,7 +13,7 @@ use pacer_exec::env::executor_env;
 use pacer_exec::frames::FromWrapper;
 use pacer_exec::journal;
 use pacer_exec::login_env::{Env, TerminalEnv};
-use pacer_exec::orphan::{Orphan, stop_orphaned_run};
+use pacer_exec::orphan::{Orphan, stop_orphaned_run, stop_orphaned_run_with};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
@@ -251,6 +251,37 @@ fn v4_orphan_scan_kills_the_group_only_when_it_is_provably_the_runs() {
         stop_orphaned_run(&fx.dir, Duration::from_millis(200), &|| true),
         Orphan::Settled
     );
+}
+
+// N14: the agent's leader died and a background tool kept the group alive. The group has no
+// live process with pid == pgid, and every member was born inside the run: it is the run's.
+// The reaper also knows how the wrapper ended (N16).
+#[test]
+fn n14_a_group_whose_leader_died_is_still_stopped() {
+    let mut fx = Fx::new();
+    let launch = fx.launch("sleep 120 & sleep 120");
+    let wrapper = fx.start(launch);
+    fx.wait_file("started");
+    let pgid = fx.child_pgid().unwrap();
+    let child = fx.child().unwrap();
+    killpg(Pid::from_raw(wrapper), Signal::SIGKILL).unwrap();
+    wait_until("the wrapper is reaped", Duration::from_secs(5), || {
+        !fx.reaper.poll().is_empty()
+    });
+    assert!(fx.reaper.ended(wrapper).is_some(), "the reaper remembers");
+    let leader = child["pid"].as_i64().unwrap() as i32;
+    nix::sys::signal::kill(Pid::from_raw(leader), Signal::SIGKILL).unwrap();
+    wait_until("the leader is gone", Duration::from_secs(5), || {
+        !pid_alive(leader)
+    });
+    assert!(group_alive(pgid), "a background tool keeps the group");
+    assert_eq!(
+        stop_orphaned_run_with(&fx.dir, Duration::from_secs(2), &|| true, true),
+        Orphan::Settled
+    );
+    wait_until("the group is gone", Duration::from_secs(10), || {
+        !group_alive(pgid)
+    });
 }
 
 // V4: the wrapper died and its pid went to a bystander. The scan is not

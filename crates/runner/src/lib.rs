@@ -8,3 +8,4 @@
 //! [`drain::Launcher`] seam.
 pub mod attempt;
 pub mod drain;
+pub mod supervise;

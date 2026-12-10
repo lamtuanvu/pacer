@@ -327,22 +327,44 @@ fn lost_contact(fault: &str) {
         },
     );
     codex(&sb, &pacer_acceptance::stubs::codex::Scenario::default());
+    // Every agent start is counted: the first attempt's agent is the only one.
+    let starts = sb.scratch("agent-starts").join("starts.log");
+    let real = fs::read_to_string(sb.stubs_dir().join("claude")).unwrap();
+    sb.stub_script(
+        "claude",
+        &real.replacen(
+            "*stream-json*) ",
+            &format!("*stream-json*) echo start >> '{}'; ", starts.display()),
+            1,
+        ),
+    );
     let service = sb.serve();
     let id = delegate(&sb, &service, "write a note");
     let t = settled(&sb, &service, &id);
     let first = &t["attempts"][0];
     assert_eq!(first["executor"], "claude-code", "{t}");
-    // The first wrapper is gone: its run dir has an exit record or no live process.
+    // At settle the first wrapper and its agent's process group are gone, not merely finished.
     let dir = sb.pacer_home().join("runs").join(&id).join("1");
-    let pid: i32 = fs::read_to_string(dir.join("pid"))
+    let pid: u32 = fs::read_to_string(dir.join("pid"))
         .unwrap()
         .trim()
         .parse()
         .unwrap();
     assert!(
-        dir.join("exit").exists() || sb.group_processes(pid as u32).is_empty(),
+        sb.group_processes(pid).is_empty(),
         "the first wrapper outlived its attempt"
     );
+    if let Some(child) = fs::read_to_string(dir.join("child"))
+        .ok()
+        .and_then(|c| c.trim().parse::<u32>().ok())
+    {
+        assert!(
+            sb.group_processes(child).is_empty(),
+            "the first agent outlived its attempt"
+        );
+    }
+    let started = fs::read_to_string(&starts).map_or(0, |t| t.lines().count());
+    assert_eq!(started, 1, "a second claude agent started: {t}");
     drop(service);
     quiet(&sb);
 }

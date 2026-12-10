@@ -196,6 +196,7 @@ impl Ended {
 #[derive(Default)]
 pub struct Reaper {
     pids: Mutex<Vec<i32>>,
+    ended: Mutex<HashMap<i32, Ended>>,
 }
 
 impl Reaper {
@@ -206,8 +207,31 @@ impl Reaper {
             .push(pid);
     }
 
+    /// How `pid` ended, when this reaper collected it. A reaped wrapper is certainly gone, so
+    /// the orphan scan need not guess from `ps` whether a process at its pid is the wrapper.
+    pub fn ended(&self, pid: i32) -> Option<Ended> {
+        self.ended
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&pid)
+            .copied()
+    }
+
     /// `waitpid(WNOHANG)` for every registered pid; returns those that ended.
     pub fn poll(&self) -> Vec<(i32, Ended)> {
+        let ended = self.poll_inner();
+        if !ended.is_empty() {
+            let mut known = self.ended.lock().unwrap_or_else(|e| e.into_inner());
+            // A pid is only reused after a wrap of the pid space; a bounded memory is enough.
+            if known.len() > 4096 {
+                known.clear();
+            }
+            known.extend(ended.iter().copied());
+        }
+        ended
+    }
+
+    fn poll_inner(&self) -> Vec<(i32, Ended)> {
         let mut pids = self.pids.lock().unwrap_or_else(|e| e.into_inner());
         let mut ended = Vec::new();
         pids.retain(

@@ -171,6 +171,141 @@ pub fn socket_path(run_dir: &Path) -> Result<PathBuf> {
     socket_path_in(run_dir, &|k| std::env::var(k).ok())
 }
 
+/// What a sweep removed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Swept {
+    /// One-off `pacer-<uid>-<32 hex>` directories.
+    pub dirs: usize,
+    /// Stale sockets in the shared `pacer-<uid>` directories.
+    pub sockets: usize,
+}
+
+fn is_socket_name(name: &str) -> Option<&str> {
+    let stem = name.strip_suffix(".sock")?;
+    (stem.len() == 16 && stem.bytes().all(|b| b.is_ascii_hexdigit())).then_some(stem)
+}
+
+fn old_enough(meta: &std::fs::Metadata, min_age: std::time::Duration) -> bool {
+    meta.modified()
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+        .is_some_and(|age| age >= min_age)
+}
+
+/// The socket names of attempts that are alive: the run directories the caller knows are
+/// running, and every live `_attempt <dir>` wrapper in the process table (another service's
+/// attempts count: their sockets are not ours to remove).
+fn live_socket_names(live_run_dirs: &[PathBuf]) -> Option<std::collections::HashSet<String>> {
+    let mut names: std::collections::HashSet<String> =
+        live_run_dirs.iter().map(|d| socket_name(d)).collect();
+    for row in crate::procs::table()? {
+        if row.is_dead() {
+            continue;
+        }
+        if let Some((_, dir)) = row.command.rsplit_once(" _attempt ") {
+            names.insert(socket_name(Path::new(dir.trim())));
+        }
+    }
+    Some(names)
+}
+
+/// Sweeps what a wrapper that was SIGKILLed, or a launch that failed after `prepare`, leaves
+/// behind (S1.4 R3): stale `<16 hex>.sock` files in the shared runtime directories, and
+/// one-off fallback directories under `tmp_base`. Only strictly named entries that are ours
+/// (`lstat` owner, not a symlink), at least `min_age` old and belonging to no live attempt are
+/// removed. The process table is the evidence of liveness: a socket is never connected to, so a
+/// live service's connection is never disturbed. Without a process table nothing is removed.
+pub fn sweep_leaked(
+    env: &dyn Fn(&str) -> Option<String>,
+    tmp_base: &Path,
+    live_run_dirs: &[PathBuf],
+    min_age: std::time::Duration,
+) -> Swept {
+    let mut swept = Swept::default();
+    let Some(live) = live_socket_names(live_run_dirs) else {
+        return swept;
+    };
+    let me = uid();
+    for dir in candidates(env) {
+        let Ok(meta) = std::fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if !meta.file_type().is_dir() || meta.uid() != me {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(stem) = name.to_str().and_then(is_socket_name) else {
+                continue;
+            };
+            let Ok(m) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            let _ = stem;
+            if m.uid() == me
+                && !m.file_type().is_symlink()
+                && !m.file_type().is_dir()
+                && old_enough(&m, min_age)
+                && !live.contains(name.to_str().unwrap_or(""))
+                && std::fs::remove_file(entry.path()).is_ok()
+            {
+                swept.sockets += 1;
+            }
+        }
+    }
+    let prefix = format!("pacer-{me}-");
+    let Ok(entries) = std::fs::read_dir(tmp_base) else {
+        return swept;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let one_off = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(&prefix))
+            .is_some_and(|h| h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        if !one_off {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(m) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !m.file_type().is_dir()
+            || m.uid() != me
+            || m.mode() & 0o077 != 0
+            || !old_enough(&m, min_age)
+        {
+            continue;
+        }
+        let Ok(inner) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        let files: Vec<_> = inner.flatten().collect();
+        // Only sockets, none alive: anything else in it is not ours to delete.
+        let ours = files.iter().all(|f| {
+            f.file_name()
+                .to_str()
+                .is_some_and(|n| is_socket_name(n).is_some())
+        });
+        let busy = files
+            .iter()
+            .any(|f| f.file_name().to_str().is_some_and(|n| live.contains(n)));
+        if !ours || busy {
+            continue;
+        }
+        for f in &files {
+            let _ = std::fs::remove_file(f.path());
+        }
+        if std::fs::remove_dir(&path).is_ok() {
+            swept.dirs += 1;
+        }
+    }
+    swept
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -269,5 +404,73 @@ mod tests {
         std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
         remove_fallback_dir(&sock);
         assert!(sock.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn sweep_removes_only_dead_strict_names_that_are_old_enough() {
+        let base = tempfile::tempdir().unwrap();
+        let runtime = tempfile::tempdir().unwrap();
+        let shared = runtime.path().join(format!("pacer-{}", uid()));
+        ensure_private_dir_all(&shared);
+        let live_dir = Path::new("/runs/live/1");
+        let dead = shared.join(format!("{}.sock", "0123456789abcdef"));
+        let live = shared.join(socket_name(live_dir));
+        let odd = shared.join("notes.sock");
+        for p in [&dead, &live] {
+            std::fs::write(p, "").unwrap();
+        }
+        std::fs::write(&odd, "").unwrap();
+        let one_off = base
+            .path()
+            .join(format!("pacer-{}-{}", uid(), "a".repeat(32)));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&one_off)
+            .unwrap();
+        std::fs::write(one_off.join("fedcba9876543210.sock"), "").unwrap();
+        let stranger = base
+            .path()
+            .join(format!("pacer-{}-{}", uid(), "b".repeat(32)));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&stranger)
+            .unwrap();
+        std::fs::write(stranger.join("keep.txt"), "x").unwrap();
+        let shared_text = shared.to_str().unwrap().to_owned();
+        let env = |k: &str| (k == "PACER_RUNTIME_DIR").then(|| shared_text.clone());
+        // Too young: nothing goes.
+        let young = sweep_leaked(
+            &env,
+            base.path(),
+            &[live_dir.to_path_buf()],
+            std::time::Duration::from_secs(3600),
+        );
+        assert_eq!(young, Swept::default());
+        let swept = sweep_leaked(
+            &env,
+            base.path(),
+            &[live_dir.to_path_buf()],
+            std::time::Duration::ZERO,
+        );
+        assert_eq!(
+            swept,
+            Swept {
+                dirs: 1,
+                sockets: 1
+            },
+            "{swept:?}"
+        );
+        assert!(!dead.exists() && live.exists() && odd.exists());
+        assert!(!one_off.exists(), "the leaked one-off dir is gone");
+        assert!(
+            stranger.join("keep.txt").exists(),
+            "a dir with other files stays"
+        );
+    }
+
+    fn ensure_private_dir_all(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 }

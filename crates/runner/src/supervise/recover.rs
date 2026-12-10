@@ -1,0 +1,477 @@
+//! Recovery of one native attempt: gather the facts, decide ([`super::plan`]), act.
+use super::{Facts, Plan, Report, STOP_DEADLINE_S, decide};
+use crate::attempt::{Attached, AttemptRunner, Ready, settle, store, track};
+use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_blocker};
+use pacer_exec::{
+    client::AttemptClient,
+    driver::{AgentDriver, DriverState},
+    journal,
+    launch::{Launch, read_exit, read_pid},
+    procs::{Proc, group_exists, is_wrapper_command, table},
+};
+use pacer_foundation::Ctx;
+use pacer_repos::Mode;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+#[derive(Deserialize)]
+struct Child {
+    pgid: i32,
+}
+
+fn child_pgid(dir: &Path) -> Option<i32> {
+    let bytes = std::fs::read(dir.join("child")).ok()?;
+    serde_json::from_slice::<Child>(&bytes)
+        .ok()
+        .map(|c| c.pgid)
+        .filter(|p| *p > 1)
+}
+
+/// Whether the journal holds a line written to the agent (it was given its first turn).
+fn turn_sent(dir: &Path) -> bool {
+    let mut found = false;
+    let mut torn = 0;
+    let _ = journal::each_from(
+        dir,
+        0,
+        &mut |line| {
+            found = track::is_turn(&line);
+            !found
+        },
+        &mut torn,
+    );
+    found
+}
+
+/// The wrapper's pid when a live process runs this directory's wrapper command.
+fn live_wrapper(rows: &[Proc], dir: &Path) -> Option<i32> {
+    rows.iter()
+        .find(|p| !p.is_dead() && is_wrapper_command(&p.command, dir))
+        .map(|p| p.pid)
+}
+
+fn gather(task: &Value, dir: &Path, rows: &[Proc], now: f64) -> (Facts, Option<i32>) {
+    let wrapper = live_wrapper(rows, dir);
+    let pgid = child_pgid(dir);
+    let requested = task["stopPending"]["requestedAt"].as_f64();
+    let facts = Facts {
+        wrapper_alive: wrapper.is_some(),
+        exit: read_exit(dir),
+        has_child: dir.join("child").exists(),
+        started: dir.join("started").exists(),
+        group_alive: pgid
+            .is_some_and(|g| group_exists(g) && rows.iter().any(|p| !p.is_dead() && p.pgid == g)),
+        turn_sent: turn_sent(dir),
+        gate_closed: std::fs::read_to_string(dir.join("stderr"))
+            .is_ok_and(|s| s.contains("gate closed before release")),
+        relaunched: task["relaunch"]["attempt"] == task["run"]["attempt"]
+            && !task["relaunch"].is_null(),
+        stop_pending: !task["stopPending"].is_null(),
+        stop_expired: requested.is_some_and(|at| now - at > STOP_DEADLINE_S),
+    };
+    (facts, wrapper)
+}
+
+/// The attempt as the tracker and the settle know it, rebuilt from the record and the run
+/// directory (the wrapper's `launch.json` names the driver and the working directory).
+fn ready_from(
+    runner: &AttemptRunner,
+    ctx: &Ctx,
+    task: &Value,
+    dir: &Path,
+    wrapper: Option<i32>,
+) -> Result<Ready, String> {
+    let inner = runner.inner();
+    let launch = Launch::read(dir).map_err(|e| format!("launch.json: {e}"))?;
+    let run = &task["run"];
+    let executor = task["executor"]
+        .as_str()
+        .or(run["executor"].as_str())
+        .unwrap_or("")
+        .to_owned();
+    let agent = inner
+        .host
+        .strategy()
+        .ok()
+        .and_then(|s| {
+            pacer_routing::runner::resolve_runner(&s, &executor)
+                .and_then(|r| r["agent"].as_str().map(str::to_owned))
+        })
+        .unwrap_or_else(|| executor.clone());
+    let started_at = run["startedAt"]
+        .as_f64()
+        .or(task["attemptStartedAt"].as_f64())
+        .unwrap_or(ctx.now);
+    let mode = if run["mode"] == "new" || task["placement"]["mode"] == "new" {
+        Mode::New
+    } else {
+        Mode::Current
+    };
+    Ok(Ready {
+        id: task["id"].as_str().unwrap_or("").to_owned(),
+        attempt: run["attempt"].as_u64().unwrap_or(1) as usize,
+        dir: dir.to_path_buf(),
+        executor,
+        agent,
+        driver: launch.driver,
+        model: task["pendingAttempt"]["model"].as_str().map(str::to_owned),
+        account: task["pendingAttempt"]["usageAtStart"]["account"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned(),
+        workdir: launch.cwd,
+        mode,
+        started_at,
+        pid: wrapper
+            .or_else(|| read_pid(dir))
+            .or_else(|| run["pid"].as_i64().map(|p| p as i32))
+            .unwrap_or(0),
+        timeout_s: task["timeoutS"].as_f64().unwrap_or(1800.0),
+    })
+}
+
+/// What the finished journal says, for an attempt that no tracker watched end.
+fn offline_seen(runner: &AttemptRunner, ready: &Ready, driver: &dyn AgentDriver) -> track::Seen {
+    let mut seen = track::Seen::default();
+    let mut state = DriverState(Value::Null);
+    let mut question_since = None;
+    let mut torn = 0;
+    let _ = journal::each_from(
+        &ready.dir,
+        0,
+        &mut |line| {
+            for event in driver.decode(&line, &mut state) {
+                track::handle(
+                    runner.inner(),
+                    ready,
+                    &event,
+                    &mut seen,
+                    &mut question_since,
+                );
+                seen.events.push(event);
+            }
+            true
+        },
+        &mut torn,
+    );
+    seen
+}
+
+/// A lease for an attempt whose original lease belonged to an earlier service life. It is the
+/// same guard the launch holds: the desktop updater cannot swap the binary under the attempt.
+fn lease_for(home: &Path, id: &str, dir: &Path) -> Option<WorkLease> {
+    let lease = begin_blocker(
+        home,
+        Blocker {
+            kind: BlockerKind::Task,
+            id: id.into(),
+            label: format!("Recovered task {id}"),
+        },
+    )
+    .ok()?;
+    lease.claim().ok()?;
+    let _ = lease.attach_run_evidence(dir);
+    Some(lease)
+}
+
+/// Moves a run directory out of the way so the same attempt number can be prepared again; the
+/// evidence stays on disk next to it. Its control socket goes too.
+fn archive_dir(dir: &Path, now: f64) {
+    if let Ok(socket) = pacer_exec::runtime::socket_path(dir) {
+        let _ = std::fs::remove_file(socket);
+    }
+    if dir.exists() {
+        let mut to = dir.as_os_str().to_owned();
+        to.push(format!(".recovered-{}", now as i64));
+        let _ = std::fs::rename(dir, PathBuf::from(to));
+    }
+}
+
+fn requeue(home: &Path, id: &str, now: f64) -> Result<(), String> {
+    store::try_update(home, id, now, |t| {
+        if t["state"] != "running" {
+            return;
+        }
+        if let Some(m) = t.as_object_mut() {
+            for k in [
+                "pendingAttempt",
+                "attemptStartedAt",
+                "startIntent",
+                "run",
+                "executor",
+                "runnerPid",
+                "relaunch",
+                "progress",
+            ] {
+                m.remove(k);
+            }
+        }
+        t["state"] = json!("queued");
+        t["queue"] = json!({"reason": "no_slot", "since": now});
+    })
+    .map(|_| ())
+}
+
+pub(super) fn task(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut Report) {
+    let inner = runner.inner();
+    let id = task["id"].as_str().unwrap_or("").to_owned();
+    let dir = PathBuf::from(task["run"]["dir"].as_str().unwrap_or(""));
+    let Some(rows) = table() else {
+        // Without a process table nothing can be decided safely: try again next tick.
+        report.kept.push(id);
+        return;
+    };
+    let (facts, wrapper) = gather(task, &dir, &rows, ctx.now);
+    let plan = decide(&facts);
+    match plan {
+        Plan::Attach => attach(runner, ctx, task, &dir, wrapper, report),
+        Plan::Finish | Plan::Lost | Plan::Unverified => {
+            settle_gone(runner, ctx, task, &dir, wrapper, plan, report);
+        }
+        Plan::Relaunch | Plan::Requeue | Plan::StoppedBeforeRun => {
+            let Some(_guard) = inner.claim_active(&id) else {
+                return;
+            };
+            // An agent group that outlived its wrapper is stopped first, under R46's guard.
+            let reaped = wrapper.is_some_and(|p| inner.reaper.ended(p).is_some());
+            if facts.group_alive
+                && !matches!(
+                    pacer_exec::orphan::stop_orphaned_run_with(
+                        &dir,
+                        Duration::from_secs(5),
+                        &|| true,
+                        reaped || wrapper.is_none(),
+                    ),
+                    pacer_exec::orphan::Orphan::Settled
+                )
+            {
+                report.kept.push(id);
+                return;
+            }
+            archive_dir(&dir, ctx.now);
+            match plan {
+                Plan::StoppedBeforeRun => {
+                    match settle::settle_stopped_without_run(&inner.home, &id, None) {
+                        Ok(()) => report.stopped.push(id),
+                        Err(_) => report.kept.push(id),
+                    }
+                }
+                Plan::Requeue => match requeue(&inner.home, &id, ctx.now) {
+                    Ok(()) => report.requeued.push(id),
+                    Err(_) => report.kept.push(id),
+                },
+                _ => {
+                    drop(_guard);
+                    relaunch(runner, ctx, task, report);
+                }
+            }
+        }
+    }
+}
+
+/// R45 "No `started` and no wrapper": the same attempt number is prepared again, once. The exec
+/// gate guarantees that no agent ran, so nothing is repeated.
+fn relaunch(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut Report) {
+    let inner = runner.inner();
+    let id = task["id"].as_str().unwrap_or("").to_owned();
+    let attempt = task["run"]["attempt"].clone();
+    let written = store::try_update(&inner.home, &id, ctx.now, |t| {
+        if t["state"] != "running" {
+            return;
+        }
+        if let Some(m) = t.as_object_mut() {
+            for k in [
+                "pendingAttempt",
+                "attemptStartedAt",
+                "startIntent",
+                "runnerPid",
+            ] {
+                m.remove(k);
+            }
+        }
+        t["relaunch"] = json!({"attempt": attempt, "at": ctx.now});
+        t["run"]["state"] = json!("reserved");
+        if let Some(m) = t["run"].as_object_mut() {
+            m.remove("pid");
+            m.remove("startedAt");
+        }
+    });
+    let Ok(current) = written else {
+        report.kept.push(id);
+        return;
+    };
+    match runner.launch_reserved(ctx, &current) {
+        Ok(()) => report.relaunched.push(id),
+        Err(_) => {
+            // The launch could not even begin: the task goes back in the queue.
+            let _ = requeue(&inner.home, &id, ctx.now);
+            report.requeued.push(id);
+        }
+    }
+}
+
+/// A live wrapper: connect, take the lease, and let a tracker fold the journal again.
+fn attach(
+    runner: &AttemptRunner,
+    ctx: &Ctx,
+    task: &Value,
+    dir: &Path,
+    wrapper: Option<i32>,
+    report: &mut Report,
+) {
+    let inner = runner.inner();
+    let id = task["id"].as_str().unwrap_or("").to_owned();
+    let Some(guard) = inner.claim_active(&id) else {
+        return;
+    };
+    let ready = match ready_from(runner, ctx, task, dir, wrapper) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = pacer_store::append_activity(
+                ctx,
+                json!({"type": "attempt_recovery_failed", "task": id, "text": e}),
+            );
+            report.kept.push(id);
+            return;
+        }
+    };
+    // A wrapper whose socket cannot be reached three times in a row is broken (design §3.5):
+    // it is stopped, its group killed, and the task queued again; never a retry loop.
+    let socket = pacer_exec::runtime::socket_path(dir).ok();
+    let mut client: Option<AttemptClient> = None;
+    for n in 0..3 {
+        if let Some(s) = &socket
+            && let Ok(c) = AttemptClient::connect(s)
+        {
+            client = Some(c);
+            break;
+        }
+        if dir.join("exit").exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200 * (n + 1)));
+    }
+    let exited = dir.join("exit").exists();
+    if client.is_none() && !exited {
+        if track::ensure_stopped(inner, &ready) && track::stop_agent_group(inner, dir, ready.pid) {
+            drop(guard);
+            let Some(_g) = inner.claim_active(&id) else {
+                return;
+            };
+            if !task["stopPending"].is_null() {
+                let _ = settle::settle_stopped_without_run(&inner.home, &id, None);
+                report.stopped.push(id);
+            } else {
+                archive_dir(dir, ctx.now);
+                let _ = requeue(&inner.home, &id, ctx.now);
+                report.requeued.push(id);
+            }
+        } else {
+            report.kept.push(id);
+        }
+        return;
+    }
+    // R45 "No `started`... a live wrapper found by scan": adopt it, recording what the
+    // service died before it could.
+    if task["run"]["state"] == "reserved" {
+        store::update(&inner.home, &id, ctx.now, |t| {
+            t["run"]["state"] = json!("spawned");
+            t["run"]["pid"] = json!(ready.pid);
+            t["run"]["startedAt"] = json!(ready.started_at);
+            if t["placement"]["mode"].is_string() {
+                t["run"]["mode"] = t["placement"]["mode"].clone();
+            }
+        });
+    }
+    let held = lease_for(&inner.home, &id, dir);
+    let task = store::read(&inner.home, &id).unwrap_or_else(|| task.clone());
+    match runner.track(
+        ctx,
+        &task,
+        Attached {
+            ready,
+            held,
+            guard,
+            client,
+            start: track::Start::Reattach,
+        },
+    ) {
+        Ok(()) => report.attached.push(id),
+        Err(_) => report.kept.push(id),
+    }
+}
+
+/// The wrapper is gone: settle from its receipt and the journal (`Finish`), as lost with exit
+/// 137 (`Lost`, R44), or as an unverified stop after the 600 s deadline (R46). The agent's own
+/// group is stopped first where it is still there (R1-N1).
+fn settle_gone(
+    runner: &AttemptRunner,
+    ctx: &Ctx,
+    task: &Value,
+    dir: &Path,
+    wrapper: Option<i32>,
+    plan: Plan,
+    report: &mut Report,
+) {
+    let inner = runner.inner();
+    let id = task["id"].as_str().unwrap_or("").to_owned();
+    let Some(guard) = inner.claim_active(&id) else {
+        return;
+    };
+    let ready = match ready_from(runner, ctx, task, dir, wrapper) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = pacer_store::append_activity(
+                ctx,
+                json!({"type": "attempt_recovery_failed", "task": id, "text": e}),
+            );
+            report.kept.push(id);
+            return;
+        }
+    };
+    let confirmed = if plan == Plan::Unverified {
+        // Past the deadline an unconfirmed stop is settled as such: the lease stays, so the
+        // desktop updater still sees the process it could not confirm gone.
+        let _ =
+            track::ensure_stopped(inner, &ready) && track::stop_agent_group(inner, dir, ready.pid);
+        false
+    } else {
+        track::stop_agent_group(inner, dir, ready.pid)
+    };
+    if plan != Plan::Unverified && !confirmed {
+        let _ = pacer_store::append_activity(
+            ctx,
+            json!({"type": "attempt_wrapper_stuck", "task": id,
+                "text": "the attempt's agent could not be stopped; the task keeps its slot"}),
+        );
+        report.kept.push(id);
+        return;
+    }
+    let Some(driver) = pacer_agents::registry().get(&ready.driver) else {
+        report.kept.push(id);
+        return;
+    };
+    let mut seen = offline_seen(runner, &ready, driver.as_ref());
+    seen.lost = plan == Plan::Lost;
+    seen.unverified = plan == Plan::Unverified;
+    seen.stopped = !task["stopPending"].is_null();
+    let failure = std::fs::read_to_string(dir.join("failure"))
+        .ok()
+        .filter(|f| !f.is_empty());
+    let code = match plan {
+        Plan::Unverified => 143,
+        _ => read_exit(dir).unwrap_or(137),
+    };
+    let current = store::read(&inner.home, &id).unwrap_or_else(|| task.clone());
+    let ok = settle::settle(inner, ctx, &current, &ready, seen, code, failure.as_deref());
+    drop(guard);
+    if ok {
+        report.settled.push(id);
+    } else {
+        report.kept.push(id);
+    }
+}

@@ -31,10 +31,8 @@ mod log_sse;
 #[cfg(test)]
 #[path = "tests/log_sse.rs"]
 mod log_sse_tests;
-// The production launcher is the attempt runner (S1.9b); until it joins, only a `test-seams`
-// build registers the loop.
-#[cfg_attr(not(feature = "test-seams"), allow(dead_code))]
-// The drain runs only in test-seams builds until S1.10 lands recovery, stop and answer (R45).
+// The drain and the supervise loop run only in test-seams builds with the core off. S1.10 landed
+// recovery and stop; the release registration waits for answer and review (S1.11) and a live run.
 #[cfg(feature = "test-seams")]
 mod drain_loop;
 mod loops;
@@ -621,6 +619,14 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         } else {
             None
         };
+        // The core off: stop is native, with no probe or effects bridge (R52).
+        if op.name == "task.stop" && pacer_foundation::core_off::is_off() {
+            crate::native::msg_write_sync::trace(op.name, None);
+            return match crate::native::task_stop_native(&ctx, params).await {
+                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
+                Err(error) => native_error(error),
+            };
+        }
         let task_stop_probe_cache = if op.name == "task.stop" {
             let Some(id) = params
                 .get("id")
@@ -1393,11 +1399,9 @@ pub async fn run_serve(
         .collect();
     #[cfg(feature = "test-seams")]
     if core_off {
-        let launch_ctx = ctx.clone();
-        service_loops.push(Arc::new(drain_loop::DrainLoop::new(
-            status_parts.clone(),
-            move |host| drain_loop::launcher_for(&launch_ctx, host),
-        )));
+        let (drain, supervise) = drain_loop::loops(&ctx, status_parts.clone());
+        service_loops.push(drain);
+        service_loops.extend(supervise);
     }
     let loops = loops::start(&ctx, core_off, service_loops, Some(status_parts));
     beats.attach_runtime(loops.clone());

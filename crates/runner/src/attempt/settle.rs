@@ -37,7 +37,7 @@ fn last_line_asks(text: &str) -> bool {
 
 /// Settles the attempt. Returns true once the outcome is committed; false leaves the task as
 /// it is (the lease stays held) so nothing is freed while the record still says `running`.
-pub(super) fn settle(
+pub(crate) fn settle(
     inner: &Inner,
     ctx: &Ctx,
     task: &Value,
@@ -127,6 +127,9 @@ pub(super) fn settle(
         t["attempts"] = json!(attempts);
         t["executorExitReceipt"] = json!({"attempt": attempt, "providerId": "pacer-exec-direct",
             "dir": r.dir.to_string_lossy(), "startedAt": r.started_at, "exitCode": code});
+        if seen.unverified {
+            t["executorExitReceipt"]["unverified"] = json!(true);
+        }
         if let Some(m) = t.as_object_mut() {
             for k in [
                 "pendingAttempt",
@@ -176,7 +179,18 @@ pub(super) fn settle(
             } else {
                 output.clone()
             };
-            if status == "limit" {
+            if status == "stopped" {
+                // R46 texts (`api.ts`): a verified exit, or a cleanup that could not be confirmed.
+                report = if seen.unverified {
+                    "Stop requested; cleanup was not confirmed; settled without a verified exit"
+                        .to_owned()
+                } else {
+                    "Executor exited after stop was requested".to_owned()
+                };
+            } else if seen.lost && output.is_empty() {
+                report =
+                    "the executor was lost: its wrapper ended without a recorded exit".to_owned();
+            } else if status == "limit" {
                 report = format!("every executor tried hit a limit ({})", tried.join(", "));
                 if tried.len() >= MAX_ATTEMPTS {
                     report = format!("attempt limit reached ({MAX_ATTEMPTS}); {report}");
@@ -242,10 +256,54 @@ pub(super) fn settle(
     true
 }
 
+/// A stop that landed before any executor ran: the task is `stopped` with no attempt on the
+/// record (FIX16: "Stopped before an executor ran" only when no attempt started before).
+pub(crate) fn stopped_unlaunched(
+    inner: &Inner,
+    task: &Value,
+    refusal: &super::prepare::Refusal,
+) -> Result<(), String> {
+    let id = task["id"].as_str().unwrap_or("");
+    settle_stopped_without_run(&inner.home, id, Some(&refusal.executor))
+}
+
+/// Writes `stopped` for a task that was reserved or requeued and never reached an executor
+/// this time, and drops the run, the slot and the stop request with it.
+pub(crate) fn settle_stopped_without_run(
+    home: &std::path::Path,
+    id: &str,
+    executor: Option<&str>,
+) -> Result<(), String> {
+    let now = pacer_foundation::ctx::unix_now();
+    store::try_update(home, id, now, |t| {
+        if let Some(m) = t.as_object_mut() {
+            for k in [
+                "pendingAttempt",
+                "attemptStartedAt",
+                "startIntent",
+                "run",
+                "executor",
+                "runnerPid",
+                "queue",
+                "fallbackPending",
+                "stopPending",
+            ] {
+                m.remove(k);
+            }
+        }
+        let ran = t["attempts"].as_array().is_some_and(|a| !a.is_empty());
+        t["result"] = json!({"status": "stopped", "executor": executor, "model": null,
+            "files": "", "backend": "direct",
+            "report": if ran { "stopped before the next executor ran" } else { "stopped before an executor ran" }});
+        t["state"] = json!("stopped");
+    })
+    .map(|_| ())
+}
+
 /// A launch that could not start: the attempt is recorded with its exit. A missing CLI (127)
 /// marks the executor broken and falls back like any broken executor; anything else settles
 /// `failed`. Errors are returned so the drain requeues the task instead of losing it.
-pub(super) fn refuse(
+pub(crate) fn refuse(
     inner: &Inner,
     task: &Value,
     refusal: &super::prepare::Refusal,

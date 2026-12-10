@@ -23,7 +23,7 @@ const STOP_GRACE_MS: u64 = 5_000;
 
 /// What the fold of one attempt found.
 #[derive(Default)]
-pub(super) struct Seen {
+pub(crate) struct Seen {
     pub events: Vec<AgentEvent>,
     pub ended: Option<TurnStatus>,
     pub final_text: Option<String>,
@@ -34,6 +34,19 @@ pub(super) struct Seen {
     pub timed_out: bool,
     pub stopped: bool,
     pub question_secs: f64,
+    /// The wrapper ended without an exit receipt (R44).
+    pub lost: bool,
+    /// A stop was requested and the cleanup could not be confirmed (R46).
+    pub unverified: bool,
+}
+
+/// How the tracker came to its attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Start {
+    /// The wrapper was just started by this process.
+    Fresh,
+    /// A wrapper of an earlier service life: the journal is replayed from the start.
+    Reattach,
 }
 
 fn read(dir: &Path, name: &str) -> String {
@@ -61,8 +74,15 @@ fn connect(dir: &Path) -> Option<AttemptClient> {
 
 /// Runs the attempt to its settle. Returns true when the outcome is committed and the slot and
 /// lease may be released; false when the wrapper could not be confirmed gone or the settle write
-/// failed (the task stays as it is).
-pub(super) fn run(inner: Arc<Inner>, ctx: Ctx, task: Value, ready: Ready) -> bool {
+/// failed (the task stays as it is, and supervision takes it up again).
+pub(crate) fn run(
+    inner: Arc<Inner>,
+    ctx: Ctx,
+    task: Value,
+    ready: Ready,
+    client: Option<AttemptClient>,
+    start: Start,
+) -> bool {
     let driver = pacer_agents::registry().get(&ready.driver);
     let mut seen = Seen::default();
     let mut exit: Option<i32> = None;
@@ -71,30 +91,39 @@ pub(super) fn run(inner: Arc<Inner>, ctx: Ctx, task: Value, ready: Ready) -> boo
     let client = if fault.as_deref() == Some("connect") {
         None
     } else {
-        connect(&ready.dir)
+        client.or_else(|| connect(&ready.dir))
     };
-    if let (Some(driver), Some(mut client)) = (driver, client) {
+    if let (Some(driver), Some(mut client)) = (driver.clone(), client) {
         let _ = client.hello(0);
         (exit, failure) = fold(
             &inner,
+            &ctx,
             &ready,
             driver.as_ref(),
             &mut client,
             &mut seen,
             fault.as_deref() == Some("error"),
+            start,
         );
     }
-    if exit.is_none() && !ensure_stopped(&ready) {
-        let _ = pacer_store::append_activity(
-            &ctx,
-            json!({"type": "attempt_wrapper_stuck", "task": ready.id,
-                "text": "the attempt wrapper would not stop; the task keeps its slot"}),
-        );
-        return false;
+    if exit.is_none() {
+        // Lost contact (R44): the wrapper and the agent's own group are both confirmed gone
+        // before the outcome is written, so a fallback never starts beside a running agent.
+        write_phase(&inner, &ready, "lost-contact", None);
+        if !ensure_stopped(&inner, &ready) || !stop_agent_group(&inner, &ready.dir, ready.pid) {
+            let _ = pacer_store::append_activity(
+                &ctx,
+                json!({"type": "attempt_wrapper_stuck", "task": ready.id,
+                    "text": "the attempt could not be stopped; the task keeps its slot"}),
+            );
+            return false;
+        }
+        seen.lost = read(&ready.dir, "exit").trim().parse::<i32>().is_err();
     }
+    seen.unverified = false;
     let code = exit
         .or_else(|| read(&ready.dir, "exit").trim().parse().ok())
-        .unwrap_or(1);
+        .unwrap_or(137);
     let failure = failure.or_else(|| {
         let f = read(&ready.dir, "failure");
         (!f.is_empty()).then_some(f)
@@ -129,8 +158,9 @@ fn wait_gone(r: &Ready, secs: u64) -> bool {
 
 /// Stops a wrapper the tracker lost contact with, interrupt first (DROP9): the stop frame, then
 /// SIGTERM to the tree, then SIGKILL. True once the wrapper is confirmed gone.
-fn ensure_stopped(r: &Ready) -> bool {
+pub(crate) fn ensure_stopped(inner: &Inner, r: &Ready) -> bool {
     use nix::sys::signal::Signal;
+    let _ = inner;
     if gone(r) {
         return true;
     }
@@ -151,21 +181,96 @@ fn ensure_stopped(r: &Ready) -> bool {
     wait_gone(r, 5)
 }
 
+/// The agent runs in its own process group, so signalling the wrapper's group does not reach it
+/// (R1-N1). With the wrapper gone, stop that group under R46's guard: only a group that provably
+/// belongs to this run is signalled. True when nothing of the run is left alive.
+pub(crate) fn stop_agent_group(inner: &Inner, dir: &Path, wrapper: i32) -> bool {
+    use pacer_exec::orphan::{Orphan, stop_orphaned_run_with};
+    if !dir.join("child").exists() {
+        // The gate never opened, or `child` was never written: no agent ran.
+        return true;
+    }
+    let reaped = inner.reaper.ended(wrapper).is_some();
+    matches!(
+        stop_orphaned_run_with(dir, Duration::from_secs(5), &|| true, reaped),
+        Orphan::Settled
+    )
+}
+
+/// A journal line that gave the agent its work: Claude's `user` message, Codex's `turn/start` or
+/// ACP's `session/prompt`. The handshake lines before it are not a turn.
+pub(crate) fn is_turn(line: &pacer_exec::driver::JournalLine) -> bool {
+    line.dir == pacer_exec::driver::Dir::In
+        && (line.msg["type"] == "user"
+            || matches!(
+                line.msg["method"].as_str(),
+                Some("turn/start" | "session/prompt")
+            ))
+}
+
+/// The seconds without output after which a delegated task is stalled (FIX13): the strategy's
+/// `execution.no_progress_min`. A `test-seams` build reads `PACER_TEST_NO_PROGRESS_S` instead.
+fn no_progress_after(inner: &Inner, ctx: &Ctx) -> Option<Duration> {
+    #[cfg(feature = "test-seams")]
+    if let Some(secs) = ctx
+        .env
+        .get("PACER_TEST_NO_PROGRESS_S")
+        .and_then(|v| v.parse::<f64>().ok())
+    {
+        return Some(Duration::from_secs_f64(secs));
+    }
+    let _ = ctx;
+    let minutes = inner.host.strategy().ok()?["execution"]["no_progress_min"].as_f64()?;
+    (minutes >= 1.0).then(|| Duration::from_secs_f64(minutes * 60.0))
+}
+
+/// `progress.phase` (FIX14) on the record, which `current_attempt` and the attention rules read.
+pub(crate) fn write_phase(inner: &Inner, r: &Ready, phase: &str, last_output: Option<f64>) {
+    let now = pacer_foundation::ctx::unix_now();
+    store::update(&inner.home, &r.id, now, |t| {
+        if t["state"] != "running" {
+            return;
+        }
+        let stalled_at = (phase == "stalled").then_some(now);
+        t["progress"] = json!({"phase": phase, "lastOutputAt": last_output,
+            "lastChangeAt": null, "files": 0, "commits": 0, "logBytes": 0,
+            "host": "local", "updatedAt": now, "stalledAt": stalled_at});
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
 fn fold(
     inner: &Inner,
+    ctx: &Ctx,
     r: &Ready,
     driver: &dyn AgentDriver,
     client: &mut AttemptClient,
     seen: &mut Seen,
     inject_error: bool,
+    start: Start,
 ) -> (Option<i32>, Option<String>) {
     let mut state = DriverState(Value::Null);
     let mut sent = false;
-    let started = Instant::now();
+    // A reattached attempt has been running since before this process: its deadline counts
+    // from the recorded start, not from the reattach.
+    let started = Instant::now()
+        .checked_sub(Duration::from_secs_f64(
+            (pacer_foundation::ctx::unix_now() - r.started_at).max(0.0),
+        ))
+        .unwrap_or_else(Instant::now);
+    let _ = start;
     let mut next_poll = Instant::now();
     let mut done_at: Option<Instant> = None;
     let mut stop_sent = false;
     let mut question_since: Option<Instant> = None;
+    let no_progress = no_progress_after(inner, ctx);
+    let mut last_output = Instant::now();
+    let mut last_output_at: Option<f64> = None;
+    let mut phase = "starting";
+    let mut phase_at = Instant::now()
+        .checked_sub(Duration::from_secs(2))
+        .unwrap_or_else(Instant::now);
+    let mut live = false;
     loop {
         let frame = match client.next(POLL) {
             Ok(f) => f,
@@ -185,11 +290,25 @@ fn fold(
                     Some(json!({"code": "too_large", "message": "injected"}).to_string()),
                 );
             }
-            Some(FromWrapper::Live { .. }) if !sent => {
-                sent = true;
-                send_first(r, driver, client);
+            Some(FromWrapper::Live { .. }) if !live => {
+                live = true;
+                // The replay is over: the first turn goes out only if no earlier life sent it.
+                if !sent {
+                    sent = true;
+                    send_first(r, driver, client);
+                }
+                last_output = Instant::now();
+                write_phase(inner, r, "starting", None);
+                phase_at = Instant::now();
             }
             Some(FromWrapper::Line(line)) => {
+                if is_turn(&line) {
+                    // Replayed or live: the turn was sent, by this life or an earlier one.
+                    sent = true;
+                } else if line.dir == pacer_exec::driver::Dir::Out && live {
+                    last_output = Instant::now();
+                    last_output_at = Some(pacer_foundation::ctx::unix_now());
+                }
                 for event in driver.decode(&line, &mut state) {
                     handle(inner, r, &event, seen, &mut question_since);
                     if matches!(event, AgentEvent::TurnEnded { .. })
@@ -211,6 +330,35 @@ fn fold(
         if let Some(since) = question_since {
             seen.question_secs += since.elapsed().as_secs_f64();
             question_since = Some(Instant::now());
+        }
+        // FIX13 and FIX14: the phase is written when it changes, at most once a second. A task
+        // waiting on a question is not stalled, whatever its silence.
+        if live {
+            let stalled = question_since.is_none()
+                && done_at.is_none()
+                && no_progress.is_some_and(|n| last_output.elapsed() >= n);
+            let next = if question_since.is_some() {
+                "needs-input"
+            } else if stalled {
+                "stalled"
+            } else if last_output_at.is_none() && started.elapsed() < Duration::from_secs(60) {
+                "starting"
+            } else {
+                "working"
+            };
+            if next != phase && phase_at.elapsed() >= Duration::from_secs(1) {
+                if next == "stalled" {
+                    let minutes = (last_output.elapsed().as_secs() / 60).max(1);
+                    let _ = pacer_store::append_activity(
+                        ctx,
+                        json!({"type": "stalled", "task": r.id, "notify": true,
+                            "text": format!("No progress for {minutes} min")}),
+                    );
+                }
+                phase = next;
+                phase_at = Instant::now();
+                write_phase(inner, r, phase, last_output_at);
+            }
         }
         let deadline = Duration::from_secs_f64(r.timeout_s + seen.question_secs);
         let stop_requested = store::read(&inner.home, &r.id)
@@ -242,7 +390,7 @@ fn send_first(r: &Ready, driver: &dyn AgentDriver, client: &mut AttemptClient) {
     let _ = driver.send_turn(client, &SessionRef { id }, &TurnInput { text });
 }
 
-fn handle(
+pub(crate) fn handle(
     inner: &Inner,
     r: &Ready,
     event: &AgentEvent,

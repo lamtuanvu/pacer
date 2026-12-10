@@ -12,7 +12,7 @@ fn backoff(n: usize) {
 }
 
 /// Applies `mutate` to the current task record, retrying on a conflict or a busy store.
-pub(super) fn try_update(
+pub(crate) fn try_update(
     home: &Path,
     id: &str,
     now: f64,
@@ -41,11 +41,11 @@ pub(super) fn try_update(
 }
 
 /// A write that only reports progress: a dropped one costs nothing.
-pub(super) fn update(home: &Path, id: &str, now: f64, mutate: impl Fn(&mut Value)) {
+pub(crate) fn update(home: &Path, id: &str, now: f64, mutate: impl Fn(&mut Value)) {
     let _ = try_update(home, id, now, mutate);
 }
 
-pub(super) fn read(home: &Path, id: &str) -> Option<Value> {
+pub(crate) fn read(home: &Path, id: &str) -> Option<Value> {
     AdmissionState::open(home).ok()?.read(id).ok().flatten()
 }
 
@@ -53,7 +53,7 @@ pub(super) fn read(home: &Path, id: &str) -> Option<Value> {
 /// A lost compare-and-swap re-reads and applies `mutate` again to the new record, so a stop
 /// that lands mid-settle wins. `between` runs after the read and before the write (a test
 /// seam; production passes a no-op).
-pub(super) fn settle_write(
+pub(crate) fn settle_write(
     home: &Path,
     id: &str,
     now: f64,

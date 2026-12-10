@@ -3,15 +3,20 @@
 //! asks for configuration, status and local guards.
 //!
 //! Registered only in `test-seams` builds with the core off (the TypeScript worker drains while
-//! the core runs), until S1.10 lands recovery, stop and answer. A `test-seams` build launches
-//! through [`SeamLauncher`], which records the launch and starts nothing, unless the home has
-//! `.test-launch-real`, which selects the attempt runner (S1.9b).
+//! the core runs). S1.10 landed recovery (R45), supervision and native stop; the release
+//! registration still waits for the answer and review ops (S1.11) and a live run (see the S1.10
+//! report). A `test-seams` build launches through [`SeamLauncher`], which records the launch and
+//! starts nothing, unless the home has `.test-launch-real`, which selects the attempt runner
+//! (S1.9b); the attempt runner also gets the supervise loop and startup recovery.
 use super::status_loops::StatusParts;
 use pacer_config::strategy::load_strategy;
 use pacer_foundation::{Ctx, api::CoreError, lock::LockOptions};
 use pacer_lifecycle::{AdmissionError, policy::PolicyGate, read_project_strategies};
 use pacer_routing::machine::{Signals, system_signals};
-use pacer_runner::drain::{Drain, DrainHost, Launcher};
+use pacer_runner::{
+    attempt::AttemptRunner,
+    drain::{Drain, DrainHost, Launcher},
+};
 use pacer_runtime::{Loop, LoopError, LoopName, Schedule, StopPhase, TickCx, TickReport};
 use pacer_status::marks::{read_blocked, read_broken};
 use serde_json::Value;
@@ -128,12 +133,12 @@ impl Launcher for SeamLauncher {
 /// A `test-seams` build records launches (`SeamLauncher`) unless `<pacer home>/.test-launch-real`
 /// exists, which selects the attempt runner over this service's own executable. The default
 /// fails closed: a scenario that forgets the marker never starts an agent.
-pub(super) fn launcher_for(ctx: &Ctx, host: Arc<dyn DrainHost>) -> Arc<dyn Launcher> {
+pub(super) fn runner_for(ctx: &Ctx, host: Arc<dyn DrainHost>) -> Option<AttemptRunner> {
     if !ctx.pacer_home.join(".test-launch-real").exists() {
-        return Arc::new(SeamLauncher);
+        return None;
     }
     let exe = std::env::current_exe().unwrap_or_else(|_| "pacer".into());
-    Arc::new(pacer_runner::attempt::AttemptRunner::new(
+    Some(AttemptRunner::new(
         ctx.pacer_home.clone(),
         pacer_runner::attempt::AttemptConfig { exe },
         host,
@@ -141,25 +146,40 @@ pub(super) fn launcher_for(ctx: &Ctx, host: Arc<dyn DrainHost>) -> Arc<dyn Launc
     ))
 }
 
-/// The loop: one tick is one pass of the drain.
-pub(super) struct DrainLoop {
-    drain: Drain,
-    ctx: Ctx,
+/// The drain and, with the attempt runner, the loop that supervises what it started.
+pub(super) fn loops(
+    ctx: &Ctx,
+    parts: StatusParts,
+) -> (
+    Arc<dyn pacer_runtime::Loop>,
+    Option<Arc<dyn pacer_runtime::Loop>>,
+) {
+    let host = Arc::new(ServeHost::new(parts));
+    let runner = runner_for(ctx, host.clone());
+    let launcher: Arc<dyn Launcher> = match &runner {
+        Some(runner) => Arc::new(runner.clone()),
+        None => Arc::new(SeamLauncher),
+    };
+    let drain = Arc::new(DrainLoop {
+        drain: Drain::new(ctx.pacer_home.clone(), host, launcher),
+        ctx: ctx.clone(),
+        gate: runner.clone(),
+    });
+    let supervise = runner.map(|runner| {
+        Arc::new(SuperviseLoop {
+            runner,
+            ctx: ctx.clone(),
+        }) as Arc<dyn pacer_runtime::Loop>
+    });
+    (drain, supervise)
 }
 
-impl DrainLoop {
-    pub(super) fn new(
-        parts: StatusParts,
-        launcher: impl FnOnce(Arc<dyn DrainHost>) -> Arc<dyn Launcher>,
-    ) -> Self {
-        let ctx = parts.ctx.clone();
-        let host = Arc::new(ServeHost::new(parts));
-        let launcher = launcher(host.clone());
-        Self {
-            drain: Drain::new(ctx.pacer_home.clone(), host, launcher),
-            ctx,
-        }
-    }
+/// The loop: one tick is one pass of the drain. With the attempt runner, nothing launches
+/// before startup recovery has decided every running task (R45).
+struct DrainLoop {
+    drain: Drain,
+    ctx: Ctx,
+    gate: Option<AttemptRunner>,
 }
 
 impl Loop for DrainLoop {
@@ -172,11 +192,57 @@ impl Loop for DrainLoop {
             .phase(StopPhase::Intake)
     }
     fn tick(&self, _: &TickCx) -> Result<TickReport, LoopError> {
+        if self.gate.as_ref().is_some_and(|runner| !runner.recovered()) {
+            return Ok(TickReport::done());
+        }
         match self.drain.tick(&self.ctx.at_now()) {
             // A launch may have freed the way for the next task: tick again at once.
             Ok(report) if !report.launched.is_empty() => Ok(TickReport::again()),
             Ok(_) => Ok(TickReport::done()),
             Err(error) => Err(LoopError::msg(error)),
         }
+    }
+}
+
+/// The supervise loop (R44): startup recovery on its first tick, then the same decision for any
+/// running task nothing tracks, every 2 s.
+struct SuperviseLoop {
+    runner: AttemptRunner,
+    ctx: Ctx,
+}
+
+impl Loop for SuperviseLoop {
+    fn name(&self) -> LoopName {
+        LoopName::new("supervise")
+    }
+    fn schedule(&self) -> Schedule {
+        Schedule::every(Duration::from_secs(2))
+            .deadline(Duration::from_secs(120))
+            .phase(StopPhase::Track)
+    }
+    fn tick(&self, _: &TickCx) -> Result<TickReport, LoopError> {
+        let ctx = self.ctx.at_now();
+        let report = if self.runner.recovered() {
+            self.runner.supervise(&ctx)
+        } else {
+            self.runner.recover(&ctx)
+        };
+        let moved = report.attached.len()
+            + report.settled.len()
+            + report.relaunched.len()
+            + report.requeued.len()
+            + report.stopped.len();
+        if moved > 0 || !report.kept.is_empty() {
+            eprintln!(
+                "pacer: supervise: attached {:?} settled {:?} relaunched {:?} requeued {:?} stopped {:?} kept {:?}",
+                report.attached,
+                report.settled,
+                report.relaunched,
+                report.requeued,
+                report.stopped,
+                report.kept
+            );
+        }
+        Ok(TickReport::done())
     }
 }

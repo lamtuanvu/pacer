@@ -27,7 +27,7 @@ use std::{
 
 /// An attempt whose wrapper is running.
 #[derive(Debug, Clone)]
-pub(super) struct Ready {
+pub(crate) struct Ready {
     pub id: String,
     pub attempt: usize,
     pub dir: PathBuf,
@@ -46,12 +46,14 @@ pub(super) struct Ready {
 /// Why no wrapper could be started. The attempt is recorded as an exit with this text, as TS
 /// records a refused launch (`outcome(... code 1 ...)`); `code` 127 is a missing CLI.
 #[derive(Debug, Clone)]
-pub(super) struct Refusal {
+pub(crate) struct Refusal {
     pub text: String,
     pub code: i32,
     pub executor: String,
     pub model: Option<String>,
     pub started_at: f64,
+    /// A stop was requested before the wrapper started: no executor ran (R52).
+    pub stopped: bool,
 }
 
 impl Ready {
@@ -319,7 +321,9 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         executor: executor.clone(),
         model,
         started_at,
+        stopped: false,
     };
+    pause(inner, ctx, "reserve");
     let strategy = inner.host.strategy().map_err(|e| refuse(e.0, 1, None))?;
     let runner = resolve_runner(&strategy, &executor)
         .ok_or_else(|| refuse(format!("runner not configured: {executor}"), 1, None))?
@@ -460,8 +464,17 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         &dir.join("environment.json"),
         &serde_json::to_vec(&built.record).unwrap_or_default(),
     );
+    pause(inner, ctx, "prepared");
+    // R52: a stop that landed during the reserve or the preparation ends it before anything runs.
+    if store::read(&inner.home, id_ref).is_some_and(|t| !t["stopPending"].is_null()) {
+        return Err(Refusal {
+            stopped: true,
+            ..refuse("stopped before an executor ran".into(), 143, model.clone())
+        });
+    }
     let started = start_attempt(&inner.cfg.exe, &dir, &env, None, Some(&inner.reaper))
         .map_err(|e| refuse(e.to_string(), 1, model.clone()))?;
+    pause(inner, ctx, "spawned");
     let recorded = store::try_update(&inner.home, id_ref, ctx.now, |t| {
         t["run"]["state"] = json!("spawned");
         t["run"]["pid"] = json!(started.pid);
@@ -473,11 +486,13 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         }
     });
     if let Err(e) = recorded {
-        // Never leave an agent running that the record does not know about.
+        // Never leave an agent running that the record does not know about: the wrapper, then
+        // the agent's own group, which `kill_tree` on the wrapper does not reach (R1-N1).
         use nix::sys::signal::Signal;
         pacer_exec::procs::kill_tree(started.pid, Signal::SIGTERM);
         std::thread::sleep(std::time::Duration::from_secs(2));
         pacer_exec::procs::kill_tree(started.pid, Signal::SIGKILL);
+        super::track::stop_agent_group(inner, &dir, started.pid);
         return Err(refuse(
             format!("recording the started attempt failed: {e}"),
             1,
@@ -500,6 +515,24 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         timeout_s: task["timeoutS"].as_f64().unwrap_or(1800.0),
     })
 }
+
+/// Test seam: holds the launch at a write-ahead step (`reserve`, `prepared` or `spawned`) so a
+/// scenario can crash the service inside that window. The marker file says the step was reached.
+#[cfg(feature = "test-seams")]
+fn pause(inner: &Inner, ctx: &Ctx, at: &str) {
+    if ctx.env.get("PACER_TEST_PAUSE_AT").map(String::as_str) != Some(at) {
+        return;
+    }
+    let ms = ctx
+        .env
+        .get("PACER_TEST_PAUSE_MS")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60_000u64);
+    let _ = std::fs::write(inner.home.join(format!(".paused-{at}")), "");
+    std::thread::sleep(Duration::from_millis(ms));
+}
+#[cfg(not(feature = "test-seams"))]
+fn pause(_: &Inner, _: &Ctx, _: &str) {}
 
 #[cfg(feature = "test-seams")]
 fn journal_cap(ctx: &Ctx) -> Option<u64> {
