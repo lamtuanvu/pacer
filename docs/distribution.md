@@ -117,12 +117,12 @@ Nightly builds are signed prereleases of a `main` commit. They use the same buil
 - publishes a GitHub prerelease that never becomes latest;
 - publishes npm packages under the `nightly` dist-tag (`npm install -g @lamtuanvu/pacer@nightly`);
 - skips crates.io and Homebrew;
-- builds and publishes the signed macOS desktop app, compare-and-swaps `nightly.json`, then writes the same document to `nightly-2.json`;
+- builds and publishes the signed macOS desktop app and compare-and-swaps `nightly-2.json`;
 - compare-and-swaps `cli-nightly.json` only after the desktop feed has advanced.
 
-**Feeds.** On the `desktop-updates` branch, `stable.json` and `stable-2.json` stay stable-only. `nightly.json` and `nightly-2.json` are the desktop nightly feeds ([two generations](#two-feed-generations)), and `cli-nightly.json` (`{"version":"<version>"}`) is the CLI nightly feed. No feed ever moves to an older version.
+**Feeds.** On the `desktop-updates` branch, `stable-2.json` stays stable-only and `nightly-2.json` is the desktop nightly feed; `stable.json` and `nightly.json` are frozen ([two feed generations](#two-feed-generations)). `cli-nightly.json` (`{"version":"<version>"}`) is the CLI nightly feed. No feed ever moves to an older version.
 
-**Retention.** After each nightly run, a prune job deletes nightly GitHub Releases and their tags older than 14 days. It always keeps the newest 3, and never deletes a version that `nightly.json` or `cli-nightly.json` references. Once the schedule is enabled, the prune also runs weekly. npm versions are never unpublished; the `nightly` dist-tag simply moves. The prune lists releases, not tags, so a nightly tag whose `release.yml` failed before creating its GitHub release stays until it is deleted by hand.
+**Retention.** After each nightly run, a prune job deletes nightly GitHub Releases and their tags older than 14 days. It always keeps the newest 3, and never deletes a version that `nightly-2.json`, the frozen `nightly.json` or `cli-nightly.json` references. Once the schedule is enabled, the prune also runs weekly. npm versions are never unpublished; the `nightly` dist-tag simply moves. The prune lists releases, not tags, so a nightly tag whose `release.yml` failed before creating its GitHub release stays until it is deleted by hand.
 
 **Run one by hand.** Open **Actions → Nightly → Run workflow** on `main`, or run:
 
@@ -135,28 +135,28 @@ gh workflow run nightly.yml -f sha=<main commit>         # build a chosen main c
 ## Signed macOS desktop updates
 
 Desktop releases are independent of the CLI's `latest.json`. The stable desktop
-feeds, `stable.json` and `stable-2.json` under
-`https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/`, are
+feed, `stable-2.json` under
+`https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/`, is
 published only after **both** native macOS packages pass signature, notarization,
 architecture and embedded metadata validation. A CLI-only release, prerelease,
-failed build or missing architecture leaves the existing desktop feeds in place.
+failed build or missing architecture leaves the existing desktop feed in place.
 Linux desktop builds remain unsigned manual workflow artifacts.
 
 ### Two feed generations
 
 | Feed | Read by |
 | --- | --- |
-| `stable.json`, `nightly.json` | The previous updater, in versions up to 0.22.0 |
-| `stable-2.json`, `nightly-2.json` | The app's own updater ([ADR 0034](decisions/0034-desktop-updates-never-blocked.md), [desktop updates](desktop-updates.md)) |
+| `stable.json`, `nightly.json` | The previous updater, in versions up to 0.22.x. Frozen on the last 0.23.x release. |
+| `stable-2.json`, `nightly-2.json` | The app's own updater ([ADR 0034](decisions/0034-desktop-updates-never-blocked.md), [desktop updates](desktop-updates.md)). Every release advances them. |
 
-Both generations of a channel hold the same document, built from the same signed
-artifacts. Publication advances the first-generation file, then makes the second
-equal to it; a rerun completes a missing second write.
-
-Releases with the app's own updater are a bridge: the previous updater's code
-stays in the build so that older versions can install them. When that code is
-deleted in a later release, the first-generation feeds stop advancing and stay on
-the last bridge release, and older versions reach newer releases through it.
+The 0.23.x releases were the bridge: they had the app's own updater and still
+carried the previous updater's code, so that older versions could install them,
+and they wrote both generations. Later releases no longer have that code
+([ADR 0036](decisions/0036-service-ownership-without-helper.md)), and publication
+compare-and-swaps only the second-generation file. The first-generation feeds stay
+on the last 0.23.x release, so an older version installs that release, which then
+updates itself to the current one. Do not edit or delete `stable.json` or
+`nightly.json` on the `desktop-updates` branch.
 
 The app's own updater checks the download against the updater public key compiled
 into the app and replaces the bundle. The Apple code identity checks described
@@ -176,8 +176,8 @@ Release CI requires these explicitly configured inputs:
 
 | Input | Storage | Purpose |
 | --- | --- | --- |
-| `PACER_OTA_PUBLIC_KEY` | Actions variable | Base64 Tauri updater public key, compiled into the native app/helper |
-| `PACER_APPLE_TEAM_ID` | Actions variable | Ten-character Team ID compiled into the app/helper and desktop's bundled CLI |
+| `PACER_OTA_PUBLIC_KEY` | Actions variable | Base64 Tauri updater public key, compiled into the native app |
+| `PACER_APPLE_TEAM_ID` | Actions variable | Ten-character Team ID compiled into the app and desktop's bundled CLI |
 | `PACER_APPLE_SIGNING_IDENTITY` | Actions variable | Exact 40-hex Developer ID Application certificate fingerprint |
 | `PACER_APPLE_CERTIFICATE_BASE64`, `PACER_APPLE_CERTIFICATE_PASSWORD` | Protected secrets | Developer ID Application P12 and its password |
 | `PACER_NOTARY_KEY`, `PACER_NOTARY_KEY_ID`, `PACER_NOTARY_ISSUER` | Protected secret for the key; variables for IDs | App Store Connect API key for notarization |
@@ -187,7 +187,7 @@ Until pacer has an Apple Developer ID, releases use the interim signer instead o
 
 | Input | Storage | Purpose |
 | --- | --- | --- |
-| `PACER_SIGNING_CERT_SHA1` | Actions variable | SHA-1 of the project's self-signed code-signing certificate, compiled into the app, helper and bundled CLI in place of the Team ID |
+| `PACER_SIGNING_CERT_SHA1` | Actions variable | SHA-1 of the project's self-signed code-signing certificate, compiled into the app and bundled CLI in place of the Team ID |
 | `PACER_SELF_SIGNING_CERTIFICATE_BASE64`, `PACER_SELF_SIGNING_CERTIFICATE_PASSWORD` | Protected secrets (`desktop-release`) | The certificate's P12 and its password, created with `bun scripts/release/self-signing-cert.ts <new-dir>` |
 
 Interim builds are signed without hardened runtime or an Apple timestamp, are not notarized, and are verified per component against the pinned certificate requirement. Users approve the first launch once (System Settings › Privacy & Security › Open Anyway); updates install without prompts. A bridge release that pins both the certificate and a Team ID moves installed apps to Developer ID builds. macOS desktop downloads come only from this signed pipeline; Linux packages keep the bundled sidecar CLI.
@@ -202,29 +202,23 @@ baseline release: losing the private key prevents signing updates for apps that
 pin its public key. Key rotation needs a separately reviewed migration.
 
 The signer creates a private temporary keychain, imports only the release
-certificate, signs the fixed native transport library, CLI and helper before the
-outer app, and restores the
+certificate, signs the CLI (and the core of a paired layout) before the outer app,
+and restores the
 original keychain search list during cleanup. An `always()` cleanup step can
 resume after cancellation from its private record. No login keychain import or
 unsigned fallback is supported. The Bun CLI receives only `allow-jit`; the Rust
-executables receive no runtime exceptions. After the final signatures, each native CI runner executes the CLI transport
-self-test with its verified library, private socket and kernel peer identity,
-and starts the helper's native runtime with its updater plugin.
-Failure blocks notarization and publication. Real Developer ID execution on both
-architectures remains a release prerequisite. The current package supports
-regular files/directories, three executables and
-`Contents/Frameworks/libpacer-native.dylib`. Xcode clang builds the library from
-the tracked transport source for the package architecture and macOS 11 minimum.
-It has the identifier `dev.pacer.desktop.native-shim` and the same signing Team
-as the CLI. A compatible detached CLI uses only the library beside its own
-executable. Compiled native-enabled CLIs never fall back to runtime C compilation.
-Library validation stays enabled; additional nested code or symlink payloads
-require a reviewed signing/extraction contract.
+executables receive no runtime exceptions. After the final signatures, each native
+CI runner runs every executable's `--version`. Failure blocks notarization and
+publication. Real Developer ID execution on both architectures remains a release
+prerequisite. The package supports regular files and directories and the
+executables under `Contents/MacOS` and `Contents/Resources`; it has no nested
+libraries, frameworks or helpers (the update helper and the native transport
+library were removed with the previous updater). Library validation stays enabled;
+additional nested code or symlink payloads require a reviewed signing/extraction
+contract.
 
 Live-validation fixture builds (`ota-fixture`) use separate identifiers:
-`dev.pacer.desktop.fixture`, `dev.pacer.desktop.fixture.cli`,
-`dev.pacer.desktop.fixture.native-shim` and
-`dev.pacer.desktop.fixture.update-helper`. The build compiles the identifier
+`dev.pacer.desktop.fixture` and `dev.pacer.desktop.fixture.cli`. The build compiles the identifier
 set in; no environment variable or setting selects it. The release desktop,
 front door and service refuse fixture identifiers, and release packaging never
 signs with them.
@@ -234,9 +228,8 @@ checks it with `stapler` and Gatekeeper, and archives exactly `pacer.app` with
 AppleDouble generation disabled. Tauri CLI **2.12.3** signs the final bytes with
 `--app-version`; its globally signed trusted comment binds the intended version.
 The generator validates that binding, the SHA-256, Apple Team ID and identifiers,
-all three thin executable architectures, the thin Mach-O library, and signed `pacer-release.json`
-compatibility metadata, including `nativeTransportAbi:1`. Missing or incompatible
-libraries reject the package before execution. Production metadata has `fixture:false`.
+the thin executable architectures and signed `pacer-release.json` compatibility
+metadata. Production metadata has `fixture:false`.
 
 The same final app also goes into a first-install disk image: `pacer.app` beside
 an `Applications` link, built with `hdiutil` as compressed HFS+. Developer ID
@@ -263,8 +256,7 @@ The final feed commit is signed off and uses GitHub's
 [`updateRefs` compare-and-swap](https://docs.github.com/en/graphql/reference/git#updaterefs)
 with the observed old commit and `force:false`. A competing promotion cannot be
 silently overwritten. A lost response is accepted only after rereading the exact
-validated feed. Downgrades and changed same-version feeds are refused. The
-second-generation file is written the same way after the first.
+validated feed. Downgrades and changed same-version feeds are refused.
 
 For a credential-free local release-pipeline exercise:
 

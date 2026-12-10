@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { beginWorkSync, bindOrcaWorkSync, finishOrcaWorkSync, finishWorkSync } from "../update/desktop/admission";
+import { beginWorkSync, bindOrcaWorkSync, finishOrcaWorkSync, finishWorkSync } from "../tasks/admission";
 import { shellCommand } from "../install/fsx";
 import { claudeConfigFile, type McpChoices, projectMcpChoices } from "../exec/claude-trust";
 import { launchArgvFor, providerEnv } from "../exec/launch";

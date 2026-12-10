@@ -14,7 +14,7 @@ import {
 } from "../attachments/store";
 import { prepareAgentAttachment } from "../plugins/agent-session";
 import { admissionCtx, prepareDelegate, launchTaskRunner, spawnRunner, taskStop } from "../tasks/api";
-import { withWork } from "../update/desktop/admission";
+import { withWork } from "../tasks/admission";
 import { readTask, withTaskLock, updateTask } from "../tasks/store";
 import { CoreError } from "../core/errors";
 import { pidAlive } from "../link/store";

@@ -7,7 +7,7 @@ import { main } from "../src/cli";
 import { callOp } from "../src/api/ops";
 import { fakeCtx, fakeSshEnv, gitRepo, realRun, tmpDir } from "./helpers";
 import { pluginRegistry, shutdownPlugins } from "../src/plugins";
-import { reserveIdle } from "../src/update/desktop/admission";
+import { reserveIdle } from "../src/tasks/admission";
 
 async function fixture() {
   const repo = gitRepo(), checkout = gitRepo(), home = tmpDir();

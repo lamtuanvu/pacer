@@ -1,6 +1,6 @@
-import { withDesktopCoordinator } from "../../../src/update/desktop/coordinator";
+import { withDesktopCoordinator } from "../../../src/tasks/admission-coordinator";
 import { makeCtx } from "../../../src/ctx";
-import { beginWorkSync, claimWorkSync, reserveIdle } from "../../../src/update/desktop/admission";
+import { beginWorkSync, claimWorkSync, reserveIdle } from "../../../src/tasks/admission";
 const [home, mode, lease] = process.argv.slice(2);
 const ctx = makeCtx({ home, pacerHome: home, env: {} });
 if (mode === "hold") {

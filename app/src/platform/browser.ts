@@ -56,6 +56,7 @@ export function createBrowserPlatform(): Platform {
     readDesktopVersion: async () => null,
     readDesktopUpdateConnection: async () => null,
     openDesktopTakeover: async () => { throw Error('Desktop takeover unavailable'); },
+    retryServiceMove: async () => { throw Error('Service move unavailable'); },
     readAppUpdate: async () => null,
     runAppUpdate: async () => { throw Error('App updates unavailable'); },
     configureAppUpdate: async () => { throw Error('App updates unavailable'); },

@@ -36,7 +36,8 @@ test("signed desktop builds use compile-time production trust, separate bundled 
   expect(body).toContain('--targets "$BUN_TARGET"');
   expect(body).not.toContain("build.ts --host");
   expect(body).toContain('tauri build --target "$TARGET"');
-  expect(body).toContain("cargo build --offline --locked --release --target \"$TARGET\"");
+  // The app updates itself (ADR 0034): no separate update helper is built.
+  expect(body).not.toContain("pacer-update-helper");
   expect(body).toContain('target/$TARGET/release/bundle/macos/pacer.app');
   expect(body).toContain("lipo -archs");
   expect(body).toContain('"$out"/pacer.app/Contents/MacOS/*');

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { withLock } from "../core/lock";
 import { CoreError } from "../core/errors";
-import { withWork } from "../update/desktop/admission";
+import { withWork } from "../tasks/admission";
 import {
   createTask,
   listTasksWhere,

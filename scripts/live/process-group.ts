@@ -1,4 +1,4 @@
-import { processIdentity, sameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
+import { processIdentity, sameProcess, type ProcessIdentity } from "../../src/tasks/process-identity";
 
 /** launch() creates a dedicated session/group; the leader's birth proves its owner. */
 export interface OwnedProcessGroup {

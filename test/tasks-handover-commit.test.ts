@@ -5,7 +5,7 @@ import { startRun, stopRun } from "../src/supervisor/run";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import * as drain from "../src/tasks/drain";
 import { advertiseHandover, commitHandoverIfRequested, installHandoverHandler, registerRunnerLease, resetHandoverState, withAttemptWork } from "../src/tasks/handover";
-import { beginWorkSync, claimWorkSync, reserveIdle } from "../src/update/desktop/admission";
+import { beginWorkSync, claimWorkSync, reserveIdle } from "../src/tasks/admission";
 import { registerWork, issueWorkGrant, authorizeWorkGrant } from "../src/dispatch/work";
 import { issueEnforcementToken, authorizeEnforcementToken } from "../src/dispatch/enforcement-token";
 import type { RunRef } from "../src/tasks/types";

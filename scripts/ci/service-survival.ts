@@ -6,7 +6,7 @@
 import { appendFileSync, chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { processIdentity, sameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
+import { processIdentity, sameProcess, type ProcessIdentity } from "../../src/tasks/process-identity";
 
 const root = join(import.meta.dir, "..", "..");
 const systemctl = process.env.PACER_SURVIVAL_SYSTEMCTL ?? "systemctl";

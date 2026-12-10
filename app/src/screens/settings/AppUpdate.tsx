@@ -11,7 +11,7 @@ import { StatusPill } from "../../ds/StatusPill";
 import { ErrorMessage, useTaskContext } from "../task-shared";
 import { time, useResource } from "./shared";
 import type { ServiceWork } from "./RunningWork";
-import { ServiceTakeoverOffer, useDesktopUpdateConnection } from "./DesktopUpdateConnection";
+import { ServiceMoveNotice, ServiceTakeoverOffer, useDesktopUpdateConnection } from "./DesktopUpdateConnection";
 import { UpdateChannel } from "./UpdateChannel";
 import { followAppUpdate } from "../../tray/app-update";
 
@@ -88,8 +88,11 @@ export function AppUpdateSection({ update, serviceVersion, set, initialConfig, i
   return <section id="updates" className="pc-preferences-section" aria-labelledby="updates-h">
     <h2 id="updates-h" className="pc-settings-board__label">Updates</h2>
     {state.features.ops.has("service.work") ? <RunningCount>{card}</RunningCount> : card(0)}
-    {serviceVersion && <p className="u3-muted">{serviceVersion === update.current ? `Service ${serviceVersion}` : `Service ${serviceVersion} · updates to match the app when the app restarts`}</p>}
+    {serviceVersion && <p className="u3-muted">{serviceVersion === update.current ? `Service ${serviceVersion}`
+      : connection?.serviceMove ? `Service ${serviceVersion} · moving it to this app's copy failed; see below`
+      : `Service ${serviceVersion} · updates to match the app when the app restarts`}</p>}
     <ServiceTakeoverOffer connection={connection}/>
+    <ServiceMoveNotice connection={connection}/>
     {supported && <>
       <SettingRow variant="board" label="Install updates automatically" description="When the window isn't in use. Running tasks pause and resume.">
         <Switch checked={update.auto} disabled={sending} onChange={event => { const auto = event.currentTarget.checked; void send(() => configureAppUpdate({ auto })); }}/>

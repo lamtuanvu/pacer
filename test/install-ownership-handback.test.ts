@@ -5,7 +5,7 @@ import { readOwner, writeOwner } from "../src/install/owner";
 import { releaseOwnership } from "../src/install/ownership-handback";
 import { plist, servicePath, type ServiceDeps } from "../src/service";
 import { createTask, updateTask } from "../src/tasks/store";
-import { DESKTOP_IDENTIFIERS } from "../src/update/desktop/bundle-identity";
+import { DESKTOP_IDENTIFIERS } from "../src/install/bundle-identity";
 import { fakeCtx, tmpDir } from "./helpers";
 
 const goodFetch = (async () => Response.json({ ok: true, pid: 456 }, { headers: { "X-Pacer": "1" } })) as NonNullable<ServiceDeps["fetch"]>;

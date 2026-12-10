@@ -1352,6 +1352,7 @@ mod tests {
             "allow-native-titlebar-supported",
             "allow-desktop-update-connection",
             "allow-takeover-open",
+            "allow-service-move-retry",
             "allow-native-validation-setup",
             "allow-app-update-state",
             "allow-app-update-check",

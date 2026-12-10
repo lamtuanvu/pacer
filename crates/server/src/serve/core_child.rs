@@ -31,29 +31,6 @@ impl CoreChild {
         env: HashMap<String, String>,
         owner_key: Option<String>,
     ) -> Self {
-        Self::spawn_inner(
-            core,
-            env,
-            owner_key,
-            #[cfg(target_os = "macos")]
-            None,
-        )
-    }
-    #[cfg(target_os = "macos")]
-    pub fn spawn_native(
-        core: Vec<String>,
-        env: HashMap<String, String>,
-        owner_key: Option<String>,
-        native: Arc<super::native_context::NativeContext>,
-    ) -> Self {
-        Self::spawn_inner(core, env, owner_key, Some(native))
-    }
-    fn spawn_inner(
-        core: Vec<String>,
-        env: HashMap<String, String>,
-        owner_key: Option<String>,
-        #[cfg(target_os = "macos")] native: Option<Arc<super::native_context::NativeContext>>,
-    ) -> Self {
         let target = Arc::new(RwLock::new(None));
         let (stop, mut stopped) = oneshot::channel();
         let shared = target.clone();
@@ -67,24 +44,12 @@ impl CoreChild {
                     owner_key: owner_key.clone(),
                     native_config_sync_key: None,
                 };
-                #[cfg(target_os = "macos")]
-                let result = if let Some(native) = &native {
-                    command(&core, &env)
-                        .and_then(|mut command| native.start(&mut command, secrets.frame()))
-                        .map(|(child, control)| (child, Some(control)))
-                } else {
-                    start(&core, &env).map(|child| (child, None))
-                };
-                #[cfg(not(target_os = "macos"))]
-                let result = start(&core, &env).map(|child| (child, None::<JoinHandle<()>>));
-                match result {
-                    Ok((mut child, control)) => {
-                        let _native_control = ControlGuard(control);
+                match start(&core, &env) {
+                    Ok(mut child) => {
                         // Child::wait closes stdin unless its handle has been taken.
                         // Keep ownership until this generation exits or is terminated.
                         let mut ownership = child.stdin.take();
                         let ready = async {
-                            // A paired native core gets its frame on the parent channel instead.
                             if let Some(stdin) = ownership.as_mut() {
                                 core_secrets::send(stdin, &secrets).await?;
                             }
@@ -176,18 +141,7 @@ impl CoreChild {
         }
     }
 }
-struct ControlGuard(Option<JoinHandle<()>>);
-impl Drop for ControlGuard {
-    fn drop(&mut self) {
-        if let Some(task) = &self.0 {
-            task.abort();
-        }
-    }
-}
 fn start(core: &[String], env: &HashMap<String, String>) -> io::Result<Child> {
-    command(core, env)?.spawn()
-}
-fn command(core: &[String], env: &HashMap<String, String>) -> io::Result<Command> {
     let (program, args) = core
         .split_first()
         .ok_or_else(|| io::Error::other("empty core argv"))?;
@@ -206,7 +160,7 @@ fn command(core: &[String], env: &HashMap<String, String>) -> io::Result<Command
         .stderr(Stdio::inherit())
         .kill_on_drop(true);
     core_secrets::announce(&mut command);
-    Ok(command)
+    command.spawn()
 }
 async fn terminate(child: &mut Child) {
     if let Some(pid) = child.id() {

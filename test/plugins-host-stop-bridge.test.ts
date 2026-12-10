@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { PluginRegistry } from "../src/plugins/registry";
 import { issueConfiguredHostStop } from "../src/plugins/host-stop-issuer";
 import { createTask, updateTask } from "../src/tasks/store";
-import { releaseReservation, reserveIdle } from "../src/update/desktop/admission";
+import { releaseReservation, reserveIdle } from "../src/tasks/admission";
 import { fakeCtx, realRun, folderPlugins } from "./helpers";
 
 test("host-issued STOP is one-use and leaves ambiguous completion unsettled", async () => {

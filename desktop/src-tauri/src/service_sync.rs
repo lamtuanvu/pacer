@@ -6,9 +6,10 @@
 use std::path::{Path, PathBuf};
 
 /// Labels of the old updater's recovery jobs. Production labels carry a transaction id.
-/// Takeover recovery jobs (`com.pacer.takeover-recovery.`) are not leftovers: service
-/// takeover is a live flow.
 pub const RECOVERY_PREFIXES: [&str; 1] = ["com.pacer.update."];
+/// Label prefix of the old service takeover's recovery jobs, `<prefix><transaction id>`.
+/// Since ADR 0036 there is no takeover transaction, so these are leftovers too.
+pub const TAKEOVER_RECOVERY_PREFIX: &str = "com.pacer.takeover-recovery.";
 
 /// The recorded owner (ADR 0021) is the desktop app and names this bundle's CLI.
 pub fn owns(pacer_home: &Path, bundled_cli: &Path) -> bool {
@@ -52,8 +53,7 @@ fn on_unmounted_volume(path: &Path) -> bool {
 /// returns true. A record whose CLI still exists belongs to another copy of the app: it is
 /// left alone. So is a record on an external volume that is only unmounted.
 /// A copy that runs translocated or from a read-only volume (`location` is set) never takes
-/// the record: its path does not last, as the service side also refuses
-/// (`native-service-owner.ts`).
+/// the record: its path does not last.
 pub fn reclaim_moved(
     pacer_home: &Path,
     bundled_cli: &Path,
@@ -93,6 +93,41 @@ pub fn recovery_prefixes(pacer_home: &Path) -> Vec<String> {
         .collect();
     prefixes.sort();
     prefixes
+}
+
+/// The old takeover transactions' folder under this `PACER_HOME`.
+pub fn takeover_dir(pacer_home: &Path) -> PathBuf {
+    pacer_home.join("desktop-updates/native/takeover")
+}
+
+/// The recovery job labels of the old takeover transactions recorded under this
+/// `PACER_HOME`. Another pacer home's jobs are never named.
+pub fn takeover_labels(pacer_home: &Path) -> Vec<String> {
+    let mut labels: Vec<String> = std::fs::read_dir(takeover_dir(pacer_home))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+        .filter(|tx| {
+            !tx.is_empty()
+                && tx.len() <= 128
+                && tx.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        })
+        .map(|tx| format!("{TAKEOVER_RECOVERY_PREFIX}{tx}"))
+        .collect();
+    labels.sort();
+    labels
+}
+
+/// The labels in `launchctl list` output that are exactly one of `labels`.
+pub fn loaded_labels(listing: &str, labels: &[String]) -> Vec<String> {
+    listing
+        .lines()
+        .filter_map(|line| line.split('\t').nth(2))
+        .map(str::trim)
+        .filter(|label| labels.iter().any(|wanted| wanted == label))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Recovery job labels in `launchctl list` output (`PID<TAB>Status<TAB>Label` rows).
@@ -167,7 +202,8 @@ fn installation_entry(name: &str) -> bool {
 }
 
 /// What to delete under `PACER_HOME/desktop-updates`: the transaction folders and update
-/// records of the old updater. The admission database and takeover journals stay.
+/// records of the old updater. The admission database stays; the takeover folder is
+/// deleted separately, once its recovery jobs are gone (`takeover_dir`).
 pub fn leftover_paths(pacer_home: &Path) -> Vec<PathBuf> {
     let updates = pacer_home.join("desktop-updates");
     let entries = |dir: &Path| -> Vec<PathBuf> {
@@ -452,7 +488,20 @@ mod tests {
     }
 
     #[test]
-    fn a_takeover_recovery_job_and_its_plist_are_left_alone() {
+    fn takeover_leftovers_are_named_only_for_this_pacer_home() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(takeover_labels(home.path()).is_empty());
+        let takeover = takeover_dir(home.path());
+        std::fs::create_dir_all(takeover.join("desktop-1-99")).unwrap();
+        std::fs::create_dir_all(takeover.join("bad label")).unwrap();
+        let labels = takeover_labels(home.path());
+        assert_eq!(labels, ["com.pacer.takeover-recovery.desktop-1-99"]);
+        let listing = "PID\tStatus\tLabel\n-\t0\tcom.pacer.takeover-recovery.desktop-1-99\n-\t0\tcom.pacer.takeover-recovery.desktop-1-999\n-\t0\tcom.pacer.takeover-recovery.other\n-\t0\tcom.pacer.serve\n";
+        assert_eq!(loaded_labels(listing, &labels), ["com.pacer.takeover-recovery.desktop-1-99"]);
+    }
+
+    #[test]
+    fn the_update_cleanup_alone_leaves_takeover_jobs_to_their_own_step() {
         let listing = "PID\tStatus\tLabel\n-\t0\tcom.pacer.takeover-recovery.tx_9\n812\t0\tcom.pacer.takeover-recovery.running\n";
         assert!(recovery_labels(listing, &RECOVERY_PREFIXES).is_empty());
         let agents = tempfile::tempdir().unwrap();
