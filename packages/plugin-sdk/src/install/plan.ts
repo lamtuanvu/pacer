@@ -184,6 +184,7 @@ export class InstallPlan {
         // The person deleted it; a fresh record entry says pacer wrote this copy.
         this.record.files.splice(this.record.files.indexOf(prior), 1);
         await this.stage(path, () => text, []);
+        this.notes.push(`restored ${path}: it was deleted; disable what installs it to keep it away`);
         return "restored";
       }
       if (sha256(image.text) !== prior.afterHash) {

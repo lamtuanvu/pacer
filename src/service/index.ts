@@ -1,4 +1,4 @@
-import { compiledNativeFixture, verifyNativeFixture } from "../update/desktop/native-fixture";
+import { compiledNativeFixture, verifyNativeFixture } from "./native-fixture";
 import { closeSync, mkdirSync, openSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Ctx } from "../types";

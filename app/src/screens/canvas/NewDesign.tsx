@@ -84,8 +84,9 @@ export function NewDesign({ kind, repos, taken, draft, onDraft, start, onClose, 
   };
   const status = starting ? "Starting the run. Cancel is off until it has started." : off ? `Turn on ${kind.title} to start.` : blank ? "Write a brief to start."
     : !repo ? "Choose a repository to start." : "Opens the canvas when the run has started.";
-  return <Dialog title="New design" close={() => { if (!starting) onClose("cancelled"); }} showClose={false} sheet={narrow}>
+  return <Dialog title="New design" close={() => { if (!starting) onClose("cancelled"); }} showClose={narrow} sheet={narrow} fill={narrow}>
     <form className="cv-enable cv-new" onSubmit={e => void submit(e)} noValidate>
+      <div className="cv-new__body">
       <p className="cv-cap">Starts a design run in this repository. Agents draw the boards on the canvas; you review them there.</p>
       {off && <div className="cv-notice cv-notice--warn" role="alert"><Glyph d={SEVERITY_WORDS.warn.glyph} />
         <span className="cv-notice__text"><strong>Turn on {kind.title} first</strong><span>{kind.title} is off, so no run was started and nothing was created. Your brief is kept.</span>
@@ -115,6 +116,7 @@ export function NewDesign({ kind, repos, taken, draft, onDraft, start, onClose, 
       </div>
       <div className="cv-note" data-design-system=""><span className="cv-label">Design system</span>
         <span>Set up by the run, not chosen here. It links tokens or components your brief points at, or creates a neutral starter. Change it afterwards on the System tab.</span></div>
+      </div>
       <div className="cv-enable__actions cv-new__actions">
         <span className="cv-cap cv-new__status" role="status" aria-live="polite">{status}</span>
         <Button type="button" disabled={starting} onClick={() => onClose("cancelled")}>Cancel</Button>

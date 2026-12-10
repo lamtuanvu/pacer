@@ -18,10 +18,7 @@ import { canvasPreviewRoute } from "./canvas-preview-routes";
 import { canvasReportRoute } from "./canvas-report";
 import { profileDirs, stopScreenshots, sweepProfiles } from "../canvas/screenshot";
 import { resetCaptureBroker } from "../desktop/capture-broker";
-import { configuredNativeServices } from "../update/desktop/native-provider";
-import type { PairedNativeBootstrap } from "../update/desktop/native-paired-bootstrap";
-import { bindDesktopUpdateRuntime, createDesktopUpdateRuntime } from "../update/desktop/service";
-import { reconcileAdmissionSync } from "../update/desktop/admission";
+import { reconcileAdmissionSync, releaseStaleReservation } from "../tasks/admission";
 import { resumeAtStart, selfCommand, superviseTasks } from "../tasks/api";
 import type { SpawnRunner } from "../tasks/api";
 import { reconcileTaskJson } from "../tasks/store";
@@ -32,7 +29,7 @@ import { shutdownPlugins } from "../plugins";
 import { heldOwnerKey } from "../plugins/host-bridge";
 import { triggerHandover } from "../tasks/handover-service";
 import { recoverFixtureHandover } from "../service/upgrade";
-import { compiledNativeFixture } from "../update/desktop/native-fixture";
+import { compiledNativeFixture } from "../service/native-fixture";
 import { recoverJobs, registerJobDaemon } from "../jobs/registry";
 import { randomBytes } from "node:crypto";
 import { checkSession, safeEqual } from "./app-auth";
@@ -81,7 +78,7 @@ export function ensureToken(ctx: Ctx): string {
 
 /** Localhost-only, token-protected API for versioned client protocols. */
 export function startServer(
-  getCtx: () => Ctx, opts: { internal?: { token: string }; pairedNative?: PairedNativeBootstrap; port?: number; supervisionWorker?: boolean; backgroundWorker?: boolean; listener?: false; sseIntervalMs?: number; tailMs?: number; pumpMs?: number; opDeps?: OpDeps; bgMonitorMs?: number; bgSilenceTicks?: number; bgStopGraceMs?: number; bgHeartbeatMs?: number; bgUsageMs?: number } = {},
+  getCtx: () => Ctx, opts: { internal?: { token: string }; port?: number; supervisionWorker?: boolean; backgroundWorker?: boolean; listener?: false; sseIntervalMs?: number; tailMs?: number; pumpMs?: number; opDeps?: OpDeps; bgMonitorMs?: number; bgSilenceTicks?: number; bgStopGraceMs?: number; bgHeartbeatMs?: number; bgUsageMs?: number } = {},
 ): { port: number; token: string; backgroundWorker: () => Worker | undefined; stop: () => Promise<void> } {
   const initialCtx = getCtx();
   const bg = !!opts.backgroundWorker;
@@ -94,6 +91,12 @@ export function startServer(
   try { removeLegacyUsageStore(initialCtx); } catch { /* retried at the next start */ }
   try { pruneLedger({ ...initialCtx, now: Date.now() / 1000 }); } catch { /* A missing strategy on a brand-new home is fine; the first edit seeds accounts. */ }
   const token = ensureToken(initialCtx);
+  // No desktop updater reserves maintenance any more (ADR 0034): a reservation an older updater
+  // left would refuse all new work, so it is released before anything starts.
+  try {
+    const held = releaseStaleReservation(initialCtx);
+    if (held) console.error(`pacer: released desktop update reservation ${held} left by an older updater`);
+  } catch { console.error("pacer: could not release a leftover desktop update reservation; run pacer doctor"); }
   reconcileAdmissionSync(initialCtx);
   // Ensure dispatch + workflow schemas before core-ready / listeners: recoverOrphanTurns
   // is fire-and-forget and yields first, so a concurrent snapshot of tasks.db otherwise
@@ -123,13 +126,6 @@ export function startServer(
     for (const result of results) if (result.state === "conflict" || result.state === "failed")
       console.error(`pacer: integration ${result.target}: ${result.detail}. ${result.hint}`);
   }).catch(() => console.error("pacer: integration refresh failed; run pacer doctor for recovery guidance"));
-  const nativeServices = opts.opDeps?.desktopUpdates ? null : configuredNativeServices(getCtx,opts.port??Number(initialCtx.env.PACER_PORT??DEFAULT_PORT),opts.pairedNative?.shutdown ?? (()=>{
-
-    stop();setImmediate(()=>process.exit(0));
-  }), opts.pairedNative);
-  nativeServices?.native.listen();
-  const desktopUpdates = opts.opDeps?.desktopUpdates ?? createDesktopUpdateRuntime(getCtx,nativeServices??{});
-  const unbindDesktopUpdates = bindDesktopUpdateRuntime(initialCtx, desktopUpdates);
   const tailMs = opts.tailMs;
   const pumpMs = opts.pumpMs ?? 15_000;
   let snapshot = currentSnapshot(initialCtx);
@@ -826,7 +822,7 @@ export function startServer(
       return new Response("not found\n", { status: 404 });
     },
   }); } catch (error) {
-    stopped = true; nativeServices?.native.stop(); unbindDesktopUpdates(); clearTimeout(scheduled);
+    stopped = true; clearTimeout(scheduled);
     for (const watcher of watchers) watcher.close();
     throw error;
   }
@@ -840,13 +836,12 @@ export function startServer(
       publicPort = listener.port;
     }
   } catch (error) {
-    stopped = true; nativeServices?.native.stop(); unbindDesktopUpdates(); clearTimeout(scheduled);
+    stopped = true; clearTimeout(scheduled);
     readCache.stop();
     for (const watcher of watchers) watcher.close();
     server.stop(true);
     throw error;
   }
-  void desktopUpdates.start().catch(() => { console.error("pacer: desktop update startup requires recovery"); });
   const history = startTaskHistory(initialCtx);
   const unregisterJobs = registerJobDaemon(initialCtx);
   const listening = [server.port!, publicPort, opts.port ?? 0];
@@ -1111,9 +1106,6 @@ export function startServer(
   let stopPromise: Promise<void> | undefined;
   return { port: publicPort, token, stop: () => {
     if (stopPromise) return stopPromise;
-    nativeServices?.native.stop();
-    desktopUpdates.stop();
-    unbindDesktopUpdates();
     listener?.stop();
     readCache.stop();
     unregisterJobs();

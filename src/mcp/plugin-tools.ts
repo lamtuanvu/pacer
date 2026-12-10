@@ -15,7 +15,9 @@ type Handler = (request: unknown, extra: { signal: AbortSignal }) => Promise<Rec
 
 async function listed(ctx: Ctx, signal: AbortSignal): Promise<{ name: string; description: string; inputSchema: unknown }[]> {
   try {
-    const { tools } = await callPluginOp<{ tools: ListedTool[] }>(ctx, "plugin.tool.list", {}, AbortSignal.any([signal, AbortSignal.timeout(LIST_TIMEOUT_MS)]));
+    // The whole wait, the service probe included: a service busy for more than the default 300 ms probe would leave the
+    // session without plugin tools, and a harness that lists once would never see them.
+    const { tools } = await callPluginOp<{ tools: ListedTool[] }>(ctx, "plugin.tool.list", {}, AbortSignal.any([signal, AbortSignal.timeout(LIST_TIMEOUT_MS)]), LIST_TIMEOUT_MS);
     return tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
   } catch {
     // No service, an older one, or a caller it refuses: the session has pacer's own tools only.

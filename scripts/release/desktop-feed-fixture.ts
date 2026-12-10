@@ -3,10 +3,10 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { buildDesktopFeed, DESKTOP_ARCHES, DESKTOP_FEED_FILE, DESKTOP_FEED_FILE_2, desktopAssetName, desktopDiskImageName, digest, publishDesktopRelease, type DesktopChannel, type DesktopReleaseOptions } from "./desktop-feed";
+import { buildDesktopFeed, DESKTOP_ARCHES, DESKTOP_FEED_FILE, FROZEN_DESKTOP_FEED_FILE, desktopAssetName, desktopDiskImageName, digest, publishDesktopRelease, type DesktopChannel, type DesktopReleaseOptions } from "./desktop-feed";
 import { localFixturePublisher } from "./desktop-publisher";
 import { localFeedFilePublisher } from "./cli-feed";
-import { FIXTURE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
+import { FIXTURE_IDENTIFIERS } from "../../src/install/bundle-identity";
 
 export async function fixtureFeedDryRun(root: string) {
   root = resolve(root);
@@ -31,7 +31,7 @@ export async function fixtureFeedDryRun(root: string) {
     async function prepare(dir: string, version: string, channel: DesktopChannel) {
       writeFileSync(join(dir, `desktop-release-${version}.json`), JSON.stringify({ schema: 1, version, notes: "Explicit local release fixture; not an installable app", pub_date: "2026-10-19T00:00:00Z" }));
       for (const arch of DESKTOP_ARCHES) {
-        const metadata = { schema: 1, version, arch, bundleId: FIXTURE_IDENTIFIERS.desktop, protocolMajors: [3], admissionProtocol: 1, nativeTransportAbi: 1, rollbackCompatible: true, fixture: true };
+        const metadata = { schema: 1, version, arch, bundleId: FIXTURE_IDENTIFIERS.desktop, protocolMajors: [3], admissionProtocol: 1, rollbackCompatible: true, fixture: true };
         const artifact = join(dir, desktopAssetName(version, arch, channel));
         // Build an explicit data fixture archive. No native manager or executable is represented as exercised.
         const archive = new Bun.Archive({ "pacer.app/Contents/Resources/pacer-release.json": JSON.stringify(metadata), "FIXTURE-ONLY.txt": "Data-only release fixture; never install" }, { compress: "gzip" });
@@ -56,26 +56,26 @@ export async function fixtureFeedDryRun(root: string) {
     await publishDesktopRelease(release, version, publisher, options);
     if ((await publisher.readFeed()).head !== first.head) throw Error("Fixture retry changed feed");
     const feed = await buildDesktopFeed(release, version, options);
-    writeFileSync(join(root, "stable.json"), feed);
-    // Nightly pass: the same local feed repository gains nightly.json and keeps stable.json byte for byte.
+    writeFileSync(join(root, DESKTOP_FEED_FILE.stable), feed);
+    // Nightly pass: the same local feed repository gains nightly-2.json and keeps stable-2.json byte for byte.
     await prepare(nightlyRelease, nightlyVersion, "nightly");
     const nightlyPublisher = await localFixturePublisher(join(root, "local"), nightlyVersion, "nightly");
     await publishDesktopRelease(nightlyRelease, nightlyVersion, nightlyPublisher, options, "nightly");
     const nightlyFirst = await nightlyPublisher.readFeed();
     await publishDesktopRelease(nightlyRelease, nightlyVersion, nightlyPublisher, options, "nightly");
     if ((await nightlyPublisher.readFeed()).head !== nightlyFirst.head) throw Error("Fixture nightly retry changed feed");
-    if ((await publisher.readFeed()).feed !== feed) throw Error("Fixture nightly promotion changed stable.json");
+    if ((await publisher.readFeed()).feed !== feed) throw Error("Fixture nightly promotion changed stable-2.json");
     const nightlyFeed = await buildDesktopFeed(nightlyRelease, nightlyVersion, options, "nightly");
     if (nightlyFirst.feed !== nightlyFeed) throw Error("Fixture nightly feed mismatch");
-    writeFileSync(join(root, "nightly.json"), nightlyFeed);
-    // Read both second-generation feeds back from the feed repository (ADR 0034).
+    writeFileSync(join(root, DESKTOP_FEED_FILE.nightly), nightlyFeed);
+    // The release writes only the app updater's feeds (ADR 0034); the first-generation ones stay frozen.
     const repository = localFeedFilePublisher(join(root, "local", "feed.git"));
     for (const channel of ["stable", "nightly"] as const) {
-      const file = DESKTOP_FEED_FILE_2[channel], mirrored = (await repository.readFile(file)).text;
-      if (mirrored === null || mirrored !== (await repository.readFile(DESKTOP_FEED_FILE[channel])).text) throw Error(`Fixture ${file} differs from ${DESKTOP_FEED_FILE[channel]}`);
-      writeFileSync(join(root, file), mirrored);
+      const written = (await repository.readFile(DESKTOP_FEED_FILE[channel])).text;
+      if (written !== (channel === "stable" ? feed : nightlyFeed)) throw Error(`Fixture ${DESKTOP_FEED_FILE[channel]} differs from the published feed`);
+      if ((await repository.readFile(FROZEN_DESKTOP_FEED_FILE[channel])).text !== null) throw Error(`Fixture wrote the frozen ${FROZEN_DESKTOP_FEED_FILE[channel]}`);
     }
-    const report = { mode: "fixture", signatures, immutableRetry: "PASS", cas: "PASS", nightly: "PASS", secondGeneration: "PASS", feedSha256: digest(Buffer.from(feed)), feeds: Object.fromEntries([...Object.values(DESKTOP_FEED_FILE), ...Object.values(DESKTOP_FEED_FILE_2)].map(name => [name, digest(readFileSync(join(root, name)))])), production: "UNVERIFIED", native: "UNVERIFIED", detail: "Real Tauri signatures and local Git CAS; data-only archives and disk images, no Apple signing/notarization/native installation or remote publication" };
+    const report = { mode: "fixture", signatures, immutableRetry: "PASS", cas: "PASS", nightly: "PASS", frozenFirstGeneration: "PASS", feedSha256: digest(Buffer.from(feed)), feeds: Object.fromEntries(Object.values(DESKTOP_FEED_FILE).map(name => [name, digest(readFileSync(join(root, name)))])), production: "UNVERIFIED", native: "UNVERIFIED", detail: "Real Tauri signatures and local Git CAS; data-only archives and disk images, no Apple signing/notarization/native installation or remote publication" };
     writeFileSync(join(root, "report.json"), JSON.stringify(report, null, 2) + "\n");
     return report;
   } finally { rmSync(privateDir, { recursive: true, force: true }); }

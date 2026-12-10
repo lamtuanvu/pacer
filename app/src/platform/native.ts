@@ -53,6 +53,8 @@ export type DesktopUpdateConnection = {
   /** Present only when `reason` is "connection"; absent from older desktops. */
   error?: "unavailable" | "invalid" | "io" | "busy" | "timeout" | "interrupted" | "recovery-failed";
   terminalCommandDifferent?: boolean;
+  /** A failed move of the service to the app, while the app keeps using the current one. */
+  serviceMove?: { title: string; reason: string; detail: string; reinstall: boolean };
 };
 const KNOWN_REASONS = ["service-identity", "service-takeover", "handshake", "connection"];
 const KNOWN_ERRORS = ["unavailable", "invalid", "io", "busy", "timeout", "interrupted", "recovery-failed"];
@@ -61,6 +63,12 @@ export async function openDesktopTakeover(host: DesktopHost = desktopHost()): Pr
   const invoke = host.__TAURI__?.core?.invoke;
   if (!invoke) throw Error("Desktop takeover unavailable");
   await invoke("takeover_open");
+}
+/** "Try again" for a failed move of the service to the app. */
+export async function retryServiceMove(host: DesktopHost = desktopHost()): Promise<void> {
+  const invoke = host.__TAURI__?.core?.invoke;
+  if (!invoke) throw Error("Service move unavailable");
+  await invoke("service_move_retry");
 }
 /** Read-only native diagnostics; a service snapshot cannot establish shell authority. */
 export async function readDesktopUpdateConnection(host: DesktopHost = desktopHost()): Promise<DesktopUpdateConnection | null> {
@@ -79,6 +87,10 @@ export async function readDesktopUpdateConnection(host: DesktopHost = desktopHos
   };
   if (value.reason === "connection" && KNOWN_ERRORS.includes(value.error as string)) result.error = value.error as DesktopUpdateConnection["error"];
   if (value.terminalCommandDifferent !== undefined) result.terminalCommandDifferent = value.terminalCommandDifferent as boolean;
+  const move = value.serviceMove as Record<string, unknown> | undefined;
+  if (move && typeof move.title === "string" && typeof move.reason === "string" && typeof move.detail === "string" && typeof move.reinstall === "boolean") {
+    result.serviceMove = { title: move.title, reason: move.reason, detail: move.detail, reinstall: move.reinstall };
+  }
   return result;
 }
 

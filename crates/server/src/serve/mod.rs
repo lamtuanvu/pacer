@@ -19,21 +19,7 @@ mod log_sse;
 #[cfg(test)]
 #[path = "tests/log_sse.rs"]
 mod log_sse_tests;
-#[cfg(target_os = "macos")]
-mod native_bootstrap;
-#[cfg(target_os = "macos")]
-pub mod native_bundle;
-#[cfg(target_os = "macos")]
-pub mod native_context;
-#[cfg(target_os = "macos")]
-mod native_helper;
-#[cfg(target_os = "macos")]
-mod native_helper_diagnostics;
 pub mod native_host;
-#[cfg(target_os = "macos")]
-pub mod native_listener;
-#[cfg(target_os = "macos")]
-pub mod native_trust;
 pub mod proxy;
 mod session_ws;
 #[cfg(test)]
@@ -941,25 +927,16 @@ pub async fn run_serve(
     };
     // Native operations and the core must observe the same configuration environment.
     ctx.env = env.clone();
-    // Runtime environment cannot turn a generic front door into a native owner.
+    // An inherited bootstrap claim from the removed native pairing never reaches Core.
     env.remove("PACER_INTERNAL_NATIVE_BOOTSTRAP");
     // The owner's credential reaches the Core child alone, on its stdin.
     let owner_key = native_host.as_ref().map(native_host::Guard::owner_key);
-    #[cfg(target_os = "macos")]
-    let native =
-        native_context::NativeContext::prepare(&ctx.pacer_home, port, &core, _version, &_argv)?;
-    #[cfg(target_os = "macos")]
-    let _native_socket_watch = native.as_ref().map(|native| native.spawn_socket_watch());
     if std::env::var("PACER_SERVE_ANNOUNCE").as_deref() == Ok("1") {
         println!("{}", serde_json::json!({"port":port}));
     }
     crate::core_process::record_serve(&env);
-    #[cfg(target_os = "macos")]
-    let core = Arc::new(match &native {
-        Some(native) => core_child::CoreChild::spawn_native(core, env, owner_key, native.clone()),
-        None => core_child::CoreChild::spawn(core, env, owner_key),
-    });
-    #[cfg(not(target_os = "macos"))]
+    // Signed and unsigned front doors start Core the same way (ADR 0036): no paired
+    // native startup, whatever the compiled signing pins or bundle metadata say.
     let core = Arc::new(core_child::CoreChild::spawn(core, env, owner_key));
     if let Some(host) = &native_host {
         let core = core.clone();
@@ -1008,16 +985,7 @@ pub async fn run_serve(
             })
             .await
     });
-    #[cfg(target_os = "macos")]
-    let native_shutdown = async {
-        match &native {
-            Some(native) => native.shutdown_requested().await,
-            None => std::future::pending::<()>().await,
-        }
-    };
-    #[cfg(not(target_os = "macos"))]
-    let native_shutdown = std::future::pending::<()>();
-    tokio::select! { _ = shutdown_signal() => {}, _ = native_shutdown => {} }
+    shutdown_signal().await;
     let _ = stop.send(());
     // Stop long-lived SSE/WebSocket connections as well as accepting new ones.
     server.abort();

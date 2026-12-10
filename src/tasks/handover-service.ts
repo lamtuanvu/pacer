@@ -1,5 +1,5 @@
 import { compareVersions, currentVersion } from "../update/version";
-import { signalSameProcess, type ProcessIdentity } from "../update/desktop/process-identity";
+import { signalSameProcess, type ProcessIdentity } from "./process-identity";
 import { runningWork, workCounts } from "../service/running-work";
 import { listTasksWhere, readTask, updateTask } from "./store";
 import { HANDOVER_PROTOCOL, HANDOVER_SIGNAL } from "./handover";
@@ -7,7 +7,11 @@ import type { TaskRecord } from "./types";
 import type { Ctx } from "../types";
 
 export interface HandoverReport { pacer: string; tasks: number; sessions: number; handedOver: number; keptOnPreviousRunner: number; summary: string; signalled?: number }
-export interface HandoverDeps { waitMs?: number; pollMs?: number; signal?: (identity: ProcessIdentity, signal: NodeJS.Signals) => boolean; sleep?: (ms: number) => Promise<void> }
+export interface HandoverDeps {
+  waitMs?: number; pollMs?: number; signal?: (identity: ProcessIdentity, signal: NodeJS.Signals) => boolean; sleep?: (ms: number) => Promise<void>;
+  /** The summary's opening sentence, chosen by the caller as `restartAroundWork` does. Defaults to an update. */
+  prefix?: (version: string) => string;
+}
 
 const MAX_WAIT_MS = 60_000;
 const olderThan = (version: string, current: string) => { try { return compareVersions(version, current) < 0; } catch { return false; } };
@@ -55,7 +59,8 @@ export async function triggerHandover(ctx: Ctx, deps: HandoverDeps = {}): Promis
   const counts = workCounts(work);
   const kept = work.tasks.filter(t => t.older && !committed.has(t.taskId)).length;
   const report = { pacer: current, tasks: counts.tasks, sessions: counts.sessions, handedOver: committed.size, keptOnPreviousRunner: kept, signalled: signalled.size };
-  return { ...report, summary: upgradeSummary(`Updated to v${current}.`, report) };
+  const prefix = deps.prefix ?? (version => `Updated to v${version}.`);
+  return { ...report, summary: upgradeSummary(prefix(current), report) };
 }
 
 let inflight: Promise<HandoverReport> | null = null;

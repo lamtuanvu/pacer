@@ -4,7 +4,7 @@ import { useEffect, useState } from "preact/hooks";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";
 import { Checkbox } from "../../ds/Controls";
-import type { Finding } from "../../../../src/canvas/finding-rows";
+import { groupFindings, type Finding } from "../../../../src/canvas/finding-rows";
 import type { SystemView } from "../../data/canvas";
 import { PanelTabs } from "../../ds/PanelTabs";
 import { SelectableRow } from "../../ds/Patterns";
@@ -170,7 +170,8 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
   /** Branches of this project's run that failed and wrote no board. */
   failed?: FailedRow[];
   /** A kind is on but this project names none it serves: the panel says checks do not apply. */
-  checksNote?: boolean;
+  /** Why no checks show: the project names no kind a check plugin serves, or its canvas.json cannot be read so its kind is unknown. */
+  checksNote?: "kind" | "unreadable";
   /** The findings made for the selected board's current content. */
   findings: Finding[];
   findingsError: string | null;
@@ -186,7 +187,7 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
   // The strip's order is the board's: Boards, Findings, System, Build, Revisions, Comments. When the panel is narrower than the tabs, the
   // selected tab stays, then Boards, Findings, System and Revisions, then Build, then Comments (`keep`): at 320 px with Build open, Revisions waits in "+N".
   const tabs = [{ id: "boards", label: "Boards", keep: 0, badge: boards.length, badgeLabel: ["board", "boards"] as const },
-    ...(design ? [{ id: "findings", label: "Findings", keep: 1, badge: findings.length, badgeLabel: ["finding", "findings"] as const }, { id: "system", label: "System", keep: 2 }] : []),
+    ...(design ? [{ id: "findings", label: "Findings", keep: 1, badge: groupFindings(findings).length, badgeLabel: ["finding", "findings"] as const }, { id: "system", label: "System", keep: 2 }] : []),
     ...(design && build ? [{ id: "build", label: "Build", keep: 4 }] : []),
     { id: "revisions", label: "Revisions", keep: 3 },
     ...(comments.enabled ? [{ id: "comments", label: "Comments", keep: 5, badge: comments.threads.filter(t => t.state !== "resolved").length, badgeLabel: ["open comment", "open comments"] as const }] : [])];
@@ -196,7 +197,7 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
     {tab === "boards"
       ? panel("boards", <>
         <BoardList boards={boards} sections={sections} selected={key} onSelect={onSelect} failed={failed} />
-        {checksNote && <p className="cv-cap cv-pad" data-checks-note="">Checks don't apply to this project. Its canvas.json names no kind that a check plugin serves.</p>}
+        {checksNote && <p className="cv-cap cv-pad" data-checks-note="">{checksNote === "unreadable" ? "Checks can't run: this project's canvas.json can't be read, so its kind is unknown. They return once the file is valid." : "Checks don't apply to this project. Its canvas.json names no kind that a check plugin serves."}</p>}
         {selected && <SelectedBoard board={selected} revisions={revisions} findings={findings} onStatus={onStatus} onShowRevisions={() => onTab("revisions")} busy={busy} status={status} />}
       </>)
       : tab === "findings" && design ? panel("findings", selected && key

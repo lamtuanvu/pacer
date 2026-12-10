@@ -911,8 +911,9 @@ test("OTA CLI requires explicit scoped options and never accepts arbitrary comma
 });
 
 
-test("OTA-only options are rejected before up can create a sandbox", async () => {
-  await expect(main(["up", "--id", "../escape", "--from-app", "/outside"])).rejects.toThrow("OTA options");
+test("app-update build options are rejected before up can create a sandbox", async () => {
+  await expect(main(["up", "--id", "../escape", "--cargo-target-dir", "/outside"])).rejects.toThrow("only valid for app-update build");
+  await expect(main(["ota", "build", "--id", "x"])).rejects.toThrow();
 });
 
 

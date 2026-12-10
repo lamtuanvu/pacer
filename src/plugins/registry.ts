@@ -84,7 +84,7 @@ import { consumeConfiguredHostBinaryCheck, validateConfiguredHostBinaryCheck, ty
 import { consumeConfiguredHostRuntimeProbe, validateConfiguredHostRuntimeProbe, type ConfiguredHostRuntimeProbeGrant } from "./host-runtime-probe-issuer";
 import { consumeConfiguredHostBinaryUpload, validateConfiguredHostBinaryUpload, validateConfiguredHostBinaryUploadState, type ConfiguredHostBinaryUploadGrant } from "./host-binary-upload-issuer";
 import { consumeConfiguredHostStart, validateConfiguredHostStart, validateConfiguredHostStartState, type ConfiguredHostStartGrant } from "./host-start-issuer";
-import { beginWorkSync, finishWorkSync } from "../update/desktop/admission";
+import { beginWorkSync, finishWorkSync } from "../tasks/admission";
 import { z } from "zod";
 
 const HOST_CHECK_ISSUER = Symbol("host-check-issuer");

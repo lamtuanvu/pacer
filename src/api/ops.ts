@@ -33,7 +33,6 @@ import { desktopUpdateOps } from "./ops-desktop-update";
 import { desktopReconciliationOps } from "./ops-desktop-reconciliation";
 import { captureBroker } from "../desktop/capture-broker";
 import { desktopOps } from "./ops-desktop";
-import type { DesktopUpdateRuntime } from "../update/desktop/service";
 import { resolvePolicyRepoInput } from "../core/project-policy";
 import * as projectStrategies from "../core/project-strategies";
 import { pruneTasks, restoreTask } from "../tasks/retention";
@@ -115,7 +114,6 @@ export interface OpDeps {
   /** Set only by the running service for a request it answers. It holds the one plugin host that plugin tools run on. */
   inService?: true;
   usageRefreshDone?: () => Promise<void>;
-  desktopUpdates?: DesktopUpdateRuntime;
   onboardingRoute?: import("../onboarding/try").TryDeps["route"];
   snapshotProbe?: boolean;
   terminalPresetsOnly?: boolean;
@@ -447,14 +445,13 @@ export const OPS: Record<string, OpDef> = {
     return { held };
   } }),
   "service.handover": op({ description: "After an upgrade, ask older runners to hand their live attempts to this service's version. Waits up to wait_s seconds (default and maximum 60) and returns counts. Owner-only; refused for delegated callers.", params: z.object({wait_s: z.number().int().min(0).max(60).optional()}), handler: async (ctx, p) => {
-    // While a desktop update can still roll back, or any reservation still refuses new work, signal
-    // nothing: the update's commit (after release) or the caller's next try hands over (ADR 2026-11-25).
-    if ((await import("../update/desktop/store")).desktopTransactionOpen(ctx) || (await import("../update/desktop/admission")).admissionReserved(ctx)) {
+    // While a reservation still refuses new work, signal nothing: the caller's next try hands over.
+    if ((await import("../tasks/admission")).admissionReserved(ctx)) {
       const w = await runningWork(ctx), c = workCounts(w);
       return {pacer: w.pacer, tasks: c.tasks, sessions: c.sessions, handed_over: 0, kept_on_previous_runner: 0, deferred: true,
         summary: "A desktop update is still finishing; running work hands over when it commits."};
     }
-    const fixture = (await import("../update/desktop/native-fixture")).compiledNativeFixture();
+    const fixture = (await import("../service/native-fixture")).compiledNativeFixture();
     const r = await (await import("../service/upgrade")).recoverFixtureHandover(ctx.pacerHome, fixture,
       () => sharedHandover(() => triggerHandover(ctx, {waitMs: (p.wait_s ?? 60) * 1000})));
     return {pacer: r.pacer, tasks: r.tasks, sessions: r.sessions, handed_over: r.handedOver, kept_on_previous_runner: r.keptOnPreviousRunner, summary: r.summary};
@@ -708,7 +705,7 @@ export const OPS: Record<string, OpDef> = {
   "apps.remove": op({ description: "Remove pacer's own integration from a host app. Never touches other plugins. Concurrent removes are arbitrated by Orca; pacer keeps no state of its own for them.", params: z.object({ id: z.string().min(1).max(64) }), handler: (ctx, p) => apps.removeApp(ctx, p.id) }),
 
   "plugin.list": op({ description: "Discovered plugins with state, capabilities, grants and pid; starts nothing.", params: z.object({}), handler: ctx => plugins.list(ctx) }),
-  "plugin.enable": op({ description: "Enable a plugin. An installed plugin without a matching grant returns needs_grant with its capability set (and any UI surfaces or contributed workflow, tool, command and skill names) until called with grant: true.", params: z.object({ id: pluginId, grant: z.boolean().optional() }), handler: (ctx, p) => mutation(ctx, "plugins", () => plugins.enable(ctx, p.id, p.grant ?? false)) }),
+  "plugin.enable": op({ description: "Enable a plugin. An installed plugin without a matching grant returns needs_grant with its capability set (and any UI surfaces or contributed workflow, tool, command and skill names) until called with grant: true. A bundled plugin that is off by default returns not_allowed: it is turned on with its canvas kind (canvas.kind.enable). A plugin whose manifest is refused returns plugin_refused.", params: z.object({ id: pluginId, grant: z.boolean().optional() }), handler: (ctx, p) => mutation(ctx, "plugins", () => plugins.enable(ctx, p.id, p.grant ?? false)) }),
   "plugin.disable": op({ description: "Stop a plugin and record it as disabled.", params: z.object({ id: pluginId }), handler: (ctx, p) => mutation(ctx, "plugins", () => plugins.disable(ctx, p.id)) }),
   "plugin.remove": op({ description: "Disable an installed plugin, delete its folder and forget its grant. Bundled plugins return not_allowed.", params: z.object({ id: pluginId }), handler: (ctx, p) => mutation(ctx, "plugins", () => plugins.remove(ctx, p.id)) }),
   "plugin.doctor": op({ description: "Start enabled plugins if idle and ping each with a 5 s deadline; report protocol versions, served extension points, restarts and errors.", params: z.object({ id: pluginId.optional() }), handler: (ctx, p) => plugins.doctor(ctx, p.id) }),

@@ -55,7 +55,7 @@ export type ServiceNotifiers = { os: PresenterRef | null; terminal: PresenterRef
 export interface ServiceInfo { projectStrategyError?: string; version: string; protocol: string; pid: number; startedAt: number; starting?: true; waiting?: import("../../core/path-probe").Waiting; /** Additive; absent on older snapshots and fixtures. Production always sets it. */ notifiers?: ServiceNotifiers; notifier: PresenterRef | null }
 export interface ReadModelFields {
  policy: import("../../view-model/words").PolicySummary;
- desktopUpdates?: import("../../update/desktop/types").UpdateStatus[];
+ desktopUpdates?: import("../../update/desktop-status").UpdateStatus[];
  pause: PauseState | null; attention: AttentionItem[]; service: ServiceInfo; planner: PlannerMeter | null; counts: Counts; today: Today;
  machine: MachineCapacity;
  executors: ExecutorRow[]; accounts: AccountSummary[]; hosts: HostSummary[]; repos: RepoRef[]; setup: SetupSummary;

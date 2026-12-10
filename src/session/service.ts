@@ -1,4 +1,4 @@
-import { beginWorkSync, bindOrcaWorkSync, finishOrcaWorkSync, finishWorkSync, withWork } from "../update/desktop/admission";
+import { beginWorkSync, bindOrcaWorkSync, finishOrcaWorkSync, finishWorkSync, withWork } from "../tasks/admission";
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ctx } from '../types';

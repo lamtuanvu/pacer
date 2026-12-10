@@ -17,7 +17,7 @@ import { agentChecksPending, superviseAgentSessionChecks, stopAgentSessionChecks
 import { activeAgentSessions } from "../session/agents-state";
 import { dispatchDatabase } from "../dispatch/store";
 import { revokeEnforcementTokens } from "../dispatch/enforcement-token";
-import { beginWorkSync, describeWorkSync, finishWorkSync, validatePendingWorkSync, markLaunchStartedSync, finishUnlaunchedWorkSync } from "../update/desktop/admission";
+import { beginWorkSync, describeWorkSync, finishWorkSync, validatePendingWorkSync, markLaunchStartedSync, finishUnlaunchedWorkSync } from "./admission";
 import { requirePolicyIdentity } from "../core/project-policy";
 import { readProjectStrategies } from "../config/project-strategies";
 import { resolveProjectSelection, type ProjectSelection } from "../engine/project-routing";

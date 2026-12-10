@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { serviceCli } from "../src/service/cli";
 import { plist, servicePath, type ServiceDeps } from "../src/service";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
-import { processIdentity } from "../src/update/desktop/process-identity";
+import { processIdentity } from "../src/tasks/process-identity";
 import { terminalChildBelongsToHost } from "../src/service/running-work";
 import { fakeCtx, tmpDir, waitPid } from "./helpers";
 

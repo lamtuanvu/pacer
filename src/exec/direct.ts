@@ -36,7 +36,7 @@ import { issueConfiguredHostReadFrom } from "../plugins/host-read-from-issuer";
 import { issueConfiguredHostAttemptPreflight } from "../plugins/host-attempt-preflight-issuer";
 import { headlessTurnPath, launchFor, launchModeFor, providerEnv, taskLaunchChoice, resumeHeadlessFor, resumeLaunchFor, type Launch, type LaunchModeChoice } from "./launch";
 import { deliberatelyPaused, pausedForUpdate, pauseHeld, RESUME_NOTE, runChild } from "../tasks/pause";
-import { processIdentity } from "../update/desktop/process-identity";
+import { processIdentity } from "../tasks/process-identity";
 import { planOrchestratorLaunch } from "./orchestrator-launch";
 import { nativeResumeRejected, sessionResumeRejected } from "../workflow/planner-session";
 import { claimTurnMessages, renderReplayThread, renderTurnPrompt } from "../messaging/turns";

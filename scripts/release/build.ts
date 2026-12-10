@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { randomUUID } from "node:crypto";
-import { validSignerPins, type SignerPins } from "../../src/update/desktop/signer-requirement";
+import { validSignerPins, type SignerPins } from "../../src/update/signer-requirement";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {

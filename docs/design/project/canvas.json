@@ -508,6 +508,13 @@
       "h": 680,
       "title": "Assistant v2 · 5 · Composer: / commands and @ mentions"
     },
+    "CanvasPhone.dc.html": {
+      "h": 1840,
+      "title": "29i · Canvas on a phone: toolbar, View menu, board headers, Build and New design sheets",
+      "w": 1660,
+      "x": 0,
+      "y": 35500
+    },
     "CanvasNewDesign.dc.html": {
       "h": 12700,
       "title": "29h · Canvas new design: start form, run strip, run view link",
@@ -695,6 +702,7 @@
     "CanvasSystem.dc.html",
     "CanvasEnable.dc.html",
     "CanvasNewDesign.dc.html",
+    "CanvasPhone.dc.html",
     "CanvasVerify.dc.html",
     "AssistantSheet2.dc.html",
     "AssistantFull.dc.html",

@@ -6,7 +6,7 @@ import { readTask, taskDatabase, updateTask } from '../tasks/store';
 import { TERMINAL_STATES } from '../tasks/types';
 import { persistTaskDiff } from '../tasks/diff';
 import { verifyRepo } from '../exec/verify';
-import { withWork } from '../update/desktop/admission';
+import { withWork } from '../tasks/admission';
 import { startRun, readRun, readOutput, stopRun } from '../supervisor/run';
 import type { ExecSpec, ExecResult } from '../exec/process';
 import { activeAgentSessions, workspaceBusy, canonical, withSessionStore } from './agents-state';

@@ -53,7 +53,5 @@ test('a legacy service names its version but keeps the same finish-work and owne
   expect(html).toContain('installation documentation');
   expect(html).not.toContain('<button');
   expect(renderToString(<ServiceBuildGuidance diagnostic="legacy" connected serviceVersion={null}/>)).not.toContain('()');
-  const own = renderToString(<ServiceBuildGuidance diagnostic="legacy" connected appUpdates/>);
-  expect(own).toContain('pause and resume');
-  expect(own).not.toContain('older updater');
+
 });

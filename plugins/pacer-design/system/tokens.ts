@@ -148,6 +148,19 @@ export function parseTokens(json: unknown): TokenSet {
   return tokens;
 }
 
+/** The `size` group of a tokens file (component lengths, as `serializeTokens` writes them), so a system read back keeps them. */
+export function parseSizes(json: unknown): Sizes {
+  const all = new Map<string, Raw>();
+  collect(json, [], all);
+  const sizes: Sizes = Object.create(null);
+  for (const [path, raw] of all) {
+    const [group, ...rest] = path.split(".") as [string, ...string[]];
+    if (group !== "size" || !rest.length) continue;
+    sizes[rest.join(".")] = safeValue(resolveValue(raw.value, all, path, false), path);
+  }
+  return sizes;
+}
+
 const sorted = <T>(record: Record<string, T>): [string, T][] => Object.entries(record).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 const px = (n: number) => `${n}px`;
 

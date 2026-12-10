@@ -6,7 +6,7 @@
  * to prove that what this service reports stays usable in apps released before the app updated
  * itself (ADR 0034, API-2). Do not edit it to follow later view-model changes.
  */
-import type { UpdateStatus } from "../../../src/update/desktop/types";
+import type { UpdateStatus } from "../../../src/update/desktop-status";
 import type { Status } from "../../../src/view-model/words";
 
 export type DesktopAction = Exclude<UpdateStatus["actions"][number], "retry">;
