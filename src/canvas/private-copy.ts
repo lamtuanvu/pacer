@@ -18,6 +18,8 @@ export interface PrivateFile {
 
 export const SWEEP_EVERY_MS = 10 * 60 * 1000;
 const sweptAt = new Map<string, number>();
+/** Forgets when each prefix was swept, so the next folder sweeps again (tests that move the clock). */
+export function resetPrivateFolderSweeps(): void { sweptAt.clear(); }
 
 /** Removes this user's folders of `prefix` in `root` whose process is gone. */
 export function sweepPrivateFolders(root: string, prefix: string): void {

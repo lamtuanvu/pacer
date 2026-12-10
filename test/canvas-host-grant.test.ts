@@ -7,7 +7,7 @@ import { basename, dirname, join } from "node:path";
 import { expect, spyOn, test } from "bun:test";
 import { callOp } from "../src/api/ops";
 import { executor } from "./fixtures/plugin-tools";
-import { privateFolder, SWEEP_EVERY_MS, sweepPrivateFolders } from "../src/canvas/private-copy";
+import { privateFolder, resetPrivateFolderSweeps, SWEEP_EVERY_MS, sweepPrivateFolders } from "../src/canvas/private-copy";
 import { reportKey, reportPath } from "../src/canvas/report";
 import { recordApproval } from "../src/canvas/store";
 import { shutdownPlugins } from "../src/plugins";
@@ -153,7 +153,11 @@ test("M4: a long-running process sweeps again after SWEEP_EVERY_MS, not only at 
     const now = Date.now(), clock = spyOn(Date, "now").mockImplementation(() => now + SWEEP_EVERY_MS);
     try { privateFolder(prefix, []).dispose(); } finally { clock.mockRestore(); }
     expect(existsSync(left)).toBe(false);
-  } finally { rmSync(left, { recursive: true, force: true }); }
+  } finally {
+    rmSync(left, { recursive: true, force: true });
+    // R5: the sweep clock was moved ten minutes ahead; later tests in this process start from a clean one.
+    resetPrivateFolderSweeps();
+  }
 });
 
 test("the reports are capped in total size", async () => {
