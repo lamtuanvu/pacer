@@ -10,10 +10,14 @@ pub mod check;
 pub mod claude;
 pub mod codex;
 pub mod cursor;
+pub mod detect;
 pub mod js;
+pub mod manage;
 pub mod mcp;
 pub mod opencode;
+pub mod reconcile;
 pub mod skill;
+pub mod skill_sources;
 pub mod target;
 pub mod text;
 
@@ -109,7 +113,13 @@ pub fn planners() -> Vec<Arc<dyn Planner>> {
 }
 
 pub fn registry() -> Registry {
-    Registry::with_targets(planners(), Arc::new(target::StrategyTargets))
+    registry_with(None)
+}
+
+/// The registry with the enabled plugins' skills from `skills` (none: no plugin skill is written
+/// or retired).
+pub fn registry_with(skills: Option<Arc<dyn skill_sources::SkillSources>>) -> Registry {
+    Registry::with_targets(planners(), Arc::new(target::StrategyTargets { skills }))
 }
 
 /// Whether this build serves `agent` natively.

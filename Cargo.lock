@@ -1571,11 +1571,13 @@ dependencies = [
  "flate2",
  "jiff",
  "nix 0.31.3",
+ "pacer-agent-connect",
  "pacer-config",
  "pacer-exec",
  "pacer-foundation",
  "pacer-install",
  "pacer-lifecycle",
+ "pacer-planners",
  "pacer-server",
  "pacer-session-host",
  "serde_json",
@@ -1962,14 +1964,17 @@ dependencies = [
 name = "pacer-planners"
 version = "0.0.0"
 dependencies = [
+ "hex",
  "pacer-account-ops",
  "pacer-agent-connect",
  "pacer-config",
  "pacer-foundation",
  "pacer-install",
+ "pacer-js-json",
  "serde_json",
  "sha2",
  "tempfile",
+ "tokio",
  "toml",
 ]
 

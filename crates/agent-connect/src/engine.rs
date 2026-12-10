@@ -95,7 +95,13 @@ pub struct ConnectOutcome {
     pub installed: Vec<String>,
     pub notes: Vec<String>,
     pub undo: UndoInfo,
+    /// The record the transaction wrote (or, for a prepare-only run, would write).
+    pub record: PlannerRecord,
 }
+
+/// The reconcile check of the caller: sees the manifest and the prepared plan (unchanged images
+/// included) before anything is written, may refuse it, and may amend the record.
+pub type PrepareHook<'a> = &'a mut dyn FnMut(&Manifest, &mut Prepared) -> Result<(), CoreError>;
 
 #[derive(Debug, Default)]
 pub struct UndoOutcome {
@@ -317,8 +323,8 @@ impl Engine {
                 &mut plan,
                 &mut manifest,
                 prior,
-                &preview.revision,
-                &env,
+                (&preview.revision, &env),
+                None,
             );
             if result.is_err() {
                 plan.rollback();
@@ -327,24 +333,78 @@ impl Engine {
         })
     }
 
+    /// Bring a recorded integration up to date with this build's assets (`pacer integrations
+    /// refresh`, the reconcile of `src/install/reconcile.ts`): never moves files aside and never
+    /// runs agent commands. `check` runs on the prepared plan before anything is written. With
+    /// `prepare_only` nothing is written, no lock is taken and no recovery runs (a freshness read).
+    pub fn reconcile(
+        &self,
+        planner: &dyn Planner,
+        env: PlanEnv,
+        prepare_only: bool,
+        check: PrepareHook<'_>,
+    ) -> Result<ConnectOutcome, CoreError> {
+        let mut run = || -> Result<ConnectOutcome, CoreError> {
+            if !prepare_only {
+                recover_install(&self.fs)?;
+            }
+            let mut manifest = read_manifest(&self.fs)?;
+            let prior = prior_record(&manifest, &env.planner_key)?;
+            let mut plan = Plan::new(&self.fs, &*self.runner, env.clone(), prior.clone());
+            let result = self.commit_plan(
+                planner,
+                &mut plan,
+                &mut manifest,
+                prior,
+                ("", &env),
+                Some((prepare_only, check)),
+            );
+            if result.is_err() || prepare_only {
+                plan.rollback();
+            }
+            result
+        };
+        if prepare_only {
+            run()
+        } else {
+            with_install_lock(&self.fs, self.lock_wait, run)
+        }
+    }
+
+    /// The record keys of one agent: `claude-code` and every `claude-code#account`.
+    pub fn keys_of(&self, agent: &str) -> Result<Vec<String>, CoreError> {
+        let manifest = read_manifest(&self.fs)?;
+        Ok(manifest
+            .planners
+            .keys()
+            .filter(|k| k.split('#').next() == Some(agent))
+            .cloned()
+            .collect())
+    }
+
+    /// The install manifest as it is now.
+    pub fn manifest(&self) -> Result<Manifest, CoreError> {
+        read_manifest(&self.fs)
+    }
+
+    /// The record of one key, when there is one.
+    pub fn record(&self, key: &str) -> Result<Option<PlannerRecord>, CoreError> {
+        prior_record(&read_manifest(&self.fs)?, key)
+    }
+
     fn commit_plan(
         &self,
         planner: &dyn Planner,
         plan: &mut Plan,
         manifest: &mut Manifest,
         prior: Option<PlannerRecord>,
-        revision: &str,
-        env: &PlanEnv,
+        (revision, env): (&str, &PlanEnv),
+        hook: Option<(bool, PrepareHook<'_>)>,
     ) -> Result<ConnectOutcome, CoreError> {
         planner.plan(plan)?;
         let reconcile = env.mode == crate::plan::Mode::Reconcile;
-        let Prepared {
-            mut record,
-            files: changed,
-            touched,
-            notes,
-        } = plan.finish_ref(false);
-        for f in &changed {
+        let mut prepared = plan.finish_ref(reconcile);
+        for f in &prepared.files {
             let image = self.fs.read(Path::new(&f.path))?;
             let same_text = image.as_ref().map(|i| i.text.as_str()) == f.before.as_deref();
             let same_mode = match (&image, f.before_mode) {
@@ -358,10 +418,30 @@ impl Engine {
                 ));
             }
         }
+        let mut prepare_only = false;
+        if let Some((only, check)) = hook {
+            check(manifest, &mut prepared)?;
+            prepare_only = only;
+        }
+        let Prepared {
+            mut record,
+            files,
+            touched,
+            notes,
+        } = prepared;
         for f in &record.files {
             self.fs.confine(Path::new(&f.path))?;
         }
-        let mut host_notes = Vec::new();
+        if prepare_only {
+            return Ok(ConnectOutcome {
+                installed: touched,
+                notes,
+                undo: UndoInfo::default(),
+                record,
+            });
+        }
+        let changed: Vec<PendingFile> = files.into_iter().filter(|f| f.before != f.after).collect();
+        let mut host_notes: Vec<String> = env.skill_notes.clone();
         let (mut staged, mut clear_after) = (None, false);
         record.undone_at = None;
         if !reconcile && !changed.is_empty() {
@@ -446,6 +526,7 @@ impl Engine {
             installed: touched,
             notes: notes.into_iter().chain(host_notes).collect(),
             undo,
+            record,
         })
     }
 

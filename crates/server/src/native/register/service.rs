@@ -2,7 +2,8 @@ use pacer_foundation::{
     Ctx,
     api::{NativeOp, OpFuture},
 };
-use pacer_install::{agent_detect, agent_ops as agent_ops_mod, install_ops};
+use pacer_install::{agent_ops as agent_ops_mod, install_ops};
+use pacer_planners::detect::agent_detect;
 use pacer_update::{apply, handover, onboarding, service_status, update_check};
 
 pub(crate) fn ops() -> &'static [NativeOp] {

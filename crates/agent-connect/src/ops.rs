@@ -33,8 +33,14 @@ pub struct Target {
     pub config_env: Option<BTreeMap<String, String>>,
 }
 
-/// The plugin skills a connect installs and the names it holds in place.
-pub type SkillList = (Vec<PlanSkill>, Vec<String>);
+/// The plugin skills a connect installs, the names it holds in place and what the collector says
+/// about the skills it left out (shown with the connect's notes).
+#[derive(Clone, Default)]
+pub struct SkillList {
+    pub skills: Vec<PlanSkill>,
+    pub keep: Vec<String>,
+    pub notes: Vec<String>,
+}
 
 /// Chooses what a connect targets. The standard targets are the agents' own folders; the
 /// planners crate adds the strategy's planner account.
@@ -180,9 +186,22 @@ pub fn trusted_roots(ctx: &Ctx, targets: &dyn Targets) -> Vec<PathBuf> {
     roots
 }
 
+/// The guard for this process: off only for the installed pacer acting on the account's own
+/// roots (the service and the CLI of a real install), the real-install guard for anything else.
+fn write_guard(ctx: &Ctx) -> Result<Guard, CoreError> {
+    let denied = |e: String| CoreError::new(Code::CapabilityDenied, e);
+    let exe = std::env::current_exe().map_err(|e| denied(e.to_string()))?;
+    let mut env = ctx.env.clone();
+    env.insert("HOME".into(), ctx.home.to_string_lossy().into_owned());
+    env.insert(
+        "PACER_HOME".into(),
+        ctx.pacer_home.to_string_lossy().into_owned(),
+    );
+    pacer_install::engine_guard(&env, &exe).map_err(denied)
+}
+
 pub fn engine(ctx: &Ctx, registry: &Registry) -> Result<Engine, CoreError> {
-    let guard = Guard::from_env(&ctx.env)
-        .map_err(|e| CoreError::new(Code::CapabilityDenied, e.to_string()))?;
+    let guard = write_guard(ctx)?;
     let roots = trusted_roots(ctx, registry.targets());
     let fs = Fs::new(guard, ctx.pacer_home.clone(), roots);
     for file in registry.targets().sources(ctx) {
@@ -197,23 +216,13 @@ pub fn engine(ctx: &Ctx, registry: &Registry) -> Result<Engine, CoreError> {
     Ok(engine)
 }
 
-/// True when the executable is the account's installed command or lies in the real app bundle
-/// (the logic of the install gate's `installed_identity`).
-pub(crate) fn installed_identity(exe: &Path, home: &Path) -> bool {
-    use pacer_install::guard::RealInstall;
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let real = RealInstall::at(home);
-    let exe = canon(exe);
-    exe == canon(&real.cli) || exe.starts_with(canon(&real.app).join("Contents"))
-}
-
-fn pacer_argv(ctx: &Ctx) -> Result<Vec<String>, CoreError> {
+pub fn pacer_argv(ctx: &Ctx) -> Result<Vec<String>, CoreError> {
     if let Some(bin) = ctx.env.get("PACER_BIN").filter(|b| !b.is_empty()) {
         return Ok(vec![bin.clone()]);
     }
     let exe = std::env::current_exe().map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
     let argv = vec![exe.to_string_lossy().into_owned()];
-    if !installed_identity(&exe, &ctx.home) {
+    if !pacer_install::installed_identity(&exe, &ctx.home) {
         return Err(CoreError::new(
             Code::Internal,
             format!(
@@ -237,9 +246,9 @@ pub fn plan_env(
         .command_binaries()
         .first()
         .and_then(|name| which(name, ctx.env.get("PATH").map_or("", String::as_str)));
-    let (skills, skills_keep) = match skills {
-        Some((list, keep)) => (Some(list), keep),
-        None => (None, vec![]),
+    let (skills, skills_keep, skill_notes) = match skills {
+        Some(list) => (Some(list.skills), list.keep, list.notes),
+        None => (None, vec![], vec![]),
     };
     let text = |p: &PathBuf| p.to_string_lossy().into_owned();
     Ok(PlanEnv {
@@ -252,6 +261,7 @@ pub fn plan_env(
         binary,
         skills,
         skills_keep,
+        skill_notes,
         now: ctx.now.floor() as i64,
         pacer_argv: pacer_argv(ctx)?,
         mcp: Some(false),
@@ -345,15 +355,13 @@ pub fn run_effect(ctx: &Ctx, registry: &Registry, request: &Value) -> Result<Val
             )
         }
         "disconnect" => {
-            let removed = match engine.disconnect(&*planner, agent)? {
-                Some(r) => r
-                    .removed
-                    .into_iter()
-                    .chain(r.restored)
-                    .chain(r.reverted)
-                    .collect(),
-                None => vec![],
-            };
+            // Every record of the agent: the default one and each account's (`claude-code#work`).
+            let mut removed: Vec<String> = Vec::new();
+            for key in engine.keys_of(agent)? {
+                if let Some(r) = engine.disconnect(&*planner, &key)? {
+                    removed.extend(r.removed.into_iter().chain(r.restored).chain(r.reverted));
+                }
+            }
             Ok(json!({"removed": removed}))
         }
         other => Err(conflict(format!("unknown agent effect: {other}"))),

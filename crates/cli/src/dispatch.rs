@@ -213,6 +213,10 @@ fn run_core_off(
     if let Some(code) = pacer_install::cli::run(args, env, exe) {
         return code;
     }
+    // Connect, disconnect and refresh the agent integrations (`uninstall --all` answered above).
+    if let Some(code) = crate::verbs::agents::run(args, env) {
+        return code;
+    }
     let env = child_env(env, exe);
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     if words == ["api", "--stdio"] {

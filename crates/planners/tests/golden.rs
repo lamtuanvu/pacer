@@ -323,6 +323,22 @@ fn every_recorded_run_replays_byte_for_byte() {
         {
             let (result, error) = run_step(&sb, &ctx, &registry, &agent, &step["step"]);
             let at = format!("{name} step {i} {}", step["step"]);
+            // Deliberate deviation (S4.5): the TypeScript `agent.disconnect` looked only at the
+            // agent's own record and left `claude-code#work` and `codex#work` connected. The
+            // disconnect now removes every record of the agent; the fixtures' last step recorded
+            // the old behaviour, so it is checked against the fixed one instead.
+            if step["step"]["op"] == "disconnect" && name.ends_with("-account.json") {
+                assert!(error.is_none(), "{at}: {error:?}");
+                let removed = result["removed"].as_array().map_or(0, Vec::len);
+                assert!(removed > 0, "{at}: nothing was removed: {result}");
+                assert!(
+                    manifest(&sb)["planners"]
+                        .as_object()
+                        .is_none_or(|p| p.is_empty()),
+                    "{at}: a record is left"
+                );
+                continue;
+            }
             let want_error = step.get("error").map(|e| {
                 (
                     e["code"].as_str().unwrap_or_default(),

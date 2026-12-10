@@ -85,7 +85,7 @@ fn glob_matches_a_single_segment() {
 struct WithSkills(Mutex<Option<SkillList>>);
 impl Targets for WithSkills {
     fn target(&self, ctx: &Ctx, agent: &str, strict: bool) -> Result<Target, CoreError> {
-        StrategyTargets.target(ctx, agent, strict)
+        StrategyTargets::default().target(ctx, agent, strict)
     }
     fn skills(&self, _: &Ctx) -> Option<SkillList> {
         self.0.lock().expect("lock").clone()
@@ -114,7 +114,13 @@ fn plugin_skills_install_keep_the_edited_and_retire_the_gone() {
     let skills = |list: Vec<PlanSkill>| {
         Registry::with_targets(
             planners(),
-            Arc::new(WithSkills(Mutex::new(Some((list, vec![]))))),
+            Arc::new(WithSkills(Mutex::new(Some(
+                pacer_agent_connect::ops::SkillList {
+                    skills: list,
+                    keep: vec![],
+                    notes: vec![],
+                },
+            )))),
         )
     };
     let connect = |registry: &Registry| {
@@ -202,7 +208,7 @@ fn dangerous_roots_are_never_trusted() {
     ] {
         strategy(&t, &bad);
         let ctx = ctx_with(&t, &[]);
-        let roots = trusted_roots(&ctx, &StrategyTargets);
+        let roots = trusted_roots(&ctx, &StrategyTargets::default());
         assert!(!roots.contains(&PathBuf::from(&bad)), "{bad}: {roots:?}");
     }
     // The same filter applies to CODEX_HOME and the default OpenCode folder.
@@ -219,7 +225,7 @@ fn dangerous_roots_are_never_trusted() {
         ),
     ] {
         let ctx = ctx_with(&t, &[(var, value.clone())]);
-        let roots = trusted_roots(&ctx, &StrategyTargets);
+        let roots = trusted_roots(&ctx, &StrategyTargets::default());
         assert!(
             !roots.contains(&PathBuf::from(&value)),
             "{var}={value}: {roots:?}"
@@ -238,7 +244,7 @@ fn dangerous_roots_are_never_trusted() {
             t.home.join(".ssh").to_string_lossy().into_owned(),
         )],
     );
-    let roots = trusted_roots(&ctx, &StrategyTargets);
+    let roots = trusted_roots(&ctx, &StrategyTargets::default());
     assert!(
         !roots.iter().any(|r| r.starts_with(t.home.join(".ssh"))),
         "{roots:?}"
@@ -315,7 +321,7 @@ fn an_account_folders_status_line_script_is_a_recovery_source() {
         format!("planner: claude-code#w\naccounts:\n  w:\n    kind: claude\n    home: {}\nrunners:\n  claude-code#w: {{}}\n", work.display()),
     )
     .expect("strategy");
-    let sources = StrategyTargets.sources(&ctx_with(&t, &[]));
+    let sources = StrategyTargets::default().sources(&ctx_with(&t, &[]));
     assert_eq!(sources, vec![line]);
 }
 
@@ -404,7 +410,6 @@ fn aliases_of_home_and_private_trees_are_refused_by_file_identity() {
     let ssh_link = t.root.join("alias-ssh");
     std::os::unix::fs::symlink(&ssh, &ssh_link).expect("symlink");
     let mut aliases = vec![link, up, ssh_link];
-    // The macOS data-volume spelling of the same folders.
     // The macOS system data volume mount, spelled from parts.
     let data = PathBuf::from("/System").join("Volumes").join("Data");
     if cfg!(target_os = "macos") && data.exists() {
@@ -415,12 +420,12 @@ fn aliases_of_home_and_private_trees_are_refused_by_file_identity() {
     for alias in aliases {
         let value = alias.to_string_lossy().into_owned();
         strategy(&t, &value);
-        let roots = trusted_roots(&ctx_with(&t, &[]), &StrategyTargets);
+        let roots = trusted_roots(&ctx_with(&t, &[]), &StrategyTargets::default());
         assert!(!roots.contains(&alias), "strategy home {value}: {roots:?}");
         fs::remove_file(t.pacer_home.join("strategy.yaml")).expect("rm");
         let roots = trusted_roots(
             &ctx_with(&t, &[("CODEX_HOME", value.clone())]),
-            &StrategyTargets,
+            &StrategyTargets::default(),
         );
         assert!(!roots.contains(&alias), "CODEX_HOME {value}: {roots:?}");
     }

@@ -1457,13 +1457,13 @@ fn the_engine_guard_refuses_the_real_data_home_so_native_ops_cannot_be_switched_
         USER_SETTINGS
     );
     assert!(!pacer_home.join("install-manifest.json").exists());
-    // Recovery cannot write the data home either: S4.5 must decide how the service may.
+    // Recovery cannot write the data home either: only the installed binary on its own roots may.
     assert!(eng.startup(NOW).is_err() || !pacer_home.join("undo").exists());
 }
 
 #[test]
 fn only_the_installed_command_or_the_app_bundle_may_be_the_hook_command() {
-    use crate::ops::installed_identity;
+    use pacer_install::installed_identity;
     let dir = tempfile::tempdir().expect("tempdir");
     let home = dir.path().join("home");
     let bin = home.join(".local/bin");

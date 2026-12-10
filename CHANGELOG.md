@@ -16,6 +16,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - `pacer api call` applies the caller policy before it connects, as before: a shell inside a task worktree counts as an executor even without `PACER_ROLE`, and a run grant reaches only the run-grant operations. `pacer api list` without a service and without the core shows only the operations `pacer api call` can serve there.
 - `pacer api call` from an executor session (a shell in a task worktree or `PACER_ROLE=executor`) is refused for `canvas.*` operations unless it holds a work grant. This is stricter than before until the canvas caller checks move into the native command line. A shell whose working directory cannot be read is refused with `Service request failed` and makes no connection.
 - `pacer serve` replaces a token file that is a symlink, not a regular file or owned by another user with a fresh private file, and logs it, instead of failing to start.
+- `agent.disconnect` removes every record of an agent: for `codex` it also removes the `codex#work` record of a strategy account, which it used to leave connected. `pacer uninstall <planner>` is unchanged.
+- `pacer integrations refresh`, `pacer install` and `pacer uninstall` with `PACER_ROLE=executor` or from a task worktree are refused (`integrations refresh` was not).
 - `pacer status --line` and the bundled desktop, dashboard, setup and doctor checks read `/v3/snapshot`. The status line output does not change.
 
 ### Fixed

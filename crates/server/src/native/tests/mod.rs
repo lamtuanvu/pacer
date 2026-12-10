@@ -257,7 +257,7 @@ fn agent_ops_are_native_with_a_core_effects_bridge() {
         assert!(super::service_registry("").get(name).is_some(), "{name}");
         assert!(super::agent_apply_sync::uses_effects(name), "{name}");
     }
-    // `agent.detect` stays a pure forward left wholly to TypeScript.
+    // `agent.detect` is native (it reads and writes no plugin files), so it has no effects phase.
     assert!(!super::agent_apply_sync::uses_effects("agent.detect"));
     assert!(!super::agent_apply_sync::uses_effects("service.status"));
     let ctx = |env: &[(&str, &str)]| {
