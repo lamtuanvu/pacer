@@ -110,7 +110,7 @@ pub use wait_settled::task_wait_settled;
 // perform no filesystem, process or plugin work.
 pub mod attention;
 pub mod clients;
-mod diagnostics;
+pub mod diagnostics;
 pub mod hosts;
 pub mod jobs;
 mod js;

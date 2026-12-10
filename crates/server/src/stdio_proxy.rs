@@ -288,6 +288,19 @@ async fn forward_input<
                     use crate::native::task_delegation_ops::{Admission, admit};
                     let result = match admit(&request_ctx, op.name, &params) {
                         Ok(Admission::Core) => {
+                            if let Some(result) = crate::native::doctor_fix::core_off_reply(
+                                &request_ctx,
+                                op.name,
+                                &params,
+                            )
+                            .await
+                            {
+                                crate::native::msg_write_sync::trace(op.name, request.get("id"));
+                                if let Some(id) = request.get("id") {
+                                    write_line(out, &rpc_line(id, result)?).await?;
+                                }
+                                continue;
+                            }
                             core.write_all(&line).await?;
                             core.flush().await?;
                             continue;

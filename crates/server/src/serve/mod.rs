@@ -331,6 +331,18 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             use crate::native::task_delegation_ops::{Admission, admit};
             let reply = match admit(&ctx, op.name, &params) {
                 Ok(Admission::Core) => {
+                    if let Some(result) =
+                        crate::native::doctor_fix::core_off_reply(&ctx.at_now(), op.name, &params)
+                            .await
+                    {
+                        crate::native::msg_write_sync::trace(op.name, None);
+                        return match result {
+                            Ok(result) => {
+                                native_json(StatusCode::OK, serde_json::json!({"result":result}))
+                            }
+                            Err(error) => native_error(error),
+                        };
+                    }
                     let Some(target) = state.core.target().await else {
                         return proxy::unavailable(false);
                     };
