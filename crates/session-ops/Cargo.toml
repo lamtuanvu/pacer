@@ -18,7 +18,7 @@ pacer-js-json = { path = "../js-json" }
 pacer-config = { path = "../config" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-plugin-capabilities = { path = "../plugin-capabilities" }
-pacer-plugin-host = { path = "../plugin-host" }
+pacer-admission = { path = "../admission" }
 pacer-session-host = { path = "../session-host" }
 pacer-sessions = { path = "../sessions" }
 pacer-store = { path = "../store" }

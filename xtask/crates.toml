@@ -89,6 +89,8 @@ layer = 1
 layer = 1
 [crates.pacer-store]
 layer = 2
+[crates.pacer-admission]
+layer = 2
 [crates.pacer-screen]
 layer = 2
 [crates.pacer-mdns]

@@ -1479,6 +1479,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-admission"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "libproc",
+ "nix 0.31.3",
+ "pacer-js-json",
+ "rusqlite",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "pacer-assistant-ops"
 version = "0.0.0"
 dependencies = [
@@ -1979,7 +1993,6 @@ dependencies = [
  "getrandom 0.4.3",
  "hmac",
  "libc",
- "libproc",
  "nix 0.31.3",
  "pacer-js-json",
  "pacer-plugin-policy-protocol",
@@ -2200,9 +2213,9 @@ dependencies = [
  "getrandom 0.4.3",
  "hex",
  "nix 0.31.3",
+ "pacer-admission",
  "pacer-config",
  "pacer-foundation",
- "pacer-plugin-host",
  "pacer-sessions",
  "pacer-store",
  "portable-pty",
@@ -2219,12 +2232,12 @@ name = "pacer-session-ops"
 version = "0.0.0"
 dependencies = [
  "nix 0.31.3",
+ "pacer-admission",
  "pacer-config",
  "pacer-foundation",
  "pacer-js-json",
  "pacer-lifecycle",
  "pacer-plugin-capabilities",
- "pacer-plugin-host",
  "pacer-session-host",
  "pacer-sessions",
  "pacer-store",
