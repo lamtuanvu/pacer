@@ -370,6 +370,7 @@ pub fn run(check: bool) -> Result<(), String> {
         .unwrap_or(Path::new("."));
     // P1: the client schema bundle is derived from the op catalog, before any Rust is generated.
     crate::catalog::run(root, check)?;
+    crate::plugin_schema::check(root)?;
     let mut stale = Vec::new();
     for (schema, out) in targets() {
         emit(
