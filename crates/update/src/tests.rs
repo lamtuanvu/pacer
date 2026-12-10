@@ -3,7 +3,6 @@ use crate::{
     Code, apply,
     check::{compare_versions, is_nightly_version, is_version},
     feed::{Channel, latest, latest_for, normalize_base, parse_cli_nightly, parse_latest},
-    service::{js_number, launchd_number, systemd_fields},
     update_check,
 };
 use pacer_foundation::Ctx;
@@ -253,25 +252,6 @@ fn update_check_follows_the_channel_and_drops_the_other_channels_cache() {
 
 fn ctx_off(dir: &std::path::Path) -> Ctx {
     ctx(dir, &[("PACER_NO_UPDATE_CHECK", "1")])
-}
-
-#[test]
-fn service_manager_output_parses_like_the_reference() {
-    let launchd =
-        "gui/501/com.pacer.serve = {\n\tstate = running\n\tpid = 4242\n\tlast exit code = 0\n}\n";
-    assert_eq!(launchd_number(launchd, "pid"), Some(4242.0));
-    assert_eq!(launchd_number("\tpid = 12x\n", "pid"), None);
-    assert_eq!(launchd_number("\tpid = -3 \n", "pid"), Some(-3.0));
-
-    let data = systemd_fields("ActiveState=active\r\nSubState=running\nMainPID=77\nweird\n");
-    assert_eq!(data["ActiveState"], "active");
-    assert_eq!(data["SubState"], "running");
-    assert_eq!(data["MainPID"], "77");
-    assert_eq!(data["weir"], "weird");
-    assert_eq!(js_number("0x10"), Some(16.0));
-    assert_eq!(js_number(" 12 "), Some(12.0));
-    assert_eq!(js_number(""), Some(0.0));
-    assert_eq!(js_number("12abc"), None);
 }
 
 #[derive(Default)]

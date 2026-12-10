@@ -396,7 +396,7 @@ impl Sandbox {
     /// Declares that this scenario expects the core-off attempt `what` (an op, an effect or a
     /// route): the skip line for it no longer fails the sandbox on drop.
     ///
-    /// `what` must equal the whole text after the skip prefix (for example `workflow.list` or
+    /// `what` must equal the whole text after the skip prefix (for example `canvas.finding.list` or
     /// `_internal.host-read.parts`); it is never a substring match. An empty string panics, and an
     /// allowance that no skip line matched fails the sandbox on drop, so it cannot go stale.
     pub fn allow_core_reach(&mut self, what: &str) {

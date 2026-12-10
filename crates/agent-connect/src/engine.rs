@@ -39,10 +39,22 @@ pub trait Planner: Send + Sync {
     fn agent(&self) -> &str;
     /// Stage everything a connect writes. Must be pure apart from `plan`'s own commands.
     fn plan(&self, plan: &mut Plan) -> Result<(), CoreError>;
-    fn preview_files(&self, env: &PlanEnv) -> PreviewFiles;
+    /// What a preview lists. `fs` reads the agent's files for the planner's `detail` text.
+    fn preview_files(&self, env: &PlanEnv, fs: &Fs) -> Result<PreviewFiles, CoreError>;
     /// Binaries recorded undo commands may run (`claude` for `mcp remove`).
     fn command_binaries(&self) -> Vec<String> {
         vec![]
+    }
+    /// Runs one vetted recorded undo command; `true` when it exited 0. A planner may probe
+    /// first and say what happened in `notes`.
+    fn undo_command(
+        &self,
+        argv: &[String],
+        env: &BTreeMap<String, String>,
+        runner: &dyn CommandRunner,
+        _notes: &mut Vec<String>,
+    ) -> bool {
+        runner.run(argv, env).is_ok_and(|r| r.code == 0)
     }
     /// The one environment variable naming this agent's account folder (`CLAUDE_CONFIG_DIR`).
     fn config_variable(&self) -> Option<&str> {
@@ -116,7 +128,7 @@ pub struct Engine {
 const MAX_UNDO_COMMANDS: usize = 64;
 const MAX_UNDO_BYTES: usize = 1_048_576;
 
-fn which(name: &str, path: &str) -> Option<String> {
+pub fn which(name: &str, path: &str) -> Option<String> {
     use std::os::unix::fs::PermissionsExt;
     path.split(':')
         .filter(|d| d.starts_with('/'))
@@ -179,7 +191,7 @@ impl Engine {
     pub fn preview(&self, planner: &dyn Planner, env: &PlanEnv) -> Result<Preview, CoreError> {
         let manifest = read_manifest(&self.fs)?;
         let prior = prior_record(&manifest, &env.planner_key)?;
-        let want = planner.preview_files(env);
+        let want = planner.preview_files(env, &self.fs)?;
         let mut changes = Vec::new();
         for path in &want.files {
             let old = prior
@@ -234,6 +246,7 @@ impl Engine {
             "folder": env.folder,
             "argv": env.pacer_argv,
             "mcp": env.mcp,
+            "skillFolder": env.skill_folder,
             "files": want.files,
             "changes": changes.iter().map(|c| json!({"path": c.path, "change": c.change})).collect::<Vec<_>>(),
             "undo": undo,
@@ -680,13 +693,20 @@ impl Engine {
                     "recorded files could not be restored; install record, files and backups retained. Resolve the occupied destination or missing backup and retry uninstall",
                 ));
             }
+            #[cfg(test)]
+            AFTER_PREPARE.with(|hook| {
+                if let Some(f) = hook.borrow().as_ref() {
+                    f();
+                }
+            });
             // Files are checked before any command runs, so a conflict leaves nothing half done.
             self.check_before_images(&files)?;
+            let mut report = report;
             for c in &commands {
-                if !self.runner.run(&c.argv, &c.env).is_ok_and(|r| r.code == 0) {
+                if !planner.undo_command(&c.argv, &c.env, &*self.runner, &mut report.notes) {
                     return Err(CoreError::new(
                         Code::PluginUnavailable,
-                        "recorded command undo failed; install record and backups retained. Restore the agent CLI and retry uninstall",
+                        "recorded command undo failed; install record retained. Restore the agent CLI and retry uninstall",
                     ));
                 }
             }
@@ -696,6 +716,13 @@ impl Engine {
             Ok(Some(report))
         })
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test seam: runs after a disconnect prepared its files and before anything else happens.
+    pub(crate) static AFTER_PREPARE: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Generic file undo of one record: created files are removed when untouched, edited files go

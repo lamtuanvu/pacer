@@ -1,6 +1,7 @@
 pub(crate) mod agent_apply_sync;
 pub(crate) mod extension_calls;
 pub(crate) mod forward;
+pub(crate) mod pairing;
 pub(crate) mod register;
 use pacer_assistant_ops::assistant_ops;
 use pacer_foundation::{
@@ -16,7 +17,6 @@ use pacer_config_ops::doctor_ops;
 pub(crate) use pacer_core_bridge::config_sync;
 pub(crate) use pacer_core_bridge::core_bridge_sync;
 pub(crate) use pacer_core_bridge::dispatch_parts_sync;
-use pacer_discovery_ops::discovery_ops;
 use pacer_dispatch_ops::dependency_writes;
 use pacer_dispatch_ops::insights_ops;
 use pacer_dispatch_ops::planning_ops;
@@ -70,7 +70,6 @@ use pacer_task_ops::task_stop_ops;
 
 pub use assistant_ops::assistant_stays_forwarded;
 pub use dependency_writes::dependencies_waive_stays_forwarded;
-pub use discovery_ops::discovery_stays_forwarded;
 pub(crate) use dispatch_lifecycle_sync::dispatch_lifecycle_stays_forwarded;
 pub(crate) use host_check_clean_setup_ops::{host_stays_forwarded, needs_host_effects};
 pub(crate) use host_read_ops::{needs_host_read_bridge, needs_host_read_injection};
@@ -91,7 +90,6 @@ pub use planning_ops::planning_stays_forwarded;
 /// (the M3 gate counts the `*_stays_forwarded` names, and `config_ops_diff`
 /// uses them as public API). The HTTP and stdio doors call [`forward::stays_forwarded`].
 pub use forward::job::stays_forwarded as job_strategy_setup_stays_forwarded;
-pub use forward::repo::repo_registry_stays_forwarded;
 pub use forward::runner::stays_forwarded as runner_attention_stays_forwarded;
 pub use forward::service::stays_forwarded as service_agent_stays_forwarded;
 pub use forward::strategy::stays_forwarded as strategy_settings_stays_forwarded;

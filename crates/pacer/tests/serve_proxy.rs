@@ -80,6 +80,7 @@ fn core_receives_the_bound_public_port_instead_of_the_ambient_port() {
         .env("PACER_TEST_PORT_FILE", &observed)
         .env("PACER_TEST_PRELOAD_MARKER", &marker)
         .env("BUN_OPTIONS", format!("--preload {}", preload.display()))
+        .env("PACER_DISCOVERY", "off")
         .env("PACER_SERVE_ANNOUNCE", "1")
         .env(
             "PACER_CORE_ARGV",
@@ -137,6 +138,7 @@ fn forwards_http_sse_limits_and_recovers_core() {
         .args(["serve", "--port", "0"])
         .env("PACER_HOME", home.path())
         .env("PATH", keychain_stub::keychain_stub_path(home.path(), &bun))
+        .env("PACER_DISCOVERY", "off")
         .env("PACER_SERVE_ANNOUNCE", "1")
         .env(
             "PACER_CORE_ARGV",

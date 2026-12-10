@@ -1461,6 +1461,7 @@ dependencies = [
  "nix 0.31.3",
  "pacer-foundation",
  "pacer-install",
+ "pacer-mdns",
  "pacer-store",
  "rusqlite",
  "serde_json",
@@ -1692,6 +1693,7 @@ name = "pacer-discovery-ops"
 version = "0.0.0"
 dependencies = [
  "hex",
+ "nix 0.31.3",
  "pacer-foundation",
  "rand 0.9.5",
  "regex",
@@ -1937,6 +1939,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-planners"
+version = "0.0.0"
+dependencies = [
+ "pacer-account-ops",
+ "pacer-agent-connect",
+ "pacer-config",
+ "pacer-foundation",
+ "pacer-install",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "pacer-plugin"
 version = "0.8.0"
 dependencies = [
@@ -2150,6 +2167,7 @@ dependencies = [
  "chrono-tz",
  "icu_collator",
  "pacer-config",
+ "pacer-discovery-ops",
  "pacer-engine",
  "pacer-foundation",
  "pacer-js-json",
@@ -2237,6 +2255,8 @@ dependencies = [
  "pacer-mdns",
  "pacer-messaging-ops",
  "pacer-models",
+ "pacer-planners",
+ "pacer-plugin-host",
  "pacer-plugin-ops",
  "pacer-plugin-runtime",
  "pacer-read-model",
@@ -2465,6 +2485,7 @@ dependencies = [
  "nix 0.31.3",
  "pacer-config",
  "pacer-foundation",
+ "pacer-install",
  "pacer-messaging-ops",
  "pacer-store",
  "ryu-js",

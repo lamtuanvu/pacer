@@ -60,8 +60,6 @@ import { startCanvasChecks } from "../canvas/check-schedule";
 export { DEFAULT_PORT } from "./constants";
 /** How long a request waits for the first status before the snapshot answers as starting. */
 export const STATUS_WARMUP_WAIT_MS = 300;
-/** Upper bound for one batch of LAN observations from the radio. */
-const DISCOVERY_BODY_MAX = 256 * 1024;
 /** The single operation an assistant grant (`pag_`) may reach. */
 const ASSISTANT_TOOL_ROUTE = "/v3/ops/assistant.tool";
 
@@ -661,22 +659,6 @@ export function startServer(
             const body = toApiError(error);
             return Response.json({ error: body }, { status: httpStatus(body.code) });
           }
-        }
-        // The front door's LAN radio: it pulls its advert config and pushes raw observations (SEC-11, SEC-16).
-        if (pathname === "/_internal/discovery/config" && req.method === "POST") {
-          const { buildRadioConfig } = await import("../discovery/radio");
-          return Response.json(await buildRadioConfig(getCtx()));
-        }
-        if (pathname === "/_internal/discovery/observed" && req.method === "POST") {
-          if (Number(req.headers.get("content-length") ?? 0) > DISCOVERY_BODY_MAX) return new Response("too large\n", { status: 413 });
-          const text = await req.text().catch(() => "");
-          if (Buffer.byteLength(text, "utf8") > DISCOVERY_BODY_MAX) return new Response("too large\n", { status: 413 });
-          let body: { observations?: unknown } | null = null;
-          try { body = JSON.parse(text); } catch {}
-          const batch = Array.isArray(body?.observations) ? body.observations : [];
-          // The network from the radio's last config pull, so each poll probes the network once (N4).
-          const { radioNetwork, recordObservations } = await import("../discovery/radio");
-          return Response.json(await recordObservations(getCtx(), batch, { network: radioNetwork() }));
         }
       } else {
         // Board previews are keyed by their per-project path token alone: no cookie or bearer (SEC-3, ADR 0033).

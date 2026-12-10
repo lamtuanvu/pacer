@@ -10,6 +10,8 @@ pub mod auth;
 pub mod core_child;
 pub mod deprecation;
 pub mod discovery;
+#[cfg(feature = "test-seams")]
+mod discovery_link;
 #[cfg(test)]
 #[path = "tests/discovery.rs"]
 mod discovery_tests;
@@ -125,6 +127,13 @@ async fn forward_plugin_read(
         return proxy::unavailable(false);
     };
     proxy::forward(Request::from_parts(parts, Body::from(bytes)), target, auth).await
+}
+
+/// Whether this service has a LAN radio loop: not under `PACER_DISCOVERY=off`. The loop opens
+/// nothing until the home's state says discovery is on; a home with no state file is on (ADR 0013),
+/// so test sandboxes set `PACER_DISCOVERY=off`.
+fn discovery_wanted(ctx: &Ctx) -> bool {
+    ctx.env.get("PACER_DISCOVERY").map(String::as_str) != Some("off")
 }
 
 async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Response {
@@ -1241,11 +1250,12 @@ pub async fn run_serve(
     // An interrupted agent-connect transaction rolls back and expired undo snapshots go, before
     // any request. Best effort: a busy lock means a connect is in flight and does the same.
     // Only where Rust owns the agent ops (core off, or a seam build); until S4.5 the core-on
-    // release leaves the install state to the TypeScript core.
-    if core_off || cfg!(feature = "test-seams") {
+    // service leaves the install state to the TypeScript core.
+    if crate::native::agent_apply_sync::native_allowed(core_off, cfg!(feature = "test-seams")) {
         let ctx = ctx.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            if let Ok(engine) = pacer_agent_connect::ops::engine(&ctx)
+            let registry = pacer_planners::registry();
+            if let Ok(engine) = pacer_agent_connect::ops::engine(&ctx, &registry)
                 && let Err(error) = engine.startup(ctx.now.floor() as i64)
                 && !error.message.contains("lock is busy")
             {
@@ -1335,9 +1345,31 @@ pub async fn run_serve(
         move || base.at_now()
     };
     let beats = Arc::new(heartbeat::Heartbeat::new());
+    // Pair is handed to the plugins the core's registry holds, until the plugin owner is native.
+    if let Some(handler) = crate::native::pairing::installed(core_off, || {
+        crate::native::pairing::CorePairing::new(ctx.clone(), core.clone())
+    }) {
+        pacer_discovery_ops::handover::set_pairing_handler(Some(handler));
+    }
+    // The LAN radio is a loop on that scheduler.
+    let radio = discovery_wanted(&ctx).then(|| {
+        discovery::Radio::new(
+            ctx.clone(),
+            _version,
+            discovery::system_opener(),
+            tokio::runtime::Handle::current(),
+        )
+    });
     // The one scheduler for background loops (pacer-runtime): it takes run/runtime.lock, so a
     // second serve on this home runs none. Health shows in /health and service.status.
-    let loops = loops::start(&ctx, core_off);
+    let loops = loops::start(
+        &ctx,
+        core_off,
+        radio
+            .iter()
+            .map(|r| r.clone() as Arc<dyn pacer_runtime::Loop>)
+            .collect(),
+    );
     beats.attach_runtime(loops.clone());
     let probe = if core_off {
         // No core to probe: the service itself is the only thing health can speak for.
@@ -1345,13 +1377,6 @@ pub async fn run_serve(
     } else {
         tokio::spawn(heartbeat::run(core.clone(), beats.clone()))
     };
-    let radio = discovery::Radio::spawn(
-        core.clone(),
-        discovery::RadioOptions {
-            poll: std::time::Duration::from_secs(5),
-            disabled: core_off || std::env::var("PACER_DISCOVERY").as_deref() == Ok("off"),
-        },
-    );
     let state = Arc::new(Listener {
         core,
         status,
@@ -1409,7 +1434,10 @@ pub async fn run_serve(
     status_timer.abort();
     probe.abort();
     // Withdraw the advert with goodbye packets before the core stops.
-    radio.stop().await;
+    pacer_discovery_ops::handover::set_pairing_handler(None);
+    if let Some(radio) = &radio {
+        radio.stop().await;
+    }
     state.core.shutdown().await;
     if let Some(native_host) = native_host {
         native_host.shutdown().await;

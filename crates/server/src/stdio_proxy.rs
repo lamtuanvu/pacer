@@ -560,6 +560,17 @@ async fn forward_input<
                 if crate::native::install_apply_sync::uses_effects(op.name) {
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
                     match crate::native::install_apply_sync::admit(&request_ctx, op.name, &params) {
+                        Ok(()) if pacer_foundation::core_off::is_off() => {
+                            let result = crate::native::install_apply_sync::call_core_off(
+                                &request_ctx,
+                                op.name,
+                                params,
+                            )
+                            .await;
+                            if let (Some(id), Some(result)) = (request.get("id"), result) {
+                                write_line(out, &rpc_line(id, result)?).await?;
+                            }
+                        }
                         Ok(()) => {
                             core.write_all(&line).await?;
                             core.flush().await?;
