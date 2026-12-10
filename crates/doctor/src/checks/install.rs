@@ -1,6 +1,6 @@
-//! Install records: recorded files intact, the pacer skill, plugin skills and the legacy guard.
+//! Install records: recorded files intact, the pacer skill and plugin skills.
 //! Reads only; a repair is the remedy's operation, run by the person.
-use super::hooks::{claude_target, connectable_agent};
+use super::hooks::connectable_agent;
 use crate::{
     env::DoctorEnv,
     manifest,
@@ -74,7 +74,7 @@ impl DoctorCheck for InstallChecks {
     fn run(&self, env: &DoctorEnv) -> Vec<Check> {
         let ctx = &env.ctx;
         let strategy = load_strategy(&ctx.pacer_home).ok();
-        let mut checks = match manifest::read(ctx) {
+        match manifest::read(ctx) {
             Err(error) => vec![Check::warn("Installs", error)],
             Ok(records) if records.is_empty() => {
                 // A home with a service and no connected agent is a fresh one, not a fault.
@@ -82,28 +82,18 @@ impl DoctorCheck for InstallChecks {
             }
             Ok(records) => records
                 .iter()
-                .flat_map(|(target, record)| record_checks(strategy.as_ref(), target, record))
+                .flat_map(|(target, record)| record_checks(ctx, strategy.as_ref(), target, record))
                 .collect(),
-        };
-        if ctx
-            .home
-            .join(".claude/scripts/budget/subagent_guard.py")
-            .exists()
-        {
-            let mut check = Check::warn("Legacy guard", "legacy subagent_guard.py present")
-                .fix("pacer install claude-code migrates it");
-            if let Some(agent) =
-                connectable_agent(strategy.as_ref(), None, &claude_target(strategy.as_ref()))
-            {
-                check = check.remedy(remedies::review(&agent));
-            }
-            checks.push(check);
         }
-        checks
     }
 }
 
-fn record_checks(strategy: Option<&Value>, target: &str, record: &PlannerRecord) -> Vec<Check> {
+fn record_checks(
+    ctx: &pacer_foundation::Ctx,
+    strategy: Option<&Value>,
+    target: &str,
+    record: &PlannerRecord,
+) -> Vec<Check> {
     let plugin_skills: Vec<&FileChange> = record
         .files
         .iter()
@@ -121,7 +111,7 @@ fn record_checks(strategy: Option<&Value>, target: &str, record: &PlannerRecord)
         .filter(|f| !file_intact(f) && !edited.contains(&f.path.as_str()))
         .map(|f| f.path.as_str())
         .collect();
-    let agent = connectable_agent(strategy, None, target);
+    let agent = connectable_agent(ctx, strategy, None, target);
     let review = |check: Check| match &agent {
         Some(agent) => check.remedy(remedies::review(agent)),
         None => check,

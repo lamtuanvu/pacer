@@ -261,7 +261,7 @@ fn hook_checks(
             }
         }
     }
-    let agent = connectable_agent(strategy, records, &claude_target(strategy));
+    let agent = connectable_agent(ctx, strategy, records, &claude_target(strategy));
     let review = |check: Check| match &agent {
         Some(agent) => check.remedy(remedies::review(agent)),
         None => check,
@@ -320,6 +320,7 @@ fn hook_checks(
 /// The agent `agent.connect` would repair for this target (`connectableAgent`): the planner's
 /// agent when it is the selected planner, the default target for any other agent.
 pub(super) fn connectable_agent(
+    ctx: &pacer_foundation::Ctx,
     strategy: Option<&Value>,
     _records: Option<&Vec<(String, pacer_agent_connect::record::PlannerRecord)>>,
     target: &str,
@@ -329,8 +330,10 @@ pub(super) fn connectable_agent(
         Some(s) if s["planner"]["agent"] == agent => {
             let account = &s["accounts"][s["planner"]["account"].as_str()?];
             let key = super::strategy::planner_key(s)?;
-            (target == key && (account["source"] == "default" || account["home"].is_string()))
-                .then(|| agent.to_owned())
+            (target == key
+                && (account["source"] == "default"
+                    || pacer_account_ops::account_folder(ctx, account).is_some()))
+            .then(|| agent.to_owned())
         }
         _ => (target == agent).then(|| agent.to_owned()),
     }

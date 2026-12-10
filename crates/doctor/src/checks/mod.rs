@@ -1,12 +1,14 @@
 //! The checks S4 owns: service, install records, hooks, notifications, the link and the
 //! host's removable volumes. Strategy-shaped checks (usage, logins, models) belong to the S1
 //! and S2 crates and register through the same trait.
+mod activity;
 mod hooks;
 mod install;
 mod link;
 mod notifications;
 mod service;
 mod strategy;
+mod update;
 mod volumes;
 
 use crate::registry::Registry;
@@ -23,6 +25,8 @@ pub fn standard() -> Registry {
         .register(service::HostSocket)
         .register(service::OwnerCheck)
         .register(service::BackgroundWorker)
+        .register(activity::Activity)
+        .register(update::UpdateCheck)
         .register(install::InstallChecks)
         .register(notifications::Notifications);
     registry

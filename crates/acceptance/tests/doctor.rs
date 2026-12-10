@@ -20,6 +20,7 @@ struct World {
     sb: Sandbox,
     root: PathBuf,
     tool_log: PathBuf,
+    agent_log: PathBuf,
 }
 
 fn script(path: &Path, text: &str) {
@@ -61,9 +62,17 @@ fn world(test: &str, strategy: Option<&str>) -> World {
             &path.display().to_string(),
         );
     }
-    // The agent CLIs the strategy names, as stubs that only exist.
+    // The agent CLIs the strategy names, as stubs that record any run: a doctor only looks
+    // for them on PATH, so the log must stay empty.
+    let agent_log = base.join("agent-calls.log");
     for agent in ["codex", "claude"] {
-        sb.stub_script(agent, "#!/bin/sh\nexit 0\n");
+        sb.stub_script(
+            agent,
+            &format!(
+                "#!/bin/sh\necho \"{agent} $*\" >> '{}'\nexit 0\n",
+                agent_log.display()
+            ),
+        );
     }
     let root = base.join("svc");
     sb.set_env("PACER_TEST_SERVICE_LABEL", &label);
@@ -72,7 +81,12 @@ fn world(test: &str, strategy: Option<&str>) -> World {
     sb.set_env("PACER_TEST_SERVICE_WAIT_MS", "800");
     sb.set_env("PACER_TEST_RELOAD_TIMING_MS", "50,50,50");
     sb.set_env("PACER_BIN", &stable.display().to_string());
-    World { sb, root, tool_log }
+    World {
+        sb,
+        root,
+        tool_log,
+        agent_log,
+    }
 }
 
 impl World {
@@ -103,6 +117,8 @@ impl World {
     fn assert_no_tool_ran(&self) {
         let log = fs::read_to_string(&self.tool_log).unwrap_or_default();
         assert!(log.is_empty(), "a service manager tool ran: {log}");
+        let agents = fs::read_to_string(&self.agent_log).unwrap_or_default();
+        assert!(agents.is_empty(), "an agent CLI ran: {agents}");
     }
 }
 
@@ -124,22 +140,13 @@ fn names(report: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// Everything a doctor run must leave alone: the configuration, records and state a repair
-/// would touch.
+/// Everything a doctor run must leave alone: all of HOME and all of PACER_HOME except the
+/// report. Files the running service itself rewrites (its runtime lease and health, logs, the
+/// worker's heartbeat) are compared by presence only.
 fn guarded(world: &World) -> BTreeMap<String, Vec<u8>> {
     let mut out = BTreeMap::new();
-    let mut stack = vec![world.sb.home(), world.sb.pacer_home().join("state")];
-    for file in [
-        "strategy.yaml",
-        "install-manifest.json",
-        "owner.json",
-        "settings.json",
-    ] {
-        let path = world.sb.pacer_home().join(file);
-        if path.exists() {
-            out.insert(file.to_owned(), fs::read(path).unwrap());
-        }
-    }
+    let pacer_home = world.sb.pacer_home();
+    let mut stack = vec![world.sb.home(), pacer_home.clone()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
@@ -148,12 +155,32 @@ fn guarded(world: &World) -> BTreeMap<String, Vec<u8>> {
             let path = entry.path();
             if path.is_dir() {
                 stack.push(path);
-            } else {
-                out.insert(
-                    path.display().to_string(),
-                    fs::read(&path).unwrap_or_default(),
-                );
+                continue;
             }
+            let key = path.display().to_string();
+            if path == pacer_home.join("diagnostics/doctor-latest.json") {
+                continue;
+            }
+            let rel = path
+                .strip_prefix(&pacer_home)
+                .ok()
+                .map(|r| r.display().to_string());
+            let volatile = rel.as_deref().is_some_and(|r| {
+                r.starts_with("run/")
+                    || r.starts_with("logs/")
+                    || r.starts_with("state/background-worker")
+                    || r.starts_with("status")
+                    || r.starts_with("cache/")
+                    || r.starts_with("events")
+            });
+            out.insert(
+                key,
+                if volatile {
+                    vec![]
+                } else {
+                    fs::read(&path).unwrap_or_default()
+                },
+            );
         }
     }
     out
@@ -290,10 +317,27 @@ mod with_the_recording_service_manager {
     fn s4_9_running_it_twice_changes_no_file_but_the_report() {
         let mut w = world("d", Some(STRATEGY));
         let service = w.installed_service();
+        // An expired snapshot and a lock file doctor must neither prune nor create over.
+        let old = w.sb.pacer_home().join("undo/claude-code");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(
+            old.join("meta.json"),
+            r#"{"at":1,"revision":"r","size":0,"files":[]}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(w.sb.pacer_home().join("install-locks")).unwrap();
         w.doctor(&service);
         let before = guarded(&w);
         w.doctor(&service);
-        assert_eq!(guarded(&w), before);
+        assert!(old.join("meta.json").exists(), "doctor must not prune");
+        let after = guarded(&w);
+        let changed: Vec<_> = after
+            .iter()
+            .filter(|(k, v)| before.get(*k) != Some(v))
+            .map(|(k, _)| k)
+            .chain(before.keys().filter(|k| !after.contains_key(*k)))
+            .collect();
+        assert!(changed.is_empty(), "doctor changed files: {changed:?}");
         w.assert_no_tool_ran();
     }
 }

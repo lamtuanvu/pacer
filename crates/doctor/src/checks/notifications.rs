@@ -15,11 +15,39 @@ fn read(path: &std::path::Path) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-/// Read-only `getLevel`: an unset or invalid level is `important`; nothing is migrated here.
-fn level(home: &std::path::Path) -> String {
-    read(&home.join("settings.json"))
+fn valid_level(settings: Option<Value>) -> Option<String> {
+    settings
         .and_then(|s| s["notifications"].as_str().map(str::to_owned))
         .filter(|l| matches!(l.as_str(), "off" | "important" | "all"))
+}
+
+/// The legacy plugin-data directory (`pluginDataDir`): `settings.json` there held the level
+/// before it moved into the pacer home.
+fn legacy_dir(ctx: &pacer_foundation::Ctx) -> std::path::PathBuf {
+    let base = ctx
+        .env
+        .get("PACER_ORCA_USER_DATA")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            if cfg!(target_os = "macos") {
+                ctx.home.join("Library/Application Support/orca")
+            } else {
+                ctx.env
+                    .get("XDG_CONFIG_HOME")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| ctx.home.join(".config"))
+                    .join("orca")
+            }
+        });
+    base.join("plugins-data/lamtuanvu.pacer")
+}
+
+/// Read-only `getLevel`: the pacer home's own level, then the legacy plugin-data file's, else
+/// `important`. TypeScript wrote the legacy value back; doctor never writes.
+fn level(ctx: &pacer_foundation::Ctx) -> String {
+    valid_level(read(&ctx.pacer_home.join("settings.json")))
+        .or_else(|| valid_level(read(&legacy_dir(ctx).join("settings.json"))))
         .unwrap_or_else(|| "important".into())
 }
 
@@ -34,7 +62,7 @@ impl DoctorCheck for Notifications {
 
     fn run(&self, env: &DoctorEnv) -> Vec<Check> {
         let (home, now) = (&env.ctx.pacer_home, env.ctx.now);
-        if level(home) == "off" {
+        if level(&env.ctx) == "off" {
             return vec![Check::info(NAME, "Notifications are off")];
         }
         let rows = read(&home.join("state/clients.json"));

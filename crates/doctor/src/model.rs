@@ -57,8 +57,23 @@ pub struct Check {
     pub evidence: Option<Evidence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remedy: Option<Remedy>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "js_seconds"
+    )]
     pub tested_at: Option<f64>,
+}
+
+/// A whole number of seconds prints without a fraction, as `JSON.stringify` writes it.
+fn js_seconds<S: serde::Serializer>(value: &Option<f64>, out: S) -> Result<S::Ok, S::Error> {
+    match value {
+        Some(v) if v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 => {
+            out.serialize_i64(*v as i64)
+        }
+        Some(v) => out.serialize_f64(*v),
+        None => out.serialize_none(),
+    }
 }
 
 impl Check {

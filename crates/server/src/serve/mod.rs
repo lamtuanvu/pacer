@@ -59,6 +59,7 @@ mod session_ws;
 mod session_ws_tests;
 pub mod sessions;
 mod status_loops;
+mod undo_prune;
 
 use crate::native::{call_native, service_registry};
 use axum::{

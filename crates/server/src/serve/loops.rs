@@ -4,6 +4,7 @@
 //! usage, observations, status, sweep, retention, certification). Until then the scheduler
 //! runs with none, and still holds `run/runtime.lock`, writes health and stops on shutdown.
 use super::status_loops::{ActivityLoop, ObservationsLoop, StatusLoop, StatusParts, UsageLoop};
+use super::undo_prune::UndoPruneLoop;
 use pacer_foundation::Ctx;
 use pacer_runtime::{Loop, Runtime, RuntimeOpts, health_path};
 use std::sync::Arc;
@@ -21,7 +22,7 @@ pub(super) fn start(
         Some(health_path(&ctx.pacer_home, core_off)),
     );
     let runtime = Runtime::new(opts);
-    register(&runtime, loops, status, core_off);
+    register(&runtime, loops, status, core_off, Some(ctx.clone()));
     if let Err(error) = runtime.start() {
         eprintln!("pacer: background loops did not start: {error}");
     }
@@ -33,6 +34,7 @@ fn register(
     loops: Vec<Arc<dyn Loop>>,
     status: Option<StatusParts>,
     core_off: bool,
+    prune_ctx: Option<Ctx>,
 ) {
     let mut loops = loops;
     if let Some(parts) = status {
@@ -44,6 +46,13 @@ fn register(
             loops.push(Arc::new(ObservationsLoop(parts.clone())));
             loops.push(Arc::new(ActivityLoop(parts)));
         }
+    }
+    // Credential-bearing undo snapshots expire after seven days even when the service stays up
+    // with no connect or restart. Only where Rust owns the agent ops.
+    if crate::native::agent_apply_sync::native_allowed(core_off, cfg!(feature = "test-seams"))
+        && let Some(ctx) = prune_ctx
+    {
+        loops.push(Arc::new(UndoPruneLoop(ctx)));
     }
     for looop in loops {
         let name = looop.name();

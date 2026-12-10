@@ -27,6 +27,12 @@ pub trait DoctorCheck: Send + Sync {
     fn run(&self, env: &DoctorEnv) -> Vec<Check>;
 }
 
+enum Pending {
+    Waiting(mpsc::Receiver<Vec<Check>>),
+    Skipped,
+    NotRun,
+}
+
 #[derive(Default)]
 pub struct Registry {
     checks: Vec<Arc<dyn DoctorCheck>>,
@@ -59,7 +65,7 @@ impl Registry {
         let mut pending = Vec::new();
         for check in &self.checks {
             if executor_session && check.reads_agent_folders() {
-                pending.push((Arc::clone(check), None));
+                pending.push((Arc::clone(check), Pending::Skipped));
                 continue;
             }
             let (tx, rx) = mpsc::channel();
@@ -69,20 +75,36 @@ impl Registry {
                 .spawn(move || {
                     let _ = tx.send(runner.run(&check_env));
                 });
-            pending.push((Arc::clone(check), spawned.ok().map(|_| rx)));
+            pending.push((
+                Arc::clone(check),
+                match spawned {
+                    Ok(_) => Pending::Waiting(rx),
+                    Err(_) => Pending::NotRun,
+                },
+            ));
         }
         let mut checks = Vec::new();
         for (check, rx) in pending {
             let id = check.id();
-            let Some(rx) = rx else {
-                checks.push(
-                    Check::info(
+            let rx = match rx {
+                Pending::Waiting(rx) => rx,
+                Pending::Skipped => {
+                    checks.push(
+                        Check::info(
+                            id,
+                            "Skipped in an executor session; agent folders are not read",
+                        )
+                        .evidence(Evidence::Unverified),
+                    );
+                    continue;
+                }
+                Pending::NotRun => {
+                    checks.push(Check::internal(
                         id,
-                        "Skipped in an executor session; agent folders are not read",
-                    )
-                    .evidence(Evidence::Unverified),
-                );
-                continue;
+                        "The check could not start; its result is unverified",
+                    ));
+                    continue;
+                }
             };
             let left = check.bound().saturating_sub(started.elapsed());
             match rx.recv_timeout(left) {

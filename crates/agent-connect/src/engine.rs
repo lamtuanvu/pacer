@@ -188,6 +188,15 @@ impl Engine {
         })
     }
 
+    /// Drops expired undo snapshots only, for a long-running service that gets no connect or
+    /// restart. Never waits: a busy lock means a connect is in flight and prunes itself.
+    pub fn prune_expired(&self, now: i64) -> Result<(), CoreError> {
+        with_install_lock(&self.fs, Duration::ZERO, || {
+            snapshots::prune(&self.fs, "", now);
+            Ok(())
+        })
+    }
+
     pub fn preview(&self, planner: &dyn Planner, env: &PlanEnv) -> Result<Preview, CoreError> {
         let manifest = read_manifest(&self.fs)?;
         let prior = prior_record(&manifest, &env.planner_key)?;

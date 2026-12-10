@@ -530,3 +530,93 @@ fn a_missing_strategy_fails_with_the_init_fix() {
         (Level::Fail, Some("pacer init"))
     );
 }
+
+#[test]
+fn an_orca_sourced_planner_account_resolves_its_folder_for_the_remedy_and_repair() {
+    let mut w = world();
+    let orca = w.home.join("orca-data");
+    w.env
+        .insert("ORCA_USER_DATA_PATH".into(), orca.display().to_string());
+    fs::write(
+        w.pacer.join("strategy.yaml"),
+        "planner: claude-code#work\naccounts:\n  claude: {kind: claude}\n  work: {kind: claude, orca_account: work}\n  codex: {kind: codex}\nrunners:\n  codex: {}\n",
+    )
+    .unwrap();
+    // The Orca home does not exist yet: nothing to repair into.
+    let env = w.env();
+    assert!(!crate::checks::planner_target(&env).unwrap().1);
+    let home = orca.join("claude-profiles/work/home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("settings.json"), r#"{"hooks":{}}"#).unwrap();
+    assert!(crate::checks::planner_target(&w.env()).unwrap().1);
+    let hooks = w.find("Claude hook configuration");
+    assert_eq!(hooks.level, Level::Warn);
+    let remedy = hooks.remedy.unwrap();
+    assert_eq!(remedy.op.as_deref(), Some("agent.preview"));
+    assert_eq!(remedy.params.unwrap()["agent"], "claude-code");
+}
+
+#[test]
+fn the_legacy_notification_setting_is_read_and_never_written() {
+    let mut w = world();
+    let orca = w.home.join("orca-data");
+    w.env
+        .insert("PACER_ORCA_USER_DATA".into(), orca.display().to_string());
+    let legacy = orca.join("plugins-data/lamtuanvu.pacer");
+    fs::create_dir_all(&legacy).unwrap();
+    fs::write(legacy.join("settings.json"), r#"{"notifications":"off"}"#).unwrap();
+    let before = tree(&w.home);
+    assert_eq!(w.find("Notifications").detail, "Notifications are off");
+    assert_eq!(tree(&w.home), before);
+    fs::write(w.pacer.join("settings.json"), r#"{"notifications":"all"}"#).unwrap();
+    assert_ne!(w.find("Notifications").detail, "Notifications are off");
+}
+
+#[test]
+fn activity_and_update_report_from_cached_files_only() {
+    let w = world();
+    assert_eq!(w.find("Activity").detail, "calendar pace");
+    let bins: Vec<u8> = vec![0; 168];
+    let mut active = vec![false; 168];
+    active[10] = true;
+    fs::write(
+        w.pacer.join("activity.json"),
+        json!({"builtAt": 1, "days": 12, "bins": bins, "active": active}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(w.find("Activity").detail, "learned from 12 days");
+    assert!(!w.run().iter().any(|c| c.name == "Update"));
+    fs::write(
+        w.pacer.join("update-check.json"),
+        json!({"checkedAt": 1000, "latest": "9.9.9", "current": "1.0.0"}).to_string(),
+    )
+    .unwrap();
+    let update = w.find("Update");
+    assert_eq!(
+        (update.level, update.fix.as_deref()),
+        (Level::Info, Some("pacer update"))
+    );
+    fs::write(
+        w.pacer.join("update-check.json"),
+        json!({"checkedAt": 1000, "latest": "1.0.0", "current": "1.0.0"}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(w.find("Update").level, Level::Ok);
+}
+
+#[test]
+fn a_whole_number_tested_at_prints_without_a_fraction() {
+    let mut check = Check::ok("n", "d");
+    check.tested_at = Some(1_700_000_000.0);
+    assert!(
+        serde_json::to_string(&check)
+            .unwrap()
+            .contains("\"tested_at\":1700000000}")
+    );
+    check.tested_at = Some(1.5);
+    assert!(
+        serde_json::to_string(&check)
+            .unwrap()
+            .contains("\"tested_at\":1.5")
+    );
+}

@@ -101,6 +101,7 @@ pub fn planner_key(strategy: &Value) -> Option<String> {
 pub fn planner_target(env: &DoctorEnv) -> Option<(String, bool)> {
     let strategy: Value = load_strategy(&env.ctx.pacer_home).ok()?;
     let account = &strategy["accounts"][strategy["planner"]["account"].as_str()?];
-    let repair = account["source"] == "default" || account["home"].is_string();
+    let repair = account["source"] == "default"
+        || pacer_account_ops::account_folder(&env.ctx, account).is_some();
     Some((planner_key(&strategy)?, repair))
 }
