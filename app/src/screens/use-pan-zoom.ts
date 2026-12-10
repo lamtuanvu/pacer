@@ -35,7 +35,7 @@ export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt,
   const [view, setView] = useState<BoardView>({ x: 0, y: 0, k: 1 });
   const [dragging, setDragging] = useState(false);
   const [announce, setAnnounce] = useState("");
-  /** How many times the person asked for a fit, so a caller can tell a fit's change of view from a pan's. */
+  /** How many fits there were, the person's and the screen's own (`refit`), so a caller can tell a fit's change of view from a pan's. */
   const [fits, setFits] = useState(0);
   /** The same count, current the moment a fit is asked for (the state shows it on the next render): an effect in the same commit reads this one. */
   const fitCount = useRef(0);
