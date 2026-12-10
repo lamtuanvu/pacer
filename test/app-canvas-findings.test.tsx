@@ -264,6 +264,21 @@ test("a project no check plugin applies to shows no findings UI and never says '
   expect(text(root)).toContain("Checks don't apply to this project");
 });
 
+test("with Design off a board's header says Not checked even while the screen still holds findings read before it was turned off", async () => {
+  const { root } = await open([CONTRAST], { "canvas.kind.list": () => ({ kinds: [{ ...KIND, enabled: false }] }) }, twoBoards([]));
+  const header = text(boardEl(root, "base/sign-in-a"));
+  expect(header).toContain("Not checked");
+  expect(header).not.toContain("blocking");
+});
+
+test("a board with no file or too large to preview is never checked: its header says neither 'No findings' nor a count", async () => {
+  const project = { ...projectState({ boards: [boardState("gone", { title: "Gone", problem: "missing_file" }), boardState("huge", { title: "Huge", x: 1280, problem: "too_large" }), boardState("ok", { title: "Fine", x: 2560 })] }), check_kinds: ["design"] };
+  const { root } = await open([], {}, project);
+  expect(text(boardEl(root, "base/gone"))).not.toContain("No findings");
+  expect(text(boardEl(root, "base/huge"))).not.toContain("No findings");
+  expect(text(boardEl(root, "base/ok"))).toContain("No findings");
+});
+
 test("an unreadable canvas.json says checks can't run, not that they don't apply, and claims no last good version when there is none", async () => {
   const { root } = await open([], {}, { ...twoBoards([]), project: { ...twoBoards([]).project, indexError: "unsupported canvas index version 3; expected 1" } });
   expect(text(root)).toContain("Checks can't run");

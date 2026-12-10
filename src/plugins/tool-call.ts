@@ -8,7 +8,7 @@ import { asExecutorCall } from "./executor-calls";
 import { pluginRegistry } from "./index";
 import { plannerToolPlugins } from "./tool-consent";
 import {
-  commandRunParams, mcpToolCallParams, pluginMcpName, TOOL_CALL_DEADLINE_MS,
+  commandRunParams, mcpToolCallParams, pluginMcpName, SCHEMA_NAME_MAPS, SCHEMA_TEXT_KEYS, SCHEMA_VALUE_KEYS, TOOL_CALL_DEADLINE_MS,
   type CommandContribution, type McpToolContribution, type PluginCaller,
 } from "./tools-protocol";
 import { canvasResources } from "./canvas-grant";
@@ -24,8 +24,11 @@ export interface CommandResult { stdout: string; stderr: string; exitCode: numbe
 /** `deadlineMs` shortens the protocol's deadline; it never extends it. */
 export interface ToolCallOptions { signal?: AbortSignal; deadlineMs?: number }
 
-/** Tool and command calls wait for each other here, so a few that hang cannot fill the pool every plugin call shares. */
-const admission = new CallAdmission(4, 16, "plugin tool call");
+/**
+ * Tool and command calls wait for each other here, so a few that hang cannot fill the pool every plugin call shares.
+ * One slot is kept for a plugin with no call running, so two plugins whose calls hang cannot take every slot.
+ */
+const admission = new CallAdmission(4, 16, "plugin tool call", 1);
 /** At most this many of one plugin's calls hold a slot at once, so one busy or hung plugin leaves slots for the others. */
 const PLUGIN_SLOTS = 2;
 const perPlugin = new Map<string, CallAdmission>();
@@ -49,19 +52,25 @@ const agentLine = (text: string): string => terminalLine(text).replace(/[\u200E\
 const SCHEMA_TEXT_DEPTH = 64;
 /**
  * A copy of the schema with every `title` and `description` string cleaned like the description, or dropped below
- * `SCHEMA_TEXT_DEPTH`; nothing else changes. The walk uses its own stack, so no depth of schema can overflow it.
+ * `SCHEMA_TEXT_DEPTH`, and every string inside an `enum`, `const`, `default`, `examples` or `$comment` value cleaned the
+ * same way; nothing else changes. Keys and other strings are not rewritten: a manifest with such characters there is
+ * refused (`SCHEMA_KEY_REASON`, `SCHEMA_TEXT_REASON`), by a walk that tells keywords, names and values apart as this one does. The walk uses its own stack, so no depth of schema can overflow it.
  */
 export function cleanSchemaText(schema: unknown): unknown {
   if (schema === null || typeof schema !== "object") return schema;
   const root = structuredClone(schema) as Record<string, unknown>;
-  const stack: [Record<string, unknown> | unknown[], number][] = [[root, 0]];
+  // `value`: inside a value keyword, where every string is data an agent reads. `names`: the node's keys are names.
+  const stack: [Record<string, unknown> | unknown[], number, boolean, boolean][] = [[root, 0, false, false]];
   while (stack.length) {
-    const [node, depth] = stack.pop()!;
+    const [node, depth, value, names] = stack.pop()!;
     for (const key of Object.keys(node)) {
       const item = (node as Record<string, unknown>)[key];
-      if (!Array.isArray(node) && (key === "title" || key === "description") && typeof item === "string") {
+      const keyword = !value && !names && !Array.isArray(node);
+      const inValue = value || (keyword && SCHEMA_VALUE_KEYS.has(key));
+      if (typeof item === "string" && inValue) (node as Record<string, unknown>)[key] = agentLine(item);
+      else if (keyword && SCHEMA_TEXT_KEYS.has(key) && typeof item === "string") {
         if (depth <= SCHEMA_TEXT_DEPTH) node[key] = agentLine(item); else delete node[key];
-      } else if (item !== null && typeof item === "object") stack.push([item as Record<string, unknown>, depth + 1]);
+      } else if (item !== null && typeof item === "object") stack.push([item as Record<string, unknown>, depth + 1, inValue, keyword && SCHEMA_NAME_MAPS.has(key)]);
     }
   }
   return root;
@@ -148,7 +157,7 @@ function call<T>(ctx: Ctx, pluginId: string, method: string, params: unknown, ca
   const deadlineAt = Date.now() + Math.min(options.deadlineMs ?? TOOL_CALL_DEADLINE_MS, TOOL_CALL_DEADLINE_MS);
   // The plugin's own limit first, then the shared pool: a call waiting behind its plugin's busy calls holds no shared slot.
   const run = () => pluginAdmission(pluginId).run(deadlineAt, own => admission.run(deadlineAt, signal => pluginRegistry(ctx).call<T>(ctx, pluginId, method, params,
-    { deadlineMs: Math.max(1, deadlineAt - Date.now()), signal, ...(resources ? { resources } : {}) }), own), options.signal);
+    { deadlineMs: Math.max(1, deadlineAt - Date.now()), signal, ...(resources ? { resources } : {}) }), own, pluginId), options.signal);
   return caller.kind === "executor" ? asExecutorCall(ctx, pluginId, run) : run();
 }
 

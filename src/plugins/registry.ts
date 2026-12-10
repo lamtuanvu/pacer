@@ -1861,9 +1861,20 @@ export class PluginRegistry {
       apply(e, refusal, this.offByDefault(b.manifest.id) ? cfg.installed[b.manifest.id] ?? null : null);
     }
     const root = join(ctx.pacerHome, "plugins");
-    // An entry that can't be stat'ed (a dangling symlink, say) is skipped, not allowed to end discovery for every plugin.
-    const isDir = (f: string) => { try { return statSync(join(root, f)).isDirectory(); } catch { return false; } };
-    const folders = existsSync(root) ? readdirSync(root).filter(isDir) : [];
+    // A dangling link (ENOENT) is skipped; any other entry that can't be stat'ed (EACCES, EIO, ELOOP) is listed as refused
+    // with its code. Neither ends discovery for the other plugins.
+    const folders: string[] = [], unreadable = new Map<string, string>();
+    for (const f of existsSync(root) ? readdirSync(root) : []) {
+      try { if (statSync(join(root, f)).isDirectory()) folders.push(f); }
+      catch (e) {
+        const code = (e as NodeJS.ErrnoException).code ?? "unknown";
+        // A bundled plugin's id is never replaced: such an entry is refused as a shadow below, like a readable one.
+        if (code === "ENOENT") continue;
+        if (this.deps.bundled.some(b => b.manifest.id === f)) folders.push(f);
+        else unreadable.set(f, code);
+      }
+    }
+    for (const [folder, code] of unreadable) apply(this.entry(folder, null, false, join(root, folder)), `plugin folder cannot be read: ${code}`, null);
     for (const id of this.refusedShadows) if (!folders.includes(id)) this.refusedShadows.delete(id);
     for (const folder of folders) {
       const dir = join(root, folder);

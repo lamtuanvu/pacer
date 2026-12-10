@@ -127,7 +127,8 @@ async function inspect(dt: Devtools, own: ReadonlySet<number>, url: string, opts
   try { parsed = reportUploadSchema.safeParse(JSON.parse(done.result.value)); } catch { throw unavailable("report_failed", "The page's layout report could not be read."); }
   if (!parsed.success) throw unavailable("report_failed", "The page's layout report is not valid.");
   const png = Buffer.from((await page("Page.captureScreenshot", { format: "png" })).data, "base64");
-  return { report: { v: 1, viewport: opts.viewport, theme: opts.theme, truncated: parsed.data.truncated, elements: parsed.data.elements }, png };
+  const { truncated, elements, pageBackground } = parsed.data;
+  return { report: { v: 1, viewport: opts.viewport, theme: opts.theme, truncated, elements, ...(pageBackground === undefined ? {} : { pageBackground }) }, png };
 }
 
 function writeShot(path: string, bytes: Buffer): void {

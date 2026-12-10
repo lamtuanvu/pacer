@@ -14,9 +14,26 @@
 .cv svg:where(:not(.cv-sizer)):where(:not(.cv-outline)) { width: var(--size-16); height: var(--size-16); fill: none; stroke: currentColor; stroke-width: var(--stroke-icon); stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 
 /* Toolbar */
-.cv-toolbar { display: flex; align-items: center; gap: var(--space-2); min-height: var(--size-40); padding: 0 var(--space-2\.5) 0 var(--space-3); border-bottom: 1px solid var(--line); background: var(--surface-card); flex-shrink: 0; flex-wrap: wrap; }
+.cv-toolbar { display: flex; align-items: center; gap: var(--space-2); min-height: var(--size-40); padding: 0 var(--space-2\.5) 0 var(--space-3); border-bottom: 1px solid var(--line); background: var(--surface-card); flex-shrink: 0; flex-wrap: nowrap; }
 .cv-toolbar__where { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.cv-toolbar__view { display: inline-flex; align-items: center; gap: var(--space-1\.5); white-space: nowrap; }
+.cv-toolbar__view { display: inline-flex; align-items: center; gap: var(--space-1\.5); white-space: nowrap; min-width: 0; }
+.cv-toolbar__caption { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* One row, as the board draws it: the path and the view caption give way (ellipsis); the controls keep their size, with New design at the far right. */
+.cv-toolbar > * { flex-shrink: 0; }
+.cv-toolbar > .cv-toolbar__where, .cv-toolbar > .cv-toolbar__view { flex-shrink: 1; }
+.cv-toolbar > .cv-toolbar__where { flex-shrink: 3; }
+.cv-toolbar > .cv-picker { flex-shrink: 1; min-width: 0; }
+.cv-toolbar .cv-pick { max-width: 100%; }
+.cv-toolbar .cv-pick__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cv-toolbar__view > .cv-label, .cv-toolbar__view > code { flex-shrink: 0; }
+.cv-toolbar__view > code { flex-shrink: 0; }
+/* Two steps, by the toolbar's own width (the panel takes some of the window): below the first the folder path goes; below the second
+   Turn off, Comment, theme and viewport move into the View menu, as on a phone, so New design is always in view. */
+.cv-toolbar { container-type: inline-size; }
+.cv-toolbar__wide { display: contents; }
+.cv-toolbar__narrow { display: none; }
+@container (max-width: 1240px) { .cv-toolbar__where, .cv-toolbar__where + .cv-sep { display: none; } }
+@container (max-width: 890px) { .cv-toolbar__wide { display: none; } .cv-toolbar__narrow { display: contents; } }
 .cv-toolbar__group { display: inline-flex; align-items: center; gap: var(--space-half); }
 .cv-zoom { min-width: var(--size-52); text-align: center; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-label-weight); }
 
@@ -264,7 +281,7 @@
   .cv-compose__actions { flex-direction: column; align-items: stretch; }
   .cv-body { flex-direction: column; }
   /* The board is a preview above its panel (board CanvasVerify at 375): a short stage, so the Build tab is on the first screen. */
-  .cv-stage { min-height: var(--size-240); max-height: 40dvh; }
+  .cv-stage { min-height: min(calc(var(--size-360) + var(--size-20)), 50dvh); }
   .cv-inline-panel { width: auto; border-left: 0; border-top: 1px solid var(--line); }
   .cv-findings > .cv-status { position: static; }
   /* The actions follow the content on a phone, as drawn; the sheet itself scrolls. */
@@ -414,6 +431,13 @@
 .cv-fade { position: absolute; z-index: var(--layer-sticky); top: 0; bottom: 0; width: var(--size-36); pointer-events: none; }
 .cv-fade--right { right: 0; background: linear-gradient(90deg, transparent, var(--surface-lane)); }
 .cv-fade--left { left: 0; background: linear-gradient(270deg, transparent, var(--surface-lane)); }
+.cv-fade--top, .cv-fade--bottom { left: 0; right: 0; width: auto; height: var(--size-36); }
+.cv-fade--top { top: 0; bottom: auto; background: linear-gradient(0deg, transparent, var(--surface-lane)); }
+.cv-fade--bottom { top: auto; bottom: 0; background: linear-gradient(180deg, transparent, var(--surface-lane)); }
+/* On a desktop a fit that left boards beyond the stage says which way, above the pan hint. */
+.cv-more > .pc-pill { box-shadow: var(--shadow-popover); }
+.cv-more { position: absolute; z-index: var(--layer-sticky); left: 50%; top: var(--space-2); transform: translateX(-50%); max-width: calc(100% - var(--space-6)); pointer-events: none; }
+@media (width <= 767px) { .cv-fade--top { height: var(--size-6); } } /* a thin top fade: a row header sits just below it */
 .cv-thumb { position: absolute; z-index: var(--layer-sticky); left: var(--space-3); right: var(--space-3); bottom: var(--size-6); height: var(--size-4); pointer-events: none; }
 .cv-thumb > span { position: absolute; top: 0; left: 0; width: 100%; transform-origin: 0 0; height: var(--size-4); border-radius: var(--radius-xs); background: var(--ink-muted); opacity: 0.7; }
 .cv-sideways > .pc-pill { box-shadow: var(--shadow-popover); }

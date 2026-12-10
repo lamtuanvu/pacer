@@ -104,6 +104,10 @@ test("fromFrameSchema accepts every frame message and rejects extra keys and ove
   expect(fromFrameSchema.safeParse({ t: "located", id: 1, items }).success).toBe(false);
   expect(fromFrameSchema.safeParse({ t: "located", id: 1, items: items.slice(0, 200) }).success).toBe(true);
   expect(fromFrameSchema.safeParse({ t: "located", id: 1, items: [{ key: "k", found: true, bySelector: null, byText: null }] }).success).toBe(false);
+  const chunk = { t: "report", id: 1, seq: 0, last: true, truncated: false, elements: [] };
+  expect(fromFrameSchema.safeParse(chunk).success).toBe(true);
+  expect(fromFrameSchema.safeParse({ ...chunk, pageBackground: "rgb(18, 18, 18)" }).success).toBe(true);
+  expect(fromFrameSchema.safeParse({ ...chunk, pageBackground: "x".repeat(201) }).success).toBe(false);
   expect(fromFrameSchema.safeParse({ t: "unknown" }).success).toBe(false);
 });
 
@@ -407,6 +411,21 @@ test("a report gives each element's computed style, overflow and accessible name
     role: "button", name: "Save now", focusable: true, href: null });
   expect(by.get("html > body > div")).toMatchObject({ overflowX: true, overflowY: false, clipped: true, gap: 8, role: "tooltip", name: "Box", background: "rgb(255, 255, 255) url()" });
   expect(JSON.stringify(chunks)).not.toContain("secret");
+});
+
+test("any zero-alpha colour on the root is clear, an opaque one that merely ends in 0 is not (page colour)", async () => {
+  const BODY_BG = "rgb(9, 8, 7)";
+  const pageOf = async (rootBg: string) => {
+    const b = runBridge();
+    const html = b.doc.documentElement as FakeEl, body = b.doc.body as FakeEl;
+    reportable(b, [html, body], e => ({ backgroundColor: e === html ? rootBg : BODY_BG }));
+    b.init();
+    const chunks = await reported(b);
+    return (chunks.at(-1) as unknown as { pageBackground?: string }).pageBackground;
+  };
+  for (const clear of ["rgba(0, 0, 0, 0)", "transparent", "oklch(0 0 0 / 0)", "color(srgb 0 0 0 / 0)", "lab(50 20 20 / 0)", "hsla(0, 0%, 0%, 0)", ""]) expect(await pageOf(clear)).toBe(BODY_BG);
+  // Opaque or part-transparent colours stand for the page; "rgb(255, 200, 0)" has a zero blue channel, not a zero alpha.
+  for (const solid of ["rgb(255, 200, 0)", "rgba(0, 0, 0, 0.5)", "oklch(0.5 0.1 90)", "oklch(0 0 0 / 0.5)", "color(srgb 1 0.8 0)"]) expect(await pageOf(solid)).toBe(solid);
 });
 
 test("a board of 6000 elements yields 5000, truncated, in chunks of at most 200 the host's rate limit lets through", async () => {

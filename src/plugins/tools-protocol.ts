@@ -46,24 +46,49 @@ const schemaObject = z.record(z.string(), z.json()).refine(value => jsonBytes(va
 export const TOOL_SCHEMA_DEPTH_MAX = 100;
 export const SCHEMA_ASYNC_REASON = "inputSchema has no $async key";
 export const SCHEMA_DEPTH_REASON = `inputSchema is nested at most ${TOOL_SCHEMA_DEPTH_MAX} levels deep`;
+export const SCHEMA_KEY_REASON = "inputSchema property names have no control, line separator or direction characters";
+export const SCHEMA_TEXT_REASON = "inputSchema strings other than titles, descriptions and example values have no control, line separator or direction characters";
+/**
+ * C0, DEL and C1 controls, the line and paragraph separators, and the direction marks, embeddings, overrides and isolates:
+ * characters that break or reorder a line an agent reads. Rust's twin is `agent_text_char` (plugin-host contributions.rs).
+ */
+const AGENT_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+/** Keywords whose values (at any depth inside them) are example or literal data that `cleanSchemaText` cleans for agents. */
+export const SCHEMA_VALUE_KEYS: ReadonlySet<string> = new Set(["enum", "const", "default", "examples", "$comment"]);
+/** Keywords whose object's keys are names a plugin chose (a property called `default`, say), not keywords. */
+export const SCHEMA_NAME_MAPS: ReadonlySet<string> = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
+/** Keyword strings that `cleanSchemaText` cleans (or drops when deep). */
+export const SCHEMA_TEXT_KEYS: ReadonlySet<string> = new Set(["title", "description"]);
 /**
  * What is wrong with a schema's shape, found in one pass with its own stack (no recursion, so no depth can overflow it):
  * nesting past `TOOL_SCHEMA_DEPTH_MAX`, which every later recursive step (validation, serializing the tool list) would
- * choke on, and otherwise an `$async` key in any object, which makes a validator answer later with a promise.
+ * choke on; otherwise a key (a property name, say) with a character that breaks or reorders a line, since keys reach
+ * agents as written; otherwise such a character in a string that pacer does not clean when it lists the tool (anything
+ * but a title, a description or a value under `SCHEMA_VALUE_KEYS`: `required`, `pattern`, `format`, `$ref`, `x-*`);
+ * otherwise an `$async` key in any object, which makes a validator answer later with a promise. The walk tells keywords
+ * from names and values exactly as `cleanSchemaText` does.
  */
 export function schemaShapeProblem(schema: unknown): string | undefined {
-  const pending: [unknown, number][] = [[schema, 1]];
-  // The depth wins whatever the walk meets first: an `$async` key is noted and the walk goes on, because a caller that
-  // passes an `$async` schema to a recursive validator must not get one too deep for it.
-  let async = false;
+  // `value`: inside a value keyword; `names`: the node's keys are names, not keywords.
+  const pending: [unknown, number, boolean, boolean][] = [[schema, 1, false, false]];
+  // The depth wins whatever the walk meets first: the other problems are noted and the walk goes on, because a caller
+  // that passes such a schema to a recursive validator must not get one too deep for it.
+  let async = false, key = false, text = false;
   while (pending.length) {
-    const [value, depth] = pending.pop()!;
-    if (value === null || typeof value !== "object") continue;
+    const [node, depth, value, names] = pending.pop()!;
+    if (node === null || typeof node !== "object") continue;
     if (depth > TOOL_SCHEMA_DEPTH_MAX) return SCHEMA_DEPTH_REASON;
-    if (Object.hasOwn(value, "$async")) async = true;
-    for (const child of Object.values(value)) pending.push([child, depth + 1]);
+    const array = Array.isArray(node);
+    if (Object.hasOwn(node, "$async")) async = true;
+    for (const [k, item] of Object.entries(node)) {
+      if (!array && AGENT_UNSAFE.test(k)) key = true;
+      const keyword = !value && !names && !array;
+      const inValue = value || (keyword && SCHEMA_VALUE_KEYS.has(k));
+      if (typeof item === "string") { if (!inValue && !(keyword && SCHEMA_TEXT_KEYS.has(k)) && AGENT_UNSAFE.test(item)) text = true; }
+      else if (item !== null && typeof item === "object") pending.push([item, depth + 1, inValue, keyword && SCHEMA_NAME_MAPS.has(k)]);
+    }
   }
-  return async ? SCHEMA_ASYNC_REASON : undefined;
+  return key ? SCHEMA_KEY_REASON : text ? SCHEMA_TEXT_REASON : async ? SCHEMA_ASYNC_REASON : undefined;
 }
 /** Whether any object inside a schema has an `$async` key (within the depth a manifest allows). */
 export const hasAsyncKey = (schema: unknown): boolean => schemaShapeProblem(schema) === SCHEMA_ASYNC_REASON;

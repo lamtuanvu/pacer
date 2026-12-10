@@ -1,11 +1,12 @@
-<!doctype html>
+<!DOCTYPE html>
+
 <html lang="en">
 <head>
-<meta charset="utf-8">
+<meta charset="utf-8"/>
 <title>Canvas</title>
 <script src="./support.js"></script>
-<link rel="stylesheet" href="ds/pacer/tokens.css">
-<link rel="stylesheet" href="ds/pacer/components/bundle.css">
+<link href="ds/pacer/tokens.css" rel="stylesheet"/>
+<link href="ds/pacer/components/bundle.css" rel="stylesheet"/>
 <script src="ds/pacer/components/bundle.js"></script>
 </head>
 <body>
@@ -51,60 +52,37 @@ a{color:var(--link)}a:hover{color:var(--ink)}
 .bn b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 button:focus-visible,a:focus-visible,[role="tab"]:focus-visible,[role="radio"]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .stage:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+
+.chip{height:28px;padding:0 10px;border:1px solid var(--line);border-radius:99px;background:var(--surface-page);color:var(--ink);font:inherit;font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:6px;cursor:pointer;box-sizing:border-box;flex-shrink:0}
+.chip svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.chip[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--ink-on-ink)}
+.chip__st{font-weight:500;opacity:1;padding-left:6px;border-left:1px solid currentColor}
+.tbar>*{flex-shrink:0}.tbar>.cvw{flex-shrink:1;min-width:0;overflow:hidden}.tbar .cvc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tbar{height:40px;flex-shrink:0;box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:0 10px 0 12px;border-bottom:1px solid var(--line);background:var(--surface-card)}
+.mainc{flex-grow:1;min-width:0;min-height:0;display:flex;flex-direction:column}
 </style>
 </helmet>
 <div style="display: flex; flex-direction: column; height: 100vh; min-height: 900px; background: var(--surface-page); color: var(--ink); font-family: var(--font-sans); font-size: 13px; line-height: 19px; font-variant-numeric: tabular-nums; overflow: hidden;">
-
-<dc-import name="TopBar" hint-size="100%,36px"></dc-import>
-
+<dc-import hint-size="100%,36px" name="TopBar"></dc-import>
 <div style="flex-grow: 1; min-height: 0; display: flex;">
-
-<dc-import name="ActivityBar" active="canvas" hint-size="52px,100%"></dc-import>
-
+<dc-import active="canvas" hint-size="52px,100%" name="ActivityBar"></dc-import>
 <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column;">
 <h1 class="sr">Canvas · Sign-up flow</h1>
 
-<div role="toolbar" aria-label="Canvas" style="height: 40px; flex-shrink: 0; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 12px; border-bottom: 1px solid var(--line); background: var(--surface-card);">
-<button class="pick" type="button" aria-haspopup="listbox" aria-label="Project: Sign-up flow. Change project">
-<svg viewBox="0 0 24 24" aria-hidden="true" style="color: var(--ink-secondary);"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"></path></svg>
+<div style="flex-grow: 1; min-height: 0; display: flex;"><div class="mainc"><div aria-label="Canvas" class="tbar" role="toolbar"><button aria-haspopup="listbox" aria-label="Project: Sign-up flow. Change project" class="pick" type="button">
+<svg aria-hidden="true" style="color: var(--ink-secondary);" viewbox="0 0 24 24"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"></path></svg>
 <span style="font-weight: 650;">Sign-up flow</span>
-<svg viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px; color: var(--ink-muted);"><path d="M6 9l6 6 6-6"></path></svg>
-</button>
-<span class="mono" style="color: var(--ink-muted); white-space: nowrap;">acme/web · design/signup-flow</span>
-<span class="sep" aria-hidden="true"></span>
-<span style="display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;"><span class="lbl">View</span><span class="mono" style="color: var(--ink); font-weight: 600;">main</span><span class="cap">· base checkout, 1 incoming from a task</span></span>
-<span style="flex-grow: 1;"></span>
-
-<div role="group" aria-label="Zoom" style="display: inline-flex; align-items: center; gap: 2px;">
-<button class="ib" type="button" aria-label="Zoom out (−)" title="Zoom out (−)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
-<button class="tbtn" type="button" aria-haspopup="menu" aria-label="Zoom 25%, choose a level" title="Choose a zoom level" style="min-width: 52px; justify-content: center; color: var(--ink);">25%</button>
-<button class="ib" type="button" aria-label="Zoom in (+)" title="Zoom in (+)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg></button>
-<button class="tbtn" type="button" aria-label="Fit all boards (0)" title="Fit all boards (0)"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;"><path d="M4 9V4h5"></path><path d="M20 9V4h-5"></path><path d="M4 15v5h5"></path><path d="M20 15v5h-5"></path></svg>Fit</button>
-</div>
-<span class="sep" aria-hidden="true"></span>
-
-<div class="seg" role="radiogroup" aria-label="Preview theme">
-<button class="sg" type="button" role="radio" aria-checked="true" title="Show boards in light theme"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px;"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>Light</button>
-<button class="sg" type="button" role="radio" aria-checked="false" title="Show boards in dark theme"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px;"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"></path></svg>Dark</button>
-</div>
-
-<div class="seg" role="radiogroup" aria-label="Viewport of Sign in · A">
-<button class="sg" type="button" role="radio" aria-checked="true" aria-label="Desktop" title="Desktop · 1200 wide"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg></button>
-<button class="sg" type="button" role="radio" aria-checked="false" aria-label="Tablet" title="Tablet · 768 wide"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"></rect><path d="M11 18h2"></path></svg></button>
-<button class="sg" type="button" role="radio" aria-checked="false" aria-label="Phone" title="Phone · 390 wide"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"></rect><path d="M11 18h2"></path></svg></button>
-</div>
-</div>
-
-<div style="flex-grow: 1; min-height: 0; display: flex;">
-
-<section class="stage" tabindex="0" aria-label="Boards, 25% zoom. Arrow keys pan, plus and minus zoom, 0 fits.">
-
+<svg aria-hidden="true" style="width: 14px; height: 14px; color: var(--ink-muted);" viewbox="0 0 24 24"><path d="M6 9l6 6 6-6"></path></svg>
+</button><span aria-hidden="true" class="sep"></span><span class="cvw" style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;"><span class="lbl">View</span><span class="mono" style="color:var(--ink);font-weight:600;">main</span><span class="cap cvc">· base checkout</span></span><button class="tbtn" title="Turn off Design" type="button">Turn off Design</button><span style="flex-grow:1;"></span><div aria-label="Zoom" role="group" style="display:inline-flex;align-items:center;gap:2px;"><button aria-label="Zoom out (−)" class="ib" title="Zoom out (−)" type="button"><svg aria-hidden="true" viewbox="0 0 24 24"><path d="M5 12h14"></path></svg></button><span aria-hidden="true" class="cap" style="min-width:52px;text-align:center;color:var(--ink);font-weight:600;">25%</span><button aria-label="Zoom in (+)" class="ib" title="Zoom in (+)" type="button"><svg aria-hidden="true" viewbox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></svg></button><button aria-label="Fit all boards (0)" class="tbtn" title="Fit all boards (0)" type="button">Fit</button></div><span aria-hidden="true" class="sep"></span><button aria-label="Comment mode" aria-pressed="false" class="chip" title="Comment mode (C)" type="button"><svg aria-hidden="true" viewbox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2-3.5A8 8 0 1 1 21 12z"></path></svg>Comment<span class="chip__st">Off</span></button><span aria-hidden="true" class="sep"></span><div aria-label="Canvas theme" class="seg" role="radiogroup"><button aria-checked="true" class="sg" role="radio" title="Light canvas background" type="button">Light</button><button aria-checked="false" class="sg" role="radio" title="Dark canvas background" type="button">Dark</button></div><div aria-label="Viewport of Sign in · A" class="seg" role="radiogroup">
+<button aria-checked="true" aria-label="Desktop" class="sg" role="radio" title="Desktop · 1200 wide" type="button"><svg aria-hidden="true" viewbox="0 0 24 24"><rect height="12" rx="2" width="18" x="3" y="4"></rect><path d="M8 20h8M12 16v4"></path></svg></button>
+<button aria-checked="false" aria-label="Tablet" class="sg" role="radio" title="Tablet · 768 wide" type="button"><svg aria-hidden="true" viewbox="0 0 24 24"><rect height="18" rx="2" width="14" x="5" y="3"></rect><path d="M11 18h2"></path></svg></button>
+<button aria-checked="false" aria-label="Phone" class="sg" role="radio" title="Phone · 390 wide" type="button"><svg aria-hidden="true" viewbox="0 0 24 24"><rect height="18" rx="2" width="10" x="7" y="3"></rect><path d="M11 18h2"></path></svg></button>
+</div><span aria-hidden="true" class="sep"></span><button class="pc-btn pc-btn--primary pc-btn--sm" title="New design (a person starts it)" type="button"><svg aria-hidden="true" class="g" viewbox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></svg>New design</button></div><section aria-label="Boards, 25% zoom. Arrow keys pan, plus and minus zoom, 0 fits." class="stage" tabindex="0">
 <div class="sec" style="left: 40px; top: 24px;"><span class="lbl">Sign in</span><span class="cap">· 2 boards</span></div>
-
-<div class="bd" tabindex="0" role="group" aria-label="Sign in · A, Ready, selected" style="left: 40px; top: 50px;">
+<div aria-label="Sign in · A, Ready, selected" class="bd" role="group" style="left: 40px; top: 50px;" tabindex="0">
 <div class="bh"><span class="bt">Sign in · A</span><span style="flex-grow: 1;"></span><x-import component-from-global-scope="Pacer.Pill" tone="info">Ready</x-import></div>
 <div class="bx" style="outline: 2px solid var(--ink); outline-offset: 3px;">
-<div class="mk" aria-hidden="true">
+<div aria-hidden="true" class="mk">
 <div style="display: flex; height: 100%;">
 <div style="width: 520px; box-sizing: border-box; padding: 56px; display: flex; flex-direction: column; justify-content: space-between; background: var(--surface-lane);">
 <span style="font-size: 22px; line-height: 28px; font-weight: 650;">Fieldnote</span>
@@ -124,11 +102,10 @@ button:focus-visible,a:focus-visible,[role="tab"]:focus-visible,[role="radio"]:f
 </div>
 </div>
 </div>
-
-<div class="bd" tabindex="0" role="group" aria-label="Sign in · B, incoming from Codex, Draft, variant of Sign in · A" style="left: 360px; top: 50px;">
-<div class="bh"><dc-import name="AgentMark" mono="Cx" size="16" hint-size="16px,16px"></dc-import><span class="bt">Sign in · B</span><span class="inc">Incoming</span><span style="flex-grow: 1;"></span><x-import component-from-global-scope="Pacer.Pill" tone="neutral">Draft</x-import></div>
+<div aria-label="Sign in · B, incoming from Codex, Draft, variant of Sign in · A" class="bd" role="group" style="left: 360px; top: 50px;" tabindex="0">
+<div class="bh"><dc-import hint-size="16px,16px" mono="Cx" name="AgentMark" size="16"></dc-import><span class="bt">Sign in · B</span><span class="inc">Incoming</span><span style="flex-grow: 1;"></span><x-import component-from-global-scope="Pacer.Pill" tone="neutral">Draft</x-import></div>
 <div class="bx" style="border: 1px dashed var(--ink-muted);">
-<div class="mk" aria-hidden="true">
+<div aria-hidden="true" class="mk">
 <div style="height: 100%; display: flex; flex-direction: column; align-items: center; padding-top: 120px; box-sizing: border-box; gap: 12px;">
 <span style="font-size: 22px; line-height: 28px; font-weight: 650;">Fieldnote</span>
 <span style="font-size: 28px; line-height: 34px; font-weight: 650; margin-top: 28px;">Sign in without a password</span>
@@ -143,13 +120,11 @@ button:focus-visible,a:focus-visible,[role="tab"]:focus-visible,[role="radio"]:f
 </div>
 <span class="cap" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Codex · task <span class="mono">t-1205</span> · variant of Sign in · A</span>
 </div>
-
 <div class="sec" style="left: 40px; top: 318px;"><span class="lbl">Plans</span><span class="cap">· 3 boards</span></div>
-
-<div class="bd" tabindex="0" role="group" aria-label="Pricing, Approved" style="left: 40px; top: 344px;">
+<div aria-label="Pricing, Approved" class="bd" role="group" style="left: 40px; top: 344px;" tabindex="0">
 <div class="bh"><span class="bt">Pricing</span><span style="flex-grow: 1;"></span><x-import component-from-global-scope="Pacer.Pill" tone="good">Approved</x-import></div>
 <div class="bx">
-<div class="mk" aria-hidden="true">
+<div aria-hidden="true" class="mk">
 <div style="height: 100%; box-sizing: border-box; padding: 64px 80px; display: flex; flex-direction: column; align-items: center; gap: 12px;">
 <span style="font-size: 28px; line-height: 34px; font-weight: 650;">Simple plans for small teams</span>
 <span style="font-size: 16px; line-height: 22px; color: var(--ink-secondary); margin-bottom: 28px;">Every plan includes unlimited notes. Cancel any time.</span>
@@ -162,53 +137,48 @@ button:focus-visible,a:focus-visible,[role="tab"]:focus-visible,[role="radio"]:f
 </div>
 </div>
 </div>
-
-<div class="bd" tabindex="0" role="group" aria-label="Onboarding, Draft, file missing" style="left: 360px; top: 344px;">
+<div aria-label="Onboarding, Draft, file missing" class="bd" role="group" style="left: 360px; top: 344px;" tabindex="0">
 <div class="bh"><span class="bt">Onboarding</span><span style="flex-grow: 1;"></span><x-import component-from-global-scope="Pacer.Pill" tone="neutral">Draft</x-import></div>
 <div class="bx">
 <div class="prob">
-<svg viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px; fill: none; stroke: var(--bad-fg); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6"></path><path d="M9.5 12.5l5 5M14.5 12.5l-5 5"></path></svg>
+<svg aria-hidden="true" style="width: 20px; height: 20px; fill: none; stroke: var(--bad-fg); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;" viewbox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6"></path><path d="M9.5 12.5l5 5M14.5 12.5l-5 5"></path></svg>
 <b style="color: var(--bad-fg);">File missing</b>
 <span class="cap" style="color: var(--ink-secondary);"><span class="mono">onboarding.html</span> is listed in canvas.json but is not in the folder.</span>
 </div>
 </div>
 </div>
-
-<div class="bd" tabindex="0" role="group" aria-label="Checkout, Ready, too large to preview" style="left: 680px; top: 344px;">
+<div aria-label="Checkout, Ready, too large to preview" class="bd" role="group" style="left: 680px; top: 344px;" tabindex="0">
 <div class="bh"><span class="bt">Checkout</span><span style="flex-grow: 1;"></span><x-import component-from-global-scope="Pacer.Pill" tone="info">Ready</x-import></div>
 <div class="bx">
 <div class="prob">
-<svg viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px; fill: none; stroke: var(--warn-fg); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;"><path d="M12 3l9 16H3z"></path><path d="M12 10v4"></path><path d="M12 17h.01"></path></svg>
+<svg aria-hidden="true" style="width: 20px; height: 20px; fill: none; stroke: var(--warn-fg); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;" viewbox="0 0 24 24"><path d="M12 3l9 16H3z"></path><path d="M12 10v4"></path><path d="M12 17h.01"></path></svg>
 <b style="color: var(--warn-fg);">Too large to preview</b>
 <span class="cap" style="color: var(--ink-secondary);"><span class="mono">checkout.html</span> is 7.2 MiB. Boards over 5 MiB are listed but not shown or recorded.</span>
 </div>
 </div>
 </div>
-
-<div style="position: absolute; left: 16px; bottom: 16px; display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-card);" class="cap">Drag or arrow keys to pan · <span class="mono" style="font-size: 11px;">+</span> <span class="mono" style="font-size: 11px;">−</span> zoom · <span class="mono" style="font-size: 11px;">0</span> fits</div>
-</section>
+<div class="cap" style="position: absolute; left: 16px; bottom: 16px; display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-card);">Drag or arrow keys to pan · <span class="mono" style="font-size: 11px;">+</span> <span class="mono" style="font-size: 11px;">−</span> zoom · <span class="mono" style="font-size: 11px;">0</span> fits</div>
+</section></div>
 
 <aside aria-label="Canvas panel" style="width: 320px; flex-shrink: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--surface-card);">
 <div style="height: 37px; flex-shrink: 0; box-sizing: border-box; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--line);">
-<div role="tablist" aria-label="Canvas panel" style="display: flex; align-items: flex-end; height: 36px;">
-<button class="ptab" role="tab" aria-selected="true" type="button">Boards<span class="cap">5</span></button>
-<button class="ptab" role="tab" aria-selected="false" type="button">Revisions</button>
+<div aria-label="Canvas panel" role="tablist" style="display: flex; align-items: flex-end; height: 36px;">
+<button aria-selected="true" class="ptab" role="tab" type="button">Boards<span class="cap">5</span></button>
+<button aria-selected="false" class="ptab" role="tab" type="button">Revisions</button>
 </div>
 <span style="flex-grow: 1;"></span>
-<button class="ib" type="button" aria-label="Collapse panel" style="width: 26px; height: 26px;"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 15px; height: 15px;"><path d="M9 6l6 6-6 6"></path></svg></button>
+<button aria-label="Collapse panel" class="ib" style="width: 26px; height: 26px;" type="button"><svg aria-hidden="true" style="width: 15px; height: 15px;" viewbox="0 0 24 24"><path d="M9 6l6 6-6 6"></path></svg></button>
 </div>
-
-<div role="tabpanel" aria-label="Boards" style="flex-grow: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column;">
-<div role="listbox" aria-label="Boards" style="padding: 8px 6px; display: flex; flex-direction: column; gap: 1px;">
+<div aria-label="Boards" role="tabpanel" style="flex-grow: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column;">
+<div aria-label="Boards" role="listbox" style="padding: 8px 6px; display: flex; flex-direction: column; gap: 1px;">
 <div class="lbl" style="padding: 4px 8px 4px;">Sign in</div>
-<button class="brow" type="button" role="option" aria-selected="true"><span class="bn"><b>Sign in · A</b><span class="mono" style="font-size: 11px; color: var(--ink-muted);">signin-a.html</span></span><x-import component-from-global-scope="Pacer.Pill" tone="info">Ready</x-import></button>
-<button class="brow" type="button" role="option" aria-selected="false" style="padding-left: 20px;"><dc-import name="AgentMark" mono="Cx" size="16" hint-size="16px,16px"></dc-import><span class="bn"><b>Sign in · B</b><span class="cap" style="font-size: 11px; line-height: 14px; color: var(--ink-secondary);"><b style="font-weight: 600; color: var(--ink);">Incoming</b> · Codex · task <span class="mono" style="font-size: 11px;">t-1205</span></span></span><x-import component-from-global-scope="Pacer.Pill" tone="neutral">Draft</x-import></button>
+<button aria-selected="true" class="brow" role="option" type="button"><span class="bn"><b>Sign in · A</b><span class="mono" style="font-size: 11px; color: var(--ink-muted);">signin-a.html</span></span><x-import component-from-global-scope="Pacer.Pill" tone="info">Ready</x-import></button>
+<button aria-selected="false" class="brow" role="option" style="padding-left: 20px;" type="button"><dc-import hint-size="16px,16px" mono="Cx" name="AgentMark" size="16"></dc-import><span class="bn"><b>Sign in · B</b><span class="cap" style="font-size: 11px; line-height: 14px; color: var(--ink-secondary);"><b style="font-weight: 600; color: var(--ink);">Incoming</b> · Codex · task <span class="mono" style="font-size: 11px;">t-1205</span></span></span><x-import component-from-global-scope="Pacer.Pill" tone="neutral">Draft</x-import></button>
 <div class="lbl" style="padding: 12px 8px 4px;">Plans</div>
-<button class="brow" type="button" role="option" aria-selected="false"><span class="bn"><b>Pricing</b><span class="mono" style="font-size: 11px; color: var(--ink-muted);">pricing.html</span></span><x-import component-from-global-scope="Pacer.Pill" tone="good">Approved</x-import></button>
-<button class="brow" type="button" role="option" aria-selected="false"><span class="bn"><b>Onboarding</b><span class="mono" style="font-size: 11px; color: var(--ink-muted);">onboarding.html</span></span><x-import component-from-global-scope="Pacer.Pill" tone="bad">File missing</x-import></button>
-<button class="brow" type="button" role="option" aria-selected="false"><span class="bn"><b>Checkout</b><span class="mono" style="font-size: 11px; color: var(--ink-muted);">checkout.html</span></span><x-import component-from-global-scope="Pacer.Pill" tone="warn">Too large</x-import></button>
+<button aria-selected="false" class="brow" role="option" type="button"><span class="bn"><b>Pricing</b><span class="mono" style="font-size: 11px; color: var(--ink-muted);">pricing.html</span></span><x-import component-from-global-scope="Pacer.Pill" tone="good">Approved</x-import></button>
+<button aria-selected="false" class="brow" role="option" type="button"><span class="bn"><b>Onboarding</b><span class="mono" style="font-size: 11px; color: var(--ink-muted);">onboarding.html</span></span><x-import component-from-global-scope="Pacer.Pill" tone="bad">File missing</x-import></button>
+<button aria-selected="false" class="brow" role="option" type="button"><span class="bn"><b>Checkout</b><span class="mono" style="font-size: 11px; color: var(--ink-muted);">checkout.html</span></span><x-import component-from-global-scope="Pacer.Pill" tone="warn">Too large</x-import></button>
 </div>
-
 <section aria-labelledby="cv-sel-h" style="margin-top: auto; border-top: 1px solid var(--line); padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px;">
 <div style="display: flex; flex-direction: column; gap: 2px;">
 <h2 id="cv-sel-h" style="margin: 0; font-size: 14px; line-height: 20px; font-weight: 650;">Sign in · A</h2>
@@ -217,10 +187,10 @@ button:focus-visible,a:focus-visible,[role="tab"]:focus-visible,[role="radio"]:f
 </div>
 <div style="display: flex; flex-direction: column; gap: 6px;">
 <span class="lbl" id="cv-st">Status</span>
-<div class="seg" role="radiogroup" aria-labelledby="cv-st" style="align-self: flex-start;">
-<button class="sg" type="button" role="radio" aria-checked="false">Draft</button>
-<button class="sg" type="button" role="radio" aria-checked="true">Ready</button>
-<button class="sg" type="button" role="radio" aria-checked="false">Approved</button>
+<div aria-labelledby="cv-st" class="seg" role="radiogroup" style="align-self: flex-start;">
+<button aria-checked="false" class="sg" role="radio" type="button">Draft</button>
+<button aria-checked="true" class="sg" role="radio" type="button">Ready</button>
+<button aria-checked="false" class="sg" role="radio" type="button">Approved</button>
 </div>
 <span class="cap">Agents can set Draft and Ready. Only you can approve.</span>
 </div>
@@ -231,11 +201,40 @@ button:focus-visible,a:focus-visible,[role="tab"]:focus-visible,[role="radio"]:f
 </div>
 </div>
 </div>
-
-<dc-import name="StatusBar" hint-size="100%,28px"></dc-import>
+<dc-import hint-size="100%,28px" name="StatusBar"></dc-import>
 </div>
+<figure style="margin:24px 16px 32px;display:flex;flex-direction:column;gap:8px;font-family:var(--font-sans);font-size:13px;color:var(--ink);" data-fig="">
+<figcaption><b>Narrow toolbar · light · 1024 window, panel open</b> <span class="cap">· a toolbar 890 px wide or less puts Turn off Design, Comment, theme and viewport in a View menu (as on a phone), so New design is always in view; zoom and Fit stay. The folder path is shown only when the toolbar is wider than 1240 px.</span></figcaption>
+<div style="width:1024px;height:520px;box-sizing:border-box;display:flex;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface-page);color:var(--ink);font-family:var(--font-sans);font-size:13px;">
+<div class="mainc">
+<div class="tbar" role="toolbar" aria-label="Canvas, narrow">
+<button class="pick" type="button" aria-haspopup="listbox" aria-label="Project: Sign-up flow. Change project" title="Sign-up flow"><span style="font-weight:650;max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Sign-up flow</span></button>
+<span aria-hidden="true" class="sep"></span>
+<span class="cvw" style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;"><span class="lbl">View</span><span class="mono" style="color:var(--ink);font-weight:600;">main</span></span>
+<span style="flex-grow:1;"></span>
+<div role="group" aria-label="Zoom" style="display:inline-flex;align-items:center;gap:2px;"><button class="ib" type="button" aria-label="Zoom out (−)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button><span class="cap" aria-hidden="true" style="min-width:52px;text-align:center;color:var(--ink);font-weight:600;">25%</span><button class="ib" type="button" aria-label="Zoom in (+)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><button class="tbtn" type="button" aria-label="Fit all boards (0)">Fit</button></div>
+<button class="pc-btn pc-btn--secondary pc-btn--sm" type="button" aria-expanded="true" aria-controls="narrow-menu" style="border-color:var(--ink);">View<svg class="g" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 15l-6-6-6 6"/></svg></button>
+<span aria-hidden="true" class="sep"></span>
+<button class="pc-btn pc-btn--primary pc-btn--sm" type="button"><svg class="g" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New design</button>
+</div>
+<section class="stage" style="min-height:0;">
+<div id="narrow-menu" role="group" aria-label="View" style="position:absolute;right:150px;top:8px;width:316px;box-sizing:border-box;padding:8px;display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:8px;background:var(--surface-card);box-shadow:0 8px 24px rgba(0,0,0,.14);z-index:2;">
+<div style="display:flex;align-items:center;justify-content:space-between;min-height:36px;padding:0 8px;"><b>Comment mode</b><span class="cap">Off</span></div>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding:0 8px;"><span class="lbl">Theme</span><div class="seg" role="radiogroup" aria-label="Theme"><button class="sg" type="button" role="radio" aria-checked="true">Light</button><button class="sg" type="button" role="radio" aria-checked="false">Dark</button></div></div>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding:0 8px;"><span class="lbl">Viewport</span><div class="seg" role="radiogroup" aria-label="Viewport"><button class="sg" type="button" role="radio" aria-checked="true">Desktop</button><button class="sg" type="button" role="radio" aria-checked="false">Tablet</button><button class="sg" type="button" role="radio" aria-checked="false">Phone</button></div></div>
+<div style="height:1px;background:var(--line);"></div>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding:0 8px;"><button class="tbtn" type="button">Turn off Design</button><span class="cap">Hides New design and Build</span></div>
+</div>
+<div class="sec" style="left:24px;top:24px;"><span class="lbl">Sign in</span><span class="cap">· 2 boards</span></div>
+<div class="bd" style="left:24px;top:50px;width:240px;"><div class="bh"><span class="bt">Sign in · A</span></div><div class="bx" style="width:240px;height:160px;"></div></div>
+<div class="bd" style="left:284px;top:50px;width:240px;"><div class="bh"><span class="bt">Sign in · B</span></div><div class="bx" style="width:240px;height:160px;"></div></div>
+</section>
+</div>
+<aside style="width:320px;flex-shrink:0;display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--surface-page);"><div style="height:37px;display:flex;align-items:flex-end;border-bottom:1px solid var(--line);padding:0 8px;gap:4px;"><span class="ptab" style="border-bottom-color:var(--ink);color:var(--ink);">Boards</span><span class="ptab">Findings</span><span class="ptab">System</span><span class="ptab">Revisions</span></div></aside>
+</div>
+</figure>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+<script data-dc-script="" data-props='{"$preview":{"width":1440,"height":900}}' type="text/x-dc">
 class Component extends DCLogic {
   renderVals() { return {}; }
 }

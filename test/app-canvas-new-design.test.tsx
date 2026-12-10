@@ -438,6 +438,42 @@ test("a failed branch gets a slot that says Failed, and a row in the Boards list
   expect(all(root).some(n => attr(n, "data-step") === "variants" && /Settled · branch b failed/.test(text(n)))).toBe(true);
 });
 
+test("on a phone the fit a failed branch's slot causes is not announced as a move to Board i of N", async () => {
+  const boards = [0, 1, 2, 3].map(i => boardState(`w${i}`, { title: `W${i}`, x: i * 1250, y: 0, w: 1170, h: 780 }));
+  const run = (failed: string[]) => ({ runId: "run_1", step: "critique", status: "running", openQuestion: null, revisionPending: false, failedBranches: failed, boardsByBranch: { a: ["w0"] } });
+  let project = { ...projectState({ boards }), check_kinds: ["design"], run: run([]) };
+  let steps = [row("system", "done"), row("variants", "running", { branch: "a" }), row("variants", "running", { branch: "b", taskId: "tsk_b" })].map(r => ({ ...r, runId: "run_1" }));
+  const { root, client } = await open({ "canvas.project.get": () => project, "run.get": () => ({ run: RUN, steps, definition: def, questions: [] }), "run.list": () => [] }, { narrow: true, project });
+  const chip = () => all(root).map(text).find(t => /scroll sideways/.test(t) && t.length < 60);
+  const said = () => all(root).filter(n => attr(n, "role") === "status").map(text);
+  await until(() => !!chip(), 3000);
+  expect(chip()).toMatch(/^Board \d of 4 · scroll sideways$/);
+  // Branch b fails: its slot arrives beyond the boards, the canvas fits itself again and the count of boards changes.
+  project = { ...project, run: run(["b"]) };
+  steps = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "failed", { branch: "b", taskId: "tsk_b" }), row("variants", "done"), row("critique", "running")].map(r => ({ ...r, runId: "run_1" }));
+  await mount(dom!, <TaskContext.Provider value={{ state: { ...stateWith(), invalidations: { runs: 1, canvas: 1 } } as StoreState, api: client as never }}><CanvasPage projectId={PROJECT_ID} board="sign-in-a" query={{ repo: null, scope: null }} /></TaskContext.Provider>);
+  await until(() => all(root).some(n => attr(n, "data-failed-branch") === "b"), 3000);
+  expect(chip()).toMatch(/^Board \d of 5 · scroll sideways$/);
+  expect(said().some(t => /^Board \d/.test(t))).toBe(false);
+});
+
+test("the desktop toolbar is one row as the Canvas board draws it: project, View caption, then zoom, Comment, theme, viewport, and New design last", async () => {
+  const { root } = await open({});
+  const bar = must(all(root).find(n => attr(n, "role") === "group" && attr(n, "aria-label") === "Canvas tools"), "toolbar");
+  const order = all(bar).filter(n => n.tagName === "button").map(n => attr(n, "aria-label") ?? text(n));
+  const at = (re: RegExp) => order.findIndex(l => re.test(l));
+  expect(at(/^Project/)).toBe(0);
+  expect(at(/^Zoom out/)).toBeGreaterThan(0);
+  expect(at(/^Fit all/)).toBeGreaterThan(at(/^Zoom in/));
+  expect(at(/^Light/)).toBeGreaterThan(at(/^Fit all/));
+  expect(at(/^New design/)).toBe(order.length - 1);
+  expect(at(/^Turn off/)).toBeGreaterThan(0);
+  expect(at(/^Turn off/)).toBeLessThan(at(/^Zoom out/));
+  const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
+  expect(css).toMatch(/\.cv-toolbar \{[^}]*flex-wrap: nowrap/);
+  expect(css).toContain(".cv-toolbar__caption { overflow: hidden; text-overflow: ellipsis");
+});
+
 test("the run strip announces a state change in a live region, not its first reading", async () => {
   let steps = [row("system", "running")].map(r => ({ ...r, runId: "run_1" }));
   const project = { ...projectState({ boards: [boardState("sign-in-a")] }), check_kinds: ["design"], run: { runId: "run_1", step: "system", status: "running", openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: {} } };
@@ -551,11 +587,44 @@ test("phone: Turn off Design from the View menu opens its dialog", async () => {
   expect(all(root).some(n => n.tagName === "dialog")).toBe(true);
 });
 
-test("desktop: the toolbar keeps its controls and has no View menu", async () => {
+test("desktop: the toolbar keeps its controls; a narrow toolbar (container query) moves Turn off, Comment, theme and viewport into a View menu, New design stays", async () => {
   const { root } = await open();
   expect(hasButton(root, /Zoom out/)).toBe(true);
   expect(hasButton(root, /^Turn off Design$/)).toBe(true);
-  expect(hasButton(root, /^View$/)).toBe(false);
+  const ancestors = (n: Node & { parentNode?: Node | null }): string[] => { const out: string[] = []; for (let p: (Node & { parentNode?: Node | null }) | null | undefined = n.parentNode; p; p = p.parentNode) out.push(String(attr(p, "class") ?? "")); return out; };
+  // Wide: Turn off sits in the wide group; the View menu is in the narrow group. The stylesheet shows one of them by the toolbar's width.
+  expect(ancestors(button(root, /^Turn off Design$/)).some(c => /cv-toolbar__wide/.test(c))).toBe(true);
+  const view = button(root, /^View$/);
+  expect(ancestors(view).some(c => /cv-toolbar__narrow/.test(c))).toBe(true);
+  // New design is in neither group, so it is always in view.
+  expect(ancestors(button(root, /^New design$/)).some(c => /cv-toolbar__(wide|narrow)/.test(c))).toBe(false);
+  const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
+  expect(css).toMatch(/@container \(max-width: \d+px\) \{ \.cv-toolbar__wide \{ display: none; \} \.cv-toolbar__narrow \{ display: contents; \} \}/);
+  expect(css).toMatch(/\.cv-toolbar__narrow \{ display: none; \}/);
+  // The menu holds what the narrow toolbar dropped.
+  await fire(view, "click");
+  const menu = text(root);
+  expect(menu).toContain("Theme");
+  expect(menu).toContain("Viewport");
+  expect(menu).toContain("Turn off Design");
+});
+
+test("if the toolbar widens while the narrow View menu is open, the menu closes and focus goes to the wide Turn off Design control; the project picker has a title", async () => {
+  const observers: (() => void)[] = [];
+  const g3 = globalThis as Record<string, unknown>;
+  g3.ResizeObserver = class { constructor(cb: () => void) { observers.push(cb); } observe() {} unobserve() {} disconnect() {} };
+  const { root } = await open();
+  expect(attr(button(root, /^Project/), "title")).toBe("Sign-up flow");
+  const view = button(root, /^View$/);
+  await fire(view, "click");
+  expect(text(root)).toContain("Viewport");
+  // The narrow group goes display: none (a zero-size box): the observer reports it.
+  const wrap = must(all(root).find(n => /cv-viewmenu\b/.test(cls(n))), "menu wrapper") as Node & { getBoundingClientRect?: () => unknown };
+  wrap.getBoundingClientRect = () => ({ width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0 });
+  await act(async () => { for (const cb of observers) cb(); await tick(); });
+  expect(text(root)).not.toContain("Viewport");
+  const doc = (globalThis as unknown as { document: { activeElement: unknown } }).document;
+  expect(doc.activeElement).toBe(button(root, /^Turn off Design$/));
 });
 
 test("phone: New design is a full-height sheet: only the form scrolls, the hint, Cancel and Start are a footer", async () => {
