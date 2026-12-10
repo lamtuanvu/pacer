@@ -271,6 +271,16 @@ fn v4_a_reused_wrapper_pid_does_not_stop_the_scan() {
         !pid_alive(wrapper)
     });
     // The `pid` file now names a live process that is not this run's wrapper.
+    // It must be born clearly after the run's records (R1: a process born
+    // within the slop of them counts as the wrapper).
+    let at = fx.child().unwrap()["at"].as_i64().unwrap();
+    wait_until("a later second", Duration::from_secs(20), || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+            > at + 4
+    });
     let mut bystander = std::process::Command::new("sleep")
         .arg("60")
         .spawn()
@@ -296,6 +306,40 @@ fn v4_a_reused_wrapper_pid_does_not_stop_the_scan() {
     );
     let _ = bystander.kill();
     let _ = bystander.wait();
+}
+
+// R1: a live wrapper is recognised whatever spelling of the run dir the scan
+// is given (trailing slash, symlinked path): the group is left alone.
+#[test]
+fn r1_a_live_wrapper_is_refused_under_any_spelling_of_the_dir() {
+    let mut fx = Fx::new();
+    let launch = fx.launch("sleep 120");
+    let _ = fx.start(launch);
+    fx.wait_file("started");
+    let pgid = fx.child_pgid().unwrap();
+    let link_root = tempfile::tempdir().unwrap();
+    let link = link_root.path().join("alias");
+    std::os::unix::fs::symlink(&fx.dir, &link).unwrap();
+    let spellings = [
+        std::path::PathBuf::from(format!("{}/", fx.dir.display())),
+        std::path::PathBuf::from(format!("{}/./", fx.dir.display())),
+        link,
+        std::path::PathBuf::from(format!("/private{}", fx.dir.display())),
+    ];
+    for dir in spellings {
+        if !dir.join("pid").exists() {
+            continue;
+        }
+        assert_eq!(
+            stop_orphaned_run(&dir, Duration::from_millis(100), &|| true),
+            Orphan::Refused,
+            "{dir:?}"
+        );
+        assert!(
+            group_alive(pgid),
+            "the live attempt was signalled via {dir:?}"
+        );
+    }
 }
 
 // X3: the wrapper dies after spawning `_attempt-exec` and before releasing the gate.

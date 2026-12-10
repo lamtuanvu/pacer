@@ -159,7 +159,11 @@ impl Fx {
             });
             match frames.last() {
                 Some(FromWrapper::Live { .. }) => return (client, frames),
-                _ => std::thread::sleep(Duration::from_millis(50)),
+                // Only `busy` is the close race; anything else is a real refusal.
+                Some(FromWrapper::Error { code, .. }) if code == "busy" => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                other => panic!("attach was refused: {other:?}"),
             }
         }
         panic!("could not attach");

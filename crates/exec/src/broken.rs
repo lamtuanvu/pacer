@@ -179,13 +179,22 @@ pub fn repo_fingerprint(repo: &Path) -> Option<String> {
         if meta.file_type().is_symlink() {
             hash.update(std::fs::read_link(&file).ok()?.as_os_str().as_bytes());
         } else if meta.is_file() && meta.len() <= FILE_CAP {
-            let mut content = Vec::new();
-            std::fs::File::open(&file)
-                .ok()?
-                .take(FILE_CAP)
-                .read_to_end(&mut content)
+            // Opened without blocking and re-checked on the descriptor: a file
+            // swapped for a FIFO after the lstat cannot hang this thread (R4).
+            use std::os::unix::fs::OpenOptionsExt;
+            let opened = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(nix::libc::O_NONBLOCK)
+                .open(&file)
                 .ok()?;
-            hash.update(&content);
+            let fmeta = opened.metadata().ok()?;
+            if fmeta.is_file() && fmeta.len() <= FILE_CAP {
+                let mut content = Vec::new();
+                opened.take(FILE_CAP).read_to_end(&mut content).ok()?;
+                hash.update(&content);
+            } else {
+                hash.update(format!("skipped:{}:false", fmeta.len()).as_bytes());
+            }
         } else {
             // A FIFO, device, socket or huge file is never opened: its name,
             // kind and size stand for it.

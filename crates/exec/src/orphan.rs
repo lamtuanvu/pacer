@@ -49,8 +49,18 @@ fn run_start(dir: &Path) -> Option<i64> {
     Some(secs as i64)
 }
 
-fn wrapper_running(rows: &[Proc], wrapper: i32, dir: &Path) -> bool {
-    live(rows).any(|p| p.pid == wrapper && is_wrapper_command(&p.command, dir))
+/// A live process at the wrapper's pid is the wrapper if its command says so,
+/// or if it was born no later than `limit` (the time the run's records were
+/// written): the pid file names the wrapper, so whatever was born before the
+/// run's own records is that wrapper however its command spells the run dir
+/// (`/tmp` vs `/private/tmp`, a symlinked home, a trailing slash). Only a
+/// process born after is a reused pid (R1).
+fn wrapper_running(rows: &[Proc], wrapper: i32, dir: &Path, limit: Option<i64>) -> bool {
+    live(rows).any(|p| {
+        p.pid == wrapper
+            && (is_wrapper_command(&p.command, dir)
+                || limit.is_none_or(|l| p.birth().is_none_or(|b| b <= l)))
+    })
 }
 
 fn live(rows: &[Proc]) -> impl Iterator<Item = &Proc> {
@@ -66,14 +76,18 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
     let Some(rows) = table() else {
         return Orphan::Refused;
     };
-    if wrapper_running(&rows, wrapper, dir) {
-        return Orphan::Refused;
-    }
-    let Some(child) = std::fs::read(dir.join("child"))
+    let child = std::fs::read(dir.join("child"))
         .ok()
         .and_then(|b| serde_json::from_slice::<Child>(&b).ok())
-        .filter(|c| c.pid > 1 && c.pgid > 1)
-    else {
+        .filter(|c| c.pid > 1 && c.pgid > 1);
+    let limit = match &child {
+        Some(c) => Some(c.at + SLOP_S),
+        None => run_start(dir).map(|t| t + SLOP_S),
+    };
+    if wrapper_running(&rows, wrapper, dir, limit) {
+        return Orphan::Refused;
+    }
+    let Some(child) = child else {
         return Orphan::Settled;
     };
     if !group_exists(child.pgid) || !live(&rows).any(|p| p.pgid == child.pgid) {
@@ -112,7 +126,7 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
             let Some(rows) = table() else {
                 return Orphan::Refused;
             };
-            if wrapper_running(&rows, wrapper, dir) {
+            if wrapper_running(&rows, wrapper, dir, Some(child.at + SLOP_S)) {
                 return Orphan::Refused;
             }
             let members: Vec<&Proc> = live(&rows).filter(|p| p.pgid == child.pgid).collect();

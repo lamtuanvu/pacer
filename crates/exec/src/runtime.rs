@@ -90,6 +90,25 @@ fn fallback_dir(name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Remove the socket's directory when it is a one-off fallback directory
+/// (`pacer-<uid>-<32 hex>`), so they do not pile up in `/tmp` (R3). Anything
+/// else is the shared per-user directory and stays.
+pub fn remove_fallback_dir(socket: &Path) {
+    let Some(parent) = socket.parent() else {
+        return;
+    };
+    let prefix = format!("pacer-{}-", uid());
+    let one_off = parent
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix(&prefix))
+        .is_some_and(|h| h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    if one_off {
+        let _ = std::fs::remove_file(socket);
+        let _ = std::fs::remove_dir(parent);
+    }
+}
+
 /// The candidate runtime directories, in order, for this environment.
 pub fn candidates(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     let name = format!("pacer-{}", uid());
@@ -238,7 +257,17 @@ mod tests {
             let dir = path.parent().unwrap();
             assert_eq!(std::fs::metadata(dir).unwrap().mode() & 0o777, 0o700);
             assert!(path.as_os_str().len() <= MAX_SOCKET_PATH);
-            std::fs::remove_dir(dir).unwrap();
+            remove_fallback_dir(path);
+            assert!(!dir.exists(), "the one-off directory is removed");
         }
+        // The shared per-user directory is never removed.
+        let shared = tempfile::tempdir().unwrap();
+        let sock = shared
+            .path()
+            .join(format!("pacer-{}", uid()))
+            .join("x.sock");
+        std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
+        remove_fallback_dir(&sock);
+        assert!(sock.parent().unwrap().exists());
     }
 }

@@ -467,14 +467,19 @@ impl Core<'_> {
     }
 
     fn on_send(&mut self, msg: Value) {
-        if let Err((code, why)) = check_service_message(&msg, &mut self.seen_ids) {
-            return self.error(code, why);
-        }
+        let id = match check_service_message(&msg, &self.seen_ids) {
+            Ok(id) => id,
+            Err((code, why)) => return self.error(code, why),
+        };
         if serde_json::to_vec(&msg).map_or(0, |b| b.len()) > MAX_TURN_BYTES {
             return self.error("too_large", "a message is capped at 8 MiB");
         }
         if self.exited.is_some() || self.stdin.is_none() {
             return self.error("agent_gone", "the agent has exited");
+        }
+        // The id is spent only once the message is written (R2).
+        if let Some(id) = id {
+            self.seen_ids.insert(id);
         }
         let _ = self.write(&msg);
     }
@@ -535,18 +540,18 @@ impl Core<'_> {
 /// impersonate one of the wrapper's own `w-` ids.
 fn check_service_message(
     msg: &Value,
-    seen: &mut HashSet<String>,
-) -> Result<(), (&'static str, &'static str)> {
+    seen: &HashSet<String>,
+) -> Result<Option<String>, (&'static str, &'static str)> {
     let Some(obj) = msg.as_object() else {
         return Err(("bad_message", "a message must be a JSON object"));
     };
     let id_of = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_owned);
-    let fresh = |id: Option<String>, seen: &mut HashSet<String>, what| match id {
+    let fresh = |id: Option<String>, what| match id {
         Some(id) if id.starts_with("s-") => {
-            if seen.insert(id) {
-                Ok(())
-            } else {
+            if seen.contains(&id) {
                 Err(("duplicate_id", "that id was already used"))
+            } else {
+                Ok(Some(id))
             }
         }
         _ => Err(("bad_id", what)),
@@ -554,14 +559,12 @@ fn check_service_message(
     if obj.contains_key("method") && obj.contains_key("id") {
         return fresh(
             id_of(obj.get("id")),
-            seen,
             "a request id from the service must be a string starting with s-",
         );
     }
     if obj.get("type").and_then(Value::as_str) == Some("control_request") {
         return fresh(
             id_of(obj.get("request_id")),
-            seen,
             "a control request_id from the service must be a string starting with s-",
         );
     }
@@ -571,7 +574,7 @@ fn check_service_message(
     {
         return Err(("bad_id", "a response may not use a w- id"));
     }
-    Ok(())
+    Ok(None)
 }
 
 fn read_agent_lines(out: std::fs::File, tx: Sender<Ev>) {
@@ -762,6 +765,7 @@ fn attempt(dir: &Path, drivers: &Drivers, original_umask: u32) -> crate::error::
     let socket_path = launch.socket.clone();
     let result = attempt_bound(dir, &launch, driver, listener, &env, original_umask);
     let _ = std::fs::remove_file(&socket_path);
+    crate::runtime::remove_fallback_dir(&socket_path);
     result
 }
 
@@ -957,8 +961,8 @@ pub fn main(cmd: &str, args: &[String], drivers: &Drivers) -> i32 {
 mod tests {
     use super::*;
 
-    fn check(msg: Value) -> Result<(), (&'static str, &'static str)> {
-        check_service_message(&msg, &mut HashSet::new())
+    fn check(msg: Value) -> Result<Option<String>, (&'static str, &'static str)> {
+        check_service_message(&msg, &HashSet::new())
     }
 
     #[test]
@@ -977,9 +981,15 @@ mod tests {
     fn a_repeated_id_and_odd_messages_are_refused() {
         let mut seen = HashSet::new();
         let req = json!({"method":"turn/start","id":"s-3-1"});
-        assert!(check_service_message(&req, &mut seen).is_ok());
+        // Checking does not spend the id; recording it does (R2).
         assert_eq!(
-            check_service_message(&req, &mut seen).unwrap_err().0,
+            check_service_message(&req, &seen).unwrap().as_deref(),
+            Some("s-3-1")
+        );
+        assert!(check_service_message(&req, &seen).is_ok());
+        seen.insert("s-3-1".into());
+        assert_eq!(
+            check_service_message(&req, &seen).unwrap_err().0,
             "duplicate_id"
         );
         assert_eq!(check(json!("text")).unwrap_err().0, "bad_message");
