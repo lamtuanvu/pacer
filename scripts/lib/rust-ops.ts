@@ -7,6 +7,8 @@
  * `HOME` and `PACER_HOME` are both that home, and a home that is the real install is refused first.
  * Requests are sent one at a time because the transport runs concurrent requests concurrently.
  */
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { assertNotRealInstall } from "./real-install-guard";
 
@@ -25,7 +27,28 @@ export class OpError extends Error {
   constructor(readonly code: string, message: string, readonly hint?: string) { super(message); }
 }
 
+/** Agent CLIs an integration op might shell out to; stubs for these shadow any real one on PATH. */
+export const AGENT_CLI_NAMES = ["claude", "codex", "cursor", "cursor-agent", "opencode"] as const;
+
+/** Recording stubs for the agent CLIs: each logs its argv and exits 97. Returned dir goes first on PATH. */
+export function agentCliStubs(): { dir: string; spawned(): string[]; remove(): void } {
+  const dir = mkdtempSync(join(tmpdir(), "pacer-agent-stubs-"));
+  const log = join(dir, "spawned.log");
+  for (const name of AGENT_CLI_NAMES) {
+    const path = join(dir, name);
+    writeFileSync(path, `#!/bin/sh\nprintf '%s\\n' "${name} $*" >> '${log}'\nexit 97\n`, { mode: 0o700 });
+    chmodSync(path, 0o700);
+  }
+  return {
+    dir,
+    spawned: () => existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [],
+    remove: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
 export interface OpClient {
+  /** Agent CLI invocations recorded so far (a real agent CLI can never start: stubs come first on PATH). */
+  spawnedAgents(): string[];
   call(op: string, params?: unknown): Promise<unknown>;
   close(): Promise<void>;
 }
@@ -51,8 +74,12 @@ export function sandboxOpEnv(home: string, extra: Record<string, string | undefi
 export async function openOps(options: OpClientOptions): Promise<OpClient> {
   const home = resolve(options.home);
   assertNotRealInstall(home, "run pacer operations against it");
+  // No op may start a real agent CLI (claude, codex, cursor, opencode): recording stubs shadow them on PATH.
+  const stubs = agentCliStubs();
+  const base = sandboxOpEnv(home, options.env);
+  const env = { ...base, PATH: `${stubs.dir}:${base.PATH ?? "/usr/bin:/bin"}` };
   const child = Bun.spawn([options.binary, "api", "--stdio"], {
-    cwd: options.cwd ?? home, env: sandboxOpEnv(home, options.env), stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 120_000,
+    cwd: options.cwd ?? home, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 120_000,
   });
   const stderr = new Response(child.stderr).text();
   const reader = child.stdout.getReader();
@@ -78,12 +105,17 @@ export async function openOps(options: OpClientOptions): Promise<OpClient> {
       buffer += decoder.decode(next.value, { stream: true });
     }
   };
-  await request("hello", { protocol: 3 });
+  try { await request("hello", { protocol: 3 }); } catch (error) { try { child.kill(); } catch { /* gone */ } stubs.remove(); throw error; }
   return {
+    spawnedAgents: () => stubs.spawned(),
     call: (op, params = {}) => request(op, params),
     async close() {
       try { child.stdin.end(); } catch { /* already closed */ }
       await Promise.race([child.exited, Bun.sleep(5000).then(() => child.kill())]);
+      const spawned = stubs.spawned();
+      stubs.remove();
+      // The ops under test must not run an agent CLI; a recorded start is a failure, not evidence.
+      if (spawned.length) throw new Error(`an operation tried to start agent CLIs: ${spawned.join("; ")}`);
     },
   };
 }

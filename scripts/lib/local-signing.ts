@@ -17,7 +17,21 @@ export interface SigningOptions {
   /** Cross-compiled release outputs still get verified by codesign; native outputs also smoke-run. */
   smoke?: boolean;
 }
+/** Absolute system tools this module drives. Tests must never reach them. */
+const SYSTEM_SIGNING_TOOLS = new Set(["/usr/bin/security", "/usr/bin/codesign"]);
+/**
+ * The default runner refuses the system keychain and signing tools under `bun test` (NODE_ENV=test) and whenever
+ * `PACER_REFUSE_REAL_SIGNING=1` (the test preload sets it for child processes too). A test that forgets to inject
+ * `run` or mock this module therefore fails instead of touching the login keychain. `PACER_TEST_REAL_SIGNING=1`
+ * is the explicit opt-in for a deliberate real-signing test.
+ */
+export function signingToolsRefused(env: Record<string, string | undefined> = process.env): boolean {
+  return (env.NODE_ENV === "test" || env.PACER_REFUSE_REAL_SIGNING === "1") && env.PACER_TEST_REAL_SIGNING !== "1";
+}
 export const signingRun: RunFn = async (argv, timeoutMs) => {
+  if (SYSTEM_SIGNING_TOOLS.has(argv[0] ?? "") && signingToolsRefused()) {
+    throw Error(`refusing to run ${argv[0]} ${argv[1] ?? ""} from a test: inject \`run\` or mock scripts/lib/local-signing`);
+  }
   let timedOut = false;
   const child = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe", stdin: "ignore", cwd: process.cwd(), env: process.env });
   const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs);

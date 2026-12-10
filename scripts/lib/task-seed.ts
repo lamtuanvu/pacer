@@ -16,8 +16,9 @@
  */
 import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, closeSync, mkdirSync, openSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { assertNotRealInstall } from "./real-install-guard";
 
 /** The slice of a service context these helpers use; callers may pass a wider object. */
 export interface SeedCtx { home: string; pacerHome: string; now: number; [key: string]: unknown }
@@ -76,6 +77,8 @@ CREATE TRIGGER IF NOT EXISTS task_changes_update AFTER UPDATE ON tasks
  * added by `./work-seed.ts` when a script needs work nodes or usage rows. The caller closes the handle.
  */
 export function openSeedDb(ctx: SeedCtx): Database {
+  // Every seed write goes through here: an unset PACER_HOME falling back to ~/.pacer must never be seeded.
+  assertNotRealInstall(ctx.pacerHome, "seed the task store");
   const stateDir = resolve(ctx.pacerHome, "state");
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   chmodSync(stateDir, 0o700);
@@ -89,6 +92,13 @@ export function openSeedDb(ctx: SeedCtx): Database {
     db.run("PRAGMA journal_mode = WAL");
     db.run("PRAGMA synchronous = NORMAL");
     db.transaction(() => db.exec(SCHEMA)).immediate();
+    // A home Rust already imported (marker present) must not be refused after a reseed that recreated tasks.db:
+    // `TaskStore::refresh` rejects a database with user_version 0 while state/json-import.json exists. Version 1
+    // is the value the Rust import sets (`SCHEMA_VERSION`). Without a marker the version stays 0 so Rust imports.
+    if (existsSync(join(stateDir, "json-import.json"))) {
+      const current = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
+      if (current === 0) db.run("PRAGMA user_version = 1");
+    }
   } catch (error) { db.close(); throw error; }
   return db;
 }

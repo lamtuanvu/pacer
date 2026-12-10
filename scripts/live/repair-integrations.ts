@@ -52,6 +52,8 @@ export async function exerciseIntegrationSelection(
   try {
     const preview = await ops.call("agent.preview", { agent: "codex" }) as { revision: string };
     await ops.call("agent.connect", { agent: "codex", consent: true, preview_revision: preview.revision });
+    // Recording stubs shadow claude, codex, cursor and opencode on the op child's PATH; none may have started.
+    must(ops.spawnedAgents().length === 0, `agent.connect started an agent CLI: ${ops.spawnedAgents().join("; ")}`);
   } finally { await ops.close(); }
   const hooks = JSON.parse(readFileSync(join(codex, "hooks.json"), "utf8"));
   const actual = hooks.hooks.SessionStart[0].hooks[0].command;

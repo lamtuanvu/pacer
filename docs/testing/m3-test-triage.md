@@ -19,15 +19,15 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 | Bucket | Code files | Tests | Support | Code lines |
 | --- | ---: | ---: | ---: | ---: |
 | `binary-e2e` | 19 | 16 | 3 | 4916 |
-| `src-unit` | 1102 | 1007 | 95 | 183815 |
-| `kept` | 395 | 281 | 114 | 43564 |
+| `src-unit` | 1103 | 1007 | 96 | 183871 |
+| `kept` | 397 | 283 | 114 | 43611 |
 | `parity` | 162 | 149 | 13 | 33614 |
 | `plugin` | 49 | 42 | 7 | 10237 |
-| **Total** | 1727 | 1495 | 232 | 276146 |
+| **Total** | 1730 | 1497 | 233 | 276249 |
 
 Data files: 306 in 62 groups. 4 groups have no referencing file; 6 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
-Code files that reach `src/` transitively: 1379, of which 82 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
+Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
 
 ## Code files
 
@@ -675,6 +675,7 @@ Code files that reach `src/` transitively: 1379, of which 82 are `kept` (direct 
 | `test/fixtures/live/cleanup-process-tree.ts` | support | `kept` | none | 41 | 0 | no | cleanup |
 | `test/fixtures/live/cleanup-startup.ts` | support | `binary-e2e` | e2e | 188 | 0 | no | cleanup |
 | `test/fixtures/live/ota-control-evidence.ts` | support | `kept` | none | 36 | 0 | no | ota |
+| `test/fixtures/lock-contend.ts` | support | `src-unit` | src | 20 | 3 | yes | lock |
 | `test/fixtures/machine-browser.tsx` | support | `kept` | none | 25 | 0 | no | machine |
 | `test/fixtures/mcp/rust-backend.ts` | support | `src-unit` | src | 57 | 3 | yes | rust |
 | `test/fixtures/mcp/rust-stdio.ts` | support | `parity` | parity | 14 | 1 | yes | rust |
@@ -909,6 +910,7 @@ Code files that reach `src/` transitively: 1379, of which 82 are `kept` (direct 
 | `test/link-pump-terminal-liveness.test.ts` | test | `src-unit` | src | 22 | 2 | yes | link |
 | `test/link-pump.test.ts` | test | `src-unit` | src | 295 | 33 | yes | link |
 | `test/link-retired.test.ts` | test | `src-unit` | src | 18 | 1 | yes | link |
+| `test/live-agent-cli-stubs.test.ts` | test | `kept` | none | 14 | 0 | no | live |
 | `test/live-api-guard.test.ts` | test | `src-unit` | src | 123 | 1 | yes | live |
 | `test/live-capture-content.test.ts` | test | `kept` | none | 114 | 0 | no | live |
 | `test/live-checkout.test.ts` | test | `src-unit` | src | 22 | 1 | yes | live |
@@ -965,6 +967,7 @@ Code files that reach `src/` transitively: 1379, of which 82 are `kept` (direct 
 | `test/live-tmux-socket.test.ts` | test | `kept` | none | 11 | 0 | no | live |
 | `test/live-updater.test.ts` | test | `kept` | none | 59 | 0 | yes | live |
 | `test/live-upgrade.test.ts` | test | `src-unit` | src | 133 | 3 | yes | live |
+| `test/local-signing-refuses.test.ts` | test | `kept` | none | 33 | 0 | no | local |
 | `test/login-env.test.ts` | test | `src-unit` | src | 265 | 5 | yes | login |
 | `test/m1-gate.test.ts` | test | `src-unit` | src | 79 | 1 | yes | m1 |
 | `test/m3-test-triage.test.ts` | test | `kept` | none | 143 | 0 | no | m3 |
@@ -1394,7 +1397,7 @@ Code files that reach `src/` transitively: 1379, of which 82 are `kept` (direct 
 | `test/runner.test.ts` | test | `src-unit` | src | 741 | 22 | yes | runner |
 | `test/runners-config-model.test.ts` | test | `src-unit` | src | 114 | 3 | yes | runners |
 | `test/runners-config.test.ts` | test | `src-unit` | src | 60 | 4 | yes | runners |
-| `test/scripts-no-src-imports.test.ts` | test | `src-unit` | src | 25 | 3 | yes | scripts |
+| `test/scripts-no-src-imports.test.ts` | test | `src-unit` | src | 59 | 6 | yes | scripts |
 | `test/self-signing-cert.test.ts` | test | `kept` | none | 27 | 0 | yes | self |
 | `test/send-cli.test.ts` | test | `src-unit` | src | 51 | 2 | yes | send |
 | `test/send.test.ts` | test | `src-unit` | src | 372 | 14 | yes | send |
@@ -1452,8 +1455,8 @@ Code files that reach `src/` transitively: 1379, of which 82 are `kept` (direct 
 | `test/session-ops-reference.ts` | support | `src-unit` | src | 61 | 3 | yes | session |
 | `test/session-params-parity.test.ts` | test | `parity` | parity | 86 | 2 | yes | session |
 | `test/session-protocol.test.ts` | test | `src-unit` | src | 114 | 6 | yes | session |
-| `test/session-replay-gate.test.ts` | test | `kept` | none | 50 | 0 | yes | session |
-| `test/session-replay-oracle.test.ts` | test | `kept` | none | 13 | 0 | yes | session |
+| `test/session-replay-gate.test.ts` | test | `kept` | none | 50 | 0 | no | session |
+| `test/session-replay-oracle.test.ts` | test | `kept` | none | 13 | 0 | no | session |
 | `test/session-run-parity.test.ts` | test | `parity` | parity | 168 | 1 | yes | session |
 | `test/session-screen-checkpoint.test.ts` | test | `src-unit` | src | 59 | 1 | yes | session |
 | `test/session-service.test.ts` | test | `src-unit` | src | 133 | 9 | yes | session |
@@ -1473,7 +1476,7 @@ Code files that reach `src/` transitively: 1379, of which 82 are `kept` (direct 
 | `test/setup-reviewed-cache.test.ts` | test | `src-unit` | src | 83 | 3 | yes | setup |
 | `test/setup-snapshot-probe.test.ts` | test | `src-unit` | src | 119 | 7 | yes | setup |
 | `test/setup-toolchain-home.test.ts` | test | `kept` | none | 30 | 0 | yes | setup |
-| `test/setup.ts` | support | `src-unit` | src | 122 | 2 | yes | setup |
+| `test/setup.ts` | support | `src-unit` | src | 124 | 2 | yes | setup |
 | `test/short-title.test.ts` | test | `src-unit` | src | 78 | 1 | yes | short |
 | `test/sign-local.test.ts` | test | `src-unit` | src | 109 | 2 | yes | sign |
 | `test/slots.test.ts` | test | `src-unit` | src | 97 | 4 | yes | slots |
