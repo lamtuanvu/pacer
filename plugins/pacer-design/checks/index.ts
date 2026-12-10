@@ -11,7 +11,7 @@ import { assetFindings, linkedSheets, linkFindings } from "./links";
 import { nameFindings } from "./names";
 import { networkFindings } from "./network";
 import { overflowFindings } from "./overflow";
-import { computedColorFindings, fontFindings, sizeFindings, staticColorFindings } from "./tokens";
+import { computedColorFindings, fontFindings, sizeFindings, staticColorFindings, unverifiedColorFindings } from "./tokens";
 import type { CheckContext, Finding, Report, ReportElement, Tokens } from "./types";
 
 export type { CheckContext, ComponentSignature, Finding, Report, ReportElement } from "./types";
@@ -97,7 +97,7 @@ export function decorativeSelectors(doc: HtmlDoc): Set<string> {
 }
 
 function renderFindings(doc: HtmlDoc, tokens: Tokens, report: Report, ctx: CheckContext, viewport?: Finding["viewport"]): Finding[] {
-  const out: Finding[] = [...contrastFindings(report, tokens), ...nameFindings(report, decorativeSelectors(doc)), ...overflowFindings(report)];
+  const out: Finding[] = [...contrastFindings(report, tokens), ...unverifiedColorFindings(report), ...nameFindings(report, decorativeSelectors(doc)), ...overflowFindings(report)];
   if (tokens) {
     out.push(...computedColorFindings(report, tokens), ...sizeFindings(report, tokens), ...fontFindings(report, tokens));
     if (ctx.components?.length) {

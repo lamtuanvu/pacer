@@ -48,14 +48,23 @@ export function staticColorFindings(doc: HtmlDoc, tokens: TokenSet): Finding[] {
 const text = (e: ReportElement) => e.text.trim() !== "";
 const firstColor = (s: string) => parseColor(leadingColor(s));
 
+/** `color.unverified`, computed: painted colours the checks cannot evaluate. With or without a design system, since `a11y.contrast` skips them too. */
+export function unverifiedColorFindings(report: Report): Finding[] {
+  const out: Finding[] = [];
+  for (const e of report.elements) {
+    const fgText = leadingColor(e.color), bgText = leadingColor(e.background);
+    if (text(e) && colorKind(fgText) === "unverified") out.push(unverified(`text colour ${fgText.slice(0, 80)}`, e.selector));
+    if (colorKind(bgText) === "unverified") out.push(unverified(`background ${bgText.slice(0, 80)}`, e.selector));
+  }
+  return out;
+}
+
 /** `token.color`, computed: the colours the browser painted. */
 export function computedColorFindings(report: Report, tokens: TokenSet): Finding[] {
   const allowed = allowedColors(tokens), out: Finding[] = [];
   if (!allowed.size) return out;
   for (const e of report.elements) {
-    const fgText = leadingColor(e.color), bgText = leadingColor(e.background);
-    if (text(e) && colorKind(fgText) === "unverified") out.push(unverified(`text colour ${fgText.slice(0, 80)}`, e.selector));
-    if (colorKind(bgText) === "unverified") out.push(unverified(`background ${bgText.slice(0, 80)}`, e.selector));
+    const bgText = leadingColor(e.background);
     const fg = text(e) ? firstColor(e.color) : null, bg = firstColor(e.background);
     if (fg && fg[3] > 0 && !allowed.has(rgbKey(fg))) out.push({ rule: "token.color", severity: "block", message: `text colour ${e.color} is not a colour token`, ...sel(e.selector) });
     if (bg && bg[3] > 0 && !allowed.has(rgbKey(bg))) out.push({ rule: "token.color", severity: "block", message: `background ${bgText.slice(0, 80)} is not a colour token`, ...sel(e.selector) });

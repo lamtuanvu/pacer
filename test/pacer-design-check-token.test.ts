@@ -67,6 +67,12 @@ test("a colour the checks cannot evaluate is said, never skipped; the colour spa
   expect(only(run(PAGE, report([el({ selector: "#c", text: "x", color: "oklch(0.2 0.01 100)", background: "oklch(0.98 0.01 100)" })])), "a11y.contrast")).toEqual([]);
 });
 
+test("C5: a painted colour the checks cannot evaluate is said on a board with no design system too, since contrast skips it", () => {
+  const found = checkBoard("<p>x</p>", null, report([el({ selector: "#a", text: "x", color: "color-mix(in srgb, red, blue)" }), el({ selector: "#b", background: "color-mix(in srgb, red, blue)" })]));
+  expect(only(found, "color.unverified").map(f => f.selector)).toEqual(["#a", "#b"]);
+  expect(only(found, "a11y.contrast")).toEqual([]);
+});
+
 test("token.color: a painted colour with spaces in it is named whole in the message", () => {
   const off = run(PAGE, report([el({ selector: "#c", background: "rgb(59, 130, 246) none repeat scroll 0% 0%" }), el({ selector: "#d", text: "hi", color: "rgb(59, 130, 246)" })]));
   const messages = only(off, "token.color").map(f => f.message);
