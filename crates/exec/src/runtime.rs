@@ -111,6 +111,11 @@ pub fn remove_fallback_dir(socket: &Path) {
 
 /// The candidate runtime directories, in order, for this environment.
 pub fn candidates(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    candidates_in(env, Path::new("/tmp"))
+}
+
+/// [`candidates`] with the base of the shared last-resort directory given (`/tmp` in production).
+pub fn candidates_in(env: &dyn Fn(&str) -> Option<String>, shared_base: &Path) -> Vec<PathBuf> {
     let name = format!("pacer-{}", uid());
     let mut out = Vec::new();
     if let Some(dir) = env("PACER_RUNTIME_DIR").filter(|v| Path::new(v).is_absolute()) {
@@ -121,7 +126,7 @@ pub fn candidates(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
             out.push(Path::new(&base).join(&name));
         }
     }
-    out.push(Path::new("/tmp").join(name));
+    out.push(shared_base.join(name));
     out
 }
 
@@ -226,7 +231,7 @@ pub fn sweep_leaked(
         return swept;
     };
     let me = uid();
-    for dir in candidates(env) {
+    for dir in candidates_in(env, tmp_base) {
         let Ok(meta) = std::fs::symlink_metadata(&dir) else {
             continue;
         };

@@ -58,8 +58,9 @@ pub(crate) fn decide(f: &Facts) -> Plan {
     if f.exit.is_some() {
         return Plan::Finish;
     }
-    // The gate marker proves no agent ran, whatever else is on disk.
-    let agent_ran = !f.gate_closed && (f.started || (f.has_child && f.turn_sent));
+    // `started` is written only after the gate opened and the handshake finished, so it wins
+    // over any gate marker. Otherwise the marker proves no agent ran.
+    let agent_ran = f.started || (!f.gate_closed && f.has_child && f.turn_sent);
     if agent_ran {
         return if f.stop_expired && f.group_alive {
             Plan::Unverified
@@ -130,6 +131,18 @@ mod tests {
             ..f
         };
         assert_eq!(decide(&f), Plan::Relaunch);
+    }
+
+    #[test]
+    fn a_started_attempt_is_never_relaunched_whatever_its_stderr_says() {
+        // N3: an agent that ran may have printed the gate text itself.
+        let f = Facts {
+            has_child: true,
+            started: true,
+            gate_closed: true,
+            ..facts()
+        };
+        assert_eq!(decide(&f), Plan::Lost);
     }
 
     #[test]

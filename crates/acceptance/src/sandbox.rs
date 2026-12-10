@@ -370,6 +370,11 @@ impl Sandbox {
             ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
             // Never run the user's login shell: its PATH would put real agent CLIs first.
             ("PACER_LOGIN_ENV".into(), "off".into()),
+            // Control sockets live under the sandbox, never in the shared `/tmp/pacer-<uid>`.
+            (
+                "PACER_RUNTIME_DIR".into(),
+                self.root.path().join("rt").to_string_lossy().into_owned(),
+            ),
         ];
         if self.mode == Mode::CoreOff {
             env.push(("PACER_CORE".into(), "off".into()));
@@ -690,6 +695,52 @@ impl Sandbox {
     }
 }
 
+impl Sandbox {
+    /// Attempt wrappers outlive the service that started them (they are their own session), so
+    /// the groups above do not cover them. Kill every wrapper whose command names this sandbox
+    /// and every agent group recorded in its run directories.
+    fn kill_run_groups(&self) {
+        let root = self.root.path().to_string_lossy().into_owned();
+        let mut groups = std::collections::BTreeSet::new();
+        if let Ok(out) = Command::new("/bin/ps")
+            .args(["-A", "-o", "pid=,pgid=,command="])
+            .output()
+        {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let mut fields = line.split_whitespace();
+                let (_pid, pgid) = (fields.next(), fields.next());
+                let command = fields.collect::<Vec<_>>().join(" ");
+                if command.contains(&root)
+                    && let Some(pgid) = pgid.and_then(|g| g.parse::<i32>().ok())
+                    && pgid > 1
+                {
+                    groups.insert(pgid);
+                }
+            }
+        }
+        let runs = self.pacer_home().join("runs");
+        for task in std::fs::read_dir(runs).into_iter().flatten().flatten() {
+            for attempt in std::fs::read_dir(task.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let child = std::fs::read(attempt.path().join("child"))
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+                if let Some(pgid) = child.and_then(|c| c["pgid"].as_i64())
+                    && pgid > 1
+                {
+                    groups.insert(pgid as i32);
+                }
+            }
+        }
+        for pgid in groups {
+            let _ = killpg(Pid::from_raw(pgid), Signal::SIGKILL);
+        }
+    }
+}
+
 impl Drop for Sandbox {
     fn drop(&mut self) {
         // Strays first, so the checks below see the final state of the world. Only groups whose
@@ -704,6 +755,7 @@ impl Drop for Sandbox {
                 let _ = killpg(Pid::from_raw(pgid), Signal::SIGKILL);
             }
         }
+        self.kill_run_groups();
         if self.mode != Mode::CoreOff || std::thread::panicking() {
             return;
         }

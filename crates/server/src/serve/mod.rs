@@ -619,8 +619,13 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         } else {
             None
         };
-        // The core off: stop is native, with no probe or effects bridge (R52).
-        if op.name == "task.stop" && pacer_foundation::core_off::is_off() {
+        // The core off: stop is native, with no probe or effects bridge (R52). Only where the
+        // supervise loop that carries a recorded stop out is registered (test-seams, until the
+        // release flip).
+        if op.name == "task.stop"
+            && cfg!(feature = "test-seams")
+            && pacer_foundation::core_off::is_off()
+        {
             crate::native::msg_write_sync::trace(op.name, None);
             return match crate::native::task_stop_native(&ctx, params).await {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),

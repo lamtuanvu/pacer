@@ -106,19 +106,27 @@ pub(crate) fn run(
             start,
         );
     }
+    // Whether the wrapper ended with a receipt or contact was lost (R44), the wrapper's process
+    // and the agent's own group are both confirmed gone before the outcome is written and the
+    // lease is freed, so a fallback never starts beside a running agent.
     if exit.is_none() {
-        // Lost contact (R44): the wrapper and the agent's own group are both confirmed gone
-        // before the outcome is written, so a fallback never starts beside a running agent.
         write_phase(&inner, &ready, "lost-contact", None);
-        if !ensure_stopped(&inner, &ready) || !stop_agent_group(&inner, &ready.dir, ready.pid) {
-            let _ = pacer_store::append_activity(
-                &ctx,
-                json!({"type": "attempt_wrapper_stuck", "task": ready.id,
-                    "text": "the attempt could not be stopped; the task keeps its slot"}),
-            );
-            return false;
-        }
+    }
+    if !ensure_stopped(&inner, &ready) || !stop_agent_group(&inner, &ready.dir, ready.pid) {
+        stuck(&inner, &ctx, &ready);
+        return false;
+    }
+    if exit.is_none() {
         seen.lost = read(&ready.dir, "exit").trim().parse::<i32>().is_err();
+    }
+    // A stop that landed before the agent was given any work: no executor ran (FIX16).
+    if seen.stopped && !journal_has_turn(&ready.dir) {
+        return super::settle::settle_stopped_without_run(
+            &inner.home,
+            &ready.id,
+            Some(&ready.executor),
+        )
+        .is_ok();
     }
     seen.unverified = false;
     let code = exit
@@ -131,6 +139,22 @@ pub(crate) fn run(
     super::settle::settle(&inner, &ctx, &task, &ready, seen, code, failure.as_deref())
 }
 
+/// The attempt could not be confirmed stopped; the task keeps its slot. The activity line is
+/// written once per attempt, not on every supervision tick.
+pub(crate) fn stuck(inner: &Inner, ctx: &Ctx, r: &Ready) {
+    let marker = r.dir.join(".stuck-reported");
+    if marker.exists() {
+        return;
+    }
+    let _ = std::fs::write(&marker, "");
+    let _ = pacer_store::append_activity(
+        ctx,
+        json!({"type": "attempt_wrapper_stuck", "task": r.id,
+            "text": "the attempt could not be stopped; the task keeps its slot"}),
+    );
+    let _ = inner;
+}
+
 #[cfg(feature = "test-seams")]
 fn fault(ctx: &Ctx) -> Option<String> {
     ctx.env.get("PACER_TEST_TRACK_FAULT").cloned()
@@ -140,9 +164,10 @@ fn fault(_: &Ctx) -> Option<String> {
     None
 }
 
-/// The wrapper is gone, its exit recorded or its process dead.
+/// The wrapper's process is gone. Its `exit` record is written before it ends, so the record
+/// alone does not say that.
 fn gone(r: &Ready) -> bool {
-    r.dir.join("exit").exists() || !pacer_exec::procs::wrapper_alive(r.pid, &r.dir)
+    !pacer_exec::procs::wrapper_alive(r.pid, &r.dir)
 }
 
 fn wait_gone(r: &Ready, secs: u64) -> bool {
@@ -162,6 +187,10 @@ pub(crate) fn ensure_stopped(inner: &Inner, r: &Ready) -> bool {
     use nix::sys::signal::Signal;
     let _ = inner;
     if gone(r) {
+        return true;
+    }
+    // The receipt is out: the wrapper is only finishing.
+    if r.dir.join("exit").exists() && wait_gone(r, 10) {
         return true;
     }
     if let Ok(socket) = pacer_exec::runtime::socket_path(&r.dir)
@@ -191,9 +220,10 @@ pub(crate) fn stop_agent_group(inner: &Inner, dir: &Path, wrapper: i32) -> bool 
         return true;
     }
     let reaped = inner.reaper.ended(wrapper).is_some();
+    // A group that is not ours is not this run's to stop and does not keep the run alive.
     matches!(
         stop_orphaned_run_with(dir, Duration::from_secs(5), &|| true, reaped),
-        Orphan::Settled
+        Orphan::Settled | Orphan::NotOurs
     )
 }
 
@@ -206,6 +236,22 @@ pub(crate) fn is_turn(line: &pacer_exec::driver::JournalLine) -> bool {
                 line.msg["method"].as_str(),
                 Some("turn/start" | "session/prompt")
             ))
+}
+
+/// Whether the journal holds the turn that gave the agent its work.
+pub(crate) fn journal_has_turn(dir: &Path) -> bool {
+    let mut found = false;
+    let mut torn = 0;
+    let _ = pacer_exec::journal::each_from(
+        dir,
+        0,
+        &mut |line| {
+            found = is_turn(&line);
+            !found
+        },
+        &mut torn,
+    );
+    found
 }
 
 /// The seconds without output after which a delegated task is stalled (FIX13): the strategy's
@@ -262,6 +308,8 @@ fn fold(
     let mut next_poll = Instant::now();
     let mut done_at: Option<Instant> = None;
     let mut stop_sent = false;
+    let mut stop_at: Option<Instant> = None;
+    let (mut termed, mut killed) = (false, false);
     let mut question_since: Option<Instant> = None;
     let no_progress = no_progress_after(inner, ctx);
     let mut last_output = Instant::now();
@@ -293,9 +341,19 @@ fn fold(
             Some(FromWrapper::Live { .. }) if !live => {
                 live = true;
                 // The replay is over: the first turn goes out only if no earlier life sent it.
+                // A stop that landed during the handshake means no turn is sent at all (R52).
                 if !sent {
                     sent = true;
-                    send_first(r, driver, client);
+                    if stop_sent || stop_is_pending(inner, r) {
+                        if !stop_sent {
+                            seen.stopped = true;
+                            let _ = client.stop(STOP_GRACE_MS);
+                            stop_sent = true;
+                            stop_at = Some(Instant::now());
+                        }
+                    } else {
+                        send_first(inner, r, driver, client);
+                    }
                 }
                 last_output = Instant::now();
                 write_phase(inner, r, "starting", None);
@@ -310,7 +368,14 @@ fn fold(
                     last_output_at = Some(pacer_foundation::ctx::unix_now());
                 }
                 for event in driver.decode(&line, &mut state) {
-                    handle(inner, r, &event, seen, &mut question_since);
+                    handle(
+                        inner,
+                        r,
+                        &event,
+                        seen,
+                        &mut question_since,
+                        line.at as f64 / 1000.0,
+                    );
                     if matches!(event, AgentEvent::TurnEnded { .. })
                         && seen.open.is_empty()
                         && done_at.is_none()
@@ -373,11 +438,35 @@ fn fold(
             seen.stopped = stop_requested;
             let _ = client.stop(STOP_GRACE_MS);
             stop_sent = true;
+            stop_at = Some(Instant::now());
+        }
+        // N5: a wrapper that does not end after the stop is signalled, then given up on; the
+        // caller confirms it gone before anything is freed.
+        if let Some(at) = stop_at {
+            use nix::sys::signal::Signal;
+            let waited = at.elapsed();
+            if waited > Duration::from_secs(15) && !termed {
+                termed = true;
+                pacer_exec::procs::kill_tree(r.pid, Signal::SIGTERM);
+            }
+            if waited > Duration::from_secs(20) && !killed {
+                killed = true;
+                pacer_exec::procs::kill_tree(r.pid, Signal::SIGKILL);
+            }
+            if waited > Duration::from_secs(30) {
+                return (None, None);
+            }
         }
     }
 }
 
-fn send_first(r: &Ready, driver: &dyn AgentDriver, client: &mut AttemptClient) {
+fn stop_is_pending(inner: &Inner, r: &Ready) -> bool {
+    store::read(&inner.home, &r.id)
+        .is_some_and(|t| t.get("stopPending").is_some_and(|v| !v.is_null()))
+}
+
+/// Sends the first turn, unless a stop was requested while waiting for the session id.
+fn send_first(inner: &Inner, r: &Ready, driver: &dyn AgentDriver, client: &mut AttemptClient) {
     let start = Instant::now();
     let id = loop {
         let id = read(&r.dir, "harness-session");
@@ -386,6 +475,9 @@ fn send_first(r: &Ready, driver: &dyn AgentDriver, client: &mut AttemptClient) {
         }
         std::thread::sleep(Duration::from_millis(50));
     };
+    if stop_is_pending(inner, r) {
+        return;
+    }
     let text = read(&r.dir, "turn.txt");
     let _ = driver.send_turn(client, &SessionRef { id }, &TurnInput { text });
 }
@@ -396,8 +488,12 @@ pub(crate) fn handle(
     event: &AgentEvent,
     seen: &mut Seen,
     question_since: &mut Option<Instant>,
+    line_at: f64,
 ) {
     let now = pacer_foundation::ctx::unix_now();
+    // How long ago the journal line was written: a replayed question keeps the time it has
+    // already waited, so a restart cannot reset it (N4).
+    let ago = Duration::from_secs_f64((now - line_at).clamp(0.0, 1.0e9));
     match event {
         AgentEvent::SessionStarted { id, model, .. } => {
             seen.session = Some(id.clone());
@@ -415,16 +511,23 @@ pub(crate) fn handle(
             if !matches!(kind, RequestKind::Question) {
                 return;
             }
-            *question_since = Some(Instant::now());
+            *question_since = Instant::now()
+                .checked_sub(ago)
+                .or_else(|| Some(Instant::now()));
             store::update(&inner.home, &r.id, now, |t| {
-                t["question"] = json!({"text": summary, "at": now});
+                // Replaying keeps the first time the question was asked.
+                if t["question"]["text"] != json!(summary) {
+                    t["question"] = json!({"text": summary, "at": line_at});
+                }
             });
         }
         AgentEvent::RequestResolved { id } => {
             let key = id.0.to_string();
             seen.open.retain(|o| *o != key);
             if seen.open.is_empty() {
-                *question_since = None;
+                if let Some(since) = question_since.take() {
+                    seen.question_secs += since.elapsed().saturating_sub(ago).as_secs_f64();
+                }
                 store::update(&inner.home, &r.id, now, |t| {
                     if let Some(m) = t.as_object_mut() {
                         m.remove("question");

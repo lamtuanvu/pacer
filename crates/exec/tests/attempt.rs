@@ -219,7 +219,7 @@ fn v4_orphan_scan_kills_the_group_only_when_it_is_provably_the_runs() {
     std::fs::write(fx.dir.join("child"), forged.to_string()).unwrap();
     assert_eq!(
         stop_orphaned_run(&fx.dir, Duration::from_millis(200), &|| true),
-        Orphan::Refused
+        Orphan::NotOurs
     );
     assert!(group_alive(pgid));
     // A record written before the process was born: outside the window.
@@ -228,7 +228,7 @@ fn v4_orphan_scan_kills_the_group_only_when_it_is_provably_the_runs() {
     std::fs::write(fx.dir.join("child"), early.to_string()).unwrap();
     assert_eq!(
         stop_orphaned_run(&fx.dir, Duration::from_millis(200), &|| true),
-        Orphan::Refused
+        Orphan::NotOurs
     );
     assert!(group_alive(pgid));
     // The guard can veto.
@@ -264,6 +264,16 @@ fn n14_a_group_whose_leader_died_is_still_stopped() {
     fx.wait_file("started");
     let pgid = fx.child_pgid().unwrap();
     let child = fx.child().unwrap();
+    wait_until("the background tool runs", Duration::from_secs(10), || {
+        pacer_exec::procs::table().is_some_and(|rows| {
+            rows.iter()
+                .filter(|p| p.pgid == pgid && !p.is_dead())
+                .count()
+                >= 2
+        })
+    });
+    // The wrapper's last write before it dies bounds the births of the run's members.
+    std::fs::write(fx.dir.join("protocol.jsonl.last"), "").unwrap();
     killpg(Pid::from_raw(wrapper), Signal::SIGKILL).unwrap();
     wait_until("the wrapper is reaped", Duration::from_secs(5), || {
         !fx.reaper.poll().is_empty()

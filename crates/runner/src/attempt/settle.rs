@@ -276,6 +276,11 @@ pub(crate) fn settle_stopped_without_run(
 ) -> Result<(), String> {
     let now = pacer_foundation::ctx::unix_now();
     store::try_update(home, id, now, |t| {
+        // A compare-and-swap on the state: a task that is no longer running (settled by a
+        // concurrent writer) is left as it is.
+        if t["state"] != "running" {
+            return;
+        }
         if let Some(m) = t.as_object_mut() {
             for k in [
                 "pendingAttempt",

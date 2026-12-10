@@ -116,7 +116,7 @@ impl AttemptRunner {
             let env = |k: &str| ctx.env.get(k).cloned().or_else(|| std::env::var(k).ok());
             let swept = pacer_exec::runtime::sweep_leaked(
                 &env,
-                std::path::Path::new("/tmp"),
+                &sweep_base(&env),
                 &live_dirs,
                 if startup {
                     Duration::from_secs(5)
@@ -142,11 +142,7 @@ impl AttemptRunner {
             return;
         }
         // X4: a TypeScript runner that is alive finishes its own task; one finisher.
-        if task["runnerPid"]
-            .as_i64()
-            .is_some_and(|pid| pacer_exec::procs::pid_exists(pid as i32))
-            && task["state"] == "running"
-        {
+        if task["state"] == "running" && runner_alive(task) {
             return;
         }
         let dir = PathBuf::from(task["run"]["dir"].as_str().unwrap_or(""));
@@ -171,4 +167,42 @@ impl AttemptRunner {
         }
         recover::task(self, ctx, task, report);
     }
+}
+
+/// Where one-off runtime directories and the shared per-user directory live: `/tmp`. A test-seams
+/// build with `PACER_RUNTIME_DIR` set sweeps beside that directory instead, so a test run never
+/// touches the shared `/tmp/pacer-<uid>`.
+fn sweep_base(env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
+    #[cfg(feature = "test-seams")]
+    if let Some(dir) = env("PACER_RUNTIME_DIR")
+        && let Some(parent) = std::path::Path::new(&dir).parent()
+    {
+        return parent.to_path_buf();
+    }
+    let _ = env;
+    PathBuf::from("/tmp")
+}
+
+/// A TypeScript runner is alive when its pid names a live process that was born no later than
+/// the attempt it runs. A pid reused after a reboot is born later and does not count. Without a
+/// process table the runner is taken to be alive (nothing is recovered from under it).
+fn runner_alive(task: &Value) -> bool {
+    let Some(pid) = task["runnerPid"].as_i64().map(|p| p as i32) else {
+        return false;
+    };
+    let Some(rows) = pacer_exec::procs::table() else {
+        return pacer_exec::procs::pid_exists(pid);
+    };
+    let reference = task["attemptStartedAt"]
+        .as_f64()
+        .or(task["startedAt"].as_f64())
+        .map(|t| t as i64);
+    rows.iter().any(|p| {
+        p.pid == pid
+            && !p.is_dead()
+            && match (p.birth(), reference) {
+                (Some(born), Some(at)) => born <= at + 2,
+                _ => true,
+            }
+    })
 }

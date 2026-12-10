@@ -354,15 +354,14 @@ fn lost_contact(fault: &str) {
         sb.group_processes(pid).is_empty(),
         "the first wrapper outlived its attempt"
     );
-    if let Some(child) = fs::read_to_string(dir.join("child"))
-        .ok()
-        .and_then(|c| c.trim().parse::<u32>().ok())
-    {
-        assert!(
-            sb.group_processes(child).is_empty(),
-            "the first agent outlived its attempt"
-        );
-    }
+    // `child` is JSON: `{pid,pgid,birth,at}`.
+    let child: Value = serde_json::from_str(&fs::read_to_string(dir.join("child")).unwrap())
+        .expect("the agent's group was recorded");
+    let group = child["pgid"].as_u64().unwrap() as u32;
+    assert!(
+        sb.group_processes(group).is_empty(),
+        "the first agent outlived its attempt"
+    );
     let started = fs::read_to_string(&starts).map_or(0, |t| t.lines().count());
     assert_eq!(started, 1, "a second claude agent started: {t}");
     drop(service);

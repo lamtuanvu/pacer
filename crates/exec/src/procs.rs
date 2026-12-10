@@ -47,6 +47,24 @@ pub fn birth_epoch(lstart: &str) -> Option<i64> {
     Some(zoned.timestamp().as_second())
 }
 
+/// Unix seconds the machine booted: `kern.boottime` on macOS, `btime` in `/proc/stat` on Linux.
+/// `None` when it cannot be read, which makes every boot-dependent rule refuse.
+pub fn boot_time() -> Option<i64> {
+    if let Ok(stat) = std::fs::read_to_string("/proc/stat") {
+        return stat
+            .lines()
+            .find_map(|l| l.strip_prefix("btime "))
+            .and_then(|v| v.trim().parse().ok());
+    }
+    let out = std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "kern.boottime"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let after = text.split("sec =").nth(1)?;
+    after.trim_start().split(',').next()?.trim().parse().ok()
+}
+
 fn parse_row(line: &str) -> Option<Proc> {
     let mut it = line.split_whitespace();
     let pid = it.next()?.parse().ok()?;

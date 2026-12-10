@@ -87,10 +87,29 @@ fn settled(sb: &Sandbox, service: &Service, id: &str) -> Value {
     };
     assert!(
         sb.wait_until(WAIT, || done(&task(sb, service, id))),
-        "never settled: {}",
-        task(sb, service, id)
+        "never settled: {}\n{}",
+        task(sb, service, id),
+        service_logs(sb)
     );
     task(sb, service, id)
+}
+
+/// The tail of every service log of the sandbox, for a failure message.
+fn service_logs(sb: &Sandbox) -> String {
+    let root = sb.home().parent().map(PathBuf::from).unwrap_or_default();
+    let mut out = String::new();
+    for entry in fs::read_dir(&root).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("stderr-serve") {
+            let text = fs::read_to_string(entry.path()).unwrap_or_default();
+            let tail: Vec<&str> = text.lines().rev().take(25).collect();
+            out += &format!(
+                "--- {name}\n{}\n",
+                tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+            );
+        }
+    }
+    out
 }
 
 fn run_dir(sb: &Sandbox, id: &str) -> PathBuf {
@@ -101,6 +120,14 @@ fn pid_of(dir: &std::path::Path, name: &str) -> Option<u32> {
     fs::read_to_string(dir.join(name))
         .ok()
         .and_then(|t| t.trim().parse().ok())
+}
+
+/// The agent's process group, from the wrapper's `child` record (JSON: `{pid,pgid,birth,at}`).
+fn child_pgid(dir: &std::path::Path) -> Option<u32> {
+    let text = fs::read_to_string(dir.join("child")).ok()?;
+    serde_json::from_str::<Value>(&text).ok()?["pgid"]
+        .as_u64()
+        .map(|p| p as u32)
 }
 
 fn quiet(sb: &Sandbox) {
@@ -236,7 +263,7 @@ fn v2_a_wrapper_killed_mid_turn_settles_lost_with_its_agent_group_gone() {
         "the turn was never sent"
     );
     let wrapper = pid_of(&dir, "pid").unwrap();
-    let child = pid_of(&dir, "child");
+    let child = child_pgid(&dir);
     sigkill(wrapper);
     let t = settled(&sb, &service, &id);
     assert!(
@@ -248,12 +275,11 @@ fn v2_a_wrapper_killed_mid_turn_settles_lost_with_its_agent_group_gone() {
         sb.group_processes(wrapper).is_empty(),
         "wrapper still there"
     );
-    if let Some(child) = child {
-        assert!(
-            sb.wait_until(WAIT, || sb.group_processes(child).is_empty()),
-            "the agent's group outlived its attempt"
-        );
-    }
+    let child = child.expect("the agent's group was recorded");
+    assert!(
+        sb.wait_until(WAIT, || sb.group_processes(child).is_empty()),
+        "the agent's group outlived its attempt"
+    );
     assert_eq!(starts(&log), 1, "a second agent started: {t}");
     no_lease(&sb);
     drop(service);
@@ -277,7 +303,7 @@ fn v3_stop_interrupts_first_then_settles_stopped_with_everything_gone() {
         "the turn was never sent"
     );
     let wrapper = pid_of(&dir, "pid").unwrap();
-    let child = pid_of(&dir, "child");
+    let child = child_pgid(&dir);
     let reply = sb.http(&service, "task.stop", json!({"id": id}));
     assert_eq!(reply.status, 200, "{}", reply.body);
     // FIX14: the stop reply carries the attempt that was running, with its phase and session.
@@ -293,9 +319,8 @@ fn v3_stop_interrupts_first_then_settles_stopped_with_everything_gone() {
         sb.group_processes(wrapper).is_empty(),
         "wrapper still there"
     );
-    if let Some(child) = child {
-        assert!(sb.group_processes(child).is_empty(), "agent still there");
-    }
+    let child = child.expect("the agent's group was recorded");
+    assert!(sb.group_processes(child).is_empty(), "agent still there");
     assert_eq!(starts(&log), 1, "{t}");
     no_lease(&sb);
     drop(service);
@@ -335,7 +360,7 @@ fn v8_a_stop_between_reserve_and_spawn_means_no_executor_ran() {
 #[test]
 fn v6_a_turn_with_no_output_for_the_window_is_marked_stalled() {
     let sb = setup(&[("PACER_TEST_NO_PROGRESS_S", "2")]);
-    let _log = claude(&sb, &long_turn(9000));
+    let _log = claude(&sb, &long_turn(40_000));
     let service = sb.serve();
     let id = delegate(&sb, &service, "write a note");
     assert!(
@@ -351,6 +376,40 @@ fn v6_a_turn_with_no_output_for_the_window_is_marked_stalled() {
     assert_eq!(list["tasks"][0]["progress"]["phase"], "stalled", "{list}");
     let t = settled(&sb, &service, &id);
     assert_eq!(t["state"], "done", "{t}");
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn b2_a_stop_during_the_handshake_sends_no_turn_and_means_no_executor_ran() {
+    let sb = setup(&[
+        ("PACER_TEST_PAUSE_AT", "spawned"),
+        ("PACER_TEST_PAUSE_MS", "4000"),
+    ]);
+    let log = claude(&sb, &long_turn(30_000));
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let marker = sb.pacer_home().join(".paused-spawned");
+    assert!(sb.wait_until(WAIT, || marker.exists()), "never spawned");
+    let reply = sb.http(&service, "task.stop", json!({"id": id}));
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "stopped", "{t}");
+    assert!(
+        t.to_string().contains("stopped before an executor ran"),
+        "{t}"
+    );
+    let dir = run_dir(&sb, &id);
+    let journal = fs::read_to_string(dir.join("protocol.jsonl")).unwrap_or_default();
+    assert!(
+        !journal.contains("\"user\""),
+        "a turn was sent after the stop"
+    );
+    if let Some(group) = child_pgid(&dir) {
+        assert!(sb.group_processes(group).is_empty(), "agent still there");
+    }
+    assert_eq!(starts(&log), 1, "{t}");
+    no_lease(&sb);
     drop(service);
     quiet(&sb);
 }

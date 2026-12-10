@@ -31,22 +31,6 @@ fn child_pgid(dir: &Path) -> Option<i32> {
         .filter(|p| *p > 1)
 }
 
-/// Whether the journal holds a line written to the agent (it was given its first turn).
-fn turn_sent(dir: &Path) -> bool {
-    let mut found = false;
-    let mut torn = 0;
-    let _ = journal::each_from(
-        dir,
-        0,
-        &mut |line| {
-            found = track::is_turn(&line);
-            !found
-        },
-        &mut torn,
-    );
-    found
-}
-
 /// The wrapper's pid when a live process runs this directory's wrapper command.
 fn live_wrapper(rows: &[Proc], dir: &Path) -> Option<i32> {
     rows.iter()
@@ -63,11 +47,14 @@ fn gather(task: &Value, dir: &Path, rows: &[Proc], now: f64) -> (Facts, Option<i
         exit: read_exit(dir),
         has_child: dir.join("child").exists(),
         started: dir.join("started").exists(),
-        group_alive: pgid
-            .is_some_and(|g| group_exists(g) && rows.iter().any(|p| !p.is_dead() && p.pgid == g)),
-        turn_sent: turn_sent(dir),
-        gate_closed: std::fs::read_to_string(dir.join("stderr"))
-            .is_ok_and(|s| s.contains("gate closed before release")),
+        // Alive only if the group is provably this run's: an unrelated group that holds the
+        // recorded id does not make the run look alive.
+        group_alive: pgid.is_some_and(group_exists)
+            && pacer_exec::orphan::run_group_alive(dir, rows),
+        turn_sent: track::journal_has_turn(dir),
+        gate_closed: !dir.join("started").exists()
+            && std::fs::read_to_string(dir.join("stderr"))
+                .is_ok_and(|s| s.contains("gate closed before release")),
         relaunched: task["relaunch"]["attempt"] == task["run"]["attempt"]
             && !task["relaunch"].is_null(),
         stop_pending: !task["stopPending"].is_null(),
@@ -151,6 +138,7 @@ fn offline_seen(runner: &AttemptRunner, ready: &Ready, driver: &dyn AgentDriver)
                     &event,
                     &mut seen,
                     &mut question_since,
+                    line.at as f64 / 1000.0,
                 );
                 seen.events.push(event);
             }
@@ -246,7 +234,7 @@ pub(super) fn task(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut
                         &|| true,
                         reaped || wrapper.is_none(),
                     ),
-                    pacer_exec::orphan::Orphan::Settled
+                    pacer_exec::orphan::Orphan::Settled | pacer_exec::orphan::Orphan::NotOurs
                 )
             {
                 report.kept.push(id);
@@ -443,11 +431,7 @@ fn settle_gone(
         track::stop_agent_group(inner, dir, ready.pid)
     };
     if plan != Plan::Unverified && !confirmed {
-        let _ = pacer_store::append_activity(
-            ctx,
-            json!({"type": "attempt_wrapper_stuck", "task": id,
-                "text": "the attempt's agent could not be stopped; the task keeps its slot"}),
-        );
+        track::stuck(inner, ctx, &ready);
         report.kept.push(id);
         return;
     }
