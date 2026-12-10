@@ -1,6 +1,6 @@
 #![allow(clippy::result_large_err)]
 //! Core bridges for the native message writes: turn delivery, the human's task
-//! publication and worktree auto-clean stay in the TypeScript core.
+//! publication stay in the TypeScript core; the worktree auto-clean runs natively.
 use pacer_foundation::api::{Code, CoreError, OpFuture};
 use pacer_messaging_ops::msg_writes::Bridge;
 use serde_json::{Value, json};
@@ -38,8 +38,23 @@ fn clean_ids(request: &Value) -> Option<Vec<String>> {
     })
 }
 
+/// The worktree clean `msg.close` asks for runs here, in the service, and honours
+/// `execution.auto_clean` like every other door (FIX20).
+async fn clean_native(ctx: &pacer_foundation::Ctx, ids: Vec<String>) -> Result<Value, CoreError> {
+    let ctx = ctx.clone();
+    tokio::task::spawn_blocking(move || {
+        for id in &ids {
+            pacer_cleanup::auto_clean_task(&ctx, id);
+        }
+    })
+    .await
+    .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
+    Ok(json!({}))
+}
+
 pub struct HttpBridge {
     pub target: Option<(u16, String)>,
+    pub ctx: pacer_foundation::Ctx,
 }
 
 impl HttpBridge {
@@ -87,7 +102,7 @@ impl Bridge for HttpBridge {
     fn call(&mut self, request: Value) -> OpFuture<'_> {
         Box::pin(async move {
             match clean_ids(&request) {
-                Some(ids) => crate::task_clean_sync::http(self.target.clone(), &ids).await,
+                Some(ids) => clean_native(&self.ctx, ids).await,
                 None => self.post(request).await,
             }
         })
@@ -95,6 +110,7 @@ impl Bridge for HttpBridge {
 }
 
 pub struct StdioBridge<'a, W> {
+    pub ctx: pacer_foundation::Ctx,
     pub core: &'a mut W,
     pub prefix: &'a str,
     pub key: &'a str,
@@ -144,16 +160,7 @@ impl<W: tokio::io::AsyncWrite + Unpin + Send> Bridge for StdioBridge<'_, W> {
     fn call(&mut self, request: Value) -> OpFuture<'_> {
         Box::pin(async move {
             match clean_ids(&request) {
-                Some(ids) => {
-                    crate::task_clean_sync::stdio(
-                        self.core,
-                        self.prefix,
-                        self.key,
-                        &ids,
-                        self.replies,
-                    )
-                    .await
-                }
+                Some(ids) => clean_native(&self.ctx, ids).await,
                 None => self.send(request).await,
             }
         })

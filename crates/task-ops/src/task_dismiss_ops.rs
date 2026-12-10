@@ -10,10 +10,6 @@ use serde_json::{Map, Value, json};
 
 use super::lifecycle_ops::{invalid, object, optional_expect_rev, project_api_task, type_name};
 
-pub fn needs_task_clean_bridge(op: &str) -> bool {
-    matches!(op, "task.dismiss")
-}
-
 /// A workflow review may hold a task these operations dismiss, archive or clean:
 /// only Core knows which, so it takes them when a workflow could be involved.
 pub fn workflow_hold_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
@@ -50,15 +46,6 @@ pub fn ids_from_params(params: &Value) -> Result<Vec<String>, CoreError> {
         ids.push(id.to_owned());
     }
     Ok(ids)
-}
-
-pub fn task_dismiss_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
-    Box::pin(async move {
-        Err(CoreError::new(
-            Code::Unavailable,
-            "task clean bridge unavailable",
-        ))
-    })
 }
 
 fn executor_for(task: &Value) -> Option<String> {
@@ -127,7 +114,7 @@ fn publish_report(report: pacer_store::PublishReport) {
     }
 }
 
-pub fn task_dismiss<'a>(ctx: &'a Ctx, params: Value, clean: OpFuture<'a>) -> OpFuture<'a> {
+pub fn task_dismiss(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = object(&params)?;
         let expect_rev = optional_expect_rev(p)?;
@@ -188,7 +175,15 @@ pub fn task_dismiss<'a>(ctx: &'a Ctx, params: Value, clean: OpFuture<'a>) -> OpF
                 publish_report(publish(ctx, &[event]));
             }
         }
-        clean.await?;
+        // Best effort, as `autoCleanTask` is, and off when `execution.auto_clean` is false on
+        // every door (FIX20). A dismissal the clean could not finish still succeeds.
+        let (home_ctx, ids) = (ctx.clone(), dismissed_ids.clone());
+        let _ = tokio::task::spawn_blocking(move || {
+            for id in &ids {
+                pacer_cleanup::auto_clean_task(&home_ctx, id);
+            }
+        })
+        .await;
         Ok(json!({
             "dismissed": dismissed_ids,
             "unknown": batch.unknown,

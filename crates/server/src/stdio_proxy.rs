@@ -361,6 +361,7 @@ async fn forward_input<
                         continue;
                     }
                     let mut bridge = msg_write_sync::StdioBridge {
+                        ctx: request_ctx.clone(),
                         core: &mut core,
                         prefix: sync.0,
                         key: sync.1,
@@ -740,7 +741,6 @@ async fn forward_input<
                                 None,
                                 None,
                                 None,
-                                None,
                                 Some(probe),
                                 Some(Box::pin(crate::native::task_review_sync::stdio_effects(
                                     &mut core,
@@ -833,7 +833,6 @@ async fn forward_input<
                                 None,
                                 None,
                                 None,
-                                None,
                                 Some(probe),
                                 Some(Box::pin(crate::native::task_stop_sync::stdio_effects(
                                     &mut core,
@@ -900,7 +899,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
                     );
                     crate::native::status_runtime::pump_frames(
                         status_op,
@@ -909,35 +907,6 @@ async fn forward_input<
                     )
                     .await
                     .unwrap_or_else(pump_failed)
-                } else if crate::native::needs_task_clean_bridge(op.name) {
-                    match crate::native::task_dismiss_ops::ids_from_params(&params) {
-                        Ok(ids) => {
-                            call_native(
-                                &request_ctx,
-                                op,
-                                params,
-                                request.get("id"),
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                Some(Box::pin(crate::native::task_clean_sync::stdio(
-                                    &mut core, sync.0, sync.1, &ids, sync.2,
-                                ))
-                                    as pacer_foundation::api::OpFuture<'_>),
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                            )
-                            .await
-                        }
-                        Err(error) => Err(error),
-                    }
                 } else if crate::native::needs_snapshot_bridge(op.name) {
                     // Send the probe first so the reply future no longer borrows
                     // `core`: the native status computation makes plugin calls,
@@ -968,7 +937,6 @@ async fn forward_input<
                             None,
                             None,
                             None,
-                            None,
                         )) as pacer_foundation::api::OpFuture<'_>,
                         Err(error) => Box::pin(async move { Err(error) })
                             as pacer_foundation::api::OpFuture<'_>,
@@ -986,7 +954,6 @@ async fn forward_input<
                         op,
                         params,
                         request.get("id"),
-                        None,
                         None,
                         None,
                         None,
@@ -1031,7 +998,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
                         Some(Box::pin(crate::native::host_read_sync::stdio(
                             &mut core, sync.0, sync.1, alias_ref, sync.2,
                         ))
@@ -1050,7 +1016,6 @@ async fn forward_input<
                         op,
                         params,
                         request.get("id"),
-                        None,
                         None,
                         None,
                         None,
@@ -1077,7 +1042,6 @@ async fn forward_input<
                                 op,
                                 params,
                                 request.get("id"),
-                                None,
                                 None,
                                 None,
                                 None,
@@ -1113,7 +1077,6 @@ async fn forward_input<
                             &mut core, sync.0, sync.1, op.name, sync.2,
                         ))
                             as pacer_foundation::api::OpFuture<'_>),
-                        None,
                         None,
                         None,
                         None,

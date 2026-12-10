@@ -105,7 +105,7 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "task.dismiss",
-            call: task_dismiss_ops::task_dismiss_stub,
+            call: task_dismiss_ops::task_dismiss,
         },
         NativeOp {
             name: "task.diff",

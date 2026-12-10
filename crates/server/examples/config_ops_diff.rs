@@ -399,7 +399,6 @@ async fn main() -> io::Result<()> {
             None,
             None,
             snapshot_sync,
-            None,
             host_read_sync,
             core_bridge_sync,
             None,

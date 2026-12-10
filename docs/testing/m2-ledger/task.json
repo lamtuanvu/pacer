@@ -35,7 +35,7 @@
       "name": "task.dismiss",
       "status": "native",
       "slice": "P3-D",
-      "reason": "`pacer-lifecycle::dismiss_tasks` + P3-B activity/task publication; Core supplies `autoCleanTask` through `/_internal/task-auto-clean` / `_internal.task-auto-clean` (stdio, sealed by the door's config-sync key). TypeScript remains the forward fallback via `PACER_FORWARD_OPS`."
+      "reason": "`pacer-lifecycle::dismiss_tasks` + P3-B activity/task publication; `autoCleanTask` runs natively (`pacer-cleanup`, S1.12) and honours `execution.auto_clean` on every door. TypeScript remains the forward fallback via `PACER_FORWARD_OPS`."
     },
     {
       "name": "task.get",
