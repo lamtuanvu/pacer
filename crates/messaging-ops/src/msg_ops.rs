@@ -102,6 +102,13 @@ enum Caller {
 /// and not from a planner session, an executor or an unknown local program. The plugin
 /// operations use it to tell `user` from `planner`.
 pub fn is_human_caller(ctx: &Ctx) -> bool {
+    // An orchestrator turn is never the person, whatever else the request claims (TS
+    // `callerParticipant`).
+    if env(ctx, "PACER_RUN_GRANT").is_some()
+        || ctx.env.get("PACER_ROLE").map(String::as_str) == Some("orchestrator")
+    {
+        return false;
+    }
     matches!(caller(ctx, None), Ok(Caller::Id(id)) if id == "human")
 }
 

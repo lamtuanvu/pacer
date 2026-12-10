@@ -19,6 +19,8 @@ struct Host {
     ttl: Value,
     /// What Core answers to `changed`: the notes about plugin skill files.
     changed: Value,
+    /// Runs inside `ui.render`, as a change that arrives while a render is out.
+    during_render: Option<Box<dyn Fn() + Send>>,
 }
 impl MutationRuntime for Host {
     fn refresh(&mut self, ctx: &Ctx) -> Result<Vec<Entry>, CoreError> {
@@ -64,6 +66,9 @@ impl MutationRuntime for Host {
             e.served = vec!["diagnostic".into(), "ui".into()];
             Ok(match method {
                 "ui.render" => {
+                    if let Some(hook) = &self.during_render {
+                        hook();
+                    }
                     json!({"document":{"type":"text","text":"hi"},"ttlS":self.ttl.clone()})
                 }
                 "ui.action" => json!({"result":"refresh"}),
@@ -122,6 +127,7 @@ fn fixture() -> (tempfile::TempDir, Ctx, Host, MutationOperations) {
         pending: false,
         ttl: json!(60),
         changed: json!(null),
+        during_render: None,
     };
     (dir, ctx, host, MutationOperations::default())
 }
@@ -655,4 +661,41 @@ async fn enable_disable_and_remove_pass_on_the_notes_core_wrote_about_plugin_ski
         .unwrap();
     assert_eq!(out["skillNotes"], expected);
     assert_eq!(out["removed"], true);
+}
+
+#[tokio::test]
+async fn a_render_that_a_change_overtook_is_not_kept() {
+    let (_dir, ctx, mut host, ops) = fixture();
+    let ops = std::sync::Arc::new(ops);
+    ops.call(
+        &ctx,
+        &mut host,
+        "plugin.enable",
+        json!({"id":"fx-ui","grant":true}),
+    )
+    .await
+    .unwrap();
+    let p = json!({"plugin":"fx-ui","surface":"activity","id":"checklist","context":{"route":"overview","theme":"light"}});
+    let again = ops.clone();
+    host.during_render = Some(Box::new(move || again.invalidate("fx-ui", None)));
+    ops.call(&ctx, &mut host, "plugin.ui.render", p.clone())
+        .await
+        .unwrap();
+    host.during_render = None;
+    host.calls.clear();
+    ops.call(&ctx, &mut host, "plugin.ui.render", p.clone())
+        .await
+        .unwrap();
+    assert!(
+        host.calls.contains(&"ui.render".into()),
+        "rendered again, not served from cache"
+    );
+    host.calls.clear();
+    ops.call(&ctx, &mut host, "plugin.ui.render", p)
+        .await
+        .unwrap();
+    assert!(
+        host.calls.is_empty(),
+        "a render that nothing overtook is cached"
+    );
 }

@@ -14,7 +14,7 @@ use std::{
     io::{Read, Write},
     net::TcpStream,
     os::unix::fs::PermissionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -49,6 +49,9 @@ while IFS= read -r line; do
       [ "$(cat mode 2>/dev/null)" = die ] && exit 3
       brokered "$id"
       reply "$id" '{"stdout":"counted\n","stderr":"","exitCode":0}';;
+    *'"method":"ui.action"'*)
+      [ -f slow ] && sleep 4
+      reply "$id" '{"result":"done"}';;
     *'"method":"diagnostic.ping"'*)
       brokered "$id"
       reply "$id" '{}';;
@@ -94,7 +97,7 @@ fn install(sb: &Sandbox) -> Fixture {
         "contributes": {
             "mcpTools": [{"name": "echo", "description": "Echo.", "inputSchema": {"type": "object"}}],
             "commands": [{"name": "count", "summary": "Count."}],
-            "ui": {"settings": [{"id": "cfg", "title": "Settings", "schema": {"fields": {"required": {"type": "boolean", "title": "Required"}}}}]}
+            "ui": {"activity": [{"id": "main", "title": "Main", "icon": "list", "view": "main"}], "settings": [{"id": "cfg", "title": "Settings", "schema": {"fields": {"required": {"type": "boolean", "title": "Required"}}}}]}
         }
     });
     fs::write(dir.join("pacer-plugin.json"), manifest.to_string()).unwrap();
@@ -150,8 +153,13 @@ fn call_as(
     params: Value,
 ) -> (u16, Value) {
     let body = params.to_string();
+    let authorization = if bearer.is_empty() {
+        String::new()
+    } else {
+        format!("Authorization: Bearer {bearer}\r\n")
+    };
     let mut head = format!(
-        "POST /v3/ops/{op} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {bearer}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+        "POST /v3/ops/{op} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{authorization}Connection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
         service.port,
         body.len()
     );
@@ -202,10 +210,17 @@ fn person(sb: &Sandbox) -> String {
 
 /// A running task with a work grant; returns its bearer and its folder.
 fn task(sb: &Sandbox) -> (String, PathBuf) {
-    let token = format!("pwg_{}", "c".repeat(64));
     let worktree = sb.pacer_home().join("worktrees/repo/t-1");
     fs::create_dir_all(worktree.join("src")).unwrap();
     fs::write(worktree.join("src/a.txt"), "hello").unwrap();
+    let token = task_recorded_at(sb, &worktree);
+    (token, worktree)
+}
+
+/// The same task, with the folder recorded as `recorded` (which may be a link).
+fn task_recorded_at(sb: &Sandbox, recorded: &Path) -> String {
+    let token = format!("pwg_{}", "c".repeat(64));
+    let worktree = recorded.to_path_buf();
     let record = json!({"state": "running", "attempts": [], "worktree": worktree.display().to_string(), "brief": {}});
     // The task table is the store's own; the grant table is the core's, which this scenario
     // adds because the sandbox runs with the core off.
@@ -226,7 +241,7 @@ fn task(sb: &Sandbox) -> (String, PathBuf) {
     )
     .unwrap();
     drop(store);
-    (token, worktree)
+    token
 }
 
 fn code(reply: &Value) -> &str {
@@ -478,14 +493,14 @@ fn t3_other_grants_cannot_call_tools() {
             ),
         ] {
             let (status, reply) = call_as(&service, op, &bearer, &[], params);
-            assert!(
-                status == 403 || status == 200 || status == 0,
-                "{prefix} {op}: {status} {reply}"
-            );
-            assert_ne!(reply["result"]["isError"], false, "{prefix} {op}: {reply}");
-            assert!(reply["result"]["tools"].is_null(), "{prefix} {op}: {reply}");
-            if status == 200 {
-                assert_eq!(code(&reply), "not_allowed", "{prefix} {op}: {reply}");
+            assert_eq!(status, 403, "{prefix} {op}: {reply}");
+            assert!(reply["result"].is_null(), "{prefix} {op}: {reply}");
+            if prefix == "prg_" {
+                // The core's own credential kinds reach the registry, which refuses them.
+                assert_eq!(code(&reply), "not_allowed", "{op}: {reply}");
+            } else {
+                // The front door never forwards these to a plugin operation.
+                assert!(reply.is_null(), "{prefix} {op}: {reply}");
             }
         }
     }
@@ -497,10 +512,8 @@ fn t3_other_grants_cannot_call_tools() {
         &[],
         json!({}),
     );
-    assert!(
-        status != 200 || code(&reply) == "not_allowed",
-        "{status} {reply}"
-    );
+    assert_eq!(status, 403, "{reply}");
+    assert_eq!(code(&reply), "not_allowed", "{reply}");
     assert!(reply["result"]["tools"].is_null(), "{reply}");
 }
 
@@ -686,4 +699,207 @@ fn r1_a_range_read_of_a_changed_file_is_a_conflict() {
         answers[1]["result"].is_object(),
         "a conflict does not end the call: {answers:?}"
     );
+}
+
+/// A task folder outside the pacer worktrees is granted as recorded. When it has been replaced
+/// by a link (here, to another task's worktree), the grant is refused and the plugin gets no
+/// folder; the link is never followed.
+#[test]
+fn l1_a_task_folder_replaced_by_a_link_is_refused() {
+    let mut sb = sandbox();
+    let fx = install(&sb);
+    let other = sb.pacer_home().join("worktrees/repo/other-task");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("mine.txt"), "NOT YOURS").unwrap();
+    // A folder of the repository's own checkout, outside pacer's data.
+    let recorded = fs::canonicalize(sb.repo()).unwrap().join("sub-task");
+    std::os::unix::fs::symlink(&other, &recorded).unwrap();
+    let token = task_recorded_at(&sb, &recorded);
+    fx.requests(&[request(1, "capability.fs.tree.roots", json!({}))]);
+    fs::write(fx.dir.join("ans.txt"), "").unwrap();
+    let service = serve(&mut sb);
+    ok(
+        &sb,
+        &service,
+        "plugin.enable",
+        json!({"id": ID, "grant": true}),
+    );
+    let (status, reply) = call_as(
+        &service,
+        "plugin.tool.call",
+        &token,
+        &[],
+        json!({"plugin": ID, "tool": "echo", "input": {}}),
+    );
+    assert_eq!(status, 403, "{reply}");
+    assert_eq!(code(&reply), "capability_denied", "{reply}");
+    assert!(
+        fs::read_to_string(fx.dir.join("ans.txt"))
+            .unwrap()
+            .is_empty(),
+        "the plugin was never asked"
+    );
+    // The same folder, a real directory outside the worktrees, is granted as recorded.
+    fs::remove_file(&recorded).unwrap();
+    fs::create_dir_all(&recorded).unwrap();
+    let (_, reply) = call_as(
+        &service,
+        "plugin.tool.call",
+        &token,
+        &[],
+        json!({"plugin": ID, "tool": "echo", "input": {}}),
+    );
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let roots = &fx.answers()[0]["result"]["trees"];
+    assert_eq!(
+        roots[0]["path"],
+        fs::canonicalize(&recorded).unwrap().display().to_string()
+    );
+}
+
+/// A well-formed `X-Pacer-Session` that the service never issued is not the person: the caller
+/// stays a planner, which cannot opt itself in.
+#[test]
+fn p1_a_forged_session_is_not_the_person() {
+    let mut sb = sandbox();
+    install(&sb);
+    let real = person(&sb);
+    let service = serve(&mut sb);
+    ok(
+        &sb,
+        &service,
+        "plugin.enable",
+        json!({"id": ID, "grant": true}),
+    );
+    let forged = "cd".repeat(32);
+    assert_ne!(forged, real);
+    let (status, reply) = call_as(
+        &service,
+        "plugin.tool.allow",
+        &service.token,
+        &[("X-Pacer-Session", &forged)],
+        json!({"plugin": ID, "allow": true}),
+    );
+    assert_eq!(status, 403, "{reply}");
+    assert_eq!(code(&reply), "not_allowed", "{reply}");
+    let (_, reply) = call_as(
+        &service,
+        "plugin.tool.list",
+        &service.token,
+        &[("X-Pacer-Session", &forged)],
+        json!({}),
+    );
+    assert_eq!(reply["result"]["caller"], "planner", "{reply}");
+    // The real session is the person, and only with the service's own credentials: the same
+    // header with no bearer is refused at the door.
+    let (status, reply) = call_as(
+        &service,
+        "plugin.tool.list",
+        "",
+        &[("X-Pacer-Session", &real)],
+        json!({}),
+    );
+    assert_eq!(status, 401, "{reply}");
+}
+
+/// The app's own cookie, from its own origin, is the person.
+#[test]
+fn p2_the_apps_cookie_is_the_person() {
+    let mut sb = sandbox();
+    install(&sb);
+    let session = person(&sb);
+    let service = serve(&mut sb);
+    ok(
+        &sb,
+        &service,
+        "plugin.enable",
+        json!({"id": ID, "grant": true}),
+    );
+    let cookie = format!("pacer_session={session}");
+    let origin = format!("http://127.0.0.1:{}", service.port);
+    let app = [
+        ("Cookie", cookie.as_str()),
+        ("Origin", origin.as_str()),
+        ("X-Pacer-Client", "app"),
+    ];
+    let (status, reply) = call_as(&service, "plugin.tool.list", "", &app, json!({}));
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["result"]["caller"], "user", "{reply}");
+    let (status, reply) = call_as(
+        &service,
+        "plugin.tool.allow",
+        "",
+        &app,
+        json!({"plugin": ID, "allow": true}),
+    );
+    assert_eq!(status, 200, "{reply}");
+    // Without the app's own origin and client marker the cookie is refused outright.
+    let (status, _) = call_as(
+        &service,
+        "plugin.tool.list",
+        "",
+        &[("Cookie", cookie.as_str())],
+        json!({}),
+    );
+    assert_eq!(status, 403);
+}
+
+/// 4 (reworded): a stale revision is a conflict, and so is an action on a surface that already
+/// has one in flight, and one past the plugin's rate. The wire has no epoch.
+#[test]
+fn a1_a_concurrent_or_excess_ui_action_is_a_conflict() {
+    let mut sb = sandbox();
+    let fx = install(&sb);
+    let service = serve(&mut sb);
+    ok(
+        &sb,
+        &service,
+        "plugin.enable",
+        json!({"id": ID, "grant": true}),
+    );
+    let stale = sb.http(
+        &service,
+        "plugin.ui.visibility",
+        json!({"plugin": ID, "surface": "activity", "id": "main", "visible": false, "expect_rev": 99}),
+    );
+    assert_eq!(code(&stale.json()), "conflict", "{}", stale.body);
+
+    let action = |n: u32| {
+        json!({"plugin": ID, "surface": "activity", "id": "main", "action": "run",
+            "context": {"route": "overview", "theme": "light"}, "requestId": format!("r{n}")})
+    };
+    fs::write(fx.dir.join("slow"), "").unwrap();
+    let (first, second) = std::thread::scope(|scope| {
+        let a =
+            scope.spawn(|| call_as(&service, "plugin.ui.action", &service.token, &[], action(1)));
+        std::thread::sleep(Duration::from_millis(1500));
+        let b = call_as(&service, "plugin.ui.action", &service.token, &[], action(2));
+        (a.join().unwrap(), b)
+    });
+    assert_eq!(first.0, 200, "{}", first.1);
+    assert_eq!(first.1["result"]["result"], "done", "{}", first.1);
+    assert_eq!(second.0, 409, "{}", second.1);
+    assert_eq!(code(&second.1), "conflict", "{}", second.1);
+    assert!(
+        second.1["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("in flight")
+    );
+
+    // Ten actions a minute: the refused one did not count, the finished one did.
+    fs::remove_file(fx.dir.join("slow")).unwrap();
+    for n in 3..12 {
+        let (status, reply) = call_as(&service, "plugin.ui.action", &service.token, &[], action(n));
+        assert_eq!(status, 200, "{n}: {reply}");
+    }
+    let (status, reply) = call_as(
+        &service,
+        "plugin.ui.action",
+        &service.token,
+        &[],
+        action(12),
+    );
+    assert_eq!(status, 409, "{reply}");
+    assert_eq!(code(&reply), "conflict", "{reply}");
 }

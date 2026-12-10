@@ -74,6 +74,8 @@ struct UiState {
     actions: Vec<f64>,
     inflight: Arc<Mutex<HashSet<String>>>,
     invalid_logs: HashMap<String, f64>,
+    /// Bumped by every invalidation, so a render that started before one is not cached.
+    generation: u64,
 }
 struct InFlight {
     set: Arc<Mutex<HashSet<String>>>,
@@ -291,10 +293,11 @@ impl MutationOperations {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     pub fn invalidate(&self, id: &str, surface: Option<&str>) {
-        if let Some(s) = self.ui().get_mut(id) {
-            s.cache
-                .retain(|(key, _)| surface.is_some_and(|id| !key.starts_with(&format!("{id}\0"))));
-        }
+        let mut ui = self.ui();
+        let s = ui.entry(id.to_owned()).or_default();
+        s.generation += 1;
+        s.cache
+            .retain(|(key, _)| surface.is_some_and(|id| !key.starts_with(&format!("{id}\0"))));
     }
     pub async fn call(
         &self,
@@ -571,7 +574,7 @@ impl MutationOperations {
         );
         let at = now();
         let response = |v: &Cached, stale| json!({"document":v.document,"renderedAt":v.at,"ttlS":v.ttl,"stale":stale});
-        let hit = {
+        let (hit, started_at) = {
             let mut ui = self.ui();
             let state = ui.entry(id.clone()).or_default();
             let hit = state
@@ -600,7 +603,7 @@ impl MutationOperations {
                 .hint("Retry in a second."));
             }
             recent.push(at);
-            hit
+            (hit, state.generation)
         };
         let raw = runtime
             .call(
@@ -634,8 +637,12 @@ impl MutationOperations {
                                 state.cache.pop_front();
                             }
                             let cached = Cached { document, at, ttl };
-                            state.cache.retain(|(k, _)| k != &key);
-                            state.cache.push_back((key, cached.clone()));
+                            // A change that came while this rendered makes it stale: it is
+                            // returned once, and not kept.
+                            if state.generation == started_at {
+                                state.cache.retain(|(k, _)| k != &key);
+                                state.cache.push_back((key, cached.clone()));
+                            }
                             Ok(response(&cached, false))
                         }
                         Err(error) => {

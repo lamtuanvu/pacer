@@ -186,6 +186,15 @@ impl Tools {
             }
         }
         tool_consent::set_planner(ctx, id, allow)?;
+        // As in TS, open apps and listeners learn that the plugins' configuration changed.
+        match pacer_store::publish_config_change(ctx, "plugins") {
+            Ok(report) => {
+                for error in report.errors {
+                    eprintln!("pacer: config publication failed: {error}");
+                }
+            }
+            Err(error) => eprintln!("pacer: config publication failed: {error}"),
+        }
         Ok(json!({"plugin": id, "allowed": allow}))
     }
 
@@ -274,9 +283,19 @@ impl Tools {
                     }
                     parts.iter().fold(pacer.join("worktrees"), |p, c| p.join(c))
                 }
-                Err(_) => std::fs::canonicalize(&folder)
-                    .map_err(|_| denied("the task folder is not available"))?,
+                // Outside the pacer worktrees the folder is granted exactly as recorded: a link
+                // there is refused when the tree opens (as in TS), never followed here.
+                Err(_) => folder,
             };
+            // As in TS, the folder must be a directory that no link leads to; the tree broker
+            // checks it again when it opens, so a swap after this point is refused too.
+            let real = std::fs::symlink_metadata(&granted).is_ok_and(|m| m.is_dir())
+                && std::fs::canonicalize(&granted).is_ok_and(|c| c == granted);
+            if !real {
+                return Err(denied(
+                    "the task folder is missing, a link, or reached through one",
+                ));
+            }
             seal.trees.push(TreeGrant {
                 name: "worktree".into(),
                 path: granted,
@@ -287,13 +306,21 @@ impl Tools {
     }
 
     async fn admit(&self) -> Result<tokio::sync::OwnedSemaphorePermit, CoreError> {
-        if self.slots.available_permits() == 0 && self.waiting.load(Ordering::Acquire) >= WAITING {
-            return Err(CoreError::new(
+        let full = || {
+            CoreError::new(
                 Code::PluginUnavailable,
                 "plugin tool call capacity exhausted",
-            ));
+            )
+        };
+        if let Ok(permit) = self.slots.clone().try_acquire_owned() {
+            return Ok(permit);
         }
-        self.waiting.fetch_add(1, Ordering::AcqRel);
+        // The check and the increment are one step, so the bound is exact.
+        self.waiting
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < WAITING).then_some(n + 1)
+            })
+            .map_err(|_| full())?;
         let permit = self.slots.clone().acquire_owned().await;
         self.waiting.fetch_sub(1, Ordering::AcqRel);
         permit.map_err(|_| {
