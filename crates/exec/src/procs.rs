@@ -244,6 +244,9 @@ mod tests {
         assert_eq!(p.command, "/usr/bin/pacer _attempt /r/1");
         assert!(!p.is_dead());
         assert!(birth_epoch(&p.lstart).is_some());
+        // Single-digit days come space padded in `ps` output.
+        let padded = parse_row("1 1 1 S Thu Dec  3 09:05:07 2026 x").unwrap();
+        assert!(padded.birth().is_some(), "{}", padded.lstart);
     }
 
     #[test]

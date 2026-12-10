@@ -96,7 +96,20 @@ mod tests {
         // Stale: the listener is gone but the file stays.
         drop(first);
         assert!(path.exists());
-        bind_fresh(&path).unwrap();
+        // A process spawned by a parallel test on macOS can hold the listener
+        // for a few ms (std sets close-on-exec after socket(), not atomically).
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            match bind_fresh(&path) {
+                Ok(_) => break,
+                Err(e)
+                    if e.kind() == io::ErrorKind::AddrInUse && std::time::Instant::now() < end =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => panic!("a stale socket is replaced: {e}"),
+            }
+        }
     }
 
     #[test]

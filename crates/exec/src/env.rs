@@ -138,6 +138,12 @@ pub fn executor_env(
     }
 }
 
+/// Write `environment.json` (0600): names and sources only, never values.
+pub fn write_record(dir: &Path, record: &EnvRecord) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(record).map_err(std::io::Error::other)?;
+    pacer_foundation::fsutil::write_private(&dir.join("environment.json"), &bytes)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

@@ -529,3 +529,39 @@ fn a_used_directory_is_never_restarted() {
     assert_eq!(std::fs::read(fx.dir.join("exit")).unwrap(), exit_before);
     assert_eq!(fx.out_file("starts").lines().count(), 1);
 }
+
+// The agent inherits stdio and the (spent) gate descriptor, nothing else: not the
+// control socket, the journal, the secrets pipe or the service's descriptors.
+#[test]
+fn the_agent_inherits_no_stray_descriptors() {
+    let mut fx = Fx::new();
+    let launch = fx.launch(
+        "/usr/sbin/lsof -nP -p $$ > $OUT/lsof.txt 2>&1\necho '{\"type\":\"result\",\"status\":\"completed\"}'",
+    );
+    let secrets = BTreeMap::from([("PACER_KEY_K".to_string(), "k".to_string())]);
+    let mut launch = launch;
+    launch.secrets = true;
+    fx.start_with(launch, env_base(), Some(secrets));
+    assert_eq!(fx.wait_exit(), 0);
+    let report = fx.out_file("lsof.txt");
+    if !report.contains("COMMAND") {
+        eprintln!("SKIPPED: lsof is not available: {report}");
+        return;
+    }
+    // 255 is the shell's own script descriptor. The FD column: `0r`, `1w`, `2w`, `3r`, `cwd`, `txt`...
+    let numeric: Vec<u32> = report
+        .lines()
+        .skip(1)
+        .filter_map(|l| l.split_whitespace().nth(3))
+        .filter_map(|fd| {
+            fd.trim_end_matches(|c: char| c.is_alphabetic())
+                .parse()
+                .ok()
+        })
+        .collect();
+    assert!(numeric.iter().all(|&fd| fd <= 3 || fd == 255), "{report}");
+    assert!(
+        numeric.contains(&0) && numeric.contains(&1) && numeric.contains(&2),
+        "{report}"
+    );
+}

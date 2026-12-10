@@ -574,6 +574,7 @@ fn spawn_exec(
     env: &[(String, String)],
 ) -> crate::error::Result<Spawned> {
     let exe = std::env::current_exe()?;
+    let exe = exe.canonicalize().unwrap_or(exe);
     let (gate_r, gate_w) = std::io::pipe()?;
     let (in_r, in_w) = std::io::pipe()?;
     let (out_r, out_w) = std::io::pipe()?;
@@ -661,6 +662,14 @@ fn attempt(dir: &Path, drivers: &Drivers) -> crate::error::Result<i32> {
     let secrets = open_secrets(&launch)?;
     let env = agent_env(&launch, &secrets);
     drop(secrets);
+    // The runtime directory was checked at prepare time; check it again at
+    // bind time, since the path is only a name until we hold the socket.
+    if launch.socket.as_os_str().len() > crate::runtime::MAX_SOCKET_PATH {
+        return Err(invalid("the control socket path is over 100 bytes"));
+    }
+    if let Some(parent) = launch.socket.parent() {
+        crate::runtime::ensure_private_dir(parent)?;
+    }
     let listener = socket::bind_fresh(&launch.socket)?;
     let socket_path = launch.socket.clone();
     let result = attempt_bound(dir, &launch, driver, listener, &env);

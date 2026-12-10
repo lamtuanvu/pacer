@@ -83,6 +83,14 @@ pub fn spawn(spec: &Spawn<'_>) -> Result<Pid> {
     attr.set_sigmask(&SigSet::empty())?;
     let mut flags =
         PosixSpawnFlags::POSIX_SPAWN_SETSIGDEF | PosixSpawnFlags::POSIX_SPAWN_SETSIGMASK;
+    // Darwin: close every descriptor not named by a file action, so nothing a
+    // concurrent thread opened a moment ago (Rust sets close-on-exec after
+    // `socket()` there, not atomically) can leak into the child. Linux sets
+    // it atomically with SOCK_CLOEXEC/O_CLOEXEC, so it needs no equivalent.
+    #[cfg(target_vendor = "apple")]
+    {
+        flags |= PosixSpawnFlags::from_bits_retain(nix::libc::POSIX_SPAWN_CLOEXEC_DEFAULT);
+    }
     match spec.isolation {
         Isolation::Session => flags |= PosixSpawnFlags::from_bits_retain(SETSID),
         Isolation::Group => {
