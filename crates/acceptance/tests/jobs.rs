@@ -195,6 +195,15 @@ fn j4_a_job_left_by_a_dead_process_is_failed_on_start() {
 fn j5_concurrent_checks_leave_a_consistent_store() {
     let sb = setup();
     rollout(&sb);
+    // A live owner's running check of this account: every start must return that one job.
+    let seeded = json!({"id": "seeded", "kind": "account.usage.check", "target": "codex",
+        "state": "running", "steps": [{"name": "Check usage", "state": "running"}],
+        "startedAt": 1_900_000_000u64, "pid": std::process::id(), "cancellable": false});
+    fs::write(
+        sb.pacer_home().join("state/jobs/seeded.json"),
+        seeded.to_string(),
+    )
+    .unwrap();
     let service = sb.serve();
     let ids: Vec<String> = std::thread::scope(|scope| {
         let calls: Vec<_> = (0..20)
@@ -214,9 +223,11 @@ fn j5_concurrent_checks_leave_a_consistent_store() {
             .collect();
         calls.into_iter().map(|c| c.join().unwrap()).collect()
     });
-    for id in &ids {
-        assert_eq!(settled(&sb, &service, id)["state"], "passed");
-    }
+    assert!(ids.iter().all(|id| id == "seeded"), "dedup broke: {ids:?}");
+    let files = fs::read_dir(sb.pacer_home().join("state/jobs"))
+        .unwrap()
+        .count();
+    assert_eq!(files, 1, "twenty starts made extra jobs");
     for entry in fs::read_dir(sb.pacer_home().join("state/jobs")).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|e| e == "json") {
@@ -229,10 +240,18 @@ fn j5_concurrent_checks_leave_a_consistent_store() {
 #[test]
 fn j6_limits_refresh_reads_a_refreshable_account() {
     let sb = setup();
+    rollout(&sb);
     let service = sb.serve();
     let out = result(&sb, &service, "limits.refresh", json!({"account": "codex"}));
     assert_eq!(out["accounts"][0]["account"], "codex", "{out}");
-    assert_ne!(out["accounts"][0]["outcome"], "unsupported", "{out}");
+    let row = &out["accounts"][0];
+    assert!(
+        ["updated", "unchanged"].contains(&row["outcome"].as_str().unwrap()),
+        "{out}"
+    );
+    assert!(row["error"].is_null(), "{out}");
+    assert!(row["capturedAt"].is_number(), "{out}");
+    assert_eq!(row["capability"], "provider-command", "{out}");
 }
 
 /// J7: `doctor.fix.delegate` refuses what TypeScript refuses and, for a failing check, stops
@@ -245,7 +264,7 @@ fn j7_doctor_fix_delegate_refusals_and_the_delegation_boundary() {
         .unwrap()
         .as_secs_f64();
     let report = json!({"checkedAt": now, "checks": [
-        {"name": "CLI codex", "level": "fail", "detail": "codex --help exited 1"},
+        {"name": "CLI codex", "level": "fail", "detail": "codex --help exited 1 ghp_abcdefghijklmnopqrstuvwxyz0123456789"},
         {"name": "Strategy", "level": "ok", "detail": "fine"}]});
     fs::create_dir_all(sb.pacer_home().join("diagnostics")).unwrap();
     fs::write(

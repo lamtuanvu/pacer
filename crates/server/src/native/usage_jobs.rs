@@ -53,7 +53,10 @@ impl JobHandler for UsageCheckJob {
                     "Reading provider usage"
                 }),
             );
+            let redact = super::doctor_fix::redactor(&run.ctx);
             let failed = |message: String| {
+                // Reader errors can carry a key or a token; the record and the reply never do.
+                let message = redact(&message);
                 run.steps.fail(STEP, &message);
                 CoreError::new(Code::NotAllowed, message)
             };
@@ -131,5 +134,23 @@ pub(crate) fn limits_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             }
         }
         Ok(json!({"accounts": rows}))
+    })
+}
+
+/// `dispatch.refresh`: the backoff and refusals as before; otherwise status is computed here and
+/// the observations written (`refreshObservations`, `src/dispatch/refresh.ts`).
+pub(crate) fn dispatch_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        use pacer_dispatch_ops::planning_ops::{RefreshStep, refresh_observations, refresh_step};
+        let (runner, force) = match refresh_step(ctx, &params) {
+            RefreshStep::Done(reply) => return reply,
+            RefreshStep::NeedsStatus { runner, force } => (runner, force),
+        };
+        let rt = status()?;
+        let strategy = pacer_config::strategy::load_strategy(&ctx.pacer_home)
+            .map_err(|e| CoreError::new(Code::Internal, format!("load strategy: {e}")))?;
+        let current =
+            pacer_status::compute::compute_status(ctx, &strategy, &Default::default(), &rt).await?;
+        refresh_observations(ctx, &current, runner.as_deref(), force)
     })
 }

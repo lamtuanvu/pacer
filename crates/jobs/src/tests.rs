@@ -172,3 +172,38 @@ async fn recovery_fails_a_job_whose_owner_died_and_keeps_a_live_one() {
     assert_eq!(dead["steps"][1]["state"], "skipped");
     assert_eq!(store::read(&ctx, "live").unwrap()["state"], "running");
 }
+
+struct Panics;
+impl JobHandler for Panics {
+    fn kind(&self) -> &'static str {
+        "test.panic"
+    }
+    fn steps(&self, _: &str, _: &Value) -> Vec<String> {
+        vec!["Work".into()]
+    }
+    fn run<'a>(&'a self, run: JobRun<'a>) -> JobFuture<'a> {
+        Box::pin(async move {
+            run.steps.start("Work", None);
+            panic!("boom");
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_panicking_handler_fails_its_job_and_releases_dedup() {
+    let (_d, ctx, engine) = setup(&[]);
+    engine.register(Arc::new(Panics));
+    let first = engine
+        .start(&ctx, "test.panic", "t", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(first["state"], "failed");
+    assert_eq!(first["error"]["code"], "internal");
+    assert_eq!(first["steps"][0]["state"], "failed");
+    assert!(engine.running.lock().unwrap().is_empty());
+    let second = engine
+        .start(&ctx, "test.panic", "t", json!({}))
+        .await
+        .unwrap();
+    assert_ne!(first["id"], second["id"]);
+}

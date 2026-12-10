@@ -162,13 +162,20 @@ impl JobEngine {
         let me = Arc::clone(self);
         let (run_ctx, target) = (ctx.clone(), target.to_owned());
         let task = tokio::spawn(async move {
-            let last = me
-                .execute(run_ctx, id.clone(), target, params, handler, cancel)
-                .await;
+            let (inner, panic_ctx, panic_id) = (Arc::clone(&me), run_ctx.clone(), id.clone());
+            let work = tokio::spawn(async move {
+                inner
+                    .execute(run_ctx, id.clone(), target, params, handler, cancel)
+                    .await
+            });
+            let last = match work.await {
+                Ok(job) => job,
+                Err(error) => me.fail_panicked(&panic_ctx, &panic_id, &error.to_string()),
+            };
             me.running
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .remove(&id);
+                .remove(&panic_id);
             last
         });
         if self.daemon.load(Ordering::SeqCst) {
@@ -176,6 +183,25 @@ impl JobEngine {
         }
         task.await
             .map_err(|e| CoreError::new(Code::Internal, format!("job task: {e}")))
+    }
+
+    /// A handler that panicked fails its job, so dedup does not hand the dead job out again.
+    fn fail_panicked(&self, ctx: &Ctx, id: &str, detail: &str) -> Value {
+        let _guard = self.write_guard();
+        let Some(mut job) = store::read(ctx, id) else {
+            return Value::Null;
+        };
+        if job["state"] == "running" {
+            job["state"] = "failed".into();
+            job["error"] = json!({"code": "internal", "message": "the job stopped unexpectedly"});
+            job["endedAt"] = store::num(ctx.now);
+            settle(&mut job);
+            eprintln!("pacer: job {id} handler failed: {detail}");
+            if let Err(error) = store::save(ctx, &job) {
+                eprintln!("pacer: job {id} not saved: {error}");
+            }
+        }
+        job
     }
 
     async fn execute(

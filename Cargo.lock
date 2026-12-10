@@ -2141,6 +2141,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-redact"
+version = "0.0.0"
+dependencies = [
+ "regex",
+]
+
+[[package]]
 name = "pacer-repos"
 version = "0.1.0"
 dependencies = [
@@ -2216,6 +2223,7 @@ dependencies = [
  "pacer-plugin-ops",
  "pacer-plugin-runtime",
  "pacer-read-model",
+ "pacer-redact",
  "pacer-runtime",
  "pacer-session-ops",
  "pacer-sessions",
@@ -2235,6 +2243,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "uuid",
 ]
 
 [[package]]

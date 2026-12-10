@@ -73,22 +73,53 @@ fn stored_report(ctx: &Ctx) -> Option<Value> {
     (report["checkedAt"].is_number() && report["checks"].is_array()).then_some(report)
 }
 
-fn redactor(ctx: &Ctx) -> impl Fn(&str) -> String + '_ {
-    let env = Value::Object(
-        ctx.env
-            .iter()
-            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
-            .collect(),
-    );
+/// Every configured endpoint key pacer can read, plus the service token, for redaction only
+/// (`configuredSecrets`, `src/endpoints/keys.ts`). Never log the result.
+pub(crate) fn configured_secrets(ctx: &Ctx) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(strategy) = pacer_config::strategy::load_strategy(&ctx.pacer_home) {
+        for (name, account) in strategy["accounts"].as_object().into_iter().flatten() {
+            if account["kind"] != "endpoint" {
+                continue;
+            }
+            let Some(source) = account["connection"]["key"].as_str() else {
+                continue;
+            };
+            let key = if let Some(var) = source.strip_prefix("env:") {
+                ctx.env.get(var).cloned()
+            } else if source == "file" {
+                std::fs::read_to_string(ctx.pacer_home.join("secrets").join(format!("{name}.key")))
+                    .ok()
+            } else {
+                None
+            };
+            if let Some(key) = key.map(|k| k.trim().to_owned()).filter(|k| !k.is_empty()) {
+                out.push(key);
+            }
+        }
+    }
+    if let Ok(token) = std::fs::read_to_string(ctx.pacer_home.join("token")) {
+        let token = token.trim();
+        if !token.is_empty() {
+            out.push(token.to_owned());
+        }
+    }
+    out
+}
+
+/// The brief's redactor: configured secrets, token shapes and the home path as `~`, then
+/// trimmed and bounded (`redactor` in `src/core/doctor-fix.ts`).
+pub(crate) fn redactor(ctx: &Ctx) -> impl Fn(&str) -> String {
+    let secrets = configured_secrets(ctx);
+    let home = ctx.home.to_string_lossy().into_owned();
+    let inner = pacer_redact::redactor(&secrets, &home);
     move |text: &str| {
-        let home = ctx.home.to_string_lossy();
-        let text = if home.len() > 1 {
-            text.replace(home.as_ref(), "~")
+        let text = if home.chars().count() > 1 {
+            text.replace(&home, "~")
         } else {
             text.to_owned()
         };
-        let redacted = pacer_lifecycle::diagnostics::redact(&text, &env).unwrap_or_default();
-        redacted.js_trim().chars().take(TEXT_MAX).collect()
+        inner.text(&text).js_trim().chars().take(TEXT_MAX).collect()
     }
 }
 
@@ -313,7 +344,6 @@ fn prune_scratch(ctx: &Ctx) {
 }
 
 async fn scratch_repo(ctx: &Ctx, context: &str) -> Result<PathBuf, CoreError> {
-    let root = scratch_root(ctx);
     let fail = |detail: String| {
         CoreError::new(
             Code::Unavailable,
@@ -321,60 +351,73 @@ async fn scratch_repo(ctx: &Ctx, context: &str) -> Result<PathBuf, CoreError> {
         )
         .hint(detail)
     };
-    std::fs::create_dir_all(&root).map_err(|e| fail(e.to_string()))?;
+    let root = scratch_root(ctx);
+    private_dir(&root).map_err(|e| fail(e.to_string()))?;
+    // A fresh directory (mode 0700, random suffix); an existing one is never reused.
     let repo = root.join(format!(
         "fix-{}-{}",
         (ctx.now * 1000.0) as u64,
-        uuid_suffix()
+        random_suffix()
     ));
-    std::fs::create_dir_all(&repo).map_err(|e| fail(e.to_string()))?;
-    pacer_foundation::fsutil::write_private(
-        &repo.join("DIAGNOSTICS.md"),
-        format!("# Diagnostics fix\n\n{context}\n").as_bytes(),
-    )
-    .map_err(|e| fail(e.to_string()))?;
-    let commit = [
-        "-c",
-        "user.name=pacer",
-        "-c",
-        "user.email=pacer@localhost",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-q",
-        "-m",
-        "Record the failing diagnostics check",
-    ];
-    for args in [
-        &["init", "-q", "-b", "main"][..],
-        &["add", "DIAGNOSTICS.md"],
-        &commit,
-    ] {
-        let out = tokio::process::Command::new("git")
-            .args(["-c", "core.hooksPath=/dev/null", "-C"])
-            .arg(&repo)
-            .args(args)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .output()
-            .await
-            .map_err(|e| fail(e.to_string()))?;
-        if !out.status.success() {
-            let _ = std::fs::remove_dir_all(&repo);
-            return Err(fail(String::from_utf8_lossy(&out.stderr).trim().to_owned()));
+    private_dir(&repo).map_err(|e| fail(e.to_string()))?;
+    let result = async {
+        pacer_foundation::fsutil::write_private(
+            &repo.join("DIAGNOSTICS.md"),
+            format!("# Diagnostics fix\n\n{context}\n").as_bytes(),
+        )
+        .map_err(|e| fail(e.to_string()))?;
+        let commit = [
+            "-c",
+            "user.name=pacer",
+            "-c",
+            "user.email=pacer@localhost",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "Record the failing diagnostics check",
+        ];
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["add", "DIAGNOSTICS.md"],
+            &commit,
+        ] {
+            let out = tokio::process::Command::new("git")
+                .args(["-c", "core.hooksPath=/dev/null", "-C"])
+                .arg(&repo)
+                .args(args)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .output()
+                .await
+                .map_err(|e| fail(e.to_string()))?;
+            if !out.status.success() {
+                return Err(fail(String::from_utf8_lossy(&out.stderr).trim().to_owned()));
+            }
         }
+        Ok(())
+    }
+    .await;
+    if let Err(error) = result {
+        let _ = std::fs::remove_dir_all(&repo);
+        return Err(error);
     }
     Ok(repo)
 }
 
-fn uuid_suffix() -> String {
-    format!(
-        "{:x}",
-        std::process::id()
-            ^ (std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.subsec_nanos()))
-    )
+/// Creates `path` (and parents) with mode 0700; fails if the leaf cannot be made private.
+fn private_dir(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+}
+
+fn random_suffix() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..12].to_owned()
 }
 
 /// `delegateDiagnosticFix`.
