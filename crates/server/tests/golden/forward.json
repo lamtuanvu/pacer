@@ -489,8 +489,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -511,8 +511,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -529,24 +529,24 @@
   },
   "assistant.candidates": {
     "base": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "executor": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "late": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     }
   },
   "assistant.card.record": {
@@ -555,8 +555,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -577,8 +577,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -599,8 +599,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -621,8 +621,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -643,8 +643,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -665,8 +665,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -687,8 +687,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -709,8 +709,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -731,8 +731,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -753,8 +753,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -775,8 +775,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,

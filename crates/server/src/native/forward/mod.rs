@@ -12,7 +12,6 @@
 //! added here.
 
 pub(crate) mod account;
-pub(crate) mod assistant;
 pub(crate) mod client;
 pub(crate) mod desktop;
 pub(crate) mod dispatch;
@@ -40,7 +39,6 @@ static AREAS: &[(&str, AreaFn)] = &[
     ("workflow", workflow::stays_forwarded),
     ("dispatch", dispatch::stays_forwarded),
     ("desktop", desktop::stays_forwarded),
-    ("assistant", assistant::stays_forwarded),
     ("insights", insights::stays_forwarded),
     ("planning", planning::stays_forwarded),
     ("job", job::stays_forwarded),

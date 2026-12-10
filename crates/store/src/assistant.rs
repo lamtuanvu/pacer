@@ -219,6 +219,15 @@ pub fn database(store: &mut TaskStore) -> Result<&Connection> {
             ))?;
         }
     }
+    // The process that owns a running turn (S6.A1), so a turn whose owner is gone can be settled.
+    // Nullable: TypeScript never writes it, and a null reads as an owner nothing can check.
+    let mut probe = db.prepare("PRAGMA table_info(assistant_turns)")?;
+    let columns = probe
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !columns.iter().any(|column| column == "pid") {
+        db.execute_batch("ALTER TABLE assistant_turns ADD COLUMN pid INTEGER")?;
+    }
     // Which CLI reported an account's models, added the same way TypeScript adds it.
     let mut probe = db.prepare("PRAGMA table_info(assistant_models)")?;
     let columns = probe
@@ -403,6 +412,92 @@ pub fn enforce_retention(
     }
     tx.commit()?;
     Ok(ids.len())
+}
+
+/// How long a turn may stay `running` with no live owner before it is settled.
+pub const INTERRUPTED_AFTER_S: f64 = 300.0;
+/// What a settled turn says. One sentence, and it names why.
+pub const INTERRUPTED: &str = "The answer was interrupted: the service stopped before it finished.";
+
+/// A turn left `running` that cannot finish: older than `older_than` seconds, and owned by no live process (no
+/// recorded owner, or an owner `alive` says is gone). Each becomes `error` with [`INTERRUPTED`], which also
+/// frees its slot. Returns the settled turn ids. A turn whose owner is alive is never touched, however old.
+pub fn settle_interrupted(
+    db: &Connection,
+    now: f64,
+    older_than: f64,
+    alive: impl Fn(i64) -> bool,
+) -> Result<Vec<String>> {
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    let mut stmt =
+        tx.prepare("SELECT id,pid FROM assistant_turns WHERE state='running' AND at<?")?;
+    let rows = stmt
+        .query_map([js_bound(now - older_than)], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+    let mut settled = Vec::new();
+    for (id, pid) in rows {
+        if pid.is_some_and(&alive) {
+            continue;
+        }
+        tx.execute(
+            "UPDATE assistant_turns SET state='error',error=? WHERE id=? AND state='running'",
+            params![INTERRUPTED, id],
+        )?;
+        settled.push(id);
+    }
+    tx.commit()?;
+    Ok(settled)
+}
+
+/// The turn that holds the home's one live slot: `running`, and either owned by a live process or (no recorded
+/// owner) younger than `older_than`. A turn whose owner is gone holds nothing, even before it is settled.
+pub fn live_turn(
+    db: &Connection,
+    now: f64,
+    older_than: f64,
+    alive: impl Fn(i64) -> bool,
+) -> Result<Option<String>> {
+    let mut stmt =
+        db.prepare("SELECT id,pid,at FROM assistant_turns WHERE state='running' ORDER BY at")?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, f64>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .into_iter()
+        .find(|(_, pid, at)| match pid {
+            Some(pid) => alive(*pid),
+            None => *at >= now - older_than,
+        })
+        .map(|(id, ..)| id))
+}
+
+/// The stored model list text `adapter` last reported for `account` (`readAccountModels` parses and cleans it).
+pub fn account_models(db: &Connection, account: &str, adapter: &str) -> Result<Option<String>> {
+    Ok(db
+        .query_row(
+            "SELECT models FROM assistant_models WHERE account=? AND adapter=?",
+            [account, adapter],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?)
+}
+
+/// Every conversation id, for pruning the directories of conversations that are gone.
+pub fn conversation_ids(db: &Connection) -> Result<Vec<String>> {
+    let mut stmt = db.prepare("SELECT id FROM assistant_conversations")?;
+    let ids = stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids)
 }
 
 /// Deleted text can linger in WAL frames until a checkpoint; a busy log retries on the next write.

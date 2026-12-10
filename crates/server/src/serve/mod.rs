@@ -5,6 +5,7 @@ pub mod app_pages;
 #[cfg(test)]
 #[path = "tests/app_pages.rs"]
 mod app_pages_tests;
+mod assistant_loop;
 pub mod attachment_routes;
 pub mod auth;
 pub mod core_child;

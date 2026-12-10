@@ -1,9 +1,9 @@
-//! Native `assistant.ask`, `assistant.cancel` and `assistant.summarise`. Rust applies the caller policy and the Zod
-//! params, then hands the turn to Core: the plugin call, the live-turn map and the answer stream
+//! Native `assistant.ask`, `assistant.cancel` and `assistant.summarise`. Rust applies the Zod params (the door has
+//! already applied the caller-role table), then hands the turn to Core: the plugin call, the live-turn map and the answer stream
 //! at `/v3/assistant/turns/<turnId>/stream` belong to the TypeScript process that runs the turn
 //! (`src/api/assistant-turn-bridge.ts`).
 use super::params::{Params, parse};
-use super::{refuse, unavailable};
+use super::unavailable;
 use pacer_foundation::{
     Ctx,
     api::{CoreError, OpFuture},
@@ -28,9 +28,8 @@ pub fn check(ctx: &Ctx, op: &str, params: Value) -> Result<(), CoreError> {
     request(ctx, op, params).map(|_| ())
 }
 
-/// The bridge request for `op`, after the refusals TypeScript makes ahead of the handler.
-fn request(ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError> {
-    refuse(ctx)?;
+/// The bridge request for `op`, after the params are parsed.
+fn request(_ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError> {
     let params = match parse(op, params)? {
         Params::Ask(ask) => ask,
         Params::Id(id) if op == "assistant.summarise" => json!({"id": id}),
@@ -140,11 +139,6 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(invalid.code, Code::InvalidInput);
-        let executor = ctx(dir.path(), &[("PACER_ROLE", "executor")]);
-        let refused = call(&executor, "assistant.ask", json!({}), &mut bridge)
-            .await
-            .unwrap_err();
-        assert_eq!(refused.code, Code::NotAllowed);
         assert!(bridge.0.is_empty());
     }
 

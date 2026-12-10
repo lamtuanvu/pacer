@@ -1,36 +1,45 @@
-//! Native assistant settings and history ops (`src/api/ops-assistant.ts`) over the
-//! assistant tables in `state/tasks.db`. `assistant.ask`, `assistant.cancel` and `assistant.summarise`
-//! are decided here and run over the Core bridge in [`turn`]: the turn itself, its
-//! plugin call and its stream live in the TypeScript process. Inputs only
-//! TypeScript reproduces stay forwarded: work grants, Orca
-//! worktree callers, stored settings that fail the Zod schemas, strategies the
-//! Rust loader cannot read, saving an account on the executor backend or a model, and a configured `assistant.status` whose admission
-//! needs the cached usage status.
+//! Native assistant ops over the assistant tables in `state/tasks.db` (`src/api/ops-assistant.ts`,
+//! `src/assistant/store.ts`, `src/assistant/service.ts`): status with its admission against the cached usage,
+//! settings with their account and model checks, candidates, history, fork, delete and cards.
+//!
+//! Who may call an op is the caller-role table's to say (`pacer_server::caller_role`), asked once by the door
+//! ahead of every operation; nothing here re-judges the caller. `assistant.ask`, `assistant.cancel` and
+//! `assistant.summarise` are decided here and run over the Core bridge in [`turn`] until the turn engine is native.
+//! Retention, settling of interrupted turns and pruning of conversation directories belong to the supervised
+//! loop in [`housekeeping`], not to a read or an ask.
 #![allow(clippy::result_large_err)]
 use chrono::{Duration, LocalResult, TimeZone};
-use pacer_config::strategy::load_strategy;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
 };
-use pacer_messaging_ops::msg_ops::{current_dir, orca_worktree, own_worktree};
-use pacer_read_model::js::{stringify, truth};
+use pacer_read_model::js::stringify;
 use pacer_store::{
     StoreError, TaskStore,
-    assistant::{self, CardUpdate, Connection, Settings, SettingsChange, SettingsWrite},
+    assistant::{self, CardUpdate, Connection, Settings, SettingsWrite},
 };
 use serde_json::{Map, Value, json};
+use strategy::Place;
+
+mod admission;
+mod backends;
+mod card;
+pub mod housekeeping;
+mod params;
+mod redact;
+mod strategy;
+pub mod turn;
+pub use admission::CachedStatus;
+use params::{Params, parse};
 
 const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
-const EXECUTOR: &str =
-    "PACER_ROLE=executor: executors cannot use the assistant or read its history.";
 const NOT_SET_UP: (&str, &str) = (
     "The assistant is not set up.",
     "Choose an account in Settings › Assistant.",
 );
-/// Shared with TypeScript: without the native reply plugin no pacer-backend turn can run.
-const NATIVE_UNAVAILABLE: &str =
-    "Pacer's assistant needs an update or repair: its native binary is missing or outdated.";
+/// The pacer backend is the agent loop compiled into the service (S6.A3 puts the turn engine around it), so no
+/// plugin has to be installed for its rows to be available.
+pub(crate) const PACER_ENGINE: bool = true;
 /// `READS_SUMMARY`.
 const READS: [&str; 4] = [
     "Counts, attention items, the pacing mode and whether delegation is paused.",
@@ -38,83 +47,14 @@ const READS: [&str; 4] = [
     "Cached usage, pace and reset times for your accounts. It never refreshes a reading.",
     "Reviewed outcomes with sample sizes, recent activity entries, and strategy names and summaries.",
 ];
-fn env<'a>(ctx: &'a Ctx, name: &str) -> Option<&'a str> {
-    ctx.env
-        .get(name)
-        .map(String::as_str)
-        .filter(|v| !v.is_empty())
-}
 
 fn unavailable(message: &str) -> CoreError {
     CoreError::new(Code::Unavailable, message)
 }
 
-/// `authorizeWorkOperation` and `isExecutorSession`, ahead of the params.
-fn refuse(ctx: &Ctx) -> Result<(), CoreError> {
-    if env(ctx, "PACER_ENFORCEMENT_TOKEN").is_some() {
-        return Err(CoreError::new(
-            Code::NotAllowed,
-            "Enforcement identity only reports a native child denial",
-        ));
-    }
-    if env(ctx, "PACER_WORK_GRANT").is_some() {
-        return Err(unavailable("work grants require the TypeScript core"));
-    }
-    let cwd = current_dir();
-    if ctx.env.get("PACER_ROLE").map(String::as_str) == Some("executor")
-        || cwd.as_deref().is_some_and(|cwd| own_worktree(ctx, cwd))
-    {
-        return Err(CoreError::new(Code::NotAllowed, EXECUTOR));
-    }
-    if cwd.as_deref().is_some_and(orca_worktree) {
-        return Err(unavailable(
-            "Orca worktree callers require the TypeScript core",
-        ));
-    }
-    Ok(())
-}
-
-/// Which assistant ops the native handler declines so the core answers them. `assistant.tool` and
-/// `assistant.selftest` are never native: they need the live turn's tool context and the agent CLI.
-/// `assistant.candidates` stays with the core: its rows depend on the executor backend's plugin and
-/// its recorded ask-mode check, which only the core knows.
-pub fn assistant_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    if !op.starts_with("assistant.") || matches!(op, "assistant.tool" | "assistant.selftest") {
-        return false;
-    }
-    if op == "assistant.candidates" {
-        return true;
-    }
-    match refuse(ctx) {
-        Ok(()) => {}
-        Err(error) => return error.code == Code::Unavailable,
-    }
-    // Param issues come first in TypeScript too, before any store or strategy read.
-    if parse(op, params.clone()).is_err() {
-        return false;
-    }
-    let usable = || with_db(ctx, |db| Ok(assistant::read_settings(db)?.is_some())) == Ok(true);
-    match op {
-        "assistant.settings.get" | "assistant.conversations" => !usable(),
-        "assistant.settings.set" => {
-            let Ok(Params::Settings(change)) = parse(op, params.clone()) else {
-                return false;
-            };
-            let Ok(Ok(stored)) = with_db(ctx, |db| Ok(settings(db))) else {
-                return true;
-            };
-            // Which models an account offers is the core's to say, and which accounts an agent CLI
-            // can drive (opencode, Claude Code, Codex).
-            change.model.as_ref().is_some_and(Option::is_some)
-                || account_to_check(&change, &stored)
-                    .is_some_and(|(_, backend, _)| backend == "executor" || strategy(ctx).is_none())
-        }
-        // An executor backend's admission needs its ask-mode check, which the core keeps.
-        "assistant.status" => executor_backend(ctx) || !matches!(status(ctx), Ok(Some(_))),
-        // The rows and question a refreshed card shows are drawn from the task by the core's own wording.
-        "assistant.card.refresh" => true,
-        _ => false,
-    }
+/// A stored settings row that fails the schemas: TypeScript throws on it, which is an internal error.
+fn unusable_settings() -> CoreError {
+    CoreError::new(Code::Internal, "Stored assistant settings are not valid.")
 }
 
 fn store_error(error: StoreError) -> CoreError {
@@ -132,120 +72,7 @@ fn with_db<T>(
 fn settings(db: &Connection) -> Result<Settings, CoreError> {
     assistant::read_settings(db)
         .map_err(store_error)?
-        .ok_or_else(|| unavailable("stored assistant settings require the TypeScript schema"))
-}
-
-/// The account, backend and runner a save must be able to answer on (`saveSettings`); `None` when it says nothing of
-/// where the assistant runs, or turns it off.
-fn account_to_check(
-    change: &SettingsChange,
-    stored: &Settings,
-) -> Option<(String, String, Option<String>)> {
-    let named = change.account.is_some() || change.runner.is_some() || change.backend.is_some();
-    let (account, backend, runner) = change.place(stored);
-    let account = account.filter(|a| named && !a.is_empty())?;
-    Some((account, backend, runner))
-}
-
-fn array_index(key: &str) -> bool {
-    key.parse::<u32>()
-        .is_ok_and(|n| n < u32::MAX && n.to_string() == key)
-}
-
-/// `loadStrategy`, when the Rust loader reads it with TypeScript key order.
-fn strategy(ctx: &Ctx) -> Option<Value> {
-    let strategy = load_strategy(&ctx.pacer_home).ok()?;
-    let ordered = ["accounts", "runners"].iter().all(|key| {
-        strategy
-            .get(*key)
-            .and_then(Value::as_object)
-            .is_none_or(|map| !map.keys().any(|k| array_index(k)))
-    });
-    ordered.then_some(strategy)
-}
-
-fn nullish(value: Option<&Value>) -> bool {
-    value.is_none_or(Value::is_null)
-}
-
-/// `endpointFor(...) !== null` for pacer's own agent.
-fn endpoint_ok(strategy: &Value, account: &str, runner: Option<&str>) -> bool {
-    let Some(entry) = strategy["accounts"].get(account) else {
-        return false;
-    };
-    if entry.get("kind").and_then(Value::as_str) != Some("endpoint")
-        || !entry.get("connection").is_some_and(truth)
-    {
-        return false;
-    }
-    let runner = runner
-        .filter(|r| !r.is_empty())
-        .and_then(|r| strategy["runners"].get(r));
-    let model = [
-        runner.and_then(|r| r.get("model")),
-        entry.get("model"),
-        entry["connection"]["models"]
-            .get(0)
-            .and_then(|m| m.get("id")),
-    ]
-    .into_iter()
-    .find(|v| !nullish(*v))
-    .flatten();
-    model.is_some_and(truth)
-}
-
-/// Inserts like a JavaScript object literal: an `undefined` value is dropped.
-fn put(out: &mut Map<String, Value>, key: &str, value: Option<&Value>) {
-    if let Some(value) = value {
-        out.insert(key.into(), value.clone());
-    }
-}
-
-/// What the pacer backend declares (the TypeScript `harnessFor("pacer")`).
-fn pacer_capabilities(live_tools: bool) -> Value {
-    json!({"liveTools":live_tools,"resume":false,"contextUsage":false,"models":"configured"})
-}
-
-/// `candidates`: endpoint accounts with their models and runners.
-fn candidates(strategy: &Value) -> Vec<Value> {
-    let empty = Map::new();
-    let accounts = strategy["accounts"].as_object().unwrap_or(&empty);
-    let runners = strategy["runners"].as_object().unwrap_or(&empty);
-    accounts
-        .iter()
-        .filter(|(_, a)| {
-            a.get("kind").and_then(Value::as_str) == Some("endpoint")
-                && a.get("connection").is_some_and(truth)
-        })
-        .map(|(name, a)| {
-            let models: Vec<Value> = a["connection"]["models"]
-                .as_array()
-                .map_or(&[][..], Vec::as_slice)
-                .iter()
-                .map(|m| {
-                    let mut out = Map::new();
-                    put(&mut out, "id", m.get("id"));
-                    let name = m.get("name").filter(|n| !n.is_null()).or(m.get("id"));
-                    put(&mut out, "name", name);
-                    Value::Object(out)
-                })
-                .collect();
-            let runners: Vec<Value> = runners
-                .values()
-                .filter(|r| r.get("account").and_then(Value::as_str) == Some(name))
-                .map(|r| {
-                    let mut out = Map::new();
-                    put(&mut out, "id", r.get("id"));
-                    put(&mut out, "model", r.get("model"));
-                    Value::Object(out)
-                })
-                .collect();
-            let planner = strategy.pointer("/planner/account").and_then(Value::as_str);
-            // Every pacer-backend row needs the native reply plugin; the core's plugin registry is
-            // the authority on whether it is present, so the native rows are only a fallback shape.
-            json!({"account":name,"backend":"pacer","available":false,"liveTools":false,"capabilities":pacer_capabilities(false),"reason":NATIVE_UNAVAILABLE,"models":models,"runners":runners,"isPlanner":planner == Some(name)})
-        })
-        .collect()
+        .ok_or_else(unusable_settings)
 }
 
 /// The process time zone: `TZ`, else the `/etc/localtime` zone name.
@@ -280,165 +107,75 @@ fn local_midnight(now: f64, zone: chrono_tz::Tz) -> Option<f64> {
     None
 }
 
-/// `assistantStatus` where admission needs no cached usage status; `None` otherwise.
-/// Whether the stored settings choose the executor backend.
-fn executor_backend(ctx: &Ctx) -> bool {
-    with_db(ctx, |db| {
-        Ok(assistant::read_settings(db)?.is_some_and(|s| s.backend == "executor"))
-    })
-    .unwrap_or(true)
-}
-
-fn status(ctx: &Ctx) -> Result<Option<Value>, CoreError> {
-    let Some(zone) = local_zone(ctx) else {
-        return Ok(None);
-    };
-    let Some(midnight) = local_midnight(ctx.now, zone) else {
-        return Ok(None);
-    };
-    let read = with_db(ctx, |db| {
-        let Some(settings) = assistant::read_settings(db)? else {
-            return Ok(None);
-        };
-        Ok(Some((settings, assistant::usage_since(db, midnight)?)))
-    })?;
-    let Some((settings, today)) = read else {
-        return Ok(None);
-    };
-    let account = settings.account.as_deref().filter(|a| !a.is_empty());
-    let turns_per_day = settings.limit("turnsPerDay");
-    // Match TypeScript: liveTools follows the chosen pacer candidate (always true for endpoint rows).
-    let mut live_tools = false;
-    let refusal = match account {
-        None => (NOT_SET_UP.0.to_owned(), NOT_SET_UP.1),
-        Some(account) => {
-            let Some(strategy) = strategy(ctx) else {
-                return Ok(None);
-            };
-            let pacer_ok = endpoint_ok(&strategy, account, settings.runner.as_deref());
-            live_tools = pacer_ok;
-            let has_row = strategy["accounts"].get(account).is_some_and(|e| {
-                e.get("kind").and_then(Value::as_str) == Some("endpoint")
-                    && e.get("connection").is_some_and(truth)
-            });
-            if !pacer_ok && has_row {
-                // Whether the native reply plugin serves this account is the core's to say.
-                return Ok(None);
-            }
-            if !pacer_ok {
-                (
-                    "The account chosen for the assistant is no longer available.".to_owned(),
-                    "Choose another account in Settings › Assistant.",
-                )
-            } else if settings.backend != "executor" {
-                // A configured pacer account is available only when the native reply plugin serves
-                // it. Plugin state lives in the TypeScript core, so defer status to it here.
-                return Ok(None);
-            } else if today[0].as_f64().unwrap_or(0.0) >= turns_per_day as f64 {
-                (
-                    format!("The assistant reached its limit of {turns_per_day} turns today."),
-                    "The limit resets at midnight, or raise it in Settings.",
-                )
-            } else {
-                return Ok(None);
-            }
-        }
-    };
-    let mut out = Map::new();
-    out.insert("available".into(), json!(false));
-    out.insert("configured".into(), json!(account.is_some()));
-    put(
-        &mut out,
-        "account",
-        settings.account.as_ref().map(|a| json!(a)).as_ref(),
-    );
-    put(
-        &mut out,
-        "runner",
-        settings.runner.as_ref().map(|r| json!(r)).as_ref(),
-    );
-    if account.is_some() {
-        out.insert("backend".into(), json!(settings.backend));
-    }
-    put(
-        &mut out,
-        "model",
-        settings
-            .model
-            .as_ref()
-            .filter(|m| !m.is_empty())
-            .map(|m| json!(m))
-            .as_ref(),
-    );
-    // Match TypeScript key order: liveTools after where it runs.
-    out.insert("liveTools".into(), json!(live_tools));
-    out.insert("reason".into(), json!(refusal.0));
-    out.insert("hint".into(), json!(refusal.1));
-    out.insert("limits".into(), settings.limits_json());
-    out.insert("retention".into(), settings.retention_json());
-    out.insert("rev".into(), json!(settings.rev));
-    let [turns, input, output] = today;
-    out.insert(
-        "today".into(),
-        json!({"turns":turns,"input":input,"output":output}),
-    );
-    Ok(Some(Value::Object(out)))
-}
-
-mod params;
-pub mod turn;
-use params::{Params, parse};
-
 fn not_found(message: &str) -> CoreError {
     CoreError::new(Code::NotFound, message)
 }
 
 pub fn assistant_status(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        refuse(ctx)?;
         parse("assistant.status", params)?;
-        status(ctx)?.ok_or_else(|| unavailable("assistant admission requires the cached status"))
+        admission::status(ctx).await
     })
 }
 
 pub fn assistant_settings_get(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        refuse(ctx)?;
         parse("assistant.settings.get", params)?;
-        let settings = with_db(ctx, |db| Ok(settings(db)))??;
-        Ok(settings.to_json())
+        Ok(with_db(ctx, |db| Ok(settings(db)))??.to_json())
     })
 }
 
+/// `saveSettings`: what is being saved is checked, not only what is stored. A save that says nothing of where
+/// the assistant runs has nothing to check.
 pub fn assistant_settings_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        refuse(ctx)?;
         let Params::Settings(p) = parse("assistant.settings.set", params)? else {
             unreachable!("settings params")
         };
-        if p.model.as_ref().is_some_and(Option::is_some) {
-            return Err(unavailable("a model choice requires the TypeScript core"));
-        }
         let stored = with_db(ctx, |db| Ok(settings(db)))??;
-        if let Some((account, backend, runner)) = account_to_check(&p, &stored) {
-            let strategy = strategy(ctx)
-                .ok_or_else(|| unavailable("the strategy requires the TypeScript loader"))?;
-            // The backend being saved decides the check; absent keeps the stored one.
-            if backend == "executor" {
-                return Err(unavailable(
-                    "agent CLI accounts require the TypeScript core",
-                ));
+        let (account, backend, runner) = p.place(&stored);
+        let account = account.filter(|a| !a.is_empty());
+        let chose =
+            |value: &Option<Option<String>>| matches!(value, Some(Some(v)) if !v.is_empty());
+        let model = p.model.clone().flatten().filter(|m| !m.is_empty());
+        match account {
+            Some(account)
+                if chose(&p.account)
+                    || p.runner.is_some()
+                    || p.backend.is_some()
+                    || model.is_some() =>
+            {
+                let strategy = strategy::load(ctx)?;
+                let probe = Place {
+                    account: Some(account.clone()),
+                    backend: backend.clone(),
+                    runner,
+                    model: None,
+                };
+                if strategy::endpoint_for(ctx, &strategy, &probe).is_none() {
+                    let want = if backend == "executor" {
+                        "an opencode, Claude Code or Codex account"
+                    } else {
+                        "an endpoint account with a model"
+                    };
+                    return Err(
+                        CoreError::new(Code::InvalidInput, format!("Choose {want}."))
+                            .hint("Add one in Settings › Accounts."),
+                    );
+                }
+                if let Some(model) = &model {
+                    backends::check_model(ctx, &strategy, &account, &backend, model)?;
+                }
             }
-            if !endpoint_ok(&strategy, &account, runner.as_deref()) {
+            _ if model.is_some() => {
                 return Err(CoreError::new(
                     Code::InvalidInput,
-                    "Choose an endpoint account with a model.",
-                )
-                .hint("Add one in Settings › Accounts."));
+                    "Choose an account before its model.",
+                ));
             }
+            _ => {}
         }
-        let write = with_db(ctx, |db| assistant::write_settings(db, p))?;
-        match write {
+        match with_db(ctx, |db| assistant::write_settings(db, p))? {
             SettingsWrite::Saved(settings) => Ok(settings.to_json()),
             SettingsWrite::Conflict(rev) => {
                 let mut data = Map::new();
@@ -450,54 +187,33 @@ pub fn assistant_settings_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
                 .hint("Reload the settings and try again.")
                 .data(data))
             }
-            SettingsWrite::Unusable => Err(unavailable(
-                "stored assistant settings require the TypeScript schema",
-            )),
+            SettingsWrite::Unusable => Err(unusable_settings()),
         }
     })
 }
 
 pub fn assistant_candidates(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        refuse(ctx)?;
         parse("assistant.candidates", params)?;
-        let strategy = strategy(ctx)
-            .ok_or_else(|| unavailable("the strategy requires the TypeScript loader"))?;
-        Ok(json!({"accounts":candidates(&strategy),"reads":READS}))
+        let strategy = strategy::load(ctx)?;
+        Ok(json!({"accounts":backends::candidates(ctx, &strategy),"reads":backends::reads()}))
     })
 }
 
 pub fn assistant_conversations(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        refuse(ctx)?;
         let Params::Page { before, limit } = parse("assistant.conversations", params)? else {
             unreachable!("page params")
         };
-        let now = (ctx.now * 1000.0).floor() / 1000.0;
         let page = with_db(ctx, |db| {
-            let Some(settings) = assistant::read_settings(db)? else {
-                return Ok(None);
-            };
-            let deleted = assistant::enforce_retention(
-                db,
-                now,
-                settings.retention("days"),
-                settings.retention("conversations"),
-            )?;
-            if deleted > 0 {
-                assistant::checkpoint(db);
-            }
             assistant::conversations(db, before.unwrap_or(MAX_SAFE), limit.unwrap_or(30).min(100))
-                .map(Some)
-        })?
-        .ok_or_else(|| unavailable("stored assistant settings require the TypeScript schema"))?;
+        })?;
         Ok(json!({"conversations":page}))
     })
 }
 
 pub fn assistant_conversation(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        refuse(ctx)?;
         let Params::Id(id) = parse("assistant.conversation", params)? else {
             unreachable!("id params")
         };
@@ -518,7 +234,6 @@ pub fn assistant_conversation(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 
 pub fn assistant_turn(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        refuse(ctx)?;
         let Params::Id(id) = parse("assistant.turn", params)? else {
             unreachable!("id params")
         };
@@ -529,7 +244,6 @@ pub fn assistant_turn(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 
 pub fn assistant_delete(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        refuse(ctx)?;
         let Params::Id(id) = parse("assistant.delete", params)? else {
             unreachable!("id params")
         };
@@ -541,13 +255,14 @@ pub fn assistant_delete(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             Ok(deleted)
         })?
         .ok_or_else(|| not_found("Unknown conversation."))?;
+        // The executor backend's working directory goes with its conversation.
+        housekeeping::remove_dirs(ctx, id.as_deref());
         Ok(json!({"deleted":deleted}))
     })
 }
 
 pub fn assistant_fork(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        refuse(ctx)?;
         let Params::Fork { id, upto } = parse("assistant.fork", params)? else {
             unreachable!("fork params")
         };
@@ -572,7 +287,6 @@ fn card_result(update: CardUpdate) -> Result<Value, CoreError> {
 
 pub fn assistant_card_record(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        refuse(ctx)?;
         let Params::Card {
             turn_id,
             card_id,
@@ -607,12 +321,16 @@ pub fn assistant_card_record(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     })
 }
 
-/// Refreshing a card redraws its rows and question from the task, in the core's words, so the core answers it.
+/// Rebuilds a card whose task changed, with the task's current revision, and redraws its rows and question.
 pub fn assistant_card_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        refuse(ctx)?;
-        parse("assistant.card.refresh", params)?;
-        Err(unavailable("a card refresh requires the TypeScript core"))
+        let Params::Card {
+            turn_id, card_id, ..
+        } = parse("assistant.card.refresh", params)?
+        else {
+            unreachable!("card params")
+        };
+        card::refresh(ctx, &turn_id, &card_id)
     })
 }
 
