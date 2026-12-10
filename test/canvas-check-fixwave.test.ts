@@ -220,6 +220,30 @@ test("C8: the board status counts rows: a blocking finding in both themes is one
   expect(await status(ctx, id, "a")).toMatchObject({ status: "draft", status_note: blockedNote(2) });
 }, 60_000);
 
+test("M3: a page that arrives starts the doubling over; a tab that drops and enrols again does not", async () => {
+  const { ctx, id } = await setup({ a: "fine" });
+  let pages = 1;
+  const spy = spyOn(report, "connectedPages").mockImplementation(() => pages);
+  try {
+    expect(await checkProject(ctx, id)).toBe(1); // first check: nothing renders it
+    expect(await checkProject(ctx, id)).toBe(1); // retry 1, at once
+    ctx.now += retryWait(1); expect(await checkProject(ctx, id)).toBe(1); // retry 2
+    ctx.now += retryWait(2); expect(await checkProject(ctx, id)).toBe(1); // retry 3: the next waits retryWait(3) = 240 s
+    // The same tab drops and enrols again within a few seconds: no new page, the wait stays.
+    pages = 0; ctx.now += 5; await checkProject(ctx, id);
+    pages = 1; ctx.now += 5; expect(await checkProject(ctx, id)).toBe(0);
+    ctx.now += RETRY_MIN_S; expect(await checkProject(ctx, id)).toBe(0);
+    // The canvas had no page for a minute, then one is opened: it is tried within RETRY_MIN_S of the last retry, not 240 s.
+    pages = 0; await checkProject(ctx, id);
+    ctx.now += RETRY_MIN_S; await checkProject(ctx, id);
+    pages = 1; expect(await checkProject(ctx, id)).toBe(1);
+    // A second page alongside one that cannot render starts it over too.
+    ctx.now += retryWait(1); expect(await checkProject(ctx, id)).toBe(1); // n = 2 now
+    ctx.now += RETRY_MIN_S; expect(await checkProject(ctx, id)).toBe(0);
+    pages = 2; expect(await checkProject(ctx, id)).toBe(1);
+  } finally { spy.mockRestore(); }
+}, 120_000);
+
 test("I5: with no check plugin, an idle pass writes nothing; with one, a pass over unchanged boards writes nothing either", async () => {
   const none = await setup({ a: "fine" }, { plugins: [] });
   const changes = (ctx: Ctx) => canvasDatabase(ctx).query<{ n: number }, []>("SELECT total_changes() AS n").get()!.n;
