@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use pacer_lifecycle::{
-    AdmissionState, DrainRoute, MutationError, PreparedAdmission, read_project_strategies,
-};
+use pacer_lifecycle::{AdmissionState, MutationError, PreparedAdmission, read_project_strategies};
 use serde_json::{Value, json};
 
 fn queued(id: &str) -> Value {
@@ -86,57 +84,6 @@ fn receipt_context_uses_js_stringify_equivalence() {
             "{}",
             row["id"]
         );
-    }
-}
-
-#[test]
-fn drain_rechecks_pause_after_authorization_and_after_final_policy_guard() {
-    for at_final_guard in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let mut state = AdmissionState::open(dir.path()).unwrap();
-        let id = "t-20261102-000000-0001";
-        state.create(&queued(id), None, None, 1.0).unwrap();
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-        let (done_tx, done_rx) = std::sync::mpsc::channel();
-        let path = dir.path().join("state/pause.json");
-        let writer = std::thread::spawn(move || {
-            ready_rx.recv().unwrap();
-            pacer_foundation::fsutil::write_private(
-                &path,
-                br#"{"until":100,"reason":"\ud800","by":"\udfff"}"#,
-            )
-            .unwrap();
-            done_tx.send(()).unwrap();
-        });
-        let synchronize = || {
-            ready_tx.send(()).unwrap();
-            done_rx.recv().unwrap();
-        };
-        let spawned = state
-            .drain_admitted(
-                2.0,
-                false,
-                |_| {
-                    let mut admission =
-                        pacer_lifecycle::RouteAdmission::unrestricted(vec![DrainRoute::local(
-                            "codex", 1,
-                        )]);
-                    if at_final_guard {
-                        admission.revalidate = Box::new(|_, _| {
-                            synchronize();
-                            Ok(())
-                        });
-                    } else {
-                        synchronize();
-                    }
-                    Ok(admission)
-                },
-                |_| panic!("paused task launched"),
-            )
-            .unwrap();
-        writer.join().unwrap();
-        assert!(spawned.is_empty());
-        assert_eq!(state.read(id).unwrap().unwrap()["state"], "queued");
     }
 }
 

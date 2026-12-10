@@ -90,7 +90,24 @@ pub(crate) fn warm_login(rt: &Arc<StatusRuntime>, ctx: &Ctx) {
     tokio::spawn(async move { login.warm(&env, &home).await });
 }
 
-fn build(door: Arc<DoorPlugins>) -> Arc<StatusRuntime> {
+/// The build's runner exclusions (R11, R23, R38) for the status the cache and `snapshot.get`
+/// serve, as `routing.route` applies them.
+fn mark_unsupported_providers(strategy: &serde_json::Value, providers: &mut [serde_json::Value]) {
+    pacer_routing::support::mark_unsupported(
+        strategy,
+        providers,
+        &pacer_routing::support::LocalHost,
+    );
+}
+
+/// Installs the exclusions every serving status runtime needs.
+pub(crate) fn install_exclusions() {
+    pacer_status::compute::set_provider_exclusions(mark_unsupported_providers);
+    debug_assert!(pacer_status::compute::exclusions_installed());
+}
+
+fn build(door: Arc<dyn pacer_status::usage::PluginDoor>) -> Arc<StatusRuntime> {
+    install_exclusions();
     Arc::new(StatusRuntime {
         usage: pacer_status::usage::NativeUsage::new(door.clone()),
         door,
@@ -102,16 +119,59 @@ fn build(door: Arc<DoorPlugins>) -> Arc<StatusRuntime> {
 /// The service-owned status cache fed by this door's runtime. `run_serve`
 /// owns the single instance; the snapshot read cache reads status from it
 /// instead of asking Core (`B12-8`).
-pub(crate) fn status_cache(rt: &Arc<StatusRuntime>) -> Arc<StatusCache> {
-    StatusCache::new(rt.clone())
+pub(crate) fn status_cache(rt: &Arc<StatusRuntime>, ctx: &Ctx) -> Arc<StatusCache> {
+    let cache = StatusCache::new(rt.clone());
+    // A standby serve runs no status loop; a cold read refreshes lazily instead.
+    let lazy_ctx = ctx.clone();
+    cache.lazy_refresh_with(move || lazy_ctx.at_now());
+    cache
 }
 
 /// The HTTP serve door's runtime, shared by every request of one serve.
 pub(crate) fn serve_runtime(core: Arc<CoreChild>) -> Arc<StatusRuntime> {
+    // Core-off there is no plugin path: the built-in readers answer (design §3.4).
+    if pacer_foundation::core_off::is_off() {
+        return build(pacer_status::readers::BuiltinDoor::new());
+    }
     build(Arc::new(DoorPlugins::http(core)))
 }
 
 /// The stdio door's runtime, shared by one connection's requests.
 pub(crate) fn stdio_runtime(link: Arc<PluginLink>) -> Arc<StatusRuntime> {
+    if pacer_foundation::core_off::is_off() {
+        return build(pacer_status::readers::BuiltinDoor::new());
+    }
     build(Arc::new(DoorPlugins::stdio(link)))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use serde_json::json;
+
+    /// B4: once the runtime is built, the status providers carry the build's exclusions, so the
+    /// status cache behind `snapshot.get` never offers a runner `routing.route` refuses.
+    #[test]
+    fn building_the_runtime_installs_the_build_exclusions() {
+        let _rt = build(pacer_status::readers::BuiltinDoor::new());
+        assert!(pacer_status::compute::exclusions_installed());
+        let strategy = json!({
+            "accounts": {"c": {"name": "c", "kind": "cursor"}, "x": {"name": "x", "kind": "codex"}},
+            "runners": {
+                "cursor": {"id": "cursor", "agent": "cursor", "account": "c"},
+                "codex": {"id": "codex", "agent": "codex", "account": "x"}
+            }
+        });
+        let mut providers = vec![
+            json!({"id": "cursor", "unavailableReason": "Host offline"}),
+            json!({"id": "codex"}),
+        ];
+        pacer_status::compute::exclude_unsupported(&strategy, &mut providers);
+        assert_eq!(
+            providers[0]["unavailableReason"],
+            "cursor ACP not verified in this build"
+        );
+        assert!(providers[1].get("unavailableReason").is_none());
+    }
 }

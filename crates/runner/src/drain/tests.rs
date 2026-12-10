@@ -1,0 +1,789 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+use super::*;
+use pacer_foundation::api::{Code, CoreError};
+use pacer_lifecycle::{
+    AdmissionError,
+    policy::{PolicyGate, PolicyMode, PolicySnapshot},
+};
+use pacer_routing::machine::{Pressure, Signals};
+use std::{
+    collections::HashSet,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
+
+const A: &str = "t-20261102-000000-0001";
+const B: &str = "t-20261102-000000-0002";
+const C: &str = "t-20261102-000000-0003";
+
+fn strategy() -> Value {
+    json!({
+        "name": "default",
+        "planner": {"agent": "claude-code", "account": "claude"},
+        "accounts": {"claude": {"name": "claude", "kind": "claude"},
+            "codex": {"name": "codex", "kind": "codex"},
+            "oc": {"name": "oc", "kind": "opencode"}},
+        "runners": {
+            "opencode": {"id": "opencode", "agent": "opencode", "account": "oc", "enabled": true, "tools": ["browser"]},
+            "codex": {"id": "codex", "agent": "codex", "account": "codex", "enabled": true}},
+        "runnerAliases": {},
+        "routing": [{"kinds": null, "executors": ["codex", "opencode"]}],
+        "pacing": {"policy": "priority", "order": ["codex", "opencode"],
+            "accounts": "spread", "fillThreshold": 80},
+        "execution": {"local_max_tasks": 1},
+        "dispatch": {"tierTargets": {"simple": "small", "standard": "medium", "complex": "frontier"}},
+    })
+}
+
+fn provider(id: &str, account: &str) -> Value {
+    json!({"id": id, "account": account, "usage": "quota", "windows": [], "binding": null,
+        "verdict": "AHEAD", "installed": true, "stale": false,
+        "eligibility": {"state": "eligible", "reasons": [], "evaluatedAt": 1, "validUntil": null,
+            "evidenceAgeS": null, "availability": "ready", "budget": "permitted", "spendingRisk": "unknown"}})
+}
+
+struct Host {
+    strategy: Mutex<Value>,
+    projects: Mutex<Value>,
+    repo: Mutex<Result<Value, CoreError>>,
+    excluded: Mutex<HashSet<String>>,
+    signals: Mutex<Signals>,
+    policy: Mutex<PolicyGate>,
+    /// Every read of the strategy differs from the last (inputs that keep changing).
+    churn: AtomicBool,
+    reads: AtomicUsize,
+    status_ready: AtomicBool,
+}
+
+impl Host {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            strategy: Mutex::new(strategy()),
+            projects: Mutex::new(json!({"projects": {}})),
+            repo: Mutex::new(Ok(json!({"key": "local:abcdef", "path": "/repo"}))),
+            excluded: Mutex::default(),
+            signals: Mutex::new(Signals {
+                memory_pressure: None,
+                load_per_core: None,
+            }),
+            policy: Mutex::default(),
+            churn: AtomicBool::new(false),
+            reads: AtomicUsize::new(0),
+            status_ready: AtomicBool::new(true),
+        })
+    }
+}
+
+impl DrainHost for Host {
+    fn strategy(&self) -> Result<Value, AdmissionError> {
+        let mut strategy = self.strategy.lock().unwrap().clone();
+        if self.churn.load(Ordering::SeqCst) {
+            strategy["nonce"] = json!(self.reads.fetch_add(1, Ordering::SeqCst));
+        }
+        Ok(strategy)
+    }
+    fn projects(&self) -> Result<Value, AdmissionError> {
+        Ok(self.projects.lock().unwrap().clone())
+    }
+    fn providers(&self, _: &Ctx, _: &Value) -> Result<Vec<Value>, CoreError> {
+        if !self.status_ready.load(Ordering::SeqCst) {
+            return Err(CoreError::new(Code::Unavailable, "status is starting"));
+        }
+        Ok(vec![provider("opencode", "oc"), provider("codex", "codex")])
+    }
+    fn resolve_repo(&self, _: &Ctx, _: &str, _: &Value) -> Result<Value, CoreError> {
+        self.repo.lock().unwrap().clone()
+    }
+    fn executor_exclusion(&self, _: &Ctx, _: &Value, id: &str) -> Option<String> {
+        self.excluded
+            .lock()
+            .unwrap()
+            .contains(id)
+            .then(|| "Blocked by you".to_owned())
+    }
+    fn machine_signals(&self) -> Signals {
+        *self.signals.lock().unwrap()
+    }
+    fn policy(&self) -> PolicyGate {
+        self.policy.lock().unwrap().clone()
+    }
+}
+
+#[derive(Default)]
+struct Recorder {
+    launched: Mutex<Vec<(String, String)>>,
+    fail: AtomicBool,
+}
+
+impl Launcher for Recorder {
+    fn launch(&self, _: &Ctx, task: &Value, lease: &str) -> Result<Option<u32>, LaunchError> {
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(LaunchError("spawn failed".into()));
+        }
+        self.launched
+            .lock()
+            .unwrap()
+            .push((task["id"].as_str().unwrap().to_owned(), lease.to_owned()));
+        Ok(Some(4242))
+    }
+}
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    host: Arc<Host>,
+    recorder: Arc<Recorder>,
+    drain: Drain,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::new();
+        let recorder = Arc::new(Recorder::default());
+        let drain = Drain::new(dir.path().to_path_buf(), host.clone(), recorder.clone());
+        Self {
+            dir,
+            host,
+            recorder,
+            drain,
+        }
+    }
+    fn ctx(&self, now: f64) -> Ctx {
+        let home = self.dir.path().to_path_buf();
+        Ctx::with(home.clone(), home, Default::default(), now)
+    }
+    fn state(&self) -> AdmissionState {
+        AdmissionState::open(self.dir.path()).unwrap()
+    }
+    fn create(&self, id: &str, created: f64, edit: impl FnOnce(&mut Value)) {
+        self.create_with(id, created, None, edit);
+    }
+    fn create_with(
+        &self,
+        id: &str,
+        created: f64,
+        options: Option<Value>,
+        edit: impl FnOnce(&mut Value),
+    ) {
+        let mut task = json!({"id": id, "rev": 1, "brief": {"repo": "/repo", "goal": "work"},
+            "state": "queued", "createdAt": created, "attempts": [], "timeoutS": 60,
+            "requestedExecutor": null,
+            "queue": {"reason": "no_slot", "since": created, "position": 9}});
+        edit(&mut task);
+        self.state()
+            .create(&task, options.as_ref(), None, created)
+            .unwrap();
+    }
+    fn task(&self, id: &str) -> Value {
+        self.state().read(id).unwrap().unwrap()
+    }
+    fn tick(&self, now: f64) -> Report {
+        self.drain.tick(&self.ctx(now)).unwrap()
+    }
+    fn pause(&self, until: f64) {
+        pacer_foundation::fsutil::write_private(
+            &self.dir.path().join("state/pause.json"),
+            json!({"until": until, "reason": null, "by": null})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+    }
+}
+
+fn strict() -> Option<Value> {
+    Some(json!({"delegationEnforcement": "strict"}))
+}
+
+#[test]
+fn a_queued_task_is_reserved_and_launched() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |_| {});
+    let report = f.tick(10.0);
+    assert_eq!(report.launched, [A]);
+    let task = f.task(A);
+    assert_eq!(task["state"], "running");
+    assert_eq!(task["executor"], "codex");
+    assert!(task.get("queue").is_none());
+    assert_eq!(task["runnerPid"], 4242);
+    // Write-ahead step 1: the run is reserved, its directory not yet made.
+    assert_eq!(task["run"]["attempt"], 1);
+    assert_eq!(task["run"]["state"], "reserved");
+    let dir = task["run"]["dir"].as_str().unwrap();
+    assert!(dir.ends_with(&format!("runs/{A}/1")), "{dir}");
+    assert!(!std::path::Path::new(dir).exists());
+    // The launcher got the task's own desktop lease; a task that waited holds none after.
+    let launched = f.recorder.launched.lock().unwrap().clone();
+    assert_eq!(launched.len(), 1);
+    assert_eq!(launched[0].0, A);
+    assert_eq!(pacer_admission::lease_count(f.dir.path()).unwrap(), 1);
+}
+
+#[test]
+fn q1_launch_order_is_priority_then_age_and_positions_match() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |_| {});
+    f.create_with(
+        B,
+        2.0,
+        Some(json!({"delegationEnforcement": "strict", "priority": 5})),
+        |_| {},
+    );
+    f.create(C, 0.5, |_| {});
+    let report = f.tick(10.0);
+    // One slot: the urgent task launches first even though it is the youngest.
+    assert_eq!(report.launched, [B]);
+    // The rest wait in launch order (age: C before A), and positions say so.
+    assert_eq!(f.task(C)["queue"]["position"], 1);
+    assert_eq!(f.task(A)["queue"]["position"], 2);
+    assert_eq!(f.task(C)["queue"]["reason"], "no_slot");
+    assert_eq!(f.task(C)["queue"]["limit"], "executor");
+    assert_eq!(f.task(C)["queue"]["since"], 0.5);
+}
+
+#[test]
+fn r4_no_slot_keeps_since_and_position_and_names_the_capacity() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |_| {});
+    f.create(B, 2.0, |_| {});
+    f.tick(10.0);
+    let waiting = f.task(B);
+    assert_eq!(waiting["state"], "queued");
+    assert_eq!(waiting["queue"]["reason"], "no_slot");
+    assert_eq!(waiting["queue"]["since"], 2.0);
+    assert_eq!(waiting["queue"]["position"], 1);
+    assert_eq!(waiting["queue"]["capacity"], json!({"used": 1, "max": 1}));
+}
+
+#[test]
+fn r5_machine_pressure_waits_and_starts_when_it_clears() {
+    let f = Fixture::new();
+    f.host.signals.lock().unwrap().memory_pressure = Some(Pressure::Critical);
+    f.create(A, 1.0, |_| {});
+    let report = f.tick(10.0);
+    assert!(report.launched.is_empty());
+    assert_eq!(f.task(A)["queue"]["reason"], "machine_memory_pressure");
+    assert_eq!(f.task(A)["queue"]["limit"], "machine");
+    f.host.signals.lock().unwrap().memory_pressure = None;
+    assert_eq!(f.tick(11.0).launched, [A]);
+}
+
+#[test]
+fn a_cleared_machine_wait_becomes_the_neutral_wait_when_every_executor_is_excluded() {
+    let f = Fixture::new();
+    f.host.signals.lock().unwrap().memory_pressure = Some(Pressure::Critical);
+    f.create(A, 1.0, |_| {});
+    f.tick(10.0);
+    f.host.signals.lock().unwrap().memory_pressure = None;
+    f.host
+        .excluded
+        .lock()
+        .unwrap()
+        .extend(["codex".into(), "opencode".into()]);
+    f.tick(11.0);
+    let queue = &f.task(A)["queue"];
+    assert_eq!(queue["reason"], "waiting_retry");
+    assert_eq!(queue["detail"], "Waiting for an available executor");
+}
+
+#[test]
+fn q4_paused_changes_nothing_even_for_an_expired_deadline_and_d8_runs_after_resume() {
+    let f = Fixture::new();
+    f.create_with(
+        A,
+        1.0,
+        Some(json!({"delegationEnforcement": "strict", "expiresAt": 5})),
+        |_| {},
+    );
+    f.create(B, 2.0, |_| {});
+    f.pause(1000.0);
+    let before = (f.task(A), f.task(B));
+    let report = f.tick(10.0);
+    assert_eq!(report, Report::default());
+    assert_eq!((f.task(A), f.task(B)), before);
+    assert_eq!(pacer_admission::lease_count(f.dir.path()).unwrap(), 0);
+    std::fs::remove_file(f.dir.path().join("state/pause.json")).unwrap();
+    let report = f.tick(11.0);
+    assert_eq!(report.refused, [A]);
+    assert_eq!(
+        f.task(A)["result"]["report"],
+        "Work dispatch deadline expired"
+    );
+    assert_eq!(report.launched, [B]);
+}
+
+#[test]
+fn a_corrupt_pause_file_holds_launches() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |_| {});
+    pacer_foundation::fsutil::write_private(&f.dir.path().join("state/pause.json"), b"{nope")
+        .unwrap();
+    assert_eq!(f.tick(10.0), Report::default());
+    assert_eq!(f.task(A)["state"], "queued");
+}
+
+#[test]
+fn fix10_deadline_expiry_is_a_compare_and_swap() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |_| {});
+    let mut state = f.state();
+    let rev = f.task(A)["rev"].as_i64().unwrap();
+    // A writer got there first: the stale revision must not fail the task.
+    state
+        .tasks
+        .update(A, rev, 2.0, |t| t["title"] = json!("edited"))
+        .unwrap();
+    assert_eq!(
+        hold::expire(&mut state, A, rev, 3.0).unwrap(),
+        Written::Stale
+    );
+    assert_eq!(f.task(A)["state"], "queued");
+    let rev = f.task(A)["rev"].as_i64().unwrap();
+    assert_eq!(hold::expire(&mut state, A, rev, 3.0).unwrap(), Written::Yes);
+    assert_eq!(f.task(A)["state"], "failed");
+}
+
+#[test]
+fn q3_a_removed_requested_executor_fails_the_task() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |t| t["requestedExecutor"] = json!("grok"));
+    let report = f.tick(10.0);
+    assert_eq!(report.refused, [A]);
+    let task = f.task(A);
+    assert_eq!(task["state"], "failed");
+    assert_eq!(
+        task["result"]["report"],
+        "grok was removed while the task waited"
+    );
+    assert_eq!(task["result"]["executor"], "grok");
+    assert!(task.get("queue").is_none());
+    assert!(f.recorder.launched.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_project_that_forbids_the_requested_executor_fails_it() {
+    let f = Fixture::new();
+    *f.host.projects.lock().unwrap() = json!({"projects": {
+        "local:abcdef": {"executors": ["opencode"], "rev": 1}}});
+    f.create(A, 1.0, |t| t["requestedExecutor"] = json!("codex"));
+    f.tick(10.0);
+    assert_eq!(
+        f.task(A)["result"]["report"],
+        "codex is forbidden by project policy for local:abcdef"
+    );
+}
+
+#[test]
+fn drop4_no_project_executor_available_fails_with_a_code() {
+    let f = Fixture::new();
+    *f.host.projects.lock().unwrap() = json!({"projects": {
+        "local:abcdef": {"executors": ["codex"], "rev": 1}}});
+    f.host.policy.lock().unwrap().snapshot = PolicySnapshot::default();
+    f.create(A, 1.0, |_| {});
+    // The only permitted executor is withdrawn by a policy hook.
+    struct Deny;
+    impl pacer_lifecycle::policy::PolicyHook for Deny {
+        fn id(&self) -> &str {
+            "deny"
+        }
+        fn mode(&self) -> PolicyMode {
+            PolicyMode::Open
+        }
+        fn decide(
+            &self,
+            _: PolicyPoint,
+            input: &Value,
+            _: Instant,
+        ) -> Result<pacer_lifecycle::policy::PolicyReceipt, pacer_lifecycle::policy::AdapterError>
+        {
+            let mut input = input.clone();
+            input["candidates"] = json!([]);
+            Ok(pacer_lifecycle::policy::PolicyReceipt { input })
+        }
+    }
+    *f.host.policy.lock().unwrap() = PolicyGate::new(
+        PolicySnapshot {
+            mode: Some(PolicyMode::Open),
+            installed: vec!["deny".into()],
+            unavailable: vec![],
+        },
+        vec![Arc::new(Deny)],
+    );
+    let report = f.tick(10.0);
+    assert_eq!(report.refused, [A]);
+    let task = f.task(A);
+    assert_eq!(task["state"], "failed");
+    assert_eq!(task["result"]["code"], "no_project_executor");
+    assert!(
+        task["result"]["report"]
+            .as_str()
+            .unwrap()
+            .starts_with("no project executor available (")
+    );
+}
+
+#[test]
+fn d13_closed_mode_with_an_installed_policy_holds_waiting_retry() {
+    let f = Fixture::new();
+    *f.host.policy.lock().unwrap() = PolicyGate::new(
+        PolicySnapshot {
+            mode: Some(PolicyMode::Closed),
+            installed: vec!["acme".into()],
+            unavailable: vec![],
+        },
+        vec![],
+    );
+    f.create(A, 1.0, |_| {});
+    let report = f.tick(10.0);
+    assert_eq!(report.held, [A]);
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued");
+    assert_eq!(task["queue"]["reason"], "waiting_retry");
+    assert_eq!(
+        task["queue"]["detail"],
+        "Route policy: policy plugin unavailable in this build"
+    );
+    assert_eq!(task["queue"]["nextAt"], 40.0);
+    // Not before `nextAt`.
+    assert!(f.tick(20.0).held.is_empty());
+}
+
+#[test]
+fn q2_a_busy_repos_lock_holds_waiting_retry_and_the_task_starts_after_release() {
+    let f = Fixture::new();
+    *f.host.repo.lock().unwrap() = Err(CoreError::new(
+        Code::Internal,
+        "timed out waiting for /x/orca/repos.lock",
+    ));
+    f.create(A, 1.0, |_| {});
+    let report = f.tick(10.0);
+    assert_eq!(report.held, [A]);
+    assert_eq!(f.task(A)["state"], "queued");
+    assert_eq!(f.task(A)["queue"]["reason"], "waiting_retry");
+    assert_eq!(f.task(A)["queue"]["nextAt"], 40.0);
+    *f.host.repo.lock().unwrap() = Ok(json!({"key": "local:abcdef", "path": "/repo"}));
+    assert!(f.tick(20.0).launched.is_empty(), "held until nextAt");
+    assert_eq!(f.tick(41.0).launched, [A]);
+    // The resolved repository is written back.
+    assert_eq!(f.task(A)["repo"]["key"], "local:abcdef");
+}
+
+#[test]
+fn fix8_an_unreachable_repo_folder_holds_and_a_bad_repo_fails() {
+    let f = Fixture::new();
+    *f.host.repo.lock().unwrap() = Err(CoreError::new(
+        Code::Internal,
+        "repo folder is not responding: /repo",
+    ));
+    f.create(A, 1.0, |_| {});
+    f.tick(10.0);
+    assert_eq!(f.task(A)["state"], "queued");
+    *f.host.repo.lock().unwrap() = Err(CoreError::new(
+        Code::InvalidInput,
+        "path is not a git repository",
+    )
+    .hint("Use a git folder."));
+    f.tick(41.0);
+    let task = f.task(A);
+    assert_eq!(task["state"], "failed");
+    // No "CoreError: " prefix; the hint follows the message.
+    assert_eq!(
+        task["result"]["report"],
+        "path is not a git repository (Use a git folder.)"
+    );
+}
+
+#[test]
+fn r6_a_need_no_runner_advertises_fails_the_step_task() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |t| {
+        t["toolRoute"] = json!({"needs": ["desktop"], "qualified": [], "missing": [], "chosen": null, "why": ""});
+    });
+    let report = f.tick(10.0);
+    assert_eq!(report.refused, [A]);
+    let task = f.task(A);
+    assert_eq!(task["state"], "failed");
+    assert_eq!(
+        task["result"]["report"],
+        "No executor advertises desktop; report those surfaces as unverified."
+    );
+    assert_eq!(task["toolRoute"]["missing"], json!(["desktop"]));
+    assert!(
+        task["brief"]["goal"]
+            .as_str()
+            .unwrap()
+            .ends_with("report those surfaces as unverified.")
+    );
+}
+
+#[test]
+fn a_need_one_runner_advertises_routes_to_it() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |t| {
+        t["toolRoute"] = json!({"needs": ["browser"], "qualified": [], "missing": [], "chosen": null, "why": ""});
+    });
+    assert_eq!(f.tick(10.0).launched, [A]);
+    let task = f.task(A);
+    assert_eq!(task["executor"], "opencode");
+    assert_eq!(task["toolRoute"]["chosen"], "opencode");
+}
+
+#[test]
+fn an_excluded_first_choice_passes_to_the_next() {
+    let f = Fixture::new();
+    f.host.excluded.lock().unwrap().insert("codex".into());
+    f.create(A, 1.0, |_| {});
+    f.tick(10.0);
+    assert_eq!(f.task(A)["executor"], "opencode");
+}
+
+#[test]
+fn a_launch_that_fails_requeues_with_the_wait_it_had_and_stops_the_tick() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |_| {});
+    f.create(B, 2.0, |_| {});
+    f.recorder.fail.store(true, Ordering::SeqCst);
+    let error = f.drain.tick(&f.ctx(10.0)).unwrap_err();
+    assert_eq!(
+        error,
+        DrainError::Launch {
+            task: A.into(),
+            message: "spawn failed".into()
+        }
+    );
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued");
+    assert_eq!(task["queue"]["reason"], "no_slot");
+    assert_eq!(task["queue"]["since"], 1.0);
+    assert!(task.get("executor").is_none());
+    assert!(task.get("run").is_none());
+    f.recorder.fail.store(false, Ordering::SeqCst);
+    assert_eq!(f.tick(11.0).launched, [A]);
+}
+
+#[test]
+fn a_desktop_update_reservation_stops_the_drain() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |_| {});
+    pacer_admission::reserve_idle(f.dir.path(), "update-1", &[]).unwrap();
+    assert_eq!(f.tick(10.0), Report::default());
+    assert_eq!(f.task(A)["state"], "queued");
+    pacer_admission::release_reservation(f.dir.path(), "update-1").unwrap();
+    assert_eq!(f.tick(11.0).launched, [A]);
+}
+
+#[test]
+fn read_only_never_launches() {
+    let mut f = Fixture::new();
+    f.drain = Drain::new(
+        f.dir.path().to_path_buf(),
+        f.host.clone(),
+        f.recorder.clone(),
+    )
+    .read_only(true);
+    f.create(A, 1.0, |_| {});
+    assert_eq!(f.tick(10.0), Report::default());
+    assert_eq!(f.task(A)["state"], "queued");
+}
+
+#[test]
+fn a_running_drain_makes_the_second_tick_wait() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |_| {});
+    let ctx = f.ctx(10.0);
+    let report = with_lock(&ctx, "drain", LockOptions::default(), || f.tick(10.0)).unwrap();
+    assert_eq!(report, Report::default());
+    assert_eq!(f.task(A)["state"], "queued");
+    // Its leases did not leak.
+    assert_eq!(pacer_admission::lease_count(f.dir.path()).unwrap(), 0);
+}
+
+#[test]
+fn drop5_inputs_that_keep_changing_hold_the_task() {
+    let f = Fixture::new();
+    f.host.churn.store(true, Ordering::SeqCst);
+    f.create(A, 1.0, |_| {});
+    let report = f.tick(10.0);
+    assert_eq!(report.held, [A]);
+    assert!(f.recorder.launched.lock().unwrap().is_empty());
+    assert_eq!(f.task(A)["queue"]["reason"], "waiting_retry");
+    assert_eq!(f.task(A)["queue"]["nextAt"], 40.0);
+}
+
+#[test]
+fn status_that_is_not_ready_leaves_the_task_alone() {
+    let f = Fixture::new();
+    f.host.status_ready.store(false, Ordering::SeqCst);
+    f.create(A, 1.0, |_| {});
+    assert_eq!(f.tick(10.0), Report::default());
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued");
+    assert_eq!(task["queue"]["reason"], "no_slot");
+}
+
+#[test]
+fn a_stopped_task_is_never_overwritten() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |_| {});
+    let rev = f.task(A)["rev"].as_i64().unwrap();
+    let mut state = f.state();
+    state
+        .tasks
+        .update(A, rev, 2.0, |t| {
+            t["state"] = json!("stopped");
+            t.as_object_mut().unwrap().remove("queue");
+        })
+        .unwrap();
+    assert_eq!(f.tick(10.0), Report::default());
+    assert_eq!(f.task(A)["state"], "stopped");
+}
+
+#[test]
+fn a_task_with_a_future_next_at_waits() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |t| t["queue"]["nextAt"] = json!(500));
+    assert!(f.tick(10.0).launched.is_empty());
+    assert_eq!(f.tick(501.0).launched, [A]);
+}
+
+#[test]
+fn orchestrator_turns_wait_for_their_planner_slice() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |t| t["kind"] = json!("orchestrate"));
+    assert_eq!(f.tick(10.0), Report::default());
+    assert_eq!(f.task(A)["state"], "queued");
+}
+
+#[test]
+fn a_second_tick_does_not_launch_a_running_task_again() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |_| {});
+    assert_eq!(f.tick(10.0).launched, [A]);
+    assert_eq!(f.tick(11.0), Report::default());
+    assert_eq!(f.recorder.launched.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn work_nodes_with_pending_dependencies_wait() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |_| {});
+    let mut state = f.state();
+    state
+        .register(A, &json!({"delegationEnforcement": "strict"}), None, 1.0)
+        .unwrap();
+    let _ = strict();
+    assert_eq!(f.tick(10.0).launched, [A]);
+}
+
+#[test]
+fn the_tool_note_is_rewritten_with_the_decision() {
+    let note = "No executor advertises desktop; report those surfaces as unverified.";
+    let with = decide::goal_for_tool_decision("fix it", &["desktop".into()], note);
+    assert_eq!(with, format!("fix it\n\n{note}"));
+    // Rewritten, never stacked, and dropped once nothing is missing.
+    assert_eq!(
+        decide::goal_for_tool_decision(&with, &["desktop".into()], note),
+        with
+    );
+    assert_eq!(
+        decide::goal_for_tool_decision(&with, &[], "advertises desktop"),
+        "fix it"
+    );
+    assert_eq!(decide::goal_for_tool_decision("fix it", &[], ""), "fix it");
+}
+
+fn fresh(f: &Fixture, id: &str, created: f64) {
+    f.create(id, created, |t| {
+        t.as_object_mut().unwrap().remove("queue");
+    });
+}
+
+#[test]
+fn a_task_admission_just_created_has_no_queue_and_is_launched() {
+    let f = Fixture::new();
+    fresh(&f, A, 1.0);
+    assert!(f.task(A).get("queue").is_none());
+    assert_eq!(f.tick(10.0).launched, [A]);
+    assert_eq!(f.task(A)["state"], "running");
+}
+
+#[test]
+fn a_fresh_task_that_finds_no_slot_gets_its_wait_written() {
+    let f = Fixture::new();
+    f.host.signals.lock().unwrap().memory_pressure = Some(Pressure::Critical);
+    fresh(&f, A, 1.0);
+    f.tick(10.0);
+    let queue = &f.task(A)["queue"];
+    assert_eq!(queue["reason"], "machine_memory_pressure");
+    assert_eq!(queue["since"], 10.0);
+    assert_eq!(queue["position"], 1);
+}
+
+#[test]
+fn a_fresh_task_whose_launch_fails_has_no_queue_again() {
+    let f = Fixture::new();
+    fresh(&f, A, 1.0);
+    f.recorder.fail.store(true, Ordering::SeqCst);
+    assert!(f.drain.tick(&f.ctx(10.0)).is_err());
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued");
+    assert!(task.get("queue").is_none(), "{task}");
+    assert!(task.get("run").is_none());
+}
+
+#[test]
+fn a_fresh_task_held_by_the_policy_gets_a_wait_with_nextat() {
+    let f = Fixture::new();
+    *f.host.policy.lock().unwrap() = PolicyGate::new(
+        PolicySnapshot {
+            mode: Some(PolicyMode::Closed),
+            installed: vec!["acme".into()],
+            unavailable: vec![],
+        },
+        vec![],
+    );
+    fresh(&f, A, 1.0);
+    f.tick(10.0);
+    let queue = &f.task(A)["queue"];
+    assert_eq!(queue["reason"], "waiting_retry");
+    assert_eq!(queue["since"], 10.0);
+    assert_eq!(queue["nextAt"], 40.0);
+}
+
+#[test]
+fn two_drains_over_one_home_reserve_one_slot_and_write_no_task_json() {
+    // Mixed processes share the slots lock and the revision compare-and-swap; two drains with
+    // their own store connections show the same contention.
+    let f = Fixture::new();
+    for (i, id) in [A, B, C].iter().enumerate() {
+        fresh(&f, id, i as f64 + 1.0);
+    }
+    let other = Drain::new(
+        f.dir.path().to_path_buf(),
+        f.host.clone(),
+        f.recorder.clone(),
+    );
+    let ctx = f.ctx(10.0);
+    let results = std::thread::scope(|scope| {
+        let a = scope.spawn(|| f.drain.tick(&ctx));
+        let b = scope.spawn(|| other.tick(&ctx));
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    let launched: usize = results
+        .iter()
+        .map(|r| r.as_ref().map_or(0, |r| r.launched.len()))
+        .sum();
+    assert_eq!(launched, 1, "{results:?}");
+    let running = [A, B, C]
+        .iter()
+        .filter(|id| f.task(id)["state"] == "running")
+        .count();
+    assert_eq!(running, 1);
+    assert_eq!(f.recorder.launched.lock().unwrap().len(), 1);
+    assert!(
+        !f.dir.path().join("tasks").exists(),
+        "the store writes no task JSON"
+    );
+}

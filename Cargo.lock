@@ -1667,6 +1667,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-decisions"
+version = "0.1.0"
+dependencies = [
+ "icu_collator",
+ "regex",
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
 name = "pacer-desktop-capture"
 version = "0.0.0"
 dependencies = [
@@ -1735,8 +1748,11 @@ dependencies = [
  "pacer-dispatch",
  "pacer-engine",
  "pacer-foundation",
+ "pacer-js-json",
  "pacer-lifecycle",
  "pacer-repos",
+ "pacer-routing",
+ "pacer-status",
  "pacer-store",
  "rusqlite",
  "ryu-js",
@@ -1841,19 +1857,20 @@ dependencies = [
 name = "pacer-lifecycle"
 version = "0.1.0"
 dependencies = [
- "icu_collator",
+ "pacer-decisions",
  "pacer-foundation",
  "pacer-js-json",
  "pacer-repos",
  "pacer-store",
+ "pacer-task-files",
  "regex",
  "rusqlite",
  "ryu-js",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
- "url",
 ]
 
 [[package]]
@@ -2193,6 +2210,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-routing"
+version = "0.0.0"
+dependencies = [
+ "pacer-config",
+ "pacer-engine",
+ "pacer-foundation",
+ "pacer-js-json",
+ "pacer-store",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "pacer-runner"
+version = "0.0.0"
+dependencies = [
+ "pacer-admission",
+ "pacer-config",
+ "pacer-engine",
+ "pacer-foundation",
+ "pacer-lifecycle",
+ "pacer-routing",
+ "pacer-store",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "pacer-runtime"
 version = "0.0.0"
 dependencies = [
@@ -2244,6 +2295,7 @@ dependencies = [
  "pacer-dispatch-ops",
  "pacer-engine",
  "pacer-foundation",
+ "pacer-hooks",
  "pacer-install",
  "pacer-issues",
  "pacer-lifecycle",
@@ -2257,6 +2309,8 @@ dependencies = [
  "pacer-plugin-ops",
  "pacer-plugin-runtime",
  "pacer-read-model",
+ "pacer-routing",
+ "pacer-runner",
  "pacer-runtime",
  "pacer-session-ops",
  "pacer-sessions",
@@ -2402,6 +2456,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-task-files"
+version = "0.1.0"
+dependencies = [
+ "pacer-foundation",
+ "pacer-repos",
+ "pacer-store",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "pacer-task-ops"
 version = "0.0.0"
 dependencies = [
@@ -2416,6 +2485,7 @@ dependencies = [
  "pacer-lifecycle",
  "pacer-read-model",
  "pacer-repos",
+ "pacer-routing",
  "pacer-session-ops",
  "pacer-sessions",
  "pacer-store",

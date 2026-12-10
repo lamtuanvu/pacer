@@ -7,6 +7,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+pacer-decisions = { path = "../decisions" }
+pacer-task-files = { path = "../task-files" }
 pacer-store = { path = "../store" }
 pacer-foundation = { path = "../foundation" }
 pacer-repos = { path = "../repos" }
@@ -17,8 +19,7 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value", "float_roundtrip"] }
 thiserror.workspace = true
 regex = "1"
-url = "2"
-icu_collator = { version = "=2.4.0", features = ["unstable"] }
+sha2 = "0.10"
 
 [[bin]]
 name = "task_diff_probe"

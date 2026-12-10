@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use pacer_lifecycle::{AdmissionState, DrainRoute, PreparedAdmission};
+use pacer_lifecycle::{AdmissionState, PreparedAdmission};
 use serde_json::{Value, json};
 fn task(id: &str) -> Value {
     json!({"id":id,"rev":1,"brief":{"repo":"/repo","goal":"work"},"state":"queued","createdAt":1,"attempts":[],"timeoutS":60,"requestedExecutor":null})
@@ -92,49 +92,8 @@ fn prepared_receipt_is_single_use_and_directory_identity_is_rechecked() {
     assert_eq!(effects, 0);
 }
 #[test]
-fn explicit_drain_reserves_before_launch_and_restores_failed_launch() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut state = AdmissionState::open(dir.path()).unwrap();
-    for id in ["t-20261102-000000-0001", "t-20261102-000000-0002"] {
-        let mut t = task(id);
-        t["queue"] = json!({"reason":"paused","since":1,"position":1});
-        state.create(&t, None, None, 1.0).unwrap();
-    }
-    let route = || DrainRoute::local("codex", 1);
-    let launched = state
-        .drain(2.0, false, |_| Ok(vec![route()]), |_| Ok(Some(42)))
-        .unwrap();
-    assert_eq!(launched.len(), 1);
-    assert_eq!(
-        state.read(&launched[0]).unwrap().unwrap()["state"],
-        "running"
-    );
-    let waiting = "t-20261102-000000-0002";
-    assert_eq!(
-        state.read(waiting).unwrap().unwrap()["queue"]["reason"],
-        "paused"
-    );
-    state
-        .tasks
-        .update(&launched[0], 3, 3.0, |t| t["state"] = json!("done"))
-        .unwrap();
-    assert!(
-        state
-            .drain(
-                4.0,
-                false,
-                |_| Ok(vec![route()]),
-                |_| Err(pacer_lifecycle::AdmissionError("spawn failed".into()))
-            )
-            .is_err()
-    );
-    assert_eq!(state.read(waiting).unwrap().unwrap()["state"], "queued");
-}
-#[test]
 fn current_strategy_models_aliases_projects_and_policy_guards_are_rechecked() {
-    use pacer_lifecycle::{
-        AdmissionError, RouteAdmission, resolve_runner, validate_current, validate_strategy_input,
-    };
+    use pacer_lifecycle::{resolve_runner, validate_current, validate_strategy_input};
     let strategy = json!({"providers":{"codex":{},"claude-code":{}},"planner":{"agent":"claude-code","account":"main"},"accounts":{"main":{"name":"main","kind":"claude"},"default":{"name":"default","kind":"codex"}},"runners":{"codex":{"id":"codex","agent":"codex","account":"default","host":null,"enabled":true,"models":[{"id":"model","tier":"frontier","tools":true,"context":200}]},"claude-code":{"id":"claude-code","agent":"claude-code","account":"main","host":null}},"runnerAliases":{"fast":"codex"}});
     assert_eq!(
         resolve_runner(&strategy, "codex#default@local").unwrap()["id"],
@@ -157,32 +116,8 @@ fn current_strategy_models_aliases_projects_and_policy_guards_are_rechecked() {
     assert!(validate_strategy_input(&strategy, &input, true)[0].contains("planner"));
     input["dispatch"]["allowDelegation"] = json!(true);
     assert!(validate_strategy_input(&strategy, &input, true).is_empty());
-    let dir = tempfile::tempdir().unwrap();
-    let mut state = AdmissionState::open(dir.path()).unwrap();
-    let mut queued = task("t-20261102-000000-0001");
-    queued["queue"] = json!({"reason":"no_slot","since":1,"position":1});
-    state.create(&queued, None, None, 1.0).unwrap();
-    let launched = state
-        .drain_admitted(
-            2.0,
-            false,
-            |_| {
-                Ok(RouteAdmission {
-                    routes: vec![DrainRoute::local("codex", 1)],
-                    project_limited: false,
-                    excluded_detail: String::new(),
-                    revalidate: Box::new(|_, _| Err(AdmissionError::conflict("project changed"))),
-                })
-            },
-            |_| panic!("stale admission launched"),
-        )
-        .unwrap();
-    assert!(launched.is_empty());
-    assert_eq!(
-        state.read(queued["id"].as_str().unwrap()).unwrap().unwrap()["state"],
-        "queued"
-    );
 }
+
 #[test]
 fn cancellation_and_deadlines_prevent_effects() {
     use pacer_lifecycle::AdmissionLifetime;
@@ -220,76 +155,12 @@ fn cancellation_and_deadlines_prevent_effects() {
     assert!(expired.check().is_err());
 }
 #[test]
-fn drain_honors_priority_dependencies_expiry_retry_pause_and_project_filter() {
-    use pacer_lifecycle::RouteAdmission;
-    let dir = tempfile::tempdir().unwrap();
-    let mut state = AdmissionState::open(dir.path()).unwrap();
-    for (suffix, priority) in [(1, 0), (2, 10), (3, 20), (4, 30)] {
-        let mut t = task(&format!("t-20261102-000000-{suffix:04}"));
-        t["queue"] = json!({"reason":"no_slot","since":1,"position":1});
-        if suffix == 3 {
-            t["queue"]["nextAt"] = json!(10);
-        }
-        state
-            .create(
-                &t,
-                Some(&json!({"priority":priority,"expiresAt":if suffix==4 {1}else{100}})),
-                None,
-                1.0,
-            )
-            .unwrap();
-    }
-    assert!(
-        state
-            .drain(
-                2.0,
-                true,
-                |_| panic!("paused policy"),
-                |_| panic!("paused launch")
-            )
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(
-        state.read("t-20261102-000000-0004").unwrap().unwrap()["state"],
-        "failed"
-    );
-    let launched = state
-        .drain(
-            2.0,
-            false,
-            |_| Ok(vec![DrainRoute::local("codex", 1)]),
-            |_| Ok(None),
-        )
-        .unwrap();
-    assert_eq!(launched, ["t-20261102-000000-0002"]);
-    state
-        .drain_admitted(
-            3.0,
-            false,
-            |_| {
-                Ok(RouteAdmission {
-                    routes: vec![],
-                    project_limited: true,
-                    excluded_detail: "refused".into(),
-                    revalidate: Box::new(|_, _| Ok(())),
-                })
-            },
-            |_| panic!("project denied launch"),
-        )
-        .unwrap();
-    assert_eq!(
-        state.read("t-20261102-000000-0001").unwrap().unwrap()["state"],
-        "limit"
-    );
-}
-#[test]
 fn admission_lock_artifacts_are_private() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let mut state = AdmissionState::open(dir.path()).unwrap();
     state
-        .drain(2.0, false, |_| Ok(vec![]), |_| Ok(None))
+        .create(&task("t-20261102-000000-0009"), None, None, 1.0)
         .unwrap();
     assert_eq!(
         std::fs::metadata(dir.path().join("orca"))
@@ -433,33 +304,6 @@ fn project_policy_reads_fail_closed_and_references_keep_exact_identity() {
 }
 
 #[test]
-fn read_only_drain_has_no_policy_or_write_effects() {
-    use pacer_lifecycle::DrainOptions;
-    let dir = tempfile::tempdir().unwrap();
-    let mut state = AdmissionState::open(dir.path()).unwrap();
-    let id = "t-20261102-000000-0001";
-    let mut t = task(id);
-    t["queue"] = json!({"reason":"no_slot","since":1,"position":1});
-    state.create(&t, None, None, 1.0).unwrap();
-    assert!(
-        state
-            .drain_with_options(
-                2.0,
-                DrainOptions {
-                    read_only: true,
-                    ..Default::default()
-                },
-                |_| panic!("read-only policy"),
-                |_| panic!("read-only launch")
-            )
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(state.read(id).unwrap().unwrap(), t);
-    assert!(!dir.path().join("orca").exists());
-}
-
-#[test]
 fn receipt_context_tracks_js_serialization_order_and_number_equivalence() {
     let mut receipt = PreparedAdmission::prepare(
         json!({}),
@@ -491,43 +335,6 @@ fn receipt_context_tracks_js_serialization_order_and_number_equivalence() {
     receipt
         .consume(|| Ok(json!({"a":1})), |_| Ok(()), |_| Ok(()))
         .unwrap();
-}
-
-#[test]
-fn queue_project_and_removed_runner_checks_precede_pause_and_policy() {
-    use pacer_lifecycle::{DrainOptions, queue_preflight};
-    let dir = tempfile::tempdir().unwrap();
-    let mut state = AdmissionState::open(dir.path()).unwrap();
-    let id = "t-20261102-000000-0001";
-    let mut record = task(id);
-    record["requestedExecutor"] = json!("removed");
-    record["queue"] = json!({"reason":"paused","since":1,"position":1});
-    state.create(&record, None, None, 1.0).unwrap();
-    let s = json!({"runners":{}});
-    let projects = json!({"version":1,"projects":{}});
-    let repo = json!({"key":"local:abcdef123456"});
-    state
-        .drain_checked(
-            2.0,
-            DrainOptions {
-                paused: true,
-                ..Default::default()
-            },
-            |task| queue_preflight(&s, &projects, &repo, task),
-            |_| panic!("removed runner policy"),
-            |_| panic!("removed runner launch"),
-        )
-        .unwrap();
-    let task = state.read(id).unwrap().unwrap();
-    assert_eq!(task["state"], "failed");
-    assert_eq!(task["result"]["executor"], "removed");
-    let projects = json!({"version":1,"projects":{"local:abcdef123456":{"rev":1,"executors":["codex#old@local"]}}});
-    assert!(
-        queue_preflight(&s, &projects, &repo, &record)
-            .unwrap_err()
-            .0
-            .contains("forbidden")
-    );
 }
 
 #[test]

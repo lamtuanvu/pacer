@@ -22,9 +22,11 @@ use pacer_store::{TaskStore, is_task_id};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
+mod native;
 use super::files_search_ops::providers;
 use super::lifecycle_ops::{invalid, type_name};
 use super::session_context_ops::authorize;
+pub use native::policy_gate;
 
 pub const DELEGATION_OPS: &[&str] = &[
     "task.delegate",
@@ -347,6 +349,23 @@ fn unmanaged(ctx: &Ctx, id: &str) -> Option<bool> {
     work_node_exists(&mut store, id).map(|managed| !managed)
 }
 
+/// What follows the checks the front doors share. With the core on, the request goes to Core;
+/// with it off, the native admission answers (S1.8).
+fn proceed(ctx: &Ctx, op: &str, p: &Map<String, Value>) -> Result<Admission, CoreError> {
+    if !pacer_foundation::core_off::is_off() {
+        return Ok(Admission::Core);
+    }
+    match op {
+        "task.delegate" => native::delegate(ctx, p),
+        "task.retry" => native::retry(ctx, p),
+        "task.retry_all" => native::retry_all(ctx, p),
+        "task.answer" => native::answer(ctx, p),
+        "task.ask" => native::ask(ctx, p),
+        _ => return Ok(Admission::Core),
+    }
+    .map(Admission::Native)
+}
+
 fn retry(ctx: &Ctx, p: &Map<String, Value>) -> Result<Admission, CoreError> {
     if is_executor(ctx) {
         return Err(not_allowed(EXECUTOR_DELEGATE_ERROR));
@@ -355,7 +374,7 @@ fn retry(ctx: &Ctx, p: &Map<String, Value>) -> Result<Admission, CoreError> {
     if !is_task_id(id) && unmanaged(ctx, id) == Some(true) {
         return Err(unknown(id));
     }
-    Ok(Admission::Core)
+    proceed(ctx, "task.retry", p)
 }
 
 /// The reply when no id can name a task; each id is skipped as `task.retry_all` skips it.
@@ -371,7 +390,7 @@ fn retry_all(ctx: &Ctx, p: &Map<String, Value>) -> Result<Admission, CoreError> 
             continue;
         }
         if is_task_id(id) || unmanaged(ctx, id) != Some(true) {
-            return Ok(Admission::Core);
+            return proceed(ctx, "task.retry_all", p);
         }
         skipped.push(json!({"id": id, "reason": format!("unknown task {id}")}));
     }
@@ -384,7 +403,7 @@ fn answer(ctx: &Ctx, p: &Map<String, Value>) -> Result<Admission, CoreError> {
     let id = p["id"].as_str().unwrap_or_default();
     // The handler's managed-work refusal comes before every refusal below.
     if unmanaged(ctx, id) != Some(true) {
-        return Ok(Admission::Core);
+        return proceed(ctx, "task.answer", p);
     }
     if is_executor(ctx) {
         return Err(not_allowed("executors cannot delegate onward"));
@@ -396,7 +415,7 @@ fn answer(ctx: &Ctx, p: &Map<String, Value>) -> Result<Admission, CoreError> {
     if !is_task_id(id) {
         return Err(unknown(id));
     }
-    Ok(Admission::Core)
+    proceed(ctx, "task.answer", p)
 }
 
 /// `requireAskingExecutor`, then `ask` up to its first write.
@@ -414,12 +433,12 @@ fn ask(ctx: &Ctx, p: &Map<String, Value>) -> Result<Admission, CoreError> {
         return Err(invalid("question must contain 1–1000 characters"));
     }
     let Ok(mut store) = TaskStore::open(&ctx.pacer_home) else {
-        return Ok(Admission::Core);
+        return proceed(ctx, "task.ask", p);
     };
     let task = match store.read(id) {
         Ok(Some(task)) => task,
         Ok(None) => return Err(unknown(id)),
-        Err(_) => return Ok(Admission::Core),
+        Err(_) => return proceed(ctx, "task.ask", p),
     };
     if task
         .get("question")
@@ -433,7 +452,7 @@ fn ask(ctx: &Ctx, p: &Map<String, Value>) -> Result<Admission, CoreError> {
     if task.get("state").and_then(Value::as_str) != Some("running") {
         return Err(CoreError::new(Code::Conflict, "task is not running"));
     }
-    Ok(Admission::Core)
+    proceed(ctx, "task.ask", p)
 }
 
 /// Decides one request, once. `Err` is the reply TypeScript would give.
@@ -460,7 +479,8 @@ pub fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<Admission, CoreError
             )));
         }
     };
-    if core_validates(op, shape, p) {
+    // With the core off nothing can take the request, so the native checks answer it all.
+    if !pacer_foundation::core_off::is_off() && core_validates(op, shape, p) {
         return Ok(Admission::Core);
     }
     let issues = params_issues(shape, p);
@@ -473,7 +493,7 @@ pub fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<Admission, CoreError
         "task.answer" => answer(ctx, p),
         "task.ask" => ask(ctx, p),
         _ if is_executor(ctx) => Err(not_allowed(EXECUTOR_DELEGATE_ERROR)),
-        _ => Ok(Admission::Core),
+        _ => proceed(ctx, op, p),
     }
 }
 

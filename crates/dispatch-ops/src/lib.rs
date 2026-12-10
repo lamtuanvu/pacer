@@ -2,6 +2,7 @@
 pub mod dependency_writes;
 pub mod dispatch_ops;
 pub mod enforcement_ops;
+pub mod guards;
 pub mod insights_ops;
 pub mod learning_ops;
 pub mod lifecycle_ops;

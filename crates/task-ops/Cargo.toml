@@ -16,6 +16,7 @@ pacer-config-ops = { path = "../config-ops" }
 pacer-dispatch-ops = { path = "../dispatch-ops" }
 pacer-engine = { path = "../engine" }
 pacer-repos = { path = "../repos" }
+pacer-routing = { path = "../routing" }
 pacer-store = { path = "../store" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-read-model = { path = "../read-model" }

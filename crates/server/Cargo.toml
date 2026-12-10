@@ -27,10 +27,13 @@ pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-plugin-host = { path = "../plugin-host" }
 pacer-plugin-runtime = { path = "../plugin-runtime" }
 pacer-status = { path = "../status" }
+pacer-routing = { path = "../routing" }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 pacer-config = { path = "../config" }
 pacer-engine = { path = "../engine" }
 pacer-lifecycle = { path = "../lifecycle" }
+pacer-hooks = { path = "../hooks" }
+rusqlite = { version = "0.41", features = ["bundled"] }
 pacer-store = { path = "../store" }
 pacer-read-model = { path = "../read-model" }
 pacer-sessions = { path = "../sessions" }
@@ -46,6 +49,7 @@ pacer-agent-connect = { path = "../agent-connect" }
 pacer-planners = { path = "../planners" }
 pacer-update = { path = "../update" }
 pacer-runtime = { path = "../runtime" }
+pacer-runner = { path = "../runner" }
 pacer-assistant-ops = { path = "../assistant-ops" }
 pacer-workflow = { path = "../workflow" }
 pacer-machine-ops = { path = "../machine-ops" }
@@ -85,7 +89,6 @@ socket2 = { version = "0.6", features = ["all"] }
 [dev-dependencies]
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
-rusqlite = { version = "0.41", features = ["bundled"] }
 
 [lints]
 workspace = true
