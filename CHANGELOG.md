@@ -31,6 +31,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - Plugin tools: one of the four shared tool-call slots is kept for a plugin with no call running, so two plugins whose calls hang no longer hold up a third plugin's tools until they time out.
 - Plugins: a link in the plugins folder that points nowhere is still skipped, but one that cannot be followed for another reason (no permission, a loop, a disk error) is listed as refused with "plugin folder cannot be read: <code>" instead of disappearing without a reason.
 - Plugin tools: strings in a tool input schema's `enum`, `const`, `default`, `examples` and `$comment` values reach agents as one clean line, like its titles and descriptions, and a plugin whose input schema has a property name (or any key) with a control character is refused when its manifest is read ("inputSchema property names have no control characters"), on the TypeScript and native hosts.
+- Design canvas on a phone: the "Board i of N" position is announced only when the person pans or changes the board in the middle, not once right after **Fit**, whose own message already speaks.
 
 
 ## [0.25.0] - 2026-12-10

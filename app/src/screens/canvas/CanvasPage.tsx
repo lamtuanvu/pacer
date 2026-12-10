@@ -444,9 +444,17 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const pct = Math.round(pan.view.k * 100);
   // On a phone a row too wide for the stage pans sideways: the next board peeks in, the edges fade and a chip says where it is.
   const sideways = narrow && stageShown ? phoneSideways([...laidOut, ...slots], { x: pan.view.x, y: pan.view.y, zoom: pan.view.k }, { w: stageSize.width, h: stageSize.height }) : null;
-  // Said when the board in the middle changes, never while panning between the same two.
+  // Said when the person pans or changes the board in the middle, never while panning between the same two. When the chip
+  // first appears, or after a Fit, nothing is said: the Fit message already speaks, and the chip shows where it is.
   const [boardNote, setBoardNote] = useState("");
-  useEffect(() => { setBoardNote(sideways ? `Board ${sideways.index} of ${sideways.count}` : ""); }, [sideways?.index, sideways?.count, !!sideways]);
+  const lastBoard = useRef<{ key: string; fits: number } | null>(null);
+  useEffect(() => {
+    if (!sideways) { lastBoard.current = null; setBoardNote(""); return; }
+    const key = `${sideways.index}/${sideways.count}`, last = lastBoard.current;
+    lastBoard.current = { key, fits: pan.fits };
+    if (!last || last.fits !== pan.fits) setBoardNote("");
+    else if (last.key !== key) setBoardNote(`Board ${sideways.index} of ${sideways.count}`);
+  }, [sideways?.index, sideways?.count, !!sideways, pan.fits]);
   const incoming = boards.filter(b => b.incoming).length;
   const incomingFromTasks = boards.every(b => !b.incoming || b.view.startsWith("task:"));
   const brokenViews = (state?.views ?? []).filter(v => v.view !== "base" && v.indexError);

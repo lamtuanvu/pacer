@@ -33,6 +33,8 @@ export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt,
   const [view, setView] = useState<BoardView>({ x: 0, y: 0, k: 1 });
   const [dragging, setDragging] = useState(false);
   const [announce, setAnnounce] = useState("");
+  /** How many times the person asked for a fit, so a caller can tell a fit's change of view from a pan's. */
+  const [fits, setFits] = useState(0);
 
   const size = (): PanZoomSize => {
     const r = viewport.current?.getBoundingClientRect?.();
@@ -41,7 +43,7 @@ export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt,
   const act = (a: BoardKeyAction | null) => {
     if (!a) return;
     if (a.type === "pan") { setView(v => panBy(v, a.dx, a.dy)); return; }
-    if (a.type === "fit") { setView(fit(size())); setAnnounce(fitMessage); return; }
+    if (a.type === "fit") { setView(fit(size())); setAnnounce(fitMessage); setFits(n => n + 1); return; }
     const s = size();
     setView(v => {
       const next = zoom(v, a.factor, s.width / 2, s.height / 2);
@@ -101,7 +103,7 @@ export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt,
     setView(v => zoom(v, e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, e.clientX - (r?.left ?? 0), e.clientY - (r?.top ?? 0)));
   };
   return {
-    view, setView, dragging, announce, setAnnounce, size, act,
+    view, setView, dragging, announce, setAnnounce, size, act, fits,
     handlers: { onKeyDown, onPointerDown, onPointerMove, onPointerUp: endDrag, onPointerCancel: endDrag, onWheel, onClickCapture },
   };
 }
