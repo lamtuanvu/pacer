@@ -73,6 +73,11 @@ export interface Session {
   nativeForwardOps?: string;
   /** The sandbox uses the login Keychain instead of the `security` stub; `down` deletes its identity items. */
   realKeychain?: true;
+  /**
+   * Real agents run with a sandbox HOME (`agent-home/`), so their config folders resolve inside the sandbox, and
+   * the `security` stub forwards only Claude Code's subscription sign-in to the login Keychain. macOS only.
+   */
+  realAgents?: true;
   stopped?: boolean;
   desktopPid?: number;
   desktopExecutable?: string;
@@ -157,12 +162,35 @@ export const SANDBOX_PASSTHROUGH = ["PACER_THEME", "PACER_COLOR", "PACER_ASCII",
  * env.sh never exports it: a shell that sources env.sh keeps its own identity, which stays outside.
  */
 export const SANDBOX_MARK = "PACER_LIVE_SANDBOX";
+/** A `--real-agents` sandbox's agent HOME. Every agent config folder (`.claude`, `.codex`, `.cursor`, XDG) resolves inside it. */
+export const agentHome = (root: string) => join(root, "agent-home");
+/**
+ * Inherited settings a `--real-agents` sandbox drops: they would point an agent at a real config folder, or make
+ * Claude Code authenticate with an API key or a cloud provider (paid) instead of the forwarded subscription sign-in.
+ */
+export const REAL_AGENT_DROPPED_ENV = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "CURSOR_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT",
+  "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "GIT_CONFIG_GLOBAL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+  "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
+function realAgentEnv(root: string): Record<string, string> {
+  const home = agentHome(root);
+  return {
+    HOME: home,
+    CODEX_HOME: join(home, ".codex"),
+    XDG_CONFIG_HOME: join(home, ".config"),
+    XDG_DATA_HOME: join(home, ".local/share"),
+    XDG_STATE_HOME: join(home, ".local/state"),
+    XDG_CACHE_HOME: join(home, ".cache"),
+    // An agent CLI must not update itself from inside a sandbox (no downloads).
+    DISABLE_AUTOUPDATER: "1",
+  };
+}
 export function sandboxEnv(session: Session, inherited = process.env): NodeJS.ProcessEnv {
   // The sandbox sets every PACER_* value it needs. Other inherited ones, such as an executor's
   // PACER_ROLE, task id, work grant or tokens, would make the sandbox act as that session, so they
   // are dropped unless they are display or diagnostic settings. PACER (no underscore, e.g. PACER=off)
   // is policy rather than identity and is intentionally kept.
-  const outside = Object.fromEntries(Object.entries(inherited).filter(([key]) => (!key.startsWith("PACER_") || SANDBOX_PASSTHROUGH.includes(key)) && !(session.waitingFixture && ["CODEX_THREAD_ID", "CODEX_SANDBOX"].includes(key))));
+  const outside = Object.fromEntries(Object.entries(inherited).filter(([key]) => (!key.startsWith("PACER_") || SANDBOX_PASSTHROUGH.includes(key)) && !(session.waitingFixture && ["CODEX_THREAD_ID", "CODEX_SANDBOX"].includes(key))
+    && !(session.realAgents && REAL_AGENT_DROPPED_ENV.includes(key))));
   return {
     ...outside,
     ...(session.frontDoor === "rust" ? { PACER_CORE_ARGV: JSON.stringify([process.execPath, join(checkout, session.coreFixture ? `test/fixtures/${session.coreFixture}` : "src/cli.ts")]) } : {}),
@@ -193,6 +221,7 @@ export function sandboxEnv(session: Session, inherited = process.env): NodeJS.Pr
       XDG_CONFIG_HOME: join(session.root, "home/.config"),
       XDG_DATA_HOME: join(session.root, "home/.local/share"),
     } : {}),
+    ...(session.realAgents ? realAgentEnv(session.root) : {}),
   };
 }
 export function shellQuote(value: string): string {
@@ -201,8 +230,9 @@ export function shellQuote(value: string): string {
 export function environmentScript(session: Session): string {
   const env = sandboxEnv(session);
   return ["PATH", "PACER_BIN", "PACER_HOME", "PACER_PORT", "PACER_BACKEND", "PACER_NO_UPDATE_CHECK", "PACER_LIVE_HARNESS", "PACER_LOGIN_ENV", "PACER_ORCA_USER_DATA", ...(session.frontDoor === "rust" ? ["PACER_CORE_ARGV"] : []),
-    ...(session.nativeForwardOps ? ["PACER_FORWARD_OPS"] : []), ...(session.nativePluginHost ? ["PACER_NATIVE_PLUGIN_HOST"] : []), ...(session.localModelPorts ? ["PACER_TEST_LOCAL_SERVER_PORTS"] : []), ...(session.seed ? ["HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] : [])]
-    .map(key => `export ${key}=${shellQuote(env[key]!)}`).join("\n") + "\n";
+    ...(session.nativeForwardOps ? ["PACER_FORWARD_OPS"] : []), ...(session.nativePluginHost ? ["PACER_NATIVE_PLUGIN_HOST"] : []), ...(session.localModelPorts ? ["PACER_TEST_LOCAL_SERVER_PORTS"] : []), ...(session.seed ? ["HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] : []),
+    ...(session.realAgents ? Object.keys(realAgentEnv(session.root)) : [])]
+    .map(key => `export ${key}=${shellQuote(env[key]!)}`).join("\n") + "\n" + (session.realAgents ? `unset ${REAL_AGENT_DROPPED_ENV.filter(key => !(key in realAgentEnv(session.root))).join(" ")}\n` : "");
 }
 async function reservePort(): Promise<number> {
   const server = createServer();
@@ -335,6 +365,45 @@ export function launch(session: Session, argv: string[], logName: string, overri
     return child.pid;
   } finally { closeSync(log); }
 }
+/** `--real-agents` needs the macOS login Keychain and an unseeded sandbox that does not already use the real Keychain. */
+export function validateRealAgents(realAgents: boolean, others: { seed?: string; realKeychain?: boolean; waitingFixture?: boolean }, platform: NodeJS.Platform = process.platform): void {
+  if (!realAgents) return;
+  if (platform !== "darwin") throw Error("--real-agents needs macOS: elsewhere Claude Code keeps its sign-in in its config folder, which a sandbox must not copy");
+  if (others.seed) throw Error("--real-agents cannot be combined with --seed: seeded sandboxes have no real executors");
+  if (others.realKeychain) throw Error("--real-agents cannot be combined with --real-keychain: it forwards only Claude Code's sign-in");
+  if (others.waitingFixture) throw Error("--real-agents cannot be combined with --waiting-session-fixture");
+}
+/**
+ * The `--real-agents` strategy. The planner cannot also execute, so Codex is the nominal planner and work routes to
+ * Claude Code's default account (`agent-home/.claude`). Strict managed work (dispatch, workflow and design runs) is
+ * certified only for headless launches, and the dispatch ladder ranks only executors with a model tier. Claude Code
+ * learns its remaining capacity from its status line, which no sandbox session runs, so the one ladder step accepts
+ * unmeasured capacity instead of the default steps' headroom checks. No usage reading is invented.
+ */
+export const REAL_AGENTS_STRATEGY = `planner: codex
+accounts:
+  claude-code: {usage: quota, kind: claude}
+  codex: {usage: quota, kind: codex}
+runners:
+  claude-code: {model: sonnet, models: [{id: sonnet, tier: medium}]}
+execution: {launch_mode: headless}
+routing:
+  - default: [claude-code]
+dispatch: {steps: [{id: sandbox-unmeasured, capacity: unknown}]}
+`;
+/**
+ * The agent HOME and a strategy that routes to Claude Code's default account, whose folder is `agent-home/.claude`.
+ * Only sandbox files are written; nothing is copied from the person's real agent folders.
+ */
+export function prepareRealAgents(root: string): void {
+  const home = agentHome(root);
+  for (const dir of ["", ".claude", ".codex", ".config", ".local/share", ".local/state", ".cache"]) mkdirSync(join(home, dir), { recursive: true, mode: 0o700 });
+  // Agents that commit in a task worktree need an identity; the person's ~/.gitconfig is not visible here.
+  atomicWrite(join(home, ".gitconfig"), "[user]\n\tname = Live validation\n\temail = live@example.invalid\n");
+  // A fresh Claude Code folder opens on the first-run theme picker, which an interactive executor never answers.
+  atomicWrite(join(home, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, theme: "dark" }) + "\n");
+  atomicWrite(join(root, "home/strategy.yaml"), REAL_AGENTS_STRATEGY);
+}
 export type NativeFixtures = Pick<Session, "localModelPorts" | "localModelFixture" | "coreFixture" | "nativeForwardOps">;
 export function validateNativeFixtures(fixtures: NativeFixtures, nativeTestOps: boolean, nativeForwardEcho: boolean): void {
   const { localModelPorts, localModelFixture, coreFixture, nativeForwardOps } = fixtures;
@@ -344,8 +413,9 @@ export function validateNativeFixtures(fixtures: NativeFixtures, nativeTestOps: 
   if (coreFixture !== undefined && !(/^[a-z0-9][a-z0-9-]*\.ts$/.test(coreFixture) && existsSync(join(checkout, "test/fixtures", coreFixture)))) throw Error("--core-fixture must name a .ts file in test/fixtures");
   if (nativeForwardOps !== undefined && (nativeForwardEcho || !/^[a-z0-9.*_-]+(,[a-z0-9.*_-]+)*$/i.test(nativeForwardOps))) throw Error("--native-forward-ops must be a comma-separated op list and cannot be combined with --native-forward-echo");
 }
-export async function up(id = `live-${Date.now()}`, template?: string, base = liveRoot, seed?: string, frontDoor?: string, realKeychain = false, nativeTestOps = false, nativeForwardEcho = false, fixtures: NativeFixtures = {}, waitingFixture = false, nativePluginHost = false): Promise<Session> {
+export async function up(id = `live-${Date.now()}`, template?: string, base = liveRoot, seed?: string, frontDoor?: string, realKeychain = false, nativeTestOps = false, nativeForwardEcho = false, fixtures: NativeFixtures = {}, waitingFixture = false, nativePluginHost = false, realAgents = false, platform: NodeJS.Platform = process.platform): Promise<Session> {
   validateSeed(seed);
+  validateRealAgents(realAgents, { seed, realKeychain, waitingFixture }, platform);
   validateFrontDoor(frontDoor);
   if (nativeTestOps && frontDoor !== "rust") throw Error("--native-test-ops requires --front-door rust");
   if (nativeForwardEcho && !nativeTestOps) throw Error("--native-forward-echo requires --native-test-ops");
@@ -361,7 +431,7 @@ export async function up(id = `live-${Date.now()}`, template?: string, base = li
   while (innerPort === port) innerPort = await freePort();
   mkdirSync(base, { recursive: true, mode: 0o700 });
   mkdirSync(root, { mode: 0o700 }); // Refuse existing sessions, including stopped ones.
-  const session: Session = { serviceSource: sourceFingerprint(checkout), id, root, port, innerPort, seed, ...(frontDoor === "rust" ? { frontDoor } : {}), ...(nativeTestOps ? { nativeTestOps: true as const } : {}), ...(waitingFixture ? { waitingFixture: true as const } : {}), ...(nativeForwardEcho ? { nativeForwardEcho: true as const } : {}), ...(nativePluginHost ? { nativePluginHost: true as const } : {}), ...Object.fromEntries(Object.entries(fixtures).filter(([, value]) => value !== undefined)), ...(realKeychain ? { realKeychain: true as const } : {}), pid: 1, createdAt: new Date().toISOString(), tmp: realpathSync(tmpdir()) };
+  const session: Session = { serviceSource: sourceFingerprint(checkout), id, root, port, innerPort, seed, ...(frontDoor === "rust" ? { frontDoor } : {}), ...(nativeTestOps ? { nativeTestOps: true as const } : {}), ...(waitingFixture ? { waitingFixture: true as const } : {}), ...(nativeForwardEcho ? { nativeForwardEcho: true as const } : {}), ...(nativePluginHost ? { nativePluginHost: true as const } : {}), ...Object.fromEntries(Object.entries(fixtures).filter(([, value]) => value !== undefined)), ...(realKeychain ? { realKeychain: true as const } : {}), ...(realAgents ? { realAgents: true as const } : {}), pid: 1, createdAt: new Date().toISOString(), tmp: realpathSync(tmpdir()) };
   try {
     for (const dir of ["home", "bin", "repo", "logs", "evidence", "orca-profile"]) mkdirSync(join(root, dir), { mode: 0o700 });
     if (nativeTestOps) cpSync(join(process.env.CARGO_TARGET_DIR ?? join(checkout, "target"), "debug/pacer"), join(root, "bin/native-pacer"));
@@ -378,6 +448,7 @@ export async function up(id = `live-${Date.now()}`, template?: string, base = li
     installFakeSsh(root);
     // Only sandbox-owned config is created; never copy the user's strategy or credentials.
     atomicWrite(join(root, "home/strategy.yaml"), "planner: claude-code\nproviders:\n  codex: {usage: quota}\nrouting:\n  - default: [codex]\n");
+    if (realAgents) prepareRealAgents(root);
     if (waitingFixture) atomicWrite(join(root, "home/strategy.yaml"), JSON.stringify({ planner: "codex#fixture", accounts: { fixture: { kind: "codex", home: join(root, "home/accounts/fixture"), usage: "quota" } }, runners: { "codex#fixture": {} }, routing: [{ default: ["codex#fixture"] }], messaging: { rules: [{ effect: "allow", relation: "any" }] } }));
     if (seed === "ui") seedUi(root);
     if (seed === "plugin-remove") seedPluginRemove(root);
