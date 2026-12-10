@@ -2,6 +2,133 @@
 
 For full agent control, use [discoverable operations, session/file commands and the surface coverage matrix](agent-control.md).
 
+## Command list
+
+Run `pacer help` for the same list, or `pacer <command> --help` for one command. The list is
+generated from the command table and checked against it in CI.
+
+<!-- BEGIN generated verb list (crates/cli/tests/docs.rs; UPDATE_GOLDEN=1 rewrites it) -->
+**Core loop**
+
+- `status [--line | --json | --hook <planner>]`: budget status (default: text report)
+- `pause <for>`: pause delegation
+- `resume`: resume delegation
+- `route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json] | --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]`: executors pacer would use, in order (default repo: current directory)
+- `project strategy list [--json]`: list repository executor policies
+- `project strategy show --repo <path-or-key> [--json]`: show one repository's executor policy
+- `project strategy set --repo <path-or-key> --executors <id,id> [--json]`: choose the executors for one repository
+- `project strategy remove --repo <path-or-key> [--json]`: use the global strategy for one repository
+- `delegate [--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>] [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force] [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>] [--interactive] [--group <name>]`: create and route a task
+- `wait <task-id> [--timeout <seconds>] [--json]`: wait for a task to settle (default 600, max 3000); exit 2 on timeout
+- `review <task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json]`: record a review
+- `task request-review <task-id> --note <text> [--expect-rev <n>] [--json]`: request a human decision
+- `dismiss <task-id...>`: hide settled tasks
+- `tasks prune [--dry-run] [--json]`: archive old settled tasks
+- `tasks restore <task-id> [--json]`: restore archived artifacts
+- `tasks [<task-id>] [--all] [--json] [--include-run-steps]`: recent tasks; --include-run-steps adds workflow step tasks
+- `stop <task-id> [--json]`: stop a running task
+- `answer <task|question> "<text>" [--note <text>] [--expect-rev <n>] [--json] [--]`: answer a question; resumes the session or retries
+- `send <task> "<message>" [--force] [--json]`: deliver a message into a running interactive lane's live terminal
+- `retry <task-id> [--executor <id>] [--json]`: re-delegate a task's stored brief
+- `clean [--dry-run] [--force] [--json]`: remove worktrees of reviewed or dismissed tasks (branches stay)
+- `report --task <task-id> --outcome done|failed|needs-input|running --summary <text>`: report a delegated task's outcome
+- `report-limit <provider> [--until <unix-seconds>]`: record an executor limit
+- `limits check [--json] | refresh [account] [--json]`: inspect or refresh account usage
+- `use <strategy>`: switch strategy ("default" is strategy.yaml)
+- `strategy list`: list strategies and the active one
+- `strategy show <name>`: show one strategy
+- `strategy preview [--from <name>] [--set <key=value>] [--unset <key>]`: validate a draft and compare its routing; writes nothing
+- `strategy save <name> [--from <name>] [--set <key=value>] [--unset <key>] [--reason <text>] [--overwrite]`: write a strategy from a draft
+- `strategy use <name>`: switch strategy
+- `strategy rm <name>`: delete a strategy that is not active
+- `strategy build [--agent <id>] [--from <name>] [--brief <text>]`: build a strategy with an agent
+- `config get [key] [--json] | set <key> <value> | migrate`: read and change settings
+- `dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]`: select models and manage scoped work
+- `attachment list|upload|remove|download --draft <id> [--file <path>] [--id <id>] [--out <path>] [--json]`: draft attachments
+- `ask "<question>" [--scope dispatch|task:<id>|repo:<path>] [--json] | --type <kind> [--option ...] [--recommend] [--blocks] [--artifact] [--step] [--attempt] "<text>"`: ask the assistant (executors: record one question and stop the task)
+- `dashboard [--plain] [--once [--screen home|review|sessions|settings] [--width N]]`: live interactive terminal dashboard
+
+**Accounts and plugins**
+
+- `account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]`: accounts
+- `runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>`: runners
+- `executor set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>] | models <id> [--default <m>] [--allow <m>:<tier>] [--remove <m>] | block <id> [--for <duration>] [--reason <text>] | unblock <id> | list`: executor settings, models and blocks
+- `plugin list|enable|disable|remove|doctor | settings get|set | ui list | tools [id on|off]`: manage plugins
+- `x <plugin> <command> [args...]`: run a plugin's command; its arguments are passed as typed
+
+**Install and service**
+
+- `install <planner> [--mcp|--no-mcp]`: wire pacer into claude-code, codex, cursor or opencode
+- `uninstall <planner> | --all [--yes] [--binary]`: undo pacer install (restores backups); --all removes everything
+- `init [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]`: set up strategy, service, agents and Orca live panel
+- `setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]`: connect detected agent CLIs
+- `doctor [--json]`: check strategy, CLIs, usage and installed integrations
+- `integrations refresh [--json]`: refresh previously connected agent integrations
+- `update [--check [--json]] [--to <v>] [--base <url>] [--no-restart] [--no-reinstall] [--release-ownership [--force]]`: update binary, refresh integrations, restart the service
+- `service install [--replace] [--release-ownership [--force]] | uninstall [--stop-work] [--yes] | status [--json] | restart | logs [-n N]`: install, remove and inspect the background service
+- `desktop-update status|check|download|restart|cancel|configure|adopt|adopt-cancel --installation <id> [--json] [--revision <n>] [--request-id <id>] [--version <v>] [--auto-download on|off] [--from-service <path> --to-service <path>]`: desktop app updates
+- `open [--print] [--logout] [--browser] [<screen>]`: open the pacer app (requires pacer serve)
+- `self-repair [--base <url>]`: install pacer-core next to pacer
+
+**Sessions and messaging**
+
+- `session start|end|resume|io`: work interactively or stream JSON session I/O
+- `attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]`: attach a terminal to a running task
+- `takeover <task-id> [--no-attach]`: take over a headless run
+- `watch <task-id> [--timeout <seconds>] [--json]`: stream output until settled (default 600, max 3000)
+- `msg hook session|stop|prompt --planner <planner>`: planner message hook
+- `msg send|inbox|log|read|confirm|close|policy`: message other agents
+- `tree <task>`: turn state of a task tree
+- `question escalate <id> --suggested <text> --reason <text> [--expect-rev N] | get <id> | list [--run <id>] [--status open|answered|withdrawn] | convert <task-id> [--json]`: workflow questions
+- `host list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]`: remote hosts
+- `machine show|rename|rotate`: show, rename or rotate this machine's identity
+- `discovery ls|on|off|pair|later|ignore|mute-network|network`: pacer machines on this LAN and whether this one is advertised
+- `mcp [--assistant]`: run the MCP server on stdio
+
+**Workflow and canvas**
+
+- `run show <id> [--json]`: show a run
+- `run list [--status <s>] [--json]`: list runs
+- `run decide <id> ...`: record a run decision
+- `run choose <id> ...`: choose among a run's options
+- `run submit-graph --file <path> --id <run> ...`: submit a run graph
+- `run sync <id> ...`: sync a run's base
+- `run publish <id> ...`: publish a run
+- `run start|graph|answer|stop|retry-orchestrator|cleanup|auto|planner|budget|priority|pause|resume|seen ...`: start and follow runs
+- `step result --json '<JSON object>' | --file <path>`: report a step's result
+- `step artifact <path> --label <text>`: attach an artifact to a step
+- `step skip <id> <step> [--branch <name>]`: skip a step
+- `step retry <id> <step> [--branch <name>]`: retry a step
+- `step result|artifact|skip|retry ...`: report or resolve a workflow step
+- `workflow validate <file>`: check a workflow file
+- `workflow list [--json]`: list workflow files
+- `workflow add <file>`: install a workflow file
+- `workflow validate|add <file> | list`: check, install and list workflow files
+- `canvas list|open|create|show|boards|board get|board set|board remove|findings|check|revisions|restore|export|close|screenshot|set|attach|detach|comments|reply|addressed|resolve|reopen|comment|send|wait`: design canvas projects, boards and comments
+
+**Meta**
+
+- `api list [--json] [--prefix <prefix>] [--search <text>]`: discover protocol v3 operations
+- `api describe <op> [--json]`: describe one operation
+- `api call <op> [--json] [--params <json>] [--params-file <path|->]`: invoke one operation
+- `api --stdio`: JSON-RPC over stdio (send hello with protocol 3 first)
+- `serve [--port <n>]`: local HTTP service (default port 4317)
+- `help [command...]`: print this message, or the help of one command
+- `version`: print the pacer version
+- `statusline`: capture Claude rate limits and print budget status
+- `session-start --planner <p>`: print planner policy and budget context
+- `guard --planner <p>`: guard planner subagent execution
+
+**Retired**
+
+- `bench`: the classifier benchmark was removed and has no replacement
+- `plugin install`: the Orca panel plugin was removed; manage plugins with `pacer plugin list|enable|disable|remove`
+- `plugin update`: the Orca panel plugin was removed; manage plugins with `pacer plugin list|enable|disable|remove`
+- `plugin status`: the Orca panel plugin was removed; manage plugins with `pacer plugin list|enable|disable|remove`
+- `plugin uninstall`: the Orca panel plugin was removed; manage plugins with `pacer plugin list|enable|disable|remove`
+- `orca`: the Orca panel was removed; use `pacer open` for the app, and `pacer tasks` or `pacer status` in a terminal
+<!-- END generated verb list -->
+
 `pacer init` connects detected agents after asking. To connect an agent later,
 use `pacer install <planner>`; it installs the pacer skill and planner policy/hooks. Supported
 planners are claude-code, codex, cursor and opencode. Skills live at
@@ -394,29 +521,12 @@ option. If the binary is inside `PACER_HOME`, removal requires `--binary`.
 `--json` returns `{plan, results}`; prompts and errors use stderr.
 Existing `pacer uninstall <planner>` remains available for a single integration.
 
-## Orca panel plugin
+## Orca panel plugin (removed)
 
-`pacer plugin install|update|status|uninstall` manage pacer's own Orca panel
-(the files under `plugins/orca-panel`, also shipped inside the macOS desktop app
-at `Contents/Resources/orca-panel`). Prefer Settings › Apps in the desktop app;
-these commands are the terminal path.
-
-```sh
-pacer plugin install
-pacer plugin install --approve <fingerprint>
-pacer plugin update
-pacer plugin status
-pacer plugin uninstall
-```
-
-`install` and `update` call the `orca` CLI with argv arrays (no shell). When Orca
-needs approval they exit 3, print what Orca will grant in plain words, and print
-the exact `pacer plugin install --approve <fingerprint>` retry. pacer never
-approves on its own. `uninstall` also cleans leftovers from the pre-0.5.0
-marketplace plugin; it does not remove other Orca plugins.
-
-npm and Homebrew packages do not yet bundle the panel files; from those installs
-use a source checkout or the desktop app.
+`pacer plugin install|update|status|uninstall` and `pacer orca` managed pacer's own
+Orca panel and are retired: each prints `pacer: <command> was retired: <hint>` and
+exits 2. Use the desktop app (`pacer open`) and `pacer tasks` or `pacer status`.
+Plugins in general are managed with `pacer plugin list|enable|disable|remove`.
 
 ## Plugins (unreleased)
 

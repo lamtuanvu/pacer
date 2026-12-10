@@ -3,3 +3,4 @@
 pub mod api;
 pub mod delegation;
 pub mod help;
+pub mod strategy;

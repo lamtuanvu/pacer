@@ -87,7 +87,9 @@ pub fn verb_help(verb: &Verb) -> String {
         }
     }
     let used: Vec<&str> = match verb.path {
-        ["pause"] | ["resume"] | ["api", ..] => vec!["PACER_HOME", "PACER_PORT", "PACER_API"],
+        ["pause"] | ["resume"] | ["use"] | ["strategy", ..] | ["project", ..] | ["api", ..] => {
+            vec!["PACER_HOME", "PACER_PORT", "PACER_API"]
+        }
         _ => Vec::new(),
     };
     if !used.is_empty() {
@@ -135,6 +137,39 @@ pub fn top_level() -> String {
         out.push_str("\nJSON:\n");
         for line in fields {
             out.push_str(&format!("  {line}\n"));
+        }
+    }
+    out
+}
+
+pub const DOCS_BEGIN: &str =
+    "<!-- BEGIN generated verb list (crates/cli/tests/docs.rs; UPDATE_GOLDEN=1 rewrites it) -->";
+pub const DOCS_END: &str = "<!-- END generated verb list -->";
+
+/// The verb list `docs/cli.md` carries between its two marker comments: every listed verb with its
+/// usage and summary in help order, then the retired verbs with their hints. A test regenerates
+/// it from the table and fails on any difference.
+pub fn docs_verb_list() -> String {
+    let mut out = String::new();
+    for group in Group::ALL {
+        let rows: Vec<&Verb> = VERBS
+            .iter()
+            .filter(|v| v.group == group && listed(v))
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("**{}**\n\n", group.title()));
+        for verb in rows {
+            let body = usage_body(verb).replacen("pacer ", "", 1);
+            out.push_str(&format!("- `{body}`: {}\n", verb.summary));
+        }
+        out.push('\n');
+    }
+    out.push_str("**Retired**\n\n");
+    for verb in VERBS.iter().filter(|v| !v.hidden) {
+        if let Stage::Retired(hint) = verb.stage {
+            out.push_str(&format!("- `{}`: {hint}\n", verb.name()));
         }
     }
     out

@@ -1,0 +1,5 @@
+usage: pacer help [command...]
+
+print this message, or the help of one command
+
+  [command...]  the command to describe

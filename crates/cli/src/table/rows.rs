@@ -25,6 +25,8 @@ const ROUTE_JSON: &str = "route: kind, ranked, excluded.";
 const DELEGATE_JSON: &str = "delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).";
 const TASK_JSON: &str = "tasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.";
 
+const PANEL_PLUGIN: &str = "the Orca panel plugin was removed; manage plugins with `pacer plugin list|enable|disable|remove`";
+
 pub static VERBS: &[Verb] = &[
     // Core loop.
     Verb::new(&["status"], CoreLoop, "budget status (default: text report)", P)
@@ -41,8 +43,30 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["route"], CoreLoop, "executors pacer would use, in order (default repo: current directory)", P)
         .text("[kind] [--repo <path-or-key>] [--difficulty <d>] [--json] | --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]")
         .json_fields(&[ROUTE_JSON]),
+    Verb::new(&["project", "strategy", "list"], CoreLoop, "list repository executor policies", P)
+        .flags(verbs::strategy::PROJECT_LIST_FLAGS)
+        .op(Op::Call("project.strategy.list"))
+        .native(verbs::strategy::project_list),
+    Verb::new(&["project", "strategy", "show"], CoreLoop, "show one repository's executor policy", P)
+        .flags(verbs::strategy::PROJECT_SHOW_FLAGS)
+        .op(Op::Call("project.strategy.get"))
+        .native(verbs::strategy::project_show),
+    Verb::new(&["project", "strategy", "set"], CoreLoop, "choose the executors for one repository", P)
+        .flags(verbs::strategy::PROJECT_SET_FLAGS)
+        .op(Op::Call("project.strategy.set"))
+        .native(verbs::strategy::project_set),
+    Verb::new(&["project", "strategy", "remove"], CoreLoop, "use the global strategy for one repository", P)
+        .flags(verbs::strategy::PROJECT_SHOW_FLAGS)
+        .op(Op::Call("project.strategy.remove"))
+        .native(verbs::strategy::project_remove),
+    Verb::new(&["project", "strategy"], CoreLoop, "repository executor policy", P)
+        .text("list | show | set | remove")
+        .hidden()
+        .native(verbs::strategy::usage),
     Verb::new(&["project"], CoreLoop, "repository executor policy", P)
-        .text("strategy list | show | set | remove (--repo, --executors, --json)"),
+        .text("strategy list | show | set | remove")
+        .hidden()
+        .native(verbs::strategy::usage),
     Verb::new(&["delegate"], CoreLoop, "create and route a task", P)
         .text("[--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>] [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force] [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>] [--interactive] [--group <name>]")
         .json_fields(&[DELEGATE_JSON]),
@@ -74,9 +98,47 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["limits"], CoreLoop, "inspect or refresh account usage", P)
         .text("check [--json] | refresh [account] [--json]")
         .exit(&[exit("refresh failed", 1)]),
-    Verb::new(&["use"], CoreLoop, "switch strategy (\"default\" is strategy.yaml)", P).text("<strategy>"),
+    Verb::new(&["use"], CoreLoop, "switch strategy (\"default\" is strategy.yaml)", P)
+        .args(verbs::strategy::USE_ARG)
+        .op(Op::Call("strategy.use"))
+        .native(verbs::strategy::use_strategy),
+    Verb::new(&["strategy", "list"], CoreLoop, "list strategies and the active one", P)
+        .op(Op::Call("strategy.list"))
+        .json_errors()
+        .native(verbs::strategy::list),
+    Verb::new(&["strategy", "show"], CoreLoop, "show one strategy", P)
+        .args(verbs::strategy::NAME_ARG)
+        .op(Op::Call("strategy.show"))
+        .json_errors()
+        .native(verbs::strategy::show),
+    Verb::new(&["strategy", "preview"], CoreLoop, "validate a draft and compare its routing; writes nothing", P)
+        .flags(verbs::strategy::PREVIEW_FLAGS)
+        .op(Op::Call("strategy.preview"))
+        .json_errors()
+        .native(verbs::strategy::preview),
+    Verb::new(&["strategy", "save"], CoreLoop, "write a strategy from a draft", P)
+        .args(verbs::strategy::NAME_ARG)
+        .flags(verbs::strategy::SAVE_FLAGS)
+        .op(Op::Call("strategy.save"))
+        .json_errors()
+        .native(verbs::strategy::save),
+    Verb::new(&["strategy", "use"], CoreLoop, "switch strategy", P)
+        .args(verbs::strategy::NAME_ARG)
+        .op(Op::Call("strategy.use"))
+        .json_errors()
+        .native(verbs::strategy::use_strategy),
+    Verb::new(&["strategy", "rm"], CoreLoop, "delete a strategy that is not active", P)
+        .args(verbs::strategy::NAME_ARG)
+        .op(Op::Call("strategy.remove"))
+        .json_errors()
+        .native(verbs::strategy::remove),
+    Verb::new(&["strategy", "build"], CoreLoop, "build a strategy with an agent", P)
+        .text("[--agent <id>] [--from <name>] [--brief <text>]"),
     Verb::new(&["strategy"], CoreLoop, "inspect, draft and build strategies", P)
-        .text("list|show|preview|save|use|rm|build"),
+        .text("list|show <name>|preview|save <name>|use <name>|rm <name>|build")
+        .hidden()
+        .json_errors()
+        .native(verbs::strategy::usage),
     Verb::new(&["config"], CoreLoop, "read and change settings", P).text("get [key] [--json] | set <key> <value> | migrate"),
     Verb::new(&["dispatch"], CoreLoop, "select models and manage scoped work", P.or(W))
         .text("preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]"),
@@ -89,7 +151,7 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["dashboard"], CoreLoop, "live interactive terminal dashboard", P)
         .text("[--plain] [--once [--screen home|review|sessions|settings] [--width N]]"),
     Verb::new(&["bench"], CoreLoop, "benchmark classifier adapters", P)
-        .text("[--decision d] [--adapters rules,ollama,jev] [--since 30d] [--limit n] [--json]"),
+        .retired("the classifier benchmark was removed and has no replacement"),
     // Accounts and plugins.
     Verb::new(&["account"], Accounts, "accounts", P)
         .text("list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]"),
@@ -97,13 +159,18 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["executor"], Accounts, "executor settings, models and blocks", P)
         .text("set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>] | models <id> [--default <m>] [--allow <m>:<tier>] [--remove <m>] | block <id> [--for <duration>] [--reason <text>] | unblock <id> | list"),
     Verb::new(&["plugin", "run"], Accounts, "run a plugin worker", P).text("<id>").hidden(),
+    Verb::new(&["plugin", "install"], Accounts, "install the Orca panel plugin", P).retired(PANEL_PLUGIN),
+    Verb::new(&["plugin", "update"], Accounts, "update the Orca panel plugin", P).retired(PANEL_PLUGIN),
+    Verb::new(&["plugin", "status"], Accounts, "Orca panel plugin status", P).retired(PANEL_PLUGIN),
+    Verb::new(&["plugin", "uninstall"], Accounts, "remove the Orca panel plugin", P).retired(PANEL_PLUGIN),
     Verb::new(&["plugin"], Accounts, "manage plugins", P)
         .text("list|enable|disable|remove|doctor | settings get|set | ui list | tools [id on|off]")
         .exit(&[exit("not ok", 1), exit("consent declined", 1)]),
     Verb::new(&["x"], Accounts, "run a plugin's command; its arguments are passed as typed", P.or(W))
         .text("<plugin> <command> [args...]")
         .exit(&[exit("plugin command", 1)]),
-    Verb::new(&["orca"], Accounts, "Orca runtime, bound run and live pacer workers", P).text("status [--json]"),
+    Verb::new(&["orca"], Accounts, "Orca runtime, bound run and live pacer workers", P)
+        .retired("the Orca panel was removed; use `pacer open` for the app, and `pacer tasks` or `pacer status` in a terminal"),
     // Install and service.
     Verb::new(&["install"], Install, "wire pacer into claude-code, codex, cursor or opencode", P)
         .text("<planner> [--mcp|--no-mcp]"),
@@ -206,7 +273,7 @@ pub static VERBS: &[Verb] = &[
         .err_map(ErrMap::Api)
         .json_errors()
         .native(verbs::api::call),
-    Verb::new(&["api", "--stdio"], Meta, "JSON-RPC over stdio (v2 default, v3 negotiation)", P.or(W).or(RUN))
+    Verb::new(&["api", "--stdio"], Meta, "JSON-RPC over stdio (send hello with protocol 3 first)", P.or(W).or(RUN))
         .answered_elsewhere(),
     Verb::new(&["api"], Meta, "discover and invoke protocol v3 operations", P.or(W).or(RUN))
         .text("list|describe <op>|call <op> [--json] | --stdio")
@@ -216,7 +283,8 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["serve"], Meta, "local HTTP service (default port 4317)", P)
         .text("[--port <n>]")
         .answered_elsewhere(),
-    Verb::new(&["help"], Meta, "print this message", P)
+    Verb::new(&["help"], Meta, "print this message, or the help of one command", P)
+        .args(verbs::help::ARGS)
         .op(Op::Local)
         .native(verbs::help::help),
     Verb::new(&["version"], Meta, "print the pacer version", P)

@@ -6,8 +6,11 @@ Core loop
   resume                                                    resume delegation
   route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json] | --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]
                                                             executors pacer would use, in order (default repo: current directory)
-  project strategy list | show | set | remove (--repo, --executors, --json)
-                                                            repository executor policy
+  project strategy list [--json]                            list repository executor policies
+  project strategy show --repo <path-or-key> [--json]       show one repository's executor policy
+  project strategy set --repo <path-or-key> --executors <id,id> [--json]
+                                                            choose the executors for one repository
+  project strategy remove --repo <path-or-key> [--json]     use the global strategy for one repository
   delegate [--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>] [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force] [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>] [--interactive] [--group <name>]
                                                             create and route a task
   wait <task-id> [--timeout <seconds>] [--json]             wait for a task to settle (default 600, max 3000); exit 2 on timeout
@@ -30,7 +33,16 @@ Core loop
   report-limit <provider> [--until <unix-seconds>]          record an executor limit
   limits check [--json] | refresh [account] [--json]        inspect or refresh account usage
   use <strategy>                                            switch strategy ("default" is strategy.yaml)
-  strategy list|show|preview|save|use|rm|build              inspect, draft and build strategies
+  strategy list                                             list strategies and the active one
+  strategy show <name>                                      show one strategy
+  strategy preview [--from <name>] [--set <key=value>] [--unset <key>]
+                                                            validate a draft and compare its routing; writes nothing
+  strategy save <name> [--from <name>] [--set <key=value>] [--unset <key>] [--reason <text>] [--overwrite]
+                                                            write a strategy from a draft
+  strategy use <name>                                       switch strategy
+  strategy rm <name>                                        delete a strategy that is not active
+  strategy build [--agent <id>] [--from <name>] [--brief <text>]
+                                                            build a strategy with an agent
   config get [key] [--json] | set <key> <value> | migrate   read and change settings
   dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]
                                                             select models and manage scoped work
@@ -40,8 +52,6 @@ Core loop
                                                             ask the assistant (executors: record one question and stop the task)
   dashboard [--plain] [--once [--screen home|review|sessions|settings] [--width N]]
                                                             live interactive terminal dashboard
-  bench [--decision d] [--adapters rules,ollama,jev] [--since 30d] [--limit n] [--json]
-                                                            benchmark classifier adapters
 
 Accounts and plugins
   account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]
@@ -53,7 +63,6 @@ Accounts and plugins
   plugin list|enable|disable|remove|doctor | settings get|set | ui list | tools [id on|off]
                                                             manage plugins
   x <plugin> <command> [args...]                            run a plugin's command; its arguments are passed as typed
-  orca status [--json]                                      Orca runtime, bound run and live pacer workers
 
 Install and service
   install <planner> [--mcp|--no-mcp]                        wire pacer into claude-code, codex, cursor or opencode
@@ -118,9 +127,9 @@ Meta
   api describe <op> [--json]                                describe one operation
   api call <op> [--json] [--params <json>] [--params-file <path|->]
                                                             invoke one operation
-  api --stdio                                               JSON-RPC over stdio (v2 default, v3 negotiation)
+  api --stdio                                               JSON-RPC over stdio (send hello with protocol 3 first)
   serve [--port <n>]                                        local HTTP service (default port 4317)
-  help                                                      print this message
+  help [command...]                                         print this message, or the help of one command
   version                                                   print the pacer version
   statusline                                                capture Claude rate limits and print budget status
   session-start --planner <p>                               print planner policy and budget context

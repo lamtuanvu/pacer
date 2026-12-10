@@ -1,0 +1,9 @@
+usage: pacer project strategy set --repo <path-or-key> --executors <id,id> [--json]
+
+choose the executors for one repository
+
+  --repo <path-or-key>  repository checkout or its key
+  --executors <id,id>   executor ids in order, comma separated
+  --json                print the JSON the operation returned
+
+Environment: PACER_HOME, PACER_PORT, PACER_API
