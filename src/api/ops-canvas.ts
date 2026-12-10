@@ -48,7 +48,8 @@ import { agentThread, exportThreads } from "../canvas/comments";
 import { listAttachments, publicAttachment } from "../canvas/attach";
 import { reviewContext, runOfProject, type ReviewContext } from "../canvas/run-link";
 import { getDefinition, getRun } from "../workflow/store";
-import { existingBuildRun, planBuild, BUILD_BOARDS_MAX } from "../canvas/build";
+import { appendActivity } from "../activity/log";
+import { existingBuildRun, oneBuildAtATime, planBuild, BUILD_BOARDS_MAX } from "../canvas/build";
 import { startRun } from "../workflow/engine";
 import { engineDeps } from "./ops-workflow";
 import { disableKind, enableKind, listKinds, previewKind } from "../canvas/kinds";
@@ -940,10 +941,20 @@ export const canvasOps: Record<string, OpDef> = {
       finally { releaseFolder(plan.repo, plan.folder); }
       // The run's project is registered at once: its base is the main checkout's copy of the folder (created when the run's work is
       // published), every step's worktree is a task view of it, and the canvas knows the run from the first step on.
-      const place = plannedPlace(plan.repo, plan.folder);
-      if (place) {
-        const project = openProject(ctx, { ...place, name: p.title ?? plan.folder.replace(/\/$/, "").split("/").at(-1)! });
-        linkRunProject(ctx, project.id, run.id);
+      // The run is started: failing the call now would only invite a second one. A project that cannot be registered is said
+      // in the activity log; the person opens the folder once the run's work is published.
+      try {
+        const place = plannedPlace(plan.repo, plan.folder);
+        if (place) {
+          const project = openProject(ctx, { ...place, name: p.title ?? plan.folder.replace(/\/$/, "").split("/").at(-1)! });
+          linkRunProject(ctx, project.id, run.id);
+        }
+      } catch (error) {
+        try {
+          // "config", as other "done, but a registry or setting was not updated" warnings: the run did start; its project registry entry did not.
+          appendActivity(ctx, { kind: "config", level: "warn", repo: plan.repo,
+            text: `run ${run.id} started, but its canvas project ${plan.folder} could not be registered (${(error instanceof Error ? error.message : String(error)).slice(0, 200)}); open the folder with pacer canvas open once the run has written it` });
+        } catch { /* the activity log must not fail a started run */ }
       }
       return { run_id: run.id, run, kind: plan.kind.kind, workflow: plan.workflow, variants: plan.variants, project_path: plan.folder };
     },
@@ -955,13 +966,16 @@ export const canvasOps: Record<string, OpDef> = {
       assertCanvasCall(ctx, "canvas.kind.build", p, deps);
       if (!deps.inService) throw new CoreError("not_allowed", "This operation requires a running service", "Start pacer serve, or open the pacer app.");
       const access = requireProjectFiles(ctx, p.id);
-      const plan = await planBuild(ctx, { ...access.project, root: access.root }, { boards: p.boards, ...(p.workflow !== undefined ? { workflow: p.workflow } : {}) });
-      const first = existingBuildRun(ctx, plan);
-      if (first) return { run: first, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
-      const { deps: engine, spawn } = engineDeps(deps);
-      const seed = { message: `design: hand off ${plan.boards.join(", ")} for the build run`, files: plan.files, base: plan.base };
-      const run = await startRun(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, title: plan.title, origin: "human", seed }, spawn, engine);
-      return { run, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
+      // One at a time per project, so a double submit finds the first one's run instead of starting a second.
+      return await oneBuildAtATime(p.id, async () => {
+        const plan = await planBuild(ctx, { ...access.project, root: access.root }, { boards: p.boards, ...(p.workflow !== undefined ? { workflow: p.workflow } : {}) });
+        const first = existingBuildRun(ctx, plan);
+        if (first) return { run: first, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
+        const { deps: engine, spawn } = engineDeps(deps);
+        const seed = { message: `design: hand off ${plan.boards.join(", ")} for the build run`, files: plan.files, base: plan.base };
+        const run = await startRun(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, title: plan.title, origin: "human", seed }, spawn, engine);
+        return { run, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
+      });
     },
   }),
   "canvas.board.revisions": op({

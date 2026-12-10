@@ -1,5 +1,7 @@
 // Starting a design run from the CLI and the service (`canvas.kind.start`): the kind's workflow, a folder for each run, who may start one.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import * as canvasStore from "../src/canvas/store";
+import { readActivity } from "../src/activity/log";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -222,4 +224,18 @@ test("a start in a git repository registers the run's project at once: based on 
   updateTask(ctx, system.id, t => { t.state = "running"; t.worktree = wt; });
   const made = await callOp({ ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: system.id } }, "canvas.project.create", { path: join(wt, "design/sign-in"), name: "Sign in" }) as any;
   expect(made.project.id).toBe(project!.id);
+});
+
+test("C7: a project that cannot be registered after the run started does not fail the start, so it is not started twice; the activity log says so", async () => {
+  const { ctx, repo } = await designOn();
+  Bun.spawnSync(["sh", "-c", "git init -q -b main && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init"], { cwd: repo });
+  const spy = spyOn(canvasStore, "openProject").mockImplementation(() => { throw new Error("database is locked"); });
+  try {
+    const started = await callOp(ctx, "canvas.kind.start", { kind: "design", repo, brief: "A sign-in screen", title: "Sign in" }, fakes()) as any;
+    expect(getRun(ctx, started.run_id)).not.toBeNull();
+    const warned = readActivity(ctx).entries.find(e => e.level === "warn" && e.text.includes(started.run_id));
+    expect(warned?.text).toContain("could not be registered");
+    expect(warned?.kind).toBe("config"); // M6: not a task start
+    expect(readActivity(ctx).entries.filter(e => e.kind === "task_started" && e.text.includes("could not be registered"))).toEqual([]);
+  } finally { spy.mockRestore(); }
 });

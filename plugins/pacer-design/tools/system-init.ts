@@ -2,7 +2,7 @@ import type { HostClient } from "@pacer/plugin";
 import { tokensCss } from "../system/css";
 import { DEFAULT_RULES, starterFiles } from "../system/rules";
 import { detectAdapter, sourceHash } from "../system/source";
-import { parseTokens, serializeTokens, TokenError, type Sizes, type TokenSet } from "../system/tokens";
+import { parseSizes, parseTokens, serializeTokens, TokenError, type Sizes, type TokenSet } from "../system/tokens";
 import { DESIGN_KIND } from "../manifest";
 import { projectAccess, ToolError, type Folder } from "./access";
 import { SYSTEM_DIR } from "./system-read";
@@ -66,8 +66,10 @@ export async function systemInit(input: InitInput, host: HostClient): Promise<In
       if (!source) throw new ToolError(`${from} is not available: it must be a file inside the project's repository`);
       const text = await source.read(from.split("/").filter(Boolean).pop()!);
       if (text === null) throw new ToolError(`${from} was not found`);
-      const tokens = parseTokens(JSON.parse(text));
-      Object.assign(files, { "tokens.json": jsonFile(tokens), "tokens.css": tokensCss(tokens), "RULES.md": DEFAULT_RULES });
+      const json: unknown = JSON.parse(text);
+      // Component lengths (a system pacer wrote keeps them in `size`) go to both files, like extract's.
+      const tokens = parseTokens(json), sizes = parseSizes(json);
+      Object.assign(files, { "tokens.json": jsonFile(tokens, sizes), "tokens.css": tokensCss(tokens, sizes), "RULES.md": DEFAULT_RULES });
     } else {
       if (!source) throw new ToolError("extract needs a source: pass from (a folder in the project's repository) or link one first");
       const index = await project.read("canvas.json");

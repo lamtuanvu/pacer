@@ -204,8 +204,10 @@ test("a source outside the project's repository, or a project that is not regist
   put(top, { "elsewhere/tokens.json": fixture("pacer-ds/tokens.json") });
   const id = await open(ctx, join(repo, "design"));
   symlinkSync(join(top, "elsewhere"), join(repo, "link"));
-  for (const from of ["link", "../elsewhere", join(top, "elsewhere"), "ds/../../elsewhere", "/etc"])
+  for (const from of ["link", "../elsewhere", "ds/../../elsewhere"])
     expect(() => canvasTreeRequests(ctx, planner, undefined, id, [], from), from).toThrow(/not a folder of its repository/);
+  for (const from of [join(top, "elsewhere"), join(repo, "design"), "/etc", "C:\\x"])
+    expect(() => canvasTreeRequests(ctx, planner, undefined, id, [], from), from).toThrow(/not an absolute path/);
   expect(() => canvasTreeRequests(ctx, planner, undefined, "cnv_aaaaaaaaaa", [], "ds")).toThrow(/not registered/);
   // The tool itself, given no trees for a project it names, says so.
   const none = await (handlers["mcpTool.call"] as any)({ name: "system-read", input: { project: id }, caller: planner }, { trees: { roots: async () => [] } }, new AbortController().signal);
@@ -319,12 +321,23 @@ test("the recorded source is the repository-relative folder: never a file, never
   // `./ds/` is stripped to `ds`.
   const dotted = await tool(ctx, "system-init", { project: id, mode: "extract", from: "./ds/", force: true });
   expect(dotted.json.source).toBe("ds");
-  // An absolute path is not recorded: the plugin refuses it, even where the host would accept it.
-  const absolute = await tool(ctx, "system-init", { project: id, mode: "extract", from: join(repo, "ds"), force: true });
-  expect(absolute.isError).toBe(true);
-  expect(absolute.text).toMatch(/not an absolute path/);
+  // An absolute path is not recorded: the host refuses it before it grants a tree for it (C5), and the plugin would too.
+  await expect(tool(ctx, "system-init", { project: id, mode: "extract", from: join(repo, "ds"), force: true })).rejects.toMatchObject({ code: "capability_denied", message: expect.stringMatching(/not an absolute path/) });
   expect(indexOf(folder).system.source).toBe("ds");
   expect(JSON.stringify(indexOf(folder))).not.toContain(repo);
+});
+
+test("C5: import keeps the component sizes of a system pacer wrote, in tokens.json and tokens.css", async () => {
+  const { ctx, repo } = world();
+  pacerDs(repo);
+  const first = await open(ctx, join(repo, "a"));
+  expect((await tool(ctx, "system-init", { project: first, mode: "extract", from: "ds" })).isError).toBe(false);
+  const second = join(repo, "b");
+  const id = await open(ctx, second);
+  const done = await tool(ctx, "system-init", { project: id, mode: "import", from: "a/system/tokens.json" });
+  expect(done.isError, done.text).toBe(false);
+  expect(JSON.parse(readFileSync(join(second, "system", "tokens.json"), "utf8")).size["control-compact"].$value).toBe("28px");
+  expect(readFileSync(join(second, "system", "tokens.css"), "utf8")).toContain("--size-control-compact: 28px;");
 });
 
 test("what extract writes, system-read accepts: odd names are left out and said, not written", async () => {

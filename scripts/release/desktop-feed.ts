@@ -22,7 +22,7 @@ export const DESKTOP_FEED_URLS: Record<DesktopChannel, string> = {
 export const DESKTOP_FEED_URL = DESKTOP_FEED_URLS.stable;
 /**
  * The first-generation feeds, read by the old updater in versions up to 0.22.x. They stay on
- * the last 0.23.x bridge release, which carries the app's own updater, so an old version
+ * 0.24.0, the last bridge release, which carries the app's own updater, so an old version
  * still reaches the current one through it. No release writes them any more.
  */
 export const FROZEN_DESKTOP_FEED_FILE: Record<DesktopChannel, string> = { stable: "stable.json", nightly: "nightly.json" };

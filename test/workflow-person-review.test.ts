@@ -129,6 +129,37 @@ test("the orchestrator's run grant cannot accept, reject, send back or skip a va
   expect(readTask(w.ctx, w.b)!.review).toBeUndefined();
 });
 
+test("C7: the orchestrator cannot stop a variant's task while it runs", async () => {
+  const w = await parked();
+  expect(readTask(w.ctx, w.a)!.state).toBe("running");
+  expect(() => authorizeWorkOperation(w.orchestrator, "task.stop", { id: w.a })).toThrow(PERSON_REVIEW_REFUSAL);
+  expect(readTask(w.ctx, w.a)!.state).toBe("running");
+});
+
+test("C7: a variant the person rejected (failed, held) is not the orchestrator's to skip, with or without a branch", async () => {
+  const w = await parked();
+  await w.finish(w.a);
+  await callOp(w.ctx, "task.review", { id: w.a, verdict: "accept", expect_rev: readTask(w.ctx, w.a)!.rev }, { appAuthenticated: true });
+  terminal(true);
+  expect((await main(["review", w.b, "--reject"], w.ctx)).code).toBe(0);
+  await w.tick();
+  expect(w.stepOf("b").status).toBe("failed");
+  for (const params of [{ id: w.run.id, step: "variants" }, { id: w.run.id, step: "variants", branch: "b" }]) {
+    expect(() => authorizeWorkOperation(w.orchestrator, "step.skip", params)).toThrow(PERSON_REVIEW_REFUSAL);
+    await expect(callOp(w.orchestrator, "step.skip", params, { participant: "orchestrator" })).rejects.toMatchObject({ code: "not_allowed" });
+  }
+  expect(w.stepOf("b").status).toBe("failed");
+});
+
+test("C7: a variant whose task failed is not the orchestrator's to skip either, named or not", async () => {
+  const w = await parked();
+  updateTask(w.ctx, w.a, t => { t.state = "failed"; t.result = { status: "failed", executor: "codex", model: null, files: "", report: "boom", backend: "direct" } as never; });
+  await w.tick();
+  expect(w.stepOf("a").status).toBe("failed");
+  for (const params of [{ id: w.run.id, step: "variants" }, { id: w.run.id, step: "variants", branch: "a" }])
+    expect(() => authorizeWorkOperation(w.orchestrator, "step.skip", params)).toThrow(PERSON_REVIEW_REFUSAL);
+});
+
 test("a variant's strict grant, a planner session and an unknown local caller are refused; the step still waits", async () => {
   const w = await parked();
   const params = () => ({ id: w.b, verdict: "accept", expect_rev: readTask(w.ctx, w.b)!.rev });

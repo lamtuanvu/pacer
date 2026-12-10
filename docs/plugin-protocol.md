@@ -16785,7 +16785,7 @@ Result:
 
 ### `capability.fs.tree.write`
 
-Replace or create a regular file of at most 512 KiB in a tree granted `read-write`, atomically, creating missing parent directories inside the tree. An existing file keeps its permissions.
+Replace or create a regular file of at most 512 KiB in a tree granted `read-write`, atomically, creating missing parent directories inside the tree. An existing file keeps its permissions; a file no one may write is refused.
 
 Params:
 
