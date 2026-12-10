@@ -52,7 +52,7 @@ export function ProjectPicker({ projects, error, current, onChoose, onOpenFolder
   }, [open]);
   return <div ref={wrap} className="cv-picker" onKeyDown={e => { if (e.key === "Escape" && open) { e.stopPropagation(); close(); } }}
     onFocusOut={e => { const next = e.relatedTarget as Node | null; if (open && next && !wrap.current?.contains(next)) close(false); }}>
-    <Button ref={trigger} size="sm" className="cv-pick" aria-expanded={open} aria-controls={open ? "cv-project-menu" : undefined} aria-label={label} onClick={() => open ? close() : setOpen(true)}>
+    <Button ref={trigger} size="sm" className="cv-pick" aria-expanded={open} aria-controls={open ? "cv-project-menu" : undefined} aria-label={label} title={current?.name} onClick={() => open ? close() : setOpen(true)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v18M17 3v18M3 7h18M3 17h18" /></svg>
       <span className={current ? "cv-pick__name" : "cv-pick__none"}>{current?.name ?? "No project"}</span>
       <svg className="cv-pick__chevron" viewBox="0 0 24 24" aria-hidden="true"><path d={open ? "M18 15l-6-6-6 6" : "M6 9l6 6 6-6"} /></svg>

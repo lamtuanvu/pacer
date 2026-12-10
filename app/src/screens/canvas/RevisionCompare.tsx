@@ -3,6 +3,7 @@ import { useEffect, useRef } from "preact/hooks";
 import { Button, IconButton } from "../../ds/Button";
 import type { BoardState } from "../../../../src/canvas/scan";
 import { PreviewFrame, previewSrc } from "./BoardFrame";
+import { clock } from "../../../../src/view-model/time";
 import { revisionAuthor, type NumberedRevision } from "./SidePanel";
 
 /** Each side is at most this wide on screen; the board is scaled to fit. */
@@ -17,7 +18,7 @@ export function RevisionCompare({ board, previewBase, origin, older, newer, curr
   const scale = Math.min(1, SIDE_WIDTH / Math.max(1, board.w));
   const title = (r: NumberedRevision) => `Revision ${r.n}${r.n === currentN ? " · current" : ""}`;
   const side = (r: NumberedRevision) => <figure className="cv-compare__side">
-    <figcaption className="cv-board__head cv-compare__caption"><span className="cv-board__title">{title(r)}</span><span className="cv-cap">· {revisionAuthor(r.author)} · {new Date(r.at).toLocaleString()}</span></figcaption>
+    <figcaption className="cv-board__head cv-compare__caption"><span className="cv-board__title">{title(r)}</span><span className="cv-cap">· {revisionAuthor(r.author)} · {clock(r.at / 1000, Date.now() / 1000)}</span></figcaption>
     <div className="cv-board__box">
       <svg className="cv-sizer" aria-hidden="true" width={board.w * scale} height={board.h * scale} />
       <PreviewFrame src={previewSrc(previewBase, board, r.hash, origin)} title={`${board.title || board.id}, ${title(r)}`} width={board.w} height={board.h} scale={scale} />

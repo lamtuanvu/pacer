@@ -17,6 +17,8 @@ export interface ViewMenuProps {
   kind: { title: string; on: boolean; onClick: () => void } | null;
   /** The View button, so a dialog opened from the menu can return focus to it. */
   triggerRef?: { current: HTMLButtonElement | null };
+  /** Called when the menu was open and its toolbar group went away (the toolbar widened): the menu is closed and the caller moves focus on. */
+  onHidden?: () => void;
 }
 
 /**
@@ -36,6 +38,17 @@ export function ViewMenu(p: ViewMenuProps) {
     menu.current?.querySelector<HTMLElement>("button:not(:disabled),input:not(:disabled)")?.focus();
     return () => document.removeEventListener("pointerdown", outside, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- close only resets local state
+  }, [open]);
+  // The desktop toolbar shows this menu only while it is narrow: if it widens while the menu is open, close it rather than leave it open in a hidden group.
+  useEffect(() => {
+    if (!open || typeof ResizeObserver === "undefined" || !wrap.current) return;
+    const observer = new ResizeObserver(() => {
+      const r = wrap.current?.getBoundingClientRect?.();
+      if (r && r.width === 0 && r.height === 0) { setOpen(false); p.onHidden?.(); }
+    });
+    observer.observe(wrap.current);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-observe when the menu opens or closes
   }, [open]);
   return <div ref={wrap} className="cv-viewmenu" onKeyDown={e => { if (e.key === "Escape" && open) { e.stopPropagation(); close(); } }}
     onFocusOut={e => { const next = e.relatedTarget as Node | null; if (open && next && !wrap.current?.contains(next)) close(false); }}>

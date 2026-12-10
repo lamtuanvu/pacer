@@ -6,11 +6,29 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- Design canvas: a Fit at the 25% floor starts at the top-most board (and in its row the left-most), so a board is always in view even when one sits far to the left and below; on a phone the top edge fade is thin, so a row header is not washed out.
+- Design canvas: a pan along one axis is judged along that axis only (a board reached along its own row or column), so a board below and to the right no longer pulls a down-only pan past the boards that are in view and leaves an empty stage at the limit.
+- Design canvas: a pan that gets closer to any board is always allowed, so a gap between boards can be crossed in small steps with the keys or a drag; a clamped stage keeps at least a quarter of the stage (up to 160 px) of a board in view, and a view outside every board (zoomed into empty space) never jumps on the next pan.
+- Design canvas: the project picker shows its full name as a tooltip when cut off, and a View menu left open when the toolbar widens closes and returns focus to Turn off Design.
+- Design canvas: panning also keeps at least one board (48 px of its box) inside the stage, so a ragged canvas can no longer be panned to an empty stage.
+- Design canvas on a desktop: when the toolbar is narrower than about 890 px (a small window with the panel open), Turn off, Comment, theme and viewport move into a **View** menu, as on a phone, so **New design** always stays in view; the folder path shows when there is room for it and the view caption shows its full text as a tooltip.
+- Design canvas: picking the preview theme the app already has forgets the saved choice, so the stage follows the app again. The "more boards" chip also names the arrow keys and sits at the top of the stage.
+- Design canvas on a short phone: the stage is at most half the screen height (never more than 380 px).
+- Design canvas on a desktop: **Fit** never goes below 25% (the phone's floor is 30%); a canvas wider or taller than the stage starts at its top left, with edge fades and a "More boards right and below" chip, and the rest is reached by panning.
+- Design canvas: panning (keys, drag and wheel, desktop and phone) stops when the boards' extent has 48 px left in the stage, so the canvas can no longer be dragged into empty space. Fit is unchanged.
+- Design canvas: the preview theme starts as the app's own light or dark and follows it; a theme chosen for a project still wins.
+- Design canvas on a desktop: the toolbar is one row as the Canvas board draws it (project, view, Turn off Design, then zoom, Comment, theme, viewport, and **New design** at the far right); the folder path and view caption shorten instead of wrapping onto a second row.
+- Design canvas on a phone: the stage is about 380 px tall, as in the Canvas phone boards, instead of a 240 px strip.
 - Design canvas on a phone: **Fit** zooms so the widest row fills the screen width (12 px gutters), never below 30%, and the rest of the canvas is reached by scrolling down, instead of shrinking every board to a speck. A row too wide at 30% pans sideways, with the next board peeking in, an edge fade, a position bar and a "Board 1 of N · scroll sideways" chip. The View menu shows the zoom percent with a **Fit width** button. Desktop Fit is unchanged.
 - Design canvas on a phone: the toolbar is one row (project, **New design**, **View**), with zoom, comment mode, theme, viewport and **Turn off Design** in the **View** menu; board headers are 44 px touch rows and each row of boards keeps room for them; **Build** and **New design** open as full-height sheets with their actions in a sticky footer; the panel keeps room for **Ask pacer**.
 
 ### Fixed
 
+- Design canvas: a board whose file is missing or too large to preview no longer says "No findings" in its header (it is never checked; the board draws no count for it).
+- Design canvas: turning Design off no longer leaves "9 blocking" or "No findings" in the board headers until the page is reloaded; they say "Not checked", as after a reload.
+- Design canvas: a revision compare names when each revision was made as the app writes times everywhere ("18:36", "Yesterday 18:36") instead of a locale date string.
+- Design canvas on a phone: the fit the canvas makes itself (on load, or when a failed branch's slot arrives) is no longer announced as a move to "Board i of N"; only a pan is.
+- Design canvas: the page background the checks use treats any zero-alpha colour (`transparent`, `oklch(0 0 0 / 0)`, `color(srgb 0 0 0 / 0)`) as unset, and no longer mistakes an opaque colour whose last channel is 0 (`rgb(255, 200, 0)`) for transparent.
 - Plugins: a dangling symlink in the plugins folder is skipped instead of stopping discovery of every plugin.
 - Design canvas: when no page can render a board, its checks retry after 1, 2, 4 … up to 15 minutes instead of every minute, and start over at once when a canvas page opens.
 - Design canvas: two builds of one project started together now start one run, not two. A start that crashed before its run was stored no longer leaves its run branch behind: the next start of that home takes it back (a note under `$PACER_HOME/run-seeds/` records it). Private grant and check folders left by a killed process are removed (they are now named `pacer-grant-<pid>-…` and `pacer-check-<pid>-…`).
