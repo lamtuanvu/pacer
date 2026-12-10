@@ -1,0 +1,116 @@
+// S8.6: the live validation harness runs against the Rust `pacer` alone. Nothing here starts a service.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { cpSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import { findViolations, liveRoots } from "../scripts/check-no-src-imports";
+
+const root = join(import.meta.dir, "..");
+const scratch: string[] = [];
+afterAll(() => { for (const dir of scratch) rmSync(dir, { recursive: true, force: true }); });
+
+describe("scripts/live reaches no src/ file", () => {
+  test("zero allowed edges, including through conformance/ and scripts/lib", { timeout: 60000 }, () => {
+    expect(liveRoots(root).length).toBeGreaterThan(30);
+    expect(findViolations(root, liveRoots(root), new Set())).toEqual([]);
+  });
+
+  test("only recorded files name a src/ path as data", () => {
+    // ota-build and the baseline stages read src/ files to build old-release OTA fixtures (S4 decides those scenarios).
+    // ts-core.ts is the one named TypeScript core entry for live integrations, repair and undo-store.
+    const recorded = new Set(["scripts/live/ota-build.ts", "scripts/live/ota-baseline-request-stages.ts", "scripts/lib/ts-core.ts"]);
+    const found: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) walk(path);
+        else if (/\.ts$/.test(name) && /"src\/(cli|serve|api|update|commands|link|tasks|session|plugins)\b|join\([^)]*"src"/.test(readFileSync(path, "utf8"))) found.push(relative(root, path));
+      }
+    };
+    walk(join(root, "scripts/live")); walk(join(root, "scripts/lib"));
+    expect(found.filter(file => !recorded.has(file))).toEqual([]);
+  });
+
+  test("the sandbox start path never names the TypeScript core", () => {
+    for (const file of ["scripts/live/core.ts", "scripts/live/cli.ts", "scripts/live/guard.ts", "scripts/live/proxy.ts"]) {
+      const text = readFileSync(join(root, file), "utf8");
+      expect(text).not.toMatch(/src\/cli\.ts|pacer-core"\)|PACER_CORE_ARGV: JSON/);
+    }
+  });
+});
+
+/** Copies the working tree (tracked and unignored files) without `src/` and without node_modules. */
+function archiveWithoutSrc(): string {
+  const out = realpathSync(mkdtempSync(join(tmpdir(), "pacer-live-nosrc-")));
+  scratch.push(out);
+  const listed = Bun.spawnSync(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root, stdout: "pipe" }).stdout.toString().split("\0").filter(Boolean);
+  for (const file of listed) {
+    if (file === "src" || file.startsWith("src/") || file.startsWith(".work/")) continue;
+    // Only what the harness can read: tooling, plugins, packages and the non-Rust data files it loads from crates/.
+    if (!/^(scripts|conformance|packages|plugins|test\/fixtures|package\.json$|bun\.lock|tsconfig)/.test(file) && !(file.startsWith("crates/") && !file.endsWith(".rs"))) continue;
+    const from = join(root, file);
+    if (!existsSync(from) || statSync(from).isDirectory()) continue;
+    mkdirSync(dirname(join(out, file)), { recursive: true });
+    cpSync(from, join(out, file));
+  }
+  // Third-party packages come from this checkout's install; workspace links point inside the archive (this checkout still has src/).
+  mkdirSync(join(out, "node_modules"), { recursive: true });
+  for (const name of readdirSync(join(root, "node_modules"))) if (name !== "@pacer" && name !== ".cache") symlinkSync(join(root, "node_modules", name), join(out, "node_modules", name));
+  mkdirSync(join(out, "node_modules/@pacer"), { recursive: true });
+  for (const dir of readdirSync(join(out, "packages"))) {
+    const manifest = join(out, "packages", dir, "package.json");
+    if (existsSync(manifest)) symlinkSync(join(out, "packages", dir), join(out, "node_modules", JSON.parse(readFileSync(manifest, "utf8")).name));
+  }
+  return out;
+}
+
+describe("a checkout without src/", () => {
+  let archive = "";
+  beforeAll(() => { archive = archiveWithoutSrc(); }, 120000);
+  const home = mkdtempSync(join(tmpdir(), "pacer-live-nosrc-home-"));
+  scratch.push(home);
+  const env = { PATH: process.env.PATH ?? "", HOME: home, PACER_HOME: join(home, ".pacer"), PACER_DISCOVERY: "off" };
+  const live = (...args: string[]) => Bun.spawnSync([process.execPath, "scripts/live/cli.ts", ...args], { cwd: archive, env, stdout: "pipe", stderr: "pipe" });
+
+  test("really has no src/", () => {
+    expect(existsSync(join(archive, "src"))).toBe(false);
+    expect(existsSync(join(archive, "scripts/live/cli.ts"))).toBe(true);
+  });
+
+  test("help runs and lists plan", () => {
+    const result = live("help");
+    expect(result.stderr.toString()).toBe("");
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toContain("plan [up options]");
+  });
+
+  test("plan prints the sandbox it would build, core off, and starts nothing", () => {
+    const result = live("plan", "--id", "nosrc", "--seed", "ui");
+    expect(result.stderr.toString()).toBe("");
+    expect(result.exitCode).toBe(0);
+    const plan = JSON.parse(result.stdout.toString());
+    expect(plan).toMatchObject({ plan: "up", dryRun: true, id: "nosrc", touchesRealInstall: false });
+    expect(plan.env).toMatchObject({ PACER_CORE: "off", PACER_NO_SELF_REPAIR: "1" });
+    expect(plan.binary).toMatch(/debug\/pacer$/);
+    expect(JSON.stringify(plan)).not.toMatch(/src\/cli|pacer-core"/);
+    expect(existsSync(join(archive, ".work/live/nosrc"))).toBe(false);
+  });
+
+  test("plan refuses options that need the TypeScript core", () => {
+    const echo = live("plan", "--native-test-ops", "--native-forward-echo");
+    expect(echo.exitCode).not.toBe(0);
+    expect(echo.stderr.toString()).toContain("needs the TypeScript core");
+    expect(live("plan", "--seed", "nope").exitCode).not.toBe(0);
+  });
+
+  test("the surfaces that still need the core fail closed", async () => {
+    const { transitionalCoreArgv } = await import(join(archive, "scripts/lib/ts-core.ts"));
+    expect(() => transitionalCoreArgv(archive, "live integrations")).toThrow("UNVERIFIED");
+  });
+
+  test("the zero-edge import check passes inside the archive", { timeout: 60000 }, () => {
+    const result = Bun.spawnSync([process.execPath, "scripts/check-no-src-imports.ts", "--live"], { cwd: archive, env, stdout: "pipe", stderr: "pipe" });
+    expect(result.stdout.toString()).toContain("0 allowed edges");
+    expect(result.exitCode).toBe(0);
+  });
+});

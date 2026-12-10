@@ -173,7 +173,22 @@ export function findViolations(root = ROOT, roots?: string[], allowed: ReadonlyS
   return [...violations].sort();
 }
 
-if (import.meta.main) {
+/** The live harness roots: every file under `scripts/live` (S8.6). Checked with no allowed edges at all. */
+export function liveRoots(root = ROOT): string[] {
+  const out: string[] = [];
+  walk(join(root, "scripts/live"), out);
+  return out;
+}
+
+if (import.meta.main && process.argv.includes("--live")) {
+  const violations = findViolations(ROOT, liveRoots(), new Set());
+  if (violations.length) {
+    console.error(`The live harness must not reach src/ (S8.6, zero allowed edges). ${violations.length} violation(s):`);
+    for (const v of violations) console.error(`  ${v}`);
+    process.exit(1);
+  }
+  console.log("scripts/live reaches no src/ file (0 allowed edges)");
+} else if (import.meta.main) {
   const violations = findViolations();
   if (violations.length) {
     console.error(`Tooling must not import src/ (P3). ${violations.length} violation(s):`);

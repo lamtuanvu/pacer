@@ -67,7 +67,6 @@ describe("live guard (D3)", () => {
     await expect(main(["native-plugin-stdio", "--id", "missing", "--keep"])).rejects.toThrow("usage: live native-plugin-stdio");
     await expect(main(["native-stdio", "--id", "missing", "--stop-service"])).rejects.toThrow("--stop-service is only valid");
     await expect(main(["status", "--native-plugin-host"])).rejects.toThrow("--native-plugin-host is only valid for up");
-    await expect(up("plugin-host", undefined, tmpDir(), undefined, undefined, false, false, false, {}, false, true)).rejects.toThrow("requires --front-door rust");
   });
   test("fixed plugin owner mode requires a healthy native-host sandbox and takes no inputs", async () => {
     await expect(exerciseNativePluginOwner({ ...fixture(), frontDoor: "rust" })).rejects.toThrow("--native-plugin-host sandbox");
@@ -348,20 +347,22 @@ test("sandbox environment keeps HOME and auth references but overrides pacer sta
   // Display and diagnostic settings pass through; PACER (policy, not identity) is kept.
   for (const key of ["PACER_THEME", "PACER_COLOR", "PACER_ASCII", "PACER_PLAIN", "PACER_NO_ANIM", "PACER_LOGIN_ENV", "PACER_TRACE_STATUS"]) expect(env[key]).toBe(inherited[key as keyof typeof inherited]);
   expect(env.PACER).toBe("off");
-  // The rust front door sets its own core argv rather than the outer session's.
-  expect(JSON.parse(sandboxEnv({ ...session, frontDoor: "rust" }, inherited).PACER_CORE_ARGV!)).toEqual([process.execPath, join(import.meta.dir, "..", "src", "cli.ts")]);
+  // The sandbox runs core-off: no core argv, from the outer session or the checkout, and no self-repair.
+  expect(env.PACER_CORE).toBe("off");
+  expect(env.PACER_NO_SELF_REPAIR).toBe("1");
   expect(env.PACER_ORCA_USER_DATA).toBe(join(session.root, "orca-profile"));
   expect(environmentScript(session)).not.toContain("export HOME=");
   expect(env.PACER_CORE_ARGV).toBeUndefined();
 });
 
-test("the rust front door runs the Rust binary and points it at the checkout core", () => {
+test("the sandbox runs the Rust binary alone with the core off", () => {
   const session = { ...fixture(), frontDoor: "rust" as const };
-  const core = [process.execPath, join(import.meta.dir, "..", "src", "cli.ts")];
   expect(pacerArgv(session)).toEqual([join(import.meta.dir, "..", "target", "debug", "pacer")]);
-  expect(pacerArgv({})).toEqual(core);
-  expect(JSON.parse(sandboxEnv(session, {}).PACER_CORE_ARGV!)).toEqual(core);
-  expect(environmentScript(session)).toContain("export PACER_CORE_ARGV=");
+  expect(pacerArgv({})).toEqual(pacerArgv(session));
+  const env = sandboxEnv(session, { PACER_CORE_ARGV: '["bun","x"]', PACER_CORE: "on" });
+  expect([env.PACER_CORE, env.PACER_CORE_ARGV]).toEqual(["off", undefined]);
+  expect(environmentScript(session)).toContain("export PACER_CORE='off'");
+  expect(environmentScript(session)).not.toContain("PACER_CORE_ARGV");
 });
 
 test("native test-ops fixtures set probe ports, a test Core entry and forwarded ops only when chosen", async () => {
@@ -373,7 +374,7 @@ test("native test-ops fixtures set probe ports, a test Core entry and forwarded 
   const env = sandboxEnv(chosen, inherited);
   expect(env.PACER_TEST_LOCAL_SERVER_PORTS).toBe("5001,5002");
   expect(env.PACER_FORWARD_OPS).toBe("executor.setup.candidates");
-  expect(JSON.parse(env.PACER_CORE_ARGV!)).toEqual([process.execPath, join(import.meta.dir, "fixtures", "core-discover-plan.ts")]);
+  expect(env.PACER_CORE_ARGV).toBeUndefined();
   expect(environmentScript(chosen)).toContain("export PACER_TEST_LOCAL_SERVER_PORTS='5001,5002'");
   expect(() => validateNativeFixtures({ localModelPorts: "5001,5002" }, false, false)).toThrow("require --native-test-ops");
   for (const ports of ["4317,5002", "11434,5002", "5001,1234", "5001,5001", "0,1", "1", "1,2,3", "70000,1", "a,b"]) expect(() => validateNativeFixtures({ localModelPorts: ports }, true, false)).toThrow("--local-model-ports");
@@ -393,8 +394,7 @@ test("native OTA source ownership follows the selected service executable", () =
   const canonicalize = (path: string) => path;
   expect(sourceServiceMatchesExecutable(rust, { frontDoor: "rust" }, canonicalize)).toBe(true);
   expect(sourceServiceMatchesExecutable(process.execPath, { frontDoor: "rust" }, canonicalize)).toBe(false);
-  expect(sourceServiceMatchesExecutable(process.execPath, {}, canonicalize)).toBe(true);
-  expect(sourceServiceMatchesExecutable(rust, {}, canonicalize)).toBe(false);
+  expect(sourceServiceMatchesExecutable(rust, {}, canonicalize)).toBe(true);
   expect(sourceServiceMatchesExecutable(null, { frontDoor: "rust" }, canonicalize)).toBe(false);
 });
 
