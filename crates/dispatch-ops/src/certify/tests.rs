@@ -220,3 +220,107 @@ fn a_runner_that_cannot_be_probed_stays_uncertified() {
         "Project-level native control overrides need an exact-environment canary"
     );
 }
+
+fn alive(pid: i32) -> bool {
+    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
+}
+
+fn sleeper_stub(dir: &Path, direct_exits: bool) -> (Child, PathBuf) {
+    let pidfile = dir.join("grandchild.pid");
+    // A grandchild inherits stdout and outlives the direct child unless the group is killed.
+    let tail = if direct_exits { "" } else { "sleep 60" };
+    let script = format!("sleep 60 & echo $! > '{}'; {tail}", pidfile.display());
+    let child = Command::new("/bin/sh")
+        .args(["-c", &script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    (child, pidfile)
+}
+
+fn grandchild(pidfile: &Path) -> i32 {
+    for _ in 0..200 {
+        if let Ok(text) = std::fs::read_to_string(pidfile)
+            && let Ok(pid) = text.trim().parse()
+        {
+            return pid;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("the stub never wrote its grandchild pid");
+}
+
+#[test]
+fn a_timeout_kills_the_whole_process_group_and_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let (child, pidfile) = sleeper_stub(dir.path(), false);
+    let pid = grandchild(&pidfile);
+    let started = Instant::now();
+    let (timed_out, stdout) = supervise(child, Duration::from_millis(200), Duration::from_secs(5));
+    assert!(timed_out);
+    assert!(stdout.is_empty());
+    assert!(started.elapsed() < Duration::from_secs(10));
+    for _ in 0..100 {
+        if !alive(pid) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(pid),
+        nix::sys::signal::Signal::SIGKILL,
+    )
+    .ok();
+    panic!("the grandchild survived the timeout");
+}
+
+#[test]
+fn a_grandchild_holding_stdout_cannot_hang_the_probe_after_the_child_exits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (child, pidfile) = sleeper_stub(dir.path(), true);
+    let pid = grandchild(&pidfile);
+    let started = Instant::now();
+    let (timed_out, _) = supervise(child, Duration::from_secs(30), Duration::from_secs(5));
+    assert!(!timed_out);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    for _ in 0..100 {
+        if !alive(pid) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(pid),
+        nix::sys::signal::Signal::SIGKILL,
+    )
+    .ok();
+    panic!("the grandchild survived the child's exit");
+}
+
+#[test]
+fn a_reader_that_never_sees_eof_is_abandoned_after_the_drain_wait() {
+    // A grandchild that escaped the group (its own setsid) and holds stdout open: the read is
+    // abandoned and the output is empty, which certifies nothing.
+    // perl's setsid is portable where the setsid command is not; it exits by itself after 3 s.
+    let script = "perl -MPOSIX -e 'POSIX::setsid(); sleep 3' & sleep 0.5";
+    let child = Command::new("/bin/sh")
+        .args(["-c", script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    let (timed_out, stdout) = supervise(child, Duration::from_secs(30), Duration::from_millis(300));
+    assert!(!timed_out);
+    assert!(stdout.is_empty());
+    assert!(
+        started.elapsed() >= Duration::from_millis(500),
+        "the escaped holder must have kept stdout open"
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+}

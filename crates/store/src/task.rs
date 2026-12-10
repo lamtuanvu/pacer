@@ -826,6 +826,35 @@ impl TaskStore {
             self.update_admitted_locked_inner(id, expected_rev, now, mutate, after, false, None)
         })?
     }
+    /// `update_admitted_then` for a write that names its transition; a pair the
+    /// named row does not allow is refused.
+    pub fn update_admitted_named_then(
+        &mut self,
+        id: &str,
+        expected_rev: i64,
+        now: f64,
+        named: Transition,
+        mutate: impl FnOnce(&Connection, &mut Value) -> Result<()>,
+        after: impl FnOnce(&Connection, &Value) -> Result<()>,
+    ) -> Result<Value> {
+        let ctx = Ctx::with(
+            self.home.clone(),
+            self.home.clone(),
+            Default::default(),
+            now,
+        );
+        with_lock(&ctx, &format!("task-{id}"), LockOptions::default(), || {
+            self.update_admitted_locked_inner(
+                id,
+                expected_rev,
+                now,
+                mutate,
+                after,
+                false,
+                Some(named),
+            )
+        })?
+    }
     /// `update_admitted_then`, but forces the write and revision bump even
     /// when the record reads back unchanged. For callers whose domain state
     /// lives outside the task record (the work dependency graph), so an

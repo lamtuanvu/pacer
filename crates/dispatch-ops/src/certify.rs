@@ -21,14 +21,17 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const DAY_S: f64 = 86_400.0;
 const DENIAL: &str = "pacer: native subagents are blocked for this managed attempt";
 const CANARY_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_STDOUT: usize = 1024 * 1024;
+/// How long to wait for the canary's stdout to close once its process group is gone.
+const DRAIN_WAIT: Duration = Duration::from_secs(2);
 
 fn not_allowed(message: impl Into<String>) -> CoreError {
     CoreError::new(Code::NotAllowed, message.into())
@@ -460,33 +463,13 @@ fn run_canary(ctx: &Ctx, strategy: &Value, target: &Target, root: &Path, entry: 
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        // Its own process group, so a timeout or exit reaps every descendant.
+        .process_group(0)
         .spawn();
-    let Ok(mut child) = spawned else {
+    let Ok(child) = spawned else {
         return Canary::refused(false, "The native agent could not be started");
     };
-    let reader = child.stdout.take().map(|mut out| {
-        std::thread::spawn(move || {
-            let mut text = Vec::new();
-            let _ = (&mut out).take(MAX_STDOUT as u64).read_to_end(&mut text);
-            // Drain the rest so the child never blocks on a full pipe.
-            let _ = std::io::copy(&mut out, &mut std::io::sink());
-            String::from_utf8_lossy(&text).into_owned()
-        })
-    });
-    let started = Instant::now();
-    let timed_out = loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break false,
-            Ok(None) if started.elapsed() > CANARY_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break true;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(_) => break true,
-        }
-    };
-    let stdout = reader.and_then(|r| r.join().ok()).unwrap_or_default();
+    let (timed_out, stdout) = supervise(child, CANARY_TIMEOUT, DRAIN_WAIT);
     if timed_out {
         return Canary::refused(
             marker.exists(),
@@ -505,6 +488,39 @@ fn run_canary(ctx: &Ctx, strategy: &Value, target: &Target, root: &Path, entry: 
         return Canary::refused(true, "The native guard did not record a denial");
     }
     observe_claude_canary(&stdout, entry)
+}
+
+/// Wait for the canary, then kill its whole process group (the CLI and anything it spawned) and
+/// read what it printed. The read is bounded: a descendant that outlives the group kill and
+/// keeps stdout open cannot hang the probe job, and the output read so far is dropped. Returns
+/// whether the wait timed out or failed, and the stdout. Nothing is certified from either.
+fn supervise(mut child: Child, limit: Duration, drain_wait: Duration) -> (bool, String) {
+    let group = nix::unistd::Pid::from_raw(child.id() as i32);
+    let (sent, received) = std::sync::mpsc::channel();
+    if let Some(mut out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = (&mut out).take(MAX_STDOUT as u64).read_to_end(&mut text);
+            // Drain the rest so the child never blocks on a full pipe.
+            let _ = std::io::copy(&mut out, &mut std::io::sink());
+            let _ = sent.send(String::from_utf8_lossy(&text).into_owned());
+        });
+    }
+    let started = Instant::now();
+    let timed_out = loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break false,
+            Ok(None) if started.elapsed() > limit => break true,
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => break true,
+        }
+    };
+    // The group id is the child's pid; a finished child leaves descendants in it.
+    let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
+    let _ = child.kill();
+    let _ = child.wait();
+    let stdout = received.recv_timeout(drain_wait).unwrap_or_default();
+    (timed_out, stdout)
 }
 
 fn digest(value: &str) -> String {

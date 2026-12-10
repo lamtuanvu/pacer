@@ -8,7 +8,7 @@
 use crate::state::{get_work, read_task};
 use crate::work_grants::{append_work_event, pending_work_dependencies, require_work_scope};
 use pacer_foundation::api::{Code, CoreError};
-use pacer_store::{StoreError, TaskStore};
+use pacer_store::{StoreError, TaskStore, Transition};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -228,11 +228,19 @@ pub fn restart_work(
     }
     let old = RefCell::new(Value::Null);
     let created = RefCell::new(false);
+    // The transition is named: stopped work is revived only by the owner's
+    // `owner_restart`; a state change under us fails the named check.
+    let transition = if before["state"] == "stopped" {
+        Transition::OwnerRestart
+    } else {
+        Transition::ResumeTurn
+    };
     let written = store
-        .update_admitted_then(
+        .update_admitted_named_then(
             id,
             request.expect_rev,
             now,
+            transition,
             |db, task| {
                 if let Some(grant) = request.grant {
                     require_work_scope(db, grant, id, true, now).map_err(lift)?;

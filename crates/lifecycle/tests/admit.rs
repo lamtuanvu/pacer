@@ -400,3 +400,28 @@ fn a_repo_that_changes_during_admission_conflicts() {
             .is_empty()
     );
 }
+
+#[test]
+fn a_before_create_refusal_under_the_lock_creates_nothing_and_keeps_its_class() {
+    let mut f = fixture();
+    let host = Host::new();
+    let params = bind(&f, json!({"goal": "write docs", "repo": "$R"}));
+    let mut request = DelegateRequest::new(params, f.repo.clone());
+    request.before_create = Some(Box::new(|_| {
+        Err(AdmissionError(
+            "Child cannot make progress with the available executor slots and model policy; increase capacity or use another executor".into(),
+        ))
+    }));
+    let error = admit(&f.ctx, &mut f.state, &host, request).unwrap_err();
+    assert!(
+        matches!(&error, AdmitError::NotAllowed { message, .. } if message.starts_with("Child cannot make progress")),
+        "{error:?}"
+    );
+    assert!(
+        f.state
+            .tasks
+            .list_active_and_recent(f64::MAX)
+            .unwrap()
+            .is_empty()
+    );
+}

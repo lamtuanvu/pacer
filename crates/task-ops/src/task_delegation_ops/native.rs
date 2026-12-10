@@ -29,6 +29,11 @@ pub(crate) struct Host<'a> {
     pub ctx: &'a Ctx,
 }
 
+/// The host's runner exclusions (runner id to reason) for a strategy.
+pub(crate) fn host_exclusions(ctx: &Ctx, strategy: &Value) -> Value {
+    Host { ctx }.exclusions(strategy)
+}
+
 const BUILT_IN_AGENTS: &[&str] = &["claude-code", "codex", "cursor", "grok", "agy", "opencode"];
 
 impl AdmitHost for Host<'_> {
@@ -185,12 +190,12 @@ pub(crate) fn state(ctx: &Ctx) -> Result<AdmissionState, CoreError> {
 
 /// Admit one request built by a caller with its own checks (managed dispatch). `configure` sets
 /// the request's work parent, work request and placement.
-pub(crate) fn admit_work(
+pub(crate) fn admit_work<'a>(
     ctx: &Ctx,
     raw: Value,
     default_repo: String,
     repo_ref: Value,
-    configure: impl FnOnce(&mut DelegateRequest<'_>),
+    configure: impl FnOnce(&mut DelegateRequest<'a>),
 ) -> Result<Admitted, CoreError> {
     let host = Host { ctx };
     let mut request = DelegateRequest::new(raw, default_repo);

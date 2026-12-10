@@ -88,6 +88,12 @@ impl From<AdmissionError> for AdmitError {
         if let Some(message) = message.strip_prefix("conflict: ") {
             return Self::conflict(message, None);
         }
+        if message.starts_with("Child cannot make progress") {
+            return Self::NotAllowed {
+                message,
+                hint: None,
+            };
+        }
         if message.contains(" is forbidden by project policy for ") {
             return Self::NotAllowed {
                 message,

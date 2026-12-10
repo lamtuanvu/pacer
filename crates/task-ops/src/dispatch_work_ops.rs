@@ -11,8 +11,9 @@
 //! answer (S1.11); policy re-admission on restart and the learning-evidence row of a review.
 #![allow(clippy::result_large_err)]
 use crate::lifecycle_ops::project_api_task;
-use crate::task_delegation_ops::native::{admit_work, state, summary};
+use crate::task_delegation_ops::native::{admit_work, host_exclusions, state, summary};
 use pacer_config::strategy::load_strategy;
+use pacer_dispatch_ops::child_progress::child_can_progress;
 use pacer_dispatch_ops::lifecycle_ops::check_params;
 use pacer_dispatch_ops::policy::{policy_error, policy_repo};
 use pacer_foundation::{
@@ -27,9 +28,10 @@ use pacer_lifecycle::work_grants::{
 };
 use pacer_lifecycle::work_restart::{Restart, RestartRequest, restart_work};
 use pacer_lifecycle::{
-    AdmissionState, RecordReviewError, RecordStopError, read_project_strategies,
+    AdmissionState, RecordReviewError, RecordStopError, project_selection, read_project_strategies,
     record_review_verdict, record_task_stop, task_wait_settled,
 };
+use pacer_store::TaskFilter;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -203,6 +205,77 @@ fn running_in_subtree(db: &rusqlite::Connection, ancestor: &str) -> Result<usize
         .count())
 }
 
+/// What `validateProgress` reads of a child request.
+struct Progress<'a> {
+    caller: &'a Value,
+    repo_key: &'a str,
+    options: &'a Value,
+    executor: Option<&'a str>,
+}
+
+/// `validateProgress` (`delegateChild`): the root and ancestor concurrency, then a permitted
+/// runner with a free slot. Run before admission and again under the creation lock.
+fn check_progress(
+    ctx: &Ctx,
+    st: &mut AdmissionState,
+    progress: &Progress<'_>,
+) -> Result<(), CoreError> {
+    let caller = progress.caller;
+    let root_id = caller["rootId"].as_str().unwrap_or_default().to_owned();
+    let root = st
+        .work(&root_id)
+        .map_err(|e| internal(e.0))?
+        .unwrap_or(Value::Null);
+    if root["options"]["allowDelegation"] != true {
+        return Err(err(Code::NotAllowed, "Parent cannot delegate"));
+    }
+    let max_root = root["options"]["maxConcurrent"].as_u64().unwrap_or(1) as usize;
+    if running_in_subtree(st.tasks.connection().map_err(internal)?, &root_id)? >= max_root {
+        return Err(err(
+            Code::NotAllowed,
+            "Child cannot make progress: root concurrency is occupied; this executor cannot suspend",
+        ));
+    }
+    let mut ancestor = caller.clone();
+    for _ in 0..64 {
+        let id = ancestor["taskId"].as_str().unwrap_or_default().to_owned();
+        let cap = ancestor["options"]["maxConcurrent"].as_u64().unwrap_or(1) as usize;
+        if running_in_subtree(st.tasks.connection().map_err(internal)?, &id)? >= cap {
+            return Err(err(
+                Code::NotAllowed,
+                "Child cannot make progress: ancestor concurrency is occupied; this executor cannot suspend",
+            ));
+        }
+        let Some(next) = ancestor["parentId"].as_str().map(str::to_owned) else {
+            break;
+        };
+        ancestor = st
+            .work(&next)
+            .map_err(|e| internal(e.0))?
+            .ok_or_else(|| err(Code::Conflict, "Ancestor work changed"))?;
+    }
+    let strategy =
+        load_strategy(&ctx.pacer_home).map_err(|e| err(Code::Conflict, e.to_string()))?;
+    let projects = read_project_strategies(&ctx.pacer_home).map_err(|e| internal(e.0))?;
+    let selection = project_selection(&strategy, progress.repo_key, &projects);
+    let exclusions = host_exclusions(ctx, &strategy);
+    let filter = TaskFilter {
+        states: Some(&["running", "needs_input"]),
+        all: true,
+        ..Default::default()
+    };
+    let tasks = st.tasks.list(&filter).map_err(internal)?;
+    child_can_progress(
+        &strategy,
+        selection.as_ref(),
+        &exclusions,
+        progress.options,
+        progress.executor,
+        &tasks,
+        ctx.now,
+    )
+}
+
 fn child(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
     let token = grant(ctx)
         .ok_or_else(|| err(Code::NotAllowed, "A scoped work grant is required"))?
@@ -292,41 +365,13 @@ fn child(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
             "Cannot resolve the parent worktree commit for isolated child work",
         )
     })?;
-    {
-        let root_id = caller["rootId"].as_str().unwrap_or_default().to_owned();
-        let root = st
-            .work(&root_id)
-            .map_err(|e| internal(e.0))?
-            .unwrap_or(Value::Null);
-        if root["options"]["allowDelegation"] != true {
-            return Err(err(Code::NotAllowed, "Parent cannot delegate"));
-        }
-        let max_root = root["options"]["maxConcurrent"].as_u64().unwrap_or(1) as usize;
-        if running_in_subtree(st.tasks.connection().map_err(internal)?, &root_id)? >= max_root {
-            return Err(err(
-                Code::NotAllowed,
-                "Child cannot make progress: root concurrency is occupied; this executor cannot suspend",
-            ));
-        }
-        let mut ancestor = caller.clone();
-        for _ in 0..64 {
-            let id = ancestor["taskId"].as_str().unwrap_or_default().to_owned();
-            let cap = ancestor["options"]["maxConcurrent"].as_u64().unwrap_or(1) as usize;
-            if running_in_subtree(st.tasks.connection().map_err(internal)?, &id)? >= cap {
-                return Err(err(
-                    Code::NotAllowed,
-                    "Child cannot make progress: ancestor concurrency is occupied; this executor cannot suspend",
-                ));
-            }
-            let Some(next) = ancestor["parentId"].as_str().map(str::to_owned) else {
-                break;
-            };
-            ancestor = st
-                .work(&next)
-                .map_err(|e| internal(e.0))?
-                .ok_or_else(|| err(Code::Conflict, "Ancestor work changed"))?;
-        }
-    }
+    let progress = Progress {
+        caller: &caller,
+        repo_key: parent["repo"]["key"].as_str().unwrap_or_default(),
+        options: &options,
+        executor: p.get("executor").and_then(Value::as_str),
+    };
+    check_progress(ctx, &mut st, &progress)?;
     drop(st);
     let lock_name = format!(
         "work-request-{}",
@@ -384,6 +429,18 @@ fn child(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
             env.env.remove("PACER_WORK_GRANT");
             env.env.remove("PACER_ROLE");
             let admitted = admit_work(&env, raw, parent_repo.clone(), repo_ref, |request| {
+                // The progress check runs again under the creation lock (TypeScript
+                // `admissionValidate`): another child may have taken the slot since the first.
+                request.before_create = Some(Box::new(|state| {
+                    check_progress(ctx, state, &progress).map_err(|e| {
+                        let text = if e.code == Code::Conflict {
+                            format!("conflict: {}", e.message)
+                        } else {
+                            e.message
+                        };
+                        pacer_lifecycle::AdmissionError(text)
+                    })
+                }));
                 request.work_parent = Some(caller_id.clone());
                 request.work_request = Some(WorkRequest {
                     scope: caller_id.clone(),
@@ -634,19 +691,15 @@ pub fn dispatch_stop(ctx: &Ctx, p: Value) -> OpFuture<'_> {
                 current["state"].as_str(),
                 Some("done" | "partial" | "failed" | "limit" | "stopped")
             );
-            if settled {
+            // A lane waiting on its question stays answerable unless it owns a live worker
+            // (TypeScript `stopWork`: `needs_input` is stopped only when `live`).
+            if settled || (current["state"] == "needs_input" && current["live"] != true) {
                 continue;
             }
             let alive = [current["runnerPid"].as_i64(), current["childPid"].as_i64()]
                 .into_iter()
                 .flatten()
                 .any(pid_alive);
-            let mut stopping = current.clone();
-            if current["state"] == "running" && current["stopPending"].is_null() {
-                stopping["executorProvider"] = current["executorProvider"]
-                    .as_str()
-                    .map_or(json!("pacer"), |s| json!(s));
-            }
             match record_task_stop(&mut st.tasks, &node, None, ctx.now, alive) {
                 Ok(_) => {}
                 Err(RecordStopError::Conflict { .. }) => {}

@@ -467,3 +467,270 @@ fn m6_retry_on_done_managed_work_queues_a_waiting_retry_once() {
     drop(rpc);
     untouched(&sb);
 }
+
+/// A running root that may delegate, with `n` queued children made through its grant.
+fn family(sb: &Sandbox, service: &Service, n: usize) -> (String, String, Vec<String>) {
+    let repo = sb.repo().display().to_string();
+    let mut rpc = hello(sb);
+    let root = submit(
+        &mut rpc,
+        &repo,
+        json!({"allowDelegation": true, "maxDepth": 3, "maxConcurrent": 6, "maxDescendants": 8}),
+    );
+    drop(rpc);
+    set_state(sb, &root, "running", |_| {});
+    let token = grant(sb, &root);
+    let mut children = Vec::new();
+    for i in 0..n {
+        let (status, child) = call(
+            sb,
+            service,
+            &token,
+            "dispatch.child",
+            json!({"goal": format!("child {i}"), "requestId": format!("family-{i}")}),
+        );
+        assert_eq!(status, 200, "{child}");
+        children.push(
+            child["result"]["task_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        );
+    }
+    (root, token, children)
+}
+
+fn refused(status: u16, reply: &Value) {
+    assert!(
+        matches!(status, 401 | 403),
+        "expected a refusal, got {status}: {reply}"
+    );
+}
+
+#[test]
+fn m7_a_grant_holder_cannot_act_on_a_sibling_or_its_parent() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let (root, _, kids) = family(&sb, &service, 2);
+    let (a, b) = (kids[0].clone(), kids[1].clone());
+    for id in [&a, &b] {
+        set_state(&sb, id, "running", |_| {});
+    }
+    let token = grant(&sb, &a);
+    let before = |id: &str| state_of(&sb, id);
+    let (root_before, b_before) = (before(&root), before(&b));
+    for target in [&b, &root] {
+        let rev = state_of(&sb, target)["rev"].as_i64().unwrap_or_default();
+        for (op, params) in [
+            ("dispatch.wait", json!({"id": target, "timeout_s": 1})),
+            ("dispatch.stop", json!({"id": target})),
+            (
+                "dispatch.review",
+                json!({"id": target, "accepted": true, "expect_rev": rev}),
+            ),
+            (
+                "dispatch.retry",
+                json!({"id": target, "expect_rev": rev, "requestId": "r1"}),
+            ),
+            (
+                "dispatch.answer",
+                json!({"id": target, "expect_rev": rev, "requestId": "a1", "text": "yes"}),
+            ),
+        ] {
+            let (status, reply) = call(&sb, &service, &token, op, params);
+            refused(status, &reply);
+            assert_eq!(
+                reply["error"]["code"], "not_allowed",
+                "{op} on {target}: {reply}"
+            );
+        }
+    }
+    // The holder's own task is not its to review either.
+    let rev = state_of(&sb, &a)["rev"].as_i64().unwrap_or_default();
+    let (status, own) = call(
+        &sb,
+        &service,
+        &token,
+        "dispatch.review",
+        json!({"id": a, "accepted": true, "expect_rev": rev}),
+    );
+    refused(status, &own);
+    assert_eq!(state_of(&sb, &root), root_before);
+    assert_eq!(state_of(&sb, &b), b_before);
+    drop(service);
+    untouched(&sb);
+}
+
+#[test]
+fn m8_an_expired_or_revoked_grant_is_refused_everywhere() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let (root, live, kids) = family(&sb, &service, 1);
+    let expired = grant(&sb, &root);
+    let revoked = grant(&sb, &root);
+    {
+        let mut state = AdmissionState::open(sb.pacer_home()).unwrap_or_else(|e| panic!("{}", e.0));
+        let db = state.tasks.connection().unwrap_or_else(|e| panic!("{e}"));
+        for (token, sql) in [
+            (&expired, "UPDATE work_grants SET expires=1 WHERE hash=?"),
+            (&revoked, "UPDATE work_grants SET revoked=1 WHERE hash=?"),
+        ] {
+            let hash = work_grants::token_hash(token);
+            db.execute(sql, [hash]).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+    let child = &kids[0];
+    let rev = state_of(&sb, child)["rev"].as_i64().unwrap_or_default();
+    for (name, token) in [("expired", &expired), ("revoked", &revoked)] {
+        for (op, params) in [
+            (
+                "dispatch.child",
+                json!({"goal": "late", "requestId": format!("late-{name}")}),
+            ),
+            ("dispatch.wait", json!({"id": child, "timeout_s": 1})),
+            ("dispatch.stop", json!({"id": child})),
+            (
+                "dispatch.review",
+                json!({"id": child, "accepted": true, "expect_rev": rev}),
+            ),
+        ] {
+            let (status, reply) = call(&sb, &service, token, op, params);
+            refused(status, &reply);
+        }
+    }
+    assert_eq!(
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM work_nodes WHERE parent_id=?",
+            &root
+        ),
+        1,
+        "a dead grant made a child"
+    );
+    assert_eq!(state_of(&sb, child)["state"], "queued");
+    // The live grant still works, so the refusals above were about the dead ones.
+    let (status, again) = call(
+        &sb,
+        &service,
+        &live,
+        "dispatch.child",
+        json!({"goal": "on time", "requestId": "on-time"}),
+    );
+    assert_eq!(status, 200, "{again}");
+    drop(service);
+    untouched(&sb);
+}
+
+#[test]
+fn m9_only_the_owner_restarts_stopped_work() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let (root, token, kids) = family(&sb, &service, 1);
+    let child = kids[0].clone();
+    set_state(&sb, &child, "running", |_| {});
+    set_state(&sb, &child, "stopped", |_| {});
+    let rev = state_of(&sb, &child)["rev"].as_i64().unwrap_or_default();
+    let params = json!({"id": child, "expect_rev": rev, "requestId": "revive-1"});
+    let (status, held) = call(&sb, &service, &token, "dispatch.retry", params.clone());
+    refused(status, &held);
+    assert_eq!(held["error"]["code"], "not_allowed", "{held}");
+    assert!(
+        held["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("Only the owner may restart stopped work")),
+        "{held}"
+    );
+    assert_eq!(state_of(&sb, &child)["state"], "stopped");
+    let mut rpc = hello(&sb);
+    let revived = rpc.call("dispatch.retry", params);
+    assert_eq!(ok(&revived)["state"], "queued", "{revived}");
+    assert_eq!(state_of(&sb, &child)["state"], "queued");
+    assert_eq!(state_of(&sb, &root)["state"], "running");
+    drop(rpc);
+    drop(service);
+    untouched(&sb);
+}
+
+#[test]
+fn m10_stopping_a_subtree_leaves_a_waiting_node_answerable() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let (root, _, kids) = family(&sb, &service, 3);
+    let (running, waiting, live) = (kids[0].clone(), kids[1].clone(), kids[2].clone());
+    set_state(&sb, &running, "running", |_| {});
+    for id in [&waiting, &live] {
+        set_state(&sb, id, "running", |_| {});
+        set_state(&sb, id, "needs_input", |task| {
+            task["question"] = json!({"text": "which branch?"});
+        });
+    }
+    set_state(&sb, &live, "needs_input", |task| task["live"] = json!(true));
+    let mut rpc = hello(&sb);
+    let reply = rpc.call("dispatch.stop", json!({"id": root}));
+    ok(&reply);
+    assert_eq!(state_of(&sb, &root)["state"], "stopped");
+    assert_eq!(state_of(&sb, &running)["state"], "stopped");
+    // A node waiting for its parent's answer without a live worker is not stopped (`stopWork`).
+    assert_eq!(state_of(&sb, &waiting)["state"], "needs_input");
+    // One that still owns a live worker is.
+    assert_eq!(state_of(&sb, &live)["state"], "stopped");
+    drop(rpc);
+    drop(service);
+    untouched(&sb);
+}
+
+#[test]
+fn m11_a_child_with_no_runner_that_can_start_is_not_allowed() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let (root, token, _) = family(&sb, &service, 0);
+    // The only routable runner is busy: another running task holds its single slot.
+    let mut rpc = hello(&sb);
+    let reply = rpc.call(
+        "dispatch.submit",
+        json!({"goal": "unrelated busy work", "repo": sb.repo().display().to_string(), "options": {}}),
+    );
+    let busy = ok(&reply)["task_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    drop(rpc);
+    set_state(&sb, &busy, "running", |task| {
+        task["executor"] = json!("codex")
+    });
+    let (status, reply) = call(
+        &sb,
+        &service,
+        &token,
+        "dispatch.child",
+        json!({"goal": "nowhere to run", "requestId": "no-slot"}),
+    );
+    assert_eq!(status, 403, "{reply}");
+    assert_eq!(reply["error"]["code"], "not_allowed", "{reply}");
+    assert!(
+        reply["error"]["message"].as_str().is_some_and(
+            |m| m.contains("Child cannot make progress with the available executor slots")
+        ),
+        "{reply}"
+    );
+    assert_eq!(
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM work_nodes WHERE parent_id=?",
+            &root
+        ),
+        0
+    );
+    // Once the slot frees up the same request is admitted.
+    set_state(&sb, &busy, "done", |_| {});
+    let (status, reply) = call(
+        &sb,
+        &service,
+        &token,
+        "dispatch.child",
+        json!({"goal": "nowhere to run", "requestId": "no-slot"}),
+    );
+    assert_eq!(status, 200, "{reply}");
+    drop(service);
+    untouched(&sb);
+}
