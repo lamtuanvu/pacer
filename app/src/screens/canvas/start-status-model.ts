@@ -8,7 +8,7 @@ import { latestFanoutRows } from "../../../../src/workflow/fanout";
 import { stepAwaitsReview } from "../../../../src/view-model/run-tree";
 import { controlWaitWords, type ControlWait } from "../../../../src/view-model/control-words";
 
-interface Row { stepId: string; attempt: number; branch?: string; taskId?: string; status: string; startedAt: number }
+interface Row { stepId: string; attempt: number; branch?: string; taskId?: string; status: string; result?: unknown; startedAt: number }
 interface Definition { steps: Record<string, { type: string; branches?: string[] }> }
 
 export interface Placeholder {
@@ -61,6 +61,10 @@ function fanoutStep(input: StartStatusInput): { id: string; branches: string[] }
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const letter = (branch: string) => branch.length === 1 ? branch.toUpperCase() : branch;
 const unique = (items: (string | undefined)[]) => [...new Set(items.filter((x): x is string => !!x))];
+/** A variant that reported its result with an empty list of boards: its agent finished without adding one, so none is on its way. */
+const reportedNoBoard = (row: Row): boolean => (row.status === "done" || stepAwaitsReview(row))
+  && Array.isArray((row.result as { boards?: unknown } | null | undefined)?.boards) && (row.result as { boards: unknown[] }).boards.length === 0;
+const noBoardWords = (branch: string) => `Variant ${letter(branch)} finished without a board. Open the run to send it back or reject it.`;
 
 export function startStatus(input: StartStatusInput): StartStatus | null {
   const status = readStatus(input);
@@ -94,6 +98,7 @@ function readStatus(input: StartStatusInput): StartStatus | null {
     if (arrived(branch, row?.taskId)) continue;
     const agent = row?.taskId ? input.executorOf(row.taskId) : undefined;
     if (!row) placeholders.push({ branch, title, state: "waiting", caption: `Variant ${letter(branch)} starts when the design system is ready.` });
+    else if (reportedNoBoard(row)) placeholders.push({ branch, title, state: "waiting", caption: noBoardWords(branch), ...(agent ? { agent } : {}) });
     else if (row.status === "done" || stepAwaitsReview(row)) placeholders.push({ branch, title, state: "arriving", caption: `Variant ${letter(branch)} is drawn; its board is on its way.`, ...(agent ? { agent } : {}) });
     else if (agent) placeholders.push({ branch, title, state: "drawing", caption: `Agent drawing variant ${letter(branch)}…`, agent });
     else placeholders.push({ branch, title, state: "waiting", caption: `Variant ${letter(branch)} starts when an agent is free.` });
@@ -140,6 +145,9 @@ function readStatus(input: StartStatusInput): StartStatus | null {
     return { headline: "Starting the run", executors: [], since: input.createdAt, placeholders, stoppable: true,
       next: `Next: an agent sets up the design system, then ${plural(n, "agent draws the variant", "agents draw a variant each")}.` };
   }
+  // Every variant has reported. One that finished without a board never sends one: what is next is the person's.
+  const empty = latest.find(r => r.branch !== undefined && reportedNoBoard(r) && !arrived(r.branch, r.taskId));
+  if (empty) return { headline: "The variants are drawn", executors: [], since: input.createdAt, placeholders, stoppable: true, next: noBoardWords(empty.branch!) };
   return { headline: "The variants are drawn", executors: [], since: input.createdAt, placeholders, stoppable: true, next: "Next: their boards appear here in a moment." };
 }
 
