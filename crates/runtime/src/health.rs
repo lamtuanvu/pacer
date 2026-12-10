@@ -196,9 +196,28 @@ pub fn health_path(pacer_home: &Path, core_off: bool) -> PathBuf {
 
 /// The last health the service wrote, for readers in other processes (`service.status` over
 /// stdio). `None` when there is no file or it does not parse.
+///
+/// A crashed owner leaves its last write behind, still saying `running`. When nobody holds
+/// `run/runtime.lock` the file is history: a live state is replaced by `stale` and `stale:
+/// true` is added (the lease, not the recorded pid, tells who is alive: pids get reused).
 pub async fn read_health(pacer_home: &Path, core_off: bool) -> Option<Value> {
     let bytes = tokio::fs::read(health_path(pacer_home, core_off))
         .await
         .ok()?;
-    serde_json::from_slice(&bytes).ok()
+    let mut health: Value = serde_json::from_slice(&bytes).ok()?;
+    let live = matches!(
+        health["state"].as_str(),
+        Some("starting" | "running" | "standby" | "stopping")
+    );
+    if live {
+        let home = pacer_home.to_path_buf();
+        let free = tokio::task::spawn_blocking(move || crate::lease::RuntimeLease::is_free(&home))
+            .await
+            .unwrap_or(false);
+        if free && let Some(fields) = health.as_object_mut() {
+            fields.insert("state".into(), "stale".into());
+            fields.insert("stale".into(), true.into());
+        }
+    }
+    Some(health)
 }

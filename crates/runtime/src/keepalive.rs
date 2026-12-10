@@ -1,8 +1,8 @@
 //! File-lock heartbeats (design §3.2 "Lock heartbeat").
 //!
 //! File locks under `orca/` go stale after 120 s without a change to their mtime. A loop that
-//! holds one through a long tick registers it here, and a dedicated timer task refreshes every
-//! held lock every 30 s. The timer does not run inside any tick, so a slow tick cannot starve it.
+//! holds one through a long tick registers it here, and a dedicated timer thread refreshes every
+//! held lock every 30 s. The timer runs on its own thread, not inside any tick or on the blocking pool, so neither a slow tick nor a busy pool can starve it.
 use std::{
     collections::HashMap,
     fs::OpenOptions,
@@ -10,10 +10,10 @@ use std::{
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering},
+        mpsc,
     },
     time::{Duration, SystemTime},
 };
-use tokio_util::sync::CancellationToken;
 
 /// The set of lock files to keep fresh. Cloning shares the set.
 #[derive(Clone, Default)]
@@ -72,18 +72,31 @@ impl KeepAlives {
             .count()
     }
 
-    /// The timer task: refreshes the held locks every `every` until `stop` is cancelled.
-    pub(crate) async fn run(self, every: Duration, stop: CancellationToken) {
-        loop {
-            tokio::select! {
-                _ = stop.cancelled() => return,
-                _ = tokio::time::sleep(every) => {}
-            }
-            if self.is_empty() {
-                continue;
-            }
-            let keepalives = self.clone();
-            let _ = tokio::task::spawn_blocking(move || keepalives.touch_all()).await;
+    /// Starts the timer on a dedicated thread, off the blocking pool: a pool saturated by hung
+    /// ticks or requests must not delay the refresh (a lock goes stale after 120 s). The
+    /// thread ends when the returned handle is dropped or stopped; it is never joined, because
+    /// a touch can hang on a dead mount and shutdown must not wait for it.
+    pub(crate) fn spawn_timer(&self, every: Duration) -> KeepAliveTimer {
+        let (stop, signal) = mpsc::channel::<()>();
+        let keepalives = self.clone();
+        let started = std::thread::Builder::new()
+            .name("pacer-keepalive".into())
+            .spawn(move || {
+                // A message or a dropped sender both mean stop; only a timeout means touch.
+                while let Err(mpsc::RecvTimeoutError::Timeout) = signal.recv_timeout(every) {
+                    if !keepalives.is_empty() {
+                        keepalives.touch_all();
+                    }
+                }
+            });
+        if let Err(error) = &started {
+            eprintln!("pacer: lock keep-alive thread did not start: {error}");
         }
+        KeepAliveTimer { _stop: stop }
     }
+}
+
+/// Stops the keep-alive thread when dropped.
+pub(crate) struct KeepAliveTimer {
+    _stop: mpsc::Sender<()>,
 }

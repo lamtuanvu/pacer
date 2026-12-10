@@ -16,7 +16,7 @@
 use crate::{
     contract::{Loop, LoopName, Schedule, StopPhase, TickCx, WakeKey},
     health::{Health, LoopState, RuntimeState},
-    keepalive::KeepAlives,
+    keepalive::{KeepAliveTimer, KeepAlives},
     lease::RuntimeLease,
 };
 use std::{
@@ -32,6 +32,12 @@ use tokio_util::sync::CancellationToken;
 
 /// How long loops in phases after a missed shutdown deadline still get, together.
 const LATE_GRACE: Duration = Duration::from_millis(250);
+
+/// What the aux tasks and the final health write may take together once the loops have stopped.
+const TAIL: Duration = Duration::from_millis(500);
+
+/// After this many ticks in a row that ask to run again, a loop waits its normal delay once.
+const MAX_AGAIN: u32 = 64;
 
 /// Restart backoff after a failed or panicked tick.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,6 +173,7 @@ struct Shared {
     loops: Vec<Entry>,
     lease: Option<RuntimeLease>,
     aux: Vec<JoinHandle<()>>,
+    keepalive_timer: Option<KeepAliveTimer>,
     handle: Option<tokio::runtime::Handle>,
 }
 
@@ -258,28 +265,45 @@ async fn drive(
         return;
     }
     let mut failures: u32 = 0;
+    let mut consecutive_again: u32 = 0;
     let mut last_failure: Option<Instant> = None;
     loop {
         wake.take();
-        let deadline = Instant::now() + schedule.deadline;
-        let cx = TickCx::new(
+        // The deadline starts when the tick does, not when it queues for a blocking thread.
+        let (started_tx, mut started_rx) = tokio::sync::oneshot::channel();
+        let ticking = looop.clone();
+        let (tick_name, tick_cancel, tick_keepalives, allowed) = (
             name.clone(),
             cancel.child_token(),
-            deadline,
             inner.keepalives.clone(),
+            schedule.deadline,
         );
-        let ticking = looop.clone();
-        let mut tick = tokio::task::spawn_blocking(move || ticking.tick(&cx));
-        let joined = tokio::select! {
-            joined = &mut tick => joined,
-            _ = tokio::time::sleep_until(deadline) => {
-                let error = format!(
-                    "tick still running after its {:?} deadline; the next tick waits for it",
-                    schedule.deadline
-                );
-                eprintln!("pacer: loop {name}: {error}");
-                inner.update(|health| health.overrun(name.as_str(), error));
-                tick.await
+        let mut tick = tokio::task::spawn_blocking(move || {
+            let deadline = Instant::now() + allowed;
+            let _ = started_tx.send(deadline);
+            let cx = TickCx::new(tick_name, tick_cancel, deadline, tick_keepalives);
+            ticking.tick(&cx)
+        });
+        let started = tokio::select! {
+            joined = &mut tick => Err(joined),
+            started = &mut started_rx => Ok(started),
+        };
+        let joined = match started {
+            Err(joined) => joined,
+            Ok(Err(_)) => tick.await,
+            Ok(Ok(deadline)) => {
+                tokio::select! {
+                    joined = &mut tick => joined,
+                    _ = tokio::time::sleep_until(deadline) => {
+                        let error = format!(
+                            "tick still running after its {:?} deadline; the next tick waits for it",
+                            schedule.deadline
+                        );
+                        eprintln!("pacer: loop {name}: {error}");
+                        inner.update(|health| health.overrun(name.as_str(), error));
+                        tick.await
+                    }
+                }
             }
         };
         let failure = match joined {
@@ -287,6 +311,8 @@ async fn drive(
                 inner.update(|health| health.ok(name.as_str()));
                 Ok(report.again)
             }
+            // Stopping: a tick that gives up because it was cancelled is not a restart.
+            Ok(Err(_)) if cancel.is_cancelled() => return,
             Ok(Err(error)) => Err(error.to_string()),
             Err(error) if error.is_panic() => Err(panic_text(error.into_panic())),
             // Cancelled: the Tokio runtime itself is going away.
@@ -294,9 +320,11 @@ async fn drive(
         };
         let delay = match failure {
             Ok(again) => {
-                if again {
+                consecutive_again = if again { consecutive_again + 1 } else { 0 };
+                if again && consecutive_again < MAX_AGAIN {
                     Duration::ZERO
                 } else {
+                    consecutive_again = 0;
                     schedule.every + jitter(schedule.jitter)
                 }
             }
@@ -307,9 +335,7 @@ async fn drive(
                 failures = failures.saturating_add(1);
                 last_failure = Some(Instant::now());
                 let delay = inner.opts.backoff.delay(failures);
-                if !cancel.is_cancelled() {
-                    eprintln!("pacer: loop {name} failed: {error}; retrying in {delay:?}");
-                }
+                eprintln!("pacer: loop {name} failed: {error}; retrying in {delay:?}");
                 inner.update(|health| health.failed(name.as_str(), error));
                 // A backoff is not cut short by a wake-up.
                 if !pause(&cancel, None, delay).await {
@@ -319,6 +345,49 @@ async fn drive(
             }
         };
         if !pause(&cancel, wake_ref, delay).await {
+            return;
+        }
+    }
+}
+
+/// Aborts the task it holds when dropped, so aborting the supervisor stops its driver too.
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Runs `drive` and starts it again, after a backoff, if the driver itself panics. A tick's
+/// panic never gets here (`drive` contains it); this guards the driver's own code.
+async fn supervise(
+    inner: Arc<Inner>,
+    name: LoopName,
+    looop: Arc<dyn Loop>,
+    schedule: Schedule,
+    cancel: CancellationToken,
+    wake: Arc<Wake>,
+) {
+    let mut failures: u32 = 0;
+    loop {
+        let mut driver = AbortOnDrop(tokio::spawn(drive(
+            inner.clone(),
+            name.clone(),
+            looop.clone(),
+            schedule.clone(),
+            cancel.clone(),
+            wake.clone(),
+        )));
+        let error = match (&mut driver.0).await {
+            Err(error) if error.is_panic() => panic_text(error.into_panic()),
+            _ => return,
+        };
+        failures = failures.saturating_add(1);
+        let delay = inner.opts.backoff.delay(failures);
+        eprintln!("pacer: loop {name}: its driver {error}; restarting in {delay:?}");
+        inner.update(|health| health.failed(name.as_str(), error));
+        if !pause(&cancel, None, delay).await {
             return;
         }
     }
@@ -335,6 +404,7 @@ impl Runtime {
                     loops: Vec::new(),
                     lease: None,
                     aux: Vec::new(),
+                    keepalive_timer: None,
                     handle: None,
                 }),
                 changed: Notify::new(),
@@ -378,7 +448,7 @@ impl Runtime {
     }
 
     fn spawn_driver(&self, handle: &tokio::runtime::Handle, entry: &Entry) -> JoinHandle<()> {
-        handle.spawn(drive(
+        handle.spawn(supervise(
             self.inner.clone(),
             entry.name.clone(),
             entry.looop.clone(),
@@ -431,9 +501,10 @@ impl Runtime {
         for (entry, driver) in shared.loops.iter_mut().zip(drivers) {
             entry.driver = Some(driver);
         }
-        let keepalives = self.inner.keepalives.clone();
-        shared.aux.push(
-            handle.spawn(keepalives.run(self.inner.opts.keepalive_every, self.inner.aux.clone())),
+        shared.keepalive_timer = Some(
+            self.inner
+                .keepalives
+                .spawn_timer(self.inner.opts.keepalive_every),
         );
         if let Some(path) = self.inner.opts.health_file.clone() {
             shared
@@ -589,12 +660,19 @@ impl Runtime {
         }
         // The keep-alive timer and the writer outlive the loops; stop them now.
         self.inner.aux.cancel();
-        let aux = std::mem::take(&mut self.inner.lock().aux);
+        let (aux, timer) = {
+            let mut shared = self.inner.lock();
+            (
+                std::mem::take(&mut shared.aux),
+                shared.keepalive_timer.take(),
+            )
+        };
+        drop(timer);
+        // Together with the final write below this adds at most `TAIL`, so the whole shutdown
+        // stays inside the 6 s of scenario P6 (loops: deadline + `LATE_GRACE`).
+        let tail_ends = Instant::now() + TAIL / 2;
         for mut task in aux {
-            if tokio::time::timeout(Duration::from_secs(1), &mut task)
-                .await
-                .is_err()
-            {
+            if tokio::time::timeout_at(tail_ends, &mut task).await.is_err() {
                 task.abort();
             }
         }
@@ -609,7 +687,7 @@ impl Runtime {
             let write = tokio::task::spawn_blocking(move || {
                 pacer_foundation::fsutil::write_private(&path, &bytes)
             });
-            let _ = tokio::time::timeout(Duration::from_secs(1), write).await;
+            let _ = tokio::time::timeout(TAIL / 2, write).await;
         }
         if let Some(lease) = lease {
             lease.release();

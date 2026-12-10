@@ -29,6 +29,24 @@ impl Service {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+
+    /// Sends SIGKILL to the service process alone: a crash, with no shutdown code running.
+    /// `None` when it did not die within `within`.
+    pub fn kill_hard(&mut self, within: Duration) -> Option<ExitStatus> {
+        let pid = i32::try_from(self.pid).ok()?;
+        kill(Pid::from_raw(pid), Signal::SIGKILL).ok()?;
+        let end = Instant::now() + within;
+        loop {
+            if let Ok(Some(status)) = self.child_mut().try_wait() {
+                release_group(self.pid);
+                return Some(status);
+            }
+            if Instant::now() >= end {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
 #[cfg(feature = "test-seams")]

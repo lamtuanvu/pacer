@@ -502,7 +502,13 @@ async fn health_is_written_privately_and_only_on_change() {
     assert_eq!(first["state"], "running");
     assert_eq!(first["pid"], std::process::id());
     assert_eq!(first["managed"], serde_json::json!(["quick"]));
-    assert!(wait_for(Duration::from_secs(5), || quick.ticks() >= 20).await);
+    // Health counts finished ticks (the probe counts started ones): wait on health.
+    assert!(
+        wait_for(Duration::from_secs(5), || {
+            runtime.health().loops["quick"].ticks >= 20
+        })
+        .await
+    );
     // Twenty healthy ticks later the file still holds the first healthy write.
     assert_eq!(
         read()["loops"]["quick"]["ticks"],
@@ -596,4 +602,96 @@ fn the_seam_probe_follows_its_spec() {
     assert!(tick().is_err());
     assert!(tick().is_err());
     assert!(matches!(tick(), Ok(Ok(_))));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tick_error_while_stopping_is_not_a_restart() {
+    let home = tempfile::tempdir().unwrap();
+    let runtime = Runtime::new(opts(home.path()));
+    let quitter = Probe::new(
+        "quitter",
+        Schedule::every(Duration::from_millis(5)),
+        |cx, _| {
+            while !cx.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(LoopError::msg("cancelled"))
+        },
+    );
+    runtime.register(quitter.clone()).unwrap();
+    runtime.start().unwrap();
+    assert!(wait_for(Duration::from_secs(5), || quitter.ticks() >= 1).await);
+    runtime.shutdown().await;
+    let health = runtime.health();
+    assert_eq!(health.loops["quitter"].restarts, 0);
+    assert_eq!(health.restarts, 0);
+    assert_eq!(health.loops["quitter"].state, LoopState::Stopped);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_loop_that_always_asks_again_still_waits_between_bursts() {
+    let home = tempfile::tempdir().unwrap();
+    let runtime = Runtime::new(opts(home.path()));
+    let eager = Probe::new(
+        "eager",
+        Schedule::every(Duration::from_millis(300)),
+        |_, _| Ok(TickReport::again()),
+    );
+    runtime.register(eager.clone()).unwrap();
+    runtime.start().unwrap();
+    assert!(wait_for(Duration::from_secs(5), || eager.ticks() >= 64).await);
+    let at_burst = eager.ticks();
+    // After the cap the loop waits its interval instead of spinning.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(eager.ticks() < at_burst + 8, "{} ticks", eager.ticks());
+    runtime.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tick_sees_its_full_deadline_when_it_starts() {
+    let home = tempfile::tempdir().unwrap();
+    let mut opts = opts(home.path());
+    opts.lease = false;
+    let runtime = Runtime::new(opts);
+    let late = Probe::new(
+        "late",
+        Schedule::every(Duration::from_secs(60)).deadline(Duration::from_millis(300)),
+        |cx, _| {
+            assert!(cx.remaining() > Duration::from_millis(150));
+            Ok(TickReport::done())
+        },
+    );
+    runtime.register(late.clone()).unwrap();
+    runtime.start().unwrap();
+    assert!(
+        wait_for(Duration::from_secs(5), || runtime.health().loops["late"]
+            .ticks
+            >= 1)
+        .await
+    );
+    assert_eq!(runtime.health().loops["late"].overruns, 0);
+    runtime.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn health_read_after_the_owner_is_gone_is_stale() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    // What a killed owner leaves behind.
+    std::fs::write(
+        state.join("background-worker.json"),
+        br#"{"state":"running","pid":1,"loops":{}}"#,
+    )
+    .unwrap();
+    let health = pacer_runtime::read_health(home.path(), true).await.unwrap();
+    assert_eq!(health["state"], "stale");
+    assert_eq!(health["stale"], true);
+    // With a live owner it is the owner's word.
+    let _lease = pacer_runtime::RuntimeLease::try_acquire(home.path())
+        .unwrap()
+        .unwrap();
+    let health = pacer_runtime::read_health(home.path(), true).await.unwrap();
+    assert_eq!(health["state"], "running");
+    assert!(health.get("stale").is_none());
 }

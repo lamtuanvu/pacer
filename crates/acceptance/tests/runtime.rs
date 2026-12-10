@@ -94,6 +94,51 @@ fn a_second_serve_on_the_same_home_runs_no_loops_until_the_first_exits() {
     }));
 }
 
+/// Takeover after a crash: SIGKILL gives the dying serve no chance to clean up; the kernel
+/// drops the lease, the standby takes over, and until then health reads as stale.
+#[test]
+fn a_standby_takes_over_after_the_owner_is_killed() {
+    let sb = off();
+    let mut first = sb.serve();
+    let second = sb.serve();
+    assert_eq!(runtime(&sb, &first)["state"], "running");
+    assert_eq!(runtime(&sb, &second)["state"], "standby");
+    assert!(
+        sb.wait_until(Duration::from_secs(10), || health_file(&sb)["pid"]
+            == first.pid)
+    );
+    assert!(first.kill_hard(Duration::from_secs(5)).is_some());
+    assert!(
+        sb.wait_until(Duration::from_secs(20), || {
+            runtime(&sb, &second)["state"] == "running"
+        }),
+        "the standby serve did not take over: {}",
+        runtime(&sb, &second)
+    );
+    assert!(sb.wait_until(Duration::from_secs(10), || {
+        health_file(&sb)["pid"] == second.pid && health_file(&sb)["state"] == "running"
+    }));
+}
+
+/// A killed sole owner leaves `running` in its file; a reader must see it as stale.
+#[test]
+fn health_of_a_killed_owner_reads_as_stale() {
+    let sb = off();
+    let mut only = sb.serve();
+    assert!(
+        sb.wait_until(Duration::from_secs(10), || health_file(&sb)["state"]
+            == "running")
+    );
+    assert!(only.kill_hard(Duration::from_secs(5)).is_some());
+    assert_eq!(health_file(&sb)["state"], "running");
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    let reply = rpc.call("service.status", json!({}));
+    assert_eq!(reply["result"]["runtime"]["state"], "stale", "{reply}");
+    assert_eq!(reply["result"]["runtime"]["stale"], true, "{reply}");
+    assert_eq!(rpc.finish(), Some(0));
+}
+
 /// P6 (the part S1.3 can show): SIGTERM stops `serve` within 6 s and frees the lease.
 #[test]
 fn sigterm_stops_serve_within_six_seconds_and_frees_the_lease() {

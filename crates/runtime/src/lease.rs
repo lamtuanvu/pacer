@@ -60,6 +60,21 @@ impl RuntimeLease {
         Ok(Some(Self { lock, path }))
     }
 
+    /// True when nobody holds the lease: the file is absent, or a non-blocking lock on it
+    /// succeeds. Unlike `try_acquire` it creates and writes nothing, and lets go at once.
+    pub fn is_free(pacer_home: &Path) -> bool {
+        let Ok(file) = OpenOptions::new().read(true).open(lease_path(pacer_home)) else {
+            return true;
+        };
+        match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+            Ok(lock) => {
+                let _ = lock.unlock();
+                true
+            }
+            Err((_, errno)) => errno != nix::errno::Errno::EWOULDBLOCK,
+        }
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
