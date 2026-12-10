@@ -1,6 +1,7 @@
 //! A key value that cannot be printed by accident.
 
 use std::fmt;
+use zeroize::Zeroize;
 
 /// Holds a key. `Debug` and `Display` never show the value; read it only with
 /// [`Secret::expose`] at the point it is handed to a child.
@@ -28,5 +29,11 @@ impl fmt::Debug for Secret {
 impl fmt::Display for Secret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("[redacted]")
+    }
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        self.0.zeroize();
     }
 }

@@ -27,12 +27,18 @@ pub fn read_endpoint_state(ctx: &Ctx, name: &str) -> Value {
 /// `pacerHome/secrets/{name}.key` file; `keychain` probes the macOS
 /// keychain (`security` on PATH, running with `ctx.env` so tests can fake it).
 pub async fn has_key(ctx: &Ctx, name: &str, source: &str) -> bool {
+    if source != "keychain" {
+        // No process to run: answer inline, so any executor can drive this.
+        return pacer_endpoints::KeyStore::from_ctx(ctx)
+            .has(name, source)
+            .unwrap_or(false);
+    }
     let ctx = ctx.clone();
-    let (name, source) = (name.to_owned(), source.to_owned());
-    // One Keychain door: `pacer-endpoints` (timeout, argv and stdin rules live there).
+    let name = name.to_owned();
+    // One Keychain door: `pacer-endpoints`; the tool runs off the async workers.
     tokio::task::spawn_blocking(move || {
         pacer_endpoints::KeyStore::from_ctx(&ctx)
-            .has(&name, &source)
+            .has(&name, "keychain")
             .unwrap_or(false)
     })
     .await

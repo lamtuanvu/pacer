@@ -18,6 +18,9 @@ pub struct KeyStore {
     keychain: Arc<dyn Keychain>,
 }
 
+/// A key file over this is refused, not read.
+const MAX_KEY_FILE: usize = 64 * 1024;
+
 fn account(name: &str) -> String {
     format!("endpoint/{name}")
 }
@@ -78,7 +81,7 @@ impl KeyStore {
         Ok(match Self::check(name, source)? {
             KeySource::None => true,
             KeySource::Env(var) => self.env.get(&var).is_some_and(|v| !v.is_empty()),
-            KeySource::File => self.key_path(name).exists(),
+            KeySource::File => read_key_file(&self.key_path(name))?.is_some(),
             KeySource::Keychain => self.keychain.exists(SERVICE, &account(name))?,
         })
     }
@@ -139,6 +142,13 @@ fn read_key_file(path: &Path) -> Result<Option<Secret>> {
         });
     }
     let mut text = String::new();
-    std::io::Read::read_to_string(&mut &file, &mut text).map_err(|_| EndpointError::KeyFileRead)?;
+    let cap = MAX_KEY_FILE as u64 + 1;
+    std::io::Read::read_to_string(&mut std::io::Read::take(&file, cap), &mut text)
+        .map_err(|_| EndpointError::KeyFileRead)?;
+    if text.len() > MAX_KEY_FILE {
+        return Err(EndpointError::KeyFileTooLarge {
+            path: path.to_owned(),
+        });
+    }
     Ok((!text.is_empty()).then(|| Secret::new(text)))
 }

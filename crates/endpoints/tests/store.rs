@@ -90,7 +90,7 @@ fn the_keychain_key_never_reaches_argv_and_a_missing_item_is_absent() {
             "find-generic-password -s pacer -a endpoint/kc",
             "delete-generic-password -s pacer -a endpoint/kc",
             "-i",
-            "find-generic-password -s pacer -a endpoint/kc",
+            "find-generic-password -s pacer -a endpoint/kc -w",
             "find-generic-password -s pacer -a endpoint/kc",
             "find-generic-password -s pacer -a endpoint/kc -w",
             "delete-generic-password -s pacer -a endpoint/kc",
@@ -418,4 +418,80 @@ fn configured_secrets_collect_readable_keys_and_the_service_token_only() {
     let values: Vec<&str> = secrets.iter().map(Secret::expose).collect();
     assert_eq!(values, [KEY, "from-env-key", "svc-token"]);
     assert!(!format!("{secrets:?}").contains(KEY));
+}
+
+#[test]
+fn production_resolves_the_system_security_tool_and_ignores_path() {
+    let fx = Fixture::new();
+    fx.security_stub();
+    let system = SecurityKeychain::system(&fx.ctx);
+    assert_eq!(
+        system.program(),
+        Some(std::path::Path::new("/usr/bin/security"))
+    );
+    assert_eq!(SYSTEM_SECURITY, "/usr/bin/security");
+    // Not run: only the resolved path is checked.
+}
+
+#[test]
+fn a_test_context_never_resolves_security_in_a_system_directory() {
+    let mut fx = Fixture::new();
+    fx.ctx
+        .env
+        .insert("PATH".into(), "/usr/bin:/bin:/usr/sbin:/sbin".into());
+    assert_eq!(SecurityKeychain::from_ctx(&fx.ctx).program(), None);
+    let keys = KeyStore::from_ctx(&fx.ctx);
+    assert_eq!(
+        keys.has("kc", "keychain"),
+        Err(EndpointError::KeychainUnavailable)
+    );
+}
+
+#[test]
+fn a_keychain_update_that_kept_the_old_value_is_an_error() {
+    let fx = Fixture::new();
+    fx.security_stub();
+    let keys = KeyStore::from_ctx(&fx.ctx);
+    keys.write("kc", "keychain", "first-key").unwrap();
+    // The stub now ignores updates, as a failed `-U` would leave the old item.
+    std::fs::write(fx.root().join("fail-add"), "").unwrap();
+    assert_eq!(
+        keys.write("kc", "keychain", "second-key"),
+        Err(EndpointError::Keychain)
+    );
+    assert_eq!(
+        keys.read("kc", "keychain").unwrap().unwrap().expose(),
+        "first-key"
+    );
+}
+
+#[test]
+fn has_applies_the_same_file_checks_as_read() {
+    let fx = Fixture::new();
+    let keys = KeyStore::from_ctx(&fx.ctx);
+    keys.write("ep", "file", KEY).unwrap();
+    assert!(keys.has("ep", "file").unwrap());
+    let path = keys.key_path("ep");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(matches!(
+        keys.has("ep", "file"),
+        Err(EndpointError::KeyFileMode { .. })
+    ));
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(&path, "").unwrap();
+    assert!(!keys.has("ep", "file").unwrap());
+}
+
+#[test]
+fn a_key_file_over_64_kib_is_refused() {
+    let fx = Fixture::new();
+    let keys = KeyStore::from_ctx(&fx.ctx);
+    keys.write("ep", "file", &"k".repeat(64 * 1024)).unwrap();
+    assert!(keys.read("ep", "file").unwrap().is_some());
+    keys.write("ep", "file", &"k".repeat(64 * 1024 + 1))
+        .unwrap();
+    assert!(matches!(
+        keys.read("ep", "file"),
+        Err(EndpointError::KeyFileTooLarge { .. })
+    ));
 }

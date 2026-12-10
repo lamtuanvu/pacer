@@ -149,12 +149,19 @@ pub(crate) const KEYCHAIN_FAILED: &str = "endpoint keychain operation failed";
 
 /// `hasKey`: whether the endpoint key exists, without reading it.
 pub(crate) async fn has_key(ctx: &Ctx, name: &str, source: &str) -> Result<bool, String> {
+    if source != "keychain" {
+        // A key file that launch would refuse (mode, link, owner) is "missing" here;
+        // launch names the fix.
+        return Ok(pacer_endpoints::KeyStore::from_ctx(ctx)
+            .has(name, source)
+            .unwrap_or(false));
+    }
     let ctx = ctx.clone();
-    let (name, source) = (name.to_owned(), source.to_owned());
-    // One Keychain door: `pacer-endpoints`.
+    let name = name.to_owned();
+    // One Keychain door: `pacer-endpoints`; the tool runs off the async workers.
     tokio::task::spawn_blocking(move || {
         pacer_endpoints::KeyStore::from_ctx(&ctx)
-            .has(&name, &source)
+            .has(&name, "keychain")
             .map_err(|_| KEYCHAIN_FAILED.to_owned())
     })
     .await

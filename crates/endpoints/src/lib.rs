@@ -20,7 +20,7 @@ mod state;
 pub use error::{EndpointError, Result};
 #[cfg(any(test, feature = "test-seams"))]
 pub use keychain::MemoryKeychain;
-pub use keychain::{Keychain, SERVICE, SecurityKeychain};
+pub use keychain::{Keychain, SERVICE, SYSTEM_SECURITY, SecurityKeychain};
 pub use keys::KeyStore;
 pub use launch::{LaunchEnv, OPENCODE_CONFIG_ENV, config_path, launch_env, sync_config};
 pub use redact::{configured_secrets, redact_endpoint_error, redact_endpoint_message};

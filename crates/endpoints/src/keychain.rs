@@ -47,13 +47,40 @@ pub struct SecurityKeychain {
     env: Vec<(String, String)>,
 }
 
+/// The only `security` production runs (design spec 4.6).
+pub const SYSTEM_SECURITY: &str = "/usr/bin/security";
+
 impl SecurityKeychain {
-    /// Find `security` on `ctx.env["PATH"]` only.
+    /// The system tool, always. Whatever the context's `PATH` holds is ignored.
+    pub fn system(ctx: &Ctx) -> Self {
+        Self::with_program(Some(PathBuf::from(SYSTEM_SECURITY)), ctx)
+    }
+
+    /// Production: [`SecurityKeychain::system`]. Under tests and `test-seams`
+    /// the tool is looked up on `ctx.env["PATH"]` only, skipping the system
+    /// directories, so a context without a stub gets "unavailable" and never
+    /// the login Keychain.
     pub fn from_ctx(ctx: &Ctx) -> Self {
-        let program = ctx
-            .env
-            .get("PATH")
-            .and_then(|path| find_on_path(path, "security"));
+        #[cfg(any(test, feature = "test-seams"))]
+        {
+            let program = ctx
+                .env
+                .get("PATH")
+                .and_then(|path| find_on_path(path, "security"));
+            Self::with_program(program, ctx)
+        }
+        #[cfg(not(any(test, feature = "test-seams")))]
+        {
+            Self::system(ctx)
+        }
+    }
+
+    /// The tool this store runs, if any.
+    pub fn program(&self) -> Option<&Path> {
+        self.program.as_deref()
+    }
+
+    fn with_program(program: Option<PathBuf>, ctx: &Ctx) -> Self {
         let env = ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR"]
             .iter()
             .filter_map(|k| ctx.env.get(*k).map(|v| ((*k).to_owned(), v.clone())))
@@ -79,9 +106,15 @@ impl SecurityKeychain {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         let mut child = command.spawn().map_err(|_| EndpointError::Keychain)?;
+        // The deadline covers the stdin write too: a child that never reads
+        // cannot hold us past it (the writer thread ends when the child dies).
+        let deadline = Instant::now() + TIMEOUT;
         if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
-            // An early exit closes the pipe; the exit code tells the story.
-            let _ = pipe.write_all(input.as_bytes());
+            let input = input.to_owned();
+            std::thread::spawn(move || {
+                // An early exit closes the pipe; the exit code tells the story.
+                let _ = pipe.write_all(input.as_bytes());
+            });
         }
         let (tx, rx) = mpsc::channel();
         if let Some(out) = child.stdout.take() {
@@ -91,7 +124,6 @@ impl SecurityKeychain {
                 let _ = tx.send(buf);
             });
         }
-        let deadline = Instant::now() + TIMEOUT;
         let code = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status.code().unwrap_or(-1),
@@ -118,10 +150,13 @@ impl SecurityKeychain {
     }
 }
 
+#[cfg(any(test, feature = "test-seams"))]
 fn find_on_path(path: &str, name: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
+    const SYSTEM: [&str; 5] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/System"];
     path.split(':')
         .filter(|dir| !dir.is_empty() && Path::new(dir).is_absolute())
+        .filter(|dir| !SYSTEM.iter().any(|s| Path::new(dir).starts_with(s)))
         .map(|dir| Path::new(dir).join(name))
         .find(|candidate| {
             candidate
@@ -175,11 +210,17 @@ impl Keychain for SecurityKeychain {
         if code != 0 {
             return Err(EndpointError::Keychain);
         }
-        // Interactive mode can exit 0 after a failed command: confirm.
-        if self.exists(service, account)? {
-            Ok(())
+        // Interactive mode can exit 0 after a failed command, and an update can
+        // fail while the old item stays: read back and compare to what the tool
+        // prints for this value (hex when it is not printable ASCII).
+        let printed = if value.iter().all(|b| (0x20..0x7f).contains(b)) {
+            String::from_utf8_lossy(value).into_owned()
         } else {
-            Err(EndpointError::Keychain)
+            hex::encode(value)
+        };
+        match self.read(service, account)? {
+            Some(back) if back.expose() == printed => Ok(()),
+            _ => Err(EndpointError::Keychain),
         }
     }
 

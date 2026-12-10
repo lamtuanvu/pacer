@@ -27,6 +27,8 @@ pub enum EndpointError {
     KeyFileMode { path: PathBuf, mode: u32 },
     #[error("endpoint key file {} must be a regular file owned by you, not a link", .path.display())]
     KeyFileKind { path: PathBuf },
+    #[error("endpoint key file {} is larger than 64 KiB", .path.display())]
+    KeyFileTooLarge { path: PathBuf },
     #[error("directory {} must not be writable by others; run `chmod 700 {}`", .path.display(), .path.display())]
     KeyDirMode { path: PathBuf },
     #[error("the key for endpoint {0} is missing")]

@@ -1771,6 +1771,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]
@@ -2278,6 +2279,7 @@ dependencies = [
  "pacer-desktop-capture",
  "pacer-discovery-ops",
  "pacer-dispatch-ops",
+ "pacer-endpoints",
  "pacer-engine",
  "pacer-foundation",
  "pacer-install",
