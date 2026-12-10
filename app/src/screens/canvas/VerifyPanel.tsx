@@ -47,7 +47,7 @@ export interface VerifyPanelProps {
 }
 
 function DiffRow({ d, picked, onPick }: { d: Diff; picked: boolean; onPick: () => void }) {
-  return <SelectableRow className="cv-finding cv-diff" selected={picked} aria-label={diffLabel(d, picked)} onClick={onPick} onKeyDown={e => { if (e.key === "Escape" && picked) onPick(); }}>
+  return <SelectableRow className="cv-finding cv-diff" selected={picked} aria-label={diffLabel(d, picked)} onClick={onPick} onKeyDown={e => { if (e.key === "Escape" && picked) { e.preventDefault(); onPick(); } }}>
     <span className="cv-finding__text">
       <span className="cv-finding__top">
         <Pill tone="warn"><Glyph d={WARN} />{diffWord(d)}</Pill>
