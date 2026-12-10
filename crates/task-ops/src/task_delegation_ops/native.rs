@@ -65,7 +65,22 @@ impl AdmitHost for Host<'_> {
         read_pause(self.ctx).is_some()
     }
     fn policy(&self) -> PolicyGate {
-        let strategy = load_strategy(&self.ctx.pacer_home).unwrap_or(Value::Null);
+        let strategy = match load_strategy(&self.ctx.pacer_home) {
+            Ok(strategy) => strategy,
+            // No strategy at all has no plugins. One that cannot be read (a save in progress,
+            // a bad edit) may hold a closed policy: deny rather than guess "open".
+            Err(pacer_config::strategy::StrategyError::Missing(_)) => Value::Null,
+            Err(error) => {
+                return PolicyGate::new(
+                    PolicySnapshot {
+                        mode: Some(PolicyMode::Closed),
+                        installed: vec![],
+                        unavailable: vec![("strategy".into(), error.to_string())],
+                    },
+                    vec![],
+                );
+            }
+        };
         let plugins = &strategy["plugins"];
         let closed = plugins["policy"]["mode"] == "closed";
         let disabled: Vec<&str> = plugins["disabled"]
@@ -634,4 +649,42 @@ pub(super) fn ask(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
         project(ctx, &mut store, &asked)
     })
     .map_err(store_error)?
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use pacer_lifecycle::policy::{PolicyPoint, PolicyRefusal};
+    use std::time::{Duration, Instant};
+
+    fn apply(strategy: Option<&str>) -> Result<(), PolicyRefusal> {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        std::fs::create_dir_all(&home).unwrap();
+        if let Some(text) = strategy {
+            std::fs::write(home.join("strategy.yaml"), text).unwrap();
+        }
+        let ctx = Ctx::with(home.clone(), home, Default::default(), 0.0);
+        Host { ctx: &ctx }
+            .policy()
+            .apply(
+                PolicyPoint::Delegate,
+                &json!({"goal": "g", "repo": "/r", "kind": null,
+                        "requestedExecutor": null, "placement": "auto"}),
+                Instant::now() + Duration::from_secs(1),
+            )
+            .map(|_| ())
+    }
+
+    #[test]
+    fn a_strategy_that_cannot_be_read_denies_and_a_missing_one_has_no_policy() {
+        // A truncated save may hold a closed policy: never read as "open, no plugins".
+        let err = apply(Some("planner: [unclosed\nplugins: {")).unwrap_err();
+        assert!(
+            matches!(&err, PolicyRefusal::NotAllowed { plugin, .. } if plugin == "strategy"),
+            "{err:?}"
+        );
+        assert!(apply(None).is_ok());
+    }
 }

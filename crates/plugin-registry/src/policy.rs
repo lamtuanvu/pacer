@@ -71,23 +71,40 @@ pub fn register(host: &Arc<Host>) -> ProviderGuard {
     set_provider(&host.config().pacer_home, provider)
 }
 
+impl PluginPolicy {
+    /// A granted plugin that cannot be verified: one activity line, then the role.
+    fn unverified(&self, ctx: &Ctx, id: &str, why: &str) -> PolicyRole {
+        let _ = pacer_store::append_activity(
+            ctx,
+            json!({"kind": "policy", "level": "warn",
+                   "text": format!("plugin {id}: granted plugin cannot be verified ({why})")}),
+        );
+        PolicyRole::Unavailable(why.to_owned())
+    }
+}
+
 impl PolicyProvider for PluginPolicy {
     fn resolve(&self, ctx: &Ctx, id: &str) -> PolicyRole {
         if !self.host.is_serving() {
             return PolicyRole::Unavailable("plugins run only inside pacer serve".into());
         }
+        let raw = pacer_plugin_ops::config::read_config(ctx).unwrap_or(Value::Null);
         let Some(found) = discover::find(&self.host.config().pacer_home, id) else {
-            return PolicyRole::Unavailable("its plugin folder is missing".into());
+            // A folder that is gone: only a grant recorded as "not a policy" is skipped (TS
+            // `policyUnavailable`); any other might have been one.
+            if raw["installed"][id]["policy"] == false {
+                return PolicyRole::NotPolicy;
+            }
+            return self.unverified(ctx, id, "its plugin folder is missing");
         };
         let loaded = match found.outcome {
             Ok(loaded) => loaded,
             // A manifest that cannot be read may have been a policy plugin.
-            Err(reason) => return PolicyRole::Unavailable(format!("it is refused: {reason}")),
+            Err(reason) => return self.unverified(ctx, id, &format!("it is refused: {reason}")),
         };
         if !loaded.manifest.declared_points.contains("policy") {
             return PolicyRole::NotPolicy;
         }
-        let raw = pacer_plugin_ops::config::read_config(ctx).unwrap_or(Value::Null);
         let capabilities: Vec<&str> = raw["installed"][id]["capabilities"]
             .as_array()
             .into_iter()
@@ -249,7 +266,13 @@ impl Job {
     /// The goal and the repository never reach a plugin that cannot read tasks.
     fn redact(&self, params: &Value, metadata: bool) -> Result<Value, AdapterError> {
         let home = &self.host.config().pacer_home;
-        let key_error = || AdapterError::Veto("Policy hash key cannot be accessed safely".into());
+        let key = home.join("state/policy-hmac.key");
+        let key_error = || {
+            AdapterError::Veto(format!(
+                "Policy hash key cannot be accessed safely (it must be a 32-byte file of mode 0600 at {}, in a directory only you can enter; fix the mode, or remove the file to make a new key)",
+                key.display()
+            ))
+        };
         if !key_dir_private(home) {
             return Err(key_error());
         }

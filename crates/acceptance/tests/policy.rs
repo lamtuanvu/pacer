@@ -2,7 +2,8 @@
 //! real `pacer _attempt-exec` gate. Delegation is answered natively over HTTP, so the admission
 //! gate consults the plugin the service runs. Fixture plugins are `/bin/sh` programs in the
 //! sandbox's own `PACER_HOME`; nothing here touches an installed plugin or the real home.
-//! `PACER_LOGIN_ENV=off` is set by the harness and no agent is ever run (tasks only queue).
+//! The sandbox sets `PACER_LOGIN_ENV=off` for every pacer process, and no agent is ever run
+//! (tasks only queue).
 #![allow(clippy::unwrap_used)]
 use pacer_acceptance::{Opts, Sandbox, Service};
 use serde_json::{Value, json};
@@ -218,7 +219,15 @@ fn p1_closed_mode_fails_closed_on_every_kind_of_failure() {
         ("not_allowed".to_owned(), "still asked".to_owned()),
         "{reply:?}"
     );
-    // The folder is removed while the grant stays: it cannot be verified, so it denies.
+    // The folder is removed while a policy grant stays: it cannot be verified, so it denies.
+    // (A grant that does not say `policy` is skipped when its folder is gone: a library test.)
+    fs::write(
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace("policy: false", "policy: true"),
+    )
+    .unwrap();
     fs::remove_dir_all(&dir).unwrap();
     let reply = delegate(&sb, &service, "fifth goal");
     let (code, message) = refused(&reply);
@@ -303,7 +312,14 @@ fn p3_a_plugin_sees_only_what_it_may_and_reads_tasks_and_events_when_granted() {
     let reply = delegate(&sb, &service, "another goal");
     let (code, message) = refused(&reply);
     assert_eq!(code, "not_allowed", "{reply:?}");
-    assert_eq!(message, "Policy hash key cannot be accessed safely");
+    assert!(
+        message.starts_with("Policy hash key cannot be accessed safely ("),
+        "{message}"
+    );
+    assert!(
+        message.contains("policy-hmac.key") && message.contains("0600"),
+        "{message}"
+    );
     fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(delegate(&sb, &service, "after the repair").0, 200);
     drop(service);

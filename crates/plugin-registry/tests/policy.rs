@@ -237,7 +237,8 @@ async fn the_key_in_an_open_directory_is_refused_in_both_modes() {
             .unwrap_err();
         assert!(
             matches!(&err, PolicyRefusal::NotAllowed { reason, plugin }
-                if reason == "Policy hash key cannot be accessed safely" && plugin == ID),
+                if reason.starts_with("Policy hash key cannot be accessed safely (")
+                    && reason.contains("policy-hmac.key") && reason.contains("0600") && plugin == ID),
             "{mode}: {err:?}"
         );
         // A key that is not mode 0600 is refused too.
@@ -411,6 +412,38 @@ async fn a_slow_crashed_or_missing_plugin_denies_in_closed_mode() {
         .await
         .unwrap_err();
     assert!(matches!(err, PolicyRefusal::NotAllowed { .. }), "{err:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_folder_counts_only_for_a_grant_that_may_be_a_policy() {
+    for mode in ["closed", "open"] {
+        let w = world(&[], &[], mode);
+        let _guard = policy::register(&w.host);
+        fs::remove_dir_all(&w.dir).unwrap();
+        let provider = provider(&w.fx.ctx.pacer_home).unwrap();
+        assert!(matches!(
+            provider.resolve(&w.fx.ctx, ID),
+            PolicyRole::Unavailable(_)
+        ));
+        let log = fs::read_to_string(w.fx.ctx.pacer_home.join("state/activity.jsonl")).unwrap();
+        assert!(
+            log.contains("plugin fx-policy: granted plugin cannot be verified"),
+            "{mode}: {log}"
+        );
+    }
+    // A grant recorded as "not a policy" (policy: false) with its folder gone is skipped.
+    let w = world(&[], &[], "closed");
+    let _guard = policy::register(&w.host);
+    let grant =
+        json!({"version": "1.0.0", "capabilities": ["log"], "mcpTools": [], "policy": false});
+    edit_config(&w.fx.ctx, ID, Some(false), Some(Some(grant))).unwrap();
+    fs::remove_dir_all(&w.dir).unwrap();
+    let provider = provider(&w.fx.ctx.pacer_home).unwrap();
+    assert!(matches!(
+        provider.resolve(&w.fx.ctx, ID),
+        PolicyRole::NotPolicy
+    ));
+    w.host.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -698,7 +731,21 @@ async fn an_event_subscription_delivers_future_events_and_ends_with_its_plugin()
     // Disabling the plugin ends the subscription with the child.
     edit_config(&w.fx.ctx, ID, Some(true), None).unwrap();
     w.host.snapshot(&w.fx.ctx).unwrap();
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    // The positive signal: the child is gone (the feed ends with it).
+    let pid: i32 = fs::read_to_string(w.dir.join("pid.txt"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let mut gone = false;
+    for _ in 0..200 {
+        if !pacer_exec::procs::lookup(pid).is_some_and(|p| !p.is_dead()) {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(gone, "the disabled plugin is still running");
     fake.events
         .lock()
         .unwrap()

@@ -368,6 +368,8 @@ impl Sandbox {
             ("PACER_NO_UPDATE_CHECK".into(), "1".into()),
             ("PACER_SERVE_ANNOUNCE".into(), "1".into()),
             ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
+            // Never run the user's login shell: its PATH would put real agent CLIs first.
+            ("PACER_LOGIN_ENV".into(), "off".into()),
         ];
         if self.mode == Mode::CoreOff {
             env.push(("PACER_CORE".into(), "off".into()));
