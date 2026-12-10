@@ -10,6 +10,7 @@
 pub mod activity;
 pub mod cache;
 pub mod compute;
+pub mod cursor_cli;
 pub mod cursors;
 pub mod endpoint;
 pub mod evidence;
@@ -20,6 +21,7 @@ pub mod login_path;
 pub mod marks;
 pub mod parts;
 pub mod policy;
+pub mod readers;
 pub mod refresh;
 pub mod remote_usage;
 pub mod signin;

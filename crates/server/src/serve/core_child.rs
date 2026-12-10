@@ -40,6 +40,14 @@ impl CoreChild {
             task: Mutex::new(None),
         }
     }
+    #[cfg(test)]
+    pub(super) fn at(port: u16, token: &str) -> Self {
+        Self {
+            target: Arc::new(RwLock::new(Some((port, token.to_owned())))),
+            stop: Mutex::new(None),
+            task: Mutex::new(None),
+        }
+    }
     pub async fn target(&self) -> Option<(u16, String)> {
         self.target.read().await.clone()
     }

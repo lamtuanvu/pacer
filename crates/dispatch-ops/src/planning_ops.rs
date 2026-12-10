@@ -10,6 +10,9 @@
 //! Callers holding a work grant never reach these handlers.
 #![allow(clippy::result_large_err)]
 use pacer_config::strategy::load_strategy;
+use pacer_routing::{
+    decision_hash, is_exact, model_inventory, status_observations, stored_observations,
+};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
@@ -17,7 +20,6 @@ use pacer_foundation::{
     lock::{LockOptions, with_lock},
 };
 use pacer_lifecycle::AdmissionState;
-use pacer_routing::{is_exact, model_inventory, stored_observations};
 use rusqlite::OptionalExtension;
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, time::Duration};
@@ -135,6 +137,100 @@ fn refresh_plan(ctx: &Ctx, params: &Value) -> Refresh {
         }
         _ => Refresh::Forward,
     }
+}
+
+/// `refreshObservations` (`src/dispatch/refresh.ts:19-45`) over a status the caller computed:
+/// the observations loop passes the service's cached status. Writes the known observations and
+/// the backoff row in one immediate transaction.
+pub fn refresh_observations(
+    ctx: &Ctx,
+    status: &Value,
+    runner: Option<&str>,
+    force: bool,
+) -> Result<Value, CoreError> {
+    let strategy = load_strategy(&ctx.pacer_home).map_err(internal)?;
+    let now = now(ctx);
+    let mut scopes: Vec<Value> = Vec::new();
+    let inventory = model_inventory(&strategy, &[], now);
+    for r in strategy
+        .get("runners")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|runners| runners.values())
+        .filter(|r| runner.is_none() || r.get("id").and_then(Value::as_str) == runner)
+    {
+        scopes.push(json!({"runner": r["id"], "account": r["account"]}));
+        for m in inventory.iter().filter(|m| m.get("runner") == r.get("id")) {
+            scopes
+                .push(json!({"runner": r["id"], "account": r["account"], "binding": m["binding"]}));
+        }
+    }
+    if runner.is_some() && scopes.is_empty() {
+        return Err(CoreError::new(Code::InvalidInput, "Unknown runner"));
+    }
+    let key = runner.unwrap_or("all");
+    let mut state = open(ctx)?;
+    let db = state.tasks.connection().map_err(internal)?;
+    let previous: Option<(f64, i64)> = db
+        .query_row(
+            "SELECT retry_at, failures FROM work_refresh WHERE scope=?",
+            [key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(internal)?;
+    if let Some((retry, _)) = previous
+        && !force
+        && retry > now
+    {
+        return Ok(json!({"state": "backoff", "retryAt": num(retry), "observations": 0}));
+    }
+    let observations = status_observations(status, &scopes, now);
+    let errors = observations
+        .iter()
+        .filter(|o| o["state"] == "error")
+        .count();
+    let known = observations
+        .iter()
+        .filter(|o| o["state"] == "known")
+        .count();
+    let failures = if errors > 0 {
+        (previous.map_or(0, |(_, f)| f) + 1).min(8)
+    } else {
+        0
+    };
+    let retry_at = now
+        + if failures > 0 {
+            (30.0 * 2f64.powi(failures as i32)).min(3600.0)
+        } else {
+            60.0
+        };
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(internal)?;
+    for o in observations.iter().filter(|o| o["state"] == "known") {
+        let text = Value::Object(o.clone()).to_string();
+        if text.len() > 256 * 1024 {
+            continue;
+        }
+        let id = decision_hash(
+            &json!({"source": o["source"], "scope": o["scope"], "method": o["method"]}),
+        );
+        tx.execute(
+            "INSERT OR REPLACE INTO work_observations(id,at,data) VALUES(?,?,?)",
+            rusqlite::params![id, o["observedAt"].as_f64().unwrap_or(now), text],
+        )
+        .map_err(internal)?;
+    }
+    tx.execute(
+        "INSERT OR REPLACE INTO work_refresh(scope,attempted,retry_at,failures) VALUES(?,?,?,?)",
+        rusqlite::params![key, now, retry_at, failures],
+    )
+    .map_err(internal)?;
+    tx.commit().map_err(internal)?;
+    Ok(json!({
+        "state": if errors > 0 { "partial" } else { "ok" },
+        "observations": observations.len(), "known": known, "errors": errors, "retryAt": num(retry_at),
+    }))
 }
 
 pub fn dispatch_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
