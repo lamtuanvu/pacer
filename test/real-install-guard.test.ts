@@ -135,7 +135,6 @@ const ALLOWLIST = new Map<string, string>([
   ["scripts/live/ota.ts", "reads the real service plist digest read-only for before/after comparison, and builds state.pacerHome (the fixture's own isolated home) for the .local/bin/pacer comparison"],
   ["scripts/live/ota-native.ts", "builds the fixture's own .local/bin/pacer symlink under state.pacerHome, the fixture's isolated home"],
   ["scripts/live/seed.ts", "writes a placeholder plist under the fixture's own isolated sandbox home (never ~/Library/LaunchAgents); the stub refuses every real manager mutation"],
-  ["scripts/live/repair-integrations.ts", "ctx.run is replaced by a mock that only asserts the argv a real launchctl/systemctl would see; it never spawns the real binary"],
   ["desktop/scripts/build-linux-bundles.sh", "PACER_HOME is $smoke_home/.pacer, a disposable mktemp smoke-test home"],
   ["desktop/scripts/repack-appimage.sh", "PACER_HOME is $work/home/.pacer, a disposable mktemp smoke-test home"],
 ]);

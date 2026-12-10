@@ -1,0 +1,229 @@
+{
+  "schema": 1,
+  "scenario": "opencode-malformed-config",
+  "agent": "opencode",
+  "now": 1700000000,
+  "pacerArgv": [
+    "/opt/pacer/bin/pacer"
+  ],
+  "claude": null,
+  "strategy": null,
+  "env": {},
+  "files": {
+    ".config/opencode/opencode.json": "{ nope"
+  },
+  "steps": [
+    {
+      "step": {
+        "op": "connect",
+        "mcp": true
+      },
+      "result": null,
+      "error": {
+        "code": "plugin_unavailable",
+        "message": "cannot update $HOME/.config/opencode/opencode.json: expected object key at offset 2"
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {}
+      },
+      "tree": {
+        "$HOME/.config/opencode/opencode.json": {
+          "text": "{ nope",
+          "sha256": "c0f389cf99ab63f2128734539aeb2f15349e1ddf3650e07e08e68714ac6702ed",
+          "size": 6,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "connect",
+        "mcp": null
+      },
+      "result": {
+        "installed": [
+          "$HOME/.config/opencode/AGENTS.md",
+          "$HOME/.config/opencode/skills/pacer/SKILL.md"
+        ],
+        "notes": [
+          "OpenCode guard is policy-only; policy and skill installed; MCP is optional."
+        ]
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "opencode": {
+            "planner": "opencode",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/.config/opencode/AGENTS.md",
+                "action": "created",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "block",
+                    "style": "md"
+                  }
+                ],
+                "afterHash": "c28bcce43697ed50c8227ff4e83269c3ca0f82787a12262291a2ad2b9ac020f4",
+                "managed": {
+                  "schema": 1,
+                  "hash": "563fc3f6d543b4503ffcbac6226f1f9e4c77584a62ddd6ab5da69971a775680f"
+                }
+              },
+              {
+                "path": "$HOME/.config/opencode/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "OpenCode guard is policy-only; policy and skill installed; MCP is optional."
+            ],
+            "folder": "$HOME/.config/opencode",
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 0,
+              "files": [
+                {
+                  "path": "$HOME/.config/opencode/AGENTS.md",
+                  "afterHash": "c28bcce43697ed50c8227ff4e83269c3ca0f82787a12262291a2ad2b9ac020f4"
+                },
+                {
+                  "path": "$HOME/.config/opencode/skills/pacer/SKILL.md",
+                  "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/.config/opencode/opencode.json": {
+          "text": "{ nope",
+          "sha256": "c0f389cf99ab63f2128734539aeb2f15349e1ddf3650e07e08e68714ac6702ed",
+          "size": 6,
+          "mode": 384
+        },
+        "$HOME/.config/opencode/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        },
+        "$HOME/.config/opencode/AGENTS.md": {
+          "text": "<!-- >>> pacer >>> -->\nThis applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (OpenCode is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nAt the start of every session, run `pacer status --json` and read its budget, mode and executor recommendations.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**OpenCode subagents count as you doing the work**.\nDo not use them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n<!-- <<< pacer <<< -->\n",
+          "sha256": "c28bcce43697ed50c8227ff4e83269c3ca0f82787a12262291a2ad2b9ac020f4",
+          "size": 1989,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "connect",
+        "mcp": false
+      },
+      "result": null,
+      "error": {
+        "code": "plugin_unavailable",
+        "message": "cannot update $HOME/.config/opencode/opencode.json: expected object key at offset 2"
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "opencode": {
+            "planner": "opencode",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/.config/opencode/AGENTS.md",
+                "action": "created",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "block",
+                    "style": "md"
+                  }
+                ],
+                "afterHash": "c28bcce43697ed50c8227ff4e83269c3ca0f82787a12262291a2ad2b9ac020f4",
+                "managed": {
+                  "schema": 1,
+                  "hash": "563fc3f6d543b4503ffcbac6226f1f9e4c77584a62ddd6ab5da69971a775680f"
+                }
+              },
+              {
+                "path": "$HOME/.config/opencode/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "OpenCode guard is policy-only; policy and skill installed; MCP is optional."
+            ],
+            "folder": "$HOME/.config/opencode",
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 0,
+              "files": [
+                {
+                  "path": "$HOME/.config/opencode/AGENTS.md",
+                  "afterHash": "c28bcce43697ed50c8227ff4e83269c3ca0f82787a12262291a2ad2b9ac020f4"
+                },
+                {
+                  "path": "$HOME/.config/opencode/skills/pacer/SKILL.md",
+                  "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/.config/opencode/opencode.json": {
+          "text": "{ nope",
+          "sha256": "c0f389cf99ab63f2128734539aeb2f15349e1ddf3650e07e08e68714ac6702ed",
+          "size": 6,
+          "mode": 384
+        },
+        "$HOME/.config/opencode/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        },
+        "$HOME/.config/opencode/AGENTS.md": {
+          "text": "<!-- >>> pacer >>> -->\nThis applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (OpenCode is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nAt the start of every session, run `pacer status --json` and read its budget, mode and executor recommendations.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**OpenCode subagents count as you doing the work**.\nDo not use them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n<!-- <<< pacer <<< -->\n",
+          "sha256": "c28bcce43697ed50c8227ff4e83269c3ca0f82787a12262291a2ad2b9ac020f4",
+          "size": 1989,
+          "mode": 384
+        }
+      }
+    }
+  ]
+}

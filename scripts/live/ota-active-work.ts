@@ -9,11 +9,11 @@ import { Database } from "bun:sqlite";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { HttpClient } from "../../src/api/http-client";
-import { enumerateNativeProcesses, type NativeProcess } from "../../src/update/desktop/native-os";
-import { processIdentity, sameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
-import { FrameType, wire } from "../../src/session/framing";
-import { clientHello } from "../../src/session/protocol";
+import type { HttpClient } from "../lib/api-client";
+import { enumerateNativeProcesses, type NativeProcess } from "../lib/native-os";
+import { processIdentity, sameProcess, type ProcessIdentity } from "../lib/process-identity";
+import { FrameType, wire } from "../lib/session-wire";
+import { clientHello } from "../lib/session-wire";
 
 export interface SurvivorWork { terminals: { id: string; host: ProcessIdentity }[]; logOffset: number }
 export interface AdmissionSample { at: string; reservation: string | null; survivors: boolean; leases: number; survivorLeases: number }

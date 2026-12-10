@@ -45,24 +45,120 @@ fn core_off_native_op_answers_over_http_and_stdio() {
     assert!(!sb.marker_present());
 }
 
+/// S8.2: protocol 2 is gone. Over HTTP every method and path under `/v2` is a 404 naming `/v3`.
+fn assert_v2_is_gone(sb: &Sandbox, service: &pacer_acceptance::Service) {
+    for (method, path) in [
+        ("GET", "/v2/hello"),
+        ("GET", "/v2/snapshot"),
+        ("POST", "/v2/ops/version.get"),
+        ("GET", "/v2/events"),
+    ] {
+        let reply = sb.http_raw(service, method, path);
+        assert_eq!(reply.status, 404, "{method} {path}: {}", reply.body);
+        assert_eq!(reply.json()["error"]["code"], "unknown_op", "{path}");
+        assert!(
+            reply.json()["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("/v3")),
+            "{path}: {}",
+            reply.body
+        );
+        assert_eq!(reply.header("deprecation"), None, "{path}");
+        assert_eq!(reply.header("sunset"), None, "{path}");
+    }
+    // `/v3/hello` still answers and no longer carries the overlap fields.
+    let hello = sb.http_raw(service, "GET", "/v3/hello");
+    assert_eq!(hello.status, 200, "{}", hello.body);
+    assert_eq!(hello.header("deprecation"), None);
+    for field in ["previous", "previousRemovedIn", "removedIn"] {
+        assert!(hello.json().get(field).is_none(), "{field}: {}", hello.body);
+    }
+}
+
+/// S8.2: stdio negotiates protocol 3 only. Protocol 2 and every request before a successful
+/// `hello` are `invalid_input` errors that name v3.
+fn assert_stdio_is_v3_only(sb: &Sandbox) {
+    let mut rpc = sb.stdio();
+    let before = rpc.call("version.get", json!({}));
+    assert_eq!(before["error"]["data"]["code"], "invalid_input", "{before}");
+    assert!(
+        before["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("v3")),
+        "{before}"
+    );
+    for params in [json!({"protocol": 2}), json!({}), json!({"protocol": 4})] {
+        let reply = rpc.call("hello", params.clone());
+        assert_eq!(reply["error"]["data"]["code"], "invalid_input", "{reply}");
+        assert!(
+            reply["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("v3")),
+            "{params}: {reply}"
+        );
+    }
+    let still_refused = rpc.call("version.get", json!({}));
+    assert_eq!(
+        still_refused["error"]["data"]["code"], "invalid_input",
+        "{still_refused}"
+    );
+    let hello = rpc.call("hello", json!({"protocol": 3}));
+    assert_eq!(hello["result"]["protocol"], "3.0.0", "{hello}");
+    for field in ["previous", "previousRemovedIn", "removedIn"] {
+        assert!(hello["result"].get(field).is_none(), "{field}: {hello}");
+    }
+    // A later protocol 2 hello is refused and leaves the negotiated session working.
+    let refused = rpc.call("hello", json!({"protocol": 2}));
+    assert_eq!(
+        refused["error"]["data"]["code"], "invalid_input",
+        "{refused}"
+    );
+    let version = rpc.call("version.get", json!({}));
+    assert!(version["result"]["pacer"].is_string(), "{version}");
+}
+
+#[test]
+fn core_off_v2_is_gone_over_http() {
+    let sb = off();
+    let service = sb.serve();
+    assert_v2_is_gone(&sb, &service);
+    assert!(!sb.marker_present(), "the tripwire ran");
+}
+
+#[test]
+fn core_off_stdio_serves_protocol_3_only() {
+    let sb = off();
+    assert_stdio_is_v3_only(&sb);
+    assert!(!sb.marker_present(), "the tripwire ran");
+}
+
+#[test]
+fn core_on_v2_is_gone_and_stdio_serves_protocol_3_only() {
+    let sb = Sandbox::new(Opts::core_on());
+    let service = sb.serve();
+    // The 404 is the front door's own answer: it never reaches the fake core.
+    assert_v2_is_gone(&sb, &service);
+    assert_stdio_is_v3_only(&sb);
+}
+
 #[test]
 fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
     let mut sb = off();
-    sb.allow_core_reach("workflow.list");
+    sb.allow_core_reach("canvas.finding.list");
     sb.allow_core_reach("_internal.host-read.parts");
     let service = sb.serve();
-    let reply = sb.http(&service, "workflow.list", json!({}));
+    let reply = sb.http(&service, "canvas.finding.list", json!({}));
     assert_eq!(reply.status, 503, "{}", reply.body);
     let error = &reply.json()["error"];
     assert_eq!(error["code"], "unavailable");
     assert_eq!(
         error["message"],
-        "workflow.list is not available in this build yet"
+        "canvas.finding.list is not available in this build yet"
     );
     assert_eq!(error["data"]["slice"], "S6");
     let mut rpc = sb.stdio();
     rpc.call("hello", json!({"protocol": 3}));
-    let reply = rpc.call("workflow.list", json!({}));
+    let reply = rpc.call("canvas.finding.list", json!({}));
     assert_eq!(reply["error"]["data"]["code"], "unavailable", "{reply}");
     assert_eq!(reply["error"]["data"]["slice"], "S6", "{reply}");
     // A native op whose bridge to the absent core fails answers unavailable too, naming its slice.
@@ -143,16 +239,16 @@ fn core_on_the_same_sandbox_still_forwards() {
     assert_eq!(sb.mode(), Mode::CoreOn);
     let service = sb.serve();
     // The fake core is announced asynchronously; the door answers 502 until it is.
-    let mut reply = sb.http(&service, "workflow.list", json!({}));
+    let mut reply = sb.http(&service, "canvas.finding.list", json!({}));
     sb.wait_until(Duration::from_secs(20), || {
-        reply = sb.http(&service, "workflow.list", json!({}));
+        reply = sb.http(&service, "canvas.finding.list", json!({}));
         reply.status == 200
     });
     assert_eq!(reply.status, 200, "{}", reply.body);
     assert_eq!(reply.json()["result"]["forwarded"], true);
     let mut rpc = sb.stdio();
     rpc.call("hello", json!({"protocol": 3}));
-    let reply = rpc.call("workflow.list", json!({}));
+    let reply = rpc.call("canvas.finding.list", json!({}));
     assert_eq!(reply["result"]["forwarded"], true, "{reply}");
     // A native op is still native with the core on.
     let version = rpc.call("version.get", json!({}));
@@ -257,9 +353,9 @@ fn core_off_stdio_msg_send_reports_the_skipped_effect_too() {
 #[test]
 fn an_allowance_is_the_whole_skip_text_not_a_substring() {
     let mut sb = off();
-    sb.allow_core_reach("workflow"); // a prefix of `workflow.list`: must not match it
+    sb.allow_core_reach("canvas"); // a prefix of `canvas.finding.list`: must not match it
     let service = sb.serve();
-    let reply = sb.http(&service, "workflow.list", json!({}));
+    let reply = sb.http(&service, "canvas.finding.list", json!({}));
     assert_eq!(reply.status, 503, "{}", reply.body);
     drop(service);
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
@@ -271,7 +367,7 @@ fn a_dot_allowance_does_not_allow_everything() {
     let mut sb = off();
     sb.allow_core_reach(".");
     let service = sb.serve();
-    sb.http(&service, "workflow.list", json!({}));
+    sb.http(&service, "canvas.finding.list", json!({}));
     drop(service);
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
     assert!(dropped.is_err(), "`.` allowed an unrelated skip");
@@ -290,7 +386,7 @@ fn an_empty_allowance_panics() {
 #[test]
 fn an_allowance_that_matched_nothing_fails_the_sandbox_on_drop() {
     let mut sb = off();
-    sb.allow_core_reach("workflow.list");
+    sb.allow_core_reach("canvas.finding.list");
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
     assert!(dropped.is_err(), "a stale allowance went unnoticed");
 }

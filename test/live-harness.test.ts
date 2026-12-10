@@ -16,7 +16,7 @@ import { listTasks } from "../src/tasks/store";
 import { listWork, workTree } from "../src/dispatch/work";
 import { taskStatus, taskStop } from "../src/tasks/api";
 import { checkSetup } from "../src/setup/check";
-import { handleV2 } from "../src/api/http";
+import { handleV3 } from "../src/api/http";
 import { computeStatus } from "../src/engine/status";
 import { shutdownPlugins } from "../src/plugins";
 import { executorRefusal, guardedChildEnv, refusal } from "../scripts/live/guard";
@@ -44,13 +44,15 @@ describe("live guard (D3)", () => {
     await expect(exerciseNativeStdio({ ...fixture(), frontDoor: "rust", nativeTestOps: true, nativeForwardEcho: true })).rejects.toThrow("without forwarding");
     await expect(main(["native-stdio", "--id", "missing", "--", "api", "--stdio"])).rejects.toThrow("usage: live native-stdio");
   });
+  const refusal2 = { code: -32602, message: "protocol 2 (v2) was removed; use protocol 3 (v3)", data: { code: "invalid_input" } };
   test("fixed stdio evidence requires protocol negotiation, exact result and native trace", () => {
-    const replies = [{ id: 1, result: { protocol: "3.0.0" } }, { id: 2, result: { fixture: "native-stdio", n: 1 } }, { id: 3, result: { protocol: "2.8.0" } }];
+    const replies = [{ id: 1, result: { protocol: "3.0.0" } }, { id: 2, result: { fixture: "native-stdio", n: 1 } }, { id: 3, error: refusal2 }];
     const output = replies.map(reply => JSON.stringify(reply)).join("\n") + "\n";
-    const trace = "native hello 1\nnative test.echo 2\nnative hello 3\n";
+    const trace = "native hello 1\nnative test.echo 2\n";
     expect(() => verifyNativeStdio(output, trace, 0)).not.toThrow();
     expect(() => verifyNativeStdio(output, "native test.echo 2\n", 0)).toThrow("native hello execution trace");
     expect(() => verifyNativeStdio(output, `${trace}native hello 3\n`, 0)).toThrow("native hello execution trace");
+    expect(() => verifyNativeStdio(output.replace("invalid_input", "unknown_op"), trace, 0)).toThrow("naming v3");
     expect(() => verifyNativeStdio(output, "native test.echo\n", 0)).toThrow("trace");
     expect(() => verifyNativeStdio(output, "native test.echo 1\n", 0)).toThrow("trace");
     expect(() => verifyNativeStdio(output, "native test.echo 2\nnative test.echo 2\n", 0)).toThrow("trace");
@@ -82,7 +84,7 @@ describe("live guard (D3)", () => {
   });
   test("fixed plugin stdio evidence requires the pre-hello refusal, native traces and the ownership line", () => {
     const replies = new Map<number, any>(PLUGIN_STDIO_STEPS.map(([id]) => [id, { id, result: {} }]));
-    replies.set(1, { id: 1, error: { code: -32601, data: { code: "unknown_op" } } });
+    replies.set(1, { id: 1, error: { code: -32602, message: "send hello with protocol 3 (v3) first; protocol 2 (v2) was removed", data: { code: "invalid_input" } } });
     replies.set(2, { id: 2, result: { protocol: "3.0.0" } });
     replies.set(3, { id: 3, result: { plugins: [{ id: "fx-ui" }] } });
     replies.set(5, { id: 5, result: { reports: [{ ok: true, pid: 11 }] } });
@@ -110,11 +112,10 @@ describe("live guard (D3)", () => {
     expect(() => verifyOwnerSocket(deep, "/var/u/T/elsewhere/s0123456789ab.sock")).toThrow("private per-user directory");
   });
   test("fixed forwarded hello control rejects a native trace", () => {
-    const output = ["3.0.0", "2.8.0"].map((protocol, index) =>
-      JSON.stringify({ id: index + 1, result: { protocol } })).join("\n") + "\n";
+    const output = [{ id: 1, result: { protocol: "3.0.0" } }, { id: 2, error: refusal2 }].map(reply => JSON.stringify(reply)).join("\n") + "\n";
     expect(() => verifyForwardedHello(output, "pacer: PACER_FORWARD_OPS=*\n", 0)).not.toThrow();
     expect(() => verifyForwardedHello(output, "native hello 1\n", 0)).toThrow("executed natively");
-    expect(() => verifyForwardedHello(output.replace("2.8.0", "3.0.0"), "", 0)).toThrow("replies differed");
+    expect(() => verifyForwardedHello(output.replace("invalid_input", "unknown_op"), "", 0)).toThrow("replies differed");
   });
   for (const args of [
     ["install", "codex"], ["uninstall"], ["init"], ["setup"], ["statusline"], ["update", "--check"],
@@ -796,7 +797,7 @@ test("UI seed writes only sandbox home and supplies safe task fixtures and accou
     const setup = await checkSetup(ctx, { snapshotProbe: false, status });
     expect(setup.complete).toBe(true);
     expect(setup.ready).toBe(true);
-    const response = await handleV2(new Request("http://127.0.0.1/v3/snapshot"), { getCtx: () => ctx });
+    const response = await handleV3(new Request("http://127.0.0.1/v3/snapshot"), { getCtx: () => ctx });
     expect(response.status).toBe(200);
     const { snapshot } = await response.json();
     expect(snapshot.setup.complete).toBe(true);
@@ -804,7 +805,7 @@ test("UI seed writes only sandbox home and supplies safe task fixtures and accou
     expect(snapshot.tasks).toHaveLength(7);
     expect(snapshot.attention.some((item: {kind: string}) => item.kind === "review")).toBe(true);
     for (const task of tasks) {
-      const detail = await handleV2(new Request("http://127.0.0.1/v3/ops/task.get", { method: "POST", body: JSON.stringify({ id: task.id }) }), { getCtx: () => ctx });
+      const detail = await handleV3(new Request("http://127.0.0.1/v3/ops/task.get", { method: "POST", body: JSON.stringify({ id: task.id }) }), { getCtx: () => ctx });
       expect(detail.status).toBe(200);
       expect((await detail.json()).result.id).toBe(task.id);
     }

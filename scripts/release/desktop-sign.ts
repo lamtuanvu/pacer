@@ -5,8 +5,8 @@ import { command, DISK_IMAGE_IDENTIFIER } from "./desktop-verify";
 import { channelVersion, desktopAssetName, desktopDiskImageName, digest, type DesktopArch } from "./desktop-feed";
 import { desktopChannel } from "./desktop-release";
 import { stageDesktopPackage, verifyDesktopExecutable, verifyNativeLibrary } from "./desktop";
-import { signerRequirement } from "../../src/update/desktop/signer-requirement";
-import { encodePairManifest, measurePair, type ComponentDescriptor } from "../../src/update/desktop/build-identity";
+import { signerRequirement } from "../lib/signer-requirement";
+import { encodePairManifest, measurePair, type ComponentDescriptor } from "../lib/pair-identity";
 
 interface AppleSigning { signer?: "apple"; teamId: string; identity: string; keychain: string; notaryKey: string; notaryKeyId: string; notaryIssuer: string; signerKey: string; publicKey: string }
 /** Interim signer: the project's self-signed certificate. A bridge release also compiles a Team ID. */

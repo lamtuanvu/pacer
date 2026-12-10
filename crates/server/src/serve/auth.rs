@@ -211,7 +211,7 @@ pub fn classify<B>(req: &Request<B>, port: u16, token: &str, ctx: &Ctx) -> Decis
         }
         return reject(StatusCode::FORBIDDEN, "forbidden\n", None);
     }
-    let api = path.starts_with("/v2/") || path.starts_with("/v3/");
+    let api = path.starts_with("/v3/");
     let cookie_header = header("cookie");
     let cookie = cookie_header
         .as_deref()
@@ -230,14 +230,13 @@ pub fn classify<B>(req: &Request<B>, port: u16, token: &str, ctx: &Ctx) -> Decis
             app.then_some("Session ended. Run `pacer open`."),
         );
     }
-    if path == "/v2/session/exchange" || path == "/v3/session/exchange" {
+    if path == "/v3/session/exchange" {
         return reject(StatusCode::FORBIDDEN, "forbidden\n", None);
     }
     // Every task-owned session endpoint, including independent agent sessions,
     // requires Origin even for cookie-authenticated GET/WebSocket requests.
     let session_route = api
-        && ((path.starts_with("/v2/tasks/") || path.starts_with("/v3/tasks/"))
-            || path.starts_with("/v3/terminals/"))
+        && (path.starts_with("/v3/tasks/") || path.starts_with("/v3/terminals/"))
         && path.ends_with("/session");
     let local_origin = hosts
         .iter()

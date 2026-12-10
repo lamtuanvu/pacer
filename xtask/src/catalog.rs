@@ -132,7 +132,7 @@ pub fn client_schema(catalog: &Map<String, Value>, version: &Value) -> Value {
         "Hello".into(),
         json!({
             "type": "object", "required": ["protocol"], "additionalProperties": true,
-            "properties": { "protocol": { "type": "string" }, "previous": { "type": "string" },
+            "properties": { "protocol": { "type": "string" },
                 "pacer": { "type": "string" } }
         }),
     );

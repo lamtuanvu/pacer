@@ -1,3 +1,4 @@
+import { transitionalCoreArgv } from "../lib/ts-core";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -25,12 +26,13 @@ export async function exerciseIntegrations(session: Session): Promise<void> {
   mkdirSync(root, { mode: 0o700 }); // Exclusive: preserve previous attempts for diagnosis.
   const home = join(root, "home"), state = join(root, "state"), work = join(home, "accounts/work");
   mkdirSync(home, { mode: 0o700 }); mkdirSync(state, { mode: 0o700 });
+  const coreArgv = transitionalCoreArgv(checkout, "live integrations");
   const wrapper = join(root, "pacer");
-  writeFileSync(wrapper, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(join(checkout, "src/cli.ts"))} "$@"\n`, { mode: 0o700 });
+  writeFileSync(wrapper, `#!/bin/sh\nexec ${coreArgv.map(shellQuote).join(" ")} "$@"\n`, { mode: 0o700 });
   const env = { ...process.env, HOME: home, PACER_HOME: state, CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"), XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"), PACER_BIN: wrapper, PACER_PORT: "0", PACER_NO_UPDATE_CHECK: "1", PACER_ORCA_USER_DATA: join(root, "orca"), PACER_BACKEND: "direct" };
   writeFileSync(join(state, "strategy.yaml"), JSON.stringify({ planner: "codex#work", accounts: { codex: { kind: "codex", usage: "quota" }, work: { kind: "codex", home: work, usage: "quota" } }, runners: { codex: {}, "codex#work": {} }, routing: [{ default: ["codex#work"] }] }), { mode: 0o600 });
   const cli = async (...args: string[]) => {
-    const argv = [process.execPath, join(checkout, "src/cli.ts"), ...args];
+    const argv = [...coreArgv, ...args];
     const child = Bun.spawn(argv, { cwd: join(session.root, "repo"), env, stdout: "pipe", stderr: "pipe", timeout: 30000 });
     const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     record(session, { kind: "command", argv, code, stdout, stderr });
@@ -40,7 +42,7 @@ export async function exerciseIntegrations(session: Session): Promise<void> {
   const hash = (text: string) => createHash("sha256").update(text).digest("hex");
   const manifestPath = join(state, "install-manifest.json"), skill = join(work, "skills/pacer/SKILL.md");
   const startup = async () => {
-    const child = Bun.spawn([process.execPath, join(checkout, "src/cli.ts"), "serve", "--port", "0"], { cwd: join(session.root, "repo"), env, stdout: "pipe", stderr: "pipe" });
+    const child = Bun.spawn([...coreArgv, "serve", "--port", "0"], { cwd: join(session.root, "repo"), env, stdout: "pipe", stderr: "pipe" });
     let output = "";
     try {
       const reader = child.stdout.getReader();

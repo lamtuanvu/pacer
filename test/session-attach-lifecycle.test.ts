@@ -139,15 +139,6 @@ test("read-only attach says so in hello and sends no take, focus, size or input 
   }
 });
 
-test("pacer attach from an executor session is always read-only; --read-only sets it explicitly", async () => {
-  const { recordDispatch } = await import("../scripts/golden/session-dispatch");
-  const rows: { scenario: string; calls: unknown[][] }[] = await recordDispatch();
-  const options = (scenario: string) => rows.find((r) => r.scenario === scenario)!.calls.find((c) => c[0] === "attach")?.[2];
-  expect(options("attach-executor")).toMatchObject({ readOnly: true });
-  expect(options("attach-control")).toMatchObject({ readOnly: false, control: true, force: true });
-  expect(options("attach-read-only")).toMatchObject({ readOnly: true });
-});
-
 async function bridgeHost(versions: [number, number] | null) {
   const dir = tmpDir();
   // A session reached through an SSH bridge lives on a remote host (ADR 0023, decision 2).

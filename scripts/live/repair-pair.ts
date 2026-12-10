@@ -1,7 +1,7 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compileCommand, compileFrontDoor } from "../release/build";
-import { assetFile, companionFile, hostTarget, sha256Hex } from "../../src/update/manifest";
+import { assetFile, companionFile, hostTarget, sha256Hex } from "../lib/release-manifest";
 import { checkout, record, type Session } from "./core";
 import { exerciseIntegrationSelection } from "./repair-integrations";
 import { updaterFixtureRoot } from "./updater";
@@ -54,8 +54,12 @@ export async function exercisePairInstall(session: Session): Promise<void> {
   const hash = (path: string) => sha256Hex(readFileSync(path));
   const must = (condition: boolean, message: string) => { if (!condition) throw Error(message); };
   try {
+    // install.sh installs one binary and never touches pacer-core: seed a leftover core first, it must stay byte-identical.
+    copyFileSync(join(build, "new-core"), core); chmodSync(core, 0o755);
     await run(["/bin/sh", join(checkout, "install.sh")], { PACER_RELEASE_BASE: base, PACER_INSTALL_VERSION: version, PACER_INSTALL_DIR: bin });
-    must(hash(front) === hash(join(build, "pacer")) && hash(core) === hash(join(build, "new-core")), "Shell installer did not install the exact verified pair");
+    must(hash(front) === hash(join(build, "pacer")), "Shell installer did not install the exact verified front door");
+    must(hash(core) === hash(join(build, "new-core")), "Shell installer changed a leftover pacer-core");
+    must(!requests.some(path => path.includes("pacer-core")), "Shell installer requested a pacer-core");
     const preload = join(root, "startup-preload.js"), marker = join(root, "startup-preload-ran");
     writeFileSync(preload, `await Bun.write(${JSON.stringify(marker)}, "preloaded");\n`, { mode: 0o600, flag: "wx" });
     const preloaded = { BUN_OPTIONS: "--preload ./startup-preload.js" };
@@ -66,7 +70,7 @@ export async function exercisePairInstall(session: Session): Promise<void> {
     await run([front, "--help"], preloaded);
     must(!existsSync(marker), "Ambient preload reached the core through the Rust front door");
     record(session, { kind: "note", behavior: "Compiled core startup environment", surface: "Rust CLI/version probe/Bun core", verdict: "PASS", text: "A fixed private preload executed in the direct compiled core positive control, then remained absent when the Rust front door checked and invoked that same core. Private HOME and fixture script only." });
-    record(session, { kind: "note", behavior: "Fresh paired shell installation", surface: "install.sh/compiled CLI", verdict: "PASS", text: "Actual installer downloaded, checksum-verified and installed the compiled Rust front door and Bun core into a private prefix; the installed front door executed its sibling core." });
+    record(session, { kind: "note", behavior: "Fresh single-binary shell installation", surface: "install.sh/compiled CLI", verdict: "PASS", text: "Actual installer downloaded, checksum-verified and installed the one compiled Rust binary into a private prefix, left a seeded pacer-core byte-identical and never requested one; the installed front door executed its sibling core." });
     const resources = join(root, "repair-boundary/pacer.app/Contents/Resources");
     mkdirSync(resources, { recursive: true, mode: 0o700 });
     const bundled = join(resources, "pacer");

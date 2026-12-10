@@ -4,7 +4,6 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { callOp } from "../src/api/ops";
 import { toApiError } from "../src/api/errors";
-import { captureBridge } from "../src/api/desktop-capture-bridge";
 import { updateBridge } from "../src/api/desktop-update-bridge";
 import { createSession } from "../src/serve/app-auth";
 import type { Ctx } from "../src/types";
@@ -15,9 +14,9 @@ import { coreReady } from "./core-ready";
 
 // Native desktop.capture.* and desktop.update.* against the same requests forced
 // through PACER_FORWARD_OPS to the TypeScript core, over the real stdio and
-// HTTP front doors. Capture is a Bridge-op family (like setup-doctor): Rust
-// validates each param set, then the sealed bridge runs the real handler for
-// the reply; update keeps effectful install/restart in Core.
+// HTTP front doors. desktop.capture.* is fully native since S4.14 (no bridge): its
+// Zod-order error corpus stays compared against the TypeScript oracle (forced forward)
+// until S4.18; update keeps effectful install/restart in Core.
 
 const root = join(import.meta.dir, "..");
 const front = process.env.PACER_TEST_NATIVE_FRONT_DOOR;
@@ -131,28 +130,15 @@ test("native desktop capture and update ops reject invalid params like TypeScrip
 
 test("native requests carry the validated params to Core", () => {
   const dir = home();
-  expect(nativeResult(dir, "desktop.capture.targets", {}, { echo: true }).result)
-    .toEqual({ op: "desktop.capture.targets", params: {} });
-  expect(nativeResult(dir, "desktop.capture.targets", null, { echo: true }).result)
-    .toEqual({ op: "desktop.capture.targets", params: {} });
-  expect(nativeResult(dir, "desktop.capture.targets", { x: 1 }, { echo: true }).result)
-    .toEqual({ op: "desktop.capture.targets", params: {} });
-  expect(nativeResult(dir, "desktop.capture.request", { client_id: "c", window: "main", window_id: "12" }, { echo: true }).result)
-    .toEqual({ op: "desktop.capture.request", params: { client_id: "c", window: "main", mode: "window", window_id: "12" } });
-  expect(nativeResult(dir, "desktop.capture.register", { client_id: "c", worker_token: "a".repeat(64), extra: 1 }, { echo: true }).result)
-    .toEqual({ op: "desktop.capture.register", params: { client_id: "c", worker_token: "a".repeat(64) } });
   expect(nativeResult(dir, "desktop.update.status", { installationId: "abc" }, { echo: true }).result)
     .toEqual({ op: "desktop.update.status", params: { installationId: "abc" } });
   expect(nativeResult(dir, "desktop.update.restart", { installationId: "a", requestId: "b", expectRevision: 0, version: "1.2.3" }, { echo: true }).result)
     .toEqual({ op: "desktop.update.restart", params: { installationId: "a", requestId: "b", expectRevision: 0, version: "1.2.3" } });
 }, 120000);
 
-test("desktop capture and update bridges refuse other operations", async () => {
+test("desktop update bridge refuses other operations", async () => {
   const ctx = fakeCtx({ which: () => null });
-  for (const body of [null, [], {}, { op: "desktop.capture.nope" }, { op: "desktop.update.nope" }, { op: "setup.health" }, { op: "service.install", params: { consent: true } }]) {
-    await expect(captureBridge(ctx, body)).rejects.toMatchObject({ code: "invalid_input" });
-  }
-  for (const body of [null, [], {}, { op: "desktop.update.nope" }, { op: "desktop.capture.targets" }, { op: "doctor.run" }]) {
+  for (const body of [null, [], {}, { op: "desktop.update.nope" }, { op: "desktop.capture.targets" }, { op: "doctor.run" }, { op: "setup.health" }, { op: "service.install", params: { consent: true } }]) {
     await expect(updateBridge(ctx, body)).rejects.toMatchObject({ code: "invalid_input" });
   }
 });
@@ -172,10 +158,10 @@ test.skipIf(!front)("stdio desktop capture and update errors match forced forwar
   const [native, forwarded] = runs.map((list) => list.map(run => run.replies));
   expect(native).toEqual(forwarded);
   expect(runs[1]!.flatMap(run => run.markers)).toEqual([]);
-  // Bridge op params are validated before the native `call_op` trace is emitted,
-  // so only the valid (non-error) requests carry a `native` marker.
+  // Capture ops are native: each capture request, even an invalid one, leaves a `native` trace.
+  const traced = ERRORS.map(([op], i) => [op, i + 2] as const).filter(([op]) => op.startsWith("desktop.capture."));
   expect(runs[0]!.slice(0, 2).map(run => run.markers)).toEqual([
-    [],
+    traced.map(([op, id]) => `native ${op} ${id}`),
     ["native desktop.capture.targets 2"],
   ]);
   const replies = forwarded as { result?: unknown; error?: { data?: { code?: string } } }[][];
@@ -227,10 +213,10 @@ test.skipIf(!front)("HTTP desktop capture and update errors match forced forward
   }
   expect(results[0]!.bodies).toEqual(results[1]!.bodies);
   expect(results[1]!.markers).toEqual([]);
-  // Bridge param errors return before the native `call_op` trace, so only the
-  // two valid desktop.capture.targets requests carry a `native` marker.
-  expect(results[0]!.markers).toEqual(
-    ["desktop.capture.targets", "desktop.capture.targets"].map(op => `native ${op}`),
+  // Native capture ops leave a trace, valid or not (requests run concurrently, so order is free).
+  expect([...results[0]!.markers].sort()).toEqual(
+    [...["desktop.capture.targets", "desktop.capture.targets", ...ERRORS.map(([op]) => op).filter(op => op.startsWith("desktop.capture."))]
+      .map(op => `native ${op}`)].sort(),
   );
   const bodies = results[1]!.bodies as { status: number; body: { result?: unknown; error?: { code?: string } } }[];
   expect(bodies.slice(0, 2).map(b => b.status)).toEqual([200, 200]);

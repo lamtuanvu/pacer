@@ -210,9 +210,7 @@ test("task.answer under a veto falls back to the legacy retry, which policy refu
   expect(store.inbox(f.ctx, "human").filter(m => m.from === `task:${f.id}`)).toEqual([]);
 });
 
-test("message events stay v3-only, and the app names a policy hold's reason", async () => {
-  const { toV2Event } = await import("../src/api/v2-compat");
-  expect(toV2Event({ seq: 1, at: 1, type: "message", data: { kind: "message", id: "m-1", value: {} } })).toBeNull();
+test("the app names a policy hold's reason", async () => {
   const { answerDeliveryWords, messageDeliveryWords } = await import("../src/view-model/words");
   const { PLANNER_HOLD } = await import("../src/messaging/turns");
   expect(answerDeliveryWords("held", { reason: "repository frozen" })).toBe("Answer held, not delivered yet: project policy holds this task (repository frozen). The question stays open.");

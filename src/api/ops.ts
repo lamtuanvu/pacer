@@ -57,7 +57,6 @@ import { pluginToolOps } from "./ops-plugin-tools";
 import { canvasCommentOps } from "./ops-canvas-comments";
 import { terminalOps } from "./ops-terminal";
 import { assistantOps } from "./ops-assistant";
-import { discoveryOps } from "./ops-discovery";
 import { z } from "zod";
 import type { TerminalDeps } from "../terminal/open";
 import { openInTerminal } from "../terminal/open";
@@ -243,7 +242,7 @@ export const OPS: Record<string, OpDef> = {
       return { protocol: PROTOCOL_VERSION, pacer: pkg.version, name: p.name,
         description: OPS[p.name].description, params: z.toJSONSchema(OPS[p.name].params) };
     } }),
- ...sessionOps, ...msgOps, ...workflowOps, ...canvasOps, ...canvasCommentOps, ...pluginToolOps, ...terminalOps, ...desktopOps, ...assistantOps, ...discoveryOps,
+ ...sessionOps, ...msgOps, ...workflowOps, ...canvasOps, ...canvasCommentOps, ...pluginToolOps, ...terminalOps, ...desktopOps, ...assistantOps,
   ...desktopUpdateOps, ...desktopReconciliationOps,
   "project.strategy.list": op({ ...OP_SCHEMAS["project.strategy.list"], handler: ctx => projectStrategies.list(ctx) }),
   "project.strategy.get": op({ ...OP_SCHEMAS["project.strategy.get"], handler: (ctx, p) => projectStrategies.get(ctx, p.repo) }),

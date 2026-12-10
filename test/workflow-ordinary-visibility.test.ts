@@ -66,7 +66,7 @@ describe("one ordinary visibility predicate", () => {
 
     const listed = await callOp(ctx, "task.list", { limit: 20 }) as { tasks: { id: string; runStep?: boolean }[] };
     const work = listWork(ctx, { relation: "all", limit: 20, excludeRunSteps: true });
-    const replay = eventsSince(ctx, 0, 3).events;
+    const replay = eventsSince(ctx, 0).events;
     await buildRustProbe();
     const rustList = await rustRequest(ctx, { op: "task_list", limit: 20 }) as { tasks: { id: string; runStep?: boolean; liveness?: { stalled?: boolean } | null }[] };
     const rustReplay = await rustRequest(ctx, { op: "events", since: 0, protocol: 3 }) as { events: { type: string; data: { id?: string; runStep?: boolean; liveness?: { stalled?: boolean; reason?: string } | null } }[] };
@@ -123,7 +123,7 @@ describe("one ordinary visibility predicate", () => {
     db.query("INSERT INTO agent_sessions(id, task, request_id, payload, record) VALUES (?, ?, ?, ?, ?)").run(session.id, step.id, "req-pin", "{}", JSON.stringify(session));
     await publish(ctx, [{ type: "task", data: taskData(readTask(ctx, step.id)!) }]);
     await buildRustProbe();
-    const held = eventsSince(ctx, 0, 3).events.filter(event => event.type === "task").at(-1)!;
+    const held = eventsSince(ctx, 0).events.filter(event => event.type === "task").at(-1)!;
     const heldData = held.data as { liveness?: { stalled?: boolean }; activeAgentSessions?: number };
     expect(heldData.liveness?.stalled).toBe(true);
     expect(heldData.activeAgentSessions).toBe(1);
@@ -135,7 +135,7 @@ describe("one ordinary visibility predicate", () => {
     clearLiveness(ctx, `task:${step.id}`);
     db.query("DELETE FROM agent_sessions WHERE id=?").run(session.id);
     await publish(ctx, [{ type: "task", data: taskData(readTask(ctx, step.id)!) }]);
-    const cleared = eventsSince(ctx, 0, 3).events.filter(event => event.type === "task").at(-1)!;
+    const cleared = eventsSince(ctx, 0).events.filter(event => event.type === "task").at(-1)!;
     const clearedData = cleared.data as { liveness?: unknown; activeAgentSessions?: number; runStep?: boolean };
     expect(clearedData.runStep).toBe(true);
     expect(clearedData.liveness).toBeUndefined();
@@ -163,7 +163,7 @@ describe("one ordinary visibility predicate", () => {
   test("the client window matches a fresh snapshot for both pin orders and a settlement", async () => {
     const replay = async (ctx: Ctx, before: Awaited<ReturnType<typeof liveSnapshot>>, id: string) => {
       await publish(ctx, [{ type: "task", data: taskData(readTask(ctx, id)!) }]);
-      const event = eventsSince(ctx, before.seq, 3).events.filter(item => item.type === "task" && (item.data as { id?: string }).id === id).at(-1)!;
+      const event = eventsSince(ctx, before.seq).events.filter(item => item.type === "task" && (item.data as { id?: string }).id === id).at(-1)!;
       let state = hello();
       state = reduceStore(state, { type: "snapshot", snapshot: before.snapshot as never });
       state = reduceStore(state, { type: "event", event: event as never });
