@@ -10,12 +10,14 @@ import { kinds as taskKinds } from "../../model/tasks";
 import { clock } from "../../../../src/view-model/time";
 import type { RouteQuery } from "../../router";
 import type { BrowserApi } from "../../data/api";
+import { verifyFailureWords } from "../../../../src/view-model/control-words";
+import { CONNECT_HREF } from "../../data/control-check";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { SortableList, useStableKeys } from "../../ds/SortableList";
 import { DispatcherGuidedSetup } from "./DispatcherSetup";
 import { useDispatcherStyles } from "./dispatcher-styles";
-import { Button, TextAction } from "../../ds/Button";
+import { Button, ButtonLink, TextAction } from "../../ds/Button";
 import { Checkbox, Disclosure, Field, TextArea, TextInput } from "../../ds/Controls";
 import { ChoicePicker } from "../../ds/ChoicePicker";
 import { AgentMark } from "../../ds/AgentMark";
@@ -325,7 +327,7 @@ function DispatcherContent({query,tab}:{query:RouteQuery;tab:"overview"|"rules"}
 }
 
 /** What the last probe or consent answer said, per executor control, in the repository it was asked in. */
-interface EnforcementFeedback {repo:string;text:string;running?:boolean;error?:unknown;verified?:boolean;since?:EnforcementReading}
+interface EnforcementFeedback {repo:string;text:string;running?:boolean;error?:unknown;verified?:boolean;since?:EnforcementReading;/** The check failed because the account's hooks are missing: offer Connect. */connect?:boolean}
 /** A new action or a refresh clears what has settled, never the line of a request still running. */
 const stillRunning=(all:Record<string,EnforcementFeedback>)=>Object.fromEntries(Object.entries(all).filter(([,item])=>item.running));
 /*
@@ -412,14 +414,16 @@ function DispatcherEnforcement({query}:{query:RouteQuery}){
         const job=await api.call<{state:string;error?:{message:string}}>("job.get",{id:started.job.id});
         if(job.state!=="running"){
           const verified=job.state==="passed";
-          say({text:verified?`${name}: native child blocking verified.`:`${name}: verification could not complete. Review executor setup and try again.`,verified,since:latest.current});
+          // A failed check says the service's own reason, and Connect when the account's hooks are what is missing.
+          const failure=verified?null:verifyFailureWords(job.error?.message,runner);
+          say({text:verified?`${name}: native child blocking verified.`:failure!.text,verified,since:latest.current,connect:failure?.action==="connect"});
           endClaim(slot,claim,verified);reading.reload();break;
         }
         if(Date.now()>deadline)throw new Error("Control verification is still running. Refresh the status to see its result.");
         await new Promise(resolve=>setTimeout(resolve,1500));
       }
     }
-    catch{endClaim(slot,claim,false);say({text:"",error:new Error("Verification could not complete. Review executor setup and try again.")});}
+    catch(error){endClaim(slot,claim,false);const failure=verifyFailureWords(error instanceof Error?error.message:String(error),runner);say({text:"",error:new Error(failure.text),connect:failure.action==="connect"});}
     finally{probeInFlight.current=false;setProbing(null);}
   };
   const consent=async(account:string,granted:boolean,runner:string)=>{
@@ -458,7 +462,8 @@ function DispatcherEnforcement({query}:{query:RouteQuery}){
     const slot=slotOf(runner,control),item=feedback[slot]?.repo===selected?feedback[slot]:undefined;
     const node=statuses.current.get(slot),held=!!node&&node===activeElement;
     const text=(item?item.text:waiting(runner,control))||(held?standIn(runner,control,!!item?.error):undefined);
-    return <><ActionStatus ref={(node:HTMLParagraphElement|null)=>{if(node)statuses.current.set(slot,node);}}>{text}</ActionStatus><ErrorMessage error={item?.error}/></>;
+    return <><ActionStatus ref={(node:HTMLParagraphElement|null)=>{if(node)statuses.current.set(slot,node);}}>{text}</ActionStatus><ErrorMessage error={item?.error}/>
+      {item?.connect&&<ButtonLink size="sm" variant="primary" href={CONNECT_HREF}>Connect</ButtonLink>}</>;
   };
   return <Section id="native-control" title="Native subagent control" detail="Pacer checks native child blocking before admitting strict managed work.">
     <div className="pc-card pc-stack pc-stack--normal">

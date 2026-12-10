@@ -32,7 +32,9 @@
 .cv-toolbar { container-type: inline-size; }
 .cv-toolbar__wide { display: contents; }
 .cv-toolbar__narrow { display: none; }
-@container (max-width: 1240px) { .cv-toolbar__where, .cv-toolbar__where + .cv-sep { display: none; } }
+@container (max-width: 1240px) { .cv-toolbar__where, .cv-toolbar__where + .cv-sep, .cv-toolbar__label { display: none; } }
+/* The size names beside the viewport icons need room: shown on a wide toolbar; below that each button keeps its name and tooltip. */
+@container (max-width: 1560px) { .cv-viewport__word { position: absolute; width: var(--size-1); height: var(--size-1); overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
 @container (max-width: 890px) { .cv-toolbar__wide { display: none; } .cv-toolbar__narrow { display: contents; } }
 .cv-toolbar__group { display: inline-flex; align-items: center; gap: var(--space-half); }
 .cv-zoom { min-width: var(--size-52); text-align: center; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-label-weight); }
@@ -484,3 +486,7 @@
   .cv-start__sep { display: none; }
   .cv-start .pc-btn { min-height: var(--size-44); }
 }
+.cv-start__check { flex-basis: 100%; }
+.cv-notice__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.cv-toolbar__label { flex-shrink: 0; }
+.cv-viewport__word { font-size: var(--type-caption-size); line-height: var(--type-caption-line); }

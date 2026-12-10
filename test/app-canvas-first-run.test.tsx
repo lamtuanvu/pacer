@@ -7,6 +7,9 @@ import { CanvasPage } from "../app/src/screens/canvas/CanvasPage";
 import { elapsed, startStatus, type StartStatusInput } from "../app/src/screens/canvas/start-status-model";
 import { exportChoiceOf } from "../app/src/screens/canvas/ExportChoice";
 import { stripModel } from "../app/src/screens/canvas/run-strip-model";
+import { readinessOf } from "../app/src/data/control-check";
+import { controlWaitWords } from "../src/view-model/control-words";
+import { runStepCounts, workCounts } from "../src/view-model/selectors";
 import { domText, installDom, mount, tick, until, unmount, type TestDom } from "./app-setup-health-dom";
 import { boardState, fakeClient, PROJECT_ID, projectState, type Handler } from "./app-canvas-fixtures";
 
@@ -182,7 +185,7 @@ test("opening a Claude Design export asks first: Open read-only or Import a copy
   await fire(must(all(root).find(n => n.tagName === "form" && (attr(n, "class") ?? "").includes("cv-open-folder")), "the form"), "submit");
   await until(() => text(root).includes("This folder was exported from Claude Design"), 2000);
   expect(text(root)).toContain("It uses a newer file format than pacer edits. You can still use it:");
-  expect(text(root)).toContain("Look at all the boards and leave comments. Agents cannot change it.");
+  expect(text(root)).toContain("Look at all the boards and leave comments. pacer never writes to it, and agents' design tools can only read it.");
   expect(text(root)).toContain("Your original folder is not changed.");
   expect(text(root)).toContain("project-pacer");
   expect(text(root)).toContain("Its canvas.json is version 3; pacer edits version 1.");
@@ -228,4 +231,125 @@ test("after Stop the run strip says the run stopped, never Running", () => {
   const m = stripModel({ steps: [row("system", "stopped")], definition: def, questions: [], runStatus: "stopped" });
   expect(m.status).toEqual({ label: "Stopped", tone: "neutral" });
   expect(m.sentence).toBe("The run was stopped. Work its agents finished stays in Runs; start a new design to try again.");
+});
+
+// --- Before Start: can an agent run the steps here? (P0-1) ---------------------------------
+
+const certified = (state: string, probeSupported = true) => ({ runners: [{ runner: "claude-code", state, probeSupported }] });
+
+test("New design checks the agent first: a needed one-time check is said inline with Verify now, Start waits, and a passed check lets it start", async () => {
+  let state = "uncertified";
+  const probes: Record<string, unknown>[] = [];
+  const { root } = await page({
+    "dispatch.enforcement": () => certified(state),
+    "dispatch.enforcement.probe": p => { probes.push(p); return { job: { id: "job_1" } }; },
+    "job.get": () => { state = "certified"; return { state: "passed" }; },
+  }, undefined, { ...stateWith(), features: { ...stateWith().features, ops: new Set([...OPS, "dispatch.enforcement", "dispatch.enforcement.probe", "job.get"]) } });
+  await until(() => hasButton(root, /^New design$/), 3000);
+  await fire(button(root, /^New design$/), "click");
+  await typeInto(must(all(root).find(n => n.tagName === "textarea"), "brief"), "A pricing page");
+  await until(() => all(root).some(n => attr(n, "data-control-check") === "needs-check"), 3000);
+  expect(text(root)).toContain("Claude Code needs a one-time check before agents can draw here.");
+  expect(attr(button(root, /^Start$/), "disabled")).not.toBeNull();
+  expect(text(root)).toContain("Verify an agent above to start.");
+  await fire(button(root, /^Verify now$/), "click");
+  await until(() => !all(root).some(n => attr(n, "data-control-check") !== null), 3000);
+  expect(probes).toEqual([{ repo: "/tmp/acme", runner: "claude-code" }]);
+  expect(attr(button(root, /^Start$/), "disabled")).toBeNull();
+});
+
+test("a failed check says the job's own reason and offers Connect, never 'could not complete'", async () => {
+  const { root } = await page({
+    "dispatch.enforcement": () => certified("uncertified"),
+    "dispatch.enforcement.probe": () => ({ job: { id: "job_1" } }),
+    "job.get": () => ({ state: "failed", error: { message: "The Agent guard did not run; connect the selected account and approve its hooks" } }),
+  }, undefined, { ...stateWith(), features: { ...stateWith().features, ops: new Set([...OPS, "dispatch.enforcement", "dispatch.enforcement.probe", "job.get"]) } });
+  await until(() => hasButton(root, /^New design$/), 3000);
+  await fire(button(root, /^New design$/), "click");
+  await until(() => hasButton(root, /^Verify now$/), 3000);
+  await fire(button(root, /^Verify now$/), "click");
+  await until(() => all(root).some(n => attr(n, "data-control-check") === "failed"), 3000);
+  expect(text(root)).toContain("Claude Code could not be checked: its account isn't connected to pacer yet.");
+  expect(text(root)).not.toContain("could not complete");
+  const connect = must(all(root).find(n => n.tagName === "a" && /^Connect$/.test(text(n))), "Connect");
+  expect(attr(connect, "href")).toBe("#/settings/planner");
+});
+
+test("no agent that can be checked: the dialog says why and where to look, and Start waits", () => {
+  expect(readinessOf([{ runner: "codex", state: "uncertified", probeSupported: false }])).toMatchObject({ state: "unavailable" });
+  expect(readinessOf([{ runner: "codex", state: "certified" }, { runner: "claude-code", state: "uncertified", probeSupported: true }])).toEqual({ state: "ready", runner: "codex" });
+  expect(readinessOf([{ runner: "claude-code", state: "stale", probeSupported: true }])).toMatchObject({ state: "needs-check", text: "Claude Code needs a one-time check again (the last one expired) before agents can draw here." });
+  expect(readinessOf([])).toEqual({ state: "unknown" });
+});
+
+// --- Why a step waits (P0-1) ----------------------------------------------------------------
+
+test("a queued step's reason is said in words on the status line and the strip: 'Claude Code needs a one-time check'", () => {
+  const detail = "claude-code: Native subagent control has not been verified";
+  expect(controlWaitWords(detail)).toEqual({ text: "Claude Code needs a one-time check before it can run this step", runner: "claude-code", action: "verify" });
+  expect(controlWaitWords("codex: Native subagent control: Codex tool-result observation is not implemented for this CLI version")?.text).toBe("Codex can't run this step: it can't be checked yet. Verify another agent in Settings › Dispatcher");
+  expect(controlWaitWords("waiting for a slot")).toBeNull();
+  expect(controlWaitWords("claude-code: Sign-in is required")).toEqual({ text: "Claude Code isn't signed in, so it can't start this step", runner: "claude-code", action: "connect" });
+  const status = startStatus({ runStatus: "running", createdAt: 1, steps: [row("system", "running", { taskId: "t1" })], definition: def, executorOf: () => undefined, hasBoard: () => false, waitOf: () => detail })!;
+  expect(status.next).toBe("Claude Code needs a one-time check before it can run this step.");
+  expect(status.wait?.action).toBe("verify");
+  const strip = stripModel({ steps: [row("system", "running", { taskId: "t1" })], definition: def, questions: [], runStatus: "running", waitOf: () => detail });
+  expect(strip.now).toMatchObject({ word: "Waiting", detail: "for an agent's check" });
+  expect(strip.sentence).toBe("Step 1 of 4, Design system: waiting. Claude Code needs a one-time check before it can run this step.");
+});
+
+test("the strip's running step counts up from when it started, instead of a still 'now'", () => {
+  const strip = stripModel({ steps: [row("system", "running", { startedAt: 1000 })], definition: def, questions: [], runStatus: "running" });
+  expect(strip.now?.since).toBe(1000);
+});
+
+// --- Footer and Dispatch count run steps (P1-4) ---------------------------------------------
+
+test("running and queued numbers count a run's steps as work", () => {
+  const snap = { counts: { running: 1, queued: 0 }, tasks: [{ id: "a", state: "running" }, { id: "s1", state: "queued", runStep: true }, { id: "s2", state: "running", runStep: true }] } as never;
+  expect(workCounts(snap)).toEqual({ running: 2, queued: 1 });
+  expect(runStepCounts(snap)).toEqual({ running: 1, queued: 1 });
+});
+
+// --- Cancel keeps the brief (P2-5) ----------------------------------------------------------
+
+test("Cancel keeps the brief: New design opens again with it, as the dialog promises", async () => {
+  const { root } = await page({});
+  await until(() => hasButton(root, /^New design$/), 3000);
+  await fire(button(root, /^New design$/), "click");
+  await typeInto(must(all(root).find(n => n.tagName === "textarea"), "brief"), "Keep me");
+  await fire(button(root, /^Cancel$/), "click");
+  expect(all(root).some(n => n.tagName === "textarea")).toBe(false);
+  await fire(button(root, /^New design$/), "click");
+  expect(must(all(root).find(n => n.tagName === "textarea"), "brief").value).toBe("Keep me");
+});
+
+// --- Escape leaves comment mode (P3) --------------------------------------------------------
+
+test("Escape anywhere on the page leaves comment mode, not only on the stage", async () => {
+  dom = installDom();
+  // The test document keeps no listeners of its own: record the page's.
+  const heard: ((e: unknown) => void)[] = [];
+  const docRef = (globalThis as unknown as { document: Record<string, unknown> }).document;
+  docRef.addEventListener = (type: string, fn: (e: unknown) => void) => { if (type === "keydown") heard.push(fn); };
+  docRef.removeEventListener = (type: string, fn: (e: unknown) => void) => { const i = heard.indexOf(fn); if (type === "keydown" && i >= 0) heard.splice(i, 1); };
+  const project = { ...projectState({ boards: [boardState("a", { title: "A" })] }), check_kinds: [] };
+  const { root } = await page({ "canvas.project.get": () => project, "canvas.comment.list": () => ({ threads: [] }) }, PROJECT_ID,
+    { ...stateWith(), features: { ...stateWith().features, ops: new Set([...OPS, "canvas.comment.list"]) } });
+  await until(() => hasButton(root, /^Comment mode$/), 3000);
+  await fire(button(root, /^Comment mode$/), "click");
+  await until(() => text(root).includes("Comment mode"), 2000);
+  expect(attr(button(root, /^Comment mode$/), "aria-pressed")).toBe("true");
+  expect(heard.length).toBeGreaterThan(0);
+  await act(async () => { for (const fn of [...heard]) fn({ type: "keydown", key: "Escape", defaultPrevented: false, target: docRef.documentElement }); await tick(); });
+  await until(() => attr(button(root, /^Comment mode$/), "aria-pressed") === "false", 2000);
+});
+
+test("the desktop viewport control says Viewport and names each size in words", async () => {
+  const project = { ...projectState({ boards: [boardState("a", { title: "A" })] }), check_kinds: [] };
+  const { root } = await page({ "canvas.project.get": () => project }, PROJECT_ID, stateWith(), "a");
+  await until(() => all(root).some(n => /cv-viewport__word/.test(attr(n, "class") ?? "")), 3000);
+  const words = all(root).filter(n => /cv-viewport__word/.test(attr(n, "class") ?? "")).map(n => text(n));
+  expect(words).toEqual(["Desktop", "Tablet", "Phone"]);
+  expect(text(root)).toContain("Viewport");
 });

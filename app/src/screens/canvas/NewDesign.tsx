@@ -3,7 +3,7 @@
  * person's consent to turn it on, then one Start. Start turns Design on (when ticked) and starts the run in one call; the service picks
  * the project folder. Every refusal is said next to the field it is about, and the brief is always kept.
  */
-import { useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { Button } from "../../ds/Button";
 import { Checkbox, TextArea, Field } from "../../ds/Controls";
 import { Dialog } from "../../ds/Dialog";
@@ -12,6 +12,8 @@ import type { KindInfo, StartedRun, StartParams } from "../../data/canvas";
 import { Glyph } from "./Glyph";
 import { SEVERITY_WORDS } from "./findings-model";
 import { FolderPicker, type FolderChoice } from "./FolderPicker";
+import { ControlCheck } from "./ControlCheck";
+import type { Readiness } from "../../data/control-check";
 
 export interface NewDesignDraft { brief: string; repo: string; variants: number; consent: boolean }
 export const blankDraft: NewDesignDraft = { brief: "", repo: "", variants: 2, consent: true };
@@ -26,7 +28,10 @@ export const variantCounts = (kind: Pick<KindInfo, "startVariants">): number[] =
 
 /** The folder name the service will pick for a title: lowercase, other characters become `-`, at most 48 characters (a preview; the service decides). */
 export function slugPreview(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/g, "");
+  const full = text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (full.length <= 48) return full;
+  const cut = full.slice(0, 49), at = cut.lastIndexOf("-");
+  return (at > 0 ? cut.slice(0, at) : full.slice(0, 48)).replace(/-+$/g, "");
 }
 
 type Failure = { field: "repo" | "consent" | null; message: string; answered: boolean };
@@ -42,11 +47,11 @@ export function failureOf(e: unknown, title: string): Failure {
   const { message, code, field } = errorOf(e);
   const answered = code !== undefined && ["not_allowed", "invalid_input", "not_found", "conflict"].includes(code);
   if (field === "repo") return { field: "repo", message: message.split("\n")[0]!, answered };
-  if (code === "not_allowed" && /^Turn on /i.test(message)) return { field: "consent", message: `${title} is off, so the run can't start. Tick Turn on ${title} to start.`, answered };
+  if (code === "not_allowed" && /^Turn on /i.test(message)) return { field: "consent", message: `${title} is off. Start turns it on with your consent below.`, answered };
   return { field: null, message: message.split("\n")[0]!, answered };
 }
 
-export function NewDesign({ kind, folders, draft, onDraft, start, onClose, narrow }: {
+export function NewDesign({ kind, folders, draft, onDraft, start, onClose, narrow, readiness: readReadiness, api }: {
   kind: Pick<KindInfo, "kind" | "title" | "enabled" | "startVariants">;
   folders: readonly FolderChoice[];
   draft: NewDesignDraft;
@@ -54,12 +59,26 @@ export function NewDesign({ kind, folders, draft, onDraft, start, onClose, narro
   start: (params: StartParams) => Promise<StartedRun>;
   onClose: (result: NewDesignResult) => void;
   narrow: boolean;
+  /** Whether an agent can run the run's checked steps in a folder; absent where the service cannot say. */
+  readiness?: ((repo: string) => Promise<Readiness>) | undefined;
+  api?: { call<T>(op: string, params?: unknown): Promise<T> } | undefined;
 }) {
   const [phase, setPhase] = useState<Phase>({ name: "idle" });
   // The service can say the kind is off while the list said on: the consent is asked for from then on.
   const [askConsent, setAskConsent] = useState(!kind.enabled);
   const [touched, setTouched] = useState(false);
   const submitting = useRef(false);
+  // Before Start: can an agent run this run's steps here? A run that no agent may start would only sit in the queue.
+  const [ready, setReady] = useState<{ repo: string; value: Readiness } | null>(null);
+  const [checkRevision, setCheckRevision] = useState(0);
+  useEffect(() => {
+    if (!readReadiness || !draft.repo) { setReady(null); return; }
+    let active = true;
+    void readReadiness(draft.repo).then(value => { if (active) setReady({ repo: draft.repo, value }); });
+    return () => { active = false; };
+  }, [draft.repo, checkRevision]);
+  const readiness: Readiness = ready && ready.repo === draft.repo ? ready.value : { state: "unknown" };
+  const notReady = readiness.state === "needs-check" || readiness.state === "unavailable";
   const counts = variantCounts(kind);
   const blank = !draft.brief.trim();
   const starting = phase.name === "starting";
@@ -76,7 +95,7 @@ export function NewDesign({ kind, folders, draft, onDraft, start, onClose, narro
   const submit = async (e?: Event) => {
     e?.preventDefault();
     setTouched(true);
-    if (blank || starting || !draft.repo || noConsent || submitting.current) return;
+    if (blank || starting || !draft.repo || noConsent || notReady || submitting.current) return;
     submitting.current = true;
     setPhase({ name: "starting" });
     try {
@@ -90,7 +109,7 @@ export function NewDesign({ kind, folders, draft, onDraft, start, onClose, narro
     } finally { submitting.current = false; }
   };
   const status = starting ? `Starting the run${askConsent ? ` and turning ${kind.title} on` : ""}…` : blank ? "Write a brief to start." : !draft.repo ? "Choose a folder to start."
-    : noConsent ? `Tick Turn on ${kind.title} to start.` : "The canvas opens on the new project at once.";
+    : noConsent ? `Tick Turn on ${kind.title} to start.` : notReady ? "Verify an agent above to start." : "The canvas opens on the new project at once.";
   return <Dialog title="New design" close={() => { if (!starting) onClose("cancelled"); }} showClose sheet={narrow} fill={narrow}>
     <form className="cv-enable cv-new" onSubmit={e => void submit(e)} noValidate>
       <div className="cv-new__body">
@@ -108,6 +127,7 @@ export function NewDesign({ kind, folders, draft, onDraft, start, onClose, narro
         {repoError ? <small id="cv-new-repo-error" className="pc-field__error" role="alert"><Glyph d={SEVERITY_WORDS.block.glyph} /> {repoError} Choose another folder, or paste its path.</small>
           : <small id="cv-new-repo-help">{folders.length ? "A git repository. pacer doesn't need to know it yet." : "Paste the full path of a git repository. pacer doesn't need to know it yet."}</small>}
       </div>
+      {api && draft.repo && <ControlCheck api={api} repo={draft.repo} readiness={readiness} onVerified={() => setCheckRevision(n => n + 1)} />}
       <div className="cv-new__variants">
         <span className="cv-new__variants-label"><span className="cv-label">Variants</span><span className="cv-cap">· how many different takes to draw</span></span>
         <SegmentedControl label="Variants" value={String(draft.variants)} disabled={starting} onChange={v => set({ variants: Number(v) })}
@@ -124,7 +144,7 @@ export function NewDesign({ kind, folders, draft, onDraft, start, onClose, narro
       <div className="cv-enable__actions cv-new__actions">
         <span className="cv-cap cv-new__status" role="status" aria-live="polite">{status}</span>
         <Button type="button" disabled={starting} onClick={() => onClose("cancelled")}>Cancel</Button>
-        <Button type="submit" variant="primary" busy={starting} disabled={blank || !draft.repo || noConsent}>{starting ? "Starting…" : failure && failure.field === null ? "Try again" : "Start"}</Button>
+        <Button type="submit" variant="primary" busy={starting} disabled={blank || !draft.repo || noConsent || notReady}>{starting ? "Starting…" : failure && failure.field === null ? "Try again" : "Start"}</Button>
       </div>
     </form>
   </Dialog>;

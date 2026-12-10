@@ -333,7 +333,7 @@ test("the service says Design is off while the list said on: the consent appears
   await fire(button(root, /^New design$/), "click");
   await typeInto(textarea(root), "A brief");
   await submit(root);
-  expect(text(root)).toContain("Design is off, so the run can't start.");
+  expect(text(root)).toContain("Design is off. Start turns it on with your consent below.");
   expect(textarea(root).value).toBe("A brief");
   expect(all(root).some(n => n.tagName === "input" && attr(n, "type") === "checkbox")).toBe(true);
   await submit(root);
@@ -578,6 +578,8 @@ test("the strip shows on the project page for the whole run: a project read befo
   // While the variants are drawn the status line speaks for the run, with a placeholder per variant.
   await until(() => all(root).some(n => attr(n, "data-start-status") === "run_1"), 3000);
   await until(() => text(root).includes("Waiting for agents to draw 2 variants"), 3000);
+  // The placeholders follow the status line's reading on the next render.
+  await until(() => all(root).filter(n => attr(n, "data-drawing-branch") !== null).length === 2, 3000);
   expect(all(root).filter(n => attr(n, "data-drawing-branch") !== null).map(n => attr(n, "data-drawing-branch"))).toEqual(["a", "b"]);
 });
 
@@ -676,12 +678,13 @@ test("if the toolbar widens while the narrow View menu is open, the menu closes 
   expect(attr(button(root, /^Project/), "title")).toBe("Sign-up flow");
   const view = button(root, /^View$/);
   await fire(view, "click");
-  expect(text(root)).toContain("Viewport");
+  const menuOpen = () => all(root).some(n => attr(n, "id") === "cv-view-menu");
+  expect(menuOpen()).toBe(true);
   // The narrow group goes display: none (a zero-size box): the observer reports it.
   const wrap = must(all(root).find(n => /cv-viewmenu\b/.test(cls(n))), "menu wrapper") as Node & { getBoundingClientRect?: () => unknown };
   wrap.getBoundingClientRect = () => ({ width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0 });
   await act(async () => { for (const cb of observers) cb(); await tick(); });
-  expect(text(root)).not.toContain("Viewport");
+  expect(menuOpen()).toBe(false);
   const doc = (globalThis as unknown as { document: { activeElement: unknown } }).document;
   expect(doc.activeElement).toBe(button(root, /^Turn off Design$/));
 });

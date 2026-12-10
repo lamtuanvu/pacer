@@ -52,7 +52,7 @@ export function ExportChoice({ choice, choose, onClose, narrow }: {
     <div className="cv-enable cv-export">
       <p>It uses a newer file format than pacer edits. You can still use it:</p>
       <ul className="cv-effects">
-        <li className="cv-effect"><span className="cv-effect__body"><strong>Open read-only</strong><span className="cv-cap">Look at all the boards and leave comments. Agents cannot change it.</span></span></li>
+        <li className="cv-effect"><span className="cv-effect__body"><strong>Open read-only</strong><span className="cv-cap">Look at all the boards and leave comments. pacer never writes to it, and agents' design tools can only read it.</span></span></li>
         <li className="cv-effect"><span className="cv-effect__body"><strong>Import a copy</strong><span className="cv-cap">Makes an editable pacer project next to it{copyName ? <>, in <code className="cv-mono">{copyName}</code></> : ""}. Your original folder is not changed.</span></span></li>
       </ul>
       <Disclosure summary="Details">

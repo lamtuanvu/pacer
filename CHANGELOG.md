@@ -13,9 +13,20 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - Claude Design exports (canvas.json version 3): opening one asks whether to **Open read-only** (boards and comments; agents cannot change it) or **Import a copy** (an editable pacer project in a sibling `<name>-pacer` folder; the original is not changed). The CLI says the same: `pacer canvas open <path> --read-only` or `--import`.
 - API (additive): `canvas.kind.start` takes `enable` and returns `project_id`, and refuses a folder that is missing, a file or outside git with `invalid_input` and `data.field: "repo"`; `canvas.project.open` takes `mode: read_only | import` and answers an export without one with `conflict` and `data.choice: "claude_design_export"`; project states and list rows carry `read_only` and `export` for an export, and list rows carry `ready` and `approved` counts.
 
+- New design checks, before **Start**, that an agent can run the run's checked steps in the chosen repository. When one needs its one-time check it says so inline ("Claude Code needs a one-time check") with **Verify now**, so a run never just sits in the queue; a failed check says the service's own reason and offers **Connect** when the account's hooks are missing.
+- New task: **Add a repository folder…** under the repository picker registers a git repository by path and selects it at once. `pacer repo add <path>` and `pacer repo list` do the same from a terminal.
+- `pacer canvas create <path> --name <name> --kind design` makes a project its kind's checks answer for (`canvas.project.create` takes `kind`).
+
 ### Changed
 
 - The sidebar's **Canvas** opens the canvas before setup is finished instead of sending a first-time person to the setup checklist.
+- A waiting run step says why, in words, on the canvas status line, the run strip and the run page ("waiting. Claude Code needs a one-time check before it can run this step"), and the running step counts up instead of a still "now".
+- The footer and Dispatch's running and queued numbers count a run's steps.
+- Settings › Dispatcher: a failed control check shows the job's own reason (and **Connect** when the account's hooks are missing) instead of "verification could not complete".
+- The Turn on Design dialog says what changes in plain words; the exact permissions, tool ids and files are under **Details**. It names no terminal command.
+- A design run's folder name is cut at a word boundary. Escape leaves comment mode from anywhere on the canvas page. The desktop viewport control is labelled and names each size.
+- The New design brief is kept on this device after **Cancel** or leaving the canvas.
+- A Claude Design export opened read-only serves its support files and attachments to its boards, stays read-only even when its canvas.json cannot be parsed, and hides Restore and the Build and design system actions. A start that turns Design on checks its other inputs first, so a refused start leaves Design off.
 
 ## [0.26.0] - 2026-12-10
 

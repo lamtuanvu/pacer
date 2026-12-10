@@ -6,9 +6,11 @@ import { TextAction } from "../../ds/Button";
 import { withQuery, type RouteQuery } from "../../router";
 import type { RunQuestionView } from "../../data/runs";
 import { useRunDetail } from "../runs/run-data";
+import { useTaskContext } from "../task-shared";
 import { useCanvasStyles } from "./canvas-styles";
 import { Glyph } from "./Glyph";
 import { stripModel, type StripChip, type StripModel } from "./run-strip-model";
+import { elapsed } from "./start-status-model";
 
 /** 24 px outline paths: check, circle, alert circle, cross, dash and a dashed circle. */
 const GLYPHS: Record<StripChip["glyph"], string> = {
@@ -36,14 +38,24 @@ export function RunStrip({ runId, query, name, onModel, showOpenRun = true, hidd
 }) {
   useCanvasStyles();
   const { detail } = useRunDetail(runId);
+  const tasks = useTaskContext().state.snapshot?.tasks;
+  const waitOf = useMemo(() => (taskId: string) => ((tasks ?? []).find(t => t.id === taskId) as { queue?: { detail?: string } | null } | undefined)?.queue?.detail, [tasks]);
   const run = detail?.run as { title?: string; status?: string; reason?: string; pausedReason?: string } | null | undefined;
   const model = useMemo(() => run && detail ? stripModel({
     steps: detail.steps as never, definition: detail.definition as never, questions: detail.questions as RunQuestionView[],
-    runStatus: String(run.status ?? "running"), ...(typeof run.reason === "string" ? { runReason: run.reason } : {}), paused: typeof run.pausedReason === "string" && run.pausedReason !== "",
-  }) : null, [detail, run]);
+    waitOf, runStatus: String(run.status ?? "running"), ...(typeof run.reason === "string" ? { runReason: run.reason } : {}), paused: typeof run.pausedReason === "string" && run.pausedReason !== "",
+  }) : null, [detail, run, waitOf]);
   useEffect(() => { onModel?.(model); }, [model]);
   useEffect(() => () => onModel?.(null), []);
   const title = run?.title || name || "Design run";
+  // The running step counts up once a second, so a step that sits still is visible as one.
+  const since = model?.now?.since;
+  const [clock, setClock] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    if (since === undefined) return;
+    const timer = setInterval(() => setClock(Date.now() / 1000), 1000);
+    return () => clearInterval(timer);
+  }, [since]);
   // A live region: the first reading is the page's own state, later ones are news.
   const [said, setSaid] = useState("");
   const first = useRef(true), last = useRef("");
@@ -69,7 +81,7 @@ export function RunStrip({ runId, query, name, onModel, showOpenRun = true, hidd
       <ol className="cv-run__steps" aria-label="Run steps">
         {model.chips.map(c => <li key={c.id} className={`cv-step cv-step--${c.state} cv-step--tone-${c.tone}${c.now ? " is-now" : ""}`} data-step={c.id} data-state={c.state} aria-current={c.now ? "step" : undefined}>
           <Glyph d={GLYPHS[c.glyph]} /><strong>{c.label}</strong>
-          <span className="cv-step__state">{c.word}{c.detail ? ` ${c.state === "answered" ? "" : "· "}${c.detail}` : ""}{c.now ? " · now" : ""}</span>
+          <span className="cv-step__state">{c.word}{c.detail ? ` ${c.state === "answered" ? "" : "· "}${c.detail}` : ""}{c.now ? (c.since !== undefined ? ` · ${elapsed(clock - c.since)} so far` : " · now") : ""}</span>
         </li>)}
       </ol>
       <p className="cv-run__line" data-run-line="">{model.sentence}</p>

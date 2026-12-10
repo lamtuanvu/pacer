@@ -28,6 +28,7 @@ import { OpenFolderForm, ProjectPicker } from "./ProjectPicker";
 import { recentFolders, rememberFolder } from "./FolderPicker";
 import { ExportChoice, exportChoiceOf, OpenDesignFolder, type ExportChoiceData } from "./ExportChoice";
 import { StartStatusLine } from "./StartStatus";
+import { readReadiness } from "../../data/control-check";
 import type { StartStatus } from "./start-status-model";
 import { CanvasSidePanel, type CanvasPanelTab, type NumberedRevision } from "./SidePanel";
 import { Composer } from "./Composer";
@@ -87,6 +88,17 @@ function clearTheme(project: string) {
 }
 function saveTheme(project: string, theme: "light" | "dark") {
   try { globalThis.localStorage?.setItem(THEME_KEY, JSON.stringify({ ...savedThemes(), [project]: theme })); } catch { /* storage unavailable: the choice lasts this visit */ }
+}
+
+const DRAFT_KEY = "pacer.canvas.newDesign";
+function savedDraft(): NewDesignDraft {
+  try {
+    const v = JSON.parse(globalThis.localStorage?.getItem(DRAFT_KEY) ?? "null") as Partial<NewDesignDraft> | null;
+    return v && typeof v === "object" ? { brief: typeof v.brief === "string" ? v.brief : "", repo: typeof v.repo === "string" ? v.repo : "", variants: typeof v.variants === "number" ? v.variants : blankDraft.variants, consent: v.consent !== false } : blankDraft;
+  } catch { return blankDraft; }
+}
+function saveDraft(draft: NewDesignDraft): void {
+  try { if (draft === blankDraft) globalThis.localStorage?.removeItem(DRAFT_KEY); else globalThis.localStorage?.setItem(DRAFT_KEY, JSON.stringify(draft)); } catch { /* storage unavailable: the draft lasts this visit */ }
 }
 
 const go = (hash: string) => { location.hash = hash; };
@@ -167,7 +179,9 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const [systemRev, setSystemRev] = useState(0);
   // New design: the dialog and its draft (kept while the person turns Design on), the run just started, and what the strip read of the run.
   const [creating, setCreating] = useState(false);
-  const [draft, setDraft] = useState<NewDesignDraft>(blankDraft);
+  // The New design draft outlives Cancel and leaving the canvas, on this device: a brief is never lost.
+  const [draft, setDraftState] = useState<NewDesignDraft>(savedDraft);
+  const setDraft = (next: NewDesignDraft) => { setDraftState(next); saveDraft(next); };
   const [reopenNew, setReopenNew] = useState(false);
   const [pending, setPending] = useState<{ runId: string; folder: string; repo: string } | null>(null);
   const [runModel, setRunModel] = useState<StripModel | null>(null);
@@ -326,6 +340,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const failedBranches = state?.run && runModel ? runModel.failedBranches : [];
   const tasks = app.snapshot?.tasks;
   const executorOf = useMemo(() => (taskId: string) => { const t = (tasks ?? []).find(x => x.id === taskId) as { executor?: string } | undefined; return t?.executor ? executorLabel(t.executor) : undefined; }, [tasks]);
+  const waitOf = useMemo(() => (taskId: string) => { const t = (tasks ?? []).find(x => x.id === taskId) as { queue?: { detail?: string } | null } | undefined; return t?.queue?.detail; }, [tasks]);
   const hasBoard = useMemo(() => (taskId: string) => boards.some(b => b.view === `task:${taskId}`), [boards]);
   const stopRun = async (id: string, rev: number) => { await api.call("run.stop", { id, expect_rev: rev }); setSaid("The run is stopped. Its agents' finished work stays in Runs."); };
   const agentOf = (taskId?: string) => { const t = taskId ? (app.snapshot?.tasks ?? []).find(x => x.id === taskId) as { executor?: string } | undefined : undefined; return t?.executor ? executorLabel(t.executor) : undefined; };
@@ -399,6 +414,19 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
 
   const showComments = () => { setTab("comments"); if (side && frame?.details && !frame.details.open) frame.details.toggle(); };
   const comments = useComments({ store, app, boards: laidOut, view: pan.view, stageRef, select, showPanel: showComments, panBy: (dx, dy) => pan.setView(v => panBy(v, dx, dy)), enabled: commentable && !!state });
+  // Escape leaves comment mode wherever focus is on the page (a toolbar button, the panel), not only on the stage; a field or
+  // dialog that uses Escape itself (the composer, a menu) handles it first.
+  useEffect(() => {
+    if (!comments.on || typeof document === "undefined") return;
+    const leave = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || comments.composing) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.("input, textarea, [contenteditable='true'], dialog, [role='menu']")) return;
+      comments.setMode(false);
+    };
+    document.addEventListener("keydown", leave);
+    return () => document.removeEventListener("keydown", leave);
+  }, [comments.on, comments.composing]);
   const handlers = { ...pan.handlers, onKeyDown: (e: KeyboardEvent) => { if (comments.onKey(e)) e.preventDefault(); else pan.handlers.onKeyDown(e); } };
 
   // Closing a compare returns focus to the control that opened it.
@@ -491,7 +519,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   }, [app.invalidations.runs, projectId]);
   const openNew = () => {
     const home = state?.project.repo ?? null;
-    setDraft(d => d.repo ? d : { ...d, repo: repos.find(r => r.path === home)?.path ?? repos.find(r => !r.unreachable)?.path ?? "" });
+    if (!draft.repo) setDraft({ ...draft, repo: repos.find(r => r.path === home)?.path ?? repos.find(r => !r.unreachable)?.path ?? "" });
     setCreating(true);
   };
   const closeNew = (result: NewDesignResult) => {
@@ -574,9 +602,9 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const panel = state && <CanvasSidePanel comments={comments} boards={boards} sections={sections} selected={current} onSelect={select} tab={tab} onTab={setTab}
     revisions={revisions} revisionsError={revisionsError} onStatus={s => void setStatus(s)} busy={busy}
     onCompare={(older, newer) => setCompare({ older, newer })} onRestore={r => void restore(r)} compareRef={compareButton}
-    design={design} failed={failedBranches.map(f => ({ branch: f.branch, ...(agentOf(f.taskId) ? { agent: agentOf(f.taskId)! } : {}) }))} findings={currentFindings} findingsError={findingsError} checksNote={noChecks ? (state?.project.indexError ? "unreadable" : "kind") : undefined} status={{ human: true, message: statusShown ? statusFail : null, onOverride: () => void override(), ...(state.read_only ? { readOnly: true } : {}) }}
+    design={design && !state.read_only} failed={failedBranches.map(f => ({ branch: f.branch, ...(agentOf(f.taskId) ? { agent: agentOf(f.taskId)! } : {}) }))} findings={currentFindings} findingsError={findingsError} checksNote={noChecks ? (state?.project.indexError ? "unreadable" : "kind") : undefined} status={{ human: true, message: statusShown ? statusFail : null, onOverride: () => void override(), ...(state.read_only ? { readOnly: true } : {}) }}
     onHighlight={comments.highlight} onRegenerate={regenerate} say={setSaid}
-    build={buildProps}
+    build={state.read_only ? undefined : buildProps}
     system={{ projectId: state.project.id, rev: systemRev, read: store.readSystem, create: () => store.initSystem("create"), previewBase: state.preview_base, origin }} />;
 
   // On a phone (board CanvasPhone) the toolbar is one row: the project, New design and a View menu that holds the rest.
@@ -619,10 +647,11 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
         <span className="cv-sep" aria-hidden="true" /></>}
       <SegmentedControl label="Canvas theme" value={theme} onChange={v => chooseTheme(v as "light" | "dark")}
         options={[{ value: "light", label: "Light", buttonProps: { title: "Light canvas background" } }, { value: "dark", label: "Dark", buttonProps: { title: "Dark canvas background" } }]} />
+      {current && <span className="cv-label cv-toolbar__label" aria-hidden="true">Viewport</span>}
       {current && <SegmentedControl label={`Viewport of ${current.title || current.id}`} value={viewportChoice}
         onChange={v => setViewports(all => ({ ...all, [boardKeyOf(current)]: v as Viewport }))}
         options={(["desktop", "tablet", "phone"] as const).map(v => ({ value: v,
-          label: <><svg viewBox="0 0 24 24" aria-hidden="true"><path d={VIEWPORT_ICONS[v]} /></svg><span className="sr-only">{v === "desktop" ? "Desktop" : v === "tablet" ? "Tablet" : "Phone"}</span></>,
+          label: <><svg viewBox="0 0 24 24" aria-hidden="true"><path d={VIEWPORT_ICONS[v]} /></svg><span className="cv-viewport__word">{v === "desktop" ? "Desktop" : v === "tablet" ? "Tablet" : "Phone"}</span></>,
           buttonProps: { title: `${v === "desktop" ? "Desktop" : v === "tablet" ? "Tablet" : "Phone"} · ${VIEWPORT_WIDTHS[v]} wide` } }))} />}
       </span>
       {/* On a narrow toolbar these move into the View menu, as on a phone, so New design stays in view. */}
@@ -693,7 +722,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     {runId && <RunStrip key={runId} runId={runId} query={query} name={state?.project.name} onModel={setRunModel} hidden={!!startModel} />}
     {/* Under the toolbar, where the run strip goes: the bottom corner belongs to Ask pacer. */}
     {state && runId && <StartStatusLine key={runId} runId={runId} executorOf={executorOf} hasBoard={hasBoard} boardsByBranch={state.run?.runId === runId ? state.run.boardsByBranch : undefined}
-      onModel={setStartModel} stop={stopRun} />}
+      onModel={setStartModel} stop={stopRun} waitOf={waitOf} api={api} repo={state.project.repo} />}
     {state?.project.indexError && <div className="cv-banner" role="status" data-index-error="">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 16H3zM12 10v4M12 17h.01" /></svg>
       <span className="cv-banner__text"><span><strong>canvas.json could not be read:</strong> <code className="cv-mono">{state.project.indexError}</code>.{boards.length ? " Showing the last good version." : ""}</span>
@@ -704,7 +733,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
         <span className="cv-cap">Its incoming boards show that view's last good version.</span></span>
     </div>)}
     {state?.read_only && <div className="cv-notice cv-notice--info cv-notice--bar" role="status" data-read-only-project=""><Glyph d={SEVERITY_WORDS.info.glyph} />
-      <span className="cv-notice__text"><strong>Read-only · exported from Claude Design</strong><span>Look at the boards and leave comments. Agents cannot change this folder.</span>
+      <span className="cv-notice__text"><strong>Read-only · exported from Claude Design</strong><span>Look at the boards and leave comments. pacer never writes to this folder, and agents' design tools can only read it.</span>
         <span><Button size="sm" onClick={() => setExportChoice({ path: state.project.root, ...(state.export?.title ? { title: state.export.title } : {}) })}>Import a copy…</Button></span></span></div>}
     {offKind && enable === "cancelled" && <div className="cv-notice cv-notice--info cv-notice--bar" role="status"><Glyph d={SEVERITY_WORDS.info.glyph} />
       <span className="cv-notice__text"><strong>{offKind.title} stays off</strong><span>Nothing was changed: the plugin is not enabled, planner sessions have no new tools, and no skill was installed.</span>
@@ -726,7 +755,8 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
       {body}
       {panel && (side ? <FrameSlot name="right">{panel}</FrameSlot> : <div className="cv-inline-panel">{panel}</div>)}
     </div>}
-    {creating && startable && <NewDesign kind={startable} folders={repos} draft={draft} onDraft={setDraft} start={store.startKind} onClose={closeNew} narrow={narrow} />}
+    {creating && startable && <NewDesign kind={startable} folders={repos} draft={draft} onDraft={setDraft} start={store.startKind} onClose={closeNew} narrow={narrow}
+      {...(app.features.ops.has("dispatch.enforcement") ? { readiness: (repo: string) => readReadiness(api, repo), api } : {})} />}
     {folderDialog && <OpenDesignFolder narrow={narrow} onOpen={openFolder} onClose={() => setFolderDialog(false)} />}
     {exportChoice && <ExportChoice choice={exportChoice} narrow={narrow} choose={chooseExport} onClose={() => setExportChoice(null)} />}
     {enable === "open" && offKind && <EnableDesign kind={offKind} narrow={narrow} preview={store.previewKind} enable={store.enableKind}

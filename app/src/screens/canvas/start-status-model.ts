@@ -6,6 +6,7 @@
  */
 import { latestFanoutRows } from "../../../../src/workflow/fanout";
 import { stepAwaitsReview } from "../../../../src/view-model/run-tree";
+import { controlWaitWords, type ControlWait } from "../../../../src/view-model/control-words";
 
 interface Row { stepId: string; attempt: number; branch?: string; taskId?: string; status: string; startedAt: number }
 interface Definition { steps: Record<string, { type: string; branches?: string[] }> }
@@ -28,6 +29,8 @@ export interface StartStatus {
   placeholders: Placeholder[];
   /** The run can still be stopped (it is running or waiting). */
   stoppable: boolean;
+  /** Why a waiting step's task is not starting, when it is native subagent control: the words and what fixes it. */
+  wait?: ControlWait;
 }
 
 export interface StartStatusInput {
@@ -39,6 +42,8 @@ export interface StartStatusInput {
   executorOf: (taskId: string) => string | undefined;
   /** Whether the canvas already shows a board written by this task. */
   hasBoard: (taskId: string) => boolean;
+  /** A queued task's queue detail (snapshot task.queue.detail), to say why it waits. */
+  waitOf?: (taskId: string) => string | undefined;
   /** The branches whose boards the service already knows of (project.get's run.boardsByBranch). */
   boardsByBranch?: Record<string, readonly string[]> | undefined;
 }
@@ -58,6 +63,18 @@ const letter = (branch: string) => branch.length === 1 ? branch.toUpperCase() : 
 const unique = (items: (string | undefined)[]) => [...new Set(items.filter((x): x is string => !!x))];
 
 export function startStatus(input: StartStatusInput): StartStatus | null {
+  const status = readStatus(input);
+  if (!status || !input.waitOf) return status;
+  // The first waiting task that names native subagent control says why the run does not move, in words.
+  const waiting = input.steps.filter(r => r.taskId && !input.executorOf(r.taskId) && !["done", "failed"].includes(r.status));
+  for (const r of waiting) {
+    const wait = controlWaitWords(input.waitOf(r.taskId!));
+    if (wait) return { ...status, wait, next: `${wait.text}.` };
+  }
+  return status;
+}
+
+function readStatus(input: StartStatusInput): StartStatus | null {
   if (!["running", "waiting"].includes(input.runStatus)) return null;
   const fan = fanoutStep(input);
   if (!fan || !fan.branches.length) return null;
