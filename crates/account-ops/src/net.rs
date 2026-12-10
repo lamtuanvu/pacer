@@ -78,7 +78,8 @@ fn models_input(raw: &Value) -> Result<ModelsInput, CoreError> {
     };
     let key = match map.get("key") {
         None => None,
-        Some(Value::String(k)) => Some(k.clone()),
+        Some(Value::String(k)) if !k.is_empty() => Some(k.clone()),
+        Some(Value::String(_)) => None,
         Some(_) => return Err(bad("key")),
     };
     Ok(ModelsInput {
@@ -216,7 +217,8 @@ async fn run(argv: &[String], env: &Map<String, Value>, cwd: &Path, timeout: Dur
     };
     match tokio::time::timeout(timeout, work).await {
         Ok(Some((code, stdout, stderr))) => {
-            // Finished: disarm, so a reused pid is never signalled.
+            // Finished: background grandchildren of the agent must not outlive it.
+            group.kill();
             group.0 = None;
             Ran::Exited {
                 code,
@@ -264,6 +266,30 @@ fn plain_env(ctx: &Ctx) -> Map<String, Value> {
         }
     }
     env
+}
+
+/// What TypeScript redacts besides the key: every `PACER_KEY_*` value the child
+/// receives and every service variable named like a credential.
+fn env_secrets(ctx: &Ctx, child: &Map<String, Value>) -> Vec<Secret> {
+    let credential = |name: &str| {
+        let n = name.to_ascii_lowercase();
+        ["key", "token", "secret", "password"]
+            .iter()
+            .any(|w| n.contains(w))
+    };
+    let keys = child
+        .iter()
+        .filter(|(k, _)| k.starts_with("PACER_KEY_"))
+        .filter_map(|(_, v)| v.as_str());
+    let service = ctx
+        .env
+        .iter()
+        .filter(|(k, _)| credential(k))
+        .map(|(_, v)| v.as_str());
+    keys.chain(service)
+        .filter(|v| !v.is_empty())
+        .map(Secret::new)
+        .collect()
 }
 
 /// `{...inline, default_agent: "build", model?}` as the agent's inline config.
@@ -414,7 +440,12 @@ pub async fn test_endpoint_with(
         .cloned()
         .ok_or_else(|| invalid("endpoint runner not configured"))?;
     if runner.get("host").is_some_and(|h| !h.is_null()) {
-        return Err(invalid("remote runner test tasks are not supported yet"));
+        let unsupported = state(
+            StateKind::NotWorking,
+            Some("remote runner test tasks are not supported yet".into()),
+            None,
+        );
+        return save(ctx, name, &unsupported);
     }
     let model = runner["model"].as_str().unwrap_or("").to_owned();
     let mut secrets: Vec<Secret> = Vec::new();
@@ -422,12 +453,20 @@ pub async fn test_endpoint_with(
         let mut env: Map<String, Value> = if connection {
             plain_env(ctx)
         } else {
-            process
+            // `executorEnv`: an executor session, never the planner's or the
+            // service's account folders.
+            let mut env: Map<String, Value> = process
                 .env
                 .iter()
                 .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), json!(v.to_str()?))))
-                .collect()
+                .collect();
+            for name in ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] {
+                env.remove(name);
+            }
+            env.insert("PACER_ROLE".into(), json!("executor"));
+            env
         };
+        secrets.extend(env_secrets(ctx, &env));
         let inline = inline_config(ctx, &model)?;
         secrets.push(Secret::new(inline.clone()));
         env.insert("OPENCODE_CONFIG_CONTENT".into(), json!(inline));

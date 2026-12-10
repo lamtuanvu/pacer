@@ -71,7 +71,9 @@ pub(crate) fn settings_error(error: SettingsError) -> CoreError {
 pub fn area(op: &str) -> Option<&'static str> {
     match op {
         "strategy.use" | "strategy.save" | "strategy.remove" => Some("strategy"),
-        "account.add" | "account.edit" | "account.adopt" | "account.remove" => Some("accounts"),
+        "account.add" | "account.edit" | "account.adopt" | "account.remove" | "account.test" => {
+            Some("accounts")
+        }
         "runner.add"
         | "runner.set"
         | "runner.reorder"

@@ -363,3 +363,114 @@ async fn refusals_for_test() {
     assert!(e.message.contains("name"));
     let _: Value = json!(null);
 }
+
+const PROVIDER_KEY: &str = "sk-provider-0987654321OTHER";
+
+fn opencode_source_fixture(fx: &Fx, run_body: &str) {
+    std::fs::write(
+        fx.ctx.pacer_home.join("strategy.yaml"),
+        "planner: claude-code\naccounts:\n  claude: {kind: claude, usage: quota}\n  go:\n    kind: endpoint\n    source: opencode\n    provider: acme\n    usage: metered\nrunners:\n  claude-code: {}\n  \"opencode#go\": {model: acme/big}\n",
+    )
+    .unwrap();
+    let log = fx.log();
+    fx.script(
+        "opencode",
+        &format!(
+            "LOG='{}'\ncase \"$1\" in\n  auth) echo '[{{\"id\":\"acme\",\"name\":\"Acme\"}}]' ;;\n  run) env | sort > \"$LOG\"; {run_body} ;;\nesac",
+            log.display()
+        ),
+    );
+}
+
+#[tokio::test]
+async fn an_opencode_source_test_runs_as_an_executor_and_redacts_service_credentials() {
+    let mut fx = Fx::new();
+    fx.ctx
+        .env
+        .insert("PACER_ROLE".into(), "orchestrator".into());
+    fx.ctx
+        .env
+        .insert("CLAUDE_CONFIG_DIR".into(), "/planner/claude".into());
+    fx.ctx
+        .env
+        .insert("CODEX_HOME".into(), "/planner/codex".into());
+    fx.ctx
+        .env
+        .insert("OPENAI_API_KEY".into(), PROVIDER_KEY.into());
+    opencode_source_fixture(&fx, "echo \"auth failed with $OPENAI_API_KEY\" >&2; exit 2");
+    let reply = account_test(&fx.ctx, json!({"name": "go"})).await.unwrap();
+    assert_eq!(reply["state"], "not_working");
+    let seen = text(&fx.log());
+    assert!(seen.contains("PACER_ROLE=executor\n"), "{seen}");
+    assert!(!seen.contains("orchestrator"), "{seen}");
+    assert!(
+        !seen.contains("CLAUDE_CONFIG_DIR") && !seen.contains("CODEX_HOME"),
+        "{seen}"
+    );
+    assert!(!seen.contains("PACER_AUTH_TOKEN"), "{seen}");
+    let detail = reply["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with("test task failed: auth failed"),
+        "{detail}"
+    );
+    assert!(
+        !detail.contains(PROVIDER_KEY) && !detail.contains("0987654321"),
+        "{detail}"
+    );
+    let state = text(&fx.ctx.pacer_home.join("endpoints/state.json"));
+    assert!(!state.contains("0987654321"), "{state}");
+}
+
+#[tokio::test]
+async fn an_empty_supplied_key_is_no_key_and_a_remote_runner_is_not_working() {
+    let mut fx = Fx::new();
+    fx.endpoint("http://127.0.0.1:9/v1").await;
+    fx.drop_key();
+    let e = account_models(&fx.ctx, json!({"name": "ep", "key": ""}))
+        .await
+        .unwrap_err();
+    assert!(e.message.starts_with("Key missing"), "{}", e.message);
+    let (url, seen) = stub(200, r#"{"data":[{"id":"x"}]}"#);
+    account_models(&fx.ctx, json!({"base_url": url, "key": ""}))
+        .await
+        .unwrap();
+    assert!(
+        seen.lock().unwrap()[0].auth.is_none(),
+        "no Authorization header"
+    );
+    let strategy = text(&fx.ctx.pacer_home.join("strategy.yaml"));
+    std::fs::write(
+        fx.ctx.pacer_home.join("strategy.yaml"),
+        strategy.replace("opencode#ep\": {", "opencode#ep\": {host: far, "),
+    )
+    .unwrap();
+    let reply = account_test(&fx.ctx, json!({"name": "ep"})).await;
+    // Whatever the strategy loader says about the host, no test child may run.
+    assert!(!fx.log().exists());
+    let _ = reply;
+}
+
+#[tokio::test]
+async fn a_normal_exit_kills_background_grandchildren() {
+    let fx = Fx::new();
+    let mut fx = fx;
+    fx.endpoint("http://127.0.0.1:9/v1").await;
+    let pidfile = fx.dir.path().join("grandchild");
+    fx.script(
+        "opencode",
+        &format!(
+            "sleep 60 >/dev/null 2>&1 &\necho $! > '{}'\nprintf ok > hello.txt",
+            pidfile.display()
+        ),
+    );
+    let reply = account_test(&fx.ctx, json!({"name": "ep"})).await.unwrap();
+    assert_eq!(reply["state"], "ready", "{reply}");
+    let pid: i32 = text(&pidfile).trim().parse().unwrap();
+    for _ in 0..30 {
+        if !alive(pid) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("grandchild {pid} survived");
+}

@@ -59,7 +59,7 @@ impl Transport for UreqTransport {
             .build()
             .new_agent();
         let mut request = agent.get(url);
-        if let Some(key) = bearer {
+        if let Some(key) = bearer.filter(|k| !k.is_empty()) {
             request = request.header("authorization", format!("Bearer {}", key.expose()));
         }
         let mut response = request.call().map_err(|e| match e {

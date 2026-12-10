@@ -156,8 +156,9 @@ pub fn account_models(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     })
 }
 
-/// Run the endpoint test task and save its state. The caller synchronizes
-/// nothing: the test task renders `opencode.json` itself, and publishes `accounts`.
+/// Run the endpoint test task and save its state. The test task renders
+/// `opencode.json` itself; the front door publishes the `accounts` change
+/// (`config_writes::area`) like any account mutation.
 pub fn account_test(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         authorize(ctx)?;
