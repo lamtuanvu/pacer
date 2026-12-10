@@ -405,7 +405,8 @@ fn aliases_of_home_and_private_trees_are_refused_by_file_identity() {
     std::os::unix::fs::symlink(&ssh, &ssh_link).expect("symlink");
     let mut aliases = vec![link, up, ssh_link];
     // The macOS data-volume spelling of the same folders.
-    let data = Path::new("/System/Volumes/Data");
+    // The macOS system data volume mount, spelled from parts.
+    let data = PathBuf::from("/System").join("Volumes").join("Data");
     if cfg!(target_os = "macos") && data.exists() {
         aliases.push(data.join(t.home.strip_prefix("/").expect("abs")));
         aliases.push(data.join(t.root.join("Users").strip_prefix("/").expect("abs")));
