@@ -1,6 +1,6 @@
 // S8.6: the live validation harness runs against the Rust `pacer` alone. Nothing here starts a service.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { cpSync, writeFileSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { findViolations, liveRoots } from "../scripts/check-no-src-imports";
@@ -17,14 +17,15 @@ describe("scripts/live reaches no src/ file", () => {
 
   test("only recorded files name a src/ path as data", () => {
     // ota-build and the baseline stages read src/ files to build old-release OTA fixtures (S4 decides those scenarios).
+    // seed.ts only prints sample diffstat labels ("src/example.ts | 4 ++--") in synthetic task records; it reads nothing.
     // ts-core.ts is the one named TypeScript core entry for live integrations, repair and undo-store.
-    const recorded = new Set(["scripts/live/ota-build.ts", "scripts/live/ota-baseline-request-stages.ts", "scripts/lib/ts-core.ts"]);
+    const recorded = new Set(["scripts/live/ota-build.ts", "scripts/live/ota-baseline-request-stages.ts", "scripts/lib/ts-core.ts", "scripts/live/seed.ts"]);
     const found: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
         const path = join(dir, name);
         if (statSync(path).isDirectory()) walk(path);
-        else if (/\.ts$/.test(name) && /"src\/(cli|serve|api|update|commands|link|tasks|session|plugins)\b|join\([^)]*"src"/.test(readFileSync(path, "utf8"))) found.push(relative(root, path));
+        else if (/\.ts$/.test(name) && /["'`]src\/|join\([^)]*["'`]src["'`]/.test(readFileSync(path, "utf8"))) found.push(relative(root, path));
       }
     };
     walk(join(root, "scripts/live")); walk(join(root, "scripts/lib"));
@@ -69,6 +70,12 @@ describe("a checkout without src/", () => {
   beforeAll(() => { archive = archiveWithoutSrc(); }, 120000);
   const home = mkdtempSync(join(tmpdir(), "pacer-live-nosrc-home-"));
   scratch.push(home);
+  // Recording stubs for everything that could start or change a service or sign; plan must call none of them.
+  const stubDir = mkdtempSync(join(tmpdir(), "pacer-live-nosrc-stubs-"));
+  scratch.push(stubDir);
+  for (const name of ["launchctl", "systemctl", "security", "codesign", "claude", "codex", "cursor-agent", "opencode"]) {
+    writeFileSync(join(stubDir, name), `#!/bin/sh\necho "${name} $*" >> "${join(stubDir, "calls.log")}"\nexit 97\n`, { mode: 0o755 });
+  }
   const env = { PATH: process.env.PATH ?? "", HOME: home, PACER_HOME: join(home, ".pacer"), PACER_DISCOVERY: "off" };
   const live = (...args: string[]) => Bun.spawnSync([process.execPath, "scripts/live/cli.ts", ...args], { cwd: archive, env, stdout: "pipe", stderr: "pipe" });
 
@@ -84,13 +91,22 @@ describe("a checkout without src/", () => {
     expect(result.stdout.toString()).toContain("plan [up options]");
   });
 
+  /** Every file (ignored ones too) under the archive, outside node_modules, with size and mtime. */
+  const snapshot = () => Bun.spawnSync(["find", ".", "-path", "./node_modules", "-prune", "-o", "-type", "f", "-print", "-o", "-type", "d", "-print"], { cwd: archive, stdout: "pipe" }).stdout.toString().split("\n").sort().join("\n");
+
   test("plan --core off prints the Rust-only sandbox it would build and starts nothing", () => {
-    const result = live("plan", "--core", "off", "--id", "nosrc", "--seed", "ui");
+    const before = snapshot();
+    const stubLog = join(stubDir, "calls.log");
+    const result = Bun.spawnSync([process.execPath, "scripts/live/cli.ts", "plan", "--core", "off", "--id", "nosrc", "--seed", "ui"], { cwd: archive, env: { ...env, PATH: `${stubDir}:${env.PATH}` }, stdout: "pipe", stderr: "pipe" });
+    expect(snapshot()).toBe(before);
+    expect(existsSync(stubLog) ? readFileSync(stubLog, "utf8") : "").toBe("");
     expect(result.stderr.toString()).toBe("");
     expect(result.exitCode).toBe(0);
     const plan = JSON.parse(result.stdout.toString());
     expect(plan).toMatchObject({ plan: "up", dryRun: true, id: "nosrc", touchesRealInstall: false });
     expect(plan.mode).toBe("rust-only (--core off)");
+    expect(plan.home).toBe(join(archive, ".work/live/nosrc/home"));
+    expect(plan.agentCliStubs.names).toEqual(["claude", "codex", "cursor-agent", "opencode"]);
     expect(plan.core).toMatchObject({ mode: "off", env: { PACER_CORE: "off", PACER_NO_SELF_REPAIR: "1" } });
     expect(plan.binary).toMatch(/debug\/pacer$/);
     expect(JSON.stringify(plan)).not.toMatch(/src\/cli|pacer-core"/);
@@ -119,5 +135,38 @@ describe("a checkout without src/", () => {
     const result = Bun.spawnSync([process.execPath, "scripts/check-no-src-imports.ts", "--live"], { cwd: archive, env, stdout: "pipe", stderr: "pipe" });
     expect(result.stdout.toString()).toContain("0 allowed edges");
     expect(result.exitCode).toBe(0);
+  });
+});
+
+describe("rust-only sandbox isolation", () => {
+  const session = { id: "x", root: join(tmpdir(), "pacer-live-x"), port: 49000, coreOff: true as const, frontDoor: "rust" as const };
+  test("an unseeded --core off sandbox gets a sandbox HOME", async () => {
+    const { sandboxEnv, environmentScript } = await import("../scripts/live/core");
+    const env = sandboxEnv(session as never, { HOME: "/real-home", PATH: "/usr/bin" });
+    expect(env.HOME).toBe(join(session.root, "home"));
+    expect(env.CODEX_HOME?.startsWith(join(session.root, "home"))).toBe(true);
+    expect(env.CLAUDE_CONFIG_DIR?.startsWith(join(session.root, "home"))).toBe(true);
+    expect(env.PACER_CORE).toBe("off");
+    expect(env.PATH?.startsWith(join(session.root, "bin"))).toBe(true);
+    expect(environmentScript(session as never)).toContain("export HOME=");
+  });
+  test("recording agent stubs record and refuse", async () => {
+    const { installAgentStubs, AGENT_CLI_STUBS } = await import("../scripts/live/core");
+    const dir = mkdtempSync(join(tmpdir(), "pacer-live-stubs-"));
+    scratch.push(dir);
+    mkdirSync(join(dir, "bin")); mkdirSync(join(dir, "logs"));
+    installAgentStubs(dir);
+    for (const name of AGENT_CLI_STUBS) {
+      const result = Bun.spawnSync([join(dir, "bin", name), "--version"], { stdout: "pipe", stderr: "pipe" });
+      expect(result.exitCode).toBe(97);
+    }
+    expect(readFileSync(join(dir, "logs/agent-stubs.log"), "utf8").trim().split("\n")).toEqual(AGENT_CLI_STUBS.map(name => `${name} --version`));
+  });
+  test("the default mode does not suggest --core off for options that mode refuses; a core fixture needs no src/", async () => {
+    const { transitionalCoreArgv } = await import("../scripts/lib/ts-core");
+    const message = (hint: boolean) => { try { transitionalCoreArgv("/nonexistent", "x", hint); } catch (error) { return String(error); } return ""; };
+    expect(message(false)).toContain("needs src/ until cutover");
+    expect(message(false)).not.toContain("--core off");
+    expect(() => transitionalCoreArgv("/nonexistent", "x")).toThrow("--core off");
   });
 });

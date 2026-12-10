@@ -7,8 +7,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-export function transitionalCoreArgv(checkout: string, surface: string): string[] {
+export function transitionalCoreArgv(checkout: string, surface: string, coreOffHint = true): string[] {
   const entry = join(checkout, "src", "cli.ts");
-  if (!existsSync(entry)) throw Error(`${surface} needs src/ until cutover (the TypeScript core is not in this checkout): UNVERIFIED. Use --core off for the Rust binary alone`);
+  if (!existsSync(entry)) throw Error(`${surface} needs src/ until cutover (the TypeScript core is not in this checkout): UNVERIFIED.${coreOffHint ? " Use --core off for the Rust binary alone." : ""}`);
   return [process.execPath, entry];
 }
