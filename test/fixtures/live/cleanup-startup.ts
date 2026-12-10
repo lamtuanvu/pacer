@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { mock } from "bun:test";
 import { stopOwnedProcessGroup } from "../../../scripts/live/process-group";
 import type { Session } from "../../../scripts/live/core";
-import * as processProvider from "../../../src/update/desktop/process-identity";
+import * as processProvider from "../../../src/tasks/process-identity";
 const actual = { ...processProvider };
 
 function table() {
@@ -60,7 +60,7 @@ let persistedAtIdentity: number | undefined,
 if (mode === "identity") {
   let failed = false;
   mock.module(
-    realpathSync(join(checkout, "src/update/desktop/process-identity.ts")),
+    realpathSync(join(checkout, "src/tasks/process-identity.ts")),
     () => ({
       ...actual,
       processIdentity(pid: number) {

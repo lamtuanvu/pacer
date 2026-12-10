@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { parsePlistDictionary } from "../../src/service";
 import { assetFile, parseManifest, parseSha256Sums, sha256Hex } from "../../src/update/manifest";
 import { isVersion } from "../../src/update/version";
-import { FIXTURE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
+import { FIXTURE_IDENTIFIERS } from "../../src/install/bundle-identity";
 
 /** Release staging keeps the release identifier; only the live fixture builder passes the fixture one. */
 export type StageBundleId = "dev.pacer.desktop" | "dev.pacer.desktop.fixture";
@@ -18,19 +18,13 @@ export const DESKTOP_MARKER = Buffer.from("pacer-desktop-" + "executable-marker/
 /** Desktop CLI discovery skips executables carrying the marker, so only the shell may carry it. */
 export function verifyDesktopMarker(shell: Buffer, others: Buffer[], shellPredatesMarker = false): void {
   if (!shellPredatesMarker && !shell.includes(DESKTOP_MARKER)) throw new Error("Desktop executable lacks the desktop marker");
-  if (others.some(bytes => bytes.includes(DESKTOP_MARKER))) throw new Error("A CLI or helper carries the desktop marker");
+  if (others.some(bytes => bytes.includes(DESKTOP_MARKER))) throw new Error("A CLI carries the desktop marker");
 }
 
 /** Require thin, native Mach-O executables. Universal packages have a separate release contract. */
 export function verifyDesktopExecutable(bytes: Buffer, arch: Arch): void {
-  verifyMachO(bytes, arch, 2);
-}
-export function verifyNativeLibrary(bytes: Buffer, arch: Arch): void {
-  verifyMachO(bytes, arch, 6);
-}
-function verifyMachO(bytes: Buffer, arch: Arch, kind: number): void {
   const cpu = arch === "aarch64" ? 0x0100000c : 0x01000007;
-  if (bytes.length < 32 || bytes.readUInt32LE(0) !== 0xfeedfacf || bytes.readUInt32LE(4) !== cpu || bytes.readUInt32LE(12) !== kind) {
+  if (bytes.length < 32 || bytes.readUInt32LE(0) !== 0xfeedfacf || bytes.readUInt32LE(4) !== cpu || bytes.readUInt32LE(12) !== 2) {
     throw new Error("Desktop executable architecture/type does not match the release");
   }
 }
@@ -58,18 +52,8 @@ const runBinary: Run = async argv => {
   } finally { clearTimeout(timer); }
 };
 
-/** Build only the repository's fixed transport shim, never code supplied by a release feed. */
-export async function buildNativeShim(root: string, output: string, arch: Arch, run: Run = runBinary): Promise<void> {
-  if (arch !== "aarch64" && arch !== "x86_64") throw new Error("Unsupported desktop architecture");
-  const source = join(root, "src/update/desktop/native-socket.c"), stat = lstatSync(source);
-  if (!stat.isFile() || stat.isSymbolicLink() || existsSync(output)) throw new Error("Invalid native shim build input/output");
-  await run(["/usr/bin/xcrun", "clang", "-target", `${arch === "aarch64" ? "arm64" : "x86_64"}-apple-macos11`,
-    "-dynamiclib", "-O2", "-Wall", "-Wextra", "-Werror", "-Wl,-install_name,@rpath/libpacer-native.dylib", source, "-o", output]);
-  verifyNativeLibrary(regular(output), arch);
-}
-
 /**
- * Inputs: verified CLI release directory plus unsigned pacer.app and pacer-update-helper.
+ * Inputs: verified CLI release directory plus unsigned pacer.app.
  * Output: a fresh private directory containing the complete unsigned pacer.app.
  * Every input is checked before any executable runs. Sign only the returned app.
  */
@@ -85,7 +69,7 @@ export async function stageDesktopPackage(root: string, releaseDir: string, arch
   const manifest = parseManifest(JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")));
   if (manifest.version !== version) throw new Error("Desktop release version differs from package version");
   const platform = { os: "darwin" as const, arch: arch === "aarch64" ? "arm64" as const : "x64" as const };
-  const file = assetFile(platform), cli = join(dir, file), helper = join(dir, "pacer-update-helper"), app = join(dir, "pacer.app");
+  const file = assetFile(platform), cli = join(dir, file), app = join(dir, "pacer.app");
   safeTree(app);
   const cliBytes = regular(cli), asset = manifest.assets.find(a => a.file === file);
   const digest = sha256Hex(cliBytes);
@@ -103,8 +87,8 @@ export async function stageDesktopPackage(root: string, releaseDir: string, arch
     verifyDesktopExecutable(bytes, arch);
   }
   const shell = join(app, "Contents/MacOS/pacer");
-  for (const binary of [cli, helper, shell]) verifyDesktopExecutable(regular(binary), arch);
-  verifyDesktopMarker(regular(shell), [cliBytes, ...(core ? [regular(core)] : []), regular(helper)], options.shellPredatesMarker);
+  for (const binary of [cli, shell]) verifyDesktopExecutable(regular(binary), arch);
+  verifyDesktopMarker(regular(shell), [cliBytes, ...(core ? [regular(core)] : [])], options.shellPredatesMarker);
   const permissionHelper = join(app, "Contents/MacOS/pacer-permission-setup");
   if (existsSync(permissionHelper)) verifyDesktopExecutable(regular(permissionHelper), arch);
   const info = parsePlistDictionary(readFileSync(join(app, "Contents/Info.plist"), "utf8"));
@@ -112,7 +96,7 @@ export async function stageDesktopPackage(root: string, releaseDir: string, arch
     throw new Error("Desktop bundle identity/version mismatch");
   }
   const run = options.run ?? runBinary;
-  for (const binary of [cli, ...(core ? [core] : []), helper, shell]) {
+  for (const binary of [cli, ...(core ? [core] : []), shell]) {
     const expected = binary === cli || binary === core ? `pacer ${version}` : version;
     if ((await run([binary, "--version"])).trim() !== expected) throw new Error("Desktop component version mismatch");
   }
@@ -121,10 +105,7 @@ export async function stageDesktopPackage(root: string, releaseDir: string, arch
   try {
     const target = join(stage, "pacer.app");
     cpSync(app, target, { recursive: true, dereference: false });
-    // Tauri also copies Cargo's helper binary here. Only the independently
-    // validated Resources helper belongs in the release signing layout.
     const macos = join(target, "Contents/MacOS");
-    rmSync(join(macos, "pacer-update-helper"), { force: true });
     const executables = readdirSync(macos);
     const allowed = ["pacer", ...(existsSync(permissionHelper) ? ["pacer-permission-setup"] : [])];
     if (executables.length !== allowed.length || executables.some(name => !allowed.includes(name))) throw new Error("Unsupported MacOS signing payload");
@@ -158,14 +139,11 @@ export async function stageDesktopPackage(root: string, releaseDir: string, arch
       verifyDesktopExecutable(regular(join(resources, "pacer-assistant-pacer")), arch);
     }
     copyFileSync(cli, join(resources, "pacer"));
-    copyFileSync(helper, join(resources, "pacer-update-helper"));
     chmodSync(join(resources, "pacer"), 0o755);
-    chmodSync(join(resources, "pacer-update-helper"), 0o755);
     const frameworks = join(target, "Contents/Frameworks");
-    mkdirSync(frameworks, { recursive: true });
-    if (readdirSync(frameworks).length) throw new Error("Unsupported nested signing payload");
-    await buildNativeShim(root, join(frameworks, "libpacer-native.dylib"), arch, run);
-    writeFileSync(join(resources, "pacer-release.json"), JSON.stringify({ schema: 1, bundleId, version, arch, protocolMajors: [3], admissionProtocol: 1, nativeTransportAbi: 1, rollbackCompatible: true, ...(core ? { cliLayout: "paired" } : {}) }, null, 2) + "\n");
+    if (existsSync(frameworks) && readdirSync(frameworks).length) throw new Error("Unsupported nested signing payload");
+    // `admissionProtocol` and `rollbackCompatible` stay for the bundle check in packaging.rs.
+    writeFileSync(join(resources, "pacer-release.json"), JSON.stringify({ schema: 1, bundleId, version, arch, protocolMajors: [3], admissionProtocol: 1, rollbackCompatible: true, ...(core ? { cliLayout: "paired" } : {}) }, null, 2) + "\n");
     return stage;
   } catch (error) { rmSync(stage, { recursive: true, force: true }); throw error; }
 }

@@ -25,12 +25,11 @@ mod permission_setup;
 mod profile;
 mod service_sync;
 mod tray_model;
-mod update_journal;
 
 use reqwest::Url;
 use serde_json::Value;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
 use tauri::{
@@ -58,34 +57,10 @@ async fn native_validation_setup(
 
 struct Shell {
     takeover: Mutex<Option<TakeoverView>>,
-    takeover_progress: Mutex<Option<Value>>,
-    /// Unfinished takeover transactions the desktop already ran recovery for.
-    takeover_recovery_attempted: Mutex<std::collections::HashSet<String>>,
     /// The main window's document authority and its single-use takeover token.
     main_page: Mutex<logic::MainPage>,
     #[cfg(feature = "ota-fixture")]
     fixture_tray_auth: Mutex<Option<Url>>,
-    native: Mutex<Option<Arc<pacer_desktop::ota::control::NativeConnection>>>,
-    native_update_error: Mutex<Option<pacer_desktop::ota::OtaError>>,
-    navigation: Mutex<pacer_desktop::ota::control::NavigationState>,
-    adoption: Mutex<Option<pacer_desktop::ota::control::AdoptionReconnectPlan>>,
-    maintenance: AtomicBool,
-    /// `maintenance` came from an old helper's launch ticket and ends with that launch:
-    /// when the helper exits or after ten minutes (ADR 0034 design, part 3).
-    launch_maintenance: AtomicBool,
-    /// When the native connection last put the app into maintenance (`maintenance` or
-    /// `adoption-reconnect`); `None` once it ended. That maintenance ends by itself too.
-    /// The current episode (its generation and start) of that maintenance: a timer ends
-    /// only the episode it was started for.
-    connection_maintenance: Mutex<Option<(u64, std::time::Instant)>>,
-    connection_maintenance_epoch: std::sync::atomic::AtomicU64,
-    /// An old helper launched this process: its pid (this process's parent then; 1 if it
-    /// was already gone) and when. It may roll the bundle back while it lives.
-    helper_launch: Mutex<Option<(i32, std::time::Instant)>>,
-    /// This app's own update swapped the bundle: its relaunch is committed.
-    relaunch_committed: AtomicBool,
-    /// Whether the last snapshot showed an update or adoption transaction in flight.
-    update_transaction: AtomicBool,
     /// "Try again" was clicked: the lifecycle drops its service backoff.
     retry_service: AtomicBool,
     /// The last snapshot's menu-bar item without its update indicator, and the indicator shown.
@@ -102,31 +77,16 @@ struct Shell {
     diagnosis: Mutex<Option<logic::Diagnosis>>,
     retry: AtomicBool,
     relink_dismissed: AtomicBool,
-    /// Set by Review service replacement on the restored outcome: the next connection shows the
-    /// offer once, even for a build the user dismissed before.
-    takeover_retry: AtomicBool,
-    /// Pending own-link repair once work is idle (separate from UseApp takeover).
-    pending_own_link_repair: AtomicBool,
-    /// Pending UseApp-authorized consent takeover once work is idle.
-    pending_consent_takeover: AtomicBool,
-    /// Logged once while a consent/own-link service move waits for idle work.
-    service_move_wait_logged: AtomicBool,
-    /// Logged once when work counts are unknown (op failed/timeout).
-    service_move_unknown_counts_logged: AtomicBool,
-    /// Automatic own-link repair already finished this launch (any outcome except
-    /// a Busy refusal still under the deferral cap).
-    own_link_repair_attempted: AtomicBool,
-    /// Busy deferrals while staying connected for own-link repair this launch.
-    own_link_busy_deferrals: AtomicU32,
-    /// Logged once when Busy deferrals hit the per-launch cap.
-    own_link_busy_cap_logged: AtomicBool,
-    /// Automatic consent takeover already entered the helper path this launch.
-    /// Reset only for BeforeHelper failures.
-    consent_takeover_attempted: AtomicBool,
     shell_action: Mutex<Option<logic::ShellAction>>,
     old_service_ack: Mutex<Option<String>>,
     pending_service_key: Mutex<Option<String>>,
     service_restart_attempted_pairs: Mutex<std::collections::HashSet<(String, String)>>,
+    /// Owned installs that failed while the old service still answers, and their wait.
+    owned_install: Mutex<logic::OwnedInstall>,
+    /// "Use the app's service" ran this launch; the next handover log says restarted, not updated.
+    took_over: AtomicBool,
+    /// When the bundled CLI was first seen missing (`logic::MissingCli`).
+    missing_cli: Mutex<logic::MissingCli>,
     onboarding_page: Mutex<Option<logic::Onboarding>>,
     session: Mutex<Option<client::Session>>,
     expired: tokio::sync::Notify,
@@ -137,22 +97,9 @@ impl Default for Shell {
     fn default() -> Self {
         Self {
             takeover: Mutex::new(None),
-            takeover_progress: Mutex::new(None),
-            takeover_recovery_attempted: Mutex::new(Default::default()),
             main_page: Mutex::new(logic::MainPage::default()),
             #[cfg(feature = "ota-fixture")]
             fixture_tray_auth: Mutex::new(None),
-            native: Mutex::new(None),
-            native_update_error: Mutex::new(None),
-            navigation: Mutex::new(Default::default()),
-            adoption: Mutex::new(None),
-            maintenance: AtomicBool::new(false),
-            launch_maintenance: AtomicBool::new(false),
-            connection_maintenance: Mutex::new(None),
-            connection_maintenance_epoch: Default::default(),
-            helper_launch: Mutex::new(None),
-            relaunch_committed: AtomicBool::new(false),
-            update_transaction: AtomicBool::new(false),
             retry_service: AtomicBool::new(false),
             tray_base: Mutex::new(None),
             tray_alert: AtomicBool::new(false),
@@ -166,19 +113,13 @@ impl Default for Shell {
             diagnosis: Mutex::new(None),
             retry: AtomicBool::new(false),
             relink_dismissed: AtomicBool::new(false),
-            takeover_retry: AtomicBool::new(false),
-            pending_own_link_repair: AtomicBool::new(false),
-            pending_consent_takeover: AtomicBool::new(false),
-            service_move_wait_logged: AtomicBool::new(false),
-            service_move_unknown_counts_logged: AtomicBool::new(false),
-            own_link_repair_attempted: AtomicBool::new(false),
-            own_link_busy_deferrals: AtomicU32::new(0),
-            own_link_busy_cap_logged: AtomicBool::new(false),
-            consent_takeover_attempted: AtomicBool::new(false),
             shell_action: Mutex::new(None),
             old_service_ack: Mutex::new(None),
             pending_service_key: Mutex::new(None),
             service_restart_attempted_pairs: Mutex::new(Default::default()),
+            owned_install: Mutex::new(Default::default()),
+            took_over: AtomicBool::new(false),
+            missing_cli: Mutex::new(Default::default()),
             onboarding_page: Mutex::new(None),
             session: Mutex::new(None),
             expired: tokio::sync::Notify::new(),
@@ -189,8 +130,20 @@ impl Default for Shell {
 }
 #[derive(Clone)]
 struct TakeoverView {
-    candidate: pacer_desktop::ota::takeover::detect::TakeoverCandidate,
+    candidate: client::TakeoverCandidate,
     inspection: Value,
+}
+/// The older or unverified service the app is using: the one the user chose to continue with,
+/// or, only while the owned install that would update an older service is failing, that service
+/// (derived, never recorded, so it ends with the failure).
+pub(crate) fn shown_old_service(app: &AppHandle) -> Option<String> {
+    let shell = app.state::<Shell>();
+    if let Some(version) = shell.old_service_ack.lock().unwrap().clone() {
+        return Some(version);
+    }
+    let failing = shell.owned_install.lock().unwrap().failing();
+    let live = shell.session.lock().unwrap().as_ref().and_then(|session| session.service_version().map(str::to_owned));
+    logic::implicit_old_service_ack(failing, env!("CARGO_PKG_VERSION"), live.as_deref())
 }
 /// Popover width from the TrayPopover board.
 const TRAY_WIDTH: f64 = 340.;
@@ -234,6 +187,8 @@ fn native_titlebar_supported(window: WebviewWindow, app: AppHandle) -> Result<bo
     authorized(&window, &app)?;
     Ok(cfg!(target_os = "macos"))
 }
+/// The Settings page's view of the service relationship (ADR 0036). The old updater's
+/// connection is gone, so the only fact left is whether "Use the app's service" is on offer.
 #[tauri::command]
 fn desktop_update_connection(
     window: WebviewWindow,
@@ -241,105 +196,53 @@ fn desktop_update_connection(
     supports: Option<Vec<String>>,
 ) -> Result<Value, String> {
     authorized(&window, &app)?;
-    let shell = app.state::<Shell>();
-    let alive = shell
-        .native
-        .lock()
-        .unwrap()
-        .as_ref()
-        .is_some_and(|native| native.alive());
-    let error = *shell.native_update_error.lock().unwrap();
-    let takeover = shell.takeover.lock().unwrap().is_some();
+    let takeover = app.state::<Shell>().takeover.lock().unwrap().is_some();
     let supports_takeover = supports
         .as_ref()
         .is_some_and(|items| items.iter().any(|item| item == "service-takeover"));
-    let mut result = logic::desktop_update_connection(
-        pacer_desktop::ota::trust::ReleaseTrust::configured().is_some(),
-        alive,
-        error,
-        takeover,
-        supports_takeover,
-    );
-    if alive {
-        if let (Some(user_home), Some(bundled), Ok(config)) = (
-            std::env::var_os("HOME"),
-            client::bundled_binary(),
-            app.path().app_config_dir(),
-        ) {
-            if pacer_desktop::ota::takeover::detect::read_consent(&config)
-                .ok()
-                .flatten()
-                .is_some_and(|consent| !consent.keep)
-                && matches!(
-                    link::state(std::path::Path::new(&user_home), &bundled),
-                    link::LinkState::Foreign(_)
-                )
-            {
-                result["terminalCommandDifferent"] = serde_json::json!(true);
-            }
+    let mut result = logic::desktop_update_connection(takeover && supports_takeover);
+    // A failed move of the service to the app, while the app keeps using the current one.
+    if let Some(notice) = logic::owned_install_notice(&app.state::<Shell>().owned_install.lock().unwrap()) {
+        result["serviceMove"] = notice;
+    }
+    if let (Some(user_home), Some(bundled), Ok(config)) = (
+        std::env::var_os("HOME"),
+        client::bundled_binary(),
+        app.path().app_config_dir(),
+    ) {
+        if client::consented_to_app_service(&config)
+            && matches!(
+                link::state(std::path::Path::new(&user_home), &bundled),
+                link::LinkState::Foreign(_)
+            )
+        {
+            result["terminalCommandDifferent"] = serde_json::json!(true);
         }
     }
     Ok(result)
 }
+/// "Try again" for a failed move of the service to the app: the next pass installs at once.
+#[tauri::command]
+fn service_move_retry(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
+    authorized(&window, &app)?;
+    app.state::<Shell>().owned_install.lock().unwrap().retry_now();
+    Ok(())
+}
+/// Opens the bundled confirmation page for "Use the app's service". The service's page can
+/// only ask for it; the choice is made on the bundled page.
 #[tauri::command]
 fn takeover_open(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     authorized(&window, &app)?;
     if app.state::<Shell>().takeover.lock().unwrap().is_none() {
         return Err("No service takeover was detected".into());
     }
-    // Settings review cancels any pending automatic UseApp / own-link move.
-    let shell = app.state::<Shell>();
-    shell.pending_own_link_repair.store(false, Ordering::SeqCst);
-    shell.pending_consent_takeover.store(false, Ordering::SeqCst);
-    shell.service_move_wait_logged.store(false, Ordering::SeqCst);
     recovery(&app, "takeover");
     app.state::<Shell>().expired.notify_one();
     Ok(())
 }
 #[tauri::command]
-fn session_ready(
-    window: WebviewWindow,
-    app: AppHandle,
-    nonce: Option<String>,
-) -> Result<(), String> {
+fn session_ready(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     authorized(&window, &app)?;
-    let shell = app.state::<Shell>();
-    let native = shell.native.lock().unwrap().clone();
-    if let Some(native) = native {
-        let origin = shell
-            .origin
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or("Native service origin missing")?;
-        let desktop = pacer_desktop::ota::native::process_details(std::process::id())
-            .map_err(|_| "Native desktop identity missing")?
-            .ok_or("Native desktop identity missing")?
-            .identity;
-        let proof = shell
-            .navigation
-            .lock()
-            .unwrap()
-            .document_ready(
-                &origin,
-                nonce
-                    .as_deref()
-                    .ok_or("Native document challenge missing")?,
-                &desktop,
-                &native.service,
-                &native.session.session_id,
-                env!("CARGO_PKG_VERSION"),
-                &native.session.service_version,
-                3,
-                true,
-            )
-            .map_err(|_| "Native document acknowledgement rejected")?;
-        native
-            .document_ready(proof)
-            .map_err(|_| "Native service acknowledgement unavailable")?;
-    } else if shell.maintenance.load(Ordering::SeqCst) {
-        return Err("Native maintenance sign-in is pending".into());
-    }
     app.state::<Shell>().startup.lock().unwrap().ready();
     desktop_log!("pacer lifecycle: desktop sign-in complete");
     // Clear a sign-in dot, but keep an update failure that the current snapshot reports.
@@ -350,26 +253,9 @@ fn session_ready(
 // recognizes pages from older services which do not yet carry the marker.
 const CHECK_SESSION_PAGE: &str = r#"if (document.querySelector('[data-pacer-session-ended]') || (!document.getElementById('app') && /Session ended|This link has expired/.test(document.body.textContent))) { window.__TAURI__?.core.invoke('session_expired').catch(() => {}); } else if (document.getElementById('app')) { window.__TAURI__?.core.invoke('session_ready').catch(() => {}); }"#;
 
-fn check_main_document(window: &WebviewWindow, url: &Url) {
+fn check_main_document(window: &WebviewWindow) {
     let app = window.app_handle();
     let shell = app.state::<Shell>();
-    let origin = shell.origin.lock().unwrap().clone();
-    if let Some(origin) = origin {
-        if shell_url(url) && window.label()=="main"
-            && matches!(url.path(), "" | "/" | "/index.html")
-            && shell.native.lock().unwrap().is_some()
-        {
-            if let Ok(nonce) = shell.navigation.lock().unwrap().begin_navigation(&origin) {
-                let args = serde_json::json!({"nonce":nonce});
-                let script = CHECK_SESSION_PAGE.replace(
-                    "invoke('session_ready')",
-                    &format!("invoke('session_ready', {args})"),
-                );
-                let _ = window.eval(&script);
-                return;
-            }
-        }
-    }
     if shell.session.lock().unwrap().is_some() {
         let _ = window.eval(CHECK_SESSION_PAGE);
     }
@@ -715,9 +601,7 @@ fn shell_action(app: &AppHandle, url: &Url, current: Option<&Url>, main: bool) -
     if let Some(action) = logic::shell_action_url(url) {
         if matches!(
             action,
-            logic::ShellAction::TakeoverConfirm { .. }
-                | logic::ShellAction::TakeoverDismiss
-                | logic::ShellAction::TakeoverRetry
+            logic::ShellAction::TakeoverConfirm { .. } | logic::ShellAction::TakeoverDismiss
         ) {
             // Only the token the bundled takeover page received authorizes these.
             // The token is consumed by any well-formed attempt, including a rejected one.
@@ -848,8 +732,8 @@ fn render_app_update_in(app: &AppHandle, labels: &[&str]) {
         }
     }
 }
-/// Binds a takeover token to the candidate the page shows: its registration
-/// hash, process incarnation and program identity.
+/// Binds a takeover token to the candidate the page shows: the registered program and its
+/// contents.
 fn takeover_candidate_key(app: &AppHandle) -> Option<String> {
     app.state::<Shell>()
         .takeover
@@ -858,8 +742,8 @@ fn takeover_candidate_key(app: &AppHandle) -> Option<String> {
         .as_ref()
         .and_then(|view| serde_json::to_string(&view.candidate).ok())
 }
-/// Delivers inspection, progress and a single-use action token to the bundled
-/// takeover page only. Inspection data is never available over IPC.
+/// Delivers the inspection and a single-use action token to the bundled takeover page only.
+/// Inspection data is never available over IPC.
 fn render_takeover(app: &AppHandle) {
     let shell = app.state::<Shell>();
     let inspection = shell
@@ -868,43 +752,32 @@ fn render_takeover(app: &AppHandle) {
         .unwrap()
         .as_ref()
         .map(|view| view.inspection.clone());
-    let progress = shell.takeover_progress.lock().unwrap().clone();
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    let Some(kind) = shell.main_page.lock().unwrap().takeover_page() else { return; };
-    // No action is possible while a transaction runs; only an error re-enables the offer.
-    let in_flight = progress.as_ref().is_some_and(|p| p["state"] != "error");
+    if shell.main_page.lock().unwrap().takeover_page().is_none() {
+        return;
+    }
     // Never hold the page lock across webview calls, which run on the main thread.
     // The cached page is cleared when a navigation starts, so a document in
     // flight never receives a valid token, even if the webview still reports
     // the old URL; a token issued just before a navigation is already void.
-    let token = if kind == logic::TakeoverPage::Offer && in_flight {
-        shell.main_page.lock().unwrap().revoke_takeover_token();
-        None
-    } else {
-        let Ok(random) = pacer_desktop::ota::journal::random_id() else {
-            return;
-        };
-        let candidate = takeover_candidate_key(app);
-        let Some(token) = shell
-            .main_page
-            .lock()
-            .unwrap()
-            .issue_takeover_token(candidate.as_deref(), random)
-        else {
-            return;
-        };
-        Some(token)
+    let Ok(random) = logic::random_token() else {
+        return;
     };
-    let payload = serde_json::json!({"inspection":inspection,"progress":progress,"token":token});
+    let candidate = takeover_candidate_key(app);
+    let Some(token) = shell
+        .main_page
+        .lock()
+        .unwrap()
+        .issue_takeover_token(candidate.as_deref(), random)
+    else {
+        return;
+    };
+    let payload = serde_json::json!({"inspection":inspection,"token":token});
     // `location` is unforgeable: a document from another origin never gets the payload.
     let delivery = logic::shell_delivery("renderTakeover", &payload.to_string());
     let _ = window.eval(format!("if (location.protocol === 'tauri:' && location.host === 'localhost') {{ {delivery} }}"));
-}
-fn set_takeover_progress(app: &AppHandle, value: Value) {
-    *app.state::<Shell>().takeover_progress.lock().unwrap() = Some(value);
-    render_takeover(app);
 }
 fn recovery(app: &AppHandle, state: &str) {
     let shell = app.state::<Shell>();
@@ -938,14 +811,9 @@ fn recovery(app: &AppHandle, state: &str) {
                     "incomplete" => "incomplete",
                     "relink" => "relink",
                     "takeover" => "takeover",
-                    "takeoverProgress" => "takeoverProgress",
-                    "takeoverRestored" => "takeoverRestored",
-                    "takeoverFailed" => "takeoverFailed",
                     "foreign" => "foreign",
                     "stuck" => "stuck",
                     "sessionExpired" => "sessionExpired",
-                    "installing" => "installing",
-                    "rollingBack" => "rollingBack",
                     _ => "starting",
                 },
                 None,
@@ -974,15 +842,10 @@ fn recovery(app: &AppHandle, state: &str) {
         "foreign" => "Another pacer is running",
         "relink" => "pacer's terminal command was removed",
         "takeover" => "Use the app's service",
-        "takeoverProgress" => "Replacing the pacer service",
-        "takeoverRestored" => "Kept your current service",
-        "takeoverFailed" => "Service replacement needs attention",
         "protocol" => "Unable to connect to pacer",
-        "installing" => "Installing update",
-        "rollingBack" => "Restoring the previous version",
         _ => "Starting pacer…",
     };
-    let alert = matches!(state, "stuck" | "takeoverFailed");
+    let alert = state == "stuck";
     shell.tray_alert.store(alert, Ordering::SeqCst);
     set_error_dot(app, alert);
     if changed {
@@ -993,8 +856,6 @@ fn recovery(app: &AppHandle, state: &str) {
                 paused: false,
                 tooltip: title.into(),
                 alert,
-                transaction: None,
-                adoption: None,
             },
         );
     }
@@ -1008,12 +869,12 @@ fn activate(app: &AppHandle, origin: &str, auth: Url) -> Result<(), String> {
     *shell.diagnosis.lock().unwrap() = None;
     shell.recovery.lock().unwrap().clear();
     shell.main_page.lock().unwrap().shell_state("connected");
-    let current=shell.main_page.lock().unwrap().current().cloned();
-    if let (Some(window),Some(url))=(app.get_webview_window("main"),current) {
-        check_main_document(&window,&url);
+    let loaded=shell.main_page.lock().unwrap().current().is_some();
+    if let Some(window)=app.get_webview_window("main").filter(|_| loaded) {
+        check_main_document(&window);
     }
     if let Some(window)=app.get_webview_window("main") {
-        let title=match shell.old_service_ack.lock().unwrap().as_deref() {
+        let title=match shown_old_service(app).as_deref() {
             Some(version) if logic::display_service_release(Some(version))=="Unknown"=>"pacer — service version unverified".to_owned(),
             Some(version)=>format!("pacer — older service {version}"),
             None=>"pacer".into(),
@@ -1021,7 +882,7 @@ fn activate(app: &AppHandle, origin: &str, auth: Url) -> Result<(), String> {
         let _=window.set_title(&title);
     }
     let _ = auth;
-    let warning=shell.old_service_ack.lock().unwrap().as_deref().map(|version| {
+    let warning=shown_old_service(app).as_deref().map(|version| {
         let release=logic::display_service_release(Some(version));
         if release=="Unknown" {"Service version unverified. Update pacer's service to use the current controls.".to_owned()}
         else {format!("Older service {release}. Update pacer's service to use the current controls.")}
@@ -1085,11 +946,6 @@ fn update_tray(app: &AppHandle, model: TrayModel) {
     apply_tray(app, model);
 }
 fn apply_tray(app: &AppHandle, model: TrayModel) {
-    if let Some(transaction) = model.transaction {
-        app.state::<Shell>()
-            .update_transaction
-            .store(transaction, Ordering::SeqCst);
-    }
     if let Err(e) = render_tray(app, model) {
         desktop_log!("Unable to update pacer tray: {e}");
     }
@@ -1100,7 +956,7 @@ fn render_tray(app: &AppHandle, model: TrayModel) -> tauri::Result<()> {
     };
     let menu = Menu::new(app)?;
     let online = app.state::<Shell>().session.lock().unwrap().is_some();
-    let old_service = app.state::<Shell>().old_service_ack.lock().unwrap().clone();
+    let old_service = shown_old_service(app);
     if let Some(version) = &old_service {
         let label = if logic::service_release(env!("CARGO_PKG_VERSION"), Some(version))
             == logic::ServiceRelease::Older
@@ -1295,144 +1151,21 @@ fn schedule_relaunch(app: &AppHandle, bundle: &std::path::Path) {
     *app.state::<Shell>().relaunch.lock().unwrap() = Some(command);
     app.exit(0);
 }
+/// A relaunch into a replaced bundle is scheduled.
+pub(crate) fn relaunch_pending(app: &AppHandle) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        app.state::<Shell>().relaunch.lock().unwrap().is_some()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        false
+    }
+}
 /// The update replaced this bundle: restart into it.
-/// While an old helper's launch is being verified the relaunch waits, as `watch_bundle`
-/// does: the helper owns this process until its launch ends. The wait shares the install
-/// step's deadline, so a wait that already timed out there is not repeated, and at the
-/// deadline maintenance ends here, so the exit runs the relaunch instead of dropping it.
 pub(crate) fn relaunch_replaced_bundle(app: &AppHandle) {
-    app.state::<Shell>().relaunch_committed.store(true, Ordering::SeqCst);
-    if maintenance_launch(app) {
-        desktop_log!("pacer update: relaunch waits for the previous version's update to finish");
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            let host = app_update::host(&app);
-            let started = app_update::installing_since(app.state::<app_update::AppUpdate>().inner())
-                .unwrap_or_else(std::time::Instant::now);
-            if !app_update::wait_out_maintenance(&*host, started).await {
-                desktop_log!("pacer update: maintenance did not end in time; relaunching anyway");
-                abandon_maintenance(&app);
-            }
-            relaunch_now(&app);
-        });
-        return;
-    }
     relaunch_now(app);
-}
-/// The update's maintenance wait timed out: the app takes its process back from the old
-/// transaction. Maintenance and any adoption hand-off end, as on `resume`.
-pub(crate) fn abandon_maintenance(app: &AppHandle) {
-    let shell = app.state::<Shell>();
-    let mut episode = shell.connection_maintenance.lock().unwrap();
-    end_maintenance_locked(&shell, &mut episode);
-}
-/// Ends every kind of maintenance. The caller holds the episode lock, so a `maintenance`
-/// arriving meanwhile starts a new episode after this instead of being wiped by it.
-///
-/// Lock order: `shell.native` (session end holds it while reading a connection's plan),
-/// then the connection's own adoption lock (its reader calls
-/// `begin_connection_maintenance` holding it), then the episode lock
-/// `connection_maintenance`, then the leaves `shell.adoption` and `shell.relaunch`. While the episode lock is held nothing
-/// takes `shell.native`, a connection's lock or `helper_launch`: read those first.
-/// The connection in `shell.native` is never dropped here: it may hold an adoption plan
-/// that session end moves into `shell.adoption`.
-fn end_maintenance_locked(shell: &Shell, episode: &mut Option<(u64, std::time::Instant)>) {
-    episode.take();
-    shell.launch_maintenance.store(false, Ordering::SeqCst);
-    shell.maintenance.store(false, Ordering::SeqCst);
-    shell.adoption.lock().unwrap().take();
-    shell.wake.notify_one();
-}
-/// Whether an adoption hand-off is held: moved into the shell at session end, or still only
-/// on the connection, where the wire `adoption-reconnect` frame stores it.
-fn adoption_held(shell: &Shell) -> bool {
-    let native = shell.native.lock().unwrap().clone();
-    let on_connection = native.is_some_and(|native| native.reconnect_plan().is_some());
-    logic::adoption_held(shell.adoption.lock().unwrap().is_some(), on_connection)
-}
-/// How long ago the old helper launched this process, while it is verifiably still alive:
-/// still this process's parent (launchd, pid 1, adopts this process when it exits).
-fn live_helper(shell: &Shell) -> Option<std::time::Duration> {
-    extern "C" {
-        fn getppid() -> i32;
-    }
-    let (parent, since) = (*shell.helper_launch.lock().unwrap())?;
-    // SAFETY: getppid has no preconditions.
-    (parent > 1 && unsafe { getppid() } == parent).then(|| since.elapsed())
-}
-/// Whatever holds maintenance is still there: the helper that launched this process is
-/// still its parent, an adoption hand-off is held, or the native connection is open, still
-/// in maintenance, and the service's last snapshot still shows its update transaction.
-pub(crate) fn maintenance_owner_alive(app: &AppHandle) -> bool {
-    let shell = app.state::<Shell>();
-    live_helper(&shell).is_some() || adoption_held(&shell) || connection_transaction_in_flight(&shell)
-}
-fn connection_transaction_in_flight(shell: &Shell) -> bool {
-    let native = shell.native.lock().unwrap().clone();
-    native.is_some_and(|native| native.alive() && native.maintenance_active())
-        && shell.update_transaction.load(Ordering::SeqCst)
-}
-/// The native connection put the app into maintenance (`maintenance`, or `adoption-reconnect`
-/// with `restart`). It ends on `resume`, and by itself as `logic::connection_maintenance_over`
-/// decides. A further `maintenance` (including the wire `adoption-reconnect` frame) joins the
-/// running episode; an accepted recovery reconnect restarts its clock. Once this app's own update committed its relaunch, the frame is ignored.
-pub(crate) fn begin_connection_maintenance(app: &AppHandle, restart: bool) {
-    let shell = app.state::<Shell>();
-    let (epoch, started) = {
-        let mut episode = shell.connection_maintenance.lock().unwrap();
-        if !logic::connection_maintenance_accepted(shell.relaunch_committed.load(Ordering::SeqCst)) {
-            desktop_log!("pacer lifecycle: ignored the service's maintenance: this app's update is relaunching");
-            return;
-        }
-        // The connection holds maintenance now; the launch's own end no longer applies.
-        shell.launch_maintenance.store(false, Ordering::SeqCst);
-        shell.maintenance.store(true, Ordering::SeqCst);
-        #[cfg(target_os = "macos")]
-        shell.relaunch.lock().unwrap().take();
-        if episode.is_some() && !restart {
-            return;
-        }
-        let epoch = shell.connection_maintenance_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-        let now = std::time::Instant::now();
-        *episode = Some((epoch, now));
-        (epoch, now)
-    };
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            let shell = app.state::<Shell>();
-            // Read the connection and helper first: see the lock order at `end_maintenance_locked`.
-            let alive = shell.native.lock().unwrap().clone().map(|native| native.alive());
-            let helper = live_helper(&shell);
-            let in_flight = connection_transaction_in_flight(&shell);
-            let adoption = adoption_held(&shell);
-            let mut episode = shell.connection_maintenance.lock().unwrap();
-            if episode.map(|(current, _)| current) != Some(epoch) {
-                return;
-            }
-            if !shell.maintenance.load(Ordering::SeqCst) {
-                episode.take();
-                return;
-            }
-            let over = logic::connection_maintenance_over(started.elapsed(), alive, in_flight, adoption, helper);
-            if over {
-                desktop_log!(
-                    "pacer lifecycle: the service's maintenance ended without resume (connection alive={alive:?}, helper alive={}, {} s)",
-                    helper.is_some(),
-                    started.elapsed().as_secs()
-                );
-                end_maintenance_locked(&shell, &mut episode);
-                return;
-            }
-        }
-    });
-}
-/// `resume` ended the native connection's maintenance and any adoption hand-off.
-pub(crate) fn end_connection_maintenance(app: &AppHandle) {
-    let shell = app.state::<Shell>();
-    let mut episode = shell.connection_maintenance.lock().unwrap();
-    end_maintenance_locked(&shell, &mut episode);
 }
 fn relaunch_now(app: &AppHandle) {
     #[cfg(target_os = "macos")]
@@ -1441,47 +1174,6 @@ fn relaunch_now(app: &AppHandle) {
         return;
     }
     app.restart();
-}
-/// Ends a launch-ticket maintenance state when the old helper that launched this process
-/// exits (launchd adopts this process) or after ten minutes. Then service sync,
-/// leftover cleanup and automatic updates run normally.
-fn end_launch_maintenance(app: AppHandle) {
-    extern "C" {
-        fn getppid() -> i32;
-    }
-    // SAFETY: getppid has no preconditions.
-    let parent = unsafe { getppid() };
-    let started = std::time::Instant::now();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            // SAFETY: as above.
-            let parent_now = unsafe { getppid() };
-            let shell = app.state::<Shell>();
-            match logic::launch_maintenance_end(
-                shell.launch_maintenance.load(Ordering::SeqCst),
-                parent,
-                parent_now,
-                started.elapsed(),
-            ) {
-                logic::LaunchMaintenance::Over => return,
-                logic::LaunchMaintenance::Continue => continue,
-                logic::LaunchMaintenance::End(reason) => {
-                    let _episode = shell.connection_maintenance.lock().unwrap();
-                    if shell.launch_maintenance.swap(false, Ordering::SeqCst) {
-                        shell.maintenance.store(false, Ordering::SeqCst);
-                        desktop_log!("pacer lifecycle: the previous version's update launch ended ({reason})");
-                        shell.wake.notify_one();
-                    }
-                    return;
-                }
-            }
-        }
-    });
-}
-/// An old version's update helper started this process and is still verifying it.
-pub(crate) fn maintenance_launch(app: &AppHandle) -> bool {
-    app.state::<Shell>().maintenance.load(Ordering::SeqCst)
 }
 /// Only watch packaged macOS launches; development executables have no bundle to reopen.
 #[cfg(target_os = "macos")]
@@ -1495,9 +1187,6 @@ fn watch_bundle(app: AppHandle, executable: std::path::PathBuf, started: logic::
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-            if app.state::<Shell>().maintenance.load(Ordering::SeqCst) {
-                continue;
-            }
             match logic::bundle_replaced(&executable, &started) {
                 Ok(false) => continue,
                 Err(error) => {
@@ -1505,9 +1194,6 @@ fn watch_bundle(app: AppHandle, executable: std::path::PathBuf, started: logic::
                     continue;
                 }
                 Ok(true) => {}
-            }
-            if app.state::<Shell>().maintenance.load(Ordering::SeqCst) {
-                continue;
             }
             schedule_relaunch(&app, &bundle);
             return;
@@ -1541,8 +1227,7 @@ fn forward_to_cli() -> ! {
 /// environment) exits before the app touches a home, a log or a service.
 #[cfg(feature = "ota-fixture")]
 fn fixture_scope_guard() {
-    let policy = pacer_desktop::ota::trust::ReleaseTrust::configured()
-        .and_then(|trust| trust.fixture_policy().cloned());
+    let policy = pacer_desktop::build_config::fixture_policy();
     let same = |name: &str, expected: &std::path::Path| {
         std::env::var_os(name)
             .map(std::path::PathBuf::from)
@@ -1569,8 +1254,8 @@ fn main() {
             return;
         }
         Some("--pacer-identity") => {
-            let mut identity = pacer_desktop::ota::trust::build_identity();
-            identity.as_object_mut().unwrap().extend(serde_json::json!({ "schema": 1, "role": "desktop", "bundleId": pacer_desktop::ota::trust::APP_ID, "version": env!("CARGO_PKG_VERSION"), "arch": std::env::consts::ARCH }).as_object().unwrap().clone());
+            let mut identity = pacer_desktop::build_config::build_identity();
+            identity.as_object_mut().unwrap().extend(serde_json::json!({ "schema": 1, "role": "desktop", "bundleId": pacer_desktop::build_config::APP_ID, "version": env!("CARGO_PKG_VERSION"), "arch": std::env::consts::ARCH }).as_object().unwrap().clone());
             #[cfg(feature = "ota-fixture")]
             {
                 identity["fixtureIsolationProtocol"] = serde_json::json!(1);
@@ -1607,42 +1292,6 @@ fn main() {
         }
     });
     let shell = Shell::default();
-    let maintenance_launch =
-        std::env::args().any(|argument| argument == "--pacer-maintenance-launch");
-    if let Some(trust) = pacer_desktop::ota::trust::ReleaseTrust::configured() {
-        match pacer_desktop::ota::control::read_launch_ticket(&trust) {
-            Ok(ticket) => {
-                desktop_log!(
-                    "pacer lifecycle: native maintenance launch={}",
-                    ticket.is_some()
-                );
-                if maintenance_launch && ticket.is_none() {
-                    desktop_log!("Native maintenance launch ticket is missing");
-                    std::process::exit(2);
-                }
-                shell.maintenance.store(ticket.is_some(), Ordering::SeqCst);
-                shell.launch_maintenance.store(ticket.is_some(), Ordering::SeqCst);
-                if ticket.is_some() {
-                    extern "C" {
-                        fn getppid() -> i32;
-                    }
-                    // SAFETY: getppid has no preconditions.
-                    *shell.helper_launch.lock().unwrap() =
-                        Some((unsafe { getppid() }, std::time::Instant::now()));
-                }
-                *shell.navigation.lock().unwrap() =
-                    pacer_desktop::ota::control::NavigationState::with_ticket(ticket)
-                        .expect("validated native ticket");
-            }
-            Err(_) => {
-                desktop_log!("Native maintenance launch could not be verified");
-                std::process::exit(2);
-            }
-        }
-    } else if maintenance_launch {
-        desktop_log!("Native maintenance launch trust is unavailable");
-        std::process::exit(2);
-    }
     let app = tauri::Builder::default()
         .enable_macos_default_menu(false)
         .plugin(tauri_plugin_dialog::init());
@@ -1726,6 +1375,7 @@ fn main() {
             native_titlebar_supported,
             desktop_update_connection,
             takeover_open,
+            service_move_retry,
             native_validation_setup,
             app_update::app_update_state,
             app_update::app_update_check,
@@ -1764,13 +1414,6 @@ fn main() {
                             window
                                 .app_handle()
                                 .state::<Shell>()
-                                .navigation
-                                .lock()
-                                .unwrap()
-                                .invalidate();
-                            window
-                                .app_handle()
-                                .state::<Shell>()
                                 .main_page
                                 .lock()
                                 .unwrap()
@@ -1784,7 +1427,7 @@ fn main() {
                             .lock()
                             .unwrap()
                             .finished(payload.url().clone());
-                        check_main_document(&window, payload.url());
+                        check_main_document(&window);
                         if shell_url(payload.url()) {
                             desktop_log!(
                                 "pacer lifecycle: shell page loaded: {}",
@@ -1801,9 +1444,7 @@ fn main() {
                         let origin = app.state::<Shell>().origin.lock().unwrap().clone();
                         if let Some(origin) = origin {
                             if logic::local_origin(payload.url()).as_deref() == Some(&origin) {
-                                if let Some(version) =
-                                    app.state::<Shell>().old_service_ack.lock().unwrap().clone()
-                                {
+                                if let Some(version) = shown_old_service(&app) {
                                     show_service_version_notice(&window, &version);
                                 }
                                 let handle = app.clone();
@@ -1974,9 +1615,6 @@ fn main() {
                     .at(supported.then(app_update::location).flatten()),
             );
             app_update::watch(app_update::host(&handle));
-            if handle.state::<Shell>().launch_maintenance.load(Ordering::SeqCst) {
-                end_launch_maintenance(handle.clone());
-            }
 
             tauri::async_runtime::spawn(client::run(handle));
             Ok(())
@@ -1990,13 +1628,6 @@ fn main() {
             tauri::RunEvent::Exit => {
                 native_popover::shutdown();
                 let command = _app.state::<Shell>().relaunch.lock().unwrap().take();
-                if !logic::relaunch_on_exit(
-                    _app.state::<Shell>().maintenance.load(Ordering::SeqCst),
-                    command.is_some(),
-                    _app.state::<Shell>().relaunch_committed.load(Ordering::SeqCst),
-                ) {
-                    return;
-                }
                 if let Some(mut command) = command {
                     if let Err(error) = command.spawn() {
                         desktop_log!("Unable to schedule pacer relaunch: {error}");

@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { processIdentity, sameProcess, signalSameProcess, type ProcessIdentity } from "../update/desktop/process-identity";
+import { processIdentity, sameProcess, signalSameProcess, type ProcessIdentity } from "../tasks/process-identity";
 
 type BirthClock = "darwin" | { bootTime: number; ticksPerSecond: number };
 

@@ -39,7 +39,7 @@ test("HTTP requires authentication and enforces origin and client for cookie wri
 });
 
 test("assessment fails closed for absent or unsupported peer data and classifies bounded observations", async () => {
-  const { assessReconciliation } = await import("../src/update/desktop/reconciliation-assessment");
+  const { assessReconciliation } = await import("../src/update/reconciliation-assessment");
   expect(assessReconciliation(undefined).reason).toBe("peer-data-unavailable");
   expect(assessReconciliation({ protocolMajor: 99 }).reason).toBe("unsupported-protocol");
   const base = { protocolMajor: 3, ownership: "managed", platform: "supported", compatibility: "compatible", capabilities: "missing", identity: "unverified" } as const;
@@ -52,7 +52,7 @@ test("assessment fails closed for absent or unsupported peer data and classifies
 });
 
 test("hello exposes the bounded running core descriptor", async () => {
-  const { coreBuildDescriptor } = await import("../src/update/desktop/build-identity");
+  const { coreBuildDescriptor } = await import("../src/update/build-identity");
   expect(helloBody().coreBuild).toEqual(coreBuildDescriptor());
   expect(helloBody().coreBuild.role).toBe("core");
 });

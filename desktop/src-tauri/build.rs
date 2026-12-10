@@ -1,7 +1,7 @@
-#[path = "src/ota/fixture_policy.rs"]
+#[path = "src/fixture_policy.rs"]
 #[allow(dead_code)]
 mod fixture_policy;
-#[path = "src/ota/trust_config.rs"]
+#[path = "src/trust_config.rs"]
 mod trust_config;
 
 fn main() {
@@ -127,6 +127,7 @@ fn main() {
             "native_titlebar_supported",
             "desktop_update_connection",
             "takeover_open",
+            "service_move_retry",
             "native_validation_setup",
             "app_update_state",
             "app_update_check",

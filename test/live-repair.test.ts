@@ -6,7 +6,7 @@ import {fakeCtx} from './install-plugin-fixtures';
 import {saveSession,sandboxEnv,type Session} from '../scripts/live/core';
 import {seedUi} from '../scripts/live/seed';
 import {agentPreview} from '../src/core/setup';
-import {ownProcessIdentity} from '../src/update/desktop/process-identity';
+import {ownProcessIdentity} from '../src/tasks/process-identity';
 import {authorizeSeedRepair} from '../scripts/live/repair';
 
 async function fixture() {

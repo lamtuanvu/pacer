@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { signerKind, signerRequirement, validSignerPins } from "../src/update/desktop/signer-requirement";
+import { signerKind, signerRequirement, validSignerPins } from "../src/update/signer-requirement";
 
 const CERT = "2C5405FB6D2906AE2049D59B9DF5D42661997922";
 

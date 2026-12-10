@@ -1,4 +1,4 @@
-import { beginWorkSync, attachRunEvidenceSync, finishWorkSync, reconcileAdmissionSync } from "../update/desktop/admission";
+import { beginWorkSync, attachRunEvidenceSync, finishWorkSync, reconcileAdmissionSync } from "../tasks/admission";
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

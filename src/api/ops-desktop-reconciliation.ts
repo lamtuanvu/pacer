@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CoreError } from "../core/errors";
-import { assessReconciliation } from "../update/desktop/reconciliation-assessment";
+import { assessReconciliation } from "../update/reconciliation-assessment";
 import type { OpDef } from "./ops";
 
 const identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);

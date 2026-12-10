@@ -1,4 +1,4 @@
-import { beginWorkSync, finishWorkSync } from "../update/desktop/admission";
+import { beginWorkSync, finishWorkSync } from "../tasks/admission";
 import { publish } from "../link/publish";
 import { redactEndpointError } from "../endpoints/state";
 import { currentVersion } from "../update/version";

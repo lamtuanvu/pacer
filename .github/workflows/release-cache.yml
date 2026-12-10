@@ -82,7 +82,6 @@ jobs:
           set -euo pipefail
           bun scripts/release/build.ts --targets "$BUN_TARGET" --desktop-production --out dist/desktop-cli
           (cd desktop && bunx --no-install tauri build --target "$TARGET" --bundles app --no-sign --features ota-production)
-          cargo build --locked --release --target "$TARGET" --features ota-production --manifest-path desktop/src-tauri/Cargo.toml --bin pacer-update-helper
 
   # Same apt deps and tauri crate release compile as release.yml desktop (no bundling).
   desktop:

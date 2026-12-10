@@ -2,7 +2,7 @@
 
 Date: 2026-11-04
 
-Status: Proposed. Accepted when the maintainer merges it.
+Status: Proposed. Accepted when the maintainer merges it. The takeover and own-link repair parts are superseded by [ADR 0036](0036-service-ownership-without-helper.md) (2026-12-09); the owner record, consent, CLI deference and invariants stand.
 
 Context: [ADR 0001](0001-desktop-ota.md), [ADR 0011](0011-desktop-service-takeover-reclaim.md), [ADR 0019](0019-service-build-reconciliation-boundaries.md), [desktop updates](../desktop-updates.md).
 

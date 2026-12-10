@@ -3,7 +3,7 @@ import { ImmediateSave } from "../../ds/ImmediateSave";
 import { ImmediateSetting } from "./ImmediateSetting";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { Checkbox, Disclosure, Switch } from "../../ds/Controls";
-import type { UpdateStatus } from "../../../../src/update/desktop/types";
+import type { UpdateStatus } from "../../../../src/update/desktop-status";
 import { desktopUpdateView, desktopUpdateFeedback, desktopAdoptionConfirmation, updateIntent, type DesktopAction } from "../../../../src/view-model/updates";
 import { useActions } from "../../data/action-context";
 import { Button, ButtonLink, TextAction } from "../../ds/Button";
@@ -94,7 +94,8 @@ export function UpdatesSection({ initialData, initialConfig }: { initialData?: U
   const app = useAppUpdate();
   // A shell with its own updater (ADR 0034) owns this section; the service-driven update below is for older shells.
   if (platform.desktop && !app.loaded) return null;
-  if (platform.desktop && app.state) return <><ServiceBuildGuidance appUpdates diagnostic={state.desktopBuildDiagnostic} connected={state.connected} serviceVersion={serviceVersion}/><AppUpdateSection update={app.state} serviceVersion={serviceVersion} set={app.set} initialConfig={initialConfig}/></>;
+  // The app keeps its service on its own version (ADR 0034), so the old build guidance does not apply.
+  if (platform.desktop && app.state) return <><AppUpdateSection update={app.state} serviceVersion={serviceVersion} set={app.set} initialConfig={initialConfig}/></>;
   return <>{platform.desktop && <ServiceBuildGuidance diagnostic={state.desktopBuildDiagnostic} connected={state.connected} serviceVersion={serviceVersion}/>} {updates?.length ? <DesktopUpdates updates={updates} serviceVersion={serviceVersion} initialConfig={initialConfig}/> : <LegacyUpdatesSection initialData={initialData} initialConfig={initialConfig}/>}</>;
 }
 function DesktopUpdates({ updates, serviceVersion, initialConfig }: { updates: UpdateStatus[]; serviceVersion?: string | null; initialConfig?: ConfigData }) {

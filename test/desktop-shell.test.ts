@@ -88,11 +88,7 @@ test("takeover offer has its own heading, no spinner and a tray pointer", () => 
   expect(page.element("#takeover").hidden).toBe(true);
   const tray = shell("?state=takeover&compact=1");
   expect(tray.element("#takeover").hidden).toBe(true);
-  expect(tray.element("#message").textContent).toBe("Open the pacer window to review replacing the service.");
-  // The tray has its own short progress status, not the window's "continues on its own" copy.
-  const progress = shell("?state=takeoverProgress&compact=1").element("#message").textContent;
-  expect(progress).toBe("pacer is replacing the service. Open the pacer window for details.");
-  expect(progress).not.toContain("This window");
+  expect(tray.element("#message").textContent).toBe("Open the pacer window to review using the app's service.");
 });
 
 test("takeover details are literal, fully readable and use one spelling for unknown values", () => {
@@ -131,8 +127,6 @@ test("takeover actions are buttons that navigate only with the injected single-u
   expect(html).toMatch(/<input id="takeover-relink" type="checkbox" tabindex="0">/);
   expect(html).toMatch(/<button type="button" id="takeover-confirm" class="button primary" tabindex="0">Use the app's service<\/button>/);
   expect(html).toMatch(/<button type="button" id="takeover-dismiss" class="button" tabindex="0">Not now<\/button>/);
-  expect(html).toMatch(/<button type="button" id="takeover-continue" class="button primary" tabindex="0"[^>]*>Continue current service<\/button>/);
-  expect(html).toMatch(/<button type="button" id="takeover-retry" class="button" tabindex="0"[^>]*>Review service replacement<\/button>/);
   expect(html).not.toMatch(/action\/takeover-/);
   const page = shell("?state=takeover");
   const before = page.location.href;
@@ -199,107 +193,37 @@ test("takeover confirm ignores clicks for a second after the offer appears or re
   expect(next.location.href).toContain("takeover-dismiss");
 });
 
-test("takeover progress is plain copy, keeps focus and re-enables the offer only after an error", () => {
+test("a confirmed takeover shows plain progress until the next page, and a new token offers it again", () => {
   const page = shell("?state=takeover");
   page.takeover({ inspection, progress: null, token: PAGE_NONCE });
-  const copy = {
-    prepared: "Checking the current service…", stopping: "Stopping the current service…",
-    switched: "Starting the app's service…", verifying: "Checking the app's service…",
-    restoring: "Restoring your current service…", committed: "The app's service is running.",
-  };
-  for (const [state, text] of Object.entries(copy)) {
-    page.takeover({ inspection, progress: { state, error: "verify:unavailable" }, token: null });
-    expect(page.element("#takeover-progress").textContent).toBe(text);
-    expect(page.element("#takeover-progress").textContent).not.toMatch(internal);
-    expect(page.element("#takeover-actions").hidden).toBe(true);
-    expect(page.element("#takeover-relink").disabled).toBe(true);
-  }
+  page.wait(1000);
+  page.element("#takeover-confirm").dispatch("click");
+  expect(page.element("#takeover-progress").textContent).toBe("Switching to the app's service…");
+  expect(page.element("#takeover-progress").textContent).not.toMatch(internal);
   expect(page.focused()).toBe(page.element("#takeover-progress"));
-  page.takeover({ inspection, progress: { state: "committed", error: "relink" }, token: null });
-  expect(page.element("#takeover-progress").textContent).toBe("The app's service is running, but the terminal command still runs the other build.");
-  page.takeover({ inspection, progress: { state: "error", error: null }, token: PAGE_NONCE });
-  expect(page.element("#takeover-progress").textContent).toBe("The service wasn't replaced, and nothing was changed. You can try again.");
+  // A re-render without a token keeps the choice locked.
+  page.takeover({ inspection, progress: null, token: null });
+  expect(page.element("#takeover-actions").hidden).toBe(true);
+  expect(page.element("#takeover-relink").disabled).toBe(true);
+  // ADR 0036: the takeover has no transaction or rollback; an offer that comes back is a fresh one.
+  page.takeover({ inspection, progress: null, token: PAGE_NONCE });
   expect(page.element("#takeover-actions").hidden).toBe(false);
   expect(page.element("#takeover-relink").disabled).toBe(false);
-  page.takeover({ inspection, progress: { state: "unheard-of" }, token: null });
-  expect(page.element("#takeover-progress").textContent).toBe("Replacing the service…");
+  expect(page.element("#takeover-progress").textContent).toBe("");
 });
 
-test("takeover outcomes explain reasons in plain copy and never show codes or update wording", () => {
-  for (const [reason, text] of [
-    ["redetect:identity", "The service changed after you reviewed it, so pacer left it as it was."],
-    ["verify:unavailable", "The app's service didn't start correctly, so pacer put your current service back."],
-    ["interrupted:switch-registration", "The replacement was interrupted, so pacer put your current service back."],
-    ["stop-original:identity", "pacer couldn't stop the current service, so it kept it running."],
-    ["helper:io", "pacer put your current service back."],
-    [null, "pacer put your current service back."],
-  ]) {
-    const page = shell("?state=takeoverRestored");
-    page.render({ page: "takeoverRestored", error: reason });
-    expect(page.element("h1").textContent).toBe("Kept your current service");
-    expect(page.element("#message").textContent).toBe(text);
-    expect(page.element("#message").textContent).not.toMatch(internal);
-    expect(page.element("#takeover-restored").hidden).toBe(false);
-    expect(page.element("#spinner").hidden).toBe(true);
+test("the old takeover transaction's pages and report are gone", () => {
+  for (const removed of ["takeoverProgress", "takeoverRestored", "takeoverFailed", "takeover-retry", "takeover-continue", "report-issue", "rollingBack"]) {
+    expect(script).not.toContain(removed);
+    expect(html).not.toContain(removed);
   }
-  const restored = shell("?state=takeoverRestored");
-  restored.render({ page: "takeoverRestored", error: "verify:unavailable" });
-  expect(restored.element("#takeover-restored-actions").hidden).toBe(true);
-  // The note describes the button, so it appears only with it.
-  expect(restored.element("#takeover-continue-note").hidden).toBe(true);
-  restored.takeover({ inspection: null, progress: null, token: PAGE_NONCE });
-  expect(restored.element("#takeover-restored-actions").hidden).toBe(false);
-  expect(restored.element("#takeover-continue-note").hidden).toBe(false);
-  expect(html).toContain("Continuing hides this offer for this build of the current service.");
-  restored.element("#takeover-continue").dispatch("click");
-  expect(restored.location.href).toBe(`tauri://localhost/action/takeover-dismiss?token=${PAGE_NONCE}`);
-  // Review carries the same single-use token, to the action that keeps the offer.
-  expect(html).toContain("Review service replacement opens it again; nothing changes until you confirm it.");
-  const retry = shell("?state=takeoverRestored");
-  retry.render({ page: "takeoverRestored", error: "stop-original:identity" });
-  const untouched = retry.location.href;
-  retry.element("#takeover-retry").dispatch("click");
-  expect(retry.location.href).toBe(untouched);
-  retry.takeover({ inspection: null, progress: null, token: PAGE_NONCE });
-  retry.element("#takeover-retry").dispatch("click");
-  expect(retry.location.href).toBe(`tauri://localhost/action/takeover-retry?token=${PAGE_NONCE}`);
-  // The token is used once: a second click does nothing.
-  retry.location.href = untouched;
-  retry.element("#takeover-retry").dispatch("click");
-  retry.element("#takeover-continue").dispatch("click");
-  expect(retry.location.href).toBe(untouched);
-
-  const failed = shell("?state=takeoverFailed");
-  failed.render({ page: "takeoverFailed", error: "restore-registration:identity" });
-  expect(failed.element("h1").textContent).toBe("Service replacement needs attention");
-  expect(failed.element("#message").textContent).toContain("couldn't put your previous service back on its own");
-  expect(failed.element("#message").textContent).toContain("leave those files as they are");
-  expect(failed.element("#message").textContent).not.toMatch(/update|internal|restore-registration/i);
-  expect(failed.element("#report-issue").hidden).toBe(false);
-  expect(shell("?state=takeoverFailed&compact=1").element("#message").textContent).toContain("github.com/lamtuanvu/pacer/issues");
-  // A record pacer cannot read is kept as evidence and never claimed as a failed restore.
-  const unreadable = shell("?state=takeoverFailed");
-  unreadable.render({ page: "takeoverFailed", error: "journal:unreadable" });
-  expect(unreadable.element("h1").textContent).toBe("Service replacement needs attention");
-  expect(unreadable.element("#message").textContent).toBe("pacer couldn't read its record of a service replacement, so it can't tell which service is set up. pacer kept that record in your pacer folder; leave those files as they are. Quit pacer, then report the problem.");
-  expect(unreadable.element("#report-issue").hidden).toBe(false);
-  // An unfinished record from another app copy or before a restart is left alone, not recovered.
-  const foreign = shell("?state=takeoverFailed");
-  foreign.render({ page: "takeoverFailed", error: "journal:foreign" });
-  expect(foreign.element("h1").textContent).toBe("Service replacement needs attention");
-  expect(foreign.element("#message").textContent).toBe("pacer found an unfinished service replacement that this app didn't start since your Mac last started up, so it won't change the service on its own. pacer kept the record in your pacer folder; leave those files as they are. Quit pacer, then report the problem.");
-  expect(foreign.element("#message").textContent).not.toMatch(/journal|foreign|boot/i);
-  expect(foreign.element("#report-issue").hidden).toBe(false);
-
-  const progress = shell("?state=takeoverProgress");
-  expect(progress.element("h1").textContent).toBe("Replacing the pacer service");
-  expect(progress.element("#message").textContent).not.toMatch(/update/i);
-  expect(progress.element("#spinner").hidden).toBe(false);
-  expect(progress.element("#takeover").hidden).toBe(true);
+  for (const state of ["takeoverProgress", "takeoverRestored", "takeoverFailed", "installing", "rollingBack"]) {
+    expect(shell(`?state=${state}`).element("h1").textContent).toBe("Starting pacer…");
+  }
 });
 
 test("takeover warning is body text with warning tokens and a text label", () => {
-  expect(html).toMatch(/<p class="callout-warn"><strong>Warning:<\/strong> pacer cannot confirm this build is idle\. Running work may be interrupted\.<\/p>/);
+  expect(html).toMatch(/<p class="callout-warn"><strong>Running work may be interrupted\.<\/strong> pacer pauses running tasks and resumes them on the app's service\. A service too old to pause stops them, and they resume as after a crash\.<\/p>/);
   const css = readFileSync(new URL("../desktop/ui/shell.css", import.meta.url), "utf8");
   expect(css).toMatch(/\.callout-warn \{[^}]*var\(--warn-bg\)[^}]*var\(--warn-fg\)/);
   expect(css).not.toMatch(/\.callout-warn \{[^}]*font-size/);
@@ -420,9 +344,8 @@ test("Starting pacer shows a subtle spinner that stops for reduced motion", asyn
   expect(html).toContain('id="spinner"');
   expect(css).toMatch(/\.spinner\s*\{[^}]*animation:\s*pacer-spin/);
   expect(css).toMatch(/prefers-reduced-motion:\s*reduce\)\s*\{\s*\.spinner\s*\{[^}]*animation:\s*none/);
-  // Progress pages (installing, rolling back) keep the spinner; the other pages stop it.
-  expect(js).toContain("document.querySelector('#spinner').hidden = permission || (Boolean(pages[detail.page]) && !progress.includes(detail.page));");
-  expect(js).toMatch(/progress\s*=\s*\[[^\]]*'installing'[^\]]*'rollingBack'/);
+  // Only the starting page spins; the other pages stop it.
+  expect(js).toContain("document.querySelector('#spinner').hidden = permission || Boolean(pages[detail.page]);");
 });
 
 
@@ -430,13 +353,18 @@ test("stuck sign-in explains the failure, logs and background retries without a 
   const page = shell("?state=stuck");
   page.render({ page: "stuck", error: "Session exchange failed (HTTP 401)" });
   expect(page.element("h1").textContent).toContain("could not finish signing in");
-  expect(page.element("#message").textContent).toContain("Session exchange failed (HTTP 401)");
+  // The raw error is technical detail: collapsed under Technical details, not in the message.
+  expect(page.element("#message").textContent).not.toContain("Session exchange failed (HTTP 401)");
+  expect(page.element("#error-details").hidden).toBe(false);
+  expect(page.element("#error-detail").textContent).toBe("Session exchange failed (HTTP 401)");
+  expect(html).toContain('<details id="error-details" class="error-details" hidden><summary>Technical details</summary><code id="error-detail"></code></details>');
   expect(page.element("#message").textContent).toContain("Retrying automatically");
   expect(page.element("#message").textContent).toContain("~/Library/Logs/pacer/desktop.log");
   expect(page.element("#message").hidden).toBe(false);
   expect(page.element("#spinner").hidden).toBe(true);
   page.render({ page: "starting" });
   expect(page.element("#message").hidden).toBe(true);
+  expect(page.element("#error-details").hidden).toBe(true);
   expect(page.element("#spinner").hidden).toBe(false);
 });
 
@@ -561,19 +489,6 @@ test("relink offers recreation and a dismissal for this launch", () => {
   expect(page.element("#spinner").hidden).toBe(false);
 });
 
-test("an old helper's launch distinguishes installation and rollback without private errors", () => {
-  const copy = { installing: "Installing update", rollingBack: "Restoring the previous version" };
-  for (const [state, title] of Object.entries(copy)) {
-    const page = shell(`?state=${state}`); page.render({ page: state, error: "private-path-and-nonce" });
-    expect(page.element("h1").textContent).toBe(title);
-    expect(page.element("#message").textContent).not.toContain("private-path-and-nonce");
-    expect(page.element("#privacy").hidden).toBe(true); expect(page.element("#install-help").hidden).toBe(true);
-  }
-  // The tray popover has no report button, so its text names where to report.
-  expect(shell("?state=takeoverFailed&compact=1").element("#message").textContent).toContain("report the problem at github.com/lamtuanvu/pacer/issues.");
-  expect(shell("?state=takeoverFailed").element("#message").textContent).not.toContain("github.com");
-});
-
 test("the page that shows why the service did not start offers Try again", () => {
   const page = shell("?state=stuck");
   expect(page.element("#retry-service").hidden).toBe(false);
@@ -584,7 +499,7 @@ test("the page that shows why the service did not start offers Try again", () =>
   expect(shell("?state=stuck&compact=1").element("#retry-service").hidden).toBe(true);
 });
 
-test("reduced motion keeps a visible static spinner arc and the report action is centred", async () => {
+test("reduced motion keeps a visible static spinner arc and centred actions stay centred", async () => {
   const css = await Bun.file("desktop/ui/shell.css").text();
   expect(css).not.toMatch(/prefers-reduced-motion:\s*reduce\)\s*\{\s*\.spinner\s*\{[^}]*border-top-color/);
   expect(css).toMatch(/\.actions--center\s*\{\s*justify-content:\s*center/);
@@ -654,55 +569,55 @@ test("native service guidance has an independent fixed bundled window", () => {
   expect(fallback).not.toMatch(/<script|action\/|<form|<button|<a\s/i);
 });
 
-test("a restored outcome sent before the deferred shell script runs is shown once the document loads", () => {
+test("an offer sent before the deferred shell script runs is shown once the document loads", () => {
   // WebKit reports the bundled document loaded while it is still interactive, so the
   // native shell's only render of a held state can arrive before renderShell exists.
   const token = "c".repeat(64);
   const page = shell("", [
-    ["renderShell", { page: "takeoverRestored", error: "verify:unavailable" }],
+    ["renderShell", { page: "takeover" }],
     ["renderTakeover", { inspection, progress: null, token }],
   ]);
   expect(page.element("h1").textContent).toBe("Starting pacer…");
   page.load();
-  expect(page.element("h1").textContent).toBe("Kept your current service");
-  expect(page.element("#takeover-restored").hidden).toBe(false);
+  expect(page.element("h1").textContent).toBe("Use the app's service");
+  expect(page.element("#takeover").hidden).toBe(false);
   expect(page.element("#spinner").hidden).toBe(true);
-  expect(page.element("#takeover-restored-actions").hidden).toBe(false);
+  expect(page.element("#takeover-actions").hidden).toBe(false);
   // The waiting payload, including the token, was never exposed on window.
   expect(JSON.stringify(page.window.__pacerShellDeliveries)).toBe('{"renderShell":1,"renderTakeover":1}');
-  page.element("#takeover-continue").dispatch("click");
+  page.element("#takeover-dismiss").dispatch("click");
   expect(page.location.href).toBe(`tauri://localhost/action/takeover-dismiss?token=${token}`);
 });
 
 test("a waiting early delivery never replaces a newer state", () => {
-  const page = shell("", [["renderShell", { page: "takeoverProgress" }]]);
-  page.send("renderShell", { page: "takeoverRestored" });
+  const page = shell("", [["renderShell", { page: "starting" }]]);
+  page.send("renderShell", { page: "takeover" });
   page.load();
-  expect(page.element("h1").textContent).toBe("Kept your current service");
+  expect(page.element("h1").textContent).toBe("Use the app's service");
   // A direct render after the script ran also supersedes a delivery still waiting for load.
-  const late = shell("", [["renderShell", { page: "takeoverProgress" }]]);
-  late.send("renderShell", { page: "takeoverRestored" });
+  const late = shell("", [["renderShell", { page: "stuck" }]]);
+  late.send("renderShell", { page: "takeover" });
   late.load();
   late.send("renderShell", { page: "starting" });
   expect(late.element("h1").textContent).toBe("Starting pacer…");
-  const direct = shell("", [["renderShell", { page: "takeoverProgress" }]]);
-  direct.send("renderShell", { page: "takeoverRestored" });
-  expect(direct.element("h1").textContent).toBe("Kept your current service");
+  const direct = shell("", [["renderShell", { page: "stuck" }]]);
+  direct.send("renderShell", { page: "takeover" });
+  expect(direct.element("h1").textContent).toBe("Use the app's service");
   direct.load();
-  expect(direct.element("h1").textContent).toBe("Kept your current service");
+  expect(direct.element("h1").textContent).toBe("Use the app's service");
 });
 
 test("deliveries to a loaded shell render immediately", () => {
   const page = shell("");
-  page.send("renderShell", { page: "takeoverRestored" });
-  expect(page.element("h1").textContent).toBe("Kept your current service");
+  page.send("renderShell", { page: "takeover" });
+  expect(page.element("h1").textContent).toBe("Use the app's service");
 });
 
 test("every page shown while the service is down offers the app's own update and the download", () => {
   const label = (id: string) => html.match(new RegExp(`id="${id}"[^>]*>([^<]*)<`))?.[1];
   expect(label("install-latest")).toBe("Install the latest version");
   expect(label("download-latest")).toBe("Download the latest version");
-  for (const state of ["stuck", "unavailable", "startFailed", "sessionExpired", "protocol", "oldService", "oldApp", "outdatedService", "unverifiedService", "foreign", "takeoverFailed", "install"]) {
+  for (const state of ["stuck", "unavailable", "startFailed", "sessionExpired", "protocol", "oldService", "oldApp", "outdatedService", "unverifiedService", "foreign", "install"]) {
     const page = shell(`?state=${state}`);
     expect(page.element("#app-update").hidden).toBe(false);
     expect(page.element("#install-latest").hidden).toBe(false);
@@ -714,15 +629,8 @@ test("every page shown while the service is down offers the app's own update and
   const incomplete = shell("?state=incomplete");
   expect(incomplete.element("#app-update").hidden).toBe(false);
   expect(incomplete.element("#download-latest").hidden).toBe(true);
-  for (const state of ["starting", "welcome", "consent", "existing", "relink", "takeover", "takeoverProgress"]) {
+  for (const state of ["starting", "welcome", "consent", "existing", "relink", "takeover"]) {
     expect(shell(`?state=${state}`).element("#app-update").hidden).toBe(true);
-  }
-  // The previous updater's progress pages may still be running a step: the download only.
-  for (const state of ["installing", "rollingBack"]) {
-    const page = shell(`?state=${state}`);
-    expect(page.element("#app-update").hidden).toBe(false);
-    expect(page.element("#install-latest").hidden).toBe(true);
-    expect(page.element("#download-latest").hidden).toBe(false);
   }
   // The tray popover offers the update too: before the app first reaches the service it shows
   // only this shell. A permission prompt asks only for permission.
@@ -761,12 +669,6 @@ test("the service pages show the app's update state, and offer only the download
   expect(page.element("#download-latest").hidden).toBe(false);
   page.send("renderAppUpdate", state({ phase: "upToDate" }));
   expect(page.element("#app-update-status").textContent).toBe("pacer 1.0.0 is the latest version.");
-  // The previous updater's progress pages offer the download only, and say nothing else.
-  for (const phase of ["idle", "available", "failed", "upToDate"]) {
-    const progress = shell("?state=installing");
-    progress.send("renderAppUpdate", state({ phase, version: "1.2.0" }));
-    expect(progress.element("#app-update-status").textContent).toBe("If this doesn't finish, download the latest version.");
-  }
   // Leaving for a page that is not a failure hides it; coming back shows the last state.
   page.render({ page: "starting" });
   expect(page.element("#app-update").hidden).toBe(true);
@@ -777,10 +679,10 @@ test("the service pages show the app's update state, and offer only the download
 
 test("each service page has exactly one primary action in view", () => {
   // The fake document only knows elements by id, so read each button's section from the markup.
-  const section = (id: string) => id === "retry-service" ? "app-update" : id === "report-issue" ? "" : [...html.matchAll(/<section id="([^"]+)"[\s\S]*?<\/section>/g)].find(match => match[0].includes(`id="${id}"`))![1]!;
-  const primaries = (page: ReturnType<typeof shell>) => ["install-latest", "retry-service", "continue-old-service", "report-issue", "download"].filter(id => {
+  const section = (id: string) => id === "retry-service" ? "app-update" : [...html.matchAll(/<section id="([^"]+)"[\s\S]*?<\/section>/g)].find(match => match[0].includes(`id="${id}"`))![1]!;
+  const primaries = (page: ReturnType<typeof shell>) => ["install-latest", "retry-service", "continue-old-service", "download"].filter(id => {
     const element = page.element(`#${id}`);
-    if (id !== "report-issue" && page.element(`#${section(id)}`).hidden) return false;
+    if (page.element(`#${section(id)}`).hidden) return false;
     const initial = html.match(new RegExp(`id="${id}" class="([^"]*)"`))?.[1] || "";
     return !element.hidden && (element.className || initial) === "button primary";
   });
@@ -795,7 +697,7 @@ test("each service page has exactly one primary action in view", () => {
   const blocked = shell("?state=stuck");
   blocked.send("renderAppUpdate", state({ phase: "downloading", version: "1.2.0" }));
   expect(primaries(blocked)).toEqual(["retry-service"]);
-  for (const [name, own] of [["outdatedService", "continue-old-service"], ["takeoverFailed", "report-issue"], ["incomplete", "download"]]) {
+  for (const [name, own] of [["outdatedService", "continue-old-service"], ["incomplete", "download"]]) {
     const page = shell(`?state=${name}`);
     page.send("renderAppUpdate", state({}));
     expect(primaries(page)).toEqual([own!]);
@@ -818,9 +720,6 @@ test("the native shell gates the update actions to the pages the bundled shell s
   const native = logic.match(/pub const SERVICE_FAILURE_PAGES: \[&str; \d+\] = \[([\s\S]*?)\];/)![1]!.match(/"(\w+)"/g)!.map(s => s.slice(1, -1));
   const bundled = js.match(/const updatePages = \[([^\]]*)\]/)![1]!.match(/'(\w+)'/g)!.map(s => s.slice(1, -1));
   expect(bundled.sort()).toEqual(native.sort());
-  expect(native).toContain("takeoverFailed");
-  const nativeDownload = logic.match(/pub const DOWNLOAD_ONLY_PAGES: \[&str; \d+\] = \[([^\]]*)\]/)![1]!.match(/"(\w+)"/g)!.map(s => s.slice(1, -1));
-  const bundledDownload = js.match(/const downloadOnlyPages = \[([^\]]*)\]/)![1]!.match(/'(\w+)'/g)!.map(s => s.slice(1, -1));
-  expect(bundledDownload.sort()).toEqual(nativeDownload.sort());
+  expect(native).not.toContain("takeoverFailed");
   expect(logic).toContain('"/action/install-latest" => Some(ShellAction::InstallLatest)');
 });

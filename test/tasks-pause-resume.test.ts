@@ -8,8 +8,9 @@ import { runTask, type RunnerDeps } from "../src/tasks/runner";
 import { runAttempt, runDir } from "../src/exec/direct";
 import { resumeAtStart, superviseTask } from "../src/tasks/api";
 import { MAX_RESUMES, PAUSE_HOLD_S, PAUSE_WAIT_DEFAULT_S, RESUME_NOTE, clearPauseHold, pauseHeld, pauseRunningWork, resumePlan } from "../src/tasks/pause";
-import { ownProcessIdentity } from "../src/update/desktop/process-identity";
-import { releaseReservation, reserveIdle } from "../src/update/desktop/admission";
+import { ownProcessIdentity } from "../src/tasks/process-identity";
+import { ensureAdmission, releaseReservation } from "../src/tasks/admission";
+import { withDesktopCoordinator } from "../src/tasks/admission-coordinator";
 import { readRun, startRun } from "../src/supervisor/run";
 import { validateStrategy } from "../src/config/strategy";
 import { callOp } from "../src/api/ops";
@@ -395,8 +396,11 @@ test("after the hold's deadline the same service resumes the paused work", async
 
 test("a refused launch keeps the resume intent and spends nothing", async () => {
   const s = await orphan();
-  const reserved = await reserveIdle(s.ctx, "b2-test", { force: { level: 2, ignorable: () => true } });
-  expect(reserved.reserved).toBe(true);
+  // A reservation an older desktop updater held, written as it left it.
+  withDesktopCoordinator(s.ctx, db => {
+    const state = ensureAdmission(db, true);
+    db.query("UPDATE admission SET state = ? WHERE id = 1").run(JSON.stringify({ ...state, reservation: "b2-test" }));
+  });
   for (const later of [0, 5, 10, 15]) {
     const t = await superviseTask({ ...s.ctx, now: s.ctx.now + later }, s.task.id, s.spawn);
     expect(t?.state).toBe("running");

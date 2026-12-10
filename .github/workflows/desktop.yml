@@ -45,8 +45,6 @@ jobs:
         env:
           CARGO_NET_OFFLINE: 'true'
         run: bunx --no-install tauri build --bundles app --no-sign
-      - name: Build update helper offline
-        run: cargo build --offline --locked --release --manifest-path src-tauri/Cargo.toml --bin pacer-update-helper
       - name: Stage complete unsigned package
         working-directory: .
         run: |
@@ -54,7 +52,6 @@ jobs:
           VERSION=$(bun -p 'require("./package.json").version')
           RELEASE_DIR="dist/release/$VERSION"
           cp -R desktop/src-tauri/target/release/bundle/macos/pacer.app "$RELEASE_DIR/pacer.app"
-          cp desktop/src-tauri/target/release/pacer-update-helper "$RELEASE_DIR/pacer-update-helper"
           ARCH=$(uname -m)
           if [ "$ARCH" = arm64 ]; then ARCH=aarch64; fi
           STAGE=$(bun scripts/release/desktop.ts "$RELEASE_DIR" "$ARCH")

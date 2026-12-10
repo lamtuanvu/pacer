@@ -110,8 +110,12 @@ export function prunable(nightlies: NightlyRelease[], referenced: Set<string>, n
     .map(release => release.tag);
 }
 
-/** The nightly feeds on `desktop-updates` (DESKTOP_FEED_FILE.nightly and CLI_NIGHTLY_FEED_FILE; both import this module). */
-export const NIGHTLY_FEED_FILES: readonly string[] = Object.freeze(["nightly.json", "cli-nightly.json"]);
+/**
+ * The nightly feeds on `desktop-updates` (DESKTOP_FEED_FILE.nightly, FROZEN_DESKTOP_FEED_FILE.nightly and
+ * CLI_NIGHTLY_FEED_FILE; both import this module). The frozen first-generation feed stays listed so the
+ * nightly it names is never pruned: old nightly apps update through it.
+ */
+export const NIGHTLY_FEED_FILES: readonly string[] = Object.freeze(["nightly-2.json", "nightly.json", "cli-nightly.json"]);
 
 export interface NightlyPruneClient {
   releases(): Promise<NightlyRelease[]>;

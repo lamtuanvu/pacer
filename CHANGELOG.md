@@ -4,6 +4,19 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Changed
+
+- **Use the app's service** no longer runs a separate replacement step with its own recovery. Confirming makes the desktop app the owner of the installation and, if you choose, points the terminal command at the app (the previous command is kept as `~/.local/bin/pacer.pre-app-<time>`). The app then pauses running work and registers the service to its own CLI, and the new service resumes that work. A service too old to pause stops its work, which resumes as after a crash; the confirmation says so.
+- If the desktop app can't move the service to its own copy, it keeps using the current service, even an older one, resumes any paused work and tries again on its own (after 20 seconds, then every 5 minutes). A notification says so the first time, and **Settings → Updates** shows the reason with **Try again**. If the app's own command-line tool is missing, it does not retry and says to reinstall pacer.
+- When the desktop app owns the installation, it also moves a service that runs another executable than its own CLI, such as a Homebrew or terminal install, or the terminal command link, to the app. This replaces the separate repair of a service registered through the terminal command.
+- Releases publish only `stable-2.json` and `nightly-2.json`. `stable.json` and `nightly.json` stay on the last 0.23.x release, so the desktop app from 0.22.x or earlier first updates to that release and then to the current one.
+
+### Removed
+
+- The desktop app's previous updater: its update helper, transaction journals, recovery jobs, rollback and the native update connection to the service. On launch the app removes what it and the previous service replacement left behind, including their recovery jobs.
+- The **Replacing the pacer service**, **Kept your current service** and **Service replacement needs attention** pages, and the previous updater's **Installing update** and **Restoring the previous version** pages.
+- Service adoption. `desktop.update.adopt` and `desktop.update.adoptCancel` now fail with `not_allowed` and point to **Use the app's service**. Like the other `desktop.update.*` operations they stay in protocol 3 until the next major version; `desktop.update.status` reports that the desktop app manages its own updates, and the snapshot's `desktopUpdates` list is empty.
+
 ## [0.24.0] - 2026-12-09
 
 ### Added

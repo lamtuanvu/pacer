@@ -6,7 +6,7 @@ import { headlessTurnPath } from "../exec/launch";
 import { readJson, writeJsonAtomic } from "../fsutil";
 import { pidAlive } from "../link/pid";
 import { readRun, stopRun } from "../supervisor/run";
-import { ownProcessIdentity, processIdentity, sameProcess, signalSameProcess, type ProcessIdentity } from "../update/desktop/process-identity";
+import { ownProcessIdentity, processIdentity, sameProcess, signalSameProcess, type ProcessIdentity } from "./process-identity";
 import { listTasksWhere, readTask, updateTask, withTaskLock } from "./store";
 import type { TaskRecord } from "./types";
 import type { Ctx } from "../types";

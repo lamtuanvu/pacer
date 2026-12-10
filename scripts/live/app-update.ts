@@ -1,7 +1,7 @@
 /**
  * Fixtures for the desktop app's own updater (ADR 0034). Both versions are built from this
  * checkout: A (0.2.3) is installed, B (0.2.4) is offered over a loopback feed in the Tauri
- * static format. The compile lease is the same one `live ota build` reserves, so the apps run
+ * static format. The compile lease (scripts/live/ota.ts) makes the apps run
  * only against this sandbox's home, port and launchd label.
  */
 import { statSync, symlinkSync, chmodSync, closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -14,7 +14,8 @@ import { rustTarget, writeRelease } from "../release/build";
 import { stageDesktopPackage } from "../release/desktop";
 import { desktopAssetName, digest, verifyUpdateSignature } from "../release/desktop-feed";
 import { assetFile, hostTarget } from "../../src/update/manifest";
-import { fixtureEnvironment, seedFixtureConsent } from "./ota-native";
+import { seedFixtureConsent } from "./ota-native";
+import { assertNotRealInstall } from "../lib/real-install-guard";
 
 const VERSIONS = ["0.2.3", "0.2.4"] as const;
 /** C: a newer release for scenarios that need a second update (nightly, failure-page install). Outside the lease. */
@@ -74,9 +75,7 @@ export async function buildAppUpdateFixtures(id: string, cargoTarget?: string): 
       const sidecar = join(binaries, `pacer-${rustTarget(target)}`);
       copyFileSync(join(release, assetFile(target)), sidecar, constants.COPYFILE_EXCL); chmodSync(sidecar, 0o755);
       await run([process.execPath, cli, "build", "--bundles", "app", "--no-sign", "--features", "ota-fixture", "--", "--offline", "--locked"], join(source, "desktop"));
-      await run(["cargo", "build", "--offline", "--locked", "--release", "--features", "ota-fixture", "--bin", "pacer-update-helper"], join(source, "desktop/src-tauri"));
       cpSync(join(targetDir, "release/bundle/macos/pacer.app"), join(release, "pacer.app"), { recursive: true });
-      copyFileSync(join(targetDir, "release/pacer-update-helper"), join(release, "pacer-update-helper")); chmodSync(join(release, "pacer-update-helper"), 0o755);
       const stage = await stageDesktopPackage(source, release, ARCH, { run: argv => run(argv), bundleId: "dev.pacer.desktop.fixture" }), app = join(stage, "pacer.app");
       const metadataPath = join(app, "Contents/Resources/pacer-release.json"), metadata = JSON.parse(readFileSync(metadataPath, "utf8")); metadata.fixture = true; writeFileSync(metadataPath, JSON.stringify(metadata) + "\n");
       const entitlement = join(directory, "cli-entitlements.plist"); writeFileSync(entitlement, '<plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>', { mode: 0o600 });
@@ -123,21 +122,15 @@ export function finishAppUpdateBuild(id: string, publicKey: string): void {
   const url = new URL(feed.platforms[`darwin-${ARCH}`].url), signature: string = feed.platforms[`darwin-${ARCH}`].signature;
   const archive = readFileSync(archivePath);
   verifyUpdateSignature(archive, signature, publicKey, "0.2.4");
-  for (const path of [state.currentApp, state.candidateApp, join(state.root, "external"), join(state.root, "feed"), join(state.root, "artifacts")]) rmSync(path, { recursive: true, force: true });
-  // The lease's takeover CLIs are unused here; the release CLI stands in for both.
-  for (const [index, side] of ["baseline", "candidate"].entries()) {
-    const path = join(state.nativeFixture!.buildRoot, side, "takeover-pacer");
-    rmSync(path, { force: true });
-    copyFileSync(join(state.nativeFixture!.buildRoot, side, "release", VERSIONS[index]!, assetFile(hostTarget()!)), path); chmodSync(path, 0o755);
-  }
-  finishOtaBuild(id, { archive, feed: Buffer.from(JSON.stringify(feed)) });
+  rmSync(state.currentApp, { recursive: true, force: true });
+  finishOtaBuild(id);
   const ledger: AppUpdateLedger = { schema: 1, feedPort: Number(url.port), publicKey, archive: archivePath, signature, feedDir, built: [...VERSIONS] };
   writeFileSync(ledgerPath(session), JSON.stringify(ledger, null, 2) + "\n", { mode: 0o600 });
 }
 
 /**
- * The lease coordinates, read without the old updater's ledger validation: under the new
- * updater the bundled CLI registers the service itself, so the ledger never records it.
+ * The lease coordinates, read straight from the record: the bundled CLI registers the service
+ * itself, so the lease never records it.
  */
 export function lease(id: string): { root: string; nonce: string; pacerHome: string; innerPort: number; currentApp: string; serviceLabel: string; phase: string } {
   const session = loadSession(id), record = JSON.parse(readFileSync(join(session.root, "ota", "record.json"), "utf8"));
@@ -163,6 +156,19 @@ export function appEnvironment(id: string, extraPath?: string): Record<string, s
 export function seedOwnedInstall(id: string): void {
   const state = lease(id);
   seedFixtureConsent(state);
+  seedSandboxEnvironment(id);
+  const owner = join(state.pacerHome, "owner.json");
+  if (!existsSync(owner)) writeOwner(state.pacerHome, "desktop", join(state.currentApp, "Contents/Resources/pacer"));
+}
+
+function writeOwner(pacerHome: string, owner: "desktop" | "cli", executable: string): void {
+  const fd = openSync(join(pacerHome, "owner.json"), "wx", 0o600);
+  try { writeFileSync(fd, JSON.stringify({ schema: 1, owner, executable, at: Math.floor(Date.now() / 1000) }) + "\n"); } finally { closeSync(fd); }
+}
+
+/** The keychain stub, the boot-volume logs target and the fixture-first login PATH, without consent or an owner. */
+export function seedSandboxEnvironment(id: string): void {
+  const state = lease(id);
   // The service must find the sandbox keychain stub, never /usr/bin/security.
   const bin = join(dirname(state.root), "app-update", "bin"), stub = join(bin, "security");
   mkdirSync(bin, { recursive: true, mode: 0o700 });
@@ -182,11 +188,42 @@ export function seedOwnedInstall(id: string): void {
   // a resumed agent would then be the real one. The sandbox profile puts the fixture bin first.
   const profile = join(state.pacerHome, ".zprofile");
   if (!existsSync(profile)) writeFileSync(profile, `export PATH='${bin}':"$PATH"\n`, { mode: 0o600 });
-  const owner = join(state.pacerHome, "owner.json");
-  if (!existsSync(owner)) {
-    const fd = openSync(owner, "wx", 0o600);
-    try { writeFileSync(fd, JSON.stringify({ schema: 1, owner: "desktop", executable: join(state.currentApp, "Contents/Resources/pacer"), at: Math.floor(Date.now() / 1000) }) + "\n"); } finally { closeSync(fd); }
-  }
+}
+
+/**
+ * Takeover setup (ADR 0036): a service registered to another executable under the lease's
+ * label. The "other CLI" is a copy of A's bundled CLI outside the bundle, at
+ * `ota/foreign/pacer` (it carries the same compiled lease, so it can only serve this
+ * sandbox). The lease home's terminal command `~/.local/bin/pacer` becomes a second plain
+ * copy, so a takeover has a command to back up. `owner` is the recorded owner: `cli` names
+ * the foreign copy, `none` writes no owner.json. `keep` records the consent's "Keep mine".
+ */
+export async function plantForeignService(id: string, owner: "cli" | "none", keep = false): Promise<string> {
+  const session = loadSession(id), state = lease(id);
+  if (ownPid(session, "desktop")) throw Error("Stop the fixture desktop first");
+  if (existsSync(join(state.pacerHome, "owner.json"))) throw Error("owner.json already exists; plant on a fresh lease home");
+  const bundled = join(state.currentApp, "Contents/Resources/pacer");
+  const foreign = insideSandbox(join(state.root, "foreign", "pacer"), session.root, "the foreign CLI");
+  mkdirSync(dirname(foreign), { recursive: true, mode: 0o700 });
+  if (!existsSync(foreign)) { copyFileSync(bundled, foreign); chmodSync(foreign, 0o755); }
+  const bin = join(state.pacerHome, ".local/bin"), command = join(bin, "pacer");
+  // The lease home's own terminal command, never the user's.
+  assertNotRealInstall(command, "plant a foreign terminal command");
+  assertNotRealInstall(state.pacerHome, "plant a foreign service");
+  mkdirSync(bin, { recursive: true, mode: 0o700 });
+  if (!lstatExists(command)) { copyFileSync(bundled, command); chmodSync(command, 0o755); }
+  // Consent exists (a CLI user who later installed the app); "Keep mine" when asked.
+  const dir = join(state.pacerHome, "Library/Application Support/dev.pacer.desktop.fixture"), consent = join(dir, "consent.json");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!existsSync(consent)) writeFileSync(consent, JSON.stringify({ at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"), path: false, keep }), { mode: 0o600, flag: "wx" });
+  seedSandboxEnvironment(id);
+  if (owner === "cli") writeOwner(state.pacerHome, "cli", foreign);
+  const env = { ...appEnvironment(id), PACER_BIN: foreign };
+  const run = Bun.spawnSync([foreign, "service", "install"], { env, stdout: "pipe", stderr: "pipe", cwd: state.pacerHome });
+  const out = run.stdout.toString() + run.stderr.toString();
+  if (run.exitCode !== 0) throw Error(`foreign service install failed (${run.exitCode}): ${out.slice(-2000)}`);
+  record(session, { kind: "note", surface: "harness", text: `Planted a service registered to ${foreign} (owner ${owner}, keep ${keep})` });
+  return out;
 }
 
 const pidFile = (session: Pick<Session, "root">, name: string) => join(session.root, "app-update", `${name}.pid`);
@@ -206,12 +243,14 @@ export function serveFeed(id: string): number {
 }
 
 /** Launches the installed fixture app with the lease environment. */
-export function launchApp(id: string, extraPath?: string): number {
+export function launchApp(id: string, extraPath?: string, options: { pacerBin?: boolean } = {}): number {
   const session = loadSession(id), state = lease(id);
   const running = ownPid(session, "desktop"); if (running) throw Error(`Fixture desktop ${running} is still running`);
   const logPath = join(session.root, "app-update", `desktop-stdout-${Date.now()}.log`), log = openSync(logPath, "a", 0o600);
   try {
-    const child = Bun.spawn([join(state.currentApp, "Contents/MacOS/pacer")], { env: appEnvironment(id, extraPath), stdin: "ignore", stdout: log, stderr: log, detached: true } as never);
+    // Without PACER_BIN, as a Finder launch: the takeover offer is only made then.
+    const env = appEnvironment(id, extraPath); if (options.pacerBin === false) delete env.PACER_BIN;
+    const child = Bun.spawn([join(state.currentApp, "Contents/MacOS/pacer")], { env, stdin: "ignore", stdout: log, stderr: log, detached: true } as never);
     child.unref(); writeFileSync(pidFile(session, "desktop"), String(child.pid));
     record(session, { kind: "note", surface: "native Desktop", text: `Launched fixture desktop pid ${child.pid}` });
     return child.pid;
@@ -234,7 +273,7 @@ export function stopOwned(id: string): string[] {
 
 /** Puts A back as the installed app (between scenarios); the desktop must not be running. */
 export function resetInstalledApp(id: string): void {
-  // The raw lease record: the OTA ledger check refuses registrations the bundled CLI wrote.
+  // The raw lease record, as `lease` reads it.
   const session = loadSession(id), state = JSON.parse(readFileSync(join(session.root, "ota", "record.json"), "utf8")) as { currentApp: string; sources: { path: string }[] };
   const currentApp = insideSandbox(state.currentApp, session.root, "the installed fixture app");
   if (currentApp !== join(session.root, "ota", "current.app")) throw Error("The lease's installed app is not ota/current.app");

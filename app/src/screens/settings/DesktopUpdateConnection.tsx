@@ -1,8 +1,9 @@
 import { useEffect, useState } from "preact/hooks";
 import { readDesktopUpdateConnection, type DesktopUpdateConnection as Connection } from "../../data/desktop";
 import { desktopConnectionView } from "../../../../src/view-model/updates";
-import { openDesktopTakeover } from "../../data/desktop";
+import { openDesktopTakeover, retryServiceMove } from "../../data/desktop";
 import { Button } from "../../ds/Button";
+import { Disclosure } from "../../ds/Controls";
 import { Stack } from "../../ds/Page";
 import { ErrorMessage } from "../task-shared";
 
@@ -58,12 +59,41 @@ export function DesktopUpdateConnection({ connection, open = openDesktopTakeover
   </Stack>;
 }
 
+/**
+ * A failed move of the service to this app's copy. The app keeps using the current service;
+ * this says why in plain words, keeps the raw error behind a disclosure (UI-12), and offers
+ * Try again unless only a reinstall helps. The text changes only when the failure does, so
+ * the status region is not re-announced on every poll (UI-2).
+ */
+export function ServiceMoveNotice({ connection, retry = retryServiceMove }: { connection: Connection | null; retry?: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+  const move = connection?.serviceMove;
+  if (!move) return null;
+  const again = async () => {
+    setBusy(true);
+    setError(null);
+    try { await retry(); }
+    catch { setError(new Error("pacer couldn't start another try. Quit and reopen pacer to try again.")); }
+    setBusy(false);
+  };
+  return <Stack space="compact">
+    <div role="status">
+      <strong>{move.title}</strong>
+      <p>{move.reason}</p>
+    </div>
+    <Disclosure summary="Technical details"><code className="pc-code-wrap">{move.detail}</code></Disclosure>
+    {!move.reinstall && <div><Button busy={busy} onClick={() => void again()}>Try again</Button></div>}
+    <ErrorMessage error={error}/>
+  </Stack>;
+}
+
 /** Only the service-replacement offer. The rest of the view describes the old updater's handshake. */
 export function ServiceTakeoverOffer({ connection, open = openDesktopTakeover }: { connection: Connection | null; open?: () => Promise<void> }) {
   const view = desktopConnectionView(connection);
   if (!view.takeoverAction) return null;
   return <Stack space="compact">
-    <p role="status">The pacer service was replaced by another build.</p>
+    <p role="status">The pacer service runs another copy of pacer, not this app's.</p>
     <TakeoverButton view={view} open={open}/>
   </Stack>;
 }

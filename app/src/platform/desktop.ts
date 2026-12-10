@@ -24,6 +24,7 @@ export function createDesktopPlatform(host: PlatformHost): Platform {
     readDesktopVersion: () => native.readDesktopVersion(captured),
     readDesktopUpdateConnection: () => native.readDesktopUpdateConnection(captured),
     openDesktopTakeover: () => native.openDesktopTakeover(captured),
+    retryServiceMove: () => native.retryServiceMove(captured),
     readAppUpdate: () => native.readAppUpdate(captured),
     runAppUpdate: command => native.runAppUpdate(command, captured),
     configureAppUpdate: settings => native.configureAppUpdate(settings, captured),

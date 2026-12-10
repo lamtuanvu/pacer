@@ -623,6 +623,7 @@ main:has(section:not([hidden])) h1 { font-size: var(--type-display-size); line-h
 .consent-row input:disabled + label { cursor: default; color: var(--ink-muted); }
 .consent-row input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 code, pre { font: var(--type-code-size)/var(--type-code-line) var(--font-mono); }
+.error-details code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: var(--space-2); }
 pre { padding: var(--space-3); background: var(--surface-card); border: 1px solid var(--line); border-radius: var(--radius-md); overflow-x: auto; }
 .path { display: block; overflow-x: auto; white-space: nowrap; }
 /* Long paths and labels break only at the separators the shell marks with <wbr>;
