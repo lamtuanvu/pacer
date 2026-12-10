@@ -20,6 +20,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - Design canvas: an unreadable `canvas.json` no longer claims a last good version that doesn't exist, and says checks can't run and the file needs fixing.
 - Plugin tools: one plugin runs at most two tool or command calls at once, so a plugin whose calls hang no longer holds up every other plugin's tools and `pacer x` until they time out.
 - Plugin tools: a tool's description reaches agents as one marked line, without line breaks or control characters, and `pacer x` names the plugin in an error the plugin returned instead of printing it as pacer's.
+- Plugin tools: a planner session's MCP server waits up to 3 seconds for a busy service when it lists plugin tools, instead of listing none after 300 ms for the rest of the session.
 
 
 ## [0.25.0] - 2026-12-10

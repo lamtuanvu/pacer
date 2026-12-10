@@ -127,6 +127,29 @@ test("an executor's MCP server calls tools with its grant, and errors are marked
   });
 });
 
+test("a service slow to answer its health check still lists its plugin tools", optedIn([EXAMPLE], async () => {
+  // Forwards to the service, but answers /health only after `delay` ms; an ordinary client's probe gives up at 300 ms.
+  let delay = 0;
+  const slow = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (url.pathname === "/health") await Bun.sleep(delay);
+      const headers = new Headers(request.headers);
+      headers.delete("host");
+      const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
+      const answer = await fetch(`${s.origin}${url.pathname}${url.search}`, { method: request.method, headers, body });
+      return new Response(answer.body, { status: answer.status, headers: answer.headers });
+    },
+  });
+  try {
+    for (const wait of [0, 600]) {
+      delay = wait;
+      await mcp(as({ PACER_PORT: String(slow.port) }), async client => expect((await pluginTools(client)).length).toBe(3));
+    }
+  } finally { slow.stop(true); }
+}));
+
 test("an orchestrator, an ungranted executor and a session without a service get pacer's own tools only", async () => {
   await setPlannerTools(s.ctx, EXAMPLE, true);
   try {
