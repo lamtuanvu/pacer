@@ -1,0 +1,36 @@
+[package]
+name = "pacer-exec"
+version = "0.0.0"
+description = "Process layer: the gated attempt wrapper, protocol journal, control socket, env builder, kill and orphan primitives, limit and broken text rules, and the AgentDriver trait."
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# The scripted fake driver and the test binary. Never part of a release build.
+test-seams = []
+
+[dependencies]
+pacer-foundation = { path = "../foundation" }
+pacer-hooks = { path = "../hooks" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+nix = { version = "0.31", features = ["signal", "process", "fs", "user", "socket", "poll"] }
+sha2 = "0.10"
+hex = "0.4"
+regex = "1"
+jiff = "0.2.38"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "pacer-exec-testbin"
+path = "src/bin/testbin.rs"
+required-features = ["test-seams"]
+
+[lints]
+workspace = true
