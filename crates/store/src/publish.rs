@@ -26,7 +26,7 @@ pub fn publish(ctx: &Ctx, events: &[Value]) -> PublishReport {
 /// reported like any other persistence failure (the pump stages its publication receipt here).
 pub type BeforeAppend<'a> = &'a dyn Fn(&[Value]) -> io::Result<()>;
 
-type Hook = Box<dyn Fn() + Send + Sync>;
+type Hook = std::sync::Arc<dyn Fn() + Send + Sync>;
 static HOOKS: std::sync::Mutex<Vec<Hook>> = std::sync::Mutex::new(Vec::new());
 
 /// Process-local wake-up after a successful publish (the TypeScript `subscribeOutbox`). Readers
@@ -35,12 +35,14 @@ pub fn on_publish(hook: impl Fn() + Send + Sync + 'static) {
     HOOKS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push(Box::new(hook));
+        .push(std::sync::Arc::new(hook));
 }
 
 /// Wakes the process-local readers. The pump calls it after a recovery replay too.
 pub fn notify_published() {
-    for hook in HOOKS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+    // Snapshot under the lock, call after releasing it: a hook may publish or add a hook.
+    let hooks: Vec<Hook> = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for hook in hooks {
         hook();
     }
 }
@@ -49,6 +51,16 @@ pub fn publish_with(
     ctx: &Ctx,
     events: &[Value],
     before_append: Option<BeforeAppend<'_>>,
+) -> PublishReport {
+    publish_with_hooks(ctx, events, before_append, None)
+}
+
+/// `after_append` runs between the append and the `latest.json` write (a crash-test seam).
+pub fn publish_with_hooks(
+    ctx: &Ctx,
+    events: &[Value],
+    before_append: Option<BeforeAppend<'_>>,
+    after_append: Option<BeforeAppend<'_>>,
 ) -> PublishReport {
     let mut report = PublishReport::default();
     let options = LockOptions {
@@ -79,6 +91,9 @@ pub fn publish_with(
                 before(&entries)?;
             }
             append_outbox_for_publish(ctx, &entries)?;
+            if let Some(after) = after_append {
+                after(&entries)?;
+            }
             write_latest(ctx, &snapshot)?;
             rotate_outbox(ctx)?;
         }

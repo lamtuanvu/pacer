@@ -70,11 +70,10 @@ impl PumpInputs for ServeInputs {
     fn no_progress_s(&self, ctx: &Ctx) -> f64 {
         let strategy = pacer_config::strategy::load_strategy(&ctx.pacer_home).ok();
         let execution = strategy.as_ref().map(|s| &s["execution"]);
-        let minutes = |key: &str| execution.and_then(|e| e[key].as_f64());
-        match minutes("no_progress_min") {
-            Some(n) => n * 60.0,
-            None => (minutes("idle_after_min").unwrap_or(10.0) * 60.0 + 60.0).max(1800.0),
-        }
+        // As in TypeScript, no key means no stall detection (zero disables it).
+        execution
+            .and_then(|e| e["no_progress_min"].as_f64())
+            .map_or(0.0, |minutes| minutes * 60.0)
     }
     fn attention(&self, ctx: &Ctx, view: &PassView<'_>) -> Vec<Value> {
         self.snapshot_for(ctx, view.status)

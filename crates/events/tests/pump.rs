@@ -307,3 +307,65 @@ fn entity_rows_publish_on_change_and_removals_come_first() {
     assert_eq!(entities[0]["data"]["removed"], true);
     assert_eq!(entities[1]["data"]["kind"], "counts");
 }
+
+fn quiet_running(id: &str) -> Value {
+    let mut quiet = task(id, "running", 1000.0);
+    quiet["attemptStartedAt"] = json!(1000.0);
+    quiet["progress"] =
+        json!({"phase":"idle","lastOutputAt":1000.0,"files":0,"commits":0,"logBytes":5});
+    quiet
+}
+
+#[test]
+fn a_liveness_stalled_item_still_interrupts_at_the_default_level() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    insert(home, &quiet_running(A), 1000.0);
+    let inputs = Arc::new(Inputs::with_status(status("normal")));
+    *inputs.no_progress.lock().unwrap() = 120.0;
+    // The read model raised the same id from liveness, at the level `all`.
+    inputs.items.lock().unwrap().push(json!({
+        "id": format!("stalled:{A}"), "kind": "stalled", "severity": "blocked", "repo": null,
+        "title": "t", "detail": "No progress", "raisedAt": 1000.0, "since": 1000.0,
+        "actions": [], "notify": "all", "taskId": A,
+    }));
+    let (pump, notifier) = pump(inputs);
+    pump.tick(&ctx(home, 1200.0), POLL).unwrap();
+    let messages = notifier.messages();
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].key.starts_with(&format!("stalled:{A}")));
+}
+
+#[test]
+fn without_a_no_progress_threshold_nothing_is_stalled() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    insert(home, &quiet_running(A), 1000.0);
+    let inputs = Arc::new(Inputs::with_status(status("normal")));
+    *inputs.no_progress.lock().unwrap() = 0.0;
+    let (pump, notifier) = pump(inputs);
+    let events = pump.tick(&ctx(home, 100_000.0), POLL).unwrap();
+    let task = events.iter().find(|e| e["type"] == "task").unwrap();
+    assert_ne!(task["data"]["progress"]["phase"], "stalled");
+    assert!(notifier.messages().is_empty());
+}
+
+#[test]
+fn a_checkpoint_drops_session_rows_left_by_the_typescript_pump() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    insert(home, &task(A, "running", 1000.0), 1000.0);
+    let (pump, _) = pump(Arc::new(Inputs::with_status(status("normal"))));
+    pump.tick(&ctx(home, 1010.0), POLL).unwrap();
+    let mut store = pacer_store::TaskStore::open(home).unwrap();
+    let db = store.connection().unwrap();
+    db.execute("INSERT INTO pump_session(task_id) VALUES(?)", [A])
+        .unwrap();
+    // A change to the task selects it again; its checkpoint drops the row.
+    update(home, A, 1020.0, |t| t["title"] = json!("renamed"));
+    pump.tick(&ctx(home, 1022.0), POLL).unwrap();
+    let rows: i64 = db
+        .query_row("SELECT COUNT(*) FROM pump_session", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+}

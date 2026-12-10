@@ -25,7 +25,7 @@ pub use outbox::{append_outbox, read_latest, read_outbox_since, reduce};
 pub use owner::{ChangeNotifier, StoreOwner};
 pub use publish::{
     BeforeAppend, PublishReport, notify_published, on_publish, publish, publish_config_change,
-    publish_with,
+    publish_with, publish_with_hooks,
 };
 pub use record::{TaskRecord, TaskState};
 pub use retention::{PruneResult, PrunedTask};

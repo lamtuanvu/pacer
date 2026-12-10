@@ -16,7 +16,9 @@ use crate::{
 };
 use notifier::Notifier;
 use pacer_foundation::{Ctx, fsutil};
-use pacer_store::{PublishReport, TaskStore, publish, publish_with, read_latest, rotate_activity};
+use pacer_store::{
+    PublishReport, TaskStore, publish, publish_with_hooks, read_latest, rotate_activity,
+};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -346,7 +348,11 @@ impl Pump {
                 seam(ctx, "after_prepare");
                 Ok(())
             };
-            let report = publish_with(ctx, &out, Some(&before));
+            let mid = |_: &[Value]| {
+                seam(ctx, "before_latest");
+                Ok(())
+            };
+            let report = publish_with_hooks(ctx, &out, Some(&before), Some(&mid));
             seam(ctx, "after_append");
             Some(report)
         };
@@ -384,6 +390,9 @@ impl Pump {
                 } else {
                     changes.last_seq.unwrap_or(changes.head)
                 };
+                // The Rust pump has no session source: every processed task drops its row, so
+                // rows left by the TypeScript pump stop keeping settled tasks active.
+                ledger::write_sessions(db, &[], &ids)?;
                 if cursor != Some(next_cursor) {
                     ledger::write_cursor(db, next_cursor)?;
                 }
@@ -417,7 +426,10 @@ impl Pump {
             let mut items = self.inputs.attention(ctx, &first_view);
             // FIX13: a stalled delegated task raises an item that interrupts at the default level.
             for (id, since) in &stalls {
-                if items.iter().any(|i| i["id"] == format!("stalled:{id}")) {
+                let key = format!("stalled:{id}");
+                // A liveness item with the same id stays, but FIX13 still interrupts.
+                if let Some(existing) = items.iter_mut().find(|i| i["id"] == key.as_str()) {
+                    existing["notify"] = json!("important");
                     continue;
                 }
                 if let Some(task) = all.iter().find(|t| t["id"] == id.as_str()) {
@@ -501,9 +513,10 @@ impl Pump {
     }
 }
 
-/// `PACER_TEST_SEAM_PUMP=after_prepare|after_append` kills the service once, at that point of a
-/// publication: after the receipt is staged but before the lines are appended, or after the
-/// append but before the checkpoint. A marker file stops it from firing again after a restart.
+/// `PACER_TEST_SEAM_PUMP=after_prepare|before_latest|after_append` kills the service once, at that
+/// point of a publication: after the receipt is staged but before the lines are appended, after
+/// the lines are appended but before `latest.json` is written, or after the publish but before
+/// the checkpoint. A marker file stops it from firing again after a restart.
 #[cfg(feature = "test-seams")]
 fn seam(ctx: &Ctx, at: &str) {
     if ctx.env.get("PACER_TEST_SEAM_PUMP").map(String::as_str) != Some(at) {
@@ -514,6 +527,10 @@ fn seam(ctx: &Ctx, at: &str) {
         return;
     }
     let _ = rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::KILL);
+    // SIGKILL is not instant for the calling thread: never go on to the next step.
+    loop {
+        std::thread::park();
+    }
 }
 
 #[cfg(not(feature = "test-seams"))]

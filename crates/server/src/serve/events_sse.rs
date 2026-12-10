@@ -137,6 +137,10 @@ pub async fn stream(
                     pending.push(frame.to_owned());
                     continue;
                 }
+                // Registered before the poll so a publish during the poll still wakes the wait.
+                let woken = wake();
+                let mut notified = Box::pin(woken.notified());
+                notified.as_mut().enable();
                 let ctx_for_poll = ctx.clone();
                 let store_for_poll = store.clone();
                 let mut cursor_for_poll = cursor;
@@ -164,10 +168,9 @@ pub async fn stream(
                 if cursor.is_closed() {
                     return None;
                 }
-                let woken = wake();
                 tokio::select! {
                     () = tokio::time::sleep(tail) => {}
-                    () = woken.notified() => {}
+                    () = &mut notified => {}
                 }
             }
         },

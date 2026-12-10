@@ -41,9 +41,9 @@ pub trait PumpInputs: Send + Sync {
     fn title(&self, task: &Value) -> String;
     /// `taskAccountModel`.
     fn account_model(&self, task: &Value) -> (Option<String>, Option<String>);
-    /// `execution.no_progress_min` in seconds.
+    /// `execution.no_progress_min` in seconds; zero when unset, which disables stall detection.
     fn no_progress_s(&self, _ctx: &Ctx) -> f64 {
-        1800.0
+        0.0
     }
     /// Attention items, as the read model derives them. The pump adds the stalled items.
     fn attention(&self, _ctx: &Ctx, _view: &PassView<'_>) -> Vec<Value> {

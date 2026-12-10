@@ -264,6 +264,19 @@ mod seams {
         })
     }
 
+    /// The dead service may hold the shared `link` lock (stale only after 120 s, as in
+    /// TypeScript); age it instead of waiting.
+    fn age_link_lock(sb: &Sandbox) {
+        let Ok(lock) = fs::OpenOptions::new()
+            .write(true)
+            .open(sb.pacer_home().join("orca/link.lock"))
+        else {
+            return;
+        };
+        lock.set_modified(std::time::SystemTime::now() - Duration::from_secs(600))
+            .unwrap();
+    }
+
     fn repaired(sb: &Sandbox, service: &Service) {
         let home = sb.pacer_home();
         assert!(
@@ -302,6 +315,34 @@ mod seams {
         assert_eq!(&after[..before.len()], &before[..]);
     }
 
+    /// K5: the service dies after the lines were appended but before `latest.json` was
+    /// written. Recovery repairs `latest`, writes the ledger rows and leaves one task line.
+    #[test]
+    fn k5_killed_between_the_append_and_latest_repairs_without_a_second_task_line() {
+        let mut sb = off();
+        sb.set_env("PACER_TEST_SEAM_PUMP", "before_latest");
+        seed(&sb, &task(&sb, A, "running", now() - 100.0));
+        let mut first = sb.serve();
+        assert!(dead(&mut first, &sb), "the seam did not fire");
+        let home = sb.pacer_home();
+        assert!(home.join("link/pump-publish.json").exists());
+        let lines = |sb: &Sandbox| {
+            fs::read_to_string(sb.pacer_home().join("link/outbox.jsonl"))
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| l.contains("\"type\":\"task\"") && l.contains(A))
+                .count()
+        };
+        assert_eq!(lines(&sb), 1);
+        age_link_lock(&sb);
+        let second = sb.serve();
+        repaired(&sb, &second);
+        // A recovery that only deleted the receipt would leave the ledger without the task and
+        // publish it again.
+        std::thread::sleep(Duration::from_secs(3));
+        assert_eq!(lines(&sb), 1, "the task event was published twice");
+    }
+
     /// K5: the service dies after the receipt but before anything was appended.
     #[test]
     fn k5_killed_before_the_append_replays_the_batch_exactly_once() {
@@ -317,15 +358,7 @@ mod seams {
             !text.contains("\"type\":\"budget\""),
             "the batch was appended before the seam"
         );
-        // The dead service held the shared `link` lock (stale only after 120 s, as in
-        // TypeScript); age it instead of waiting.
-        let lock = fs::OpenOptions::new()
-            .write(true)
-            .open(sb.pacer_home().join("orca/link.lock"))
-            .unwrap();
-        lock.set_modified(std::time::SystemTime::now() - Duration::from_secs(600))
-            .unwrap();
-        drop(lock);
+        age_link_lock(&sb);
         let second = sb.serve();
         repaired(&sb, &second);
         let tasks = fs::read_to_string(sb.pacer_home().join("link/outbox.jsonl"))
