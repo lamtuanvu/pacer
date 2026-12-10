@@ -15,6 +15,7 @@ test-seams = []
 [dependencies]
 pacer-foundation = { path = "../foundation" }
 pacer-hooks = { path = "../hooks" }
+pacer-js-json = { path = "../js-json" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

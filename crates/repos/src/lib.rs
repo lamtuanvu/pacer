@@ -10,14 +10,31 @@ mod identity;
 mod probe;
 mod read;
 mod remove;
+mod run;
 #[cfg(test)]
 mod tests;
+mod worktree;
+mod worktree_base;
+mod worktree_placement;
+#[cfg(test)]
+mod worktree_tests;
 
 pub use branches::read_branches;
 pub use git::{git_read_unmarked, git_read_within};
 pub use identity::{add_repo, canonical, register_repo, resolve_repo_read_only};
 pub use probe::{Probe, cached_canonical, cached_path, mark_unreachable, schedule_refresh};
 pub use remove::{remove_needs_core, remove_repo};
+pub use run::{RunOut, run};
+pub use worktree::{
+    RepoInfo, Restored, TaskWorktree, create_task_worktree, remove_task_worktree,
+    restore_task_worktree, task_worktree_path, task_worktrees_dir, worktree_dirty,
+    worktree_unchanged,
+};
+pub use worktree_base::{BaseBrief, ResolvedBase, WorktreeBase, resolve_worktree_base};
+pub use worktree_placement::{
+    Mode, Placement, PlacementTask, Requested, WorktreeMode, placement_refusal, resolve_placement,
+    reuse_worktree_placement,
+};
 
 use pacer_foundation::{
     Ctx,
