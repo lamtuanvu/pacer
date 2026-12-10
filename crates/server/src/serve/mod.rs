@@ -273,13 +273,38 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         return capture_routes::handle(req, &ctx).await;
     }
     // The core remains authoritative for task grants and scoped work sessions.
+    // A work grant calls plugin tools through the front door itself when the TypeScript core
+    // is off: the registry that checks the grant lives here. Every other scoped credential
+    // stays with the core.
+    let plugin_grant_call = auth == auth::AuthKind::Task
+        && pacer_foundation::core_off::is_off()
+        && req
+            .uri()
+            .path()
+            .strip_prefix("/v3/ops/")
+            .is_some_and(crate::native::plugins::is_tool_op);
     if !state.scoped_work
-        && auth != auth::AuthKind::Task
+        && (auth != auth::AuthKind::Task || plugin_grant_call)
         && req.method() == axum::http::Method::POST
         && let Some(name) = req.uri().path().strip_prefix("/v3/ops/")
         && let Some(op) = state.registry.get(name)
     {
-        let ctx = if crate::native::msg_ops::is_msg_caller_op(op.name) {
+        let mut ctx = ctx;
+        if crate::native::plugins::is_tool_op(op.name) {
+            // Who calls is decided here, from the transport, never from the request body or
+            // the service's own environment.
+            ctx.env.remove(pacer_plugin_registry::BEARER_ENV);
+            if auth == auth::AuthKind::Task
+                && let Some(bearer) = header_value(req.headers(), "authorization")
+                    .and_then(|v| v.strip_prefix("Bearer ").map(str::to_owned))
+            {
+                ctx.env
+                    .insert(pacer_plugin_registry::BEARER_ENV.into(), bearer);
+            }
+        }
+        let ctx = if crate::native::msg_ops::is_msg_caller_op(op.name)
+            || crate::native::plugins::is_tool_op(op.name)
+        {
             let human_session = auth == auth::AuthKind::Bearer
                 && header_value(req.headers(), "x-pacer-session").is_some_and(|session| {
                     session.len() == 64

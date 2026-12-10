@@ -2154,19 +2154,25 @@ name = "pacer-plugin-registry"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "libc",
  "nix 0.31.3",
  "pacer-exec",
  "pacer-foundation",
+ "pacer-messaging-ops",
  "pacer-plugin-capabilities",
  "pacer-plugin-host",
  "pacer-plugin-ops",
  "pacer-plugin-protocol",
  "pacer-plugin-runtime",
  "pacer-store",
+ "rusqlite",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "unicode-normalization",
+ "uuid",
 ]
 
 [[package]]

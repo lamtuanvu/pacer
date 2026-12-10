@@ -8,6 +8,6 @@ pub mod mutations;
 mod private;
 pub mod public;
 pub mod settings;
-mod tool_consent;
+pub mod tool_consent;
 pub mod ui;
 pub use config::read_config as public_config;

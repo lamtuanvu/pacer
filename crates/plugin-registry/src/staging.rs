@@ -8,6 +8,10 @@
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 /// Most bytes in one piece.
 pub const CHUNK: usize = 256 * 1024;
@@ -33,11 +37,73 @@ impl StagingError {
     }
 }
 
+/// Most bytes all calls of one host may hold staged at once (S2.12 review N3: each call may
+/// stage 16 MiB, so many concurrent plugin calls could otherwise take that many times over).
+pub const HOST_BUDGET: usize = 64 * 1024 * 1024;
+
+/// What the staged results of every call of a host may hold in all. A piece that would pass
+/// it is refused; the bytes come back when the call's staging ends.
+#[derive(Debug)]
+pub struct StagingBudget {
+    used: AtomicUsize,
+    limit: usize,
+}
+
+impl StagingBudget {
+    pub fn new(limit: usize) -> Arc<Self> {
+        Arc::new(Self {
+            used: AtomicUsize::new(0),
+            limit,
+        })
+    }
+
+    /// Take `bytes` from the budget; false when that would pass the limit.
+    pub fn try_reserve_bytes(&self, bytes: usize) -> bool {
+        self.reserve(bytes)
+    }
+
+    /// Give `bytes` back.
+    pub fn release_bytes(&self, bytes: usize) {
+        self.release(bytes);
+    }
+
+    fn reserve(&self, bytes: usize) -> bool {
+        self.used
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                used.checked_add(bytes).filter(|total| *total <= self.limit)
+            })
+            .is_ok()
+    }
+
+    fn release(&self, bytes: usize) {
+        let _ = self
+            .used
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                Some(used.saturating_sub(bytes))
+            });
+    }
+
+    /// Bytes held now.
+    pub fn used(&self) -> usize {
+        self.used.load(Ordering::Acquire)
+    }
+}
+
 #[derive(Default)]
 pub struct ResultStaging {
     bytes: Vec<u8>,
     started: bool,
     finished: bool,
+    budget: Option<Arc<StagingBudget>>,
+    reserved: usize,
+}
+
+impl Drop for ResultStaging {
+    fn drop(&mut self) {
+        if let Some(budget) = &self.budget {
+            budget.release(self.reserved);
+        }
+    }
 }
 
 /// The base64 alphabet and padding only, in whole quads (the schema's pattern).
@@ -54,6 +120,17 @@ fn canonical_base64(text: &str) -> bool {
 }
 
 impl ResultStaging {
+    /// Staging that draws its bytes from a host-wide budget.
+    pub fn with_budget(budget: Arc<StagingBudget>) -> Self {
+        Self {
+            bytes: Vec::new(),
+            started: false,
+            finished: false,
+            budget: Some(budget),
+            reserved: 0,
+        }
+    }
+
     /// Whether a piece has arrived (a plain result is then refused).
     pub fn started(&self) -> bool {
         self.started
@@ -102,6 +179,14 @@ impl ResultStaging {
         if piece.is_empty() || piece.len() > CHUNK || self.bytes.len() + piece.len() > MAX_RESULT {
             return Err(StagingError::Invalid("result exceeds 16 MiB limit"));
         }
+        if let Some(budget) = &self.budget {
+            if !budget.reserve(piece.len()) {
+                return Err(StagingError::Invalid(
+                    "too many chunked results are in flight",
+                ));
+            }
+            self.reserved += piece.len();
+        }
         self.bytes.extend_from_slice(&piece);
         Ok(self.bytes.len())
     }
@@ -131,6 +216,9 @@ impl ResultStaging {
             ));
         }
         let bytes = std::mem::take(&mut self.bytes);
+        if let Some(budget) = &self.budget {
+            budget.release(std::mem::take(&mut self.reserved));
+        }
         serde_json::from_slice(&bytes)
             .map_err(|_| StagingError::Invalid("staged result is not complete valid JSON"))
     }
@@ -204,6 +292,25 @@ mod tests {
         assert!(s.finish(5).is_err(), "truncated JSON");
         let mut s = ResultStaging::default();
         assert!(s.finish(0).is_err(), "nothing staged");
+    }
+
+    #[test]
+    fn the_host_budget_is_shared_and_comes_back() {
+        let budget = StagingBudget::new(300_000);
+        let piece = b64(&vec![b' '; 200_000]);
+        let mut a = ResultStaging::with_budget(budget.clone());
+        let mut b = ResultStaging::with_budget(budget.clone());
+        a.stage(0, &piece).unwrap();
+        assert_eq!(
+            b.stage(0, &piece).unwrap_err(),
+            StagingError::Invalid("too many chunked results are in flight")
+        );
+        assert_eq!(budget.used(), 200_000);
+        drop(a);
+        assert_eq!(budget.used(), 0, "a dropped call returns its bytes");
+        b.stage(0, &piece).unwrap();
+        let _ = b.finish(200_000);
+        assert_eq!(budget.used(), 0, "a finished call returns its bytes");
     }
 
     #[test]

@@ -98,6 +98,13 @@ enum Caller {
     Forward,
 }
 
+/// Whether the request came from the person: the app (cookie) or a local session they hold,
+/// and not from a planner session, an executor or an unknown local program. The plugin
+/// operations use it to tell `user` from `planner`.
+pub fn is_human_caller(ctx: &Ctx) -> bool {
+    matches!(caller(ctx, None), Ok(Caller::Id(id)) if id == "human")
+}
+
 pub fn current_dir() -> Option<String> {
     std::env::current_dir()
         .ok()

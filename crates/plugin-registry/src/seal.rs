@@ -11,6 +11,7 @@
 //! Capabilities that outside plugins no longer have (run, remote, worktree, orca, duplex,
 //! hosts, bundle and the assistant's tools) cannot be issued at all.
 
+use crate::{tree::TreeGrant, usage_state::StateStore};
 use pacer_plugin_host::{CallResources, valid_path, valid_reference};
 use std::{
     collections::HashMap,
@@ -65,6 +66,10 @@ pub struct CallSeal {
     /// request may carry one as a bearer (`authorization.secretRef`) or a command may take
     /// one in its environment; the plugin never reads the value.
     pub credentials: HashMap<String, String>,
+    /// Directory trees (`fs.tree`): an executor's own task folder, issued by the host.
+    pub trees: Vec<TreeGrant>,
+    /// Usage state stores (`usage.state`): fixed by the host's own usage reader.
+    pub stores: Vec<StateStore>,
 }
 
 impl fmt::Debug for CallSeal {
@@ -75,6 +80,14 @@ impl fmt::Debug for CallSeal {
             .field("resources", &self.resources)
             .field("write_root", &self.write_root)
             .field("credentials", &self.credentials.keys().collect::<Vec<_>>())
+            .field(
+                "trees",
+                &self.trees.iter().map(|t| &t.name).collect::<Vec<_>>(),
+            )
+            .field(
+                "stores",
+                &self.stores.iter().map(|s| &s.id).collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -143,6 +156,11 @@ impl CallSeal {
             || !r.secret_aliases.is_empty()
         {
             return Err("hosts, worktrees, Orca, executor claims and secret aliases cannot be issued to an outside plugin".into());
+        }
+        if self.trees.len() > crate::tree::MAX_TREES
+            || self.stores.len() > crate::usage_state::MAX_STORES
+        {
+            return Err("too many issued trees or stores".into());
         }
         if r.reads.len() > MAX_READS || r.writes.len() > MAX_WRITES {
             return Err("too many issued reads or writes".into());
@@ -309,6 +327,40 @@ impl Sealer for FileSealer {
             resources,
             write_root: value["writeRoot"].as_str().map(PathBuf::from),
             credentials,
+            trees: value["trees"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|t| {
+                    Some(TreeGrant {
+                        name: t["name"].as_str()?.to_owned(),
+                        path: PathBuf::from(t["path"].as_str()?),
+                        mode: if t["mode"] == "read-write" {
+                            crate::tree::TreeMode::ReadWrite
+                        } else {
+                            crate::tree::TreeMode::Read
+                        },
+                    })
+                })
+                .collect(),
+            stores: value["stores"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| {
+                    Some(StateStore {
+                        id: s["id"].as_str()?.to_owned(),
+                        path: PathBuf::from(s["path"].as_str()?),
+                        kind: if s["kind"] == "cursors" {
+                            crate::usage_state::StoreKind::Cursors
+                        } else {
+                            crate::usage_state::StoreKind::Cache
+                        },
+                        version: s["version"].as_u64().map(|v| v as u32),
+                        root: s["root"].as_str().map(PathBuf::from),
+                    })
+                })
+                .collect(),
         }
     }
 }

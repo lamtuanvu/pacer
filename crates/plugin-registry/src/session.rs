@@ -17,7 +17,9 @@ use crate::{
     error::CallError,
     host::HostConfig,
     seal::{CallSeal, Caller},
-    staging::ResultStaging,
+    staging::{ResultStaging, StagingBudget},
+    tree::TreeBroker,
+    usage_state::UsageState,
 };
 use pacer_foundation::Ctx;
 use pacer_plugin_capabilities::{CapabilityBroker, CapabilityEffect, NativeHttp, NativeProcess};
@@ -108,6 +110,8 @@ pub struct Opening<'a> {
     pub config: Value,
     pub seal: CallSeal,
     pub deadline: Instant,
+    /// The host-wide staging budget every call draws its chunked results from.
+    pub budget: std::sync::Arc<StagingBudget>,
 }
 
 pub struct Session {
@@ -119,6 +123,10 @@ pub struct Session {
     chunked: bool,
     staging: ResultStaging,
     recorded: usize,
+    declared: Vec<String>,
+    granted: Vec<String>,
+    trees: Option<TreeBroker>,
+    state: Option<UsageState>,
 }
 
 fn rpc(code: &str, message: impl Into<String>) -> Value {
@@ -144,6 +152,14 @@ fn identity_refusal(why: &str) -> bool {
         || matches!(why, "expected file identity changed")
 }
 
+/// The native read errors that mean the file changed under a range read.
+fn range_conflict(why: &str) -> bool {
+    matches!(
+        why,
+        "expected file identity changed" | "read contents changed" | "read changed"
+    )
+}
+
 fn bindings(credentials: &HashMap<String, String>) -> Result<CredentialBindings, BrokerError> {
     let mut out = CredentialBindings::default();
     for (reference, value) in credentials {
@@ -167,8 +183,32 @@ impl Session {
             config,
             seal,
             deadline,
+            budget,
         } = input;
         seal.validate()?;
+        let declared: Vec<String> = manifest
+            .wire
+            .capabilities
+            .iter()
+            .map(|c| c.name.to_string())
+            .collect();
+        let trees = if seal.trees.is_empty() {
+            None
+        } else {
+            Some(
+                TreeBroker::prepare(&cfg.home, &cfg.pacer_home, &seal.trees, deadline)
+                    .map_err(|e| e.message)?,
+            )
+        };
+        let state = if seal.stores.is_empty() {
+            None
+        } else {
+            Some(
+                UsageState::prepare(&cfg.pacer_home, &seal.stores, budget.clone(), deadline)
+                    .map_err(|e| e.message)?,
+            )
+        };
+        let granted_names = granted.clone();
         let mut resources = seal.resources.clone();
         // The seal pins executables by absolute path; the plugin names them bare.
         let mut selected = HashMap::new();
@@ -182,7 +222,8 @@ impl Session {
             selected.insert(name.clone(), exe);
             command.argv[0] = name;
         }
-        // TS parity: only `usage.read` (and planner results, S2.13) may come back chunked.
+        // TS parity: only `usage.read` may come back chunked. Outside plugins never return
+        // planner results, so nothing else is offered.
         let chunked = method == "usage.read" && features.iter().any(|f| f == "chunkedResults");
         let authority = CallAuthority::new(resources.clone(), granted, deadline);
         let mut broker = CapabilityBroker::new(manifest, authority, features);
@@ -232,8 +273,12 @@ impl Session {
             plugin: plugin.to_owned(),
             caller: seal.caller,
             chunked,
-            staging: ResultStaging::default(),
+            staging: ResultStaging::with_budget(budget),
             recorded: 0,
+            declared,
+            granted: granted_names,
+            trees,
+            state,
         })
     }
 
@@ -277,6 +322,11 @@ impl Session {
                 .stage_params(&params)
                 .map_err(|e| rpc("invalid_input", e.message()));
         }
+        if method.starts_with("capability.fs.tree.")
+            || method.starts_with("capability.usage.state.")
+        {
+            return self.scoped(method, &params).await;
+        }
         if !BROKERED.contains(&method) {
             self.record(method, "not available to outside plugins")
                 .await;
@@ -293,6 +343,13 @@ impl Session {
                     BrokerError::Authority(_) => ("capability_denied", true),
                     // A file that is not what was issued (a link, a swap, a vanished root) is
                     // a refusal, and recorded, as in TS.
+                    // A usage reader that reads a file in ranges retries on `conflict`: a file
+                    // that is no longer the one it was shown is that, not a denial (TS parity).
+                    BrokerError::Invalid(why)
+                        if method == "capability.fs.readRange" && range_conflict(why) =>
+                    {
+                        ("conflict", false)
+                    }
                     BrokerError::Invalid(why) if identity_refusal(why) => {
                         ("capability_denied", true)
                     }
@@ -305,6 +362,74 @@ impl Session {
                     self.record(method, &error.to_string()).await;
                 }
                 Err(rpc(code, error.to_string()))
+            }
+        }
+    }
+
+    /// `fs.tree` and `usage.state`: declared, granted, issued to this call, then answered.
+    async fn scoped(&mut self, method: &str, params: &Value) -> Result<Value, Value> {
+        let capability = if method.starts_with("capability.fs.tree.") {
+            "fs.tree"
+        } else {
+            "usage.state"
+        };
+        let known = match capability {
+            "fs.tree" => matches!(
+                method,
+                "capability.fs.tree.roots"
+                    | "capability.fs.tree.list"
+                    | "capability.fs.tree.read"
+                    | "capability.fs.tree.write"
+            ),
+            _ => matches!(
+                method,
+                "capability.usage.state.begin"
+                    | "capability.usage.state.readChunk"
+                    | "capability.usage.state.stageChunk"
+                    | "capability.usage.state.commit"
+                    | "capability.usage.state.release"
+            ),
+        };
+        let allowed = known
+            && self.declared.iter().any(|d| d == capability)
+            && self.granted.iter().any(|g| g == capability);
+        if !allowed {
+            self.record(method, "not declared, granted or known").await;
+            return Err(rpc(
+                "capability_denied",
+                format!("capability is not granted: {}", printable(method)),
+            ));
+        }
+        let outcome: Result<Value, (&str, String, bool)> = if capability == "fs.tree" {
+            match &self.trees {
+                None => Err((
+                    "capability_denied",
+                    "no directory was granted to this call".into(),
+                    true,
+                )),
+                Some(broker) => broker
+                    .answer(method, params)
+                    .map_err(|e| (e.code, e.message, e.code == "capability_denied")),
+            }
+        } else {
+            match &mut self.state {
+                None => Err((
+                    "capability_denied",
+                    "usage state was not issued for this call".into(),
+                    true,
+                )),
+                Some(state) => state
+                    .answer(method.trim_start_matches("capability.usage.state."), params)
+                    .map_err(|e| (e.code, e.message, e.code == "capability_denied")),
+            }
+        };
+        match outcome {
+            Ok(value) => Ok(value),
+            Err((code, message, record)) => {
+                if record {
+                    self.record(method, &message).await;
+                }
+                Err(rpc(code, message))
             }
         }
     }

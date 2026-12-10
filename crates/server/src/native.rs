@@ -134,18 +134,31 @@ pub(crate) fn plugin_gate_exe() -> Option<std::path::PathBuf> {
 /// each door composes over its own private Core channel. `PACER_FORWARD_OPS`
 /// (the `forward` list) keeps any of them, plugin ops included, in TypeScript.
 pub fn service_registry(forward: &str) -> Registry<'static> {
-    static ALL: std::sync::OnceLock<Vec<NativeOp>> = std::sync::OnceLock::new();
+    // The tool and command operations are the Rust registry's only when the TypeScript core
+    // is off; with a core they stay in TypeScript. Both doors set the flag before this runs.
+    static WITH_CORE: std::sync::OnceLock<Vec<NativeOp>> = std::sync::OnceLock::new();
+    static CORE_OFF: std::sync::OnceLock<Vec<NativeOp>> = std::sync::OnceLock::new();
+    let off = pacer_foundation::core_off::is_off();
+    let build = || {
+        let mut ops: Vec<NativeOp> = register::native_ops()
+            .iter()
+            .map(|op| NativeOp {
+                name: op.name,
+                call: op.call,
+            })
+            .chain(plugins::operations())
+            .collect();
+        if off {
+            ops.extend(plugins::tool_operations());
+        }
+        ops
+    };
     Registry::new(
-        ALL.get_or_init(|| {
-            register::native_ops()
-                .iter()
-                .map(|op| NativeOp {
-                    name: op.name,
-                    call: op.call,
-                })
-                .chain(plugins::operations())
-                .collect()
-        }),
+        if off {
+            CORE_OFF.get_or_init(build)
+        } else {
+            WITH_CORE.get_or_init(build)
+        },
         forward,
     )
 }

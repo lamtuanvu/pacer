@@ -17,7 +17,13 @@ pacer-plugin-protocol = { path = "../plugin-protocol" }
 pacer-plugin-runtime = { path = "../plugin-runtime" }
 pacer-store = { path = "../store" }
 base64 = "0.22"
-nix = { version = "0.31", features = ["signal", "user"] }
+nix = { version = "0.31", features = ["dir", "fs", "signal", "user"] }
+libc = "0.2"
+uuid = { version = "1", features = ["v4"] }
+unicode-normalization = "0.1.24"
+sha2 = "0.10"
+rusqlite = { version = "0.41", features = ["bundled"] }
+pacer-messaging-ops = { path = "../messaging-ops" }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true
 tokio = { workspace = true }

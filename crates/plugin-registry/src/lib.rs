@@ -17,6 +17,7 @@
 
 #![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 
+pub mod caller;
 pub mod discover;
 mod error;
 pub mod guard;
@@ -27,7 +28,11 @@ pub mod seams;
 mod session;
 pub mod staging;
 pub mod sweep;
+pub mod tools;
+pub mod tree;
+pub mod usage_state;
 
+pub use caller::{BEARER_ENV, PluginCaller};
 pub use error::CallError;
 pub use host::{DEFAULT_CALL, HELLO_DEADLINE, Host, HostConfig};
 pub use runtime::NativeRuntime;
@@ -36,3 +41,4 @@ pub use seal::FileSealer;
 pub use seal::{CallSeal, Caller, NoSeal, Sealer, denied_env};
 pub use seams::{Lifecycle, LifecycleObserver, Silent};
 pub use session::BROKERED;
+pub use tools::Tools;

@@ -16,6 +16,7 @@ use crate::{
     seal::{CallSeal, NoSeal, Sealer},
     seams::{Lifecycle, LifecycleObserver, Silent},
     session::{Opening, Session},
+    staging::{HOST_BUDGET, StagingBudget},
 };
 use pacer_foundation::{
     Ctx,
@@ -94,6 +95,7 @@ pub struct Host {
     live: Mutex<Live>,
     sealer: Arc<dyn Sealer>,
     observer: Arc<dyn LifecycleObserver>,
+    budget: Arc<StagingBudget>,
 }
 
 fn core_error(code: Code, message: impl Into<String>) -> CoreError {
@@ -138,6 +140,7 @@ impl Host {
             live: Mutex::new(Live::default()),
             sealer,
             observer,
+            budget: StagingBudget::new(HOST_BUDGET),
         })
     }
 
@@ -709,6 +712,7 @@ impl Host {
             config,
             seal,
             deadline: std::time::Instant::now() + left,
+            budget: self.budget.clone(),
         })
         .map_err(|why| CallError::Refused(format!("plugin {id}: the call seal was refused: {why}")))
     }
