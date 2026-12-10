@@ -323,5 +323,21 @@ pub fn parse_unit(text: &str) -> Result<ServiceDef, RenderError> {
     })
 }
 
+/// The program a registration file runs, read leniently: it also reads a file TypeScript wrote
+/// (no label line in a unit, other keys in a plist). `None` when there is none to find.
+pub fn binary_in_file(text: &str, plist: bool) -> Option<String> {
+    if plist {
+        let block = between(text, "<key>ProgramArguments</key>", "</array>")?;
+        return strings(block).into_iter().next();
+    }
+    let rest = text
+        .lines()
+        .find_map(|line| line.strip_prefix("ExecStart="))?;
+    match read_word(rest, true) {
+        Some((word, _)) => Some(word),
+        None => rest.split_whitespace().next().map(str::to_owned),
+    }
+}
+
 #[cfg(test)]
 mod tests;

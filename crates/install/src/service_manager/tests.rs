@@ -224,6 +224,16 @@ fn systemd_enables_the_unit_for_a_test_label() {
     let (tool, log) = recording_tool(dir.path());
     let file = dir.path().join("u.service");
     fs::write(&file, unit_for("pacer-test-t6")).unwrap();
+    // `show` answers with the file the manager loaded.
+    fs::write(
+        &tool,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$2\" in show) echo 'FragmentPath={}'; echo 'DropInPaths=';; esac\n",
+            log.display(),
+            file.display()
+        ),
+    )
+    .unwrap();
     let systemd = SystemdUser::new(
         crate::gate::test_permit(),
         guard(&dir.path().join("account")),
@@ -235,9 +245,50 @@ fn systemd_enables_the_unit_for_a_test_label() {
         calls.lines().collect::<Vec<_>>(),
         [
             "--user daemon-reload",
+            "--user show pacer-test-t6.service --property=FragmentPath,DropInPaths",
             "--user enable --now pacer-test-t6.service"
         ]
     );
+}
+
+/// The unit the manager would load is not the file checked (another search-path entry), or has
+/// a drop-in that can override its command: nothing is enabled.
+#[test]
+fn systemd_refuses_a_unit_loaded_from_elsewhere_or_with_a_drop_in() {
+    for (fragment, drop_in) in [
+        ("/etc/systemd/user/pacer-test-t7.service", ""),
+        ("SELF", "/x/override.conf"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (tool, log) = recording_tool(dir.path());
+        let file = dir.path().join("u.service");
+        fs::write(&file, unit_for("pacer-test-t7")).unwrap();
+        let fragment = if fragment == "SELF" {
+            file.display().to_string()
+        } else {
+            fragment.to_owned()
+        };
+        fs::write(
+            &tool,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$2\" in show) echo 'FragmentPath={fragment}'; echo 'DropInPaths={drop_in}';; esac\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        let systemd = SystemdUser::new(
+            crate::gate::test_permit(),
+            guard(&dir.path().join("account")),
+        )
+        .with_program(tool);
+        let error = systemd.bootstrap("pacer-test-t7", &file).unwrap_err();
+        assert!(
+            error.to_string().contains("refusing pacer-test-t7.service"),
+            "{error}"
+        );
+        let calls = fs::read_to_string(log).unwrap();
+        assert!(!calls.contains("enable"), "{calls}");
+    }
 }
 
 #[test]
@@ -554,4 +605,51 @@ fn a_percent_in_the_unit_log_path_is_escaped_and_round_trips() {
     assert!(text.contains("StandardOutput=append:/opt/test/100%%/%%h.log\n"));
     assert!(text.contains("StandardError=append:/opt/test/100%%/%%h.log\n"));
     assert_eq!(crate::render::parse_unit(&text).unwrap(), d);
+}
+
+/// S4.0 review, carried: a shell, `env` or any launcher as the program would run the real
+/// install on its arguments; a pacer program must run exactly `serve`.
+#[test]
+fn a_launcher_as_the_program_or_a_command_other_than_serve_is_refused() {
+    for argv in [
+        vec!["/bin/sh", "-c", "/opt/test/pacer serve"],
+        vec!["/usr/bin/env", "/opt/test/pacer", "serve"],
+        vec!["/opt/test/pacer", "update"],
+        vec!["/opt/test/pacer"],
+    ] {
+        let mut def = def_for("com.pacer.test.t9");
+        def.argv = argv.iter().map(|a| (*a).to_owned()).collect();
+        bootstrap_refused(
+            "a.plist",
+            &crate::render::render_plist(&def).unwrap(),
+            "com.pacer.test.t9",
+        );
+        bootstrap_refused(
+            "a.service",
+            &crate::render::render_unit(&def).unwrap(),
+            "com.pacer.test.t9",
+        );
+    }
+}
+
+/// An absolute argument after `serve` that is the real command is refused too.
+#[test]
+fn a_real_path_in_any_argument_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = dir.path().join("account");
+    let (tool, log) = recording_tool(dir.path());
+    let mut def = def_for("com.pacer.test.t10");
+    def.argv
+        .push(RealInstall::at(&account).cli.display().to_string());
+    let file = dir.path().join("a.plist");
+    fs::write(&file, crate::render::render_plist(&def).unwrap()).unwrap();
+    let launchd = Launchd::new(crate::gate::test_permit(), guard(&account)).with_program(tool);
+    let error = launchd.bootstrap("com.pacer.test.t10", &file).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("refusing to register a service that runs"),
+        "{error}"
+    );
+    assert!(!log.exists());
 }

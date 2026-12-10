@@ -27,7 +27,13 @@ pub fn world() -> World {
             base.join("app/pacer.app").display().to_string(),
         ),
     ]);
-    let roots = InstallRoots::resolve(&env).unwrap();
+    let mut roots = InstallRoots::resolve(&env).unwrap();
+    roots.service_label = if cfg!(target_os = "macos") {
+        "com.pacer.test.kit"
+    } else {
+        "pacer-test-kit"
+    }
+    .into();
     fs::create_dir_all(&roots.bin_dir).unwrap();
     fs::create_dir_all(&roots.pacer_home).unwrap();
     let guard = Guard::new(RealInstall::at(&base.join("account")), false);

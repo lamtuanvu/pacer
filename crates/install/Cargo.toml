@@ -15,9 +15,10 @@ test-seams = []
 hex = "0.4"
 pacer-foundation = { path = "../foundation" }
 rusqlite = { version = "0.41", features = ["bundled"] }
-nix = { version = "0.31", features = ["user"] }
+nix = { version = "0.31", features = ["user", "fs", "process"] }
 serde_json.workspace = true
 sha2 = "0.10"
+tokio.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

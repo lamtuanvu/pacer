@@ -23,6 +23,15 @@ impl Fake {
         Self { guard, root }
     }
 
+    /// The pid a started job reports: the one in `<root>/pid` when a test names the process
+    /// that stands for the running service, else this process's own.
+    fn job_pid(&self) -> u32 {
+        fs::read_to_string(self.root.join("pid"))
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or_else(std::process::id)
+    }
+
     fn job(&self, label: &str) -> PathBuf {
         self.root
             .join("jobs")
@@ -131,7 +140,7 @@ impl ServiceManager for Fake {
         let state = JobState {
             loaded: true,
             running: true,
-            pid: Some(std::process::id()),
+            pid: Some(self.job_pid()),
         };
         self.write(label, &state, &definition.display().to_string())?;
         self.event("bootstrap", label)
@@ -156,7 +165,7 @@ impl ServiceManager for Fake {
             .read(label)
             .ok_or_else(|| ServiceError::Failed(format!("{label} is not loaded")))?;
         state.running = true;
-        state.pid = Some(std::process::id());
+        state.pid = Some(self.job_pid());
         self.write(label, &state, &file)?;
         self.event("restart", label)
     }

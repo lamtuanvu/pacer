@@ -104,7 +104,21 @@ pub(crate) fn check_definition(
     if !Path::new(program).is_absolute() {
         return Err(unreadable(&"the program path is not absolute"));
     }
-    guard.check_path(Path::new(program), "register a service that runs")?;
+    // The program is a pacer executable running `serve`, never a shell, `env` or another
+    // launcher that would run the real install on its arguments.
+    let name = Path::new(program)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    if !name.starts_with("pacer") {
+        return Err(unreadable(&"the program is not a pacer executable"));
+    }
+    if def.argv.get(1).map(String::as_str) != Some("serve") {
+        return Err(unreadable(&"the command is not `serve`"));
+    }
+    for arg in def.argv.iter().filter(|a| Path::new(a).is_absolute()) {
+        guard.check_path(Path::new(arg), "register a service that runs")?;
+    }
     // The manager resolves a relative path against the job's directory, not ours: refuse every
     // path the file names unless it is absolute.
     let absolute = |what: &str, value: &str| {
@@ -302,6 +316,37 @@ impl SystemdUser {
     }
 }
 
+impl SystemdUser {
+    /// The manager's loaded unit is `unit_file` (when given) and has no drop-ins.
+    fn verify_loaded(&self, unit: &str, unit_file: Option<&Path>) -> Result<(), ServiceError> {
+        let shown = self.systemctl(&["show", unit, "--property=FragmentPath,DropInPaths"])?;
+        let get = |name: &str| {
+            shown
+                .lines()
+                .find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
+                .unwrap_or("")
+                .trim()
+        };
+        if !get("DropInPaths").is_empty() {
+            return Err(ServiceError::Failed(format!(
+                "refusing {unit}: systemd drop-ins ({}) could override its command",
+                get("DropInPaths")
+            )));
+        }
+        if let Some(file) = unit_file {
+            let loaded = std::fs::canonicalize(get("FragmentPath"));
+            if get("FragmentPath").is_empty() || loaded.ok() != std::fs::canonicalize(file).ok() {
+                return Err(ServiceError::Failed(format!(
+                    "refusing {unit}: systemd loads {:?}, not {}",
+                    get("FragmentPath"),
+                    file.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl ServiceManager for SystemdUser {
     fn kind(&self) -> &'static str {
         "systemd"
@@ -313,6 +358,9 @@ impl ServiceManager for SystemdUser {
         self.guard.check_label(&unit, "enable a systemd unit")?;
         check_definition(&self.guard, label, unit_file)?;
         self.systemctl(&["daemon-reload"])?;
+        // `enable` acts on the unit in the manager's search path, not on `unit_file`: it must
+        // be that very file, with no drop-in that could override what was checked.
+        self.verify_loaded(&unit, Some(unit_file))?;
         self.systemctl(&["enable", "--now", &unit]).map(|_| ())
     }
 
@@ -327,6 +375,7 @@ impl ServiceManager for SystemdUser {
         let unit = Self::unit(label);
         self.guard.check_label(label, "restart a systemd unit")?;
         self.guard.check_label(&unit, "restart a systemd unit")?;
+        self.verify_loaded(&unit, None)?;
         self.systemctl(&["restart", &unit]).map(|_| ())
     }
 

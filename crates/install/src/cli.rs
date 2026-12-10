@@ -7,6 +7,7 @@ use crate::{
     handback::{Handback, Outcome, ServiceReregister},
     owner,
     roots::InstallRoots,
+    service::{Setup, verbs as service_verbs},
     uninstall::{self, RecordedFiles, Uninstall},
     work::TaskStoreProbe,
 };
@@ -39,6 +40,16 @@ fn desktop_identifier(env: &HashMap<String, String>) -> String {
     }
     let _ = env;
     owner::DESKTOP_IDENTIFIER.to_owned()
+}
+
+/// Ask `question` on the terminal; only `y` or `yes` agrees.
+fn ask(question: &str) -> bool {
+    let mut stdout = std::io::stdout();
+    let _ = write!(stdout, "{question}");
+    let _ = stdout.flush();
+    let mut line = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut line);
+    matches!(line.trim().to_lowercase().as_str(), "y" | "yes")
 }
 
 fn emit(outcome: Outcome) -> i32 {
@@ -122,10 +133,9 @@ fn release_ownership(
 /// is not one of these (or has nothing to say about ownership) and the caller carries on.
 pub fn run(args: &[String], env: &HashMap<String, String>, exe: &Path) -> Option<i32> {
     let verb = args.first()?.as_str();
-    let sub = args.get(1).map(String::as_str);
     let relevant = match verb {
         "update" => true,
-        "service" => matches!(sub, Some("install" | "uninstall")),
+        "service" | "_service-reload" => true,
         "uninstall" => args.iter().any(|a| a == "--all"),
         _ => false,
     };
@@ -182,22 +192,61 @@ pub fn run(args: &[String], env: &HashMap<String, String>, exe: &Path) -> Option
             }
             None
         }
-        "service" => {
+        "_service-reload" => {
             if executor {
+                eprintln!("pacer _service-reload: {DELEGATED_REFUSAL}");
+                return Some(2);
+            }
+            let manager = manager_for(env, &guard, &roots, exe);
+            let setup = Setup {
+                roots,
+                guard,
+                manager,
+                env: env.clone(),
+                exe: exe.to_path_buf(),
+            };
+            Some(service_verbs::run_reload(&setup, &args[1..]))
+        }
+        "service" => {
+            let verb = match service_verbs::parse(&args[1..]) {
+                Ok(verb) => verb,
+                Err(usage) => {
+                    eprintln!("{usage}");
+                    return Some(2);
+                }
+            };
+            use service_verbs::Verb;
+            let mutating = !matches!(verb, Verb::Status { .. } | Verb::Logs { .. });
+            if mutating && executor {
                 eprintln!("pacer service: {DELEGATED_REFUSAL}");
                 return Some(2);
             }
-            migrate();
-            let release = args.iter().any(|a| a == "--release-ownership");
-            if sub == Some("install") && release {
-                let force = args.iter().any(|a| a == "--force");
+            let owned = matches!(verb, Verb::Install { .. } | Verb::Uninstall { .. });
+            if owned {
+                migrate();
+            }
+            if let Verb::Install {
+                release: true,
+                force,
+                ..
+            } = verb
+            {
                 return Some(emit(release_ownership(env, exe, &roots, &guard, force)));
             }
-            if let Some(refusal) = owner::owner_refusal(&roots, "service", env, exe) {
+            if owned && let Some(refusal) = owner::owner_refusal(&roots, "service", env, exe) {
                 eprintln!("{refusal}");
                 return Some(2);
             }
-            None
+            let manager = manager_for(env, &guard, &roots, exe);
+            let setup = Setup {
+                roots,
+                guard,
+                manager,
+                env: env.clone(),
+                exe: exe.to_path_buf(),
+            };
+            let tty = std::io::stdin().is_terminal();
+            Some(emit(service_verbs::run(&setup, verb, tty, &ask, now())))
         }
         _ => {
             let parsed = match uninstall::parse_args(&args[1..]) {
@@ -217,14 +266,7 @@ pub fn run(args: &[String], env: &HashMap<String, String>, exe: &Path) -> Option
                 guard: &guard,
             };
             let tty = std::io::stdin().is_terminal();
-            let confirm = |question: &str| {
-                let mut stdout = std::io::stdout();
-                let _ = write!(stdout, "{question}");
-                let _ = stdout.flush();
-                let mut line = String::new();
-                let _ = std::io::stdin().lock().read_line(&mut line);
-                matches!(line.trim().to_lowercase().as_str(), "y" | "yes")
-            };
+            let confirm = ask;
             let print = |text: &str| println!("{text}");
             Some(emit(
                 Uninstall {
