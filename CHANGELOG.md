@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Changed
+
+- Design canvas on a phone: the toolbar is one row (project, **New design**, **View**), with zoom, comment mode, theme, viewport and **Turn off Design** in the **View** menu; board headers are 44 px touch rows and each row of boards keeps room for them; **Build** and **New design** open as full-height sheets with their actions in a sticky footer; the panel keeps room for **Ask pacer**.
+
 ### Fixed
 
 - Design canvas: when no page can render a board, its checks retry after 1, 2, 4 … up to 15 minutes instead of every minute, and start over at once when a canvas page opens.
@@ -12,6 +16,9 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - Workflows: the run's orchestrator can no longer stop or skip a `review: person` branch, with or without naming the branch; only the person resolves it.
 - Plugins: a capability-tree write refuses a file nobody may write (mode 0444) instead of replacing it, reports a full or read-only disk as such, and keeps its own error when cleanup also fails. The host refuses an absolute source path before it grants a tree for it.
 - Design plugin: `system-init` import keeps a tokens file's size group; a colour the checks can't evaluate is reported on boards with no design system too; restoring a skill file the person deleted says so.
+- Design canvas: the Findings badge counts the same rows as the panel; a board header keeps its build pill next to a findings pill; the live preview shows a focus ring, also when focus moves between the two compare frames; compare scrolls from the left on a phone; the verify address scrolls instead of breaking; the "Not saved" note scrolls into view after each failed write; Escape on a picked difference no longer also closes the Build sheet.
+- Design canvas: an unreadable `canvas.json` no longer claims a last good version that doesn't exist, and says checks can't run and the file needs fixing.
+
 
 ## [0.25.0] - 2026-12-10
 

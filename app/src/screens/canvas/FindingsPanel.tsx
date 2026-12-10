@@ -32,6 +32,10 @@ export function BoardStatusBlock({ board, blocking, unverified, human, busy, mes
   caption?: string;
 }) {
   const held = blocking > 0;
+  // A failed write says why next to the control; in a short panel (a phone) that spot may be scrolled out of sight.
+  const notice = useRef<HTMLDivElement>(null);
+  // Each write ends with busy going false, so a repeated failure with the same text scrolls again too.
+  useEffect(() => { if (message && !busy) notice.current?.scrollIntoView?.({ block: "nearest" }); }, [message, busy]);
   const status = STATUS_WORDS[board.status] ?? STATUS_WORDS.draft;
   const options = BOARD_STATUSES.map(s => {
     const heldOption = held && s !== "draft";
@@ -44,7 +48,7 @@ export function BoardStatusBlock({ board, blocking, unverified, human, busy, mes
       <span className="cv-label" id="cv-status-label">Status</span>
       <SegmentedControl checked label="Status" value={board.status} disabled={busy} onChange={value => onStatus(value as BoardStatus)} options={options} />
     </div>
-    {message && <div className="cv-notice cv-notice--warn" role="alert"><Glyph d={WARN} /><span className="cv-notice__text"><strong>Not saved</strong><span>{message}</span></span></div>}
+    {message && <div ref={notice} className="cv-notice cv-notice--warn" role="alert"><Glyph d={WARN} /><span className="cv-notice__text"><strong>Not saved</strong><span>{message}</span></span></div>}
     {held && human && <>
       <Button className="cv-override" disabled={busy} onClick={onOverride}><Glyph d={LOCK} />Override and mark ready</Button>
       <span className="cv-cap">{unverified && blocking === 1 ? "Nothing could render this board, so nothing was checked." : `${blockingWords(blocking)}.`} Your override is recorded for this content only. Agents cannot override; they fix the findings.</span>

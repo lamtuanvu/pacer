@@ -42,10 +42,12 @@ export interface VerifyPanelProps {
   blocking: number; unverified: boolean; message: string | null;
   onStatus: (status: BoardStatus) => void; onOverride: () => void;
   say: (words: string) => void;
+  /** On a phone the Build tab is a full-height sheet: the result and any failed notice first, the actions in a sticky footer. */
+  sheet?: boolean;
 }
 
 function DiffRow({ d, picked, onPick }: { d: Diff; picked: boolean; onPick: () => void }) {
-  return <SelectableRow className="cv-finding cv-diff" selected={picked} aria-label={diffLabel(d, picked)} onClick={onPick} onKeyDown={e => { if (e.key === "Escape" && picked) onPick(); }}>
+  return <SelectableRow className="cv-finding cv-diff" selected={picked} aria-label={diffLabel(d, picked)} onClick={onPick} onKeyDown={e => { if (e.key === "Escape" && picked) { e.preventDefault(); onPick(); } }}>
     <span className="cv-finding__text">
       <span className="cv-finding__top">
         <Pill tone="warn"><Glyph d={WARN} />{diffWord(d)}</Pill>
@@ -77,7 +79,7 @@ function AttemptNotice({ attempt, copy, copied }: { attempt: Attempt; copy: () =
 }
 
 function Facts({ rows, bare }: { rows: [string, string][]; bare?: boolean }) {
-  return <dl className={bare ? "cv-facts cv-facts--bare" : "cv-facts"}>{rows.map(([k, v]) => <div key={k} className="cv-facts__row"><dt className="cv-label">{k}</dt><dd className="cv-mono">{v}</dd></div>)}</dl>;
+  return <dl className={bare ? "cv-facts cv-facts--bare" : "cv-facts"}>{rows.map(([k, v]) => <div key={k} className="cv-facts__row"><dt className="cv-label">{k}</dt><dd className={/^https?:\/\//.test(v) ? "cv-mono cv-address" : "cv-mono"} title={/^https?:\/\//.test(v) ? v : undefined}>{v}</dd></div>)}</dl>;
 }
 
 export function VerifyPanel(p: VerifyPanelProps) {
@@ -183,6 +185,24 @@ export function VerifyPanel(p: VerifyPanelProps) {
   }
   const caption = view.kind === "handed" || view.kind === "compared" ? "Handed off. Build this comes back if the board changes. The board's status is not changed by a handoff." : undefined;
   const lapsed = again && !offer && board.status !== "approved";
+  if (p.sheet) {
+    const canVerify = (view.kind === "handed" || view.kind === "compared") && !!p.verifyCommand;
+    const hint = copied || (canVerify ? "Verify again after starting the dev server." : again ? "Verify is refused until the board is handed off again." : "");
+    return <div className="cv-verify cv-verify--sheet">
+      <div className="cv-verify__scroll">
+        {body}
+        {failed && <div className="cv-notice cv-notice--bad" role="alert"><Glyph d={WARN} /><span className="cv-notice__text"><strong>The build did not start</strong><span>{failed}</span></span></div>}
+        {lapsed && <span className="cv-cap cv-pad" role="status">{p.human ? "The board changed, so its approval lapsed. Approve the changed board to hand it off again." : "The board changed, so its approval lapsed. Only a person can approve it and hand it off again."}</span>}
+      </div>
+      {(canVerify || offer) && <div className="cv-verify__foot cv-verify__foot--sheet">
+        {hint && <span className="cv-cap" role="status" aria-live="polite">{hint}</span>}
+        <div className="cv-verify__btns">
+          {offer && <Button className="cv-build" variant={canVerify ? "secondary" : "primary"} busy={building} onClick={() => void build()}>{building ? "Starting…" : again ? "Build this again" : "Build this"}</Button>}
+          {canVerify && <Button variant="primary" onClick={() => void copy()}>Copy verify command</Button>}
+        </div>
+      </div>}
+    </div>;
+  }
   return <div className="cv-verify">
     {body}
     <div className="cv-verify__foot cv-status-foot">

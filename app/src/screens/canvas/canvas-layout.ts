@@ -10,6 +10,50 @@ export const FIT_PAD = 48;
 export const INCOMING_GAP = 80;
 /** Screen room kept above the top boards for their section label, which sits above the board heading. */
 export const LABEL_ROOM = 32;
+/** On a phone the board header is a 44 px touch row (board CanvasPhone), so a fit leaves room for it. */
+export const LABEL_ROOM_PHONE = 52;
+/** A row that starts a section also carries the section label above its header: this much more room, on a phone. */
+export const SECTION_LABEL_ROOM = 24;
+
+/** Boards whose tops are this close (board pixels) are one row and move together. */
+const ROW_TOLERANCE = 48;
+/**
+ * On a phone each board's 44 px header sits above its box at screen size, whatever the zoom (board CanvasPhone), so it must
+ * not cover a board above it. A row (boards with nearly the same top) moves down, in screen pixels, by whatever its gap to
+ * the nearest boards above it (those that share horizontal extent with one of its boards) lacks of LABEL_ROOM_PHONE, on top
+ * of how far those boards moved. The shift is applied in board pixels (screen pixels / zoom). A tall board beside a row,
+ * with no horizontal overlap, does not hold the rows apart. Returns a new array; desktop never calls this.
+ */
+export function spaceRows<T extends { x: number; y: number; w: number; h: number }>(boards: T[], zoom: number, startsSection?: (b: T) => boolean): T[] {
+  if (boards.length < 2 || !(zoom > 0)) return boards;
+  const order = boards.map((b, i) => ({ b, i })).sort((a, c) => a.b.y - c.b.y || a.i - c.i);
+  const rows: number[][] = [];
+  let rowTop = -Infinity;
+  for (const { b, i } of order) { if (rows.length && b.y - rowTop <= ROW_TOLERANCE) rows.at(-1)!.push(i); else { rows.push([i]); rowTop = b.y; } }
+  if (rows.length < 2) return boards;
+  const shift: number[] = boards.map(() => 0); // screen pixels added to each board
+  const out = boards.slice();
+  rows.forEach((row, n) => {
+    let extra = 0;
+    for (const i of row) for (const prev of rows.slice(0, n)) for (const a of prev) {
+      const A = boards[a]!, B = boards[i]!;
+      if (!(A.x < B.x + B.w && B.x < A.x + A.w) || A.y + A.h > B.y) continue;
+      extra = Math.max(extra, shift[a]! + Math.max(0, LABEL_ROOM_PHONE + (startsSection?.(B) ? SECTION_LABEL_ROOM : 0) - (B.y - (A.y + A.h)) * zoom));
+    }
+    for (const i of row) { shift[i] = extra; if (extra) out[i] = { ...boards[i]!, y: boards[i]!.y + extra / zoom }; }
+  });
+  return out;
+}
+
+/**
+ * The camera a phone settles on: the rows are spaced for their headers in screen pixels, which depend on the zoom the fit
+ * chooses, so the fit and the spacing are iterated until they agree. `room` is the viewport less the label room above the top row.
+ */
+export function phoneFit<T extends { x: number; y: number; w: number; h: number }>(boards: T[], room: { w: number; h: number }, startsSection?: (b: T) => boolean): Camera {
+  let c = fitToBoards(boards, room);
+  for (let i = 0; i < 4; i++) c = fitToBoards(spaceRows(boards, c.zoom, startsSection), room);
+  return c;
+}
 
 type Rect = { x: number; y: number; w: number; h: number };
 export interface Camera { x: number; y: number; zoom: number }
@@ -86,8 +130,9 @@ export function headerParts(available: number, incoming: boolean): { mark: boole
 
 /** What the board header's finding pill shows: the words, the count alone, or nothing. The title keeps its minimum first. */
 export const HEADER_FINDING_FULL = 104, HEADER_FINDING_SHORT = 44;
-export function headerRoom(available: number, parts: { mark: boolean; incomingPill: boolean; status: boolean }): "full" | "short" | "none" {
+export function headerRoom(available: number, parts: { mark: boolean; incomingPill: boolean; status: boolean }, pills = 1): "full" | "short" | "none" {
   const used = [HEADER_TITLE_MIN, ...(parts.mark ? [HEADER_MARK] : []), ...(parts.incomingPill ? [HEADER_INCOMING] : []), ...(parts.status ? [HEADER_STATUS] : [])];
-  const room = available - used.reduce((a, b) => a + b, 0) - HEADER_GAP * used.length;
+  // With both a finding and a build pill the room is shared: each must fit its own words (or count), not the two together.
+  const room = (available - used.reduce((a, b) => a + b, 0) - HEADER_GAP * used.length - HEADER_GAP * (pills - 1)) / pills;
   return room >= HEADER_FINDING_FULL ? "full" : room >= HEADER_FINDING_SHORT ? "short" : "none";
 }

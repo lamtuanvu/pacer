@@ -6,6 +6,7 @@ import { initialState, type StoreState } from "../app/src/data/store";
 import { TaskContext } from "../app/src/screens/task-shared";
 import { CanvasPage } from "../app/src/screens/canvas/CanvasPage";
 import { BoardStatusBlock } from "../app/src/screens/canvas/FindingsPanel";
+import { BoardFrame, PreviewFrame } from "../app/src/screens/canvas/BoardFrame";
 import type { Finding } from "../src/canvas/findings";
 import type { ApiEvent } from "../src/api/protocol";
 import { domText, installDom, mount, tick, until, unmount, type TestDom } from "./app-setup-health-dom";
@@ -263,6 +264,13 @@ test("a project no check plugin applies to shows no findings UI and never says '
   expect(text(root)).toContain("Checks don't apply to this project");
 });
 
+test("an unreadable canvas.json says checks can't run, not that they don't apply, and claims no last good version when there is none", async () => {
+  const { root } = await open([], {}, { ...twoBoards([]), project: { ...twoBoards([]).project, indexError: "unsupported canvas index version 3; expected 1" } });
+  expect(text(root)).toContain("Checks can't run");
+  expect(text(root)).not.toContain("Checks don't apply");
+  expect(text(root)).toContain("Showing the last good version");
+});
+
 test("a failed canvas.kind.list says so and offers Retry instead of hiding Design", async () => {
   let n = 0;
   const { root } = await open([CONTRAST], { "canvas.kind.list": () => { if (++n === 1) throw new Error("service busy"); return { kinds: [KIND] }; } });
@@ -278,6 +286,63 @@ test("the header keeps the title: a finding pill is dropped to a short form when
   expect(headerRoom(600, { mark: false, incomingPill: false, status: true })).toBe("full");
   expect(headerRoom(180, { mark: false, incomingPill: false, status: true })).toBe("short");
   expect(headerRoom(70, { mark: false, incomingPill: false, status: false })).toBe("none");
+  // Two pills (findings and build) share the room: 337 px fits one full pill beside the status, but not two.
+  const parts = { mark: false, incomingPill: false, status: true };
+  expect(headerRoom(337, parts)).toBe("full");
+  expect(headerRoom(337, parts, 2)).toBe("short");
+});
+
+async function header(width: number) {
+  const pill = (text: string, short: string) => ({ text, short, tone: "bad" as const, glyph: "M0 0" });
+  dom = installDom();
+  await mount(dom, <BoardFrame board={{ ...boardState("a", { status: "draft" }), key: "base/a", frameWidth: width }} previewBase="/p" zoom={1} frameWidth={width} live={false} selected={false} onSelect={() => {}} position={{ x: 0, y: 0 }}
+    finding={pill("4 blocking", "4")} build={pill("Handoff out of date", "!")} />);
+  const root = dom.container as unknown;
+  const find = (name: string) => all(root).find(n => attr(n, name) !== null);
+  return { finding: find("data-finding"), build: find("data-build") };
+}
+
+test("a board header with both pills: at 200 px the build count stays, at 300 px the build words stay, wide shows both in words", async () => {
+  const narrow = await header(200);
+  expect(narrow.finding).toBeUndefined();
+  expect(text(narrow.build)).toContain("!");
+  await unmount(dom!);
+  const mid = await header(300);
+  expect(mid.finding).toBeUndefined();
+  expect(text(mid.build)).toContain("Handoff out of date");
+  await unmount(dom!);
+  const wide = await header(600);
+  expect(text(wide.finding)).toContain("4 blocking");
+  expect(text(wide.build)).toContain("Handoff out of date");
+});
+
+test("the preview focus ring follows focus from one frame to the next (compare view), and leaves with it", async () => {
+  dom = installDom();
+  const heard: Record<string, ((e: unknown) => void)[]> = {};
+  const listen = (type: string, fn: (e: unknown) => void) => { (heard[type] ??= []).push(fn); };
+  (g.window as Ev).addEventListener = listen;
+  (dom.doc as unknown as Ev).addEventListener = listen;
+  await mount(dom, <><PreviewFrame src="/a" title="A" width={100} height={100} scale={1} /><PreviewFrame src="/b" title="B" width={100} height={100} scale={1} /></>);
+  const root = dom.container as unknown;
+  const frame = (t: string) => must(all(root).find(n => n.tagName === "iframe" && attr(n, "title") === t), `frame ${t}`);
+  const held = (t: string) => (attr(frame(t), "class") ?? "").includes("is-held");
+  const send = async (type: string) => { await act(async () => { for (const fn of heard[type] ?? []) fn({ type }); await new Promise(r => setTimeout(r, 20)); }); };
+  const focus = (t: string) => { (dom!.doc as unknown as { activeElement: unknown }).activeElement = frame(t); };
+  focus("A"); await send("blur");
+  expect([held("A"), held("B")]).toEqual([true, false]);
+  // Focus moves straight into B: the window gets no new blur, only a focusin.
+  focus("B"); await send("focusin");
+  expect([held("A"), held("B")]).toEqual([false, true]);
+  // Focus moves into A again and then straight into B with no event at all (frame to frame in a browser): the frame holding
+  // the ring notices on its own and tells the others.
+  focus("A"); await send("blur");
+  expect(held("A")).toBe(true);
+  focus("B");
+  await act(async () => { await new Promise(r => setTimeout(r, 400)); });
+  expect([held("A"), held("B")]).toEqual([false, true]);
+  // Back in the page itself: the window regains focus.
+  await send("focus");
+  expect([held("A"), held("B")]).toEqual([false, false]);
 });
 
 test("controls in the findings panel are reachable in reading order: rows, then the status control, then Override", async () => {
@@ -336,6 +401,8 @@ test("acceptance2 bug 3: a rule and element that fires in both themes is one row
   const dark = { ...NAME, id: "f_dark", theme: "dark" as const }, light = { ...NAME, id: "f_light", theme: "light" as const };
   const { root } = await open([light, dark, CONTRAST]);
   expect(text(boardEl(root, "base/sign-in-a"))).toContain("2 blocking");
+  // The tab's badge counts rows too: three findings, two rows.
+  expect(text(tab(root, /Findings/))).toBe("Findings2");
   await fire(tab(root, /Findings/), "click");
   const rows = all(root).filter(n => n.tagName === "button" && /Block finding/.test(label(n)));
   expect(rows).toHaveLength(2);

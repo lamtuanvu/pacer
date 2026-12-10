@@ -112,7 +112,14 @@ async function open({ threads = [], handlers = {}, project = projectState(), nar
   return { ...fake, root, server, render: async (s: StoreState) => { await mount(dom!, ui(s)); await act(async () => { await tick(); }); } };
 }
 const comments = async (root: unknown) => fire(must(all(root).find(n => attr(n, "role") === "tab" && /Comments/.test(text(n))), "Comments tab"), "click");
-const commentMode = (root: unknown) => fire(button(root, /^Comment mode$/), "click");
+// On a phone the toolbar's Comment mode is a switch in the View menu.
+const commentMode = async (root: unknown) => {
+  const chip = all(root).find(n => n.tagName === "button" && /^Comment mode$/.test(attr(n, "aria-label") ?? ""));
+  if (chip) return fire(chip, "click");
+  await fire(button(root, /^View$/), "click");
+  const sw = must(all(root).find(n => attr(n, "role") === "switch" && attr(n, "aria-label") === "Comment mode"), "Comment mode switch");
+  return fire(sw, "change", { currentTarget: { checked: attr(sw, "aria-checked") !== "true" } });
+};
 /** Click the board at a point of its own pixels. */
 async function clickBoard(root: unknown, key: string, x: number, y: number) {
   const el = boardEl(root, key), k = zoomOf(root);
