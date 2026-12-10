@@ -385,6 +385,8 @@ test("the person or a planner verifies a build in the run's worktree with --run,
     // The command form takes the same flag.
     const cmd = await runPluginCommand(ctx, "pacer-design", "verify", ["--project", id, "--board", "home", "--url", "http://127.0.0.1:5173/", "--run", run], undefined, { kind: "user" });
     expect(cmd.exitCode, cmd.stderr).toBe(0);
+    const byView = await runPluginCommand(ctx, "pacer-design", "verify", ["--project", id, "--board", "home", "--url", "http://127.0.0.1:5173/", "--view", `task:${step.id}`], undefined, { kind: "user" });
+    expect(byView.exitCode, byView.stderr).toBe(0);
     expect(existsSync(join(folder, "handoff"))).toBe(false);
     expect(gitOut(repo, "status", "--porcelain")).toBe("");
     // The run's worktree is another agent's: a person's call reads it and never writes there.

@@ -31,7 +31,7 @@ export function inputOfArgv(argv: readonly string[]): Record<string, unknown> {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     const [flag, joined] = arg.startsWith("--") ? [arg.slice(2).split("=", 1)[0]!, arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : undefined] : [undefined, undefined];
-    if (flag === undefined || !["project", "mode", "from", "force", "board", "boards", "url", "theme", "viewport", "run"].includes(flag)) throw new Error(`unexpected argument ${JSON.stringify(arg)}; flags are --project, --board, --boards, --url, --theme, --viewport, --run, --mode, --from and --force`);
+    if (flag === undefined || !["project", "mode", "from", "force", "board", "boards", "url", "theme", "viewport", "run", "view"].includes(flag)) throw new Error(`unexpected argument ${JSON.stringify(arg)}; flags are --project, --board, --boards, --url, --theme, --viewport, --run, --view, --mode, --from and --force`);
     if (Object.hasOwn(input, flag)) throw new Error(`--${flag} is given twice`);
     if (flag === "force") { input.force = joined === undefined ? true : joined === "true"; continue; }
     const value = joined ?? argv[++i];
