@@ -1,8 +1,10 @@
 //! Notifications (R61): the level, the delivery ledger `state/notified.json` (7 days, 30 min
 //! cooldown per id) and the two ways a notification leaves. With a presenter client registered
 //! the pump publishes a `notify` entity and the client shows it. Otherwise the [`Notifier`]
-//! delivers it, bounded to 5 s, title 256 and body 2048 characters. The real OS notifier is S2.4;
-//! the default here delivers nothing, and tests use [`RecordingNotifier`].
+//! delivers it, bounded to 5 s, title 256 and body 2048 characters. The real OS notifier is
+//! [`crate::notifier_os::OsNotifier`] (S2.4); [`NullNotifier`] delivers nothing, and tests use
+//! [`RecordingNotifier`]. The delivery ledger is read and written under the `notifications` lock,
+//! but a notifier is never called while that lock is held.
 use pacer_foundation::{
     Ctx, fsutil,
     lock::{LockOptions, with_lock},
@@ -16,11 +18,15 @@ use pacer_store::publish;
 use serde_json::{Value, json};
 use std::{
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     time::Duration,
 };
+
+/// The longest a single delivery may take before the pump stops waiting for it.
+pub const DELIVER_BOUND: Duration = Duration::from_secs(5);
 
 /// What a notifier receives. Title and body are already clipped.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +41,12 @@ pub struct Message {
 /// on the next pass"; an error is logged by the caller and treated the same way.
 pub trait Notifier: Send + Sync {
     fn deliver(&self, ctx: &Ctx, message: &Message) -> Result<bool, String>;
+    /// False when this notifier can never show anything on this machine (no platform command,
+    /// nothing installed). Such candidates are not retried and do not keep recovered
+    /// notifications pending; a presenter client or a later start with a notifier picks up new ones.
+    fn available(&self) -> bool {
+        true
+    }
 }
 
 /// The default: nothing is installed to show a notification.
@@ -43,6 +55,28 @@ impl Notifier for NullNotifier {
     fn deliver(&self, _: &Ctx, _: &Message) -> Result<bool, String> {
         Ok(false)
     }
+    fn available(&self) -> bool {
+        false
+    }
+}
+
+/// Runs one delivery on its own thread and waits at most `bound`. A delivery that is still
+/// running then counts as not delivered; its thread is left to finish (the OS notifier kills
+/// its own child at the same bound).
+fn deliver_bounded(
+    ctx: &Ctx,
+    notifier: &Arc<dyn Notifier>,
+    message: Message,
+    bound: Duration,
+) -> bool {
+    let (tx, rx) = mpsc::channel();
+    let (ctx, notifier) = (ctx.clone(), Arc::clone(notifier));
+    let spawned = std::thread::Builder::new()
+        .name("notify-deliver".into())
+        .spawn(move || {
+            let _ = tx.send(notifier.deliver(&ctx, &message));
+        });
+    spawned.is_ok() && matches!(rx.recv_timeout(bound), Ok(Ok(true)))
 }
 
 /// Records every message and reports it delivered (tests).
@@ -110,23 +144,37 @@ fn presenters(ctx: &Ctx) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// A candidate that needs the notifier (no presenter was live when it was decided).
+struct Pending {
+    candidate: Candidate,
+    message: Message,
+}
+
+fn lock_options() -> LockOptions {
+    LockOptions {
+        timeout: Duration::from_secs(5),
+        ..LockOptions::default()
+    }
+}
+
 /// Decides, delivers and acknowledges notifications for the attention `items`. `events` are the
 /// events this tick published; at level `all` they add mode changes and settled tasks. Returns
 /// the `notify` entities published for presenter clients. `acknowledged` runs once every eligible
 /// candidate was delivered (or none qualified).
+///
+/// Three steps, so the OS call never runs under the `notifications` lock: decide and publish
+/// to presenters under the lock; deliver through the notifier without it (each call bounded by
+/// [`DELIVER_BOUND`]); record the deliveries under the lock again. A notifier that is
+/// [`Notifier::available`] false counts as nothing to retry: it does not block `acknowledged`.
 pub fn dispatch(
     ctx: &Ctx,
     items: &[Value],
     events: &[Value],
-    notifier: &dyn Notifier,
+    notifier: &Arc<dyn Notifier>,
     acknowledged: impl FnOnce(),
 ) -> Vec<Value> {
-    let options = LockOptions {
-        timeout: Duration::from_secs(5),
-        ..LockOptions::default()
-    };
-    let result = with_lock(ctx, "notifications", options, || {
-        let path = ctx.pacer_home.join("state/notified.json");
+    let path = ctx.pacer_home.join("state/notified.json");
+    let decided = with_lock(ctx, "notifications", lock_options(), || {
         let raw: Value = fsutil::read_json(&path).unwrap_or_else(|| json!({}));
         let mut ledger = notify::retain(&raw, ctx.now);
         let level = level(ctx);
@@ -134,6 +182,7 @@ pub fn dispatch(
         let mut candidates = notify::candidates(&items, &level, &ledger, ctx.now);
         notify::transitions(&mut candidates, &items, &level, events);
         let mut sent = Vec::new();
+        let mut pending = Vec::new();
         let mut failed = false;
         for candidate in &candidates {
             if ledger.get(&candidate.key).is_some() {
@@ -141,38 +190,70 @@ pub fn dispatch(
             }
             let presenters = presenters(ctx);
             let mut data = candidate.data.clone();
-            let delivered = if notify::assign_presenters(&mut data, &presenters) {
-                let Ok(value) = serde_json::to_value(&data) else {
-                    failed = true;
-                    continue;
-                };
-                let event = json!({"type":"entity","data":{"kind":"notify","id":candidate.key,"value":value}});
-                let report = publish(ctx, std::slice::from_ref(&event));
-                let ok = report.transports.contains(&"outbox");
-                if ok {
-                    sent.push(event);
+            if !notify::assign_presenters(&mut data, &presenters) {
+                if notifier.available() {
+                    pending.push(Pending {
+                        candidate: candidate.clone(),
+                        message: message(candidate),
+                    });
                 }
-                ok
-            } else {
-                matches!(notifier.deliver(ctx, &message(candidate)), Ok(true))
+                continue;
+            }
+            let Ok(value) = serde_json::to_value(&data) else {
+                failed = true;
+                continue;
             };
-            failed |= !delivered;
-            if delivered {
-                notify::record_delivery(
-                    &mut ledger,
-                    &candidate.key,
-                    ctx.now,
-                    true,
-                    candidate.ack_keys.as_deref(),
-                );
+            let event =
+                json!({"type":"entity","data":{"kind":"notify","id":candidate.key,"value":value}});
+            let report = publish(ctx, std::slice::from_ref(&event));
+            if report.transports.contains(&"outbox") {
+                sent.push(event);
+                record(&mut ledger, ctx, candidate);
                 let _ = fsutil::write_json_atomic(&path, &ledger);
+            } else {
+                failed = true;
             }
         }
         let _ = fsutil::write_json_atomic(&path, &ledger);
-        if !failed {
-            acknowledged();
-        }
-        sent
+        (sent, pending, failed)
     });
-    result.unwrap_or_default()
+    let Ok((sent, pending, mut failed)) = decided else {
+        return Vec::new();
+    };
+    // No lock is held here: a slow or hung notifier cannot stall other writers of the ledger.
+    let asked = pending.len();
+    let delivered: Vec<Candidate> = pending
+        .into_iter()
+        .filter_map(|p| {
+            deliver_bounded(ctx, notifier, p.message, DELIVER_BOUND).then_some(p.candidate)
+        })
+        .collect();
+    if !delivered.is_empty() {
+        let recorded = with_lock(ctx, "notifications", lock_options(), || {
+            let raw: Value = fsutil::read_json(&path).unwrap_or_else(|| json!({}));
+            let mut ledger = notify::retain(&raw, ctx.now);
+            for candidate in &delivered {
+                record(&mut ledger, ctx, candidate);
+            }
+            let _ = fsutil::write_json_atomic(&path, &ledger);
+        });
+        // A delivery that could not be recorded would be repeated: keep the handoff.
+        failed |= recorded.is_err();
+    }
+    // A candidate the notifier declined or timed out on stays pending for the next pass.
+    failed |= delivered.len() < asked;
+    if !failed {
+        acknowledged();
+    }
+    sent
+}
+
+fn record(ledger: &mut Value, ctx: &Ctx, candidate: &Candidate) {
+    notify::record_delivery(
+        ledger,
+        &candidate.key,
+        ctx.now,
+        true,
+        candidate.ack_keys.as_deref(),
+    );
 }

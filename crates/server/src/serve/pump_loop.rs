@@ -3,7 +3,7 @@
 //! service's scheduler when the core is off; while the core runs, its own pump keeps the outbox.
 //! The loop is blocking, as the contract requires; the async status cache is read through the
 //! service's Tokio `Handle`.
-use pacer_events::{EntityRow, PassView, Pump, PumpInputs, TickOpts, notifier::NullNotifier};
+use pacer_events::{EntityRow, OsNotifier, PassView, Pump, PumpInputs, TickOpts};
 use pacer_foundation::Ctx;
 use pacer_read_model::{
     Probes, ReadModel, SessionProbe, SnapshotInput, StatusInput, tasks as model_tasks,
@@ -161,7 +161,7 @@ impl PumpLoop {
             last: Mutex::new(None),
         });
         Self {
-            pump: Pump::new(inputs, Arc::new(NullNotifier)),
+            pump: Pump::new(inputs, Arc::new(OsNotifier::new())),
             ctx,
         }
     }

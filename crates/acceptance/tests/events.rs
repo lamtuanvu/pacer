@@ -369,3 +369,59 @@ mod seams {
         assert_eq!(tasks, 1, "the replayed batch appears once");
     }
 }
+
+/// S2.4: with no presenter, a recovered task notification is posted through the OS command (a
+/// stub first on `PATH`; no real notification is ever shown), the argv carries the text as plain
+/// arguments, the delivery is recorded, and the recovery handoff is cleared.
+#[test]
+fn s2_4_a_recovered_notification_without_a_presenter_goes_to_the_os_command() {
+    let sb = off();
+    fs::write(
+        sb.pacer_home().join("settings.json"),
+        r#"{"notifications":"all"}"#,
+    )
+    .unwrap();
+    let log = sb.scratch("os-notify").join("argv.log");
+    let record = format!(
+        "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> '{}'; done\nexit 0\n",
+        log.display()
+    );
+    for name in ["osascript", "notify-send"] {
+        sb.stub_script(name, &record);
+    }
+    let link = sb.pacer_home().join("link");
+    fs::create_dir_all(&link).unwrap();
+    let handoff = link.join("pump-notifications.json");
+    fs::write(
+        &handoff,
+        json!([{"type":"task","data":{"id":A,"state":"failed","updatedAt":now() - 5.0,
+            "goal":"Fix \"the\" thing"}}])
+        .to_string(),
+    )
+    .unwrap();
+    let service = sb.serve();
+    assert!(
+        sb.wait_until(Duration::from_secs(30), || {
+            fs::read_to_string(&log).is_ok_and(|t| t.contains("Task failed"))
+        }),
+        "the OS command was not run: {:?}",
+        fs::read_to_string(&log)
+    );
+    let argv = fs::read_to_string(&log).unwrap();
+    if cfg!(target_os = "macos") {
+        assert!(argv.starts_with("-e\non run argv\n"), "{argv}");
+    } else {
+        assert!(argv.starts_with("--\nTask failed\n"), "{argv}");
+    }
+    assert!(argv.contains("Fix \"the\" thing"), "{argv}");
+    assert!(
+        sb.wait_until(Duration::from_secs(20), || !handoff.exists()),
+        "the handoff was never cleared"
+    );
+    assert!(
+        fs::read_to_string(sb.pacer_home().join("state/notified.json"))
+            .unwrap()
+            .contains(&format!("task:{A}:failed"))
+    );
+    drop(service);
+}
