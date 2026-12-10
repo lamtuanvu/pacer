@@ -23,6 +23,7 @@ mod events_sse_tests;
 #[path = "tests/fallthrough.rs"]
 mod fallthrough_tests;
 pub mod heartbeat;
+mod certify_loop;
 mod jobs_loop;
 mod js_trim;
 #[cfg(test)]
@@ -489,6 +490,22 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         if crate::native::enforcement_ops::needs_dispatch_parts(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
+            if pacer_foundation::core_off::is_off() {
+                let result = match op.name {
+                    "dispatch.enforcement" => {
+                        crate::native::enforcement_ops::dispatch_enforcement_native(&ctx, params)
+                    }
+                    _ => crate::native::enforcement_ops::dispatch_enforcement_denied_native(
+                        &ctx, params,
+                    ),
+                };
+                return match result.await {
+                    Ok(result) => {
+                        native_json(StatusCode::OK, serde_json::json!({"result":result}))
+                    }
+                    Err(error) => native_error(error),
+                };
+            }
             let mut bridge = crate::native::dispatch_enforcement_sync::HttpBridge {
                 target: state.core.target().await,
             };
@@ -1402,6 +1419,10 @@ pub async fn run_serve(
         .iter()
         .map(|r| r.clone() as Arc<dyn pacer_runtime::Loop>)
         .collect();
+    if core_off {
+        // Core-on, the TypeScript service certifies.
+        service_loops.push(Arc::new(certify_loop::CertifyLoop(status_parts.clone())));
+    }
     #[cfg(feature = "test-seams")]
     if core_off {
         service_loops.push(Arc::new(drain_loop::DrainLoop::new(

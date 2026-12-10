@@ -89,15 +89,15 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "dispatch.enforcement",
-            call: enforcement_ops::enforcement_stub,
+            call: enforcement_ops::dispatch_enforcement_native,
         },
         NativeOp {
             name: "dispatch.enforcement.probe",
-            call: enforcement_ops::dispatch_enforcement_probe,
+            call: crate::native::enforcement_jobs::dispatch_enforcement_probe,
         },
         NativeOp {
             name: "dispatch.enforcement.denied",
-            call: enforcement_ops::enforcement_stub,
+            call: enforcement_ops::dispatch_enforcement_denied_native,
         },
         NativeOp {
             name: "dispatch.preview",

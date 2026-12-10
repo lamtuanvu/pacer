@@ -1754,6 +1754,7 @@ dependencies = [
  "pacer-routing",
  "pacer-status",
  "pacer-store",
+ "rand 0.9.5",
  "rusqlite",
  "ryu-js",
  "serde_json",

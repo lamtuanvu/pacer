@@ -533,6 +533,28 @@ async fn forward_input<
                 }
                 if crate::native::enforcement_ops::needs_dispatch_parts(op.name) {
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
+                    if pacer_foundation::core_off::is_off() {
+                        let result = match op.name {
+                            "dispatch.enforcement" => {
+                                crate::native::enforcement_ops::dispatch_enforcement_native(
+                                    &request_ctx,
+                                    params,
+                                )
+                                .await
+                            }
+                            _ => {
+                                crate::native::enforcement_ops::dispatch_enforcement_denied_native(
+                                    &request_ctx,
+                                    params,
+                                )
+                                .await
+                            }
+                        };
+                        if let Some(id) = request.get("id") {
+                            write_line(out, &rpc_line(id, result)?).await?;
+                        }
+                        continue;
+                    }
                     let mut bridge = crate::native::dispatch_enforcement_sync::StdioBridge {
                         core: &mut core,
                         prefix: sync.0,

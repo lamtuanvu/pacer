@@ -26,6 +26,7 @@ pub(super) fn start(
         // Core-on, the TypeScript service owns the job files (and `update.apply`'s restart handover).
         let engine = pacer_jobs::engine(ctx);
         engine.set_daemon(true);
+        crate::native::enforcement_jobs::register(ctx);
         let looop = super::jobs_loop::JobsLoop {
             ctx: ctx.clone(),
             engine,

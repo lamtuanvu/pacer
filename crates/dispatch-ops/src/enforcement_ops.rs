@@ -99,9 +99,9 @@ impl Cert {
 
 /// A declining hold from an attempt record (`attemptHold`) or the whole
 /// schedule reason (`scheduleReason`).
-struct Hold {
-    reason: String,
-    paused: bool,
+pub(crate) struct Hold {
+    pub(crate) reason: String,
+    pub(crate) paused: bool,
 }
 
 /// The scheduled repository Core resolves for `enforcementDiagnostics`.
@@ -111,7 +111,7 @@ struct Scheduled {
 }
 
 /// `s.pacing`, `s.runners`, ... with the shape `loadStrategy` returns.
-struct StrategyRefs<'a> {
+pub(crate) struct StrategyRefs<'a> {
     pacing: &'a Value,
     runners: &'a Value,
     routing: &'a Value,
@@ -119,7 +119,7 @@ struct StrategyRefs<'a> {
 }
 
 impl<'a> StrategyRefs<'a> {
-    fn of(strategy: &'a Value) -> Option<Self> {
+    pub(crate) fn of(strategy: &'a Value) -> Option<Self> {
         Some(Self {
             pacing: strategy.get("pacing")?,
             runners: strategy.get("runners")?,
@@ -127,17 +127,26 @@ impl<'a> StrategyRefs<'a> {
             planner: strategy.get("planner")?,
         })
     }
-    fn planner_probe(&self) -> &'a str {
+    pub(crate) fn planner_probe(&self) -> &'a str {
         self.pacing
             .get("plannerProbe")
             .and_then(Value::as_str)
             .unwrap_or("off")
     }
-    fn reserve_headroom(&self) -> f64 {
+    pub(crate) fn reserve_headroom(&self) -> f64 {
         self.pacing
             .get("plannerReserveHeadroom")
             .and_then(Value::as_f64)
             .unwrap_or(0.0)
+    }
+}
+
+impl StrategyRefs<'_> {
+    pub(crate) fn find_planner_runner(&self) -> Option<(String, String)> {
+        find_planner_runner(self)
+    }
+    pub(crate) fn is_listed_for_routing(&self, runner_id: &str) -> bool {
+        is_listed_for_routing(self, runner_id)
     }
 }
 
@@ -258,17 +267,17 @@ fn attempt_hold(record: Option<&Value>, now: f64) -> Option<Hold> {
     None
 }
 
-struct ProbeInputs {
-    key: String,
-    account: String,
-    runner: String,
-    certificate_state: String,
-    unsupported_reason: Option<String>,
-    headroom_pct: Option<f64>,
-    reserve_headroom_pct: f64,
-    mode: String,
-    planner_executes: bool,
-    listed_for_routing: bool,
+pub(crate) struct ProbeInputs {
+    pub(crate) key: String,
+    pub(crate) account: String,
+    pub(crate) runner: String,
+    pub(crate) certificate_state: String,
+    pub(crate) unsupported_reason: Option<String>,
+    pub(crate) headroom_pct: Option<f64>,
+    pub(crate) reserve_headroom_pct: f64,
+    pub(crate) mode: String,
+    pub(crate) planner_executes: bool,
+    pub(crate) listed_for_routing: bool,
 }
 
 /// The consent value for `account`: `granted` or `declined`, or none.
@@ -282,7 +291,7 @@ fn consent_of(consent: &Object, account: &str) -> Option<&'static str> {
 
 /// `decideProbe` in `src/dispatch/certification-schedule.ts`. `probe` is the
 /// empty reason.
-fn decide_probe(inputs: &ProbeInputs, consent: &Object, attempts: &Value, now: f64) -> Hold {
+pub(crate) fn decide_probe(inputs: &ProbeInputs, consent: &Object, attempts: &Value, now: f64) -> Hold {
     let no = |reason: String| Hold {
         reason,
         paused: false,
@@ -533,7 +542,7 @@ fn repo_input(params: &Value) -> &str {
 
 /// `dispatch.enforcement` forwards when the repository or policy needs Core.
 fn enforcement_forwarded(ctx: &Ctx, repo: &str) -> bool {
-    repo_needs_core(ctx, repo, true)
+    !pacer_foundation::core_off::is_off() && repo_needs_core(ctx, repo, true)
 }
 
 /// A per-runner diagnostics row from the bridge: success carries the pieces
@@ -852,6 +861,9 @@ pub fn dispatch_enforcement<'a>(
 /// Whether `dispatch.enforcement` (or `dispatch.enforcement.denied`) should
 /// stay forwarded: the repository or policy needs Core.
 pub fn dispatch_enforcement_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
+    if pacer_foundation::core_off::is_off() {
+        return false;
+    }
     match op {
         "dispatch.enforcement" => enforcement_forwarded(ctx, repo_input(params)),
         "dispatch.enforcement.denied" => false,
@@ -865,6 +877,9 @@ pub fn dispatch_enforcement_probe_stays_forwarded(ctx: &Ctx, params: &Value) -> 
 }
 
 fn probe_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
+    if pacer_foundation::core_off::is_off() {
+        return false;
+    }
     let Ok(p) = params_object(params) else {
         return false;
     };
@@ -898,6 +913,52 @@ pub fn dispatch_enforcement_probe(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         let _strategy = load_strategy(&ctx.pacer_home).map_err(internal)?;
         Err(unavailable("core must start the probe job"))
     })
+}
+
+/// The bridge answers of this process: native routing reads, no Core.
+struct NativeBridge<'a> {
+    ctx: &'a Ctx,
+}
+
+impl Bridge for NativeBridge<'_> {
+    fn parts(&mut self, params: Value) -> OpFuture<'_> {
+        let ctx = self.ctx;
+        Box::pin(async move { crate::certify::native_parts(ctx, &params) })
+    }
+}
+
+/// `dispatch.enforcement` with the core off: the certification and exclusion read for a repo.
+pub fn dispatch_enforcement_native(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let mut bridge = NativeBridge { ctx };
+        dispatch_enforcement(ctx, params, &mut bridge).await
+    })
+}
+
+/// `dispatch.enforcement.denied` with the core off: record the denial and re-check the runner.
+pub fn dispatch_enforcement_denied_native(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let mut bridge = NativeBridge { ctx };
+        dispatch_enforcement_denied(ctx, params, &mut bridge).await
+    })
+}
+
+/// The `(runner, repo path)` a valid `dispatch.enforcement.probe` request names, after the
+/// caller, params and repository checks. The server starts the `enforcement.probe` job on it.
+pub fn probe_plan(ctx: &Ctx, params: &Value) -> Result<(String, String), CoreError> {
+    authorize(ctx)?;
+    let p = params_object(params)?;
+    let mut issues = Vec::new();
+    string_issues("repo", p.get("repo"), Some(4096), &mut issues);
+    string_issues("runner", p.get("runner"), Some(128), &mut issues);
+    finish(issues)?;
+    let projects = read_project_strategies(&ctx.pacer_home).map_err(policy_error)?;
+    let repo = policy_repo(ctx, p["repo"].as_str().unwrap_or_default(), &projects)?;
+    load_strategy(&ctx.pacer_home).map_err(internal)?;
+    Ok((
+        p["runner"].as_str().unwrap_or_default().to_owned(),
+        repo["path"].as_str().unwrap_or_default().to_owned(),
+    ))
 }
 
 /// Registry placeholder for [`dispatch_enforcement`] and

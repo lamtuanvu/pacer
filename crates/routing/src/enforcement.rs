@@ -52,7 +52,7 @@ fn which(ctx: &Ctx, command: &str) -> Option<PathBuf> {
     })
 }
 
-fn account_folder(ctx: &Ctx, account: &Value) -> Option<PathBuf> {
+pub fn account_folder(ctx: &Ctx, account: &Value) -> Option<PathBuf> {
     let home = account["home"].as_str().filter(|h| !h.is_empty())?;
     let expanded = match home.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
@@ -248,6 +248,15 @@ fn resolve_version(ctx: &Ctx, target: &Target, how: Version) -> Resolved {
             Resolved::Version(version)
         }
         None => Resolved::Refused(format!("Could not verify {} version", target.agent)),
+    }
+}
+
+/// `resolveEnforcementTarget`'s version step: the CLI version, or the refusal text.
+pub fn target_version(ctx: &Ctx, target: &Target, how: Version) -> Result<String, String> {
+    match resolve_version(ctx, target, how) {
+        Resolved::Version(version) => Ok(version),
+        Resolved::Unverified(agent) => Err(format!("{agent} version has not been checked in this process")),
+        Resolved::Refused(reason) => Err(reason),
     }
 }
 
