@@ -352,6 +352,14 @@ impl MutationOperations {
         let e = find(&entries, id)?;
         match op {
             "plugin.enable" => {
+                // Before the state, as TypeScript's `core/plugins.ts` enable does, so both doors give one answer.
+                if e.off_by_default {
+                    return Err(CoreError::new(
+                        Code::NotAllowed,
+                        format!("plugin {id} is turned on with the canvas kind it serves, not with plugin enable"),
+                    )
+                    .hint("Run pacer canvas kinds, then pacer canvas enable <kind> in your own terminal."));
+                }
                 if e.state == "refused" {
                     return Err(CoreError::new(
                         Code::PluginRefused,
@@ -360,13 +368,6 @@ impl MutationOperations {
                             e.error.as_deref().unwrap_or("null")
                         ),
                     ));
-                }
-                if e.off_by_default {
-                    return Err(CoreError::new(
-                        Code::NotAllowed,
-                        format!("plugin {id} is turned on with the canvas kind it serves, not with plugin enable"),
-                    )
-                    .hint("Run pacer canvas kinds, then pacer canvas enable <kind> in your own terminal."));
                 }
                 let cfg = read_config(ctx)?;
                 let current = &cfg["installed"][id];
