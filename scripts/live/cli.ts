@@ -18,11 +18,13 @@ import { buildUpgradeFixtures, cleanupUpgrade, forceUpgradeHandoverFailure, kick
 import { armSessionStreamFault, type StreamFaultMode } from "./session-stream-fault";
 
 const usage = `usage: bun run live <command> [--id <id>]
-  up [--repo-template <dir>] [--seed ui|plugin-remove] [--front-door rust] [--native-test-ops] [--native-forward-echo] [--native-plugin-host] [--waiting-session-fixture] [--real-keychain]
+  up [--repo-template <dir>] [--seed ui|plugin-remove] [--front-door rust] [--native-test-ops] [--native-forward-echo] [--native-plugin-host] [--waiting-session-fixture] [--real-keychain] [--real-agents]
      [--local-model-ports <ollama>,<lmstudio>] [--local-model-fixture <modes>] [--core-fixture <test/fixtures file>] [--native-forward-ops <ops>]
                                   start isolated service and disposable repo; ui seeds sample data;
                                   plugin-remove adds one inert removable plugin;
                                   --real-keychain uses the login Keychain instead of a security stub;
+                                  --real-agents runs real agents with a sandbox HOME; only Claude Code's
+                                  subscription sign-in is forwarded to the login Keychain (macOS);
                                   fixture options need --native-test-ops;
                                   --native-plugin-host starts the service with PACER_NATIVE_PLUGIN_HOST=1
   targets|inspect|act|wait|assert|capture|doctor --surface web|tray|tui|desktop --json
@@ -80,7 +82,7 @@ export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.en
     if (valueOptions.has(arg)) {
       if (!before[i + 1] || before[i + 1].startsWith("--")) throw Error(`${arg} requires a value`);
       options.set(arg, before[++i]);
-    } else if (["--keep", "--print", "--real-keychain", "--native-test-ops", "--native-forward-echo", "--native-plugin-host", "--stop-service", "--waiting-session-fixture"].includes(arg)) flags.add(arg);
+    } else if (["--keep", "--print", "--real-keychain", "--real-agents", "--native-test-ops", "--native-forward-echo", "--native-plugin-host", "--stop-service", "--waiting-session-fixture"].includes(arg)) flags.add(arg);
     else if (arg.startsWith("--")) throw Error(`Unknown option: ${arg}`);
     else positionals.push(arg);
   }
@@ -89,6 +91,7 @@ export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.en
   if (options.has("--seed") && command !== "up") throw Error("--seed is only valid for up");
   if (options.has("--front-door") && command !== "up") throw Error("--front-door is only valid for up");
   if (flags.has("--real-keychain") && command !== "up") throw Error("--real-keychain is only valid for up");
+  if (flags.has("--real-agents") && command !== "up") throw Error("--real-agents is only valid for up");
   if (flags.has("--native-test-ops") && command !== "up") throw Error("--native-test-ops is only valid for up");
   if (flags.has("--native-forward-echo") && command !== "up") throw Error("--native-forward-echo is only valid for up");
   if (flags.has("--native-plugin-host") && command !== "up") throw Error("--native-plugin-host is only valid for up");
@@ -99,7 +102,7 @@ export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.en
   if (options.has("--forward-id") && command !== "native-host-effects") throw Error("--forward-id is only valid for native-host-effects");
   if (command === "up") {
     const fixtures = { localModelPorts: options.get("--local-model-ports"), localModelFixture: options.get("--local-model-fixture"), coreFixture: options.get("--core-fixture"), nativeForwardOps: options.get("--native-forward-ops") };
-    console.log(JSON.stringify(await up(id, options.get("--repo-template"), undefined, options.get("--seed"), options.get("--front-door"), flags.has("--real-keychain"), flags.has("--native-test-ops"), flags.has("--native-forward-echo"), fixtures, flags.has("--waiting-session-fixture"), flags.has("--native-plugin-host")), null, 2));
+    console.log(JSON.stringify(await up(id, options.get("--repo-template"), undefined, options.get("--seed"), options.get("--front-door"), flags.has("--real-keychain"), flags.has("--native-test-ops"), flags.has("--native-forward-echo"), fixtures, flags.has("--waiting-session-fixture"), flags.has("--native-plugin-host"), flags.has("--real-agents")), null, 2));
     return 0;
   }
   if (command === "status") {
