@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! S1.5 scenarios S1-S3, S5, S7, S8: usage, status and pace, answered natively with the core
 //! off. The built-in readers read fixtures under the sandbox `HOME`; nothing here reaches a core.
 use pacer_acceptance::{Opts, Recipe, Sandbox, Service};
@@ -194,4 +195,16 @@ fn b1_limits_check_right_after_a_cold_start_has_no_link_error() {
     let service = sb.serve();
     let checked = result(&sb, &service, "limits.check", json!({}));
     assert!(!checked.to_string().contains("not ready"), "{checked}");
+}
+
+/// A standby serve answers `routing.status` natively (it never depended on the status cache).
+#[test]
+fn s9_a_standby_serve_answers_routing_status() {
+    let sb = setup();
+    rollout(&sb, 50.0);
+    let first = sb.serve();
+    let standby = sb.serve();
+    assert_ne!(first.port, standby.port);
+    let status = result(&sb, &standby, "routing.status", json!({}));
+    assert_eq!(provider(&status, "codex")["installed"], true, "{status}");
 }

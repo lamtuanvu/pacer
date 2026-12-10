@@ -302,6 +302,10 @@ async fn drive(
                 }
             }
         };
+        if flagged && !matches!(started, Ok(Ok(_))) {
+            // The tick ended (or was dropped) before it signalled a start: it is not queued.
+            inner.update(|health| health.queued_since(name.as_str(), None));
+        }
         if matches!(started, Ok(Ok(_))) {
             let waited = queued_at.elapsed();
             inner.update(|health| health.queue_wait(name.as_str(), waited));
