@@ -11,7 +11,7 @@ use crate::folders::{claude_cache_paths, default_account_folder, orca_account_ho
 
 /// The proxy variables `codex-live` may pass to a provider command
 /// (`src/plugins/capability-spawn.ts:48`). No keys or secrets are included.
-const NETWORK_ENV: &[&str] = &[
+pub(crate) const NETWORK_ENV: &[&str] = &[
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "NO_PROXY",
