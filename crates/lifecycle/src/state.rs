@@ -85,7 +85,12 @@ impl AdmissionState {
                 db.execute_batch(WORK_REQUESTS)?;
                 db.execute(
                     "INSERT INTO work_requests(scope,key,fingerprint,task_id) VALUES(?,?,?,?)",
-                    params![request.scope, request.key, request.fingerprint, task["id"].as_str()],
+                    params![
+                        request.scope,
+                        request.key,
+                        request.fingerprint,
+                        task["id"].as_str()
+                    ],
                 )?;
             }
             Ok(())

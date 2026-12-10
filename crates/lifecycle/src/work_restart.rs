@@ -5,8 +5,8 @@
 //! Not ported: re-running policy admission (`prepareCreationAdmission`) on restart, and the
 //! git common-dir check on the worktree. Both are recorded in the S1.14 build report.
 #![allow(clippy::result_large_err)]
-use crate::work_grants::{append_work_event, pending_work_dependencies, require_work_scope};
 use crate::state::{get_work, read_task};
+use crate::work_grants::{append_work_event, pending_work_dependencies, require_work_scope};
 use pacer_foundation::api::{Code, CoreError};
 use pacer_store::{StoreError, TaskStore};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -98,8 +98,13 @@ fn lower(error: StoreError) -> CoreError {
             Some((code, message)) => err(untag(code), message),
             None => err(Code::Internal, text),
         },
-        StoreError::Conflict => err(Code::Conflict, "Work revision changed; reload before retrying"),
-        StoreError::StateChanged { .. } => err(Code::Conflict, "Work is not eligible for another attempt"),
+        StoreError::Conflict => err(
+            Code::Conflict,
+            "Work revision changed; reload before retrying",
+        ),
+        StoreError::StateChanged { .. } => {
+            err(Code::Conflict, "Work is not eligible for another attempt")
+        }
         StoreError::UnknownTask(_) => err(Code::UnknownTask, "Unknown managed work"),
         other => internal(other),
     }
@@ -141,7 +146,10 @@ pub fn restart_work(
     }
     match restart {
         Restart::Answer { text } if text.is_empty() || text.encode_utf16().count() > 2000 => {
-            return Err(err(Code::InvalidInput, "Answer must contain 1–2000 characters"));
+            return Err(err(
+                Code::InvalidInput,
+                "Answer must contain 1–2000 characters",
+            ));
         }
         Restart::Retry { feedback: Some(f) } if f.encode_utf16().count() > 2000 => {
             return Err(err(
@@ -152,8 +160,10 @@ pub fn restart_work(
         _ => {}
     }
     let key = hex(format!("{kind}:{}", request.request_id));
-    let fingerprint = hex(serde_json::to_string(&json!({"kind": kind, "input": request.input})).map_err(internal)?);
-    let db = store.connection().map_err(|e| internal(e))?;
+    let fingerprint = hex(
+        serde_json::to_string(&json!({"kind": kind, "input": request.input})).map_err(internal)?,
+    );
+    let db = store.connection().map_err(internal)?;
     if let Some(grant) = request.grant {
         require_work_scope(db, grant, id, true, now)?;
     }
@@ -167,7 +177,10 @@ pub fn restart_work(
         .map_err(internal)?;
     let replay = |db: &Connection, prior: String| -> Result<Value, CoreError> {
         if prior != fingerprint {
-            return Err(err(Code::Conflict, "Request ID was used for different work"));
+            return Err(err(
+                Code::Conflict,
+                "Request ID was used for different work",
+            ));
         }
         read_task(db, id)
             .map_err(|e| internal(e.0))?

@@ -291,7 +291,12 @@ fn consent_of(consent: &Object, account: &str) -> Option<&'static str> {
 
 /// `decideProbe` in `src/dispatch/certification-schedule.ts`. `probe` is the
 /// empty reason.
-pub(crate) fn decide_probe(inputs: &ProbeInputs, consent: &Object, attempts: &Value, now: f64) -> Hold {
+pub(crate) fn decide_probe(
+    inputs: &ProbeInputs,
+    consent: &Object,
+    attempts: &Value,
+    now: f64,
+) -> Hold {
     let no = |reason: String| Hold {
         reason,
         paused: false,

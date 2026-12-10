@@ -20,6 +20,7 @@ use pacer_foundation::{
     api::{Code, CoreError, OpFuture},
     lock::{LockOptions, with_lock},
 };
+use pacer_lifecycle::admit::WorkRequest;
 use pacer_lifecycle::work_grants::{
     append_work_event, authorize_work_grant, begin_child_wait, end_child_wait, pending_children,
     require_work_scope, sync_dependent_waits,
@@ -29,7 +30,6 @@ use pacer_lifecycle::{
     AdmissionState, RecordReviewError, RecordStopError, read_project_strategies,
     record_review_verdict, record_task_stop, task_wait_settled,
 };
-use pacer_lifecycle::admit::WorkRequest;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -106,9 +106,8 @@ fn scoped(ctx: &Ctx, st: &mut AdmissionState, id: &str, review: bool) -> Result<
 fn pid_alive(pid: i64) -> bool {
     #[cfg(unix)]
     {
-        i32::try_from(pid).is_ok_and(|p| {
-            nix::sys::signal::kill(nix::unistd::Pid::from_raw(p), None).is_ok()
-        })
+        i32::try_from(pid)
+            .is_ok_and(|p| nix::sys::signal::kill(nix::unistd::Pid::from_raw(p), None).is_ok())
     }
     #[cfg(not(unix))]
     {
@@ -129,12 +128,12 @@ pub fn dispatch_submit(ctx: &Ctx, p: Value) -> OpFuture<'_> {
         let repo = policy_repo(ctx, repo_input, &projects)?;
         let path = repo["path"].as_str().unwrap_or(repo_input).to_owned();
         if !Path::new(&path).is_dir() {
-            return Err(err(Code::InvalidInput, format!("repo does not exist: {path}")));
+            return Err(err(
+                Code::InvalidInput,
+                format!("repo does not exist: {path}"),
+            ));
         }
-        let mut options = p
-            .get("options")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
+        let mut options = p.get("options").cloned().unwrap_or_else(|| json!({}));
         if !options.is_object() {
             return Err(err(Code::InvalidInput, "options: expected object"));
         }
@@ -143,7 +142,12 @@ pub fn dispatch_submit(ctx: &Ctx, p: Value) -> OpFuture<'_> {
         }
         let mut raw = json!({"goal": p["goal"], "repo": path, "dispatch": options});
         for key in [
-            "title", "acceptance", "acceptance_timeout_min", "context", "constraints", "executor",
+            "title",
+            "acceptance",
+            "acceptance_timeout_min",
+            "context",
+            "constraints",
+            "executor",
         ] {
             if let Some(v) = p.get(key).filter(|v| !v.is_null()) {
                 raw[key] = v.clone();
@@ -182,10 +186,7 @@ fn git_head(dir: &str) -> Option<String> {
     .then_some(head)
 }
 
-fn running_in_subtree(
-    db: &rusqlite::Connection,
-    ancestor: &str,
-) -> Result<usize, CoreError> {
+fn running_in_subtree(db: &rusqlite::Connection, ancestor: &str) -> Result<usize, CoreError> {
     let mut statement = db
         .prepare(
             "WITH RECURSIVE subtree(id) AS (SELECT task_id FROM work_nodes WHERE task_id=? UNION ALL SELECT child.task_id FROM work_nodes child JOIN subtree ON child.parent_id=subtree.id) SELECT t.id, json_extract(t.record,'$.kind') FROM subtree JOIN tasks t ON t.id=subtree.id WHERE t.state='running'",
@@ -219,11 +220,17 @@ fn child(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
         (caller, parent)
     };
     let caller_id = caller["taskId"].as_str().unwrap_or_default().to_owned();
-    let parent_repo = parent["brief"]["repo"].as_str().unwrap_or_default().to_owned();
+    let parent_repo = parent["brief"]["repo"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     if let Some(repo) = p.get("repo").and_then(Value::as_str)
         && repo != parent_repo
     {
-        return Err(err(Code::NotAllowed, "Child work must use its parent's repository"));
+        return Err(err(
+            Code::NotAllowed,
+            "Child work must use its parent's repository",
+        ));
     }
     let mut merged = caller["options"].clone();
     if let Some(extra) = p.get("options").and_then(Value::as_object) {
@@ -249,7 +256,8 @@ fn child(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
     let fingerprint = sha(serde_json::to_string(&Value::Object(p.clone())).map_err(internal)?);
     let existing = |st: &mut AdmissionState| -> Result<Option<Value>, CoreError> {
         let db = st.tasks.connection().map_err(internal)?;
-        db.execute_batch(pacer_lifecycle::WORK_REQUESTS).map_err(internal)?;
+        db.execute_batch(pacer_lifecycle::WORK_REQUESTS)
+            .map_err(internal)?;
         let row: Option<(String, String)> = rusqlite::OptionalExtension::optional(db.query_row(
             "SELECT fingerprint,task_id FROM work_requests WHERE scope=? AND key=?",
             rusqlite::params![caller_id, key],
@@ -320,7 +328,10 @@ fn child(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
         }
     }
     drop(st);
-    let lock_name = format!("work-request-{}", sha(format!("[\"{caller_id}\",\"{key}\"]")));
+    let lock_name = format!(
+        "work-request-{}",
+        sha(format!("[\"{caller_id}\",\"{key}\"]"))
+    );
     let locked = with_lock(
         ctx,
         &lock_name,
@@ -347,7 +358,14 @@ fn child(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
                 "worktree_reason": "Isolated delegated child work",
                 "dispatch": options,
             });
-            for key in ["title", "acceptance", "acceptance_timeout_min", "context", "constraints", "executor"] {
+            for key in [
+                "title",
+                "acceptance",
+                "acceptance_timeout_min",
+                "context",
+                "constraints",
+                "executor",
+            ] {
                 if let Some(v) = p.get(key).filter(|v| !v.is_null()) {
                     raw[key] = v.clone();
                 }
@@ -395,7 +413,7 @@ pub fn dispatch_wait(ctx: &Ctx, p: Value) -> OpFuture<'_> {
             if caller_id == id {
                 return Err(err(Code::NotAllowed, "A work item cannot wait for itself"));
             }
-            begin_child_wait(db, &caller_id, ctx.now).map_err(|e| e)?;
+            begin_child_wait(db, &caller_id, ctx.now)?;
             parent = Some(caller_id);
         }
         let started = std::time::Instant::now();
@@ -447,7 +465,10 @@ pub fn dispatch_review(ctx: &Ctx, p: Value) -> OpFuture<'_> {
             .work(&id)
             .map_err(|e| internal(e.0))?
             .ok_or_else(|| err(Code::UnknownTask, "Unknown work"))?;
-        let lock = format!("work-review-{}", work["rootId"].as_str().unwrap_or_default());
+        let lock = format!(
+            "work-review-{}",
+            work["rootId"].as_str().unwrap_or_default()
+        );
         with_lock(
             ctx,
             &lock,
@@ -471,7 +492,9 @@ pub fn dispatch_review(ctx: &Ctx, p: Value) -> OpFuture<'_> {
                 if !task["review"].is_null() {
                     return Err(err(Code::Conflict, "Work was already reviewed"));
                 }
-                if accepted && !pending_children(st.tasks.connection().map_err(internal)?, &id)?.is_empty() {
+                if accepted
+                    && !pending_children(st.tasks.connection().map_err(internal)?, &id)?.is_empty()
+                {
                     return Err(err(
                         Code::Conflict,
                         "Required children must be reviewed first",
@@ -487,7 +510,11 @@ pub fn dispatch_review(ctx: &Ctx, p: Value) -> OpFuture<'_> {
                     ctx.now,
                 )
                 .map_err(review_error)?;
-                let provenance = if grant(ctx).is_some() { "requesting-agent" } else { "human" };
+                let provenance = if grant(ctx).is_some() {
+                    "requesting-agent"
+                } else {
+                    "human"
+                };
                 let db = st.tasks.connection().map_err(internal)?;
                 append_work_event(
                     db,

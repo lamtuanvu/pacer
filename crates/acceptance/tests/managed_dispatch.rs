@@ -20,7 +20,10 @@ fn sandbox() -> Sandbox {
     for tool in ["launchctl", "systemctl"] {
         sb.stub_script(
             tool,
-            &format!("#!/bin/sh\necho \"{tool} $*\" >> '{}'\nexit 0\n", log.display()),
+            &format!(
+                "#!/bin/sh\necho \"{tool} $*\" >> '{}'\nexit 0\n",
+                log.display()
+            ),
         );
     }
     sb
@@ -59,7 +62,10 @@ fn submit(rpc: &mut pacer_acceptance::Rpc, repo: &str, options: Value) -> String
         "dispatch.submit",
         json!({"goal": "write the changelog entry", "repo": repo, "options": options}),
     );
-    ok(&reply)["task_id"].as_str().unwrap_or_else(|| panic!("{reply}")).to_owned()
+    ok(&reply)["task_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{reply}"))
+        .to_owned()
 }
 
 fn now() -> f64 {
@@ -70,7 +76,10 @@ fn now() -> f64 {
 
 fn state_of(sb: &Sandbox, id: &str) -> Value {
     let mut state = AdmissionState::open(sb.pacer_home()).unwrap_or_else(|e| panic!("{}", e.0));
-    state.read(id).unwrap_or_else(|e| panic!("{}", e.0)).unwrap_or(Value::Null)
+    state
+        .read(id)
+        .unwrap_or_else(|e| panic!("{}", e.0))
+        .unwrap_or(Value::Null)
 }
 
 fn set_state(sb: &Sandbox, id: &str, to: &str, edit: impl FnOnce(&mut Value)) {
@@ -119,12 +128,18 @@ fn m1_submit_registers_a_queued_strict_root_in_the_tree() {
     let task = ok(&reply);
     assert_eq!(task["state"], "queued", "{reply}");
     let id = task["task_id"].as_str().unwrap_or_default().to_owned();
-    assert_eq!(count(&sb, "SELECT COUNT(*) FROM work_nodes WHERE task_id=?", &id), 1);
+    assert_eq!(
+        count(&sb, "SELECT COUNT(*) FROM work_nodes WHERE task_id=?", &id),
+        1
+    );
     let tree = rpc.call("dispatch.tree", json!({"id": id}));
     let nodes = ok(&tree)["nodes"].as_array().cloned().unwrap_or_default();
     assert_eq!(nodes.len(), 1, "{tree}");
     assert_eq!(nodes[0]["taskId"], id.as_str(), "{tree}");
-    assert_eq!(nodes[0]["options"]["delegationEnforcement"], "strict", "{tree}");
+    assert_eq!(
+        nodes[0]["options"]["delegationEnforcement"], "strict",
+        "{tree}"
+    );
     drop(rpc);
     untouched(&sb);
 }
@@ -134,7 +149,11 @@ fn m2_one_request_key_makes_one_child_and_a_new_fingerprint_conflicts() {
     let sb = sandbox();
     let repo = sb.repo().display().to_string();
     let mut rpc = hello(&sb);
-    let root = submit(&mut rpc, &repo, json!({"allowDelegation": true, "maxDepth": 2}));
+    let root = submit(
+        &mut rpc,
+        &repo,
+        json!({"allowDelegation": true, "maxDepth": 2}),
+    );
     drop(rpc);
     set_state(&sb, &root, "running", |_| {});
     let token = grant(&sb, &root);
@@ -144,8 +163,18 @@ fn m2_one_request_key_makes_one_child_and_a_new_fingerprint_conflicts() {
     assert_eq!(status, 200, "{first}");
     let (status, second) = call(&sb, &service, &token, "dispatch.child", input);
     assert_eq!(status, 200, "{second}");
-    assert_eq!(first["result"]["task_id"], second["result"]["task_id"], "{first} {second}");
-    assert_eq!(count(&sb, "SELECT COUNT(*) FROM work_nodes WHERE parent_id=?", &root), 1);
+    assert_eq!(
+        first["result"]["task_id"], second["result"]["task_id"],
+        "{first} {second}"
+    );
+    assert_eq!(
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM work_nodes WHERE parent_id=?",
+            &root
+        ),
+        1
+    );
     let (status, other) = call(
         &sb,
         &service,
@@ -155,7 +184,14 @@ fn m2_one_request_key_makes_one_child_and_a_new_fingerprint_conflicts() {
     );
     assert_eq!(status, 409, "{other}");
     assert_eq!(other["error"]["code"], "conflict", "{other}");
-    assert_eq!(count(&sb, "SELECT COUNT(*) FROM work_nodes WHERE parent_id=?", &root), 1);
+    assert_eq!(
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM work_nodes WHERE parent_id=?",
+            &root
+        ),
+        1
+    );
     drop(service);
     untouched(&sb);
 }
@@ -165,7 +201,11 @@ fn m3_a_child_in_another_repo_or_past_the_depth_is_not_allowed() {
     let sb = sandbox();
     let repo = sb.repo().display().to_string();
     let mut rpc = hello(&sb);
-    let root = submit(&mut rpc, &repo, json!({"allowDelegation": true, "maxDepth": 1}));
+    let root = submit(
+        &mut rpc,
+        &repo,
+        json!({"allowDelegation": true, "maxDepth": 1}),
+    );
     drop(rpc);
     set_state(&sb, &root, "running", |_| {});
     let token = grant(&sb, &root);
@@ -187,7 +227,10 @@ fn m3_a_child_in_another_repo_or_past_the_depth_is_not_allowed() {
         json!({"goal": "one level down", "requestId": "level-1"}),
     );
     assert_eq!(status, 200, "{child}");
-    let child_id = child["result"]["task_id"].as_str().unwrap_or_default().to_owned();
+    let child_id = child["result"]["task_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     set_state(&sb, &child_id, "running", |_| {});
     let child_token = grant(&sb, &child_id);
     let (status, deeper) = call(
@@ -208,7 +251,11 @@ fn m4_wait_returns_the_settled_child_and_records_the_wait() {
     let sb = sandbox();
     let repo = sb.repo().display().to_string();
     let mut rpc = hello(&sb);
-    let root = submit(&mut rpc, &repo, json!({"allowDelegation": true, "maxDepth": 2}));
+    let root = submit(
+        &mut rpc,
+        &repo,
+        json!({"allowDelegation": true, "maxDepth": 2}),
+    );
     drop(rpc);
     set_state(&sb, &root, "running", |_| {});
     let token = grant(&sb, &root);
@@ -220,7 +267,10 @@ fn m4_wait_returns_the_settled_child_and_records_the_wait() {
         "dispatch.child",
         json!({"goal": "write one test", "requestId": "wait-1"}),
     );
-    let child_id = child["result"]["task_id"].as_str().unwrap_or_default().to_owned();
+    let child_id = child["result"]["task_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     let home = sb.pacer_home().to_path_buf();
     let settle = {
         let id = child_id.clone();
@@ -248,9 +298,19 @@ fn m4_wait_returns_the_settled_child_and_records_the_wait() {
     settle.join().unwrap_or_else(|_| panic!("settle thread"));
     assert_eq!(status, 200, "{waited}");
     assert_eq!(waited["result"]["state"], "done", "{waited}");
-    assert!(count(&sb, "SELECT COUNT(*) FROM work_events WHERE task_id=?", &child_id) >= 2);
+    assert!(
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM work_events WHERE task_id=?",
+            &child_id
+        ) >= 2
+    );
     assert_eq!(
-        count(&sb, "SELECT COUNT(*) FROM work_waits WHERE task_id=? AND kind='child'", &root),
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM work_waits WHERE task_id=? AND kind='child'",
+            &root
+        ),
         1
     );
     // A node cannot wait for itself.
@@ -271,7 +331,9 @@ fn m5_a_strict_identity_reports_a_denial_and_nobody_else_can() {
         json!({"allowDelegation": true, "delegationEnforcement": "strict"}),
     );
     drop(rpc);
-    set_state(&sb, &root, "running", |task| task["executor"] = json!("codex"));
+    set_state(&sb, &root, "running", |task| {
+        task["executor"] = json!("codex")
+    });
     let strict = {
         let mut state = AdmissionState::open(sb.pacer_home()).unwrap_or_else(|e| panic!("{}", e.0));
         let db = state.tasks.connection().unwrap_or_else(|e| panic!("{e}"));
@@ -286,7 +348,10 @@ fn m5_a_strict_identity_reports_a_denial_and_nobody_else_can() {
             .tasks
             .connection()
             .unwrap_or_else(|e| panic!("{e}"))
-            .execute("INSERT INTO work_decisions(task_id,attempt,data) VALUES(?,1,'{}')", [&root])
+            .execute(
+                "INSERT INTO work_decisions(task_id,attempt,data) VALUES(?,1,'{}')",
+                [&root],
+            )
             .unwrap_or_else(|e| panic!("{e}"));
     }
     let service = sb.serve();
@@ -325,7 +390,13 @@ fn m5_a_strict_identity_reports_a_denial_and_nobody_else_can() {
     );
     assert_eq!(status, 403, "{task}");
     // The identity reports a denial and does nothing else.
-    let (status, other) = call(&sb, &service, &strict, "dispatch.child", json!({"goal": "g", "requestId": "r"}));
+    let (status, other) = call(
+        &sb,
+        &service,
+        &strict,
+        "dispatch.child",
+        json!({"goal": "g", "requestId": "r"}),
+    );
     assert_eq!(status, 403, "{other}");
     drop(service);
     untouched(&sb);
@@ -351,10 +422,20 @@ fn m6_retry_on_done_managed_work_queues_a_waiting_retry_once() {
     let stored = state_of(&sb, &root);
     assert_eq!(stored["queue"]["reason"], "waiting_retry", "{stored}");
     assert_eq!(stored["queue"]["detail"], "Restart requested", "{stored}");
-    assert_eq!(stored["brief"]["feedback"], "tighten the wording", "{stored}");
-    assert!(stored["review"].is_null() && stored["result"].is_null(), "{stored}");
     assert_eq!(
-        count(&sb, "SELECT attempt FROM work_retry_requests WHERE task_id=?", &root),
+        stored["brief"]["feedback"], "tighten the wording",
+        "{stored}"
+    );
+    assert!(
+        stored["review"].is_null() && stored["result"].is_null(),
+        "{stored}"
+    );
+    assert_eq!(
+        count(
+            &sb,
+            "SELECT attempt FROM work_retry_requests WHERE task_id=?",
+            &root
+        ),
         2
     );
     assert_eq!(
@@ -369,7 +450,11 @@ fn m6_retry_on_done_managed_work_queues_a_waiting_retry_once() {
     let again = rpc.call("dispatch.retry", params);
     assert_eq!(ok(&again)["state"], "queued", "{again}");
     assert_eq!(
-        count(&sb, "SELECT COUNT(*) FROM work_retry_requests WHERE task_id=?", &root),
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM work_retry_requests WHERE task_id=?",
+            &root
+        ),
         1
     );
     // Another request on work that is queued again is not eligible.

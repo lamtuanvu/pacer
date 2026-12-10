@@ -48,7 +48,8 @@ pub(super) async fn handle(
     };
     let at = ctx.at_now();
     let verdict = {
-        let (at, bearer, name, params) = (at.clone(), bearer.clone(), name.to_owned(), params.clone());
+        let (at, bearer, name, params) =
+            (at.clone(), bearer.clone(), name.to_owned(), params.clone());
         tokio::task::spawn_blocking(move || {
             let ports = crate::caller_role::StoreCaller {
                 ctx: &at,

@@ -1,6 +1,6 @@
 use pacer_dispatch_ops::{
-    dependency_writes, dispatch_ops, enforcement_ops, learning_ops, planning_ops,
-    preview_ops, tier_targets_ops,
+    dependency_writes, dispatch_ops, enforcement_ops, learning_ops, planning_ops, preview_ops,
+    tier_targets_ops,
 };
 use pacer_foundation::api::NativeOp;
 use pacer_task_ops::dispatch_work_ops;

@@ -70,7 +70,11 @@ pub fn issue_work_grant(
         return Err(refuse("Task cannot receive a delegation grant"));
     }
     let token = token("pwg_");
-    let expires = (now + timeout(&task)).min(work["options"]["expiresAt"].as_f64().unwrap_or(f64::INFINITY));
+    let expires = (now + timeout(&task)).min(
+        work["options"]["expiresAt"]
+            .as_f64()
+            .unwrap_or(f64::INFINITY),
+    );
     db.execute(
         "INSERT INTO work_grants(hash,task_id,attempt,expires,kind) VALUES(?,?,?,?,'work')",
         params![token_hash(&token), id, attempt, expires],
@@ -167,7 +171,11 @@ pub fn issue_enforcement_token(
         return Err(refused());
     }
     let token = token("pet_");
-    let expires = (now + timeout(&task)).min(work["options"]["expiresAt"].as_f64().unwrap_or(f64::INFINITY));
+    let expires = (now + timeout(&task)).min(
+        work["options"]["expiresAt"]
+            .as_f64()
+            .unwrap_or(f64::INFINITY),
+    );
     let tx = db.unchecked_transaction().map_err(internal)?;
     tx.execute(
         "UPDATE enforcement_tokens SET revoked=1 WHERE task_id=? AND attempt=?",
@@ -220,9 +228,12 @@ pub fn authorize_enforcement_token(
 
 /// `revokeEnforcementTokens`.
 pub fn revoke_enforcement_tokens(db: &Connection, id: &str) -> Result<(), CoreError> {
-    db.execute("UPDATE enforcement_tokens SET revoked=1 WHERE task_id=?", [id])
-        .map(drop)
-        .map_err(internal)
+    db.execute(
+        "UPDATE enforcement_tokens SET revoked=1 WHERE task_id=?",
+        [id],
+    )
+    .map(drop)
+    .map_err(internal)
 }
 
 /// `appendWorkEvent`: one row on the node's root. A task with no work node records nothing.
@@ -402,7 +413,9 @@ pub fn sync_dependent_waits(db: &Connection, dependency: &str, now: f64) -> Resu
         .prepare("SELECT task_id,dependencies FROM work_nodes WHERE root_id=?")
         .map_err(internal)?;
     let rows = statement
-        .query_map([root], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .query_map([root], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
         .map_err(internal)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(internal)?;

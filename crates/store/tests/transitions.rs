@@ -139,7 +139,14 @@ fn stop_forced_stops_a_settled_task() {
 
 #[test]
 fn resume_turn_requeues_settled_and_stopped_work() {
-    for from in ["done", "failed", "partial", "limit", "needs_input", "stopped"] {
+    for from in [
+        "done",
+        "failed",
+        "partial",
+        "limit",
+        "needs_input",
+        "stopped",
+    ] {
         allowed(Transition::ResumeTurn, from, "queued");
     }
     for from in ["queued", "running"] {

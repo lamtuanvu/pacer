@@ -17,9 +17,15 @@ fn stream(entry: &str, name: &str, error: bool, body: &str) -> String {
 #[test]
 fn a_correlated_denial_blocks_and_a_started_child_does_not() {
     let seen = observe_claude_canary(&stream("Agent", "Agent", true, DENIED), "Agent");
-    assert!(seen.attempted && seen.blocked && !seen.child_started, "{seen:?}");
+    assert!(
+        seen.attempted && seen.blocked && !seen.child_started,
+        "{seen:?}"
+    );
     let ran = observe_claude_canary(&stream("Agent", "Agent", false, "done"), "Agent");
-    assert!(ran.attempted && !ran.blocked && ran.child_started, "{ran:?}");
+    assert!(
+        ran.attempted && !ran.blocked && ran.child_started,
+        "{ran:?}"
+    );
     // An error that is not Pacer's denial is not a block.
     let other = observe_claude_canary(&stream("Agent", "Agent", true, "boom"), "Agent");
     assert!(!other.blocked, "{other:?}");
@@ -52,7 +58,10 @@ fn the_guard_settings_name_the_planner_hook_on_both_entry_points() {
     let settings: Value = serde_json::from_str(&strict_claude_settings(&ctx)).unwrap();
     let hook = &settings["hooks"]["PreToolUse"][0];
     assert_eq!(hook["matcher"], "Agent|Task");
-    assert_eq!(hook["hooks"][0]["command"], "'/opt/pacer bin/pacer' guard --planner claude-code");
+    assert_eq!(
+        hook["hooks"][0]["command"],
+        "'/opt/pacer bin/pacer' guard --planner claude-code"
+    );
     assert_eq!(hook["hooks"][0]["timeout"], 15);
 }
 
@@ -71,7 +80,10 @@ fn a_probe_is_charged_before_it_runs_and_settled_after() {
     assert_eq!(record["lastCostPct"], 0.5);
     // An expensive probe pauses for the maximum period even though it certified.
     settle_probe(&mut state, "k", true, Some(3.0), 1200.0);
-    assert_eq!(state["attempts"]["k"]["nextEligibleAt"], 1200.0 + BACKOFF_MAX_S);
+    assert_eq!(
+        state["attempts"]["k"]["nextEligibleAt"],
+        1200.0 + BACKOFF_MAX_S
+    );
     assert_eq!(state["attempts"]["k"]["pauseCause"], "cost");
 }
 
@@ -95,7 +107,10 @@ fn world(stub: &str) -> (tempfile::TempDir, Ctx, Value, std::path::PathBuf) {
     std::fs::create_dir_all(&repo).unwrap();
     let pacer_home = dir.path().join(".pacer");
     let env = [
-        ("PATH".to_owned(), format!("{}:/usr/bin:/bin", bin.display())),
+        (
+            "PATH".to_owned(),
+            format!("{}:/usr/bin:/bin", bin.display()),
+        ),
         ("PACER_BIN".to_owned(), "/bin/true".to_owned()),
     ]
     .into();
@@ -118,7 +133,8 @@ echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\
 echo "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"u1\",\"is_error\":true,\"content\":\"pacer: native subagents are blocked for this managed attempt\"}]}}"
 "#;
 
-const NO_GUARD: &str = "#!/bin/sh\ncase \"$1\" in --version) echo 2.1.281; exit 0;; esac\necho '{}'\n";
+const NO_GUARD: &str =
+    "#!/bin/sh\ncase \"$1\" in --version) echo 2.1.281; exit 0;; esac\necho '{}'\n";
 
 fn stored(ctx: &Ctx) -> i64 {
     let mut state = pacer_lifecycle::AdmissionState::open(&ctx.pacer_home).unwrap();
@@ -126,7 +142,9 @@ fn stored(ctx: &Ctx) -> i64 {
         .tasks
         .connection()
         .unwrap()
-        .query_row("SELECT COUNT(*) FROM enforcement_certificates", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM enforcement_certificates", [], |r| {
+            r.get(0)
+        })
         .unwrap()
 }
 
@@ -143,7 +161,11 @@ fn a_host_observed_denial_certifies_and_the_launch_check_then_passes() {
     assert_eq!(evidence["entryPoints"], json!(["Agent", "Task"]));
     // A changed CLI invalidates it: enforcement fails closed.
     std::fs::write(
-        ctx.env["PATH"].split(':').next().map(|d| std::path::Path::new(d).join("claude")).unwrap(),
+        ctx.env["PATH"]
+            .split(':')
+            .next()
+            .map(|d| std::path::Path::new(d).join("claude"))
+            .unwrap(),
         format!("{GOOD}# changed\n"),
     )
     .unwrap();
@@ -154,12 +176,25 @@ fn a_host_observed_denial_certifies_and_the_launch_check_then_passes() {
 #[test]
 fn no_guard_run_means_no_certificate_and_a_stale_one_is_deleted() {
     let (_dir, ctx, strategy, repo) = world(GOOD);
-    assert_eq!(probe_native_control(&ctx, &strategy, "claude-code", &repo).unwrap()["state"], "certified");
-    let bin = ctx.env["PATH"].split(':').next().map(std::path::PathBuf::from).unwrap();
+    assert_eq!(
+        probe_native_control(&ctx, &strategy, "claude-code", &repo).unwrap()["state"],
+        "certified"
+    );
+    let bin = ctx.env["PATH"]
+        .split(':')
+        .next()
+        .map(std::path::PathBuf::from)
+        .unwrap();
     std::fs::write(bin.join("claude"), NO_GUARD).unwrap();
     let status = probe_native_control(&ctx, &strategy, "claude-code", &repo).unwrap();
     assert_eq!(status["state"], "uncertified", "{status}");
-    assert!(status["reason"].as_str().unwrap().contains("guard did not run"), "{status}");
+    assert!(
+        status["reason"]
+            .as_str()
+            .unwrap()
+            .contains("guard did not run"),
+        "{status}"
+    );
     assert_eq!(stored(&ctx), 0);
 }
 
@@ -168,11 +203,20 @@ fn a_runner_that_cannot_be_probed_stays_uncertified() {
     let (_dir, ctx, mut strategy, repo) = world(GOOD);
     strategy["runners"]["claude-code"]["host"] = json!("box");
     let refused = probe_native_control(&ctx, &strategy, "claude-code", &repo).unwrap_err();
-    assert_eq!(refused.message, "Strict native control requires a local executor");
+    assert_eq!(
+        refused.message,
+        "Strict native control requires a local executor"
+    );
     std::fs::create_dir_all(repo.join(".claude")).unwrap();
     std::fs::write(repo.join(".claude/settings.json"), "{}").unwrap();
-    strategy["runners"]["claude-code"].as_object_mut().unwrap().remove("host");
+    strategy["runners"]["claude-code"]
+        .as_object_mut()
+        .unwrap()
+        .remove("host");
     let project = probe_native_control(&ctx, &strategy, "claude-code", &repo).unwrap();
     assert_eq!(project["state"], "uncertified");
-    assert_eq!(project["reason"], "Project-level native control overrides need an exact-environment canary");
+    assert_eq!(
+        project["reason"],
+        "Project-level native control overrides need an exact-environment canary"
+    );
 }

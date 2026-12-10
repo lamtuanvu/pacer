@@ -255,7 +255,9 @@ fn resolve_version(ctx: &Ctx, target: &Target, how: Version) -> Resolved {
 pub fn target_version(ctx: &Ctx, target: &Target, how: Version) -> Result<String, String> {
     match resolve_version(ctx, target, how) {
         Resolved::Version(version) => Ok(version),
-        Resolved::Unverified(agent) => Err(format!("{agent} version has not been checked in this process")),
+        Resolved::Unverified(agent) => Err(format!(
+            "{agent} version has not been checked in this process"
+        )),
         Resolved::Refused(reason) => Err(reason),
     }
 }

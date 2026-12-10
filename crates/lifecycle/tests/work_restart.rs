@@ -1,5 +1,5 @@
 //! `restart_work`: the eligibility rules of `dispatch.retry` and `dispatch.answer`.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::result_large_err)]
 use pacer_foundation::api::Code;
 use pacer_lifecycle::AdmissionState;
 use pacer_lifecycle::work_restart::{Restart, RestartRequest, restart_work};
@@ -34,12 +34,23 @@ fn seed(options: Value, edit: impl FnOnce(&mut Value)) -> (tempfile::TempDir, Ad
     (dir, state)
 }
 
-fn retry(state: &mut AdmissionState, id: &str, rev: i64, input: &Value) -> Result<Value, pacer_foundation::api::CoreError> {
+fn retry(
+    state: &mut AdmissionState,
+    id: &str,
+    rev: i64,
+    input: &Value,
+) -> Result<Value, pacer_foundation::api::CoreError> {
     restart_work(
         &mut state.tasks,
         ID,
         &Restart::Retry { feedback: None },
-        &RestartRequest { request_id: id, expect_rev: rev, grant: None, input, now: 10.0 },
+        &RestartRequest {
+            request_id: id,
+            expect_rev: rev,
+            grant: None,
+            input,
+            now: 10.0,
+        },
         &|_| false,
     )
 }
@@ -61,22 +72,39 @@ fn failed_work_requeues_as_a_waiting_retry() {
 fn a_request_id_is_validated_and_a_stale_revision_conflicts() {
     let (_d, mut state) = seed(json!({"delegationEnforcement": "strict"}), |_| {});
     let r = rev(&mut state);
-    assert_eq!(retry(&mut state, "bad id!", r, &json!({})).unwrap_err().code, Code::InvalidInput);
-    assert_eq!(retry(&mut state, "r1", r - 1, &json!({})).unwrap_err().code, Code::Conflict);
+    assert_eq!(
+        retry(&mut state, "bad id!", r, &json!({}))
+            .unwrap_err()
+            .code,
+        Code::InvalidInput
+    );
+    assert_eq!(
+        retry(&mut state, "r1", r - 1, &json!({})).unwrap_err().code,
+        Code::Conflict
+    );
 }
 
 #[test]
 fn the_attempt_limit_and_accepted_work_are_refused() {
-    let (_d, mut state) = seed(json!({"delegationEnforcement": "strict", "maxAttempts": 1}), |_| {});
+    let (_d, mut state) = seed(
+        json!({"delegationEnforcement": "strict", "maxAttempts": 1}),
+        |_| {},
+    );
     let r = rev(&mut state);
     let error = retry(&mut state, "r1", r, &json!({})).unwrap_err();
-    assert_eq!((error.code, error.message.as_str()), (Code::NotAllowed, "Managed work attempt limit reached"));
+    assert_eq!(
+        (error.code, error.message.as_str()),
+        (Code::NotAllowed, "Managed work attempt limit reached")
+    );
     let (_d, mut state) = seed(json!({"delegationEnforcement": "strict"}), |t| {
         t["state"] = json!("done");
         t["review"] = json!({"accepted": true});
     });
     let r = rev(&mut state);
-    assert_eq!(retry(&mut state, "r1", r, &json!({})).unwrap_err().code, Code::Conflict);
+    assert_eq!(
+        retry(&mut state, "r1", r, &json!({})).unwrap_err().code,
+        Code::Conflict
+    );
 }
 
 #[test]
@@ -89,8 +117,16 @@ fn an_answer_needs_an_unanswered_question() {
     let answered = restart_work(
         &mut state.tasks,
         ID,
-        &Restart::Answer { text: "the readme".into() },
-        &RestartRequest { request_id: "a1", expect_rev: r, grant: None, input: &json!({}), now: 10.0 },
+        &Restart::Answer {
+            text: "the readme".into(),
+        },
+        &RestartRequest {
+            request_id: "a1",
+            expect_rev: r,
+            grant: None,
+            input: &json!({}),
+            now: 10.0,
+        },
         &|_| false,
     )
     .unwrap();
@@ -102,7 +138,13 @@ fn an_answer_needs_an_unanswered_question() {
         &mut plain.tasks,
         ID,
         &Restart::Answer { text: "x".into() },
-        &RestartRequest { request_id: "a1", expect_rev: pr, grant: None, input: &json!({}), now: 10.0 },
+        &RestartRequest {
+            request_id: "a1",
+            expect_rev: pr,
+            grant: None,
+            input: &json!({}),
+            now: 10.0,
+        },
         &|_| false,
     )
     .unwrap_err();

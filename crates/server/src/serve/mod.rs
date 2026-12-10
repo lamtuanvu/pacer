@@ -8,6 +8,7 @@ mod app_pages_tests;
 pub mod attachment_routes;
 pub mod auth;
 pub mod capture_routes;
+mod certify_loop;
 pub mod core_child;
 pub mod discovery;
 #[cfg(feature = "test-seams")]
@@ -23,7 +24,6 @@ mod events_sse_tests;
 #[path = "tests/fallthrough.rs"]
 mod fallthrough_tests;
 pub mod heartbeat;
-mod certify_loop;
 mod jobs_loop;
 mod js_trim;
 #[cfg(test)]
@@ -59,12 +59,12 @@ pub mod native_listener;
 pub mod native_trust;
 pub mod proxy;
 pub(crate) mod read_cache;
+mod scoped;
 mod session_ws;
 #[cfg(test)]
 #[path = "tests/session_ws.rs"]
 mod session_ws_tests;
 pub mod sessions;
-mod scoped;
 mod status_loops;
 
 use crate::native::{call_native, service_registry};
@@ -511,9 +511,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                     ),
                 };
                 return match result.await {
-                    Ok(result) => {
-                        native_json(StatusCode::OK, serde_json::json!({"result":result}))
-                    }
+                    Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                     Err(error) => native_error(error),
                 };
             }

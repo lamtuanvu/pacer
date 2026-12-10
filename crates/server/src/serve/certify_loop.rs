@@ -22,7 +22,9 @@ fn used_pct(status: &Value, account: &str) -> Option<f64> {
         .as_array()?
         .iter()
         .find(|a| a["name"] == account)?;
-    let mut max = (named["stale"] != true).then(|| named["usedPct"].as_f64()).flatten();
+    let mut max = (named["stale"] != true)
+        .then(|| named["usedPct"].as_f64())
+        .flatten();
     for provider in status["providers"].as_array().into_iter().flatten() {
         if provider["account"] != account {
             continue;
@@ -64,7 +66,10 @@ impl TickHost for Host<'_> {
             .block_on(engine.start(ctx, "enforcement.probe", &target, params))?;
         // `start` hands back a running job of the same kind and target without running ours:
         // somebody else owns this probe, and the daily charge is not ours to keep.
-        if job["startedAt"].as_f64().is_some_and(|at| at < ctx.now - 1.0) {
+        if job["startedAt"]
+            .as_f64()
+            .is_some_and(|at| at < ctx.now - 1.0)
+        {
             return Ok(None);
         }
         let id = job["id"].as_str().unwrap_or_default().to_owned();
@@ -78,7 +83,9 @@ impl TickHost for Host<'_> {
                 Some("passed") => return Ok(Some(json!({"state": "certified"}))),
                 Some("running") | None => return Ok(None),
                 Some(_) => {
-                    let reason = current.as_ref().map_or(Value::Null, |j| j["error"]["message"].clone());
+                    let reason = current
+                        .as_ref()
+                        .map_or(Value::Null, |j| j["error"]["message"].clone());
                     return Ok(Some(json!({"state": "uncertified", "reason": reason})));
                 }
             }

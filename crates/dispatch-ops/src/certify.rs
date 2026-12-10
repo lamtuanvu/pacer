@@ -63,7 +63,8 @@ pub fn certificate_status(ctx: &Ctx, db: &Connection, target: &Target, version: 
 
 /// The scheduled repository: where managed work most recently ran, else the first registered.
 pub fn scheduled_repo(ctx: &Ctx) -> Option<String> {
-    let registry: Value = pacer_foundation::fsutil::read_json(&ctx.pacer_home.join("state/repos.json"))?;
+    let registry: Value =
+        pacer_foundation::fsutil::read_json(&ctx.pacer_home.join("state/repos.json"))?;
     let first = registry
         .as_object()?
         .values()
@@ -176,7 +177,8 @@ pub fn native_parts(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
                 if let Some(path) = scheduled.as_deref().filter(|p| *p != repo) {
                     let mut there = target.clone();
                     there.control_files = control_files(ctx, &strategy, id, Path::new(path));
-                    there_unsupported = support_reason(&there, Path::new(path)).map_or(Value::Null, Value::from);
+                    there_unsupported =
+                        support_reason(&there, Path::new(path)).map_or(Value::Null, Value::from);
                     there_cert = db
                         .as_ref()
                         .map_or_else(no_db, |db| certificate_status(ctx, db, &there, &version));
@@ -359,23 +361,25 @@ fn pacer_argv(ctx: &Ctx) -> Vec<String> {
 pub fn strict_claude_settings(ctx: &Ctx) -> String {
     let mut argv = pacer_argv(ctx);
     argv.extend(["guard".into(), "--planner".into(), "claude-code".into()]);
-    let command = argv.iter().map(|w| shell_quote(w)).collect::<Vec<_>>().join(" ");
+    let command = argv
+        .iter()
+        .map(|w| shell_quote(w))
+        .collect::<Vec<_>>()
+        .join(" ");
     json!({"hooks": {"PreToolUse": [{"matcher": "Agent|Task", "hooks": [{"type": "command", "command": command, "timeout": 15}]}]}})
         .to_string()
 }
 
-fn run_canary(
-    ctx: &Ctx,
-    strategy: &Value,
-    target: &Target,
-    root: &Path,
-    entry: &str,
-) -> Canary {
+fn run_canary(ctx: &Ctx, strategy: &Value, target: &Target, root: &Path, entry: &str) -> Canary {
     let marker = root.join(format!(
         "denied-{}",
         entry
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            })
             .collect::<String>()
     ));
     let settings = root.join("strict-claude-settings.json");
@@ -387,7 +391,9 @@ fn run_canary(
             .truncate(true)
             .mode(0o600)
             .open(&settings)
-            .and_then(|mut f| std::io::Write::write_all(&mut f, strict_claude_settings(ctx).as_bytes()));
+            .and_then(|mut f| {
+                std::io::Write::write_all(&mut f, strict_claude_settings(ctx).as_bytes())
+            });
         if written.is_err() {
             return Canary::refused(false, "The canary settings could not be written");
         }
@@ -426,12 +432,18 @@ fn run_canary(
     }
     env.insert("PACER_ROLE".into(), "executor".into());
     env.insert("PACER_ENFORCEMENT_MODE".into(), "strict".into());
-    env.insert("PACER_ENFORCEMENT_TOKEN".into(), format!("pet_{}", "0".repeat(64)));
+    env.insert(
+        "PACER_ENFORCEMENT_TOKEN".into(),
+        format!("pet_{}", "0".repeat(64)),
+    );
     env.insert("PACER_CANARY_MARKER".into(), marker.display().to_string());
     // A default account runs strict work in the service's own folder, as certified here.
     if account["source"] != "default" {
         let Some(folder) = pacer_routing::enforcement::account_folder(ctx, account) else {
-            return Canary::refused(false, "The selected account has no resolvable configuration folder");
+            return Canary::refused(
+                false,
+                "The selected account has no resolvable configuration folder",
+            );
         };
         if account["kind"] == "claude" {
             env.insert("CLAUDE_CONFIG_DIR".into(), folder.display().to_string());
@@ -484,7 +496,9 @@ fn run_canary(
     if !marker.exists() {
         return Canary::refused(
             false,
-            format!("The {entry} guard did not run; connect the selected account and approve its hooks"),
+            format!(
+                "The {entry} guard did not run; connect the selected account and approve its hooks"
+            ),
         );
     }
     if std::fs::read_to_string(&marker).ok().as_deref() != Some("native-child.denied") {
@@ -528,7 +542,9 @@ pub fn probe_native_control(
         return Ok(json!({"state": "uncertified", "reason": reason}));
     }
     if target.agent != "claude-code" {
-        return Ok(json!({"state": "uncertified", "reason": "This native control adapter does not yet have a host-observed canary"}));
+        return Ok(
+            json!({"state": "uncertified", "reason": "This native control adapter does not yet have a host-observed canary"}),
+        );
     }
     let key = certificate_key(&target);
     let lock = format!("enforcement-{}", digest(&key));
@@ -598,11 +614,14 @@ fn schedule_lock() -> LockOptions {
 }
 
 fn schedule_file(ctx: &Ctx) -> PathBuf {
-    ctx.pacer_home.join("state").join("certification-schedule.json")
+    ctx.pacer_home
+        .join("state")
+        .join("certification-schedule.json")
 }
 
 fn read_state(ctx: &Ctx) -> Value {
-    let stored: Value = pacer_foundation::fsutil::read_json(&schedule_file(ctx)).unwrap_or(Value::Null);
+    let stored: Value =
+        pacer_foundation::fsutil::read_json(&schedule_file(ctx)).unwrap_or(Value::Null);
     json!({
         "consent": if stored["consent"].is_object() { stored["consent"].clone() } else { json!({}) },
         "attempts": if stored["attempts"].is_object() { stored["attempts"].clone() } else { json!({}) },
@@ -623,7 +642,10 @@ fn write_state(ctx: &Ctx, state: &Value) -> Result<(), CoreError> {
     rand::fill(&mut suffix);
     let tmp = path.with_extension(format!(
         "json.{}.tmp",
-        suffix.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        suffix
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
     ));
     let written = std::fs::OpenOptions::new()
         .write(true)
@@ -638,10 +660,7 @@ fn write_state(ctx: &Ctx, state: &Value) -> Result<(), CoreError> {
     written.map_err(internal)
 }
 
-fn update_state<T>(
-    ctx: &Ctx,
-    f: impl FnOnce(&mut Value) -> T,
-) -> Result<T, CoreError> {
+fn update_state<T>(ctx: &Ctx, f: impl FnOnce(&mut Value) -> T) -> Result<T, CoreError> {
     with_lock(ctx, "certification-schedule", schedule_lock(), || {
         let mut state = read_state(ctx);
         let out = f(&mut state);
@@ -656,16 +675,31 @@ fn num(v: &Value, key: &str) -> f64 {
 
 /// `recordProbeOutcome`: charge the probe against the daily ceiling and set the backoff before
 /// anything is spent.
-fn record_probe_outcome(state: &mut Value, key: &str, repo: &str, certified: bool, cost: Option<f64>, now: f64) {
+fn record_probe_outcome(
+    state: &mut Value,
+    key: &str,
+    repo: &str,
+    certified: bool,
+    cost: Option<f64>,
+    now: f64,
+) {
     let previous = state["attempts"][key].clone();
-    let record = if previous.is_object() { previous.clone() } else { json!({}) };
+    let record = if previous.is_object() {
+        previous.clone()
+    } else {
+        json!({})
+    };
     let started = num(&record, "dayStartedAt");
     let (day, probes) = if now < started || now - started >= DAY_S {
         (now, 0.0)
     } else {
         (started, num(&record, "probesToday"))
     };
-    let failures = if certified { 0.0 } else { num(&record, "failures") + 1.0 };
+    let failures = if certified {
+        0.0
+    } else {
+        num(&record, "failures") + 1.0
+    };
     let switches = if previous.is_object() && previous["lastRepo"].as_str().unwrap_or("") != repo {
         num(&record, "repoSwitches") + 1.0
     } else {
@@ -769,7 +803,9 @@ fn tick_inner(ctx: &Ctx, host: &dyn TickHost) -> Result<(), CoreError> {
         return Ok(());
     };
     let unsupported = support_reason(&target, Path::new(&repo));
-    let Some(db) = read_db(ctx) else { return Ok(()) };
+    let Some(db) = read_db(ctx) else {
+        return Ok(());
+    };
     let cert = certificate_status(ctx, &db, &target, &version);
     drop(db);
     let before = host.planner_used_pct(ctx, &strategy, &account);
@@ -786,12 +822,15 @@ fn tick_inner(ctx: &Ctx, host: &dyn TickHost) -> Result<(), CoreError> {
         planner_executes: true,
         listed_for_routing: s.is_listed_for_routing(&runner),
     };
-    let decision: Hold = crate::enforcement_ops::decide_probe(&inputs, &consent, &state["attempts"], ctx.now);
+    let decision: Hold =
+        crate::enforcement_ops::decide_probe(&inputs, &consent, &state["attempts"], ctx.now);
     if !decision.reason.is_empty() {
         return Ok(());
     }
     // Charge the probe and set the backoff before spending anything.
-    update_state(ctx, |st| record_probe_outcome(st, &key, &repo, false, None, ctx.now))?;
+    update_state(ctx, |st| {
+        record_probe_outcome(st, &key, &repo, false, None, ctx.now)
+    })?;
     let started = Instant::now();
     let Some(result) = host.probe(ctx, &runner, &repo)? else {
         return Ok(());
@@ -800,7 +839,9 @@ fn tick_inner(ctx: &Ctx, host: &dyn TickHost) -> Result<(), CoreError> {
     let cost = before.zip(after).map(|(b, a)| a - b);
     let certified = result["state"] == "certified";
     let settled_at = ctx.now + started.elapsed().as_secs_f64().ceil();
-    update_state(ctx, |st| settle_probe(st, &key, certified, cost, settled_at))?;
+    update_state(ctx, |st| {
+        settle_probe(st, &key, certified, cost, settled_at)
+    })?;
     Ok(())
 }
 
