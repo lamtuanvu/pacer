@@ -175,6 +175,20 @@ async function assertDesignAtBase(ctx: Ctx, repo: string, prefix: string): Promi
   return { ref: base.base_ref, sha: base.base_sha };
 }
 
+const building = new Map<string, Promise<unknown>>();
+/**
+ * Builds of one project, one at a time in this process (builds start only in the service). Planning waits on git and the
+ * handoff tool, so two submits would otherwise both find no run in `existingBuildRun` and both start one.
+ */
+export function oneBuildAtATime<T>(projectId: string, action: () => Promise<T>): Promise<T> {
+  const before = building.get(projectId) ?? Promise.resolve();
+  const mine = before.catch(() => {}).then(action);
+  const settled = mine.catch(() => {});
+  building.set(projectId, settled);
+  void settled.then(() => { if (building.get(projectId) === settled) building.delete(projectId); });
+  return mine;
+}
+
 /** A double submit: a run still going for the same repository, workflow and brief (the brief names the boards' content) is the first one's. */
 export function existingBuildRun(ctx: Ctx, plan: Pick<BuildPlan, "workflow" | "repo" | "brief">): RunRow | undefined {
   const id = plan.workflow.split("@")[0]!;

@@ -48,7 +48,7 @@ import { agentThread, exportThreads } from "../canvas/comments";
 import { listAttachments, publicAttachment } from "../canvas/attach";
 import { reviewContext, runOfProject, type ReviewContext } from "../canvas/run-link";
 import { getDefinition, getRun } from "../workflow/store";
-import { existingBuildRun, planBuild, BUILD_BOARDS_MAX } from "../canvas/build";
+import { existingBuildRun, oneBuildAtATime, planBuild, BUILD_BOARDS_MAX } from "../canvas/build";
 import { startRun } from "../workflow/engine";
 import { engineDeps } from "./ops-workflow";
 import { disableKind, enableKind, listKinds, previewKind } from "../canvas/kinds";
@@ -955,13 +955,16 @@ export const canvasOps: Record<string, OpDef> = {
       assertCanvasCall(ctx, "canvas.kind.build", p, deps);
       if (!deps.inService) throw new CoreError("not_allowed", "This operation requires a running service", "Start pacer serve, or open the pacer app.");
       const access = requireProjectFiles(ctx, p.id);
-      const plan = await planBuild(ctx, { ...access.project, root: access.root }, { boards: p.boards, ...(p.workflow !== undefined ? { workflow: p.workflow } : {}) });
-      const first = existingBuildRun(ctx, plan);
-      if (first) return { run: first, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
-      const { deps: engine, spawn } = engineDeps(deps);
-      const seed = { message: `design: hand off ${plan.boards.join(", ")} for the build run`, files: plan.files, base: plan.base };
-      const run = await startRun(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, title: plan.title, origin: "human", seed }, spawn, engine);
-      return { run, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
+      // One at a time per project, so a double submit finds the first one's run instead of starting a second.
+      return await oneBuildAtATime(p.id, async () => {
+        const plan = await planBuild(ctx, { ...access.project, root: access.root }, { boards: p.boards, ...(p.workflow !== undefined ? { workflow: p.workflow } : {}) });
+        const first = existingBuildRun(ctx, plan);
+        if (first) return { run: first, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
+        const { deps: engine, spawn } = engineDeps(deps);
+        const seed = { message: `design: hand off ${plan.boards.join(", ")} for the build run`, files: plan.files, base: plan.base };
+        const run = await startRun(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, title: plan.title, origin: "human", seed }, spawn, engine);
+        return { run, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
+      });
     },
   }),
   "canvas.board.revisions": op({

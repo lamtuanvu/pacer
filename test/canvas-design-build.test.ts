@@ -220,6 +220,16 @@ test("a disabled kind is refused, an executor is refused through the op, and a d
   } finally { await shutdownPlugins(ctx); }
 });
 
+test("C6: two submits at the same time start one run, not two", async () => {
+  const { ctx, id } = await world();
+  try {
+    const deps = stub();
+    const [first, second] = await Promise.all([1, 2].map(() => callOp(ctx, "canvas.kind.build", { id, boards: ["home"] }, { ...deps, ...HUMAN }))) as any[];
+    expect(second.run.id).toBe(first.run.id);
+    expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length).toBe(1);
+  } finally { await shutdownPlugins(ctx); }
+}, 120_000);
+
 test("a build is refused while the approved boards or the project folder have uncommitted changes, and nothing is written or started", async () => {
   for (const [what, change, path] of [
     ["changed board", (folder: string) => writeFileSync(join(folder, "boards", "other.html"), "<p>edited</p>"), "design/boards/other.html"],
