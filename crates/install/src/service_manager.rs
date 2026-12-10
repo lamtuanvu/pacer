@@ -185,7 +185,7 @@ pub struct Launchd {
 }
 
 impl Launchd {
-    pub fn new(guard: Guard) -> Self {
+    pub(crate) fn new(_permit: crate::gate::Permit, guard: Guard) -> Self {
         Self {
             guard,
             program: PathBuf::from("/bin/launchctl"),
@@ -238,6 +238,7 @@ impl ServiceManager for Launchd {
     }
 
     fn state(&self, label: &str) -> Result<JobState, ServiceError> {
+        self.guard.check_label(label, "query a launchd job")?;
         let output = Command::new(&self.program)
             .args(["print", &Self::target(label)])
             .output()?;
@@ -271,7 +272,7 @@ pub struct SystemdUser {
 }
 
 impl SystemdUser {
-    pub fn new(guard: Guard) -> Self {
+    pub(crate) fn new(_permit: crate::gate::Permit, guard: Guard) -> Self {
         Self {
             guard,
             program: PathBuf::from("systemctl"),
@@ -331,6 +332,8 @@ impl ServiceManager for SystemdUser {
 
     fn state(&self, label: &str) -> Result<JobState, ServiceError> {
         let unit = Self::unit(label);
+        self.guard.check_label(label, "query a systemd unit")?;
+        self.guard.check_label(&unit, "query a systemd unit")?;
         let shown = self
             .systemctl(&["show", &unit, "--property=LoadState,ActiveState,MainPID"])
             .unwrap_or_default();
@@ -354,16 +357,20 @@ pub const TEST_SERVICE_ROOT_ENV: &str = "PACER_TEST_SERVICE_ROOT";
 
 /// The manager for this process: the platform's, or the Fake when the `test-seams` build has
 /// `PACER_TEST_SERVICE_ROOT` set. A build without the feature never reads the variable.
-pub fn service_manager(guard: Guard, env: &HashMap<String, String>) -> Box<dyn ServiceManager> {
+pub(crate) fn service_manager(
+    permit: crate::gate::Permit,
+    guard: Guard,
+    env: &HashMap<String, String>,
+) -> Box<dyn ServiceManager> {
     #[cfg(feature = "test-seams")]
     if let Some(root) = env.get(TEST_SERVICE_ROOT_ENV).filter(|v| !v.is_empty()) {
         return Box::new(fake::Fake::new(guard, PathBuf::from(root)));
     }
     let _ = env;
     if cfg!(target_os = "macos") {
-        Box::new(Launchd::new(guard))
+        Box::new(Launchd::new(permit, guard))
     } else {
-        Box::new(SystemdUser::new(guard))
+        Box::new(SystemdUser::new(permit, guard))
     }
 }
 
