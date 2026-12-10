@@ -5,7 +5,8 @@
 import { variantAcceptRefusal } from "../canvas/run-link";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, join } from "node:path";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { writeJsonAtomic } from "../fsutil";
 import { tmpdir } from "node:os";
 import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
@@ -191,13 +192,15 @@ const seedNotes = (ctx: Ctx) => join(ctx.pacerHome, "run-seeds");
 const seeding = new Set<string>();
 export function noteSeeding(ctx: Ctx, runId: string, repo: string): void {
   seeding.add(runId);
-  mkdirSync(seedNotes(ctx), { recursive: true, mode: 0o700 });
-  writeFileSync(join(seedNotes(ctx), `${runId}.json`), JSON.stringify({ repo, pid: process.pid }), { mode: 0o600 });
+  // Written whole (temp file, then rename), so another start never reads half a note and takes it for a malformed one.
+  writeJsonAtomic(join(seedNotes(ctx), `${runId}.json`), { repo, pid: process.pid });
 }
 export function seedingDone(ctx: Ctx, runId: string): void {
   seeding.delete(runId);
   rmSync(join(seedNotes(ctx), `${runId}.json`), { force: true });
 }
+/** A note whose branch still cannot be removed after this long names a repository that is gone for good: it is dropped. */
+export const SEED_NOTE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code !== "ESRCH"; } };
 /** Takes back the seeded branches of starts that died before their run was stored; `stored` says whether a run row exists. */
 export async function dropOrphanSeededBranches(ctx: Ctx, stored: (runId: string) => boolean): Promise<void> {
@@ -216,7 +219,12 @@ export async function dropOrphanSeededBranches(ctx: Ctx, stored: (runId: string)
     }
     if (note.pid !== process.pid && alive(note.pid)) continue;
     // A branch that could not be removed (its repository is on a volume that is not mounted, say) keeps its note for the next start.
-    if (!stored(runId) && !(await dropSeededBranch(ctx, note.repo, runBranchName(runId)))) continue;
+    if (!stored(runId) && !(await dropSeededBranch(ctx, note.repo, runBranchName(runId)))) {
+      let age = 0;
+      try { age = Date.now() - statSync(join(seedNotes(ctx), name)).mtimeMs; } catch { /* gone meanwhile */ }
+      if (age < SEED_NOTE_MAX_AGE_MS) continue;
+      console.error(`pacer: dropped run seed note ${name}: its repository has not been reachable for 7 days, so branch ${runBranchName(runId)} is left there`);
+    }
     seedingDone(ctx, runId);
   }
 }

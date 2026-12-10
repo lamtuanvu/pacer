@@ -12,7 +12,7 @@ import { createTask, readTask } from "../src/tasks/store";
 import type { DelegateInput } from "../src/tasks/api";
 import { getRun } from "../src/workflow/store";
 import { startRun } from "../src/workflow/engine";
-import { createSeededBranch, runBranchName } from "../src/workflow/branch";
+import { createSeededBranch, runBranchName, SEED_NOTE_MAX_AGE_MS } from "../src/workflow/branch";
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import { reportKey, reportPath } from "../src/canvas/report";
@@ -20,7 +20,7 @@ import { recordApproval } from "../src/canvas/store";
 import { el, report } from "./fixtures/design/check-helpers";
 import { realRun, tmpDir } from "./helpers";
 import { fakeCtx } from "./install-plugin-fixtures";
-import { readdirSync } from "node:fs";
+import { readdirSync, utimesSync } from "node:fs";
 import { gitInfo } from "../src/core/git";
 import { createTaskWorktree, resolveWorktreeBase } from "../src/supervisor/worktree";
 import { listTasks, updateTask } from "../src/tasks/store";
@@ -365,8 +365,12 @@ test("C6/M2: a note whose branch cannot be removed is kept for the next start; a
     // The repository is gone (an unmounted volume, say): the branch cannot be confirmed gone, so the note stays.
     writeFileSync(join(notes, "run_bbbbbbbbbb.json"), JSON.stringify({ repo: join(realpathSync(tmpDir()), "gone"), pid: dead }));
     writeFileSync(join(notes, "run_cccccccccc.json"), "{not json");
+    // R2: one whose repository has been unreachable for over 7 days goes, and says so.
+    writeFileSync(join(notes, "run_eeeeeeeeee.json"), JSON.stringify({ repo: join(realpathSync(tmpDir()), "gone"), pid: dead }));
+    const old = new Date(Date.now() - SEED_NOTE_MAX_AGE_MS - 60_000);
+    utimesSync(join(notes, "run_eeeeeeeeee.json"), old, old);
     const errors = spyOn(console, "error").mockImplementation(() => {});
-    try { await build(ctx, id, {}); } finally { errors.mockRestore(); }
+    try { await build(ctx, id, {}); expect(errors.mock.calls.flat().join("\n")).toContain("dropped run seed note run_eeeeeeeeee.json"); } finally { errors.mockRestore(); }
     expect(readdirSync(notes)).toEqual(["run_bbbbbbbbbb.json"]);
   } finally { await shutdownPlugins(ctx); }
 });
