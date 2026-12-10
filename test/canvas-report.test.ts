@@ -89,7 +89,7 @@ test("a connected page's report is stored 0600 and served again without a second
     expect((await requestReport(ctx, id, "a", { ...opts, theme: "dark" })).path).not.toBe(first.path);
     expect(p.claims).toHaveLength(2);
     // The page is told at once, and neither the event nor the action carries the preview token or a credential.
-    const events = eventsSince(ctx, 0, 3).events.filter(e => e.type === "control");
+    const events = eventsSince(ctx, 0).events.filter(e => e.type === "control");
     expect(events.length).toBeGreaterThan(0);
     for (const s of [JSON.stringify(events), JSON.stringify(p.claims)]) { expect(s).not.toContain(token); expect(s).not.toContain(p.worker_token); }
     expect(JSON.stringify(await callOp(ctx, "client.control.targets", {}))).not.toContain("features");

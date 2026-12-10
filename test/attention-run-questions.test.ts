@@ -2,7 +2,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { fakeCtx, tmpDir } from "./helpers";
 import { deriveItems, sortItems, type RuleInput } from "../src/attention/rules";
 import { apiTask } from "../src/api/read-model/tasks";
-import { toV2Snapshot, isWorkflowAttentionItem } from "../src/api/v2-compat";
+import { toLineSnapshot } from "../src/api/line-view";
+import { isWorkflowAttentionItem } from "../src/link/outbox-index";
 import { deriveWorkflowAttention } from "../src/workflow/attention";
 import {
   insertQuestion,
@@ -136,7 +137,7 @@ test("ordinary task question attention items are unchanged", () => {
   expect(isWorkflowAttentionItem(items[0]!)).toBe(false);
 });
 
-test("v2 snapshot strips run-question attention and keeps ordinary task questions", () => {
+test("the status line view drops run-question attention and keeps ordinary task questions", () => {
   const ordinary: AttentionItem = {
     id: "question:t-keep",
     kind: "question",
@@ -167,7 +168,7 @@ test("v2 snapshot strips run-question attention and keeps ordinary task question
   expect(isWorkflowAttentionItem(runQuestion)).toBe(true);
   expect(isWorkflowAttentionItem(ordinary)).toBe(false);
 
-  const v2 = toV2Snapshot({
+  const view = toLineSnapshot({
     seq: 3_000_000_000_000,
     at: 42,
     mode: "normal",
@@ -180,41 +181,8 @@ test("v2 snapshot strips run-question attention and keeps ordinary task question
     setup: { items: [] },
     attention: [runQuestion, ordinary],
     counts: { attention: 2, problems: 2, review: 0, running: 0, queued: 0, ready: 0, executors: 0, setupOpen: 0, hostsWithProblems: 0, byRepo: [] },
-  } as unknown as Parameters<typeof toV2Snapshot>[0]);
-  expect(v2.attention.map(a => a.id)).toEqual(["question:t-keep"]);
-});
-
-test("v2 snapshot strips promptWait from tasks (M-g)", () => {
-  // Live Q9: /v2/snapshot still carried promptWait on tasks while ops stripped it.
-  // Snapshot tasks keep additive fields (fullTitle/derived); only promptWait is stripped.
-  const v2 = toV2Snapshot({
-    seq: 3_000_000_000_000,
-    at: 42,
-    mode: "normal",
-    tasks: [
-      {
-        id: "t-wait",
-        state: "running",
-        promptWait: { text: "Proceed? (y/n)", at: 1 },
-        fullTitle: "full",
-        derived: {},
-      },
-    ],
-    strategies: [],
-    planner: { runner: "p", mode: "normal", stale: false },
-    accounts: [],
-    executors: [],
-    machine: { used: 0, max: 1, hardCap: null, unlimited: false },
-    setup: { items: [] },
-    attention: [],
-    counts: { attention: 0, problems: 0, review: 0, running: 0, queued: 0, ready: 0, executors: 0, setupOpen: 0, hostsWithProblems: 0, byRepo: [] },
-  } as unknown as Parameters<typeof toV2Snapshot>[0]);
-  const task = (v2 as unknown as { tasks: Record<string, unknown>[] }).tasks[0]!;
-  expect(task.id).toBe("t-wait");
-  expect(task.promptWait).toBeUndefined();
-  expect(task.fullTitle).toBe("full");
-  expect(task.derived).toEqual({});
-  expect(JSON.stringify(v2)).not.toContain("promptWait");
+  } as unknown as Parameters<typeof toLineSnapshot>[0]);
+  expect(view.attention.map(a => a.id)).toEqual(["question:t-keep"]);
 });
 
 beforeAll(buildRustProbe, 600_000);

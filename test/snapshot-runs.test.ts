@@ -17,7 +17,6 @@ import {
 import { createTask, updateTask } from "../src/tasks/store";
 import { fakeCtx } from "./helpers";
 import { buildRustProbe, closeRustProbe, rustRequest, readModelCtx } from "./read-model-rust-helpers";
-import { toV2Snapshot } from "../src/api/v2-compat";
 
 const NOW = 1_700_000_000;
 
@@ -163,37 +162,6 @@ test("TS and Rust runs JSON are byte-identical over one fixture", async () => {
   expect(ts.some(r => r.waits_on === "you")).toBe(true);
   expect(ts.some(r => r.waits_on === "planner")).toBe(true);
 }, 120_000);
-
-test("v2 snapshot strips runs", () => {
-  const ctx = { ...fakeCtx(), now: NOW };
-  workflowDatabase(ctx);
-  insertRun(ctx, { workflow: "v2/flow", version: 1, repo: "/tmp", brief: "b", title: "V2" });
-  const runs = composeSnapshotRuns(ctx);
-  expect(runs.length).toBeGreaterThan(0);
-  const v2 = toV2Snapshot({
-    seq: 3_000_000_000_000,
-    at: NOW,
-    mode: "normal",
-    tasks: [],
-    strategies: [],
-    planner: null,
-    accounts: [],
-    executors: [],
-    machine: { used: 0, max: 1, hardCap: null, unlimited: false },
-    setup: { complete: true, open: 0, items: [] },
-    attention: [],
-    counts: { attention: 0, problems: 0, review: 0, running: 0, queued: 0, ready: 0, executors: 0, setupOpen: 0, hostsWithProblems: 0, byRepo: {} },
-    today: { since: 0, done: 0, accepted: 0, rejected: 0, failed: 0, byRepo: {} },
-    policy: { mode: "normal" },
-    pause: null,
-    service: { version: "0", protocol: "3.0.0", pid: 1, startedAt: 1, notifier: null },
-    hosts: [],
-    repos: [],
-    runs,
-  } as never);
-  expect((v2 as { runs?: unknown }).runs).toBeUndefined();
-  expect(JSON.stringify(v2)).not.toContain('"waits_on"');
-});
 
 test("sortItems ranks by unblocks then run priority", () => {
   const items: AttentionItem[] = [

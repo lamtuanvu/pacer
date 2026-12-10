@@ -36,8 +36,7 @@ import { recoverJobs, registerJobDaemon } from "../jobs/registry";
 import { randomBytes } from "node:crypto";
 import { checkSession, safeEqual } from "./app-auth";
 import { appPage, appRoute } from "./app-routes";
-import { handleV2 } from "../api/http";
-import { withV2Deprecation } from "../api/deprecation";
+import { handleV3 } from "../api/http";
 import type { OpDeps } from "../api/ops";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, watch } from "node:fs";
 import { join } from "node:path";
@@ -60,8 +59,6 @@ import { startCanvasChecks } from "../canvas/check-schedule";
 export { DEFAULT_PORT } from "./constants";
 /** How long a request waits for the first status before the snapshot answers as starting. */
 export const STATUS_WARMUP_WAIT_MS = 300;
-/** Upper bound for one batch of LAN observations from the radio. */
-const DISCOVERY_BODY_MAX = 256 * 1024;
 /** The single operation an assistant grant (`pag_`) may reach. */
 const ASSISTANT_TOOL_ROUTE = "/v3/ops/assistant.tool";
 
@@ -184,13 +181,13 @@ export function startServer(
   }
   refreshStatus();
   let server: ReturnType<typeof Bun.serve>;
-  try { server = Bun.serve(withV2Deprecation({
+  try { server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     idleTimeout: 0,
     async fetch(req, server) {
       const { pathname } = new URL(req.url);
-      const sessionRoute=pathname.match(/^\/v[23]\/tasks\/([A-Za-z0-9_-]+)\/session$/);
+      const sessionRoute=pathname.match(/^\/v3\/tasks\/([A-Za-z0-9_-]+)\/session$/);
       const agentSessionRoute=pathname.match(/^\/v3\/tasks\/([A-Za-z0-9_-]+)\/agent-sessions\/([0-9a-f-]{36})\/session$/);
       const terminalRoute=pathname.match(/^\/v3\/terminals\/([0-9a-f-]{36})\/session$/);
       const hosts = [`127.0.0.1:${publicPort}`, `localhost:${publicPort}`];
@@ -609,19 +606,6 @@ export function startServer(
             return Response.json({ error: body }, { status: httpStatus(body.code) });
           }
         }
-        if (pathname === "/_internal/client-control" && req.method === "POST") {
-          if (authKind !== "bearer") return new Response("forbidden\n", { status: 403 });
-          try {
-            const body = await req.json().catch(() => null);
-            const request = body && typeof body === "object" && !Array.isArray(body) ? (body as { request?: unknown }).request : undefined;
-            const { clientControlBridge } = await import("../api/client-control-bridge");
-            return Response.json({ result: await clientControlBridge(getCtx(), request) });
-          } catch (error) {
-            const { toApiError, httpStatus } = await import("../api/errors");
-            const body = toApiError(error);
-            return Response.json({ error: body }, { status: httpStatus(body.code) });
-          }
-        }
         if (pathname === "/_internal/setup-check" && req.method === "POST") {
           if (authKind !== "bearer") return new Response("forbidden\n", { status: 403 });
           try {
@@ -651,18 +635,6 @@ export function startServer(
             return Response.json({ error: body }, { status: httpStatus(body.code) });
           }
         }
-        if (pathname === "/_internal/desktop-capture" && req.method === "POST") {
-          if (authKind !== "bearer") return new Response("forbidden\n", { status: 403 });
-          try {
-            const body = await req.json().catch(() => null);
-            const { captureBridge } = await import("../api/desktop-capture-bridge");
-            return Response.json({ result: await captureBridge(getCtx(), body) });
-          } catch (error) {
-            const { toApiError, httpStatus } = await import("../api/errors");
-            const body = toApiError(error);
-            return Response.json({ error: body }, { status: httpStatus(body.code) });
-          }
-        }
         if (pathname === "/_internal/desktop-update" && req.method === "POST") {
           if (authKind !== "bearer") return new Response("forbidden\n", { status: 403 });
           try {
@@ -674,22 +646,6 @@ export function startServer(
             const body = toApiError(error);
             return Response.json({ error: body }, { status: httpStatus(body.code) });
           }
-        }
-        // The front door's LAN radio: it pulls its advert config and pushes raw observations (SEC-11, SEC-16).
-        if (pathname === "/_internal/discovery/config" && req.method === "POST") {
-          const { buildRadioConfig } = await import("../discovery/radio");
-          return Response.json(await buildRadioConfig(getCtx()));
-        }
-        if (pathname === "/_internal/discovery/observed" && req.method === "POST") {
-          if (Number(req.headers.get("content-length") ?? 0) > DISCOVERY_BODY_MAX) return new Response("too large\n", { status: 413 });
-          const text = await req.text().catch(() => "");
-          if (Buffer.byteLength(text, "utf8") > DISCOVERY_BODY_MAX) return new Response("too large\n", { status: 413 });
-          let body: { observations?: unknown } | null = null;
-          try { body = JSON.parse(text); } catch {}
-          const batch = Array.isArray(body?.observations) ? body.observations : [];
-          // The network from the radio's last config pull, so each poll probes the network once (N4).
-          const { radioNetwork, recordObservations } = await import("../discovery/radio");
-          return Response.json(await recordObservations(getCtx(), batch, { network: radioNetwork() }));
         }
       } else {
         // Board previews are keyed by their per-project path token alone: no cookie or bearer (SEC-3, ADR 0033).
@@ -713,10 +669,10 @@ export function startServer(
         }
         if (!bearer && !workGrant && !enforcementToken && !assistantGrant && !runGrant) {
           const value = (req.headers.get("cookie") ?? "").split(";").map(c => c.trim()).find(c => c.startsWith("pacer_session="))?.slice("pacer_session=".length);
-          if (!(app || /^\/v[23]\//.test(pathname)) || !value || !checkSession(getCtx(), value)) {
+          if (!(app || /^\/v3\//.test(pathname)) || !value || !checkSession(getCtx(), value)) {
             return app ? appPage("Session ended. Run `pacer open`.", 401) : new Response("unauthorized\n", { status: 401 });
           }
-          if (/^\/v[23]\/session\/exchange$/.test(pathname)) return new Response("forbidden\n", { status: 403 });
+          if (/^\/v3\/session\/exchange$/.test(pathname)) return new Response("forbidden\n", { status: 403 });
           const site = req.headers.get("sec-fetch-site");
           if (((sessionRoute || terminalRoute || agentSessionRoute) && !hosts.map(host => `http://${host}`).includes(req.headers.get("origin") ?? "")) || (site !== null && !["same-origin", "none"].includes(site)) ||
               (!["GET", "HEAD"].includes(req.method) &&
@@ -764,14 +720,18 @@ export function startServer(
       if (captureResponse) return captureResponse;
       const reportResponse = await canvasReportRoute(req, getCtx());
       if (reportResponse) return reportResponse;
-      if (/^\/v[23]\//.test(pathname)) {
+      // Protocol 2 was removed: every method and path under /v2 is a 404 naming v3.
+      if (pathname === "/v2" || pathname.startsWith("/v2/")) {
+        return Response.json({ error: { code: "unknown_op", message: "protocol 2 was removed; use /v3" } }, { status: 404, headers: { "X-Pacer": "1" } });
+      }
+      if (/^\/v3\//.test(pathname)) {
         // The local TUI holds the bearer token and proves the human with an app session it exchanged for
         // (X-Pacer-Session). A bearer alone stays the non-privileged `external:local`, and only identity changes:
         // terminals and settings keep bearer behavior.
         const session = req.headers.get("x-pacer-session") ?? "";
         const humanSession = bearer && !workGrant && !enforcementToken && /^[0-9a-f]{64}$/.test(session) && checkSession(getCtx(), session);
-        const response=await handleV2(req, { getCtx: requestCtx, opDeps: {...opts.opDeps, usageRefreshDone: refreshStatusAfterPending, snapshotProbe:false, inService: true, terminalPresetsOnly: !bearer,appAuthenticated:!bearer&&!workGrant&&!assistantGrant&&!runGrant, ...(humanSession ? {participant: "human"} : runGrant ? {participant: "orchestrator"} : {})}, tailMs, status, snapshot: () => readCache.get() });
-        if (response.ok && req.method === "POST" && /^\/v[23]\/ops\/mode\.(hold|release)$/.test(pathname)) {
+        const response=await handleV3(req, { getCtx: requestCtx, opDeps: {...opts.opDeps, usageRefreshDone: refreshStatusAfterPending, snapshotProbe:false, inService: true, terminalPresetsOnly: !bearer,appAuthenticated:!bearer&&!workGrant&&!assistantGrant&&!runGrant, ...(humanSession ? {participant: "human"} : runGrant ? {participant: "orchestrator"} : {})}, tailMs, status, snapshot: () => readCache.get() });
+        if (response.ok && req.method === "POST" && /^\/v3\/ops\/mode\.(hold|release)$/.test(pathname)) {
           await readCache.refreshAfterPending();
         }
         response.headers.set("X-Pacer","1");
@@ -781,7 +741,7 @@ export function startServer(
       if (req.method !== "GET") return new Response("method not allowed\n", { status: 405 });
       return new Response("not found\n", { status: 404 });
     },
-  })); } catch (error) {
+  }); } catch (error) {
     stopped = true; nativeServices?.native.stop(); unbindDesktopUpdates(); clearTimeout(scheduled);
     for (const watcher of watchers) watcher.close();
     throw error;

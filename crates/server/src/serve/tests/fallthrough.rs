@@ -149,26 +149,35 @@ async fn other_bearer_paths_answer_natively() {
     drop(dir);
 }
 
+/// The desktop capture image route is native (S4.14): with Core down it still answers, and a
+/// request that does not exist is `not_found`, never a proxied 502.
 #[tokio::test]
-async fn v2_and_deferred_patterns_still_reach_core() {
+async fn desktop_capture_images_are_answered_without_core() {
     let (port, server, core, dir) = front_door_without_core().await;
-    // /v2/* and the routes Core still owns are proxied, so they return 502 with
-    // Core unavailable. (`/v2/hello` answers natively while Core is down, and
+    let path = "/v3/desktop/capture/00000000-0000-4000-8000-000000000000/image";
+    let response = request(port, "GET", path, BEARER).await;
+    assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+    assert!(
+        response.contains("Desktop capture expired or does not exist"),
+        "{response}"
+    );
+    core.shutdown().await;
+    server.abort();
+    drop(dir);
+}
+
+#[tokio::test]
+async fn deferred_patterns_still_reach_core() {
+    let (port, server, core, dir) = front_door_without_core().await;
+    // The routes Core still owns are proxied, so they return 502 with Core
+    // unavailable. (`/v3/hello` answers natively while Core is down, and
     // session WebSockets are native on main, so neither belongs here.)
     for (method, path, headers) in [
-        ("GET", "/v2/tasks", BEARER),
-        // Only v3 snapshots are cached natively; v2 is derived by Core.
-        ("GET", "/v2/snapshot", BEARER),
         ("GET", "/v3/assistant/turns/turn-1/stream", BEARER),
         ("POST", "/v3/ops/not.a.native.op", BEARER),
         (
             "GET",
             "/v3/runs/run_aaaaaaaaaa/artifacts/art_aaaaaaaaaa",
-            BEARER,
-        ),
-        (
-            "GET",
-            "/v3/desktop/capture/00000000-0000-4000-8000-000000000000/image",
             BEARER,
         ),
         (

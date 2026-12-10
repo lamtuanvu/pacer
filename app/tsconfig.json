@@ -1,1 +1,1 @@
-{"extends": "../tsconfig.json", "compilerOptions": {"jsx": "react-jsx", "jsxImportSource": "preact", "lib": ["ESNext", "DOM", "DOM.Iterable"], "types": ["bun"]}, "include": ["src", "build.ts", "tokens-gen.ts", "../test/**/*.tsx"], "exclude": []}
+{"extends": "../tsconfig.json", "compilerOptions": {"jsx": "react-jsx", "jsxImportSource": "preact", "lib": ["ESNext", "DOM", "DOM.Iterable"], "types": ["bun"]}, "include": ["src", "../packages/view-model/src/wire/protocol.generated.ts", "build.ts", "tokens-gen.ts", "../test/**/*.tsx"], "exclude": []}

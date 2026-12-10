@@ -1,6 +1,6 @@
 /** Harness check that a native capture shows rendered content, not a blank frame. */
 import { inflateSync } from "node:zlib";
-import { validatePng } from "../../src/desktop/png";
+import { validatePng } from "../lib/png";
 
 /** Window chrome excluded from the content check: the title bar and its controls, and the rounded edges. */
 export const CAPTURE_TITLE_BAR = 52;
