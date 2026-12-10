@@ -1,6 +1,6 @@
 /** Canvas layout math: fitting, culling and placing incoming boards. */
 import { expect, test } from "bun:test";
-import { FIT_ZOOM_MIN, fitToBoards, headerParts, HEADER_GAP, HEADER_INCOMING, HEADER_MARK, HEADER_STATUS, HEADER_TITLE_MIN, placeIncoming, sectionTitle, visibleBoards, ZOOM_MAX, ZOOM_MIN } from "../app/src/screens/canvas/canvas-layout";
+import { FIT_ZOOM_MIN, LABEL_ROOM_PHONE, spaceRows, fitToBoards, headerParts, HEADER_GAP, HEADER_INCOMING, HEADER_MARK, HEADER_STATUS, HEADER_TITLE_MIN, placeIncoming, sectionTitle, visibleBoards, ZOOM_MAX, ZOOM_MIN } from "../app/src/screens/canvas/canvas-layout";
 import type { BoardEntry } from "../src/canvas/schema";
 
 const board = (id: string, x: number, y: number, w = 400, h = 300): BoardEntry => ({ id, file: `${id}.html`, title: id, x, y, w, h, status: "draft" });
@@ -118,4 +118,59 @@ test("headerParts never shows an agent mark or Incoming pill on a base board, an
     const parts = [HEADER_TITLE_MIN, ...(p.mark ? [HEADER_MARK] : []), ...(p.incomingPill ? [HEADER_INCOMING] : []), ...(p.status ? [HEADER_STATUS] : [])];
     if (parts.length > 1) expect(parts.reduce((a, b) => a + b, 0) + HEADER_GAP * (parts.length - 1)).toBeLessThanOrEqual(w);
   }
+});
+
+// --- Phone rows: each row's 44 px header sits above its own boards, never over the row above ----------------------
+
+const HEADER = 44;
+/** The fit a phone settles on, as CanvasPage does it. */
+function phoneFit<T extends { x: number; y: number; w: number; h: number }>(rects: T[], viewport: { w: number; h: number }) {
+  let c = fitToBoards(rects, viewport);
+  for (let i = 0; i < 4; i++) c = fitToBoards(spaceRows(rects, c.zoom), viewport);
+  return { c, laid: spaceRows(rects, c.zoom) };
+}
+const rowsOf = (n: number) => Array.from({ length: n }, (_, r) => [board(`r${r}a`, 0, r * 420, 640, 400), board(`r${r}b`, 720, r * 420, 640, 400)]).flat();
+
+for (const n of [2, 3, 4]) {
+  test(`phone fit with ${n} rows: no row's ${HEADER} px header overlaps the boards of the row above`, () => {
+    const rects = rowsOf(n);
+    const { c, laid } = phoneFit(rects, { w: 375, h: 380 });
+    const k = c.zoom;
+    // Without spacing the gap between rows is a few screen pixels: the problem being fixed.
+    expect(20 * k).toBeLessThan(HEADER);
+    for (let r = 1; r < n; r++) {
+      const above = laid.filter(b => b.id.startsWith(`r${r - 1}`)), here = laid.filter(b => b.id.startsWith(`r${r}`));
+      const aboveBottom = Math.max(...above.map(b => (b.y + b.h) * k));
+      for (const b of here) expect(b.y * k - HEADER).toBeGreaterThanOrEqual(aboveBottom - 1e-6);
+      // Boards of one row stay together.
+      expect(new Set(here.map(b => b.y)).size).toBe(1);
+    }
+    // The whole spaced canvas still fits the viewport (the fit accounted for the added room).
+    const bottom = Math.max(...laid.map(b => c.y + (b.y + b.h) * k));
+    expect(bottom).toBeLessThanOrEqual(380 + 1);
+  });
+}
+
+test("phone row spacing at any zoom: the shortfall is made up in screen pixels, a roomy gap is left alone, one row is untouched", () => {
+  const two = rowsOf(2);
+  for (const k of [0.05, 0.1, 0.3, 1]) {
+    const laid = spaceRows(two, k);
+    const gap = (laid[2]!.y - (laid[0]!.y + laid[0]!.h)) * k;
+    expect(gap).toBeGreaterThanOrEqual(LABEL_ROOM_PHONE - 1e-6);
+  }
+  // At zoom 4 the 20 px gap is 80 screen px: no change.
+  expect(spaceRows(two, 4).map(b => b.y)).toEqual(two.map(b => b.y));
+  const one = rowsOf(1);
+  expect(spaceRows(one, 0.1)).toBe(one);
+});
+
+test("phone rows: a tall board beside the rows does not merge them, and a board with nothing above it is not moved", () => {
+  // The fixture that failed live: two boards on top (one tall on the right), a board below the left one.
+  const boards = [board("home", 0, 0, 640, 420), board("pricing", 720, 0, 640, 420), board("tall", 1440, 0, 375, 600), board("clean", 0, 520, 640, 420)];
+  const k = 0.07;
+  const laid = spaceRows(boards, k);
+  expect(laid[0]!.y).toBe(0);
+  expect(laid[2]!.y).toBe(0);
+  const home = laid[0]!, clean = laid[3]!;
+  expect(clean.y * k - 44).toBeGreaterThanOrEqual((home.y + home.h) * k - 1e-6);
 });

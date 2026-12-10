@@ -13,6 +13,36 @@ export const LABEL_ROOM = 32;
 /** On a phone the board header is a 44 px touch row (board CanvasPhone), so a fit leaves room for it. */
 export const LABEL_ROOM_PHONE = 52;
 
+/** Boards whose tops are this close (board pixels) are one row and move together. */
+const ROW_TOLERANCE = 48;
+/**
+ * On a phone each board's 44 px header sits above its box at screen size, whatever the zoom (board CanvasPhone), so it must
+ * not cover a board above it. A row (boards with nearly the same top) moves down, in screen pixels, by whatever its gap to
+ * the nearest boards above it (those that share horizontal extent with one of its boards) lacks of LABEL_ROOM_PHONE, on top
+ * of how far those boards moved. The shift is applied in board pixels (screen pixels / zoom). A tall board beside a row,
+ * with no horizontal overlap, does not hold the rows apart. Returns a new array; desktop never calls this.
+ */
+export function spaceRows<T extends { x: number; y: number; w: number; h: number }>(boards: T[], zoom: number): T[] {
+  if (boards.length < 2 || !(zoom > 0)) return boards;
+  const order = boards.map((b, i) => ({ b, i })).sort((a, c) => a.b.y - c.b.y || a.i - c.i);
+  const rows: number[][] = [];
+  let rowTop = -Infinity;
+  for (const { b, i } of order) { if (rows.length && b.y - rowTop <= ROW_TOLERANCE) rows.at(-1)!.push(i); else { rows.push([i]); rowTop = b.y; } }
+  if (rows.length < 2) return boards;
+  const shift: number[] = boards.map(() => 0); // screen pixels added to each board
+  const out = boards.slice();
+  rows.forEach((row, n) => {
+    let extra = 0;
+    for (const i of row) for (const prev of rows.slice(0, n)) for (const a of prev) {
+      const A = boards[a]!, B = boards[i]!;
+      if (!(A.x < B.x + B.w && B.x < A.x + A.w) || A.y + A.h > B.y) continue;
+      extra = Math.max(extra, shift[a]! + Math.max(0, LABEL_ROOM_PHONE - (B.y - (A.y + A.h)) * zoom));
+    }
+    for (const i of row) { shift[i] = extra; if (extra) out[i] = { ...boards[i]!, y: boards[i]!.y + extra / zoom }; }
+  });
+  return out;
+}
+
 type Rect = { x: number; y: number; w: number; h: number };
 export interface Camera { x: number; y: number; zoom: number }
 

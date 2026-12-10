@@ -16,7 +16,7 @@ import { panBy, ZOOM_STEP, type BoardView } from "../runs/live-board-view";
 import type { BoardState } from "../../../../src/canvas/scan";
 import type { BoardStatus } from "../../../../src/canvas/schema";
 import type { ApiEvent } from "../../../../src/api/protocol";
-import { FIT_ZOOM_MIN, fitToBoards, LABEL_ROOM, LABEL_ROOM_PHONE, ZOOM_MAX } from "./canvas-layout";
+import { FIT_ZOOM_MIN, fitToBoards, LABEL_ROOM, LABEL_ROOM_PHONE, spaceRows, ZOOM_MAX } from "./canvas-layout";
 import { boardKeyOf, CanvasStage, layoutBoards, type FailedSlot } from "./CanvasStage";
 import { previewOrigin } from "./BoardFrame";
 import { offerReports } from "./report";
@@ -195,7 +195,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   // A board's frame width: the viewport chosen here, else the viewport its index entry names, else its own width.
   const widthFor = (v: Viewport | null | undefined) => v ? VIEWPORT_WIDTHS[v] : undefined;
   const frameWidth = (b: BoardState) => widthFor(viewports[boardKeyOf(b)]) ?? widthFor(b.viewport) ?? b.w;
-  const laidOut = useMemo(() => layoutBoards(boards, frameWidth), [boards, viewports]);
+  const laidBase = useMemo(() => layoutBoards(boards, frameWidth), [boards, viewports]);
   const sections = useMemo(() => new Map((state?.sections ?? []).map(x => [x.id, x.title])), [state?.sections]);
 
   // Selection: the route's board (base first) on arrival; a board that disappears drops the selection.
@@ -273,10 +273,19 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   // A branch of this project's run that failed and wrote no board gets a slot after the boards that did arrive.
   const failedBranches = state?.run && runModel ? runModel.failedBranches : [];
   const agentOf = (taskId?: string) => { const t = taskId ? (app.snapshot?.tasks ?? []).find(x => x.id === taskId) as { executor?: string } | undefined : undefined; return t?.executor ? executorLabel(t.executor) : undefined; };
-  const slotRef = laidOut.filter(b => b.incoming).at(-1) ?? laidOut.at(-1);
-  const slots: FailedSlot[] = slotRef ? failedBranches.map((f, i) => ({ branch: f.branch, x: Math.max(...laidOut.map(b => b.x + b.w)) + 80 + i * (slotRef.w + 80), y: slotRef.y, w: slotRef.w, h: slotRef.h, ...(agentOf(f.taskId) ? { agent: agentOf(f.taskId)! } : {}) })) : [];
+  const slotsFor = (laid: typeof laidBase): FailedSlot[] => {
+    const slotRef = laid.filter(b => b.incoming).at(-1) ?? laid.at(-1);
+    return slotRef ? failedBranches.map((f, i) => ({ branch: f.branch, x: Math.max(...laid.map(b => b.x + b.w)) + 80 + i * (slotRef.w + 80), y: slotRef.y, w: slotRef.w, h: slotRef.h, ...(agentOf(f.taskId) ? { agent: agentOf(f.taskId)! } : {}) })) : [];
+  };
   const labelRoom = narrow ? LABEL_ROOM_PHONE : LABEL_ROOM;
-  const fit = (s: { width: number; height: number }): BoardView => { const c = fitToBoards([...laidOut, ...slots], { w: s.width, h: s.height - labelRoom }); return { x: c.x, y: c.y + labelRoom, k: c.zoom }; };
+  const fit = (s: { width: number; height: number }): BoardView => {
+    const room = { w: s.width, h: s.height - labelRoom }, base = [...laidBase, ...slotsFor(laidBase)];
+    if (!narrow) { const c = fitToBoards(base, room); return { x: c.x, y: c.y + labelRoom, k: c.zoom }; }
+    // On a phone the rows are spaced for their headers in screen pixels, which depend on the zoom the fit chooses: settle it.
+    let c = fitToBoards(base, room);
+    for (let i = 0; i < 4; i++) c = fitToBoards(spaceRows(base, c.zoom), room);
+    return { x: c.x, y: c.y + labelRoom, k: c.zoom };
+  };
   const zoom = (v: BoardView, factor: number, cx: number, cy: number): BoardView => {
     // Zooming out goes as far as a fit can, so a fitted wide canvas never jumps in on the first zoom out.
     const k = Math.min(ZOOM_MAX, Math.max(FIT_ZOOM_MIN, v.k * factor));
@@ -287,6 +296,9 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   // A drag that starts on a board pans once it moves; a click without movement still selects the board.
   const pan = usePanZoom({ viewport: stageRef, fallback: FALLBACK_STAGE, fit, fitMessage: "All boards fitted to the window", zoom, deferDrag: t => !!t?.closest?.("[data-board]"), plainWheel: "pan",
     skipDrag: t => !!t?.closest?.("[data-composer]") });
+  // On a phone the rows of boards are spaced for their 44 px headers at the current zoom.
+  const laidOut = useMemo(() => narrow ? spaceRows(laidBase, pan.view.k) : laidBase, [laidBase, narrow, pan.view.k]);
+  const slots = slotsFor(laidOut);
   const fittedFor = useRef<string | null>(null);
   useEffect(() => {
     // Once per project, and once more when a failed branch's slot arrives (it sits beyond the boards that did).
