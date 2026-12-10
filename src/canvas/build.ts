@@ -16,8 +16,9 @@ import { listKinds } from "./kinds";
 import { projectState } from "./scan";
 import type { ProjectRow } from "./store";
 import { PLUGIN_ID } from "../plugins/tools-protocol";
-const projectIdRe = /^cnv_[a-z2-7]{10}$/, BOARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/, TOOL_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 import { BASE_VIEW, gitToplevel } from "./views";
+
+const projectIdRe = /^cnv_[a-z2-7]{10}$/, BOARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/, TOOL_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 
 /** The workflow a build starts when none is named. It is a workflow of the pacer-dev plugin. */
 export const DEFAULT_BUILD_WORKFLOW = "pacer-dev/feature";
@@ -172,6 +173,20 @@ async function assertDesignAtBase(ctx: Ctx, repo: string, prefix: string): Promi
   const differ = designPaths(diff.stdout, prefix, entry => entry);
   if (differ.length) throw new CoreError("conflict", `the run's base ${plain(base.base_ref, 120)} does not have the design you approved: ${shownPaths(differ)}`, `A build run starts from ${plain(base.base_ref, 120)}. Merge or push the design to it (or set execution.base_branch to the branch that has it), then build again.`, { differ: differ.slice(0, 100) });
   return { ref: base.base_ref, sha: base.base_sha };
+}
+
+const building = new Map<string, Promise<unknown>>();
+/**
+ * Builds of one project, one at a time in this process (builds start only in the service). Planning waits on git and the
+ * handoff tool, so two submits would otherwise both find no run in `existingBuildRun` and both start one.
+ */
+export function oneBuildAtATime<T>(projectId: string, action: () => Promise<T>): Promise<T> {
+  const before = building.get(projectId) ?? Promise.resolve();
+  const mine = before.catch(() => {}).then(action);
+  const settled = mine.catch(() => {});
+  building.set(projectId, settled);
+  void settled.then(() => { if (building.get(projectId) === settled) building.delete(projectId); });
+  return mine;
 }
 
 /** A double submit: a run still going for the same repository, workflow and brief (the brief names the boards' content) is the first one's. */

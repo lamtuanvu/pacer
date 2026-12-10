@@ -66,7 +66,7 @@ import { recoverRejectedResumes, settleOrchestratorTaskForEndedRun, settleTurn, 
 import { rejectedResumeOwed } from "./planner-session";
 import { ensureRootWorkNode, isWorkNodeRun, startStepTask } from "./worknode";
 import { installGeneratedDefinition } from "./generate";
-import { adoptGeneratedBranches, createSeededBranch, dropSeededBranch, ensureRunBranch, mergeTaskOnAccept, runBranchName, taskWorkMerged, type RunSeed } from "./branch";
+import { adoptGeneratedBranches, createSeededBranch, dropOrphanSeededBranches, dropSeededBranch, ensureRunBranch, noteSeeding, seedingDone, mergeTaskOnAccept, runBranchName, taskWorkMerged, type RunSeed } from "./branch";
 import {
   adoptRetriedStep, awaitsReview, personReviewsRow, failedBranchActions, fanoutJoined, isActionableFailedStep, isHeldBranch, needsReview, pruneAbandonedConflicts, resumedForFollowUp,
   REVIEW_REJECTED,
@@ -1475,7 +1475,12 @@ export async function startRun(
   // A seeded run's branch (its base plus one commit of the seed) exists before its row, and the row is written with it: no tick or
   // resume can find the run runnable without its seed. A row that cannot be written takes the branch back.
   const seeded = input.seed && !child ? { id: newRunId(), base: input.seed.base } : undefined;
-  if (seeded) await createSeededBranch(ctx, input.repo, runBranchName(seeded.id), input.seed!);
+  if (seeded) {
+    await dropOrphanSeededBranches(ctx, id => getRun(ctx, id) !== null);
+    noteSeeding(ctx, seeded.id, input.repo);
+    try { await createSeededBranch(ctx, input.repo, runBranchName(seeded.id), input.seed!); }
+    catch (error) { seedingDone(ctx, seeded.id); throw error; }
+  }
   const insert = (): RunRow => insertRun(ctx, {
     ...(seeded ? { id: seeded.id, runBranch: { branch: runBranchName(seeded.id), base_ref: seeded.base.ref, base_sha: seeded.base.sha } } : {}),
     workflow: def.id,
@@ -1506,6 +1511,7 @@ export async function startRun(
   let run: RunRow;
   try { run = insert(); }
   catch (error) { if (seeded) await dropSeededBranch(ctx, input.repo, runBranchName(seeded.id)); throw error; }
+  finally { if (seeded) seedingDone(ctx, seeded.id); }
   if (child ? child.publishOptIn === "draft" : input.publish === "draft") setPublishOptIn(ctx, run.id, "draft");
   await publishRunChange(ctx, getRun(ctx, run.id) ?? run); // clients see the run even when its start then fails
   const held = await withEntryLease(ctx, run.id, entryOwner, async (ctl) => {

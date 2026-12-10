@@ -12,6 +12,7 @@ import { createTask, readTask } from "../src/tasks/store";
 import type { DelegateInput } from "../src/tasks/api";
 import { getRun } from "../src/workflow/store";
 import { startRun } from "../src/workflow/engine";
+import { createSeededBranch, runBranchName, SEED_NOTE_MAX_AGE_MS } from "../src/workflow/branch";
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import { reportKey, reportPath } from "../src/canvas/report";
@@ -19,7 +20,7 @@ import { recordApproval } from "../src/canvas/store";
 import { el, report } from "./fixtures/design/check-helpers";
 import { realRun, tmpDir } from "./helpers";
 import { fakeCtx } from "./install-plugin-fixtures";
-import { readdirSync } from "node:fs";
+import { readdirSync, utimesSync } from "node:fs";
 import { gitInfo } from "../src/core/git";
 import { createTaskWorktree, resolveWorktreeBase } from "../src/supervisor/worktree";
 import { listTasks, updateTask } from "../src/tasks/store";
@@ -220,6 +221,16 @@ test("a disabled kind is refused, an executor is refused through the op, and a d
   } finally { await shutdownPlugins(ctx); }
 });
 
+test("C6: two submits at the same time start one run, not two", async () => {
+  const { ctx, id } = await world();
+  try {
+    const deps = stub();
+    const [first, second] = await Promise.all([1, 2].map(() => callOp(ctx, "canvas.kind.build", { id, boards: ["home"] }, { ...deps, ...HUMAN }))) as any[];
+    expect(second.run.id).toBe(first.run.id);
+    expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length).toBe(1);
+  } finally { await shutdownPlugins(ctx); }
+}, 120_000);
+
 test("a build is refused while the approved boards or the project folder have uncommitted changes, and nothing is written or started", async () => {
   for (const [what, change, path] of [
     ["changed board", (folder: string) => writeFileSync(join(folder, "boards", "other.html"), "<p>edited</p>"), "design/boards/other.html"],
@@ -325,3 +336,42 @@ test("a seed that cannot be committed leaves no run and no branch behind (N5)", 
     expect(gitOut(repo, "branch", "--list", "pacer/*")).toBe("");
   } finally { await shutdownPlugins(ctx); }
 });
+
+test("C6: a branch seeded by a start that died before its run was stored is taken back by the next seeded start", async () => {
+  const { ctx, id, repo } = await world();
+  try {
+    const sha = gitOut(repo, "rev-parse", "HEAD");
+    const seed = { message: "x", files: [{ path: "design/handoff/a.md", text: "a" }], base: { ref: "main", sha } };
+    // The crashed start: its note names a process that is gone, and its branch exists with no run row.
+    const orphan = "run_abcdefghij";
+    await createSeededBranch(ctx, repo, runBranchName(orphan), seed);
+    mkdirSync(join(ctx.pacerHome, "run-seeds"), { recursive: true });
+    writeFileSync(join(ctx.pacerHome, "run-seeds", `${orphan}.json`), JSON.stringify({ repo, pid: Bun.spawnSync(["true"]).pid }));
+    expect(gitOut(repo, "branch", "--list", "pacer/*")).toContain(runBranchName(orphan));
+    const { run } = await build(ctx, id, {}) as any;
+    const branches = gitOut(repo, "branch", "--list", "pacer/*");
+    expect(branches).not.toContain(runBranchName(orphan));
+    expect(branches).toContain(runBranchName(run.id));
+    expect(readdirSync(join(ctx.pacerHome, "run-seeds"))).toEqual([]);
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("C6/M2: a note whose branch cannot be removed is kept for the next start; a malformed note is removed", async () => {
+  const { ctx, id } = await world();
+  try {
+    const notes = join(ctx.pacerHome, "run-seeds");
+    mkdirSync(notes, { recursive: true });
+    const dead = Bun.spawnSync(["true"]).pid;
+    // The repository is gone (an unmounted volume, say): the branch cannot be confirmed gone, so the note stays.
+    writeFileSync(join(notes, "run_bbbbbbbbbb.json"), JSON.stringify({ repo: join(realpathSync(tmpDir()), "gone"), pid: dead }));
+    writeFileSync(join(notes, "run_cccccccccc.json"), "{not json");
+    // R2: one whose repository has been unreachable for over 7 days goes, and says so.
+    writeFileSync(join(notes, "run_eeeeeeeeee.json"), JSON.stringify({ repo: join(realpathSync(tmpDir()), "gone"), pid: dead }));
+    const old = new Date(Date.now() - SEED_NOTE_MAX_AGE_MS - 60_000);
+    utimesSync(join(notes, "run_eeeeeeeeee.json"), old, old);
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try { await build(ctx, id, {}); expect(errors.mock.calls.flat().join("\n")).toContain("dropped run seed note run_eeeeeeeeee.json"); } finally { errors.mockRestore(); }
+    expect(readdirSync(notes)).toEqual(["run_bbbbbbbbbb.json"]);
+  } finally { await shutdownPlugins(ctx); }
+});
+

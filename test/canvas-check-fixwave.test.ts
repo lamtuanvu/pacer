@@ -6,9 +6,10 @@ import { callOp } from "../src/api/ops";
 import { eventsSince } from "../src/api/events";
 import { clientControl } from "../src/clients/control";
 import * as report from "../src/canvas/report";
-import { checkProject, RETRY_MIN_S } from "../src/canvas/check-schedule";
+import { checkProject, RETRY_MAX_S, RETRY_MIN_S, retryWait } from "../src/canvas/check-schedule";
 import { checkersFor, listFindings, projectCheckers, runChecks, UNVERIFIED_NO_RENDERER, UNVERIFIED_RULE, checkViewport } from "../src/canvas/check";
-import { checkRecord, isOverridden, rememberedKinds } from "../src/canvas/findings";
+import { checkRecord, isOverridden, rememberedKinds, replaceFindings, withIds } from "../src/canvas/findings";
+import { blockedNote } from "../src/canvas/scan";
 import { reportKey, reportPath } from "../src/canvas/report";
 import type { ProjectState } from "../src/canvas/scan";
 import { canvasDatabase } from "../src/canvas/store";
@@ -189,6 +190,59 @@ test("I2: a tab that drops and enrols again cannot make the recheck more often t
     expect(await checkProject(ctx, id)).toBe(1);
   } finally { spy.mockRestore(); }
 }, 60_000);
+
+test("C2: each failed retry of a board no page can render doubles the wait, up to the maximum", async () => {
+  expect([1, 2, 3, 4, 5, 6, 20].map(retryWait)).toEqual([60, 120, 240, 480, 900, 900, 900].map(s => s * RETRY_MIN_S / 60));
+  expect(retryWait(99)).toBe(RETRY_MAX_S);
+  const { ctx, id } = await setup({ a: "fine" });
+  const spy = spyOn(report, "connectedPages").mockImplementation(() => 1);
+  try {
+    expect(await checkProject(ctx, id)).toBe(1); // first check: nothing renders it
+    expect(await checkProject(ctx, id)).toBe(1); // the first retry comes at once
+    for (let n = 1; n <= 5; n++) {
+      ctx.now += retryWait(n) - 1;
+      expect(await checkProject(ctx, id)).toBe(0); // not before the doubled wait
+      ctx.now += 1;
+      expect(await checkProject(ctx, id)).toBe(1);
+    }
+  } finally { spy.mockRestore(); }
+}, 120_000);
+
+test("C8: the board status counts rows: a blocking finding in both themes is one, another element is another", async () => {
+  const { ctx, id } = await setup({ a: "fine" });
+  await check(ctx, id, "a");
+  await set(ctx, id, "a", { status: "ready" }, HUMAN);
+  const hash = (await status(ctx, id, "a")).hash!;
+  const block = (selector: string, theme: "light" | "dark") => ({ plugin: "fx-check-a", rule: "a11y.contrast", severity: "block" as const, message: "contrast too low", selector, theme });
+  replaceFindings(ctx, id, "base", "a", withIds(id, "base", "a", hash, [block("#title", "light"), block("#title", "dark")]));
+  expect(await status(ctx, id, "a")).toMatchObject({ status: "draft", status_note: blockedNote(1) });
+  replaceFindings(ctx, id, "base", "a", withIds(id, "base", "a", hash, [block("#title", "light"), block("#title", "dark"), block("#go", "dark")]));
+  expect(await status(ctx, id, "a")).toMatchObject({ status: "draft", status_note: blockedNote(2) });
+}, 60_000);
+
+test("M3: a page that arrives starts the doubling over; a tab that drops and enrols again does not", async () => {
+  const { ctx, id } = await setup({ a: "fine" });
+  let pages = 1;
+  const spy = spyOn(report, "connectedPages").mockImplementation(() => pages);
+  try {
+    expect(await checkProject(ctx, id)).toBe(1); // first check: nothing renders it
+    expect(await checkProject(ctx, id)).toBe(1); // retry 1, at once
+    ctx.now += retryWait(1); expect(await checkProject(ctx, id)).toBe(1); // retry 2
+    ctx.now += retryWait(2); expect(await checkProject(ctx, id)).toBe(1); // retry 3: the next waits retryWait(3) = 240 s
+    // The same tab drops and enrols again within a few seconds: no new page, the wait stays.
+    pages = 0; ctx.now += 5; await checkProject(ctx, id);
+    pages = 1; ctx.now += 5; expect(await checkProject(ctx, id)).toBe(0);
+    ctx.now += RETRY_MIN_S; expect(await checkProject(ctx, id)).toBe(0);
+    // The canvas had no page for a minute, then one is opened: it is tried within RETRY_MIN_S of the last retry, not 240 s.
+    pages = 0; await checkProject(ctx, id);
+    ctx.now += RETRY_MIN_S; await checkProject(ctx, id);
+    pages = 1; expect(await checkProject(ctx, id)).toBe(1);
+    // A second page alongside one that cannot render starts it over too.
+    ctx.now += retryWait(1); expect(await checkProject(ctx, id)).toBe(1); // n = 2 now
+    ctx.now += RETRY_MIN_S; expect(await checkProject(ctx, id)).toBe(0);
+    pages = 2; expect(await checkProject(ctx, id)).toBe(1);
+  } finally { spy.mockRestore(); }
+}, 120_000);
 
 test("I5: with no check plugin, an idle pass writes nothing; with one, a pass over unchanged boards writes nothing either", async () => {
   const none = await setup({ a: "fine" }, { plugins: [] });

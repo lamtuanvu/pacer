@@ -4,6 +4,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- Design canvas: when no page can render a board, its checks retry after 1, 2, 4 … up to 15 minutes instead of every minute, and start over at once when a canvas page opens.
+- Design canvas: two builds of one project started together now start one run, not two. A start that crashed before its run was stored no longer leaves its run branch behind: the next start of that home takes it back (a note under `$PACER_HOME/run-seeds/` records it). Private grant and check folders left by a killed process are removed (they are now named `pacer-grant-<pid>-…` and `pacer-check-<pid>-…`).
+- Design canvas: a started design run whose project can't be registered is still returned, and the activity log says so, instead of failing the call and inviting a second run.
+- Workflows: the run's orchestrator can no longer stop or skip a `review: person` branch, with or without naming the branch; only the person resolves it.
+- Plugins: a capability-tree write refuses a file nobody may write (mode 0444) instead of replacing it, reports a full or read-only disk as such, and keeps its own error when cleanup also fails. The host refuses an absolute source path before it grants a tree for it.
+- Design plugin: `system-init` import keeps a tokens file's size group; a colour the checks can't evaluate is reported on boards with no design system too; restoring a skill file the person deleted says so.
+
 ## [0.25.0] - 2026-12-10
 
 ### Changed

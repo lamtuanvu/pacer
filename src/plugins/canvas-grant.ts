@@ -87,6 +87,8 @@ function placeFor(ctx: Ctx, project: ProjectRow, caller: PluginCaller, task: Pic
  * the repository (the task's worktree for an executor). A file names its folder. Anything else is refused.
  */
 function namedSource(place: Place, project: ProjectRow, from: unknown): string {
+  // The plugin records `from` as the source and refuses an absolute one: refuse it here, before a tree is granted for it.
+  if (typeof from === "string" && (isAbsolute(from) || /^[A-Za-z]:[\\/]/.test(from))) return denied("from is a path below the repository, such as design/system, not an absolute path");
   const repo = place.repo === null ? null : real(place.repo);
   const below = typeof from === "string" && repo !== null ? sourceBelow(repo, place.root, from) : null;
   // `.` segments mean nothing; `..` is never part of a source.
