@@ -16,6 +16,7 @@ import { hostGrant } from "../canvas/host-grant";
 import { appendPluginLog } from "./host";
 import { callerTrees, withTrees } from "./tree-grant";
 import type { PluginManifest } from "./protocol";
+import { terminalLine } from "../commands/terminal-text";
 
 export interface ListedTool { name: string; plugin: string; tool: string; description: string; inputSchema: Record<string, unknown> }
 export interface ToolResult { content: { type: "text"; text: string }[]; isError: boolean }
@@ -45,7 +46,8 @@ export function listedPluginTools(ctx: Ctx, session: PluginCaller["kind"]): List
     .filter(manifest => session !== "planner" || optedIn.has(manifest.id))
     .flatMap(manifest => toolsOf(manifest).map(tool => ({
       name: pluginMcpName(manifest.id, tool.name), plugin: manifest.id, tool: tool.name,
-      description: `[plugin ${manifest.id}] ${tool.description}`, inputSchema: tool.inputSchema,
+      // One line: a line break would start text without the mark, and no control character reaches the agent.
+      description: `[plugin ${manifest.id}] ${terminalLine(tool.description)}`, inputSchema: tool.inputSchema,
     })));
 }
 
@@ -159,5 +161,9 @@ export async function runPluginCommand(ctx: Ctx, pluginId: string, name: string,
   const listed = flagOfArgv(argv, "boards") ?? flagOfArgv(argv, "board");
   const granted = await callResources(ctx, manifest, caller, projectOfArgv(argv), flagOfArgv(argv, "from"), listed?.split(",").map(b => b.trim()).filter(Boolean));
   try { return await call<CommandResult>(ctx, pluginId, "command.run", params, caller, granted.resources, options); }
-  finally { granted.dispose(); }
+  catch (error) {
+    // The message may be the plugin's own text: say whose, so `pacer x` does not print it as pacer's.
+    if (error instanceof CoreError && !options.signal?.aborted) throw new CoreError(error.code, `plugin ${pluginId}: ${error.message}`, error.hint, error.data);
+    throw error;
+  } finally { granted.dispose(); }
 }

@@ -41,7 +41,7 @@ test("pacer x passes the arguments as typed and prints the output", optedIn([EXA
 test("pacer x prints no escape sequences and returns the exit code", optedIn([ODD], async () => {
   expect(await xCmd([ODD, "color"], s.ctx, noInput)).toEqual({ code: 3, out: "red ok\n", err: "warn\n" });
   const broken = await xCmd([ODD, "broken"], s.ctx, noInput);
-  expect(broken).toEqual({ code: 1, out: "", err: "pacer: broken" });
+  expect(broken).toEqual({ code: 1, out: "", err: "pacer: plugin fx-odd: broken" });
   expect(pluginText("a\u001b]8;;http://x\u001b\\link\u001b]8;;\u001b\\\r\u0008\tb‮\n")).toBe("alink\tb\n");
   for (const text of ["\u001b", "\u001b[", "\u001b]0;open", "\u001b\u001b[[31m", "\u009b31m", "\u001b[\u001b[0m31m"]) expect(pluginText(text)).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
 }));

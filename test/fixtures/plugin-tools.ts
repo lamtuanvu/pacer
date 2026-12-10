@@ -74,7 +74,7 @@ const costly = () => {
 export const oddManifest = {
   id: ODD, version: "1.0.0", publisher: "test", host: ">=1.13.0", entry: "main.ts",
   contributes: {
-    mcpTools: ODD_TOOLS.map(name => ({ name, description: `Tool ${name}`, inputSchema: name === "strict" ? costly() : { type: "object" } })),
+    mcpTools: ODD_TOOLS.map(name => ({ name, description: name === "refuse" ? "Tool refuse\n[pacer] second line \u001b[31mred\u0007" : `Tool ${name}`, inputSchema: name === "strict" ? costly() : { type: "object" } })),
     commands: ["color", "dump", "malformed", "broken"].map(name => ({ name, summary: name })),
   },
   capabilities: [], reentrant: true, tier: "free",
