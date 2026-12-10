@@ -474,12 +474,13 @@ plugin; bundled plugins can be disabled but cannot be removed.
 A plugin can add commands:
 
 ```sh
-pacer x <plugin> <command> [args...]
+pacer x [--stdin] <plugin> <command> [args...]
 ```
 
 Everything after the command goes to the plugin as typed, flags that pacer knows included, and never through a shell.
-Piped or redirected input (text, up to 256 KiB with the arguments) is passed along; `pacer x` waits for it to end, so add
-`</dev/null` where nothing is piped in. pacer removes terminal escape sequences from the output and exits with the
+`pacer x` reads standard input only with `--stdin`: then piped or redirected input (text, up to 256 KiB with the
+arguments) is passed along, and `pacer x` waits for it to end. Without it, an open pipe (as an agent's shell leaves) never
+holds the command up. pacer removes terminal escape sequences from the output and exits with the
 command's exit code. A command that could not run prints why and exits 1. A command has 60 seconds.
 
 A plugin can also add tools for agents. They appear in pacer's MCP server as `plugin__<plugin>__<tool>`, their

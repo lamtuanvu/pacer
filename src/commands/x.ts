@@ -8,7 +8,7 @@ import type { Ctx } from "../types";
 import { terminalText } from "./terminal-text";
 import type { Command, Result } from "./types";
 
-const USAGE = "usage: pacer x <plugin> <command> [args...]";
+const USAGE = "usage: pacer x [--stdin] <plugin> <command> [args...]";
 
 /**
  * One pass that removes every `strip(i)` match (the end index of the escape sequence starting at `i`, or -1).
@@ -77,7 +77,10 @@ export async function readPiped(stream: ReadableStream<Uint8Array> = Bun.stdin.s
   catch { throw new Error("standard input is not UTF-8 text"); }
 }
 
-/** Like any filter, waits for the input to end. A pipe nobody writes to or closes would wait in silence, so it says so. */
+/**
+ * Asked for with --stdin: like any filter, waits for the input to end. A pipe nobody writes to or closes would wait in
+ * silence, so it says so. Without --stdin pacer x never reads it: an agent's shell leaves standard input an open pipe.
+ */
 async function pipedInput(): Promise<string | undefined> {
   if (process.stdin.isTTY) return undefined;
   try {
@@ -92,7 +95,8 @@ export interface XDeps { stdin?: () => Promise<string | undefined> }
 
 export async function xCmd(args: string[], ctx: Ctx, deps: XDeps = {}): Promise<Result> {
   // Everything after the command is the plugin's, flags that pacer knows included.
-  const [plugin, command, ...argv] = args;
+  const asked = args[0] === "--stdin";
+  const [plugin, command, ...argv] = asked ? args.slice(1) : args;
   if (!plugin) return { code: 2, out: "", err: USAGE };
   const shown = (text: string) => JSON.stringify(Array.from(pluginText(text)).slice(0, 40).join(""));
   if (!PLUGIN_ID.test(plugin)) return { code: 2, out: "", err: `pacer x: ${shown(plugin)} is not a plugin name (lowercase letters, digits and hyphens); see pacer plugin list` };
@@ -101,7 +105,7 @@ export async function xCmd(args: string[], ctx: Ctx, deps: XDeps = {}): Promise<
   try {
     // Before standard input is read, which may wait.
     assertCallerCanInvoke(ctx, "plugin.command.run", { plugin, command, argv });
-    const stdin = await (deps.stdin ?? pipedInput)();
+    const stdin = asked ? await (deps.stdin ?? pipedInput)() : undefined;
     const result = await callPluginOp<CommandResult>(ctx, "plugin.command.run", { plugin, command, argv, ...(stdin === undefined ? {} : { stdin }) });
     return { code: result.exitCode, out: pluginText(result.stdout), err: pluginText(result.stderr) };
   } catch (error) {
@@ -111,5 +115,5 @@ export async function xCmd(args: string[], ctx: Ctx, deps: XDeps = {}): Promise<
 }
 
 export const COMMANDS: Command[] = [
-  { name: "x", usage: `${"x <plugin> <command> [args...]".padEnd(47)}run a plugin's command; its arguments are passed as typed`, run: xCmd },
+  { name: "x", usage: `${"x [--stdin] <plugin> <command> [args...]".padEnd(47)}run a plugin's command; its arguments are passed as typed`, run: xCmd },
 ];

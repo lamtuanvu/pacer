@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- `pacer x` reads standard input only when asked with `--stdin` (`pacer x --stdin <plugin> <command>`), so an agent's `pacer x pacer-design …`, whose shell leaves standard input an open pipe, no longer waits forever and returns as soon as it prints its result.
+
 ## [0.26.0] - 2026-12-10
 
 ### Changed

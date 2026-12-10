@@ -23,13 +23,17 @@ const noInput = { stdin: async () => undefined };
 const as = (env: Record<string, string>, ctx = s.ctx): Ctx => ({ ...ctx, env: { ...ctx.env, ...env } });
 
 /** The real CLI, as a process of its own. */
-async function pacer(args: string[], options: { stdin?: string; env?: Record<string, string> } = {}) {
+async function pacer(args: string[], options: { stdin?: string | "pipe"; env?: Record<string, string> } = {}) {
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli.ts"), ...args], {
-    stdin: options.stdin === undefined ? "ignore" : new Blob([options.stdin]), stdout: "pipe", stderr: "pipe",
+    stdin: options.stdin === undefined ? "ignore" : options.stdin === "pipe" ? "pipe" : new Blob([options.stdin]), stdout: "pipe", stderr: "pipe",
     env: { PATH: process.env.PATH!, HOME: s.ctx.home, PACER_HOME: s.ctx.pacerHome, PACER_PORT: s.ctx.env.PACER_PORT!, PACER_NO_UPDATE_CHECK: "1", ...options.env },
   });
-  const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  return { out, err, code };
+  // A child still running after 10 s is stopped, so a hang fails the test instead of outliving it.
+  const stop = setTimeout(() => child.kill(), 10_000);
+  try {
+    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    return child.signalCode ? { out, err: `${err}[stopped: still running after 10 s]`, code: -1 } : { out, err, code };
+  } finally { clearTimeout(stop); }
 }
 
 test("pacer x passes the arguments as typed and prints the output", optedIn([EXAMPLE, ODD], async () => {
@@ -46,8 +50,9 @@ test("pacer x prints no escape sequences and returns the exit code", optedIn([OD
   for (const text of ["\u001b", "\u001b[", "\u001b]0;open", "\u001b\u001b[[31m", "\u009b31m", "\u001b[\u001b[0m31m"]) expect(pluginText(text)).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
 }));
 
-test("pacer x reads what is piped in, in a process of its own", optedIn([EXAMPLE], async () => {
-  expect(await pacer(["x", EXAMPLE, "count"], { stdin: "one\ntwo\n" })).toEqual({ out: "2\n", err: "", code: 0 });
+test("pacer x reads what is piped in only with --stdin, in a process of its own", optedIn([EXAMPLE], async () => {
+  expect(await pacer(["x", "--stdin", EXAMPLE, "count"], { stdin: "one\ntwo\n" })).toEqual({ out: "2\n", err: "", code: 0 });
+  expect(await pacer(["x", EXAMPLE, "count"], { stdin: "one\ntwo\n" })).toEqual({ out: "", err: "count: no standard input\n", code: 2 });
   expect(await pacer(["x", EXAMPLE, "count"])).toEqual({ out: "", err: "count: no standard input\n", code: 2 });
   expect(await pacer(["x", EXAMPLE, "echo", "--help", "--version"])).toEqual({ out: "--help\n--version\n", err: "", code: 0 });
   const stream = (...parts: (string | Uint8Array)[]) => new Blob(parts as BlobPart[]).stream() as ReadableStream<Uint8Array>;
@@ -55,6 +60,15 @@ test("pacer x reads what is piped in, in a process of its own", optedIn([EXAMPLE
   await expect(readPiped(stream("x".repeat(300 * 1024)))).rejects.toThrow(/over 256 KiB/);
   await expect(readPiped(stream(new Uint8Array([0xff, 0xfe])))).rejects.toThrow(/UTF-8/);
 }));
+
+test("pacer x neither waits on a standard input nobody closes nor stays after printing (an agent's shell: no terminal)", optedIn([EXAMPLE], async () => {
+  // An agent's tool runs commands with standard input a pipe that stays open and no terminal: pacer x must not read it.
+  const started = Date.now();
+  expect(await pacer(["x", EXAMPLE, "echo", "hi"], { stdin: "pipe" })).toEqual({ out: "hi\n", err: "", code: 0 });
+  // A closed standard input is no input either.
+  expect(await pacer(["x", EXAMPLE, "echo", "hi"], { stdin: "" })).toEqual({ out: "hi\n", err: "", code: 0 });
+  expect(Date.now() - started).toBeLessThan(15_000);
+}), 30_000);
 
 test("pacer x runs with a work grant and is refused to an executor without one and to an orchestrator", async () => {
   const task = executor(s.ctx);
