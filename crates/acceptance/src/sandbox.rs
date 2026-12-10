@@ -293,6 +293,28 @@ impl Sandbox {
         self.extra_env.push((key.into(), value.into()));
     }
 
+    /// Removes one variable set with `set_env`, for every process started afterwards.
+    pub fn unset_env(&mut self, key: &str) {
+        self.extra_env.retain(|(k, _)| k != key);
+    }
+
+    /// Installs an executable `script` named `name` on the sandbox `PATH`, ahead of the system tools.
+    pub fn stub_script(&self, name: &str, script: &str) {
+        write_script(&self.root.path().join("stubs").join(name), script);
+    }
+
+    /// The directory holding the sandbox `PATH` stubs.
+    pub fn stubs_dir(&self) -> PathBuf {
+        self.root.path().join("stubs")
+    }
+
+    /// A scratch directory inside the sandbox.
+    pub fn scratch(&self, name: &str) -> PathBuf {
+        let dir = self.root.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("cannot create {name}: {e}"));
+        dir
+    }
+
     pub fn mode(&self) -> Mode {
         self.mode
     }
