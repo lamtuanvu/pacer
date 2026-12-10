@@ -278,6 +278,10 @@ test("the header keeps the title: a finding pill is dropped to a short form when
   expect(headerRoom(600, { mark: false, incomingPill: false, status: true })).toBe("full");
   expect(headerRoom(180, { mark: false, incomingPill: false, status: true })).toBe("short");
   expect(headerRoom(70, { mark: false, incomingPill: false, status: false })).toBe("none");
+  // Two pills (findings and build) share the room: 337 px fits one full pill beside the status, but not two.
+  const parts = { mark: false, incomingPill: false, status: true };
+  expect(headerRoom(337, parts)).toBe("full");
+  expect(headerRoom(337, parts, 2)).toBe("short");
 });
 
 test("controls in the findings panel are reachable in reading order: rows, then the status control, then Override", async () => {

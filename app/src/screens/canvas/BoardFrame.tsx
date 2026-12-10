@@ -116,7 +116,7 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
   const originText = board.incoming ? `${originWords(board)}${board.variantOf && baseTitle ? ` · variant of ${baseTitle}` : ""}` : "";
   const src = previewSrc(previewBase, board, undefined, origin);
   const show = headerParts(frameWidth * zoom, !!board.incoming);
-  const room = finding || build ? headerRoom(frameWidth * zoom, show) : "none";
+  const room = finding || build ? headerRoom(frameWidth * zoom, show, finding && build ? 2 : 1) : "none";
   // Both pills need the words' room; with less, the build state (the one to act on) keeps the place and the findings stay in the name.
   const both = !!finding && !!build, showFinding = !!finding && room !== "none" && (!both || room === "full"), showBuild = !!build && room !== "none";
   // The title is the board's control (a toggle button); the box selects on click too, for the mouse. The live

@@ -66,6 +66,7 @@
 .cv-sizer { display: block; }
 .cv-frame { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: var(--surface-page); pointer-events: none; }
 .cv-board.is-selected .cv-frame { pointer-events: auto; }
+.cv-frame:focus-visible { outline: var(--stroke-focus) solid var(--focus); outline-offset: var(--stroke-focus); }
 /* Comment mode: the canvas gets the pointer, so a click picks and a drag still pans. */
 .cv-stage.is-commenting .cv-board .cv-frame, .cv-stage.is-writing .cv-board .cv-frame { pointer-events: none; }
 .cv-stage.is-commenting .cv-board { cursor: crosshair; }
@@ -161,7 +162,7 @@
 /* Revision compare */
 .cv-compare { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface-lane); }
 .cv-compare__bar { display: flex; align-items: center; gap: var(--space-2); min-height: var(--size-44); padding: 0 var(--space-3) 0 var(--space-4); border-bottom: 1px solid var(--line); background: var(--surface-page); }
-.cv-compare__sides { flex-grow: 1; display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: var(--space-6); padding: var(--space-5) var(--space-6); overflow: auto; }
+.cv-compare__sides { flex-grow: 1; display: flex; flex-wrap: wrap; justify-content: safe center; align-items: flex-start; gap: var(--space-6); padding: var(--space-5) var(--space-6); overflow: auto; }
 .cv-compare__side { margin: 0; display: flex; flex-direction: column; gap: var(--space-1\.5); }
 .cv-compare__caption { position: static; margin: 0; }
 .cv-compare .cv-frame { pointer-events: auto; }
@@ -196,6 +197,7 @@
 .cv-finding--plain { display: flex; border: 1px solid var(--line); border-radius: var(--radius-md); box-sizing: border-box; width: 100%; }
 .cv-finding__text { display: flex; flex-direction: column; gap: var(--space-half); min-width: 0; flex-grow: 1; }
 .cv-finding__top { display: flex; align-items: center; gap: var(--space-1\.5); flex-wrap: wrap; }
+.cv-finding__top .cv-cap { white-space: nowrap; }
 .cv-finding__message { overflow-wrap: anywhere; }
 .cv-finding__selector { color: var(--ink-secondary); overflow-wrap: anywhere; }
 .cv-on { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); }
