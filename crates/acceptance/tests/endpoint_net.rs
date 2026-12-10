@@ -2,6 +2,11 @@
 //! test task, the connect flow's candidates and the available-models listing. Every server is a
 //! stub on 127.0.0.1 and every agent CLI is a script first on `PATH`; no real provider is
 //! contacted and no Keychain is read (keys live in a `file` store).
+//!
+//! The whole file needs the `test-seams` build: the catalog URL and the local probe ports are
+//! overrides a plain build ignores, so a plain run would reach the real catalog host and the
+//! real local model-server ports. Without the feature the file has no tests.
+#![cfg(feature = "test-seams")]
 use pacer_acceptance::{Opts, Sandbox, Service};
 use serde_json::{Value, json};
 use std::{
@@ -313,7 +318,9 @@ fn a_client_that_disconnects_mid_test_leaves_no_child_and_no_repository() {
 }
 
 /// Spec S2.6 scenarios 5 and 6: a stale catalog is used while its host is down, a closed local
-/// port gives no local group, and an open one does.
+/// port gives no local group, and an open one does. The catalog URL and the local probe ports are
+/// `test-seams` overrides: a plain build ignores them and would reach the real catalog host and
+/// the real local model-server ports.
 #[test]
 fn candidates_use_the_stale_catalog_and_probe_local_servers_without_delay() {
     let mut sb = sandbox();
