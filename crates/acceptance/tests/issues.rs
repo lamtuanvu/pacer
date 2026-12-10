@@ -288,3 +288,56 @@ fn i7_an_executor_session_is_refused_before_gh() {
     assert_eq!(error["code"], "not_allowed", "{error}");
     assert!(!log.exists(), "gh was spawned for an executor");
 }
+
+/// 8: gh receives only the allowlisted environment: its own login variables pass through,
+/// pacer's and unrelated secret-looking variables and GH_HOST do not.
+#[test]
+fn i8_gh_receives_only_the_allowlisted_environment() {
+    let mut sb = off();
+    sb.set_env("PACER_AUTH_TOKEN", "pacer-secret");
+    sb.set_env("OPENAI_API_KEY", "unrelated-secret");
+    sb.set_env("GH_HOST", "evil.example.invalid");
+    sb.set_env("GH_TOKEN", "gh-login");
+    let service = sb.serve();
+    let key = register(&sb, &service, "https://github.com/acme/app.git");
+    let dir = sb.scratch("gh-env");
+    let env_file = dir.join("env.txt");
+    let reply = dir.join("reply.json");
+    fs::write(&reply, issue_json(2, "Env", "body").to_string()).unwrap_or_else(|e| panic!("{e}"));
+    sb.stub_script(
+        "gh",
+        &format!(
+            "#!/bin/sh\nenv > '{}'\ncat '{}'\n",
+            env_file.display(),
+            reply.display()
+        ),
+    );
+    let reply = sb.http(&service, "issue.import", json!({"repo": key, "issue": "2"}));
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let seen = fs::read_to_string(&env_file).unwrap_or_default();
+    let names: Vec<&str> = seen
+        .lines()
+        .filter_map(|line| line.split_once('=').map(|(name, _)| name))
+        .collect();
+    assert!(
+        seen.contains("GH_TOKEN=gh-login"),
+        "GH_TOKEN should pass through: {names:?}"
+    );
+    assert!(seen.contains("GH_PROMPT_DISABLED=1"), "{names:?}");
+    for forbidden in [
+        "PACER_AUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "GH_HOST",
+        "PACER_HOME",
+    ] {
+        assert!(
+            !names.contains(&forbidden),
+            "{forbidden} reached gh: {names:?}"
+        );
+    }
+    assert!(
+        !seen.contains("pacer-secret") && !seen.contains("unrelated-secret"),
+        "{names:?}"
+    );
+    assert!(!seen.contains("evil.example.invalid"), "{names:?}");
+}

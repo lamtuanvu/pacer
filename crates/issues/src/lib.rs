@@ -113,6 +113,15 @@ impl GithubRepo {
 }
 
 fn registered(ctx: &Ctx, key: &str) -> Result<RepoRef, CoreError> {
+    // The same refusal and repair hint as `repo.list` (`registry_usable`), not `unknown_repo`.
+    if pacer_repos::registry_needs_core(&ctx.pacer_home, false) {
+        let file = ctx.pacer_home.join("state").join("repos.json");
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            format!("Cannot use the repository registry {}", file.display()),
+        )
+        .hint("Repair or move the file aside; pacer will start a new registry."));
+    }
     pacer_repos::list_repos_read_only(&ctx.pacer_home)
         .into_iter()
         .find(|r| r.key == key)
