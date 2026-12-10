@@ -39,3 +39,19 @@ test("Add a repository folder… registers the pasted path and hands the new rep
   // Done: the field closes and the action is offered again.
   expect(all(root).some(n => n.tagName === "input")).toBe(false);
 });
+
+test("Enter in the path field adds; Enter on Cancel cancels and adds nothing", async () => {
+  dom = installDom();
+  const added: string[] = [];
+  await mount(dom, <AddRepository add={async path => { added.push(path); return { key: "k", label: "l", path }; }} onAdded={() => {}} />);
+  const root = dom.container as unknown;
+  await fire(button(root, /^Add a repository folder…$/), "click");
+  const input = all(root).find(n => n.tagName === "input")!;
+  input.value = "/work/notes"; await fire(input, "input");
+  const wrap = all(root).find(n => (n.getAttribute("class") ?? "").includes("pc-add-repo") && n.tagName === "div")!;
+  const keydown = async (target: Node) => { const ev = { type: "keydown", key: "Enter", target, currentTarget: wrap, defaultPrevented: false, preventDefault() {}, stopPropagation() {} }; const slot = Object.keys(wrap.l ?? {}).find(k => k.toLowerCase().startsWith("keydown"))!; await act(async () => { wrap.l![slot]!.call(wrap, ev); await tick(); }); };
+  await keydown(button(root, /^Cancel$/));
+  expect(added).toEqual([]);
+  await keydown(input);
+  expect(added).toEqual(["/work/notes"]);
+});

@@ -65,8 +65,8 @@ export const counts = (s: SnapshotV2): Counts | null => {
  return {...s.counts,attention:items.length,problems:items.filter(i=>i.severity!=="decide").length,review:items.filter(i=>i.kind==="review").length,byRepo};
 };
 /** Run step tasks (a design run's steps, say) by state: kept out of ordinary lists, but they are work, so the running and queued numbers count them. */
-export const runStepCounts = (s: Pick<SnapshotV2, "tasks">): { running: number; queued: number } => {
- const steps = (s.tasks ?? []).filter(t => (t as { runStep?: boolean }).runStep === true);
+export const runStepCounts = (s: Pick<SnapshotV2, "tasks">, repo?: string | null): { running: number; queued: number } => {
+ const steps = (s.tasks ?? []).filter(t => (t as { runStep?: boolean }).runStep === true && (!repo || (t as { repo?: { key?: string } }).repo?.key === repo));
  return { running: steps.filter(t => t.state === "running").length, queued: steps.filter(t => t.state === "queued").length };
 };
 /** Running and queued work, run steps included: what the footer and Dispatch say. */

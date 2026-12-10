@@ -20,6 +20,9 @@ const firstLine = (text: string) => text.split("\n")[0]!.trim();
 
 type Phase = "reading" | "ready" | "applying" | "failed" | "unreadable";
 
+/** The permissions the plain words of effect 1 describe; any other is listed openly instead. */
+const KNOWN_REACH = ["canvas.projects", "fs.tree"];
+
 export function EnableDesign({ kind, preview, enable, onClose, narrow }: {
   kind: Pick<KindInfo, "kind" | "title" | "plugin">;
   preview: (kind: string) => Promise<KindPreview>;
@@ -63,7 +66,9 @@ export function EnableDesign({ kind, preview, enable, onClose, narrow }: {
         <ol className="cv-effects">
           <li className="cv-effect"><span className="cv-effect__n" aria-hidden="true">1</span>
             <div className="cv-effect__body"><strong>Agents can draw boards and check them</strong>
-              <span>{kind.title} reads and writes only your canvas project folders, and only reads the design system files they point at. To check a screen it can open pages served on this computer.</span>
+              {will.capabilities.every(c => KNOWN_REACH.includes(c))
+                ? <span>{kind.title} reads and writes only your canvas project folders, and only reads the design system files they point at. To check a screen it can open pages served on this computer.</span>
+                : <span>{kind.title} is granted these permissions: {will.capabilities.map(c => CAPABILITY_WORDS[c] ?? c).join("; ")}.</span>}
             </div></li>
           <li className="cv-effect"><span className="cv-effect__n" aria-hidden="true">2</span>
             <div className="cv-effect__body"><strong>Your planner gets {kind.title.toLowerCase()} tools</strong>

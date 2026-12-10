@@ -15,7 +15,7 @@ export function AddRepository({ add, onAdded }: { add: (path: string) => Promise
     finally { setBusy(false); }
   };
   if (!open) return <Button variant="text" size="sm" className="pc-add-repo__open" onClick={() => setOpen(true)}>Add a repository folder…</Button>;
-  return <div className="pc-add-repo" onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); void submit(); } if (e.key === "Escape") { e.stopPropagation(); setOpen(false); } }}>
+  return <div className="pc-add-repo" onKeyDown={e => { if (e.key === "Enter" && (e.target as HTMLElement | null)?.tagName?.toUpperCase() === "INPUT") { e.preventDefault(); e.stopPropagation(); void submit(); } if (e.key === "Escape") { e.stopPropagation(); setOpen(false); } }}>
     <TextInput aria-label="Repository folder" value={path} autoFocus spellcheck={false} placeholder="/path/to/repository" disabled={busy}
       aria-invalid={error ? true : undefined} aria-describedby={error ? "pc-add-repo-error" : undefined}
       onInput={e => { setPath((e.currentTarget as HTMLInputElement).value); setError(null); }} />

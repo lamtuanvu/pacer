@@ -26,6 +26,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - The Turn on Design dialog says what changes in plain words; the exact permissions, tool ids and files are under **Details**. It names no terminal command.
 - A design run's folder name is cut at a word boundary. Escape leaves comment mode from anywhere on the canvas page. The desktop viewport control is labelled and names each size.
 - The New design brief is kept on this device after **Cancel** or leaving the canvas.
+- The agent check before Start always offers **Choose another agent**, holds Start only while the check is read (at most a few seconds), and keeps the service's own error under **Details**; once Verify passes on the status line it stops asking. Hidden files in an export are never served. The Turn on Design dialog lists any permission beyond project folders openly.
 - A Claude Design export opened read-only serves its support files and attachments to its boards, stays read-only even when its canvas.json cannot be parsed, and hides Restore and the Build and design system actions. A start that turns Design on checks its other inputs first, so a refused start leaves Design off.
 
 ## [0.26.0] - 2026-12-10

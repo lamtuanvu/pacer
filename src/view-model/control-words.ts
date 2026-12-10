@@ -35,11 +35,11 @@ export function controlWaitWords(detail: string | null | undefined): ControlWait
 }
 
 /** A failed verification in words, with what to do about it: the service's message, and Connect when the account's hooks are missing. */
-export function verifyFailureWords(message: string | null | undefined, runner: string): { text: string; action: "connect" | "retry" } {
+export function verifyFailureWords(message: string | null | undefined, runner: string): { text: string; action: "connect" | "retry"; /** The service's own words, for a Details disclosure. */ detail?: string } {
   const who = executorLabel(runner);
   const text = (message ?? "").trim();
   if (/agent guard did not run|connect the selected account|approve its hooks/i.test(text)) {
-    return { text: `${who} could not be checked: its account isn't connected to pacer yet. Connect the account and approve its hooks, then verify again.`, action: "connect" };
+    return { text: `${who} could not be checked: its account isn't connected to pacer yet. Connect the account and approve its hooks, then verify again.`, action: "connect", ...(text ? { detail: text } : {}) };
   }
-  return { text: text ? `${who} could not be checked: ${text.replace(/\.?$/, ".")}` : `${who} could not be checked. Try again.`, action: "retry" };
+  return { text: `${who} could not be checked. Try again, or choose another agent in Settings › Dispatcher.`, action: "retry", ...(text ? { detail: text } : {}) };
 }

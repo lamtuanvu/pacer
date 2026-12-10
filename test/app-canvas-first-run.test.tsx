@@ -275,7 +275,7 @@ test("a failed check says the job's own reason and offers Connect, never 'could 
   expect(attr(connect, "href")).toBe("#/settings/planner");
 });
 
-test("no agent that can be checked: the dialog says why and where to look, and Start waits", () => {
+test("readiness of the rows: one verified agent is enough, else the first that can be checked, else why none can", () => {
   expect(readinessOf([{ runner: "codex", state: "uncertified", probeSupported: false }])).toMatchObject({ state: "unavailable" });
   expect(readinessOf([{ runner: "codex", state: "certified" }, { runner: "claude-code", state: "uncertified", probeSupported: true }])).toEqual({ state: "ready", runner: "codex" });
   expect(readinessOf([{ runner: "claude-code", state: "stale", probeSupported: true }])).toMatchObject({ state: "needs-check", text: "Claude Code needs a one-time check again (the last one expired) before agents can draw here." });
@@ -314,6 +314,7 @@ test("running and queued numbers count a run's steps as work", () => {
 // --- Cancel keeps the brief (P2-5) ----------------------------------------------------------
 
 test("Cancel keeps the brief: New design opens again with it, as the dialog promises", async () => {
+  try { globalThis.localStorage?.removeItem("pacer.canvas.newDesign"); } catch { /* no storage in this DOM */ }
   const { root } = await page({});
   await until(() => hasButton(root, /^New design$/), 3000);
   await fire(button(root, /^New design$/), "click");
@@ -352,4 +353,70 @@ test("the desktop viewport control says Viewport and names each size in words", 
   const words = all(root).filter(n => /cv-viewport__word/.test(attr(n, "class") ?? "")).map(n => text(n));
   expect(words).toEqual(["Desktop", "Tablet", "Phone"]);
   expect(text(root)).toContain("Viewport");
+});
+
+const withControl = () => ({ ...stateWith(), features: { ...stateWith().features, ops: new Set([...OPS, "dispatch.enforcement", "dispatch.enforcement.probe", "job.get"]) } });
+
+test("no agent here can be checked: the dialog says why, points to Dispatcher settings, and Start waits with a true reason", async () => {
+  const { root } = await page({ "dispatch.enforcement": () => certified("uncertified", false) }, undefined, withControl());
+  await until(() => hasButton(root, /^New design$/), 3000);
+  await fire(button(root, /^New design$/), "click");
+  await typeInto(must(all(root).find(n => n.tagName === "textarea"), "brief"), "A brief");
+  await until(() => all(root).some(n => attr(n, "data-control-check") === "unavailable"), 3000);
+  expect(text(root)).toContain("No agent here can run design steps yet");
+  expect(all(root).some(n => n.tagName === "a" && attr(n, "href") === "#/settings/dispatcher")).toBe(true);
+  expect(attr(button(root, /^Start$/), "disabled")).not.toBeNull();
+  expect(text(root)).toContain("No agent can run this here yet; see Dispatcher settings above.");
+  expect(text(root)).not.toContain("Verify an agent above");
+});
+
+test("Start waits while the check is read, and a needed check always offers another agent too", async () => {
+  let answer: (v: unknown) => void = () => {};
+  const { root } = await page({ "dispatch.enforcement": () => new Promise(r => { answer = r; }) }, undefined, withControl());
+  await until(() => hasButton(root, /^New design$/), 3000);
+  await fire(button(root, /^New design$/), "click");
+  await typeInto(must(all(root).find(n => n.tagName === "textarea"), "brief"), "A brief");
+  expect(attr(button(root, /^Start$/), "disabled")).not.toBeNull();
+  expect(text(root)).toContain("Checking that an agent can run this here…");
+  await act(async () => { answer(certified("uncertified")); await tick(); });
+  await until(() => hasButton(root, /^Verify now$/), 3000);
+  expect(all(root).some(n => n.tagName === "a" && /^Choose another agent$/.test(text(n)))).toBe(true);
+});
+
+test("a failed check keeps the service's own words behind Details", async () => {
+  const { root } = await page({
+    "dispatch.enforcement": () => certified("uncertified"),
+    "dispatch.enforcement.probe": () => ({ job: { id: "j" } }),
+    "job.get": () => ({ state: "failed", error: { message: "Native child blocking was not observed" } }),
+  }, undefined, withControl());
+  await until(() => hasButton(root, /^New design$/), 3000);
+  await fire(button(root, /^New design$/), "click");
+  await until(() => hasButton(root, /^Verify now$/), 3000);
+  await fire(button(root, /^Verify now$/), "click");
+  await until(() => all(root).some(n => attr(n, "data-control-check") === "failed"), 3000);
+  const notice = must(all(root).find(n => attr(n, "data-control-check") === "failed"), "notice");
+  expect(text(notice)).toContain("Claude Code could not be checked. Try again, or choose another agent in Settings › Dispatcher.");
+  const details = must(all(notice).find(n => n.tagName === "details"), "Details");
+  expect(text(details)).toContain("Native child blocking was not observed");
+});
+
+test("a run step counted on a scoped Dispatch belongs to that repository", () => {
+  const snap = { tasks: [{ id: "s1", state: "queued", runStep: true, repo: { key: "a" } }, { id: "s2", state: "queued", runStep: true, repo: { key: "b" } }] } as never;
+  expect(runStepCounts(snap, "a")).toEqual({ running: 0, queued: 1 });
+  expect(runStepCounts(snap, null)).toEqual({ running: 0, queued: 2 });
+});
+
+test("the status line offers Verify now for a step waiting on an agent's check, and once it passes stops asking", async () => {
+  const project = { ...projectState({ boards: [] }), check_kinds: ["design"], run: { runId: "run_1", step: "system", status: "running", openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: {} } };
+  const run = { id: "run_1", title: "Pricing", status: "running", workflow: "pacer-design/design", brief: "x", createdAt: Math.floor(Date.now() / 1000), rev: 2 };
+  const tasks = [{ id: "t1", state: "queued", runStep: true, executor: null, queue: { reason: "waiting_retry", detail: "claude-code: Native subagent control has not been verified" } }];
+  const { root } = await page({
+    "canvas.project.get": () => project, "run.get": () => ({ run, steps: [row("system", "running", { taskId: "t1" })], definition: def, questions: [] }),
+    "dispatch.enforcement.probe": () => ({ job: { id: "j" } }), "job.get": () => ({ state: "passed" }),
+  }, PROJECT_ID, { ...withControl(), snapshot: { ...withControl().snapshot!, tasks } as never });
+  await until(() => { const n = all(root).find(x => attr(x, "data-start-status") === "run_1"); return !!n && text(n).includes("Claude Code needs a one-time check before it can run this step."); }, 3000);
+  const line = () => must(all(root).find(n => attr(n, "data-start-status") === "run_1"), "line");
+  await fire(button(line(), /^Verify now$/), "click");
+  await until(() => !all(line()).some(n => attr(n, "data-control-check") !== null), 3000);
+  expect(text(line())).not.toContain("needs a one-time check");
 });

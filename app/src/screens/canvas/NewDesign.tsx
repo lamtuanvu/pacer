@@ -78,7 +78,11 @@ export function NewDesign({ kind, folders, draft, onDraft, start, onClose, narro
     return () => { active = false; };
   }, [draft.repo, checkRevision]);
   const readiness: Readiness = ready && ready.repo === draft.repo ? ready.value : { state: "unknown" };
-  const notReady = readiness.state === "needs-check" || readiness.state === "unavailable";
+  // Until the answer comes, Start waits too (at most a few seconds: a read that fails or hangs never locks the person out).
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { setSlow(false); if (!readReadiness || !draft.repo) return; const t = setTimeout(() => setSlow(true), 8000); return () => clearTimeout(t); }, [draft.repo, checkRevision]);
+  const checking = !!readReadiness && !!draft.repo && !(ready && ready.repo === draft.repo) && !slow;
+  const notReady = readiness.state === "needs-check" || readiness.state === "unavailable" || checking;
   const counts = variantCounts(kind);
   const blank = !draft.brief.trim();
   const starting = phase.name === "starting";
@@ -109,7 +113,8 @@ export function NewDesign({ kind, folders, draft, onDraft, start, onClose, narro
     } finally { submitting.current = false; }
   };
   const status = starting ? `Starting the run${askConsent ? ` and turning ${kind.title} on` : ""}…` : blank ? "Write a brief to start." : !draft.repo ? "Choose a folder to start."
-    : noConsent ? `Tick Turn on ${kind.title} to start.` : notReady ? "Verify an agent above to start." : "The canvas opens on the new project at once.";
+    : noConsent ? `Tick Turn on ${kind.title} to start.` : checking ? "Checking that an agent can run this here…" : readiness.state === "unavailable" ? "No agent can run this here yet; see Dispatcher settings above."
+    : readiness.state === "needs-check" ? "Verify an agent above to start." : "The canvas opens on the new project at once.";
   return <Dialog title="New design" close={() => { if (!starting) onClose("cancelled"); }} showClose sheet={narrow} fill={narrow}>
     <form className="cv-enable cv-new" onSubmit={e => void submit(e)} noValidate>
       <div className="cv-new__body">
@@ -125,7 +130,7 @@ export function NewDesign({ kind, folders, draft, onDraft, start, onClose, narro
         <label htmlFor="cv-new-repo">Repository</label>
         <FolderPicker id="cv-new-repo" value={draft.repo} folders={folders} disabled={starting} invalid={!!repoError} describedBy={repoError ? "cv-new-repo-error" : "cv-new-repo-help"} onChange={repo => set({ repo })} />
         {repoError ? <small id="cv-new-repo-error" className="pc-field__error" role="alert"><Glyph d={SEVERITY_WORDS.block.glyph} /> {repoError} Choose another folder, or paste its path.</small>
-          : <small id="cv-new-repo-help">{folders.length ? "A git repository. pacer doesn't need to know it yet." : "Paste the full path of a git repository. pacer doesn't need to know it yet."}</small>}
+          : <small id="cv-new-repo-help">{folders.length ? "A git repository. pacer adds it to your repositories when you choose it." : "Paste the full path of a git repository. pacer adds it to your repositories when you choose it."}</small>}
       </div>
       {api && draft.repo && <ControlCheck api={api} repo={draft.repo} readiness={readiness} onVerified={() => setCheckRevision(n => n + 1)} />}
       <div className="cv-new__variants">

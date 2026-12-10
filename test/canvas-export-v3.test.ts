@@ -1,7 +1,7 @@
 // Claude Design exports (canvas.json version 3): read as boards, opened read-only or imported as an editable copy.
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { callOp } from "../src/api/ops";
 import { parseIndex } from "../src/canvas/schema";
@@ -156,6 +156,13 @@ test("read_only opens the export: boards show, previews serve, list and get say 
   // The export is one tree: its support script and attachments serve too, not only ds/.
   expect(preview("support.js").status).toBe(200);
   expect(preview("assets/logo.svg").status).toBe(200);
+  // Hidden files and folders are never served, even inside an export.
+  writeFileSync(join(root, ".secret.json"), "{}");
+  mkdirSync(join(root, ".config"), { recursive: true });
+  writeFileSync(join(root, ".config", "x.json"), "{}");
+  expect(preview(".secret.json").status).toBe(404);
+  expect(preview(".config/x.json").status).toBe(404);
+  rmSync(join(root, ".secret.json")); rmSync(join(root, ".config"), { recursive: true });
 
   const rev = got.project.rev;
   const refused = await rejects(callOp(ctx, "canvas.board.set", { id, board: "top-bar", expect_rev: rev, title: "Renamed" }, HUMAN), "not_allowed");

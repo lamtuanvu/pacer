@@ -252,7 +252,7 @@ test("a progress line that holds focus stays readable when the job read fails", 
   expect(page.focused()).toBe(status);
   readableFocus(page, "job read failed");
   expect(domText(status)).toBe("Claude Code: the last request did not complete.");
-  expect(page.text()).toContain("Claude Code could not be checked:");
+  expect(page.text()).toContain("Claude Code could not be checked. Try again, or choose another agent in Settings › Dispatcher.");
 }));
 
 test("a focused result stays readable when Refresh status clears it without taking focus", () => withPage({}, async page => {
@@ -381,7 +381,7 @@ test("answering consent during a probe keeps the running check's line", () => wi
   await act(async () => { job.resolve({ state: "failed" }); });
   await page.settle();
   expect(page.text()).not.toContain("checking native child blocking");
-  expect(page.text()).toContain("Claude Code could not be checked. Try again.");
+  expect(page.text()).toContain("Claude Code could not be checked. Try again, or choose another agent in Settings › Dispatcher.");
 }));
 
 test("a failed check says the job's own reason, and Connect when the account's hooks are missing", () => withPage({}, async page => {
@@ -460,7 +460,7 @@ test("a probe that cannot start leaves focus on its enabled button and says only
   expect(page.button("Verify control")).toBe(verify);
   expect(verify.attrs.disabled).toBeUndefined();
   expect(verify.attrs["aria-disabled"]).toBeUndefined();
-  expect(page.text()).toContain("Claude Code could not be checked:");
+  expect(page.text()).toContain("Claude Code could not be checked. Try again, or choose another agent in Settings › Dispatcher.");
   expect(page.text()).not.toContain("checking native child blocking");
 }));
 
@@ -480,7 +480,7 @@ test("a probe in flight keeps its button focusable and cannot be started twice",
   await page.settle();
   // The in-progress line goes with the failed job read.
   expect(page.text()).not.toContain("checking native child blocking");
-  expect(page.text()).toContain("Claude Code could not be checked:");
+  expect(page.text()).toContain("Claude Code could not be checked. Try again, or choose another agent in Settings › Dispatcher.");
   expect(page.focused()).toBe(verify);
 }));
 

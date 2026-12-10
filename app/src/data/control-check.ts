@@ -32,7 +32,7 @@ export async function readReadiness(api: Caller, repo: string): Promise<Readines
   catch { return { state: "unknown" }; }
 }
 
-export type VerifyResult = { ok: true } | { ok: false; text: string; action: "connect" | "retry" };
+export type VerifyResult = { ok: true } | { ok: false; text: string; action: "connect" | "retry"; detail?: string };
 
 /** Runs the check and follows its job until it ends; the job's own error is what the person reads. */
 export async function verifyControl(api: Caller, repo: string, runner: string, opts: { pollMs?: number; deadlineMs?: number } = {}): Promise<VerifyResult> {
@@ -53,3 +53,5 @@ export async function verifyControl(api: Caller, repo: string, runner: string, o
 
 /** Where the person connects an agent's account and approves its hooks. */
 export const CONNECT_HREF = "#/settings/planner";
+/** Where the person picks another agent, or sees why none can run checked steps. */
+export const DISPATCHER_HREF = "#/settings/dispatcher";

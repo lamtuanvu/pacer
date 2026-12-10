@@ -25,6 +25,8 @@ export function StartStatusLine({ runId, executorOf, hasBoard, boardsByBranch, o
   const run = detail?.run as { status?: string; createdAt?: number; rev?: number } | null | undefined;
   // A waiting step's reason: from the snapshot, else read from its task (a task event can carry no queue), again every 15 s while it waits.
   const [read, setRead] = useState<Record<string, string>>({});
+  // Verified here: the reason it waited is gone, so it is not asked for again while the step waits for its next try.
+  const [verified, setVerified] = useState<string | null>(null);
   const unplaced = ((detail?.steps ?? []) as { taskId?: string; status?: string }[]).filter(r => r.taskId && !executorOf(r.taskId) && !["done", "failed"].includes(String(r.status))).map(r => r.taskId!);
   const missing = unplaced.filter(id => !waitOf?.(id)).join(",");
   useEffect(() => {
@@ -35,7 +37,7 @@ export function StartStatusLine({ runId, executorOf, hasBoard, boardsByBranch, o
     const timer = setInterval(look, 15_000);
     return () => { active = false; clearInterval(timer); };
   }, [api, missing]);
-  const waitFor = useMemo(() => (id: string) => waitOf?.(id) ?? read[id], [waitOf, read]);
+  const waitFor = useMemo(() => (id: string) => { const d = waitOf?.(id) ?? read[id]; return verified && d?.startsWith(`${verified}:`) ? undefined : d; }, [waitOf, read, verified]);
   const model = useMemo(() => run && detail ? startStatus({
     runStatus: String(run.status ?? "running"), createdAt: Number(run.createdAt ?? 0), steps: detail.steps as never, definition: detail.definition as never,
     executorOf, hasBoard, boardsByBranch, waitOf: waitFor,
@@ -81,7 +83,7 @@ export function StartStatusLine({ runId, executorOf, hasBoard, boardsByBranch, o
     {failed && <span className="cv-error" role="alert">The run could not be stopped: {failed}</span>}
     {model.wait?.action === "connect" && <ButtonLink size="sm" href={CONNECT_HREF}>Connect</ButtonLink>}
     {model.wait?.action === "verify" && model.wait.runner && api && repo && <div className="cv-start__check">
-      <ControlCheck compact api={api} repo={repo} readiness={{ state: "needs-check", runner: model.wait.runner, text: `${model.wait.text}.` }} onVerified={() => undefined} /></div>}
+      <ControlCheck compact api={api} repo={repo} readiness={{ state: "needs-check", runner: model.wait.runner, text: `${model.wait.text}.` }} onVerified={() => { setVerified(model.wait!.runner!); setRead({}); }} /></div>}
     <p className="sr-only" role="status" aria-live="polite">{said}</p>
   </section>;
 }

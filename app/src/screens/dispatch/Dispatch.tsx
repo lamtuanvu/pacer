@@ -133,7 +133,7 @@ function LiveDispatch({ snapshot, scope, now, query, workRows, workLoading, work
   const visible = roots.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, 6);
   const byState = (state: string) => boardTasks.filter(t => t.state === state && roots.some(n => n.id === t.id)).length;
   // Run steps stay off the board (they live on the run view) but are running or queued work all the same.
-  const steps = runStepCounts(snapshot);
+  const steps = runStepCounts(snapshot, scope.repo);
   const runningNow = byState("running") + steps.running, queued = byState("queued") + steps.queued;
   if (narrow) return <section className="pc-narrow-running" aria-labelledby="running-title"><SectionHeading variant="headline" id="running-title">Running</SectionHeading>
     {workError ? <div><ErrorMessage error={workError} /><Button onClick={onWorkReload}>Try again</Button></div> : roots.filter(node => boardTasks.some(task => task.id === node.id && task.state === "running")).map(node => <ListRowLink key={node.id} href={withQuery(`#/workspace?task=${encodeURIComponent(node.id)}`, query)} className="pc-narrow-running__row"><AgentMark agent={node.agents[0] ?? "local"} size={20} labelled={false} /><span className="pc-dispatch-decision__task"><strong className="pc-ellipsis" title={node.title}>{node.title}</strong><span className="pc-dispatch-caption">{node.state.label}{(() => { const start = boardTasks.find(task => task.id === node.id)?.attemptStartedAt; return start ? ` · running ${elapsed(now - start)}` : ""; })()} · {node.repo}</span></span></ListRowLink>)}
