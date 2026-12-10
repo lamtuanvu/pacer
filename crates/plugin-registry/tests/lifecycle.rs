@@ -211,7 +211,16 @@ async fn the_hello_offers_only_what_this_host_serves() {
     call(&fx, &host, "fx-feat", "fx.echo").await.unwrap();
     let line = fs::read_to_string(fx.dir("fx-feat").join("hello.txt")).unwrap();
     let hello: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
-    assert_eq!(hello["params"]["features"], json!([]));
+    assert_eq!(
+        hello["params"]["features"],
+        json!(["chunkedResults", "httpBodyChunks", "fileWriteChunks"])
+    );
+    // Never offered: policy features (S2.13), planner install (ADR 0037).
+    let text = hello["params"]["features"].to_string();
+    assert!(
+        !text.contains("policy") && !text.contains("planner"),
+        "{text}"
+    );
     host.shutdown().await;
 }
 
@@ -348,7 +357,7 @@ async fn stderr_is_capped_at_one_mebibyte_and_the_log_is_private() {
 }
 
 #[tokio::test]
-async fn capability_requests_are_denied_until_a_broker_exists() {
+async fn capability_requests_are_denied_without_a_declaration_or_a_seal() {
     let fx = Fx::new();
     fx.install("fx-cap");
     fx.grant("fx-cap");

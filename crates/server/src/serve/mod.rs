@@ -1254,7 +1254,16 @@ pub async fn run_serve(
         }
         let mut cfg = pacer_plugin_registry::HostConfig::from_ctx(&ctx, gate, true);
         cfg.require_gate = true;
-        pacer_plugin_registry::Host::serving(cfg)
+        // A test-seams build lets scenarios issue a call's resources through a file.
+        #[cfg(feature = "test-seams")]
+        let host = pacer_plugin_registry::Host::with_seams(
+            cfg,
+            std::sync::Arc::new(pacer_plugin_registry::FileSealer::new(&ctx.pacer_home)),
+            std::sync::Arc::new(pacer_plugin_registry::Silent),
+        );
+        #[cfg(not(feature = "test-seams"))]
+        let host = pacer_plugin_registry::Host::serving(cfg);
+        host
     });
     let plugins = match (&plugin_registry, &native_host) {
         (Some(registry), _) => crate::native::plugins::Service::with_registry(registry.clone()),

@@ -29,7 +29,11 @@ pub const UNSUPPORTED_POINTS: &[&str] = &[
     "diagnostic",
 ];
 
-/// Capabilities removed for outside plugins (brokered by compiled-in code or gone).
+/// Capabilities removed for outside plugins (brokered by compiled-in code or gone), and
+/// those no broker serves yet: `fs.tree` and `usage.state` (kept by the core until a later
+/// piece), `identity.sign` and `entitlement.report` (the machine's own), `net.p2p`.
+/// `tasks.read` and `events.subscribe` belong to policy plugins (S2.13) and are denied by
+/// the broker until then. Refusing at load beats a plugin that starts and fails later.
 pub const UNSUPPORTED_CAPABILITIES: &[&str] = &[
     "run",
     "remote",
@@ -39,6 +43,11 @@ pub const UNSUPPORTED_CAPABILITIES: &[&str] = &[
     "hosts",
     "bundle",
     "assistant.tool",
+    "fs.tree",
+    "usage.state",
+    "identity.sign",
+    "entitlement.report",
+    "net.p2p",
 ];
 
 /// One plugin folder.

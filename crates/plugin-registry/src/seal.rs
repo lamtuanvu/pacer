@@ -1,0 +1,436 @@
+//! The seal of one call: what the host, never the plugin, issues for it.
+//!
+//! A plugin cannot choose a path, a command, a host or a secret. The trusted code that
+//! makes a call (an operation, a task, the service) hands the registry a [`CallSeal`]: the
+//! exact files it may read, the exact paths it may write, the exact argv it may run (with
+//! pinned executables), the HTTP hosts and origins it may reach, and the credentials a
+//! request may carry. The manifest's declared scopes and the person's grant then narrow
+//! that further; the call deadline ends it. Every field is checked here before the child
+//! sees the call, and anything not listed is refused (fail closed).
+//!
+//! Capabilities that outside plugins no longer have (run, remote, worktree, orca, duplex,
+//! hosts, bundle and the assistant's tools) cannot be issued at all.
+
+use pacer_plugin_host::{CallResources, valid_path, valid_reference};
+use std::{
+    collections::HashMap,
+    fmt,
+    path::{Path, PathBuf},
+};
+
+/// Most items of each kind one call may be issued.
+pub const MAX_READS: usize = 256;
+pub const MAX_WRITES: usize = 64;
+pub const MAX_COMMANDS: usize = 16;
+pub const MAX_CREDENTIALS: usize = 16;
+/// Longest credential value, in bytes.
+pub const MAX_CREDENTIAL_BYTES: usize = 64 * 1024;
+/// Longest an issued command may run, in milliseconds.
+pub const MAX_COMMAND_MS: u64 = 600_000;
+
+/// Who asked for the call. Recorded with every refusal; it never widens what is sealed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Caller {
+    /// A person or a client acting for them (an operation at a door).
+    #[default]
+    Operator,
+    /// A task's own work (an executor reaching a plugin tool).
+    Task,
+    /// The service itself (a timer, a probe).
+    System,
+}
+
+impl Caller {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Operator => "operator",
+            Self::Task => "task",
+            Self::System => "system",
+        }
+    }
+}
+
+/// What one call is issued. The default issues nothing: a plugin then gets `config.get`,
+/// `log` and chunked results, and every other capability is denied.
+#[derive(Default)]
+pub struct CallSeal {
+    pub caller: Caller,
+    /// Exact reads (`kind` is `file`), writes, commands (absolute `argv[0]`), HTTP hosts
+    /// and origins. Hosts, worktrees, Orca, executor claims and secret aliases cannot be
+    /// issued to an outside plugin.
+    pub resources: CallResources,
+    /// The folder every issued write lies under (descriptors are pinned at issuance).
+    pub write_root: Option<PathBuf>,
+    /// Credential values by reference (`env:NAME`, `secrets:NAME`, `endpoint/NAME`). A
+    /// request may carry one as a bearer (`authorization.secretRef`) or a command may take
+    /// one in its environment; the plugin never reads the value.
+    pub credentials: HashMap<String, String>,
+}
+
+impl fmt::Debug for CallSeal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Credential values never reach a log line.
+        f.debug_struct("CallSeal")
+            .field("caller", &self.caller)
+            .field("resources", &self.resources)
+            .field("write_root", &self.write_root)
+            .field("credentials", &self.credentials.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+/// Environment names a seal may never put in a child: pacer's own, loader and interpreter
+/// hooks that run code before the program does.
+pub fn denied_env(name: &str) -> bool {
+    const FIXED: &[&str] = &[
+        "BASH_ENV",
+        "ENV",
+        "IFS",
+        "PS4",
+        "PROMPT_COMMAND",
+        "NODE_OPTIONS",
+        "NODE_PATH",
+        "PYTHONSTARTUP",
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PERL5OPT",
+        "PERL5LIB",
+        "RUBYOPT",
+        "RUBYLIB",
+        "JAVA_TOOL_OPTIONS",
+        "GIT_EXEC_PATH",
+        "GIT_SSH",
+        "GIT_SSH_COMMAND",
+        "GIT_ASKPASS",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_CONFIG_COUNT",
+        "GIT_PROXY_COMMAND",
+        "SSH_ASKPASS",
+        "EDITOR",
+        "VISUAL",
+        "PAGER",
+    ];
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("PACER_")
+        || upper.starts_with("DYLD_")
+        || upper.starts_with("LD_")
+        || upper.starts_with("BASH_FUNC_")
+        || FIXED.contains(&upper.as_str())
+}
+
+fn within(root: &Path, path: &str) -> bool {
+    Path::new(path).starts_with(root) && Path::new(path) != root
+}
+
+impl CallSeal {
+    /// Nothing issued, asked by `caller`.
+    pub fn none(caller: Caller) -> Self {
+        Self {
+            caller,
+            ..Self::default()
+        }
+    }
+
+    /// The first reason this seal cannot be honoured, if any.
+    pub fn validate(&self) -> Result<(), String> {
+        let r = &self.resources;
+        if !r.hosts.is_empty()
+            || r.worktree.is_some()
+            || r.orca_attempt.is_some()
+            || r.orca_live.is_some()
+            || r.executor_claim.is_some()
+            || !r.secret_aliases.is_empty()
+        {
+            return Err("hosts, worktrees, Orca, executor claims and secret aliases cannot be issued to an outside plugin".into());
+        }
+        if r.reads.len() > MAX_READS || r.writes.len() > MAX_WRITES {
+            return Err("too many issued reads or writes".into());
+        }
+        if r.commands.len() > MAX_COMMANDS || self.credentials.len() > MAX_CREDENTIALS {
+            return Err("too many issued commands or credentials".into());
+        }
+        for read in &r.reads {
+            if read.kind != "file" {
+                return Err(format!("read kind {} cannot be issued", read.kind));
+            }
+            valid_path(&read.path).map_err(|e| e.to_string())?;
+        }
+        if !r.writes.is_empty() {
+            let root = self
+                .write_root
+                .as_deref()
+                .ok_or("writes need a write root")?;
+            valid_path(&root.to_string_lossy()).map_err(|e| e.to_string())?;
+            for write in &r.writes {
+                valid_path(&write.path).map_err(|e| e.to_string())?;
+                if !within(root, &write.path) {
+                    return Err("an issued write lies outside the write root".into());
+                }
+                if !matches!(write.kind.as_str(), "file" | "directory")
+                    || write.operations.is_empty()
+                    || write
+                        .operations
+                        .iter()
+                        .any(|o| !matches!(o.as_str(), "write" | "mkdir" | "remove"))
+                {
+                    return Err("an issued write is malformed".into());
+                }
+            }
+        }
+        let mut pinned: HashMap<&str, &str> = HashMap::new();
+        for command in &r.commands {
+            let exe = command
+                .argv
+                .first()
+                .ok_or("an issued command has no argv")?;
+            if !Path::new(exe).is_absolute() || valid_path(exe).is_err() {
+                return Err("an issued command needs an absolute executable path".into());
+            }
+            let name = Path::new(exe)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or("an issued command has no executable name")?;
+            if pinned.insert(name, exe).is_some_and(|other| other != exe) {
+                return Err(format!("two executables named {name} were issued"));
+            }
+            if command.mode.is_some()
+                || command.capture.is_some()
+                || command.suppress_output
+                || command.input.is_some()
+                || command.input_sha256.is_some()
+                || command.timeout_ms == 0
+                || command.timeout_ms > MAX_COMMAND_MS
+            {
+                return Err("an issued command is malformed or uses a private mode".into());
+            }
+            for key in command
+                .env
+                .iter()
+                .flatten()
+                .map(|(k, _)| k)
+                .chain(command.secret_env.iter().flatten().map(|(k, _)| k))
+            {
+                if denied_env(key) {
+                    return Err(format!("environment {key} cannot be issued"));
+                }
+            }
+            for reference in command.secret_env.iter().flatten().map(|(_, v)| v) {
+                if !self.credentials.contains_key(reference) {
+                    return Err(format!("command credential {reference} was not issued"));
+                }
+            }
+        }
+        for (reference, value) in &self.credentials {
+            if !valid_reference(reference)
+                || value.is_empty()
+                || value.len() > MAX_CREDENTIAL_BYTES
+                || value.contains('\0')
+            {
+                return Err("an issued credential is malformed".into());
+            }
+        }
+        if let Some(http) = &r.http {
+            if http.hosts.is_empty() {
+                return Err("issued HTTP names no host".into());
+            }
+        } else if !self.credentials.is_empty() && r.commands.iter().all(|c| c.secret_env.is_none())
+        {
+            return Err("credentials were issued with nothing to use them".into());
+        }
+        Ok(())
+    }
+}
+
+/// Makes the seal for each call the registry places on its own account (a probe, a
+/// plugin operation). Callers that hold their own authority use `Host::call_sealed`.
+pub trait Sealer: Send + Sync {
+    fn seal(&self, plugin: &str, method: &str) -> CallSeal;
+}
+
+/// Issues nothing.
+pub struct NoSeal;
+
+impl Sealer for NoSeal {
+    fn seal(&self, _plugin: &str, _method: &str) -> CallSeal {
+        CallSeal::none(Caller::Operator)
+    }
+}
+
+/// A `test-seams` build only: the seal of a call is read from
+/// `$PACER_HOME/test-seals/<plugin>.json`, so black-box scenarios can issue resources to a
+/// fixture plugin through the real service. A missing, unreadable or malformed file issues
+/// nothing. The production build has no such door.
+#[cfg(feature = "test-seams")]
+pub struct FileSealer {
+    pacer_home: PathBuf,
+}
+
+#[cfg(feature = "test-seams")]
+impl FileSealer {
+    pub fn new(pacer_home: &Path) -> Self {
+        Self {
+            pacer_home: pacer_home.to_path_buf(),
+        }
+    }
+}
+
+#[cfg(feature = "test-seams")]
+impl Sealer for FileSealer {
+    fn seal(&self, plugin: &str, _method: &str) -> CallSeal {
+        let none = || CallSeal::none(Caller::Operator);
+        let path = self
+            .pacer_home
+            .join("test-seals")
+            .join(format!("{plugin}.json"));
+        let Ok(bytes) = std::fs::read(path) else {
+            return none();
+        };
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return none();
+        };
+        let caller = match value["caller"].as_str() {
+            Some("task") => Caller::Task,
+            Some("system") => Caller::System,
+            _ => Caller::Operator,
+        };
+        let Ok(resources) = serde_json::from_value::<CallResources>(value["resources"].clone())
+        else {
+            return none();
+        };
+        let credentials = value["credentials"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+            .collect();
+        CallSeal {
+            caller,
+            resources,
+            write_root: value["writeRoot"].as_str().map(PathBuf::from),
+            credentials,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use pacer_plugin_host::{CommandResource, ReadResource, WriteResource};
+
+    fn command(argv: &[&str]) -> CommandResource {
+        CommandResource {
+            argv: argv.iter().map(|s| (*s).to_owned()).collect(),
+            timeout_ms: 1000,
+            ..CommandResource::default()
+        }
+    }
+
+    #[test]
+    fn an_empty_seal_is_valid_and_issues_nothing() {
+        assert!(CallSeal::none(Caller::System).validate().is_ok());
+    }
+
+    #[test]
+    fn reads_must_be_exact_absolute_files() {
+        for (path, kind, ok) in [
+            ("/data/a.json", "file", true),
+            ("/data/../secrets/k", "file", false),
+            ("relative.json", "file", false),
+            ("/data/logs", "codex-logs", false),
+        ] {
+            let mut seal = CallSeal::none(Caller::Task);
+            seal.resources.reads.push(ReadResource {
+                path: path.into(),
+                kind: kind.into(),
+            });
+            assert_eq!(seal.validate().is_ok(), ok, "{path} {kind}");
+        }
+    }
+
+    #[test]
+    fn writes_stay_under_the_root() {
+        let mut seal = CallSeal::none(Caller::Task);
+        seal.write_root = Some("/data/out".into());
+        seal.resources.writes.push(WriteResource {
+            path: "/data/out/a.txt".into(),
+            kind: "file".into(),
+            operations: vec!["write".into()],
+        });
+        assert!(seal.validate().is_ok());
+        seal.resources.writes[0].path = "/data/other/a.txt".into();
+        assert!(seal.validate().is_err());
+        seal.resources.writes[0].path = "/data/out/a.txt".into();
+        seal.resources.writes[0].operations = vec!["chmod".into()];
+        assert!(seal.validate().is_err());
+        seal.resources.writes[0].operations = vec!["write".into()];
+        seal.write_root = None;
+        assert!(seal.validate().is_err());
+    }
+
+    #[test]
+    fn commands_need_absolute_executables_and_a_clean_environment() {
+        let mut seal = CallSeal::none(Caller::Operator);
+        seal.resources.commands.push(command(&["git", "status"]));
+        assert!(seal.validate().is_err(), "a bare name is not pinned");
+        seal.resources.commands[0] = command(&["/usr/bin/git", "status"]);
+        assert!(seal.validate().is_ok());
+        for name in [
+            "PACER_KEY_X",
+            "DYLD_INSERT_LIBRARIES",
+            "LD_PRELOAD",
+            "BASH_ENV",
+            "pacer_token",
+        ] {
+            let mut c = command(&["/usr/bin/git", "status"]);
+            c.env = Some(HashMap::from([(name.to_owned(), "x".to_owned())]));
+            seal.resources.commands[0] = c;
+            assert!(seal.validate().is_err(), "{name}");
+        }
+        seal.resources.commands = vec![command(&["/usr/bin/git"]), command(&["/opt/git"])];
+        assert!(seal.validate().is_err(), "two executables with one name");
+    }
+
+    #[test]
+    fn private_command_modes_cannot_be_issued() {
+        let mut seal = CallSeal::none(Caller::Operator);
+        let mut c = command(&["/usr/bin/ssh", "host"]);
+        c.mode = Some(pacer_plugin_host::SpawnMode::SessionDuplex);
+        seal.resources.commands.push(c);
+        assert!(seal.validate().is_err());
+    }
+
+    #[test]
+    fn removed_capabilities_cannot_be_issued() {
+        let mut seal = CallSeal::none(Caller::Operator);
+        seal.resources
+            .secret_aliases
+            .insert("a".into(), "env:A".into());
+        assert!(seal.validate().is_err());
+    }
+
+    #[test]
+    fn credentials_need_a_use_and_a_valid_reference() {
+        let mut seal = CallSeal::none(Caller::Operator);
+        seal.credentials.insert("env:TOKEN".into(), "s3".into());
+        assert!(seal.validate().is_err(), "nothing uses it");
+        seal.resources.http = Some(pacer_plugin_host::HttpResource {
+            hosts: vec!["api.example.com".into()],
+            origins: Some(vec!["https://api.example.com".into()]),
+        });
+        assert!(seal.validate().is_ok());
+        seal.credentials
+            .insert("not a reference".into(), "x".into());
+        assert!(seal.validate().is_err());
+    }
+
+    #[test]
+    fn a_seal_does_not_print_credentials() {
+        let mut seal = CallSeal::none(Caller::Operator);
+        seal.credentials
+            .insert("env:TOKEN".into(), "hunter2".into());
+        let text = format!("{seal:?}");
+        assert!(text.contains("env:TOKEN") && !text.contains("hunter2"));
+    }
+}

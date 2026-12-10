@@ -9,11 +9,11 @@
 //!
 //! Plugins are untrusted programs run as the user. Containment is the sealed environment
 //! (`PATH`, `HOME`, `PACER_HOME`, `PACER_PLUGIN_ID`, `PACER_PLUGIN_PROTOCOL` and nothing
-//! else), the grants, and the brokers of S2.12 behind [`CapabilityBroker`]; until those
-//! land every `capability.*` request is denied.
+//! else), the grants, and the brokers of S2.12 ([`session`]): a plugin reaches files, programs
+//! and the network only through a call's [`CallSeal`], and every other `capability.*`
+//! request is denied and recorded.
 //!
-//! Not here: the capability brokers (S2.12), policy plugins (S2.13), tools, commands and
-//! UI surfaces (S2.14). Their seams are in [`seams`].
+//! Not here: policy plugins (S2.13), tools, commands and UI surfaces (S2.14). Their seams are in [`seams`].
 
 #![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 
@@ -22,10 +22,17 @@ mod error;
 pub mod guard;
 mod host;
 mod runtime;
+pub mod seal;
 pub mod seams;
+mod session;
+pub mod staging;
 pub mod sweep;
 
 pub use error::CallError;
 pub use host::{DEFAULT_CALL, HELLO_DEADLINE, Host, HostConfig};
 pub use runtime::NativeRuntime;
-pub use seams::{CapabilityBroker, DenyAll, Lifecycle, LifecycleObserver, Silent};
+#[cfg(feature = "test-seams")]
+pub use seal::FileSealer;
+pub use seal::{CallSeal, Caller, NoSeal, Sealer, denied_env};
+pub use seams::{Lifecycle, LifecycleObserver, Silent};
+pub use session::BROKERED;

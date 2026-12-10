@@ -13,7 +13,9 @@ use crate::{
     discover::{self, Found, Loaded},
     error::CallError,
     guard,
-    seams::{CapabilityBroker, DenyAll, Lifecycle, LifecycleObserver, Silent},
+    seal::{CallSeal, NoSeal, Sealer},
+    seams::{Lifecycle, LifecycleObserver, Silent},
+    session::{Opening, Session},
 };
 use pacer_foundation::{
     Ctx,
@@ -37,8 +39,10 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 
 /// How long a plugin has to answer `plugin.hello`.
 pub const HELLO_DEADLINE: Duration = Duration::from_secs(10);
-/// The `plugin.hello` features this host serves.
-pub const HELLO_FEATURES: [&str; 0] = [];
+/// The `plugin.hello` features this host serves: chunked results (staged in memory, see
+/// [`crate::staging`]) and the two brokered transfers. The policy features arrive with S2.13;
+/// a planner never installs (ADR 0037).
+pub const HELLO_FEATURES: [&str; 3] = ["chunkedResults", "httpBodyChunks", "fileWriteChunks"];
 /// A call with no deadline of its own.
 pub const DEFAULT_CALL: Duration = Duration::from_secs(30);
 
@@ -88,7 +92,7 @@ pub struct Host {
     owner: SharedOwner,
     crashes: Arc<CrashBook>,
     live: Mutex<Live>,
-    broker: Arc<dyn CapabilityBroker>,
+    sealer: Arc<dyn Sealer>,
     observer: Arc<dyn LifecycleObserver>,
 }
 
@@ -99,7 +103,7 @@ fn core_error(code: Code, message: impl Into<String>) -> CoreError {
 impl Host {
     /// A host that owns plugin children (inside `pacer serve`).
     pub fn serving(cfg: HostConfig) -> Arc<Self> {
-        Self::with_seams(cfg, Arc::new(DenyAll), Arc::new(Silent))
+        Self::with_seams(cfg, Arc::new(NoSeal), Arc::new(Silent))
     }
 
     /// A host with no processes: list, doctor (without the ping), settings and the config
@@ -110,14 +114,14 @@ impl Host {
                 serving: false,
                 ..cfg
             },
-            Arc::new(DenyAll),
+            Arc::new(NoSeal),
             Arc::new(Silent),
         )
     }
 
     fn build(
         cfg: HostConfig,
-        broker: Arc<dyn CapabilityBroker>,
+        sealer: Arc<dyn Sealer>,
         observer: Arc<dyn LifecycleObserver>,
     ) -> Arc<Self> {
         let mut owner = ProcessOwner::native_for_serve();
@@ -132,15 +136,16 @@ impl Host {
             owner: Arc::new(tokio::sync::Mutex::new(owner)),
             crashes,
             live: Mutex::new(Live::default()),
-            broker,
+            sealer,
             observer,
         })
     }
 
-    /// Plug in S2.12's broker and S2.13/S2.14's observer. Call before the first request.
+    /// Plug in the sealer of the calls the registry makes itself and S2.13/S2.14's observer.
+    /// Call before the first request.
     pub fn with_seams(
         cfg: HostConfig,
-        broker: Arc<dyn CapabilityBroker>,
+        sealer: Arc<dyn Sealer>,
         observer: Arc<dyn LifecycleObserver>,
     ) -> Arc<Self> {
         Self::build(
@@ -148,7 +153,7 @@ impl Host {
                 serving: true,
                 ..cfg
             },
-            broker,
+            sealer,
             observer,
         )
     }
@@ -564,10 +569,8 @@ impl Host {
         }))
     }
 
-    /// One request to plugin `id`: starts the child if needed (gated, backoff honoured),
-    /// runs the handshake once, then sends the call. On the deadline the plugin gets
-    /// `$/cancel` and the caller `plugin_timeout`. The plugin's own `capability.*`
-    /// requests go to the broker (denied until S2.12).
+    /// One request to plugin `id`, sealed by the registry's own [`Sealer`] (nothing issued
+    /// unless a sealer says so).
     pub async fn call(
         &self,
         ctx: &Ctx,
@@ -576,45 +579,75 @@ impl Host {
         params: Value,
         deadline: Duration,
     ) -> Result<Value, CallError> {
+        let seal = self.sealer.seal(id, method);
+        self.call_sealed(ctx, id, method, params, deadline, seal)
+            .await
+    }
+
+    /// One request to plugin `id`: starts the child if needed (gated, backoff honoured),
+    /// runs the handshake once, then sends the call. The plugin's own `capability.*`
+    /// requests during it are answered by a [`Session`] built from `seal`: only what the
+    /// seal issues, the manifest declares and the person granted, until the deadline. On
+    /// the deadline (or when the caller goes away) the plugin gets `$/cancel`, any child it
+    /// spawned is killed with its process group, and the caller gets `plugin_timeout`.
+    pub async fn call_sealed(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        method: &str,
+        params: Value,
+        deadline: Duration,
+        seal: CallSeal,
+    ) -> Result<Value, CallError> {
         let until = Instant::now() + deadline;
+        // A seal that cannot be honoured never starts the plugin.
+        seal.validate().map_err(|why| {
+            CallError::Refused(format!("plugin {id}: the call seal was refused: {why}"))
+        })?;
         let (dir, loaded) = self.runnable(ctx, id)?;
         // A dropped call never leaves `starting` behind.
         let _starting = StartingGuard(self, id);
         let lane = self.start(id, &dir, &loaded, until).await?;
         self.handshake(ctx, id, &lane, &loaded, until).await?;
         let left = until.saturating_duration_since(Instant::now());
-        let broker = self.broker.clone();
-        let plugin = id.to_owned();
+        let session = self.open_session(ctx, id, &lane, &loaded, seal, left)?;
         let name = method.to_owned();
         let (stop, cancel) = tokio::sync::watch::channel(false);
         // The request runs in its own task so that a dropped caller still sends `$/cancel`.
         let task = tokio::spawn({
             let lane = lane.clone();
+            let session = Arc::new(tokio::sync::Mutex::new(session));
             async move {
                 // One call at a time per child (the lane's exclusive turn), within the deadline.
                 let Ok(_turn) = lane.exclusive(until).await else {
                     return None;
                 };
-                Some(
-                    lane.process()
-                        .request_with_handler(
-                            &name,
-                            params,
-                            left,
-                            Some(&cancel),
-                            move |cap, body, _| {
-                                let broker = broker.clone();
-                                let plugin = plugin.clone();
-                                async move { broker.answer(&plugin, &cap, body).await }
-                            },
-                        )
-                        .await,
-                )
+                let answering = session.clone();
+                let reply = lane
+                    .process()
+                    .request_with_handler(
+                        &name,
+                        params,
+                        left,
+                        Some(&cancel),
+                        move |cap, body, _| {
+                            let session = answering.clone();
+                            async move { session.lock().await.answer(&cap, body).await }
+                        },
+                    )
+                    .await;
+                let mut session = session.lock().await;
+                let reply = match reply {
+                    Ok(value) => session.assemble(value).map(Ok),
+                    Err(error) => Ok(Err(error)),
+                };
+                session.revoke();
+                Some(reply)
             }
         });
         let _cancel_on_drop = CancelOnDrop(stop);
         let reply = match task.await {
-            Ok(Some(reply)) => reply,
+            Ok(Some(reply)) => reply?,
             Ok(None) => {
                 return Err(CallError::Timeout(format!(
                     "plugin {id} was busy past the deadline of {method}"
@@ -636,6 +669,47 @@ impl Host {
                 Err(CallError::Unavailable(format!("plugin {id}: {error}")))
             }
         }
+    }
+
+    /// The broker of one call, from the plugin's manifest, the person's grant and the seal.
+    fn open_session(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        lane: &PluginLane,
+        loaded: &Loaded,
+        seal: CallSeal,
+        left: Duration,
+    ) -> Result<Session, CallError> {
+        let unavailable = |m: String| CallError::Unavailable(m);
+        let (raw, _) = self.grants(ctx).map_err(|e| unavailable(e.message))?;
+        let granted = raw["installed"][id]["capabilities"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        let features = lane
+            .ready_hello()
+            .and_then(|h| h["features"].as_array().cloned())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        let config = pacer_plugin_ops::settings::effective_config(ctx, id)
+            .map_err(|e| unavailable(e.message))?;
+        Session::open(Opening {
+            ctx,
+            cfg: &self.cfg,
+            plugin: id,
+            manifest: loaded.manifest.clone(),
+            granted,
+            features,
+            config,
+            seal,
+            deadline: std::time::Instant::now() + left,
+        })
+        .map_err(|why| CallError::Refused(format!("plugin {id}: the call seal was refused: {why}")))
     }
 
     /// Stop plugin `id`'s child, if any (SIGTERM, then SIGKILL after the grace). Not a crash.
