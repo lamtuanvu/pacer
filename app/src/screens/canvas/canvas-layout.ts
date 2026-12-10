@@ -195,9 +195,11 @@ function extentOf(boards: Rect[]): { minX: number; minY: number; maxX: number; m
 }
 
 /**
- * A panned view held inside the boards: along each axis the extent (the boards, plus `top` screen pixels above them for their
- * headers) may not be dragged out of the stage; it stops with PAN_MARGIN pixels of it left on the far side. A view that is already
- * outside (a fit, a zoom) is never pulled back by a pan, only kept from going further. Returns `next` itself when nothing moves.
+ * A panned view held inside the boards. Along each axis the extent (the boards, plus `top` screen pixels above them for their
+ * headers) may not be dragged out of the stage: it stops with PAN_MARGIN pixels of it left on the far side. And, so a ragged or
+ * sparse canvas never pans to an empty stage, at least one board keeps PAN_MARGIN pixels of its box inside the stage on both axes:
+ * a view where none does moves to the nearest place where one does. A view that is already outside (a fit, a zoom) is never pulled
+ * back by a pan, only kept from going further. Returns `next` itself when nothing moves.
  */
 export function clampPan(next: Camera2, prev: Camera2, boards: Rect[], stage: { w: number; h: number }, top = 0, margin = PAN_MARGIN): Camera2 {
   const e = extentOf(boards);
@@ -207,8 +209,23 @@ export function clampPan(next: Camera2, prev: Camera2, boards: Rect[], stage: { 
     const lo = Math.min(x, y, was), hi = Math.max(x, y, was);
     return Math.min(hi, Math.max(lo, t));
   };
-  const x = axis(next.x, prev.x, e.minX * next.k, e.maxX * next.k, stage.w);
-  const y = axis(next.y, prev.y, e.minY * next.k - top, e.maxY * next.k, stage.h);
+  let x = axis(next.x, prev.x, e.minX * next.k, e.maxX * next.k, stage.w);
+  let y = axis(next.y, prev.y, e.minY * next.k - top, e.maxY * next.k, stage.h);
+  // Where may the camera be for board `b` to keep `margin` of itself (and its header) in the stage?
+  const room = (b: Rect) => {
+    const xlo = margin - (b.x + b.w) * next.k, xhi = stage.w - margin - b.x * next.k;
+    const ylo = margin - (b.y + b.h) * next.k, yhi = stage.h - margin - b.y * next.k;
+    return { xlo: Math.min(xlo, xhi), xhi: Math.max(xlo, xhi), ylo: Math.min(ylo, yhi), yhi: Math.max(ylo, yhi) };
+  };
+  const rooms = boards.map(room);
+  if (!rooms.some(r => x >= r.xlo && x <= r.xhi && y >= r.ylo && y <= r.yhi)) {
+    let best = { x, y, d: Infinity };
+    for (const r of rooms) {
+      const cx = Math.min(r.xhi, Math.max(r.xlo, x)), cy = Math.min(r.yhi, Math.max(r.ylo, y)), d = Math.hypot(cx - x, cy - y);
+      if (d < best.d) best = { x: cx, y: cy, d };
+    }
+    x = best.x; y = best.y;
+  }
   return x === next.x && y === next.y ? next : { ...next, x, y };
 }
 type Camera2 = { x: number; y: number; k: number };

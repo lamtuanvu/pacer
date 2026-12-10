@@ -482,11 +482,53 @@ test("the preview theme starts as the app's own, and what the person chose for t
   expect(w().matchMedia).toBeDefined();
 });
 
+/** A localStorage that remembers, installed for one test. */
+function withStorage(initial: Record<string, string> = {}) {
+  const store = new Map(Object.entries(initial));
+  const g2 = globalThis as unknown as Record<string, unknown>, before = g2.localStorage;
+  g2.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } };
+  return { store, restore: () => { if (before === undefined) delete g2.localStorage; else g2.localStorage = before; } };
+}
+
+test("a theme chosen on an earlier visit wins over the app's theme, and picking the app's own theme forgets the choice", async () => {
+  const ls = withStorage({ "pacer.canvas.theme": JSON.stringify({ [PROJECT_ID]: "light" }) });
+  try {
+    // The app is dark, the saved choice is light: the stage is light.
+    const { container } = await open({ "canvas.project.get": () => spread() }, { projectId: PROJECT_ID }, stateWith(), false, true);
+    expect(stageTheme(container)).toBe("light");
+    // Picking Dark (the app's own theme) is not kept: the saved choice goes and the stage follows the app.
+    await act(async () => { fire(button(container, "Dark"), "click"); await tick(); });
+    expect(stageTheme(container)).toBe("dark");
+    expect(JSON.parse(ls.store.get("pacer.canvas.theme") ?? "{}")[PROJECT_ID]).toBeUndefined();
+    // Picking Light (not the app's) is kept for this project.
+    await act(async () => { fire(button(container, "Light"), "click"); await tick(); });
+    expect(JSON.parse(ls.store.get("pacer.canvas.theme")!)[PROJECT_ID]).toBe("light");
+  } finally { ls.restore(); }
+});
+
+test("without a choice the stage follows a live change of the app's theme (the system scheme)", async () => {
+  let dark = false; const listeners: (() => void)[] = [];
+  dom = installDom();
+  (globalThis as unknown as { window: Record<string, unknown> }).window.matchMedia = (q: string) => ({ matches: /dark/.test(q) ? dark : false, addEventListener: (_: string, f: () => void) => { listeners.push(f); }, removeEventListener() {} });
+  const fake = fakeClient({ "canvas.project.list": () => ({ projects: [] }), "canvas.board.revisions": () => ({ revisions: [] }), "canvas.project.get": () => spread() });
+  await mount(dom, <TaskContext.Provider value={{ state: stateWith(), api: fake.client as never }}><CanvasPage projectId={PROJECT_ID} query={query} /></TaskContext.Provider>);
+  const root = dom.container as unknown;
+  await until(() => all(root).some(n => attr(n, "data-stage") !== null), 3000);
+  expect(stageTheme(root)).toBe("light");
+  expect(listeners.length).toBeGreaterThan(0);
+  dark = true;
+  await act(async () => { for (const f of listeners) f(); await tick(); });
+  expect(stageTheme(root)).toBe("dark");
+  dark = false;
+  await act(async () => { for (const f of listeners) f(); await tick(); });
+  expect(stageTheme(root)).toBe("light");
+});
+
 test("a desktop fit stops at 25% and says which way more boards are; panning is held inside the boards by keys", async () => {
   const { container } = await open({ "canvas.project.get": () => spread() });
   // spread() has a board a million pixels away: the fit is at the floor, starts at the left edge and says there is more to the right.
   expect(camera(container).k).toBeCloseTo(0.25, 3);
-  expect(domText(container as never)).toContain("More boards right · drag or scroll");
+  expect(domText(container as never)).toContain("More boards right · drag, scroll or use the arrow keys");
   expect(all(container).some(n => /cv-fade--right/.test(attr(n, "class") ?? ""))).toBe(true);
   await unmount(dom!); dom!.restore(); dom = null;
   const row = () => projectState({ boards: [0, 1, 2, 3, 4, 5].map(i => boardState(i === 1 ? "pricing" : `b${i}`, { title: `B${i}`, x: i * 1280, w: 1200 })) });
@@ -510,7 +552,7 @@ test("a desktop fit stops at 25% and says which way more boards are; panning is 
 
 test("on a phone the stage is the Canvas phone board's ~380 px, not a short strip", () => {
   const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
-  expect(css).toContain(".cv-stage { min-height: calc(var(--size-360) + var(--size-20)); }");
+  expect(css).toContain(".cv-stage { min-height: min(calc(var(--size-360) + var(--size-20)), 50dvh); }");
   expect(css).not.toMatch(/\.cv-stage \{ min-height: var\(--size-240\)/);
 });
 

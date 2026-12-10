@@ -311,3 +311,22 @@ test("clampPan holds a pan inside the boards, with PAN_MARGIN left in the stage,
   const loose = at(9999);
   expect(clampPan(loose, at(0), [], stage)).toBe(loose);
 });
+
+test("clampPan on a ragged canvas never leaves the stage without a board: one long row and one short row, panned to every corner", () => {
+  // A long first row (0..9000) and a short second row (0..1200): the bounding box's bottom-right corner is empty.
+  const boards = [...[0, 1, 2, 3, 4, 5, 6].map(i => board(`r${i}`, i * 1300, 0, 1200, 800)), board("s0", 0, 1000, 1200, 800)];
+  const stage = { w: 800, h: 500 }, k = 0.5;
+  const inView = (v: { x: number; y: number; k: number }) => boards.some(b => {
+    const l = v.x + b.x * v.k, r = l + b.w * v.k, t = v.y + b.y * v.k, bt = t + b.h * v.k;
+    return r >= PAN_MARGIN && l <= stage.w - PAN_MARGIN && bt >= PAN_MARGIN && t <= stage.h - PAN_MARGIN; // the box, not its header
+  });
+  for (const [x, y] of [[-99999, -99999], [-99999, 99999], [99999, -99999], [99999, 99999], [-99999, 0], [0, -99999]]) {
+    const v = clampPan({ x, y, k }, { x: 0, y: 0, k }, boards, stage);
+    expect(inView(v), `${x},${y} -> ${v.x},${v.y}`).toBe(true);
+  }
+  // With the head-room above the boards (a phone) the same holds.
+  expect(inView(clampPan({ x: -99999, y: -99999, k }, { x: 0, y: 0, k }, boards, stage, 52))).toBe(true);
+  // A pan inside what is allowed is untouched.
+  const ok = { x: -300, y: 20, k };
+  expect(clampPan(ok, { x: 0, y: 0, k }, boards, stage)).toBe(ok);
+});

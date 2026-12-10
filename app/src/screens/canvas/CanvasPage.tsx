@@ -76,6 +76,10 @@ function useAppTheme(): "light" | "dark" {
   }, []);
   return now;
 }
+/** Forget the choice for a project, so its stage follows the app's theme again. */
+function clearTheme(project: string) {
+  try { const all = savedThemes(); delete all[project]; globalThis.localStorage?.setItem(THEME_KEY, JSON.stringify(all)); } catch { /* storage unavailable */ }
+}
 function saveTheme(project: string, theme: "light" | "dark") {
   try { globalThis.localStorage?.setItem(THEME_KEY, JSON.stringify({ ...savedThemes(), [project]: theme })); } catch { /* storage unavailable: the choice lasts this visit */ }
 }
@@ -143,7 +147,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const [reopenNew, setReopenNew] = useState(false);
   const [pending, setPending] = useState<{ runId: string; folder: string; repo: string } | null>(null);
   const [runModel, setRunModel] = useState<StripModel | null>(null);
-  const newButton = useRef<HTMLButtonElement>(null), viewButton = useRef<HTMLButtonElement>(null);
+  const newButton = useRef<HTMLButtonElement>(null), viewButton = useRef<HTMLButtonElement>(null), deskViewButton = useRef<HTMLButtonElement>(null);
   const [compare, setCompare] = useState<{ older: NumberedRevision; newer: NumberedRevision } | null>(null);
   // The built screen against its board: the latest comparison of the selected board, what the stage shows, and the difference picked.
   // Kept with the board it was read for: a board that is selected next shows loading, never the one before.
@@ -413,7 +417,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   useEffect(() => { setStatusFail(null); }, [current?.view, current?.id]);
   // Focus goes where the person was: a dialog's opener may be gone (hidden, or swapped for its opposite) when it closes.
   useEffect(() => {
-    const target = focusNext === "turn-on" || focusNext === "turn-off" ? (narrow ? viewButton : focusNext === "turn-on" ? turnOn : turnOff) : focusNext === "banner" ? banner : focusNext === "new-design" ? newButton : null;
+    const target = focusNext === "turn-on" || focusNext === "turn-off" ? (narrow ? viewButton : focusNext === "turn-on" ? turnOn : turnOff.current && turnOff.current.offsetParent === null ? deskViewButton : turnOff) : focusNext === "banner" ? banner : focusNext === "new-design" ? newButton : null;
     if (target?.current) { target.current.focus(); setFocusNext(null); }
   });
   // The run just started has no project until its first step makes one: follow the project list, and go to the canvas when it appears.
@@ -466,7 +470,11 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   };
   const openFolder = async (path: string) => { const id = await store.openFolder(path); go(hrefFor(routes.canvas(id), query)); };
   const choose = (id: string) => go(hrefFor(routes.canvas(id), query));
-  const chooseTheme = (t: "light" | "dark") => { setChosenTheme(t); if (projectId) saveTheme(projectId, t); };
+  // Picking the theme the app already has is not a choice to keep: the stage goes on following the app.
+  const chooseTheme = (t: "light" | "dark") => {
+    if (t === appTheme) { setChosenTheme(null); if (projectId) clearTheme(projectId); return; }
+    setChosenTheme(t); if (projectId) saveTheme(projectId, t);
+  };
 
   const pct = Math.round(pan.view.k * 100);
   // On a phone a row too wide for the stage pans sideways: the next board peeks in, the edges fade and a chip says where it is.
@@ -521,14 +529,15 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
         options: (["desktop", "tablet", "phone"] as const).map(v => ({ value: v, label: v === "desktop" ? "Desktop" : v === "tablet" ? "Tablet" : "Phone" })) } : null}
       show={current && builtShots && !compare ? { value: showBuilt ? "compare" : "boards", onChange: v => setShowBuilt(v === "compare") } : null} />}
   </div>;
+  const captionText = `· base checkout${incoming ? `, ${incoming} incoming${incomingFromTasks ? ` from ${incoming === 1 ? "a task" : "tasks"}` : ""}` : ""}`;
   const desktopToolbar = <div className="cv-toolbar" role="group" aria-label="Canvas tools">
     <ProjectPicker projects={projects} error={listError} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
     {state && <code className="cv-mono cv-muted cv-toolbar__where" title={state.project.relPath ?? state.project.root}>{state.project.relPath ?? state.project.root}</code>}
     {state && <><span className="cv-sep" aria-hidden="true" />
       <span className="cv-toolbar__view"><span className="cv-label">View</span><code className="cv-mono cv-strong">{state.branch ?? "base"}</code>
-        {baseView?.state === "missing" ? <Pill tone="bad">Missing</Pill> : <span className="cv-cap cv-toolbar__caption">· base checkout{incoming ? `, ${incoming} incoming${incomingFromTasks ? ` from ${incoming === 1 ? "a task" : "tasks"}` : ""}` : ""}</span>}</span></>}
+        {baseView?.state === "missing" ? <Pill tone="bad">Missing</Pill> : <span className="cv-cap cv-toolbar__caption" title={captionText}>{captionText}</span>}</span></>}
     {state && offKind && enable !== "cancelled" && <Button ref={turnOn} size="sm" onClick={() => setEnable("open")}>Turn on {offKind.title}</Button>}
-    {state && onKind && <Button ref={turnOff} size="sm" variant="quiet" onClick={() => setDisabling(true)}>Turn off {onKind.title}</Button>}
+    {state && onKind && <span className="cv-toolbar__wide"><Button ref={turnOff} size="sm" variant="quiet" onClick={() => setDisabling(true)}>Turn off {onKind.title}</Button></span>}
     <span className="cv-grow" />
     {state && boards.length > 0 && !compare && stageShown && <>
       <div className="cv-toolbar__group" role="group" aria-label="Zoom">
@@ -538,6 +547,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
         <Button size="sm" variant="quiet" aria-label="Fit all boards (0)" title="Fit all boards (0)" onClick={() => pan.act({ type: "fit" })}>Fit</Button>
       </div>
       <span className="cv-sep" aria-hidden="true" />
+      <span className="cv-toolbar__wide">
       {comments.enabled && <><FilterChip selected={comments.on} aria-label="Comment mode" title="Comment mode (C)" onClick={() => comments.setMode(!comments.on)} onKeyDown={e => { if (e.key === "Escape" && comments.on) comments.setMode(false); }}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2-3.500A8 8 0 1 1 21 12z" /></svg>Comment<span className="cv-chip-state" aria-hidden="true">{comments.on ? "On" : "Off"}</span></FilterChip>
         <span className="cv-sep" aria-hidden="true" /></>}
@@ -548,6 +558,13 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
         options={(["desktop", "tablet", "phone"] as const).map(v => ({ value: v,
           label: <><svg viewBox="0 0 24 24" aria-hidden="true"><path d={VIEWPORT_ICONS[v]} /></svg><span className="sr-only">{v === "desktop" ? "Desktop" : v === "tablet" ? "Tablet" : "Phone"}</span></>,
           buttonProps: { title: `${v === "desktop" ? "Desktop" : v === "tablet" ? "Tablet" : "Phone"} · ${VIEWPORT_WIDTHS[v]} wide` } }))} />}
+      </span>
+      {/* On a narrow toolbar these move into the View menu, as on a phone, so New design stays in view. */}
+      <span className="cv-toolbar__narrow"><ViewMenu triggerRef={deskViewButton} kind={kindItem && onKind ? kindItem : null} zoom={null} show={null}
+        comment={comments.enabled ? { on: comments.on, onChange: on => comments.setMode(on) } : null}
+        theme={{ value: theme, onChange: chooseTheme }}
+        viewport={current ? { label: `Viewport of ${current.title || current.id}`, value: viewportChoice, onChange: v => setViewports(all => ({ ...all, [boardKeyOf(current)]: v as Viewport })),
+          options: (["desktop", "tablet", "phone"] as const).map(v => ({ value: v, label: v === "desktop" ? "Desktop" : v === "tablet" ? "Tablet" : "Phone" })) } : null} /></span>
     </>}
     {state && current && builtShots && !compare && <span className="cv-toolbar__built" role="group" aria-label="Built screen">
       <span className="cv-label" id="cv-show-label">Show</span>
@@ -598,7 +615,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
       {beyond.down && <div className="cv-fade cv-fade--bottom" aria-hidden="true" />}
       {!narrow && beyond.left && <div className="cv-fade cv-fade--left" aria-hidden="true" />}
       {!narrow && beyond.right && <div className="cv-fade cv-fade--right" aria-hidden="true" />}
-      {!narrow && beyondWords.length > 0 && <span className="cv-more"><Pill tone="neutral">More boards {beyondWords.join(" and ")} · drag or scroll</Pill></span>}
+      {!narrow && beyondWords.length > 0 && <span className="cv-more"><Pill tone="neutral">More boards {beyondWords.join(" and ")} · drag, scroll or use the arrow keys</Pill></span>}
     </>}
     {comments.on && <p className="cv-mode"><strong>Comment mode</strong><span>{narrow ? "Tap an element." : <>Click an element, or press <Kbd size="sm">Enter</Kbd> on a focused board. <Kbd size="sm">Esc</Kbd> leaves.</>}</span></p>}
     {comments.composing && !narrow && <Composer comments={comments} stage={stageSize} narrow={false} />}

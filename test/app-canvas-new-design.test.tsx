@@ -587,11 +587,26 @@ test("phone: Turn off Design from the View menu opens its dialog", async () => {
   expect(all(root).some(n => n.tagName === "dialog")).toBe(true);
 });
 
-test("desktop: the toolbar keeps its controls and has no View menu", async () => {
+test("desktop: the toolbar keeps its controls; a narrow toolbar (container query) moves Turn off, Comment, theme and viewport into a View menu, New design stays", async () => {
   const { root } = await open();
   expect(hasButton(root, /Zoom out/)).toBe(true);
   expect(hasButton(root, /^Turn off Design$/)).toBe(true);
-  expect(hasButton(root, /^View$/)).toBe(false);
+  const ancestors = (n: Node & { parentNode?: Node | null }): string[] => { const out: string[] = []; for (let p: (Node & { parentNode?: Node | null }) | null | undefined = n.parentNode; p; p = p.parentNode) out.push(String(attr(p, "class") ?? "")); return out; };
+  // Wide: Turn off sits in the wide group; the View menu is in the narrow group. The stylesheet shows one of them by the toolbar's width.
+  expect(ancestors(button(root, /^Turn off Design$/)).some(c => /cv-toolbar__wide/.test(c))).toBe(true);
+  const view = button(root, /^View$/);
+  expect(ancestors(view).some(c => /cv-toolbar__narrow/.test(c))).toBe(true);
+  // New design is in neither group, so it is always in view.
+  expect(ancestors(button(root, /^New design$/)).some(c => /cv-toolbar__(wide|narrow)/.test(c))).toBe(false);
+  const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
+  expect(css).toMatch(/@container \(max-width: \d+px\) \{ \.cv-toolbar__wide \{ display: none; \} \.cv-toolbar__narrow \{ display: contents; \} \}/);
+  expect(css).toMatch(/\.cv-toolbar__narrow \{ display: none; \}/);
+  // The menu holds what the narrow toolbar dropped.
+  await fire(view, "click");
+  const menu = text(root);
+  expect(menu).toContain("Theme");
+  expect(menu).toContain("Viewport");
+  expect(menu).toContain("Turn off Design");
 });
 
 test("phone: New design is a full-height sheet: only the form scrolls, the hint, Cancel and Start are a footer", async () => {

@@ -6,6 +6,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- Design canvas: panning also keeps at least one board (48 px of its box) inside the stage, so a ragged canvas can no longer be panned to an empty stage.
+- Design canvas on a desktop: when the toolbar is narrower than about 890 px (a small window with the panel open), Turn off, Comment, theme and viewport move into a **View** menu, as on a phone, so **New design** always stays in view; the folder path shows when there is room for it and the view caption shows its full text as a tooltip.
+- Design canvas: picking the preview theme the app already has forgets the saved choice, so the stage follows the app again. The "more boards" chip also names the arrow keys and sits at the top of the stage.
+- Design canvas on a short phone: the stage is at most half the screen height (never more than 380 px).
 - Design canvas on a desktop: **Fit** never goes below 25% (the phone's floor is 30%); a canvas wider or taller than the stage starts at its top left, with edge fades and a "More boards right and below" chip, and the rest is reached by panning.
 - Design canvas: panning (keys, drag and wheel, desktop and phone) stops when the boards' extent has 48 px left in the stage, so the canvas can no longer be dragged into empty space. Fit is unchanged.
 - Design canvas: the preview theme starts as the app's own light or dark and follows it; a theme chosen for a project still wins.
