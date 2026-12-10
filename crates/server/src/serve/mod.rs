@@ -23,6 +23,7 @@ mod events_sse_tests;
 #[path = "tests/fallthrough.rs"]
 mod fallthrough_tests;
 pub mod heartbeat;
+mod jobs_loop;
 mod js_trim;
 #[cfg(test)]
 #[path = "tests/listener.rs"]
@@ -352,6 +353,18 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             };
             let reply = match admitted {
                 Ok(Admission::Core) => {
+                    if let Some(result) =
+                        crate::native::doctor_fix::core_off_reply(&ctx.at_now(), op.name, &params)
+                            .await
+                    {
+                        crate::native::msg_write_sync::trace(op.name, None);
+                        return match result {
+                            Ok(result) => {
+                                native_json(StatusCode::OK, serde_json::json!({"result":result}))
+                            }
+                            Err(error) => native_error(error),
+                        };
+                    }
                     let Some(target) = state.core.target().await else {
                         return proxy::unavailable(false);
                     };

@@ -80,7 +80,7 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "dispatch.refresh",
-            call: planning_ops::dispatch_refresh,
+            call: crate::native::usage_jobs::dispatch_refresh,
         },
         NativeOp {
             name: "dispatch.enforcement.consent",

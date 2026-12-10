@@ -22,6 +22,18 @@ pub(super) fn start(
     );
     let runtime = Runtime::new(opts);
     register(&runtime, loops, status, core_off);
+    if core_off {
+        // Core-on, the TypeScript service owns the job files (and `update.apply`'s restart handover).
+        let engine = pacer_jobs::engine(ctx);
+        engine.set_daemon(true);
+        let looop = super::jobs_loop::JobsLoop {
+            ctx: ctx.clone(),
+            engine,
+        };
+        if let Err(error) = runtime.register(std::sync::Arc::new(looop)) {
+            eprintln!("pacer: jobs loop: {error}");
+        }
+    }
     if let Err(error) = runtime.start() {
         eprintln!("pacer: background loops did not start: {error}");
     }

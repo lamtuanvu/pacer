@@ -99,6 +99,8 @@ pub fn account_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
         "account.add" | "account.edit" | "account.adopt" => {
             endpoint::stays_forwarded(ctx, op, params)
         }
+        // Core-off, the service starts the usage job itself (S1.J).
+        "account.usage.check" if pacer_foundation::core_off::is_off() => false,
         "account.usage.check" | "account.models" | "account.test" => {
             refusals::refusal(ctx, op, params).is_none()
         }
@@ -147,6 +149,41 @@ fn refuse<'a>(ctx: &'a Ctx, op: &'static str, params: Value) -> OpFuture<'a> {
 
 pub fn account_usage_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     refuse(ctx, "account.usage.check", params)
+}
+
+/// What `account.usage.check` will do for a request nothing refuses: the account and
+/// whether it runs a probe (a small Claude Code task, consent given) or reads the
+/// provider's usage source.
+#[derive(Debug, PartialEq, Eq)]
+pub struct UsageCheckPlan {
+    pub account: String,
+    pub probe: bool,
+}
+
+/// `checkAccountUsage` up to `startJob`: the refusals, then the plan.
+///
+/// # Errors
+/// What TypeScript refuses before it starts a job.
+pub fn usage_check_plan(
+    ctx: &Ctx,
+    params: &serde_json::Value,
+) -> Result<UsageCheckPlan, CoreError> {
+    authorize(ctx)?;
+    let Some((account, _)) = params::usage_check(params) else {
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            "account: expected a string of 1 to 128 characters",
+        ));
+    };
+    if let Some(error) = refusals::refusal(ctx, "account.usage.check", params) {
+        return Err(error);
+    }
+    let strategy = refusals::strategy_of(ctx, &account).ok_or_else(forwarded)?;
+    let a = &strategy["accounts"][account.as_str()];
+    Ok(UsageCheckPlan {
+        probe: a["kind"] == "claude" && a["usage"] == "quota",
+        account,
+    })
 }
 
 pub fn account_models(ctx: &Ctx, params: Value) -> OpFuture<'_> {
