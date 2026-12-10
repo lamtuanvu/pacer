@@ -227,29 +227,36 @@ export function clampPan(next: Camera2, prev: Camera2, boards: Rect[], stage: { 
     return { xlo: Math.min(xlo, xhi), xhi: Math.max(xlo, xhi), ylo: Math.min(ylo, yhi), yhi: Math.max(ylo, yhi) };
   });
   type Room = (typeof rooms)[number];
-  const toward = (r: Room, x: number, y: number) => Math.hypot(Math.max(r.xlo - x, 0, x - r.xhi), Math.max(r.ylo - y, 0, y - r.yhi));
-  const inside = (r: Room, x: number, y: number) => toward(r, x, y) === 0;
-  /** Closer to (or inside) some room than before. */
-  const closer = (x: number, y: number) => rooms.some(r => toward(r, x, y) === 0 || toward(r, x, y) < toward(r, prev.x, prev.y) - 1e-6);
+  const inside = (r: Room, x: number, y: number) => x >= r.xlo && x <= r.xhi && y >= r.ylo && y <= r.yhi;
   let x = bx, y = by;
   if (!rooms.some(r => inside(r, x, y))) {
     // Landing in the gap between boards: one event moves at most half the stage, so a huge wheel delta cannot throw the view across the gap.
     const dx = x - prev.x, dy = y - prev.y, len = Math.hypot(dx, dy), cap = Math.max(stage.w, stage.h) / 2;
     if (len > cap) { x = prev.x + dx * cap / len; y = prev.y + dy * cap / len; }
   }
-  if (!rooms.some(r => inside(r, x, y)) && !closer(x, y)) {
-    const from = rooms.filter(r => inside(r, prev.x, prev.y));
-    if (from.length) {
-      // Stop at the edge of the room the view was in.
-      let best = { x: prev.x, y: prev.y, d: Infinity };
-      for (const r of from) {
-        const cx = Math.min(r.xhi, Math.max(r.xlo, x)), cy = Math.min(r.yhi, Math.max(r.ylo, y)), d = Math.hypot(cx - x, cy - y);
-        if (d < best.d) best = { x: cx, y: cy, d };
-      }
-      x = best.x; y = best.y;
-    } else if (closer(x, prev.y)) { y = prev.y; }
-    else if (closer(prev.x, y)) { x = prev.x; }
-    else { x = prev.x; y = prev.y; }
+  /**
+   * One move along one axis, judged along that axis only: it is allowed when it ends in a room, or gets closer to a room whose range
+   * on the other axis already holds the view (so a board is reached along the row or column it is in). A refused move stops at
+   * the edge of the room the view was in, and from outside every room it does not move.
+   */
+  const lost = !rooms.some(r => inside(r, prev.x, prev.y));
+  const along = (horizontal: boolean, fromX: number, fromY: number, to: number): number => {
+    const from = horizontal ? fromX : fromY, lo = (r: Room) => horizontal ? r.xlo : r.ylo, hi = (r: Room) => horizontal ? r.xhi : r.yhi;
+    const other = horizontal ? fromY : fromX, olo = (r: Room) => horizontal ? r.ylo : r.xlo, ohi = (r: Room) => horizontal ? r.yhi : r.xhi;
+    const gap = (r: Room, v: number) => Math.max(lo(r) - v, 0, v - hi(r));
+    // From a view that already shows no board (a zoom into empty space) any room may be approached: it cannot get emptier.
+    const reach = lost ? rooms : rooms.filter(r => other >= olo(r) && other <= ohi(r));
+    if (reach.some(r => gap(r, to) === 0 || gap(r, to) < gap(r, from) - 1e-6)) return to;
+    if (reach.length && reach.some(r => gap(r, from) === 0)) {
+      const stops = reach.filter(r => gap(r, from) === 0).map(r => Math.min(hi(r), Math.max(lo(r), to)));
+      return stops.reduce((best, v) => Math.abs(v - to) < Math.abs(best - to) ? v : best, stops[0]!);
+    }
+    return from;
+  };
+  if (!rooms.some(r => inside(r, x, y))) {
+    const nx = x !== prev.x ? along(true, prev.x, prev.y, x) : prev.x;
+    const ny = y !== prev.y ? along(false, nx, prev.y, y) : prev.y;
+    x = nx; y = ny;
   }
   return x === next.x && y === next.y ? next : { ...next, x, y };
 }

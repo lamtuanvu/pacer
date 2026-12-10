@@ -383,3 +383,33 @@ test("a view outside every room (a zoom into empty space) never jumps: a pan onl
   const further = clampPan({ ...outside, y: outside.y - 400 }, outside, SHOP, SHOP_STAGE);
   expect(Math.abs(further.y - outside.y)).toBeLessThanOrEqual(400);
 });
+
+test("from Fit, a pan along one axis to its limit (down, up, left, right) always leaves a board in view; a refused move never leaves the stage empty", () => {
+  const fit = fitToBoards(SHOP, SHOP_STAGE, 48, DESKTOP_FIT_MIN);
+  const start = { x: fit.x, y: fit.y, k: fit.zoom };
+  for (const [name, dx, dy] of [["down", 0, -40], ["up", 0, 40], ["left", 40, 0], ["right", -40, 0]] as const) {
+    let v = start;
+    for (let i = 0; i < 5000; i++) {
+      const next = clampPan({ ...v, x: v.x + dx, y: v.y + dy }, v, SHOP, SHOP_STAGE);
+      if (next.x === v.x && next.y === v.y) break;
+      v = next; // crossing the gap to the far board shows none for a while: only where the pan stops must a board be in view
+    }
+    expect(SHOP.some(b => visible(v, b)), `${name} limit at ${v.x},${v.y}`).toBe(true);
+  }
+});
+
+test("a board below and to the right does not pull a down-only pan past the boards that are in view (empty stage at the limit)", () => {
+  const boards = [board("a", 0, 0, 1200, 800), board("b", 1300, 0, 1200, 800), board("c", 8000, 3000, 1200, 800)];
+  const fit = fitToBoards(boards.slice(0, 2), SHOP_STAGE, 48, DESKTOP_FIT_MIN);
+  const start = { x: fit.x, y: fit.y, k: fit.zoom };
+  expect(boards.slice(0, 2).some(b => visible(start, b))).toBe(true);
+  for (const [name, dx, dy] of [["down", 0, -40], ["up", 0, 40], ["left", 40, 0], ["right", -40, 0]] as const) {
+    let v = start;
+    for (let i = 0; i < 5000; i++) {
+      const next = clampPan({ ...v, x: v.x + dx, y: v.y + dy }, v, boards, SHOP_STAGE);
+      if (next.x === v.x && next.y === v.y) break;
+      v = next;
+    }
+    expect(boards.some(b => visible(v, b)), `${name} limit at ${v.x},${v.y}`).toBe(true);
+  }
+});
