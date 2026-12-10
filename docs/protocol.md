@@ -2835,7 +2835,7 @@ Params JSON Schema:
 
 ### `canvas.project.create`
 
-Create a canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict.
+Create a canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict. kind (optional) names the canvas kind the project is for (design), so that kind's checks apply to it; a kind no plugin offers is invalid_input.
 
 Params JSON Schema:
 
@@ -2853,6 +2853,10 @@ Params JSON Schema:
       "type": "string",
       "minLength": 1,
       "maxLength": 128
+    },
+    "kind": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
     }
   },
   "required": [
@@ -2932,7 +2936,7 @@ Params JSON Schema:
 
 ### `canvas.project.open`
 
-Open a canvas project folder (one containing canvas.json) by absolute path; idempotent. A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree. A folder exported from Claude Design (canvas.json version 3) needs a mode, else conflict with data choice claude_design_export, title, boards, version, edits_version and import_path, and nothing is registered: mode read_only opens it as it is (read_only: true and export { format, version, title } in the state; every write to it is refused, comments are allowed); mode import copies its files into a new sibling folder <name>-pacer (or -pacer-2, ...) with a canvas.json pacer edits, opens that copy and returns its state with imported_from, the original's path, and skipped, the links and special files not copied; the original is not changed. A mode on a folder that is not an export is invalid_input.
+Open a canvas project folder (one containing canvas.json) by absolute path; idempotent (except mode import, which makes a new copy each time). A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree. A folder exported from Claude Design (canvas.json version 3) needs a mode, else conflict with data choice claude_design_export, title, boards, version, edits_version and import_path, and nothing is registered: mode read_only opens it as it is (read_only: true and export { format, version, title } in the state; every write to it is refused, comments are allowed); mode import copies its files into a new sibling folder <name>-pacer (or -pacer-2, ...) with a canvas.json pacer edits, opens that copy and returns its state with imported_from, the original's path, and skipped, the links and special files not copied; the original is not changed. A mode on a folder that is not an export is invalid_input.
 
 Params JSON Schema:
 

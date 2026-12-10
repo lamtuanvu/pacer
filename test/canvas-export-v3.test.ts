@@ -153,6 +153,9 @@ test("read_only opens the export: boards show, previews serve, list and get say 
   const preview = (path: string) => canvasPreviewRoute(new Request(`http://127.0.0.1/canvas-preview/${token}/base/${path}`), ctx)!;
   expect(preview("TopBar.dc.html").status).toBe(200);
   expect(await preview("ds/pacer/tokens.css").text()).toContain("--line");
+  // The export is one tree: its support script and attachments serve too, not only ds/.
+  expect(preview("support.js").status).toBe(200);
+  expect(preview("assets/logo.svg").status).toBe(200);
 
   const rev = got.project.rev;
   const refused = await rejects(callOp(ctx, "canvas.board.set", { id, board: "top-bar", expect_rev: rev, title: "Renamed" }, HUMAN), "not_allowed");
@@ -307,4 +310,14 @@ test("pacer canvas open --read-only and --import; both together is a usage error
   expect(imported.code).toBe(0);
   expect(imported.out).toContain(`imported from ${root} (the original is not changed)`);
   expect(lstatSync(`${root}-pacer`).isDirectory()).toBe(true);
+});
+
+test("an export whose canvas.json is broken or too large to parse is still read-only: no plugin tool may write it", async () => {
+  const ctx = fakeCtx();
+  const root = exportCopy();
+  const id = (await callOp(ctx, "canvas.project.open", { path: root, mode: "read_only" }, HUMAN) as Opened).project.id;
+  // A trailing comma: no longer JSON, still version 3 by its first bytes.
+  writeFileSync(join(root, "canvas.json"), '{ "v": 3, "title": "Shell", "boards": {}, }');
+  expect(canvasTreeRequests(ctx, { kind: "planner" }, undefined, id)).toEqual([{ name: projectTreeName(id), root, mode: "read" }]);
+  expect(() => writeProjectIndex(ctx, id, undefined, { v: 1, name: "X", boards: [] })).toThrow(/read-only Claude Design export/);
 });

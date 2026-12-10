@@ -747,7 +747,7 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.project.open": op({
-    description: "Open a canvas project folder (one containing canvas.json) by absolute path; idempotent. A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree. A folder exported from Claude Design (canvas.json version 3) needs a mode, else conflict with data choice claude_design_export, title, boards, version, edits_version and import_path, and nothing is registered: mode read_only opens it as it is (read_only: true and export { format, version, title } in the state; every write to it is refused, comments are allowed); mode import copies its files into a new sibling folder <name>-pacer (or -pacer-2, ...) with a canvas.json pacer edits, opens that copy and returns its state with imported_from, the original's path, and skipped, the links and special files not copied; the original is not changed. A mode on a folder that is not an export is invalid_input.",
+    description: "Open a canvas project folder (one containing canvas.json) by absolute path; idempotent (except mode import, which makes a new copy each time). A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree. A folder exported from Claude Design (canvas.json version 3) needs a mode, else conflict with data choice claude_design_export, title, boards, version, edits_version and import_path, and nothing is registered: mode read_only opens it as it is (read_only: true and export { format, version, title } in the state; every write to it is refused, comments are allowed); mode import copies its files into a new sibling folder <name>-pacer (or -pacer-2, ...) with a canvas.json pacer edits, opens that copy and returns its state with imported_from, the original's path, and skipped, the links and special files not copied; the original is not changed. A mode on a folder that is not an export is invalid_input.",
     params: z.object({ path: absPath, mode: z.enum(["read_only", "import"]).optional() }),
     handler: async (ctx, p) => {
       assertCanvasPathAllowed(ctx, p.path);
@@ -780,8 +780,8 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.project.create": op({
-    description: "Create a canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict.",
-    params: z.object({ path: absPath, name: z.string().trim().min(1).max(128) }),
+    description: "Create a canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict. kind (optional) names the canvas kind the project is for (design), so that kind's checks apply to it; a kind no plugin offers is invalid_input.",
+    params: z.object({ path: absPath, name: z.string().trim().min(1).max(128), kind: kindName.optional() }),
     handler: async (ctx, p) => {
       assertCanvasPathAllowed(ctx, p.path);
       const target = realOrAncestor(p.path);
@@ -792,9 +792,14 @@ export const canvasOps: Record<string, OpDef> = {
       let exists = true;
       try { lstatSync(join(root, INDEX_FILE)); } catch { exists = false; }
       if (exists) throw new CoreError("conflict", "this folder already has a canvas.json; open it instead");
+      if (p.kind !== undefined && !listKinds(ctx).some(k => k.kind === p.kind)) {
+        throw new CoreError("invalid_input", `no plugin offers the canvas kind ${p.kind}`, `kinds: ${listKinds(ctx).map(k => k.kind).join(", ") || "none"}`);
+      }
       const project = openRoot(ctx, root, p.name);
       // The opened row's rev: a concurrent create of the same folder gets conflict.
-      writeProjectIndex(ctx, project.id, project.rev, { v: 1, name: p.name, boards: [] }, root, { base: project.root === root });
+      writeProjectIndex(ctx, project.id, project.rev, { v: 1, name: p.name, boards: [], ...(p.kind !== undefined ? { kind: p.kind } : {}) }, root, { base: project.root === root });
+      // A project made for a kind is checked from the first scan on, as one opened with that kind is.
+      if (p.kind !== undefined) setChecksApply(ctx, project.id, projectCheckers(ctx, project.id).length > 0);
       return settled(ctx, requireProject(ctx, project.id), project.id);
     },
   }),
@@ -1034,11 +1039,13 @@ export const canvasOps: Record<string, OpDef> = {
       if (!kind.enabled && p.enable !== true) throw new CoreError("not_allowed", `Turn on ${kind.title} first`, `pacer canvas enable ${kind.kind}`);
       // The folder is checked before anything is turned on, so a wrong folder changes nothing.
       const repo = await startRepo(ctx, p.repo);
+      // Every other input is checked before anything is turned on: a refused brief leaves Design as it was.
+      const plan = planStart(ctx, { ...p, repo }, { turningOn: !kind.enabled });
       if (!kind.enabled) {
-        await enableKind(ctx, p.kind);
+        try { await enableKind(ctx, p.kind); }
+        catch (error) { releaseFolder(plan.repo, plan.folder); throw error; }
         appendActivity(ctx, { kind: "config", level: "info", repo, text: `${kind.title} turned on by the person, to start a design run` });
       }
-      const plan = planStart(ctx, { ...p, repo });
       // The kind may have been turned on in another process (`pacer canvas enable` in a terminal), whose sync of the
       // plugin's workflows ended with it: the service syncs them before it starts the run.
       if (!getDefinition(ctx, plan.workflow)) {

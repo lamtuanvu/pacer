@@ -16,10 +16,14 @@ const SLUG_MAX = 48;
 const BRIEF_MAX = 8000;
 const SLUG_MAX_NAME = "x".repeat(SLUG_MAX);
 
-/** The title lowercased with every run of other characters turned into `-`, at most 48 characters; `fallback` when nothing is left. */
+/** The title lowercased with every run of other characters turned into `-`, at most 48 characters, cut at a word boundary
+ *  (a single word longer than that is cut where it reaches 48); `fallback` when nothing is left. */
 export function slugOf(title: string, fallback: string): string {
-  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, SLUG_MAX).replace(/-+$/g, "");
-  return slug || fallback;
+  const full = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (full.length <= SLUG_MAX) return full || fallback;
+  const cut = full.slice(0, SLUG_MAX + 1);
+  const at = cut.lastIndexOf("-");
+  return (at > 0 ? cut.slice(0, at) : full.slice(0, SLUG_MAX)).replace(/-+$/g, "") || fallback;
 }
 
 /** The repository as one spelling: symlinks resolved, no trailing slash. A path that cannot be resolved keeps its own spelling without the slash. */
@@ -107,10 +111,11 @@ function variantsOf(info: KindInfo, inputs: Record<string, unknown>): { workflow
 }
 
 /** Checks a start and names its workflow and folder; starts nothing. */
-export function planStart(ctx: Ctx, p: { kind: string; repo: string; brief: string; title?: string | undefined; inputs?: Record<string, unknown> | undefined }): StartPlan {
+export function planStart(ctx: Ctx, p: { kind: string; repo: string; brief: string; title?: string | undefined; inputs?: Record<string, unknown> | undefined }, opts: { turningOn?: boolean } = {}): StartPlan {
   const info = kindForStart(ctx, p.kind);
   if (!info.startWorkflow) throw new CoreError("invalid_input", `${info.title} has no workflow to start`);
-  if (!info.enabled) throw new CoreError("not_allowed", `Turn on ${info.title} first`, `pacer canvas enable ${info.kind}`);
+  // A start that turns the kind on checks everything else first, so a refused brief or input never turns anything on.
+  if (!info.enabled && !opts.turningOn) throw new CoreError("not_allowed", `Turn on ${info.title} first`, `pacer canvas enable ${info.kind}`);
   const { workflow, variants } = variantsOf(info, p.inputs ?? {});
   if (!existsSync(p.repo)) throw new CoreError("invalid_input", `the repository ${p.repo} does not exist`);
   const repo = normalRepo(p.repo);

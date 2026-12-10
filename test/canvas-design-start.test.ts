@@ -300,3 +300,35 @@ test("a folder that is missing, a file or not a git repository is refused for th
   expect(kinds.kinds.find(k => k.kind === "design")!.enabled).toBe(false);
   expect(existsSync(join(plain, "design"))).toBe(false);
 });
+
+test("a long title's folder is cut at a word boundary; one long word is cut where it reaches 48", async () => {
+  const { slugOf } = await import("../src/canvas/start");
+  const slug = slugOf("A pricing page for a small notes app with three plans and a comparison table", "design");
+  expect(slug).toBe("a-pricing-page-for-a-small-notes-app-with-three");
+  expect(slug.length).toBeLessThanOrEqual(48);
+  expect(slugOf("x".repeat(60), "design")).toBe("x".repeat(48));
+  expect(slugOf("***", "design")).toBe("design");
+});
+
+test("pacer canvas create --kind design makes a project its kind's checks answer for; an unknown kind is refused", async () => {
+  const { ctx, repo } = await designOn();
+  const made = await canvasCmd(["create", join(repo, "design", "made"), "--name", "Made", "--kind", "design", "--json"], ctx, fakes());
+  expect(made.code).toBe(0);
+  const state = JSON.parse(made.out);
+  expect(JSON.parse(require("node:fs").readFileSync(join(repo, "design", "made", "canvas.json"), "utf8")).kind).toBe("design");
+  const got = await callOp(ctx, "canvas.project.get", { id: state.project.id }, HUMAN) as { check_kinds: string[] };
+  expect(got.check_kinds).toContain("design");
+  const bad = await canvasCmd(["create", join(repo, "design", "other"), "--name", "Other", "--kind", "nope"], ctx, fakes());
+  expect(bad.code).not.toBe(0);
+  expect(bad.err).toContain("no plugin offers the canvas kind nope");
+});
+
+test("a start that turns Design on checks its other inputs first: a refused variant count or input leaves Design off", async () => {
+  const ctx = home();
+  await installPlanner({ ctx, pacerArgv: PACER }, "codex");
+  const repo = gitRepo(ctx);
+  const kindOn = async () => ((await callOp(ctx, "canvas.kind.list", {}, HUMAN)) as { kinds: { kind: string; enabled: boolean }[] }).kinds.find(k => k.kind === "design")!.enabled;
+  expect((await failure(callOp(ctx, "canvas.kind.start", { kind: "design", repo, brief: "x", enable: true, inputs: { variants: 9 } }, fakes())))?.code).toBe("invalid_input");
+  expect((await failure(callOp(ctx, "canvas.kind.start", { kind: "design", repo, brief: "x", enable: true, inputs: { colour: "red" } }, fakes())))?.code).toBe("invalid_input");
+  expect(await kindOn()).toBe(false);
+});

@@ -151,6 +151,8 @@ function normalizeRel(value: string): string | null {
 function servable(index: CanvasIndex, rel: string): { board: string | null } | null {
   const board = index.boards.find(b => normalizeRel(b.file) === rel);
   if (board) return { board: board.file };
+  // A Claude Design export is one tree: its boards load support scripts, design system files and attachments from anywhere in it.
+  if (index.format === "claude-design") return { board: null };
   const assets = normalizeRel(index.assets ?? DEFAULT_ASSETS);
   if (assets && rel.startsWith(`${assets}/`)) return { board: null };
   return null;
