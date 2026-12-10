@@ -898,6 +898,27 @@ describe("Task 5: failed, limited and overdue turns", () => {
     expect(getTurn(ctx, turn!.id)!.reason).toContain("unknown configuration field");
   });
 
+  for (const byPerson of [false, true]) test(`a person pause holds a scheduled planner retry (wake by person: ${byPerson})`, async () => {
+    const { pauseRunByPerson } = await import("../src/workflow/pacing");
+    const ctx = fakeCtx({ now: NOW });
+    writePlanner(ctx);
+    const run = insertRun(ctx, { workflow: "t/orch-chain", version: 1, repo: tmpDir(), brief: "b" });
+    addWakeup(workflowDatabase(ctx), {
+      runId: run.id, cause: "step_failed", ref: "one#1", createdAt: NOW - COALESCE_WINDOW_S, byPerson,
+    });
+    const turn = await startTurn(ctx, run.id, { spawn: () => 1, skipDefaultPacing: true });
+    updateTask(ctx, turn!.taskId!, t => {
+      t.state = "failed";
+      t.result = { status: "failed", executor: "codex", model: null, files: "", report: "x", backend: "direct" };
+    });
+    await advanceRuns({ ...ctx, now: NOW + 1 }, () => 1, undefined, { skipDefaultPacing: true });
+    expect(getRun(ctx, run.id)!.reason).toMatch(/planner failed 1×, retrying/);
+    pauseRunByPerson(ctx, run.id, getRun(ctx, run.id)!.rev);
+    await advanceRuns({ ...ctx, now: NOW + 1000 }, () => 1, undefined, { skipDefaultPacing: true });
+    expect(liveTurn(ctx, run.id)).toBeNull();
+    expect(getRun(ctx, run.id)!.reason).not.toMatch(/retrying/);
+  });
+
   test("ordinary runner refusal still counts toward D1 backoff", async () => {
     const { parseSpent, serializeBudget, serializeSpent } = await import("../src/workflow/budget");
     const ctx = fakeCtx({ now: NOW });

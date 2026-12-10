@@ -173,6 +173,13 @@ function patchChildPersonPause(
  * partial application (I5). Re-calling after a partial pause finishes remaining
  * children (idempotent).
  */
+/** A scheduled planner retry waits while the person has the run paused, and the run says so. */
+function retryWhilePaused(reason: string | null | undefined, paused: boolean): { reason?: string } {
+  const [from, to] = paused ? [", retrying", ", paused"] : [", paused", ", retrying"];
+  const match = reason ? /^planner failed \d+×/.exec(reason) : null;
+  return match && reason!.startsWith(from, match[0].length) ? { reason: match[0] + to + reason!.slice(match[0].length + from.length) } : {};
+}
+
 export function pauseRunByPerson(ctx: Ctx, id: string, expectRev: number): RunRow {
   const db = workflowDatabase(ctx);
   let root: RunRow;
@@ -183,7 +190,7 @@ export function pauseRunByPerson(ctx: Ctx, id: string, expectRev: number): RunRo
     // Idempotent converge: already person-paused roots skip the expect_rev write.
     root = current.pausedReason === "person"
       ? current
-      : updateRun(ctx, id, expectRev, { pausedReason: "person" });
+      : updateRun(ctx, id, expectRev, { pausedReason: "person", ...retryWhilePaused(current.reason, true) });
     for (const childId of liveDescendantIds(ctx, id)) {
       try {
         patchChildPersonPause(ctx, childId, { pausedReason: "person" });
@@ -221,7 +228,7 @@ export function resumeRunByPerson(
     // Idempotent converge: already-cleared person pause finishes children without
     // requiring a fresh expect_rev write on the root.
     const cleared = current.pausedReason === "person"
-      ? updateRun(ctx, id, expectRev, { pausedReason: null })
+      ? updateRun(ctx, id, expectRev, { pausedReason: null, ...retryWhilePaused(current.reason, false) })
       : current;
     root = syncRunPacingPause(ctx, cleared, mode);
     for (const childId of liveDescendantIds(ctx, id)) {

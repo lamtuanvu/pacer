@@ -1440,7 +1440,10 @@ export async function settleTurn(ctx: Ctx, turnId: string, outcome: TurnOutcome)
     });
   }
 
-  releaseWakeups(ctx, turnId);
+  const answeredDeadline = outcome.outcome === "failed" && outcome.reason === "deadline" && !!turn.taskId
+    && readTask(ctx, turn.taskId)?.interactive === true && turnWasAnswered(ctx, turn);
+  // A counted failure retries on the engine's schedule, which a person pause holds.
+  releaseWakeups(ctx, turnId, { retry: !endedRun && !answeredDeadline && outcome.countFailure !== false });
   // Defensive: never count failures / patch / raise attention on an already-ended run.
   if (endedRun) {
     patchRunBestEffort(ctx, turn.runId, {
@@ -1459,8 +1462,7 @@ export async function settleTurn(ctx: Ctx, turnId: string, outcome: TurnOutcome)
 
   // An interactive turn that reaches its deadline after the person answered it is not a
   // planner failure: an answer still owed starts a new turn at once.
-  if (outcome.outcome === "failed" && outcome.reason === "deadline" && turn.taskId
-    && readTask(ctx, turn.taskId)?.interactive === true && turnWasAnswered(ctx, turn)) {
+  if (answeredDeadline) {
     patchRunBestEffort(ctx, turn.runId, { orchestratorState: "idle", nextWakeAt: null, reason: null });
     return updateTurn(ctx, turnId, {
       status: "stopped", endedAt: ctx.now, reason: "deadline after an answer",

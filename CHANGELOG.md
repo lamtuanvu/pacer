@@ -7,6 +7,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 ### Fixed
 
 - Interactive Codex sessions start again with Codex 0.175: pacer no longer passes the `PostToolUseFailure` hook, which that Codex rejects as an unknown configuration field, so Build's brainstorm planner and every other interactive Codex turn no longer fail at once.
+- Pausing a run now holds a planner retry that was already scheduled, also when the person's own action started the failed turn; the run reads "planner failed 1×, paused" until it is resumed.
 - An interactive agent that exits with an error before reporting now records its own error line (`Last error: …`) in the task report, and a failed planner turn shows it on the run ("planner failed 1×, retrying: Error: …") instead of only the count.
 
 ## [0.26.0] - 2026-12-10

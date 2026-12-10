@@ -178,9 +178,10 @@ export function claimWakeups(ctx: Ctx, runId: string, turnId: string): Wakeup[] 
 }
 
 /** Returns claimed-but-not-done wake-ups to the open pool (turn failure / release). */
-export function releaseWakeups(ctx: Ctx, turnId: string): void {
+export function releaseWakeups(ctx: Ctx, turnId: string, opts: { retry?: boolean } = {}): void {
+  // A retry after a failed turn is the engine's, not the person's: it must not pass a person pause.
   workflowDatabase(ctx).query(
-    "UPDATE workflow_wakeups SET turn_id = NULL WHERE turn_id = ? AND done_at IS NULL",
+    `UPDATE workflow_wakeups SET turn_id = NULL${opts.retry ? ", by_person = 0" : ""} WHERE turn_id = ? AND done_at IS NULL`,
   ).run(turnId);
 }
 
