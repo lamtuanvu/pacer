@@ -44,7 +44,7 @@ Removed: `pacer-core-*`, `pacer-assistant-pacer-*`, and any reference to them in
 
 URL layout is unchanged: `https://github.com/<repo>/releases/download/v<version>/<file>`, or `<base>/<version>/<file>` when `PACER_RELEASE_BASE` or `--base` is set. The stable feed stays `releases/latest/download/latest.json`; the nightly feed stays on the `desktop-updates` branch.
 
-macOS CLI assets are signed before they are hashed, so the hash is of the shipped bytes. Whether the public macOS CLI asset is Developer ID signed and notarised is decided in S8.3; this design only requires that signing happens before `manifest.json` and `SHA256SUMS` are written, and that a staged update that already carries a valid Developer ID signature is never re-signed by pacer.
+**Open item for S8.3:** whether the public macOS CLI asset is Developer ID signed and notarised. Install-update spec D3 assumes the identity of the release is stable across updates; if the asset is only ad hoc signed, the code identity changes on every update and macOS may prompt again each time. The maintainer decides at S8.3. macOS CLI assets are signed before they are hashed, so the hash is of the shipped bytes. Whether the public macOS CLI asset is Developer ID signed and notarised is decided in S8.3; this design only requires that signing happens before `manifest.json` and `SHA256SUMS` are written, and that a staged update that already carries a valid Developer ID signature is never re-signed by pacer.
 
 ### 3.2 Build variants
 
@@ -67,13 +67,13 @@ pacer.app/Contents/
   Frameworks/libpacer-native.dylib
 ```
 
-`Resources/pacer-core` is gone. `pacer-release.json` keeps `schema: 1`, `bundleId`, `version`, `arch`, `protocolMajors: [3]`, `admissionProtocol: 1`, `nativeTransportAbi: 1`, `rollbackCompatible: true` (the helper's own recovery of a failed OTA, not a return to a TypeScript release). It drops `cliLayout: "paired"`; an absent `cliLayout` means a single CLI.
+`Resources/pacer-core` is gone. `pacer-release.json` keeps `schema: 1`, `bundleId`, `version`, `arch`, `protocolMajors: [3]`, `admissionProtocol: 1`, `nativeTransportAbi: 1`, `rollbackCompatible: true` (the helper's own recovery of a failed OTA, not a return to a TypeScript release), and `fixture: false` (written at signing; the shipped `PackageMetadata` has no default for it, so omitting it makes every OTA package invalid). It drops `cliLayout: "paired"`; an absent `cliLayout` means a single CLI. `pairManifestVersion` and `pacer-pair-manifest.json` are absent.
 
 Findings from the desktop source that bound this layout:
 
 - `packaging.rs` and the OTA package check in `ota/updater.rs` treat a missing `cliLayout` as the legacy single-CLI layout and require `pacer-core` only when it is `paired`. A bundle without the file and without the key already passes those checks. `ota/platform.rs` verifies `pacer-core` only for `paired`.
 - `ota/updater.rs` requires the feed entry to have `protocolMajors == [3]` and `admissionProtocol == 1`. Both stay.
-- `ota/helper_parent.rs` proves the helper's parent chain as a Rust front process whose child is a Bun core (`core.executable == Resources/pacer-core`). That proof belongs to the paired layout and must change for a single process. This is the desktop-side change of S8.4. It is exercised by the new helper only after the first one-binary app is installed; the shipped helper that performs the swap still sees a paired old service.
+- `ota/helper_parent.rs` proves a paired Rust front and Bun core chain, but only when the helper's parent is not the process the bootstrap names as `service`. A service that spawns the helper itself, names itself as `service`, runs `Contents/Resources/pacer` and is signed `dev.pacer.cli` with the Team skips that proof (`ota/helper.rs`). The shipped helper's checks of the new app (`platform.rs`, `updater.rs`) also accept a single CLI. Those constraints are requirements of S4.12; S8.4 only removes the dead paired code.
 - The Rust service references `pacer-core` in `crates/server/src/serve/native_bundle.rs` (`owner.executable.with_file_name("pacer-core")`); S8.1 removes it.
 
 ## 4. `manifest.json`
@@ -121,12 +121,12 @@ Threat: the release host, a mirror, or the network path serves a modified binary
 Design:
 
 - `SHA256SUMS.sig` is a detached Ed25519 signature of the exact bytes of `SHA256SUMS`, in the minisign format that the desktop feed already uses (verification code and the `minisign-verify` dependency exist in the desktop tree and in `scripts/release/desktop-feed.ts`).
-- The signature's trusted comment is `pacer-release <version>`. The verifier requires it to equal the manifest's version, so an older signed `SHA256SUMS` cannot be replayed for a newer version.
-- A key dedicated to CLI releases, held as a protected secret of the release environment (`PACER_RELEASE_SIGNING_KEY` and password), separate from the desktop updater key so one compromise does not give both. The public key is compiled into the binary. The binary carries up to two public keys (current and next); `signature.keyId` selects one; rotation ships the next key one release before it is used.
+- The signature's trusted comment is `pacer-release <version> <channel>`. The verifier requires exact whole-line equality with the manifest's version and the channel being updated, so an older signed `SHA256SUMS` cannot be replayed and a signed nightly cannot be served to a stable user. A prerelease on the stable channel is refused unless `--to` names it.
+- A key dedicated to CLI releases, held as a protected secret of the release environment (`PACER_RELEASE_SIGNING_KEY` and password), separate from the desktop updater key so one compromise does not give both. The public key is compiled into the binary. The binary carries up to two public keys (current and next); the key number inside the minisign signature selects one. `signature.file` and `signature.keyId` in the manifest are advisory: the client always fetches `SHA256SUMS.sig` and refuses when the two key ids disagree. Only prehashed `ED` signatures are accepted; `SHA256SUMS` is parsed only from verified bytes and a duplicate file line is refused. Rotation ships the next key at least one release, and until a stated share of releases, before it signs. A client more than one rotation behind holds neither key; it fails closed and the message names `install.sh` as the recovery. Revocation of a compromised current key: a release signed by the next key that ships a new pair; clients that have not updated still trust the old key, and this is accepted.
 - Order in the release workflow: build, write the manifest, append the Linux desktop package hashes to `SHA256SUMS`, then sign, then publish. A signature over an earlier `SHA256SUMS` is a build failure.
 - Verification in `update.apply` (S4.7): signature, then manifest and `SHA256SUMS` agreement, then download size and hash, then the staged `--version`. Any failure changes nothing.
-- Not signed: `latest.json` and `cli-nightly.json`. A feed that lies can offer only a release that is genuinely signed, and an automatic update goes only to a version newer than the installed one. An explicit `--to` older version is allowed and is the user's choice.
-- `install.sh` stays hash-only because the binary that would verify a signature is the thing being downloaded. It prints a note, and the first `pacer update` verifies signatures. Documented in `docs/distribution.md` by S4.16.
+- Not signed: `latest.json` and `cli-nightly.json`. A feed can hide an update (a freeze); that is accepted. A feed that lies can offer only a release that is genuinely signed, and an automatic update goes only to a version newer than the installed one. An explicit `--to` older version is allowed and is the user's choice.
+- The first hop is not covered: the last TypeScript updater and every `install.sh` install check hashes from the same origin only, so only Rust-to-Rust updates have signature protection. `install.sh` stays hash-only because the binary that would verify a signature is the thing being downloaded. It prints a note, and the first `pacer update` verifies signatures. Documented in `docs/distribution.md` by S4.16.
 - Test builds (cargo feature `test-seams`) accept a test public key. A release build contains no test key and no way to select one.
 
 ## 6. Consumers
@@ -170,8 +170,8 @@ A release is publishable only if a verification script (S8.3), run on the built 
 
 ## 9. Not verified, risks
 
-- **Old helper, new service.** The shipped helper performs the swap from a paired old app. It accepts a bundle without `cliLayout` (`updater.rs`). It is not verified whether it then requires a paired Rust-front/core process proof from the new service before it commits. If it does, the first one-binary app cannot be installed by OTA with the unchanged helper. This is checked first in S4.17 with the live OTA fixture and the helper version actually shipped. The outcomes are a maintainer decision, not a design choice: ship one more TypeScript-paired release (contradicts B16), change nothing and document a manual app install for that one release, or add a compatibility proof on the new side.
-- **Local re-signing by the old updater** (section 4.1): unverified on macOS 27 and later.
+- **Old helper, new service.** Read from the shipped helper's source (unchanged from v0.22.0): it accepts a single-CLI bundle and skips the paired parent proof when the service spawns it. The unread part is the wire frames (`ota/wire.rs`) and any post-commit readiness step it runs against the new service. S4.17 scenario 6 confirms it with a helper built from the shipped tag's source with the `ota-fixture` feature; the production signed helper on a signed app stays UNVERIFIED until S8.9. No maintainer decision is needed on this path.
+- **Local re-signing by the old updater** (section 4.1): determined from the code. With the identity `pacer local code signing` present it replaces the signature; without it the file stays as downloaded. The first Rust start must not depend on either (S4.17 scenario 5).
 - **Quarantine** on a replaced binary (open defect 1198) needs a scenario in S4.7.
-- Whether the public macOS CLI asset is notarised is left to S8.3.
+- Whether the public macOS CLI asset is notarised is the open item under section 3.1 (S8.3).
 - Wire details of `ota/wire.rs` and the readiness proofs after install were not read.

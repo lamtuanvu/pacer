@@ -12,7 +12,7 @@ Method rules (amendment 0.30.0, proposed): spec first, black-box acceptance with
 
 The desktop app (`desktop/src-tauri`, about 54,000 lines, including about 25,000 in its update code) is not rewritten. The service keeps the files and frames it reads (section 4). The desktop's own packaging changes at cutover (S8.4), described in the one-binary spec.
 
-Out of scope: planner adapter implementations are in scope here (S4.4); the trait is defined by step 2. The remote host and session operations (S5), `doctor.fix.delegate` (S1), the release pipeline scripts (S8, and S4.D for the layout), the host-app panel (retired).
+Planner adapter implementations are in scope here (S4.4); the trait is defined by step 2. Out of scope: the remote host and session operations (S5), `doctor.fix.delegate` (S1), the release pipeline scripts (S8, and S4.D for the layout), the host-app panel (retired).
 
 ## 2. Decisions
 
@@ -25,7 +25,7 @@ Accepted by the maintainer on 2026-12-09 as recommended. Numbers are those of th
 | B7 | Running work does not block a desktop update. Only new launches are blocked; running agents continue across the restart | Section 5.2. The effect of replacing a signed bundle under running processes on macOS is UNVERIFIED |
 | B13 | Signed checksums for self-update, verified in the binary | Section 5.1; the signing scheme is in the one-binary spec |
 | B14 | No bootstrap path for services older than the last paired release; one documented manual update | Section 8 (D6); S4.17 |
-| B16 | No final paired TypeScript release before cutover | The upgrade starts from the last released TypeScript pair (the bridge release). S4.17 |
+| B16 | No final paired TypeScript release before cutover | The upgrade starts from the last released TypeScript pair (v0.22.0 at the time of writing, the newest tag; the S4.17 fixture records the exact tag). S4.17 |
 | B18 | Operations retired from the client protocol: `desktop.reconcile.*`, `apps.*` (A2 retires the panel) | They answer a fixed refusal (section 3) |
 | B19 | A leftover `pacer-core` after upgrade is deleted on first start, logged once | S4.17 |
 | A2 | Orca panel and `apps.*` retired | No S4.15 |
@@ -63,7 +63,7 @@ The desktop app and its update helper are fixed. The service honours exactly the
 | Surface | What the service must keep |
 |---|---|
 | HTTP operations the desktop calls | `client.register`, `client.heartbeat`, `desktop.capture.register|claim|complete`, `desktop.log`, `service.handover {wait_s}` |
-| CLI verbs it runs | `service restart`, `service install`, `serve`, `open --print`, `--version`; it sets `PACER_BIN`, `PACER_HOME`, `PATH`. `--pacer-identity` stays (release signing and desktop binaries use it) |
+| CLI verbs it runs | `service restart`, `service install`, `serve`, `open --print`, `--version`; it sets `PACER_BIN`, `PACER_HOME`, `PATH`. `--pacer-identity` stays with its exact JSON shape (`fixture`, `role`, `version`, `arch`, `bundleId`, `otaMode`, `appleTeamId`, `signingCertSha1`), which `desktop-sign.ts` reads |
 | Files it reads or writes | `$PACER_HOME/owner.json` (`{schema:1, owner, executable, at}`, `at` integer seconds, 0600); `desktop-updates/admission.sqlite` (0600, link count 1, no symlinks, read-only snapshot by the helper); `desktop-updates/<installation>.json` (revision compare-and-swap, request receipts); `desktop-updates/native/` (written by the helper, read by the service); the `pacer` command link and `pacer.pre-app-<stamp>` backups; the service registration (the desktop also runs `launchctl` itself) |
 | Native control socket | `/private/tmp/pacer-native-<uid>/<hash>.sock`: the hello, registered and prepared frames. The listener, peer proof and fd passing already exist in `crates/server/src/serve/native_*.rs` |
 | Bundle layout | `Contents/Resources/pacer`, `pacer-update-helper`, `pacer-release.json`. `pacer-core` disappears at one binary; the desktop's checks of that file and of `cliLayout: "paired"` change in S8.4 |
@@ -84,12 +84,12 @@ Check (`update.check`, `pacer update --check`):
 Apply (`update.apply` job, `pacer update [--check] [--to] [--base] [--no-restart] [--no-reinstall]`), steps Download, Verify, Replace, Refresh integrations, Restart:
 
 1. Fetch `manifest.json`, `SHA256SUMS` and `SHA256SUMS.sig`. Verify the detached Ed25519 signature of `SHA256SUMS` against a key compiled into the binary (B13); then require the manifest and `SHA256SUMS` to agree; then download the one binary and verify its hash and size. Any failure changes nothing. Signature scheme and key handling: one-binary spec, section 6.
-2. Stage next to the real target, fsync, run `<staged> --version` and require the expected version, keep `<target>.bak` (hard link, else copy), rename over. A running process keeps its inode. A staged binary that is already Developer ID signed is never re-signed.
+2. Stage next to the real target, fsync, run `<staged> --version` and require the expected version, keep `<target>.bak` (hard link, else copy), rename over. A running process keeps its inode. Rust never re-signs a staged binary (D3).
 3. Stamp `setup-health.required`, run `<new> integrations refresh --json`, then restart the service around running work.
 4. The swap runs in a short-lived detached `pacer _update-apply` child, so a service restart during `update.apply` does not kill the job. Progress goes to the job store; a client sees the final state after reconnect.
 5. Quarantine: after the swap, clear the `com.apple.quarantine` attribute on the replaced file or show it is not set (open defect 1198).
 
-Trust note: the signature covers the checksum file, so a compromised release host cannot serve a modified binary. `install.sh` stays hash-only (section 6, S4.16) and says so.
+Trust note: the signature covers the checksum file, so a compromised release host cannot serve a modified binary to a Rust-to-Rust update. It does not protect the first hop: the last TypeScript updater and every `install.sh` install check hashes from the same origin only. The channel is bound too: the trusted comment is `pacer-release <version> <channel>`, and a prerelease is refused on the stable channel unless `--to` names it. Feeds are unsigned, so a feed that hides an update (a freeze) is accepted. `install.sh` stays hash-only (section 6, S4.16) and says so.
 
 ### 5.2 Desktop update, running work and admission (S4.10 to S4.13)
 
@@ -97,7 +97,7 @@ Trust note: the signature covers the checksum file, so a compromised release hos
 - A reservation blocks **new** launches and waits, up to a bound, for launches already in flight to finish or expire. It does not wait for running agents (B7): they run in `_attempt` wrappers that outlive a service restart and re-attach (S1.10).
 - A crashed lease holder is reclaimed after a stated condition. A service crash during `waiting` or `installing` recovers the update record to a defined phase and never leaves a reservation held.
 - Update state machine: phases and revision compare-and-swap in `desktop-updates/<installation>.json`; a restart request names the displayed version and revision, replays are idempotent, and permission expires with the verified desktop session. The service never replaces the app itself; the helper does, after the service authorises it over the native channel.
-- Native channel (service side): peer uid, code requirement pinned to the Developer ID Team, process incarnation; fixture mode only behind the cargo feature `ota-fixture`, never in a release build.
+- Native channel (service side): peer uid, code requirement pinned to the Developer ID Team, process incarnation; fixture mode only behind the cargo feature `ota-fixture`, never in a build without it. The helper is spawned by the service process itself, so its `getppid()` equals the `bootstrap.service.pid` the service wrote, `bootstrap.executable` is the canonical `Contents/Resources/pacer`, and that CLI is signed with identifier `dev.pacer.cli` and the Team. With those three, the shipped helper skips its paired front-and-core parent proof and accepts a single process (read in `ota/helper.rs` and `helper_parent.rs`; the current broker already behaves this way).
 - Adoption: one transaction that moves the registration to the bundle's CLI: confirmation names both executables, no launch in flight, write the new registration, swap the job, prove health and process identity, restore the old registration on failure. Takeover reclaim (ADR 0011) is the same transaction with a different precondition.
 - `service.handover` no longer moves running work. It returns zero moved and counts runners started by older code that finish where they are.
 
@@ -106,6 +106,7 @@ UNVERIFIED (B7): whether replacing a signed app bundle leaves already-running ag
 ### 5.3 Service registration (S4.0, S4.1)
 
 - A launchd plist (`com.pacer.serve`, `RunAtLoad`, `KeepAlive`, log to `$PACER_HOME/logs/serve.log`) or a systemd user unit (`pacer-serve.service`, `Restart=always`), with `HOME`, `PATH`, `PACER_HOME`, `PACER_PORT`. `PATH` is built from detected agent CLIs plus the install directory; the fixed tool list is dropped.
+- Restarting the service must not kill running agents or the update child (B7, section 5.1 step 4). The systemd unit sets `KillMode=process` (the default `control-group` would kill every process in the cgroup, and `setsid` does not escape a cgroup). The plist sets `ProcessType=Standard` (a `Background` job, which the old updater wrote, is throttled) and `AbandonProcessGroup`. `_attempt` wrappers and `_update-apply` start their own session and leave the job's process group.
 - Install is a transaction: probe the existing job; refuse if another home or port owns it unless `--replace`; back up; write; activate; wait up to 10 s for "running and healthy"; on any failure restore the old file and the old job.
 - Uninstall refuses a file without the pacer marker. Install refuses a development or worktree binary.
 - When the service asks to reinstall its own registration it cannot boot itself out. It re-executes its binary as `pacer _service-reload` instead of running `/bin/sh -c`.
@@ -150,7 +151,7 @@ Sensitive code: service registration, launchd and systemd calls, replacing the r
 
 Spawn sites: `launchctl`, `systemctl --user`, the reload re-exec, `<new> --version`, `<new> integrations refresh`, `git` for the scratch repo (with `core.hooksPath=/dev/null`), agent CLI calls (`claude mcp add|remove`, `--version`, `--help`), `lms ls`. Argv only; fixed timeouts (SEC-5).
 
-How every path avoids the real install (AGENTS.md rule): `InstallRoots` resolved once from the environment; a Rust real-install guard (twin of `scripts/lib/real-install-guard.ts`) refuses real roots and the label `com.pacer.serve` unless `PACER_ALLOW_REAL_INSTALL=1`, walking symlinks and dangling links and ignoring case on macOS, and refuses when the running executable is under a worktree or `target/`. Tests use `HOME` and `PACER_HOME` in a temp directory, `PACER_INSTALL_DIR`, the `Fake` service manager, stub agent CLIs on `PATH`, feeds from `file://` or `127.0.0.1`, and the fixture bundle `dev.pacer.desktop.fixture`. Seams are compile-time features (`test-seams`, `ota-fixture`), never environment switches in a release build. A real-launchd scenario runs only on macOS live runs, with a unique label and a drop guard that boots the job out.
+How every path avoids the real install (AGENTS.md rule): `InstallRoots` resolved once from the environment; a Rust real-install guard (twin of `scripts/lib/real-install-guard.ts`) refuses real roots and the label `com.pacer.serve` unless `PACER_ALLOW_REAL_INSTALL=1`, walking symlinks and dangling links and ignoring case on macOS, and refuses when the running executable is under a worktree or `target/`. Tests use `HOME` and `PACER_HOME` in a temp directory, `PACER_INSTALL_DIR`, the `Fake` service manager, stub agent CLIs on `PATH`, feeds from `file://` or `127.0.0.1`, and the fixture bundle `dev.pacer.desktop.fixture`. Nothing here touches the login Keychain: replays of the old TypeScript updater run on Linux only, and macOS code-signing fixtures use a temporary keychain passed explicitly to `codesign`. Seams are compile-time features (`test-seams`, `ota-fixture`), never environment switches in a release build. A real-launchd scenario runs only on macOS live runs, with a unique label and a drop guard that boots the job out.
 
 ## 8. Drop list
 
@@ -160,7 +161,7 @@ None removes a SEC-* or API-5 control.
 |---|---|---|
 | D1 | `desktop.reconcile.*` (stubs saying "unavailable") | Refusal (B18) |
 | D2 | Pause and force fallback for desktop updates | None; already withdrawn |
-| D3 | Local self-signed identity and re-signing of a staged update | None; releases are Developer ID signed |
+| D3 | Local self-signed identity and re-signing of a staged update | Users who have the local identity move from a local-certificate code identity to the release's; macOS may ask again for removable-volume access once. The macOS CLI asset signing is settled in S8.3 (open item in the one-binary spec) |
 | D4 | Retired Orca plugin undo, the legacy guard-script check | Doctor no longer reports them |
 | D5 | `/v2` setup mapping | None |
 | D6 | Legacy bootstrap of services older than the last paired release; paired-bootstrap shim | Those users update once by hand (B14); the manual steps are in the release notes of the first Rust-only release |
@@ -202,7 +203,7 @@ Sizes are agent-days; tier is builder / reviewer (m medium, L largest). Total 63
 
 ### S4.0
 1. Given a temp `HOME` and `PACER_HOME`, when any mutating call targets `~/.local/bin/pacer`, `/Applications/pacer.app`, `~/.pacer` or label `com.pacer.serve` through a symlink, a dangling symlink or different case, then it exits non-zero naming the rule and writes nothing.
-2. Given a release build and `PACER_TEST_SERVICE_ROOT` set, then it is ignored (the Fake is not compiled in).
+2. Given a build without the `test-seams` feature and `PACER_TEST_SERVICE_ROOT` set, then it is ignored (the Fake is not compiled in).
 3. Given plist input containing `& < > " '` or a unit value with `%`, `$`, newline, then the rendered file parses back to the same argv.
 4. Given any of the 8 retired operations, then each answers the fixed refusal.
 
@@ -220,7 +221,8 @@ Sizes are agent-days; tier is builder / reviewer (m medium, L largest). Total 63
 4. Given a file without the pacer marker, when uninstall runs, then it refuses.
 5. Given a binary under `target/` or a worktree, when install runs without `PACER_BIN`, then it refuses.
 6. Given install requested through the operation from inside the running service, then the reply returns, the service restarts under the new registration and status is healthy.
-7. Live on macOS with a unique label: bootstrap, status, restart and bootout work, and the drop guard removes the job even if the test panics.
+7. Given a Linux user unit with a unique name and a detached child running, when the unit restarts, then the child survives (`KillMode=process`).
+8. Live on macOS with a unique label: bootstrap, status, restart and bootout work, and the drop guard removes the job even if the test panics.
 
 ### S4.3
 1. Given a temp `HOME` with a Claude settings file holding user hooks, when preview then connect with the preview revision run, then only pacer's entries change and the user's entries are byte-identical.
@@ -259,6 +261,8 @@ Sizes are agent-days; tier is builder / reviewer (m medium, L largest). Total 63
 6. Given running attempts, when the service restarts after update, then they keep running and re-attach.
 7. Given owner `desktop`, a Homebrew or npm install, or a delegated-task caller, then refused with the stated message.
 8. Given the replaced file carries a quarantine attribute, then it is cleared.
+9. Given a build without `test-seams`, when `SHA256SUMS.sig` was made with the test key, then it is rejected. A trusted comment with another version or channel is rejected; a prerelease offered on the stable channel is refused without `--to`.
+10. Given `pacer update --to` a TypeScript-era version that has no `.sig`, then it fails (intended: no rollback).
 
 ### S4.9
 1. Given a healthy sandbox, then `doctor.run` returns ok with no warnings and stores the report.
@@ -278,14 +282,17 @@ Sizes are agent-days; tier is builder / reviewer (m medium, L largest). Total 63
 2. Given a launch that began before the reservation, then the reservation waits for its lease to finish or expire.
 3. Given a holder killed with SIGKILL, then the stale lease is reclaimed after the stated condition and the table passes the helper's snapshot checks (0600, link count 1).
 4. Given running wrappers and a service restart, then `service.work` lists them with versions and `service.handover` returns zero moved without error.
-5. Given a TypeScript-written `admission.sqlite` fixture, then Rust reads it, and the desktop helper's reader test accepts a Rust-written file.
+5. Given a running `_attempt` wrapper whose executable path no longer exists after a bundle swap, when the service restarts, then it still re-attaches; no path or identity check on the service side refuses it.
+6. Given the old updater's restart, then `/health` (header `X-Pacer: 1`, body `{ok, pid}` with the manager's pid), `version.get` (`{pacer}`, Bearer token) and `service.handover {wait_s:60}` (`{pacer, tasks, sessions, handed_over, kept_on_previous_runner, summary, deferred?}`) answer in those shapes.
+7. Given a TypeScript-written `admission.sqlite` fixture, then Rust reads it, and the desktop helper's reader test accepts a Rust-written file.
 
 ### S4.12
 1. Given a peer with the wrong code requirement, wrong uid or a reused pid, then the hello is refused and logged once per reason per 5 minutes.
 2. Given a helper stub replaying the frames of one successful and one failed update, then the service records `committed` and `rolled back`.
 3. Given the helper closes the socket mid-handshake, then no reservation stays held.
-4. Given a release build, then no fixture lease or self-test command exists.
-5. Live: the OTA fixture modes of the live harness pass against the Rust service in a sandbox.
+4. Given a build without the `ota-fixture` feature, then no fixture lease or self-test command exists.
+5. Given a helper stub spawned by the service, then its `getppid()` equals the `bootstrap.service.pid` the service wrote, and `bootstrap.executable` is the canonical `Contents/Resources/pacer`.
+6. Live: the OTA fixture modes of the live harness pass against the Rust service in a sandbox.
 
 ### S4.11
 1. Given a registered installation fixture and a feed with a newer version, when `check`, `download` and `restart` with the displayed revision run, then the record moves through the documented phases and the helper stub receives the install authorisation.
@@ -312,12 +319,14 @@ Given a registered worker with two windows, when `request`, `claim`, upload and 
 4. Given a leftover `pacer-core`, then the installer leaves it and nothing executes it.
 
 ### S4.17
-1. Given a temp install built from a recorded fixture of the last TypeScript release layout, when the old `pacer update` runs against a feed carrying the first Rust-only build, then the binary is replaced, the service restarts under the Fake manager and status is healthy.
+The fixture records the exact last TypeScript tag (v0.22.0 today). The oldest desktop helper still offered the update is covered as well as the newest.
+1. On Linux only: given a temp install built from the recorded fixture, when the old `pacer update` runs against a feed carrying the first Rust-only build, then the binary is replaced, the service restarts under the Fake manager and status is healthy. It is not run on a developer's Mac: the old updater calls `/usr/bin/security` and `codesign` by absolute path and would use the login Keychain's `pacer local code signing` identity if present.
 2. Given leftover `pacer-core` and TypeScript state files, then the Rust binary deletes `pacer-core` on first start, logs it once, never executes it and loses no data (B19).
-3. Given a desktop install with `owner.json` `desktop`, then the CLI defers and the desktop OTA fixture upgrade completes.
-4. Live on macOS and Linux with sandbox homes only: no real launchd label, no real install path.
-5. Given a macOS fixture where the old updater re-signs the staged binary with a local identity, and one where it does not, then the first Rust start works with either signature.
-6. Given the live OTA fixture with the desktop helper version actually shipped, when it swaps a paired old app for the first one-binary app, then the update commits. If it does not, the piece stops and reports the maintainer decision named in the one-binary spec, section 9.
+3. Given a task still running under a TypeScript `_run` runner at upgrade time, then it finishes and its result is recorded, or it is marked interrupted; `pacer-core` is not deleted while such a runner holds it.
+4. Given a desktop install with `owner.json` `desktop`, then the CLI defers and the desktop OTA fixture upgrade completes.
+5. Given a macOS fixture binary re-signed with `codesign` and an identity in a temporary keychain passed explicitly with `--keychain`, and one signed otherwise, then the first Rust start works with either signature. The login Keychain is never touched and the old updater is not run for this.
+6. Given the live OTA fixture with a helper built from the source of the shipped tag with the `ota-fixture` feature, when it swaps a paired old app for the first one-binary app, then the update commits. The production signed helper cannot drive the fixture bundle; its behaviour on a signed app stays UNVERIFIED until S8.9. Wire frames (`ota/wire.rs`) and any post-commit readiness step are the unread part.
+7. Live on macOS and Linux with sandbox homes only: no real launchd label, no real install path.
 
 ### S4.18
 Every scenario above passes with `PACER_CORE=off`; the per-area gate shows zero `stays_forwarded`, `proxy_forward`, `core_bridge_sync` and `exec_core` for the 40 operations; `src/update`, `src/install` (this area's part), `src/service`, `src/setup`, `src/desktop`, `src/apps` and `src/onboarding` are deleted or hold only records for other areas; the docs (`docs/install.md`, `docs/distribution.md`, `docs/desktop-updates.md`, ADR 0021 status) are updated; live validation (CT-11) evidence is recorded and unverified surfaces are named (the signed-bundle behaviour of B7 and the signed-desktop checks of issue 681).

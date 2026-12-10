@@ -46,7 +46,7 @@ All accepted by the maintainer on 2026-12-09 as recommended. Numbers are those o
 
 ## 3. Operations (30)
 
-Every operation answers natively with the core off. "Piece" is where it becomes fully Rust. Today 18 are selective (Rust answers some inputs), 7 native only through a Core snapshot, 1 pure native, 1 a native refusal, 4 forwarded.
+Every operation answers natively with the core off. "Piece" is where it becomes fully Rust. Today most are selective (Rust answers some inputs) or native only through a Core snapshot; four are forwarded outright.
 
 | Operation | What it does | Piece |
 |---|---|---|
