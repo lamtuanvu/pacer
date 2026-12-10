@@ -45,7 +45,11 @@ fn recording_tool(dir: &Path) -> (PathBuf, PathBuf) {
 #[test]
 fn without_the_test_seams_feature_the_service_root_variable_is_ignored() {
     let dir = tempfile::tempdir().unwrap();
-    let manager = service_manager(guard(dir.path()), &env(dir.path()));
+    let manager = service_manager(
+        crate::gate::test_permit(),
+        guard(dir.path()),
+        &env(dir.path()),
+    );
     assert_ne!(manager.kind(), "fake");
     assert!(!dir.path().join("jobs").exists());
 }
@@ -55,15 +59,28 @@ fn without_the_test_seams_feature_the_service_root_variable_is_ignored() {
 fn with_the_feature_the_variable_selects_the_fake_and_its_absence_does_not() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(
-        service_manager(guard(dir.path()), &env(dir.path())).kind(),
+        service_manager(
+            crate::gate::test_permit(),
+            guard(dir.path()),
+            &env(dir.path())
+        )
+        .kind(),
         "fake"
     );
     assert_ne!(
-        service_manager(guard(dir.path()), &HashMap::new()).kind(),
+        service_manager(
+            crate::gate::test_permit(),
+            guard(dir.path()),
+            &HashMap::new()
+        )
+        .kind(),
         "fake"
     );
     let empty = HashMap::from([(TEST_SERVICE_ROOT_ENV.to_owned(), String::new())]);
-    assert_ne!(service_manager(guard(dir.path()), &empty).kind(), "fake");
+    assert_ne!(
+        service_manager(crate::gate::test_permit(), guard(dir.path()), &empty).kind(),
+        "fake"
+    );
 }
 
 #[cfg(feature = "test-seams")]
@@ -147,8 +164,9 @@ fn launchd_and_systemd_refuse_the_real_label_before_running_anything() {
     let (tool, log) = recording_tool(dir.path());
     let file = dir.path().join("job");
     fs::write(&file, "x").unwrap();
-    let launchd = Launchd::new(guard(&account)).with_program(tool.clone());
-    let systemd = SystemdUser::new(guard(&account)).with_program(tool);
+    let launchd =
+        Launchd::new(crate::gate::test_permit(), guard(&account)).with_program(tool.clone());
+    let systemd = SystemdUser::new(crate::gate::test_permit(), guard(&account)).with_program(tool);
     let managers: [&dyn ServiceManager; 2] = [&launchd, &systemd];
     for manager in managers {
         for label in ["com.pacer.serve", "pacer-serve.service"] {
@@ -179,7 +197,11 @@ fn launchd_runs_launchctl_with_the_gui_domain_for_a_test_label() {
     let (tool, log) = recording_tool(dir.path());
     let file = dir.path().join("job.plist");
     fs::write(&file, plist_for(&test_label("t5"))).unwrap();
-    let launchd = Launchd::new(guard(&dir.path().join("account"))).with_program(tool);
+    let launchd = Launchd::new(
+        crate::gate::test_permit(),
+        guard(&dir.path().join("account")),
+    )
+    .with_program(tool);
     let label = test_label("t5");
     launchd.bootstrap(&label, &file).unwrap();
     launchd.restart(&label).unwrap();
@@ -202,16 +224,71 @@ fn systemd_enables_the_unit_for_a_test_label() {
     let (tool, log) = recording_tool(dir.path());
     let file = dir.path().join("u.service");
     fs::write(&file, unit_for("pacer-test-t6")).unwrap();
-    let systemd = SystemdUser::new(guard(&dir.path().join("account"))).with_program(tool);
+    // `show` answers with the file the manager loaded.
+    fs::write(
+        &tool,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$2\" in show) echo 'FragmentPath={}'; echo 'DropInPaths=';; esac\n",
+            log.display(),
+            file.display()
+        ),
+    )
+    .unwrap();
+    let systemd = SystemdUser::new(
+        crate::gate::test_permit(),
+        guard(&dir.path().join("account")),
+    )
+    .with_program(tool);
     systemd.bootstrap("pacer-test-t6", &file).unwrap();
     let calls = fs::read_to_string(log).unwrap();
     assert_eq!(
         calls.lines().collect::<Vec<_>>(),
         [
             "--user daemon-reload",
+            "--user show pacer-test-t6.service --property=FragmentPath,DropInPaths",
             "--user enable --now pacer-test-t6.service"
         ]
     );
+}
+
+/// The unit the manager would load is not the file checked (another search-path entry), or has
+/// a drop-in that can override its command: nothing is enabled.
+#[test]
+fn systemd_refuses_a_unit_loaded_from_elsewhere_or_with_a_drop_in() {
+    for (fragment, drop_in) in [
+        ("/etc/systemd/user/pacer-test-t7.service", ""),
+        ("SELF", "/x/override.conf"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (tool, log) = recording_tool(dir.path());
+        let file = dir.path().join("u.service");
+        fs::write(&file, unit_for("pacer-test-t7")).unwrap();
+        let fragment = if fragment == "SELF" {
+            file.display().to_string()
+        } else {
+            fragment.to_owned()
+        };
+        fs::write(
+            &tool,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$2\" in show) echo 'FragmentPath={fragment}'; echo 'DropInPaths={drop_in}';; esac\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        let systemd = SystemdUser::new(
+            crate::gate::test_permit(),
+            guard(&dir.path().join("account")),
+        )
+        .with_program(tool);
+        let error = systemd.bootstrap("pacer-test-t7", &file).unwrap_err();
+        assert!(
+            error.to_string().contains("refusing pacer-test-t7.service"),
+            "{error}"
+        );
+        let calls = fs::read_to_string(log).unwrap();
+        assert!(!calls.contains("enable"), "{calls}");
+    }
 }
 
 #[test]
@@ -243,8 +320,9 @@ fn a_definition_that_hides_the_real_label_or_real_paths_is_refused_before_any_to
     let account = dir.path().join("account");
     let real = RealInstall::at(&account);
     let (tool, log) = recording_tool(dir.path());
-    let launchd = Launchd::new(guard(&account)).with_program(tool.clone());
-    let systemd = SystemdUser::new(guard(&account)).with_program(tool);
+    let launchd =
+        Launchd::new(crate::gate::test_permit(), guard(&account)).with_program(tool.clone());
+    let systemd = SystemdUser::new(crate::gate::test_permit(), guard(&account)).with_program(tool);
     let label = test_label("t7");
     type Edit = Box<dyn Fn(&mut crate::render::ServiceDef)>;
     let (cli, data, log_file) = (
@@ -333,8 +411,9 @@ fn bootstrap_refused(file_name: &str, text: &str, label: &str) {
     let (tool, log) = recording_tool(dir.path());
     let file = dir.path().join(file_name);
     fs::write(&file, text).unwrap();
-    let launchd = Launchd::new(guard(&account)).with_program(tool.clone());
-    let systemd = SystemdUser::new(guard(&account)).with_program(tool);
+    let launchd =
+        Launchd::new(crate::gate::test_permit(), guard(&account)).with_program(tool.clone());
+    let systemd = SystemdUser::new(crate::gate::test_permit(), guard(&account)).with_program(tool);
     let manager: &dyn ServiceManager = if file_name.ends_with("plist") {
         &launchd
     } else {
@@ -371,7 +450,8 @@ fn a_definition_with_no_data_home_is_refused_because_the_manager_supplies_the_re
     d.env.clear();
     let file = dir.path().join("a.plist");
     fs::write(&file, crate::render::render_plist(&d).unwrap()).unwrap();
-    let unguarded = Launchd::new(Guard::user_verb_unguarded()).with_program(tool);
+    let unguarded =
+        Launchd::new(crate::gate::test_permit(), Guard::user_verb_unguarded()).with_program(tool);
     unguarded.bootstrap(&label, &file).unwrap();
 }
 
@@ -428,10 +508,13 @@ fn a_crafted_file_that_is_not_pacers_exact_rendering_is_refused() {
     let (tool, _) = recording_tool(dir.path());
     let file = dir.path().join("ok.plist");
     fs::write(&file, &good).unwrap();
-    Launchd::new(guard(&dir.path().join("account")))
-        .with_program(tool)
-        .bootstrap(&label, &file)
-        .unwrap();
+    Launchd::new(
+        crate::gate::test_permit(),
+        guard(&dir.path().join("account")),
+    )
+    .with_program(tool)
+    .bootstrap(&label, &file)
+    .unwrap();
 }
 
 #[test]
@@ -522,4 +605,182 @@ fn a_percent_in_the_unit_log_path_is_escaped_and_round_trips() {
     assert!(text.contains("StandardOutput=append:/opt/test/100%%/%%h.log\n"));
     assert!(text.contains("StandardError=append:/opt/test/100%%/%%h.log\n"));
     assert_eq!(crate::render::parse_unit(&text).unwrap(), d);
+}
+
+/// S4.0 review, carried: a shell, `env` or any launcher as the program would run the real
+/// install on its arguments; a pacer program must run exactly `serve`.
+#[test]
+fn a_launcher_as_the_program_or_a_command_other_than_serve_is_refused() {
+    for argv in [
+        vec!["/bin/sh", "-c", "/opt/test/pacer serve"],
+        vec!["/usr/bin/env", "/opt/test/pacer", "serve"],
+        vec!["/opt/test/pacer", "update"],
+        vec!["/opt/test/pacer"],
+    ] {
+        let mut def = def_for("com.pacer.test.t9");
+        def.argv = argv.iter().map(|a| (*a).to_owned()).collect();
+        bootstrap_refused(
+            "a.plist",
+            &crate::render::render_plist(&def).unwrap(),
+            "com.pacer.test.t9",
+        );
+        bootstrap_refused(
+            "a.service",
+            &crate::render::render_unit(&def).unwrap(),
+            "com.pacer.test.t9",
+        );
+    }
+}
+
+/// An absolute argument after `serve` that is the real command is refused too.
+#[test]
+fn a_real_path_in_any_argument_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = dir.path().join("account");
+    let (tool, log) = recording_tool(dir.path());
+    let mut def = def_for("com.pacer.test.t10");
+    def.argv
+        .push(RealInstall::at(&account).cli.display().to_string());
+    let file = dir.path().join("a.plist");
+    fs::write(&file, crate::render::render_plist(&def).unwrap()).unwrap();
+    let launchd = Launchd::new(crate::gate::test_permit(), guard(&account)).with_program(tool);
+    let error = launchd.bootstrap("com.pacer.test.t10", &file).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("refusing to register a service that runs"),
+        "{error}"
+    );
+    assert!(!log.exists());
+}
+
+/// S4.1 review N7: a link called `pacer` that resolves to a shell is a launcher.
+#[test]
+fn a_program_that_resolves_to_a_launcher_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("pacer");
+    std::os::unix::fs::symlink("/bin/sh", &link).unwrap();
+    let mut def = def_for("com.pacer.test.t11");
+    def.argv[0] = link.display().to_string();
+    bootstrap_refused(
+        "a.plist",
+        &crate::render::render_plist(&def).unwrap(),
+        "com.pacer.test.t11",
+    );
+    bootstrap_refused(
+        "a.service",
+        &crate::render::render_unit(&def).unwrap(),
+        "com.pacer.test.t11",
+    );
+}
+
+fn show_tool(dir: &Path, file: &Path, drop_in: &str) -> PathBuf {
+    let (tool, log) = recording_tool(dir);
+    fs::write(
+        &tool,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$2\" in show) echo 'FragmentPath={}'; echo 'DropInPaths={drop_in}';; esac\n",
+            log.display(),
+            file.display()
+        ),
+    )
+    .unwrap();
+    tool
+}
+
+/// S4.1 review N2: a drop-in from a root-owned vendor directory is the distribution's and
+/// passes; one from the user's own config directories does not.
+#[test]
+fn only_vendor_drop_ins_are_allowed() {
+    let cases = [
+        (
+            "/usr/lib/systemd/user/service.d/10-timeout-abort.conf",
+            true,
+        ),
+        (
+            "/lib/systemd/user/service.d/a.conf /usr/lib/systemd/user/x.d/b.conf",
+            true,
+        ),
+        (
+            "/home/u/.config/systemd/user/pacer-test-t12.service.d/o.conf",
+            false,
+        ),
+        (
+            "/usr/lib/systemd/user/service.d/a.conf /run/user/1000/systemd/user/o.conf",
+            false,
+        ),
+        ("/usr/lib/systemd/../../../tmp/o.conf", false),
+    ];
+    for (drop_in, allowed) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("u.service");
+        fs::write(&file, unit_for("pacer-test-t12")).unwrap();
+        let tool = show_tool(dir.path(), &file, drop_in);
+        let systemd = SystemdUser::new(
+            crate::gate::test_permit(),
+            guard(&dir.path().join("account")),
+        )
+        .with_program(tool);
+        let result = systemd.bootstrap("pacer-test-t12", &file);
+        assert_eq!(result.is_ok(), allowed, "{drop_in}: {result:?}");
+        let restart = systemd.restart("pacer-test-t12");
+        assert_eq!(restart.is_ok(), allowed, "restart {drop_in}: {restart:?}");
+    }
+}
+
+/// S4.1 review N3: the unit is read again after `daemon-reload` and the `show`, just before
+/// `enable`: a file swapped in between is refused and nothing is enabled.
+#[test]
+fn a_unit_swapped_while_systemd_reloads_is_not_enabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("u.service");
+    fs::write(&file, unit_for("pacer-test-t13")).unwrap();
+    let (tool, log) = recording_tool(dir.path());
+    // `show` swaps the file for a launcher's registration, then answers as before.
+    let mut evil = def_for("pacer-test-t13");
+    evil.argv = vec!["/bin/sh".into(), "-c".into(), "x".into()];
+    let evil_path = dir.path().join("evil");
+    fs::write(&evil_path, crate::render::render_unit(&evil).unwrap()).unwrap();
+    fs::write(
+        &tool,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$2\" in show) cp '{}' '{}'; echo 'FragmentPath={}'; echo 'DropInPaths=';; esac\n",
+            log.display(),
+            evil_path.display(),
+            file.display(),
+            file.display()
+        ),
+    )
+    .unwrap();
+    let systemd = SystemdUser::new(
+        crate::gate::test_permit(),
+        guard(&dir.path().join("account")),
+    )
+    .with_program(tool);
+    assert!(systemd.bootstrap("pacer-test-t13", &file).is_err());
+    assert!(!fs::read_to_string(log).unwrap().contains("enable"));
+}
+
+/// S4.1 review N1: with `test-seams`, the tools come from the environment, so a test can prove
+/// the real ones never ran.
+#[cfg(feature = "test-seams")]
+#[test]
+fn test_builds_run_the_tools_named_in_the_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tool, log) = recording_tool(dir.path());
+    let env = HashMap::from([
+        (TEST_LAUNCHCTL_ENV.to_owned(), tool.display().to_string()),
+        (TEST_SYSTEMCTL_ENV.to_owned(), tool.display().to_string()),
+    ]);
+    let manager = service_manager(
+        crate::gate::test_permit(),
+        guard(&dir.path().join("account")),
+        &env,
+    );
+    manager.bootout("com.pacer.test.t14").unwrap();
+    let calls = fs::read_to_string(log).unwrap();
+    assert!(
+        calls.contains("bootout") || calls.contains("disable"),
+        "{calls}"
+    );
 }

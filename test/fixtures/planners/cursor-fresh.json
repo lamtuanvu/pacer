@@ -1,0 +1,401 @@
+{
+  "schema": 1,
+  "scenario": "cursor-fresh",
+  "agent": "cursor",
+  "now": 1700000000,
+  "pacerArgv": [
+    "/opt/pacer/bin/pacer"
+  ],
+  "claude": null,
+  "strategy": null,
+  "env": {},
+  "files": {},
+  "steps": [
+    {
+      "step": {
+        "op": "preview"
+      },
+      "result": {
+        "agent": "cursor",
+        "files": [
+          "$HOME/.cursor/skills/pacer/SKILL.md",
+          "$HOME/.cursor/hooks.json"
+        ],
+        "changes": [
+          {
+            "path": "$HOME/.cursor/skills/pacer/SKILL.md",
+            "change": "create",
+            "note": "Pacer adds this file."
+          },
+          {
+            "path": "$HOME/.cursor/hooks.json",
+            "change": "create",
+            "note": "Pacer adds this file."
+          }
+        ],
+        "undo": "pacer uninstall cursor"
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {}
+      },
+      "tree": {}
+    },
+    {
+      "step": {
+        "op": "connect"
+      },
+      "result": {
+        "installed": [
+          "$HOME/.cursor/skills/pacer/SKILL.md",
+          "$HOME/.cursor/hooks.json"
+        ],
+        "undo": {
+          "available": true
+        }
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "cursor": {
+            "planner": "cursor",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/.cursor/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              },
+              {
+                "path": "$HOME/.cursor/hooks.json",
+                "action": "created",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "cursor",
+                    "commands": [
+                      "/opt/pacer/bin/pacer session-start --planner cursor",
+                      "/opt/pacer/bin/pacer guard --planner cursor"
+                    ],
+                    "restore": []
+                  }
+                ],
+                "afterHash": "f79d9d4eda21e60c8b4891e1c24c4c9577635672f91daa625b1f299b5d4872b3",
+                "managed": {
+                  "schema": 1,
+                  "hash": "c078d75c4eeb6b8ad15ba96704b7ff814caddd86a525722e11cca944a0b6e9f9"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "Cursor has no user rule file; pacer's policy arrives through the sessionStart hook."
+            ],
+            "mcp": false,
+            "folder": "$HOME/.cursor",
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 0,
+              "files": [
+                {
+                  "path": "$HOME/.cursor/skills/pacer/SKILL.md",
+                  "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                },
+                {
+                  "path": "$HOME/.cursor/hooks.json",
+                  "afterHash": "f79d9d4eda21e60c8b4891e1c24c4c9577635672f91daa625b1f299b5d4872b3"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/.cursor/hooks.json": {
+          "text": "{\n  \"version\": 1,\n  \"hooks\": {\n    \"sessionStart\": [\n      {\n        \"command\": \"/opt/pacer/bin/pacer session-start --planner cursor\",\n        \"timeout\": 15\n      }\n    ],\n    \"subagentStart\": [\n      {\n        \"command\": \"/opt/pacer/bin/pacer guard --planner cursor\",\n        \"timeout\": 15\n      }\n    ]\n  }\n}\n",
+          "sha256": "f79d9d4eda21e60c8b4891e1c24c4c9577635672f91daa625b1f299b5d4872b3",
+          "size": 311,
+          "mode": 384
+        },
+        "$HOME/.cursor/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "preview"
+      },
+      "result": {
+        "agent": "cursor",
+        "files": [
+          "$HOME/.cursor/skills/pacer/SKILL.md",
+          "$HOME/.cursor/hooks.json"
+        ],
+        "changes": [
+          {
+            "path": "$HOME/.cursor/skills/pacer/SKILL.md",
+            "change": "unchanged",
+            "note": "Matches the installed version"
+          },
+          {
+            "path": "$HOME/.cursor/hooks.json",
+            "change": "unchanged",
+            "note": "Matches the installed version"
+          }
+        ],
+        "undo": "pacer uninstall cursor",
+        "undoSnapshot": {
+          "files": [
+            {
+              "path": "$HOME/.cursor/skills/pacer/SKILL.md",
+              "change": "remove"
+            },
+            {
+              "path": "$HOME/.cursor/hooks.json",
+              "change": "remove"
+            }
+          ]
+        }
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "cursor": {
+            "planner": "cursor",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/.cursor/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              },
+              {
+                "path": "$HOME/.cursor/hooks.json",
+                "action": "created",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "cursor",
+                    "commands": [
+                      "/opt/pacer/bin/pacer session-start --planner cursor",
+                      "/opt/pacer/bin/pacer guard --planner cursor"
+                    ],
+                    "restore": []
+                  }
+                ],
+                "afterHash": "f79d9d4eda21e60c8b4891e1c24c4c9577635672f91daa625b1f299b5d4872b3",
+                "managed": {
+                  "schema": 1,
+                  "hash": "c078d75c4eeb6b8ad15ba96704b7ff814caddd86a525722e11cca944a0b6e9f9"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "Cursor has no user rule file; pacer's policy arrives through the sessionStart hook."
+            ],
+            "mcp": false,
+            "folder": "$HOME/.cursor",
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 0,
+              "files": [
+                {
+                  "path": "$HOME/.cursor/skills/pacer/SKILL.md",
+                  "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                },
+                {
+                  "path": "$HOME/.cursor/hooks.json",
+                  "afterHash": "f79d9d4eda21e60c8b4891e1c24c4c9577635672f91daa625b1f299b5d4872b3"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/.cursor/hooks.json": {
+          "text": "{\n  \"version\": 1,\n  \"hooks\": {\n    \"sessionStart\": [\n      {\n        \"command\": \"/opt/pacer/bin/pacer session-start --planner cursor\",\n        \"timeout\": 15\n      }\n    ],\n    \"subagentStart\": [\n      {\n        \"command\": \"/opt/pacer/bin/pacer guard --planner cursor\",\n        \"timeout\": 15\n      }\n    ]\n  }\n}\n",
+          "sha256": "f79d9d4eda21e60c8b4891e1c24c4c9577635672f91daa625b1f299b5d4872b3",
+          "size": 311,
+          "mode": 384
+        },
+        "$HOME/.cursor/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "connect"
+      },
+      "result": {
+        "installed": [],
+        "undo": {
+          "available": true
+        }
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "cursor": {
+            "planner": "cursor",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/.cursor/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              },
+              {
+                "path": "$HOME/.cursor/hooks.json",
+                "action": "created",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "cursor",
+                    "commands": [
+                      "/opt/pacer/bin/pacer session-start --planner cursor",
+                      "/opt/pacer/bin/pacer guard --planner cursor"
+                    ],
+                    "restore": []
+                  }
+                ],
+                "afterHash": "f79d9d4eda21e60c8b4891e1c24c4c9577635672f91daa625b1f299b5d4872b3",
+                "managed": {
+                  "schema": 1,
+                  "hash": "c078d75c4eeb6b8ad15ba96704b7ff814caddd86a525722e11cca944a0b6e9f9"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "Cursor has no user rule file; pacer's policy arrives through the sessionStart hook."
+            ],
+            "mcp": false,
+            "folder": "$HOME/.cursor",
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 0,
+              "files": [
+                {
+                  "path": "$HOME/.cursor/skills/pacer/SKILL.md",
+                  "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                },
+                {
+                  "path": "$HOME/.cursor/hooks.json",
+                  "afterHash": "f79d9d4eda21e60c8b4891e1c24c4c9577635672f91daa625b1f299b5d4872b3"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/.cursor/hooks.json": {
+          "text": "{\n  \"version\": 1,\n  \"hooks\": {\n    \"sessionStart\": [\n      {\n        \"command\": \"/opt/pacer/bin/pacer session-start --planner cursor\",\n        \"timeout\": 15\n      }\n    ],\n    \"subagentStart\": [\n      {\n        \"command\": \"/opt/pacer/bin/pacer guard --planner cursor\",\n        \"timeout\": 15\n      }\n    ]\n  }\n}\n",
+          "sha256": "f79d9d4eda21e60c8b4891e1c24c4c9577635672f91daa625b1f299b5d4872b3",
+          "size": 311,
+          "mode": 384
+        },
+        "$HOME/.cursor/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "undo"
+      },
+      "result": {
+        "restored": [],
+        "removed": [
+          "$HOME/.cursor/skills/pacer/SKILL.md",
+          "$HOME/.cursor/hooks.json"
+        ],
+        "reverted": [],
+        "kept": []
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "cursor": {
+            "planner": "cursor",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [],
+            "commands": [],
+            "notes": [
+              "Cursor has no user rule file; pacer's policy arrives through the sessionStart hook."
+            ],
+            "mcp": false,
+            "folder": "$HOME/.cursor",
+            "undoneAt": 1700000000
+          }
+        }
+      },
+      "tree": {}
+    },
+    {
+      "step": {
+        "op": "disconnect"
+      },
+      "result": {
+        "removed": []
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {}
+      },
+      "tree": {}
+    }
+  ]
+}

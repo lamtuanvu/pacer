@@ -1,0 +1,463 @@
+{
+  "schema": 1,
+  "scenario": "cursor-user-config",
+  "agent": "cursor",
+  "now": 1700000000,
+  "pacerArgv": [
+    "/opt/pacer/bin/pacer"
+  ],
+  "claude": null,
+  "strategy": null,
+  "env": {},
+  "files": {
+    ".cursor/mcp.json": "{\n  \"mcpServers\": {\n    \"other\": { \"command\": \"other\", \"args\": [] }\n  }\n}\n",
+    ".cursor/hooks.json": "{\n  \"version\": 1,\n  \"hooks\": { \"sessionStart\": [ { \"command\": \"other-cursor\" } ] }\n}\n"
+  },
+  "steps": [
+    {
+      "step": {
+        "op": "preview"
+      },
+      "result": {
+        "agent": "cursor",
+        "files": [
+          "$HOME/.cursor/skills/pacer/SKILL.md",
+          "$HOME/.cursor/hooks.json"
+        ],
+        "changes": [
+          {
+            "path": "$HOME/.cursor/skills/pacer/SKILL.md",
+            "change": "create",
+            "note": "Pacer adds this file."
+          },
+          {
+            "path": "$HOME/.cursor/hooks.json",
+            "change": "update",
+            "note": "Pacer updates its entries and keeps your edits."
+          }
+        ],
+        "undo": "pacer uninstall cursor"
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {}
+      },
+      "tree": {
+        "$HOME/.cursor/hooks.json": {
+          "text": "{\n  \"version\": 1,\n  \"hooks\": { \"sessionStart\": [ { \"command\": \"other-cursor\" } ] }\n}\n",
+          "sha256": "d10f10e8279ac4f15a55d558b273d0f8fb47e42469ae050f183be0240c367d77",
+          "size": 85,
+          "mode": 384
+        },
+        "$HOME/.cursor/mcp.json": {
+          "text": "{\n  \"mcpServers\": {\n    \"other\": { \"command\": \"other\", \"args\": [] }\n  }\n}\n",
+          "sha256": "b599f24e7bbb1fa18d473c978304617ea5a450b360f4424c81074e763edb6e6f",
+          "size": 74,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "connect"
+      },
+      "result": {
+        "installed": [
+          "$HOME/.cursor/skills/pacer/SKILL.md",
+          "$HOME/.cursor/hooks.json"
+        ],
+        "undo": {
+          "available": true
+        }
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "cursor": {
+            "planner": "cursor",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/.cursor/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              },
+              {
+                "path": "$HOME/.cursor/hooks.json",
+                "action": "edited",
+                "backup": "$HOME/.cursor/hooks.json.pacer-bak-STAMP",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "cursor",
+                    "commands": [
+                      "/opt/pacer/bin/pacer session-start --planner cursor",
+                      "/opt/pacer/bin/pacer guard --planner cursor"
+                    ],
+                    "restore": []
+                  }
+                ],
+                "afterHash": "a2d8518c99d6abd0356cb8a5109b7476fc9a7e7f66f73a820d036edac02a01b9",
+                "managed": {
+                  "schema": 1,
+                  "hash": "c078d75c4eeb6b8ad15ba96704b7ff814caddd86a525722e11cca944a0b6e9f9"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "Cursor has no user rule file; pacer's policy arrives through the sessionStart hook."
+            ],
+            "mcp": false,
+            "folder": "$HOME/.cursor",
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 85,
+              "files": [
+                {
+                  "path": "$HOME/.cursor/skills/pacer/SKILL.md",
+                  "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                },
+                {
+                  "path": "$HOME/.cursor/hooks.json.pacer-bak-STAMP",
+                  "afterHash": "d10f10e8279ac4f15a55d558b273d0f8fb47e42469ae050f183be0240c367d77"
+                },
+                {
+                  "path": "$HOME/.cursor/hooks.json",
+                  "beforeHash": "d10f10e8279ac4f15a55d558b273d0f8fb47e42469ae050f183be0240c367d77",
+                  "size": 85,
+                  "afterHash": "a2d8518c99d6abd0356cb8a5109b7476fc9a7e7f66f73a820d036edac02a01b9",
+                  "copy": "f-0"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/.cursor/hooks.json.pacer-bak-STAMP": {
+          "text": "{\n  \"version\": 1,\n  \"hooks\": { \"sessionStart\": [ { \"command\": \"other-cursor\" } ] }\n}\n",
+          "sha256": "d10f10e8279ac4f15a55d558b273d0f8fb47e42469ae050f183be0240c367d77",
+          "size": 85,
+          "mode": 384
+        },
+        "$HOME/.cursor/hooks.json": {
+          "text": "{\n  \"version\": 1,\n  \"hooks\": {\n    \"sessionStart\": [\n      {\n        \"command\": \"other-cursor\"\n      },\n      {\n        \"command\": \"/opt/pacer/bin/pacer session-start --planner cursor\",\n        \"timeout\": 15\n      }\n    ],\n    \"subagentStart\": [\n      {\n        \"command\": \"/opt/pacer/bin/pacer guard --planner cursor\",\n        \"timeout\": 15\n      }\n    ]\n  }\n}\n",
+          "sha256": "a2d8518c99d6abd0356cb8a5109b7476fc9a7e7f66f73a820d036edac02a01b9",
+          "size": 362,
+          "mode": 384
+        },
+        "$HOME/.cursor/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        },
+        "$HOME/.cursor/mcp.json": {
+          "text": "{\n  \"mcpServers\": {\n    \"other\": { \"command\": \"other\", \"args\": [] }\n  }\n}\n",
+          "sha256": "b599f24e7bbb1fa18d473c978304617ea5a450b360f4424c81074e763edb6e6f",
+          "size": 74,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "connect",
+        "mcp": true
+      },
+      "result": {
+        "installed": [
+          "$HOME/.cursor/mcp.json"
+        ],
+        "notes": [
+          "Cursor has no user rule file; pacer's policy arrives through the sessionStart hook."
+        ]
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "cursor": {
+            "planner": "cursor",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/.cursor/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              },
+              {
+                "path": "$HOME/.cursor/hooks.json",
+                "action": "edited",
+                "backup": "$HOME/.cursor/hooks.json.pacer-bak-STAMP",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "cursor",
+                    "commands": [
+                      "/opt/pacer/bin/pacer session-start --planner cursor",
+                      "/opt/pacer/bin/pacer guard --planner cursor"
+                    ],
+                    "restore": []
+                  }
+                ],
+                "afterHash": "a2d8518c99d6abd0356cb8a5109b7476fc9a7e7f66f73a820d036edac02a01b9",
+                "managed": {
+                  "schema": 1,
+                  "hash": "c078d75c4eeb6b8ad15ba96704b7ff814caddd86a525722e11cca944a0b6e9f9"
+                }
+              },
+              {
+                "path": "$HOME/.cursor/mcp.json",
+                "action": "edited",
+                "backup": "$HOME/.cursor/mcp.json.pacer-bak-STAMP",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "json-member",
+                    "path": [
+                      "mcpServers",
+                      "pacer"
+                    ]
+                  }
+                ],
+                "afterHash": "2f3d1396e9f0f769c404c345efa664b669e0784910b47ce7d28cd778e164e03c",
+                "managed": {
+                  "schema": 1,
+                  "hash": "40b20f038e84c28da9fe2e93fa5b443a4227e71afc934d498a108763e223b1b9"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "Cursor has no user rule file; pacer's policy arrives through the sessionStart hook."
+            ],
+            "mcp": true,
+            "folder": "$HOME/.cursor",
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 74,
+              "files": [
+                {
+                  "path": "$HOME/.cursor/mcp.json.pacer-bak-STAMP",
+                  "afterHash": "b599f24e7bbb1fa18d473c978304617ea5a450b360f4424c81074e763edb6e6f"
+                },
+                {
+                  "path": "$HOME/.cursor/mcp.json",
+                  "beforeHash": "b599f24e7bbb1fa18d473c978304617ea5a450b360f4424c81074e763edb6e6f",
+                  "size": 74,
+                  "afterHash": "2f3d1396e9f0f769c404c345efa664b669e0784910b47ce7d28cd778e164e03c",
+                  "copy": "f-0"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/.cursor/mcp.json.pacer-bak-STAMP": {
+          "text": "{\n  \"mcpServers\": {\n    \"other\": { \"command\": \"other\", \"args\": [] }\n  }\n}\n",
+          "sha256": "b599f24e7bbb1fa18d473c978304617ea5a450b360f4424c81074e763edb6e6f",
+          "size": 74,
+          "mode": 384
+        },
+        "$HOME/.cursor/hooks.json.pacer-bak-STAMP": {
+          "text": "{\n  \"version\": 1,\n  \"hooks\": { \"sessionStart\": [ { \"command\": \"other-cursor\" } ] }\n}\n",
+          "sha256": "d10f10e8279ac4f15a55d558b273d0f8fb47e42469ae050f183be0240c367d77",
+          "size": 85,
+          "mode": 384
+        },
+        "$HOME/.cursor/hooks.json": {
+          "text": "{\n  \"version\": 1,\n  \"hooks\": {\n    \"sessionStart\": [\n      {\n        \"command\": \"other-cursor\"\n      },\n      {\n        \"command\": \"/opt/pacer/bin/pacer session-start --planner cursor\",\n        \"timeout\": 15\n      }\n    ],\n    \"subagentStart\": [\n      {\n        \"command\": \"/opt/pacer/bin/pacer guard --planner cursor\",\n        \"timeout\": 15\n      }\n    ]\n  }\n}\n",
+          "sha256": "a2d8518c99d6abd0356cb8a5109b7476fc9a7e7f66f73a820d036edac02a01b9",
+          "size": 362,
+          "mode": 384
+        },
+        "$HOME/.cursor/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        },
+        "$HOME/.cursor/mcp.json": {
+          "text": "{\n  \"mcpServers\": {\n    \"pacer\": {\n      \"command\": \"/opt/pacer/bin/pacer\",\n      \"args\": [\n        \"mcp\"\n      ]\n    },\n    \"other\": { \"command\": \"other\", \"args\": [] }\n  }\n}\n",
+          "sha256": "2f3d1396e9f0f769c404c345efa664b669e0784910b47ce7d28cd778e164e03c",
+          "size": 175,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "connect",
+        "mcp": false
+      },
+      "result": {
+        "installed": [
+          "$HOME/.cursor/mcp.json"
+        ],
+        "notes": [
+          "Cursor has no user rule file; pacer's policy arrives through the sessionStart hook."
+        ]
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "cursor": {
+            "planner": "cursor",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/.cursor/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              },
+              {
+                "path": "$HOME/.cursor/hooks.json",
+                "action": "edited",
+                "backup": "$HOME/.cursor/hooks.json.pacer-bak-STAMP",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "cursor",
+                    "commands": [
+                      "/opt/pacer/bin/pacer session-start --planner cursor",
+                      "/opt/pacer/bin/pacer guard --planner cursor"
+                    ],
+                    "restore": []
+                  }
+                ],
+                "afterHash": "a2d8518c99d6abd0356cb8a5109b7476fc9a7e7f66f73a820d036edac02a01b9",
+                "managed": {
+                  "schema": 1,
+                  "hash": "c078d75c4eeb6b8ad15ba96704b7ff814caddd86a525722e11cca944a0b6e9f9"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "Cursor has no user rule file; pacer's policy arrives through the sessionStart hook."
+            ],
+            "mcp": false,
+            "folder": "$HOME/.cursor",
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 175,
+              "files": [
+                {
+                  "path": "$HOME/.cursor/mcp.json",
+                  "beforeHash": "2f3d1396e9f0f769c404c345efa664b669e0784910b47ce7d28cd778e164e03c",
+                  "size": 175,
+                  "afterHash": "b599f24e7bbb1fa18d473c978304617ea5a450b360f4424c81074e763edb6e6f",
+                  "copy": "f-0"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/.cursor/mcp.json.pacer-bak-STAMP": {
+          "text": "{\n  \"mcpServers\": {\n    \"other\": { \"command\": \"other\", \"args\": [] }\n  }\n}\n",
+          "sha256": "b599f24e7bbb1fa18d473c978304617ea5a450b360f4424c81074e763edb6e6f",
+          "size": 74,
+          "mode": 384
+        },
+        "$HOME/.cursor/hooks.json.pacer-bak-STAMP": {
+          "text": "{\n  \"version\": 1,\n  \"hooks\": { \"sessionStart\": [ { \"command\": \"other-cursor\" } ] }\n}\n",
+          "sha256": "d10f10e8279ac4f15a55d558b273d0f8fb47e42469ae050f183be0240c367d77",
+          "size": 85,
+          "mode": 384
+        },
+        "$HOME/.cursor/hooks.json": {
+          "text": "{\n  \"version\": 1,\n  \"hooks\": {\n    \"sessionStart\": [\n      {\n        \"command\": \"other-cursor\"\n      },\n      {\n        \"command\": \"/opt/pacer/bin/pacer session-start --planner cursor\",\n        \"timeout\": 15\n      }\n    ],\n    \"subagentStart\": [\n      {\n        \"command\": \"/opt/pacer/bin/pacer guard --planner cursor\",\n        \"timeout\": 15\n      }\n    ]\n  }\n}\n",
+          "sha256": "a2d8518c99d6abd0356cb8a5109b7476fc9a7e7f66f73a820d036edac02a01b9",
+          "size": 362,
+          "mode": 384
+        },
+        "$HOME/.cursor/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        },
+        "$HOME/.cursor/mcp.json": {
+          "text": "{\n  \"mcpServers\": {\n    \"other\": { \"command\": \"other\", \"args\": [] }\n  }\n}\n",
+          "sha256": "b599f24e7bbb1fa18d473c978304617ea5a450b360f4424c81074e763edb6e6f",
+          "size": 74,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "disconnect"
+      },
+      "result": {
+        "removed": [
+          "$HOME/.cursor/skills/pacer/SKILL.md",
+          "$HOME/.cursor/hooks.json"
+        ]
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {}
+      },
+      "tree": {
+        "$HOME/.cursor/mcp.json.pacer-bak-STAMP": {
+          "text": "{\n  \"mcpServers\": {\n    \"other\": { \"command\": \"other\", \"args\": [] }\n  }\n}\n",
+          "sha256": "b599f24e7bbb1fa18d473c978304617ea5a450b360f4424c81074e763edb6e6f",
+          "size": 74,
+          "mode": 384
+        },
+        "$HOME/.cursor/hooks.json": {
+          "text": "{\n  \"version\": 1,\n  \"hooks\": { \"sessionStart\": [ { \"command\": \"other-cursor\" } ] }\n}\n",
+          "sha256": "d10f10e8279ac4f15a55d558b273d0f8fb47e42469ae050f183be0240c367d77",
+          "size": 85,
+          "mode": 384
+        },
+        "$HOME/.cursor/mcp.json": {
+          "text": "{\n  \"mcpServers\": {\n    \"other\": { \"command\": \"other\", \"args\": [] }\n  }\n}\n",
+          "sha256": "b599f24e7bbb1fa18d473c978304617ea5a450b360f4424c81074e763edb6e6f",
+          "size": 74,
+          "mode": 384
+        }
+      }
+    }
+  ]
+}

@@ -3,7 +3,7 @@ import {mkdirSync,readFileSync,symlinkSync,writeFileSync,linkSync,realpathSync} 
 import {join} from 'node:path';
 import {tmpDir} from './helpers';
 import {fakeCtx} from './install-plugin-fixtures';
-import {saveSession,sandboxEnv,type Session} from '../scripts/live/core';
+import {saveSession,sandboxEnv,installShim,type Session} from '../scripts/live/core';
 import {seedUi} from '../scripts/live/seed';
 import {agentPreview} from '../src/core/setup';
 import {ownProcessIdentity} from '../src/update/desktop/process-identity';
@@ -15,6 +15,8 @@ async function fixture() {
  const identity=ownProcessIdentity()!;
  const session:Session={id:'repair',root,seed:'ui',pid:process.pid,serviceIdentity:identity,port:49670,innerPort:49671,createdAt:new Date().toISOString()};
  seedUi(root);saveSession(session);
+ // The op child's plugin host starts plugins through the sandbox `bin/pacer` guard, as in a real session.
+ mkdirSync(join(root,'bin'),{recursive:true});installShim(session);
  const home=join(root,'home');
  const ctx=fakeCtx({home,pacerHome:home,now:Date.now()/1000,env:sandboxEnv(session),which:()=>null,run:async()=>{throw Error('No subprocess allowed');}});
  const params={agent:'codex',consent:true,preview_revision:(await agentPreview(ctx,'codex')).revision};

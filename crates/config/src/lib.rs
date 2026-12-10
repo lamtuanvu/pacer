@@ -24,4 +24,4 @@ pub use model::Strategy;
 pub mod settings;
 
 mod strategy_validation;
-mod yaml_value;
+pub mod yaml_value;

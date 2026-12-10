@@ -1,17 +1,30 @@
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, realpathSync } from "node:fs";
 import { join, resolve, basename, dirname } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
-import { LOCAL_SERVERS } from "../../src/endpoints/detect";
 
 import { captureOwnedProcessGroup, stopOwnedProcessGroup, validOwnedProcessGroup, type OwnedProcessGroup } from "./process-group";
 import { sourceFingerprint, type SourceFingerprint } from "./control/fingerprint";
 import { seedPluginRemove, seedUi, validateSeed } from "./seed";
 import { deleteSandboxKeychainItems, prepareKeychain } from "./keychain";
-import { processIdentity, signalSameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
-import { controlDirPath } from "../../src/remote/ssh";
+import { processIdentity, signalSameProcess, type ProcessIdentity } from "../lib/process-identity";
+
+/** The default ports of the fixed local model servers (Ollama, LM Studio); mirrors `local_servers` in crates/config-ops. */
+const LOCAL_SERVERS = [{ provider: "ollama", port: 11434 }, { provider: "lmstudio", port: 1234 }];
+
+/** Where pacer keeps its OpenSSH multiplexing sockets for a home, without creating it; `short` means outside the home. */
+function controlDirPath(pacerHome: string): { dir: string; short: boolean } {
+  const homeDir = join(pacerHome, "ssh");
+  // OpenSSH expands %C to 40 hex bytes; macOS rejects socket paths >= 104 bytes.
+  const tooLong = Buffer.byteLength(join(homeDir, `cm-${"f".repeat(40)}`)) >= 104;
+  const short = tooLong && process.platform !== "win32";
+  const dir = short
+    ? join("/tmp", `pacer-ssh-${process.getuid!()}-${createHash("sha256").update(pacerHome).digest("hex").slice(0, 16)}`)
+    : homeDir;
+  return { dir, short };
+}
 
 export const checkout = resolve(import.meta.dir, "../..");
 export const liveRoot = join(checkout, ".work/live");

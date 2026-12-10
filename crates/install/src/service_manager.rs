@@ -104,7 +104,32 @@ pub(crate) fn check_definition(
     if !Path::new(program).is_absolute() {
         return Err(unreadable(&"the program path is not absolute"));
     }
-    guard.check_path(Path::new(program), "register a service that runs")?;
+    // The program is a pacer executable running `serve`, never a shell, `env` or another
+    // launcher that would run the real install on its arguments.
+    let name = Path::new(program)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    if !name.starts_with("pacer") {
+        return Err(unreadable(&"the program is not a pacer executable"));
+    }
+    // What the program resolves to is a pacer executable too, and not the real install: a link
+    // called `pacer` that points at a shell or `env` is a launcher.
+    if let Ok(real) = std::fs::canonicalize(program) {
+        let target = real.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !target.starts_with("pacer") {
+            return Err(unreadable(
+                &"the program resolves to something that is not pacer",
+            ));
+        }
+        guard.check_path(&real, "register a service that runs")?;
+    }
+    if def.argv.get(1).map(String::as_str) != Some("serve") {
+        return Err(unreadable(&"the command is not `serve`"));
+    }
+    for arg in def.argv.iter().filter(|a| Path::new(a).is_absolute()) {
+        guard.check_path(Path::new(arg), "register a service that runs")?;
+    }
     // The manager resolves a relative path against the job's directory, not ours: refuse every
     // path the file names unless it is absolute.
     let absolute = |what: &str, value: &str| {
@@ -185,7 +210,7 @@ pub struct Launchd {
 }
 
 impl Launchd {
-    pub fn new(guard: Guard) -> Self {
+    pub(crate) fn new(_permit: crate::gate::Permit, guard: Guard) -> Self {
         Self {
             guard,
             program: PathBuf::from("/bin/launchctl"),
@@ -238,6 +263,7 @@ impl ServiceManager for Launchd {
     }
 
     fn state(&self, label: &str) -> Result<JobState, ServiceError> {
+        self.guard.check_label(label, "query a launchd job")?;
         let output = Command::new(&self.program)
             .args(["print", &Self::target(label)])
             .output()?;
@@ -271,7 +297,7 @@ pub struct SystemdUser {
 }
 
 impl SystemdUser {
-    pub fn new(guard: Guard) -> Self {
+    pub(crate) fn new(_permit: crate::gate::Permit, guard: Guard) -> Self {
         Self {
             guard,
             program: PathBuf::from("systemctl"),
@@ -301,6 +327,47 @@ impl SystemdUser {
     }
 }
 
+impl SystemdUser {
+    /// The manager's loaded unit is `unit_file` (when given) and has no drop-ins.
+    fn verify_loaded(&self, unit: &str, unit_file: Option<&Path>) -> Result<(), ServiceError> {
+        let shown = self.systemctl(&["show", unit, "--property=FragmentPath,DropInPaths"])?;
+        let get = |name: &str| {
+            shown
+                .lines()
+                .find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
+                .unwrap_or("")
+                .trim()
+        };
+        // A vendor drop-in (root-owned, under /usr/lib or /lib) is the distribution's; any other
+        // can change the command, and the user's own config directories are writable by anyone
+        // running as the user.
+        let vendor = |path: &str| {
+            let path = Path::new(path);
+            !path
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+                && (path.starts_with("/usr/lib/systemd/") || path.starts_with("/lib/systemd/"))
+        };
+        if get("DropInPaths").split_whitespace().any(|p| !vendor(p)) {
+            return Err(ServiceError::Failed(format!(
+                "refusing {unit}: systemd drop-ins ({}) could override its command",
+                get("DropInPaths")
+            )));
+        }
+        if let Some(file) = unit_file {
+            let loaded = std::fs::canonicalize(get("FragmentPath"));
+            if get("FragmentPath").is_empty() || loaded.ok() != std::fs::canonicalize(file).ok() {
+                return Err(ServiceError::Failed(format!(
+                    "refusing {unit}: systemd loads {:?}, not {}",
+                    get("FragmentPath"),
+                    file.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl ServiceManager for SystemdUser {
     fn kind(&self) -> &'static str {
         "systemd"
@@ -312,6 +379,11 @@ impl ServiceManager for SystemdUser {
         self.guard.check_label(&unit, "enable a systemd unit")?;
         check_definition(&self.guard, label, unit_file)?;
         self.systemctl(&["daemon-reload"])?;
+        // `enable` acts on the unit in the manager's search path, not on `unit_file`: it must
+        // be that very file, with no drop-in that could override what was checked.
+        self.verify_loaded(&unit, Some(unit_file))?;
+        // The file may have changed since the first look (a reload reads it again).
+        check_definition(&self.guard, label, unit_file)?;
         self.systemctl(&["enable", "--now", &unit]).map(|_| ())
     }
 
@@ -326,11 +398,14 @@ impl ServiceManager for SystemdUser {
         let unit = Self::unit(label);
         self.guard.check_label(label, "restart a systemd unit")?;
         self.guard.check_label(&unit, "restart a systemd unit")?;
+        self.verify_loaded(&unit, None)?;
         self.systemctl(&["restart", &unit]).map(|_| ())
     }
 
     fn state(&self, label: &str) -> Result<JobState, ServiceError> {
         let unit = Self::unit(label);
+        self.guard.check_label(label, "query a systemd unit")?;
+        self.guard.check_label(&unit, "query a systemd unit")?;
         let shown = self
             .systemctl(&["show", &unit, "--property=LoadState,ActiveState,MainPID"])
             .unwrap_or_default();
@@ -352,18 +427,53 @@ impl ServiceManager for SystemdUser {
 /// The environment variable that selects the [`Fake`] manager, honoured only with `test-seams`.
 pub const TEST_SERVICE_ROOT_ENV: &str = "PACER_TEST_SERVICE_ROOT";
 
+/// `test-seams` builds only: make the Fake act as `launchd` or `systemd` (registration format,
+/// and what code that tells the two apart does).
+#[cfg(feature = "test-seams")]
+pub const TEST_SERVICE_KIND_ENV: &str = "PACER_TEST_SERVICE_KIND";
+
+/// `test-seams` builds only: the `launchctl` and `systemctl` to run instead of the system's.
+#[cfg(feature = "test-seams")]
+pub const TEST_LAUNCHCTL_ENV: &str = "PACER_TEST_LAUNCHCTL";
+#[cfg(feature = "test-seams")]
+pub const TEST_SYSTEMCTL_ENV: &str = "PACER_TEST_SYSTEMCTL";
+
 /// The manager for this process: the platform's, or the Fake when the `test-seams` build has
 /// `PACER_TEST_SERVICE_ROOT` set. A build without the feature never reads the variable.
-pub fn service_manager(guard: Guard, env: &HashMap<String, String>) -> Box<dyn ServiceManager> {
+pub(crate) fn service_manager(
+    permit: crate::gate::Permit,
+    guard: Guard,
+    env: &HashMap<String, String>,
+) -> Box<dyn ServiceManager> {
     #[cfg(feature = "test-seams")]
     if let Some(root) = env.get(TEST_SERVICE_ROOT_ENV).filter(|v| !v.is_empty()) {
-        return Box::new(fake::Fake::new(guard, PathBuf::from(root)));
+        let fake = fake::Fake::new(guard, PathBuf::from(root));
+        return Box::new(match env.get(TEST_SERVICE_KIND_ENV).map(String::as_str) {
+            Some("systemd") => fake.with_kind("systemd"),
+            Some("launchd") => fake.with_kind("launchd"),
+            _ => fake,
+        });
     }
     let _ = env;
+    // Test builds can point the tools at recording stubs, so a test can prove they never ran.
+    #[cfg(feature = "test-seams")]
+    let tool = |name: &str| env.get(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     if cfg!(target_os = "macos") {
-        Box::new(Launchd::new(guard))
+        let manager = Launchd::new(permit, guard);
+        #[cfg(feature = "test-seams")]
+        let manager = match tool(TEST_LAUNCHCTL_ENV) {
+            Some(program) => manager.with_program(program),
+            None => manager,
+        };
+        Box::new(manager)
     } else {
-        Box::new(SystemdUser::new(guard))
+        let manager = SystemdUser::new(permit, guard);
+        #[cfg(feature = "test-seams")]
+        let manager = match tool(TEST_SYSTEMCTL_ENV) {
+            Some(program) => manager.with_program(program),
+            None => manager,
+        };
+        Box::new(manager)
     }
 }
 

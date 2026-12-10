@@ -1,0 +1,1217 @@
+{
+  "schema": 1,
+  "scenario": "claude-code-user-config",
+  "agent": "claude-code",
+  "now": 1700000000,
+  "pacerArgv": [
+    "/opt/pacer/bin/pacer"
+  ],
+  "claude": "ok",
+  "strategy": null,
+  "env": {},
+  "files": {
+    ".claude/settings.json": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      { \"hooks\": [ { \"type\": \"command\", \"command\": \"other-start\" } ] }\n    ]\n  }\n}\n",
+    ".claude/CLAUDE.md": "# mine\n",
+    ".claude/rules/model-delegation.md": "old rule\n",
+    ".claude/scripts/budget/budget_status.py": "print(1)\n",
+    ".claude/agents/delegation/b.md": "b\n",
+    ".claude/agents/delegation/a.md": "a\n",
+    "unrelated.txt": "keep\n"
+  },
+  "steps": [
+    {
+      "step": {
+        "op": "preview"
+      },
+      "result": {
+        "agent": "claude-code",
+        "files": [
+          "$HOME/.claude/skills/pacer/SKILL.md",
+          "$HOME/.claude/rules/pacer.md",
+          "$HOME/.claude/settings.json"
+        ],
+        "changes": [
+          {
+            "path": "$HOME/.claude/skills/pacer/SKILL.md",
+            "change": "create",
+            "note": "Pacer adds this file."
+          },
+          {
+            "path": "$HOME/.claude/rules/pacer.md",
+            "change": "create",
+            "note": "Pacer adds this file."
+          },
+          {
+            "path": "$HOME/.claude/settings.json",
+            "change": "update",
+            "note": "Pacer updates its entries and keeps your edits."
+          },
+          {
+            "path": "$HOME/.claude/CLAUDE.md",
+            "change": "kept",
+            "note": "Yours. Pacer never edits it"
+          }
+        ],
+        "undo": "pacer uninstall claude-code",
+        "detail": "settings.json: SessionStart + PreToolUse hooks, and the status line (pacer statusline) because none is set"
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {}
+      },
+      "tree": {
+        "$HOME/unrelated.txt": {
+          "text": "keep\n",
+          "sha256": "f660a7996deacfbc7560e4240054a8ad82eb02fe25a95064257e07084bcacb85",
+          "size": 5,
+          "mode": 384
+        },
+        "$HOME/.claude/settings.json": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      { \"hooks\": [ { \"type\": \"command\", \"command\": \"other-start\" } ] }\n    ]\n  }\n}\n",
+          "sha256": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+          "size": 139,
+          "mode": 384
+        },
+        "$HOME/.claude/agents/delegation/b.md": {
+          "text": "b\n",
+          "sha256": "0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f",
+          "size": 2,
+          "mode": 384
+        },
+        "$HOME/.claude/agents/delegation/a.md": {
+          "text": "a\n",
+          "sha256": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7",
+          "size": 2,
+          "mode": 384
+        },
+        "$HOME/.claude/scripts/budget/budget_status.py": {
+          "text": "print(1)\n",
+          "sha256": "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213",
+          "size": 9,
+          "mode": 384
+        },
+        "$HOME/.claude/rules/model-delegation.md": {
+          "text": "old rule\n",
+          "sha256": "c048c341b67c45aab35e721f3597dbab91e682f42c7802c3cbefa2a448b3651a",
+          "size": 9,
+          "mode": 384
+        },
+        "$HOME/.claude/CLAUDE.md": {
+          "text": "# mine\n",
+          "sha256": "49cf24c707d61fd324680bc9e7c5b08ab77c7dc9b9d229397b7844085379095f",
+          "size": 7,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "connect"
+      },
+      "result": {
+        "installed": [
+          "$HOME/.claude/scripts/budget/budget_status.py",
+          "$HOME/.claude/rules/model-delegation.md",
+          "$HOME/.claude/agents/delegation/a.md",
+          "$HOME/.claude/agents/delegation/b.md",
+          "$HOME/.claude/skills/pacer/SKILL.md",
+          "$HOME/.claude/rules/pacer.md",
+          "$HOME/.claude/settings.json"
+        ],
+        "undo": {
+          "available": true
+        }
+      },
+      "calls": [
+        "mcp get pacer",
+        "mcp remove -s user pacer"
+      ],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "claude-code": {
+            "planner": "claude-code",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/.claude/scripts/budget/budget_status.py",
+                "action": "moved",
+                "backup": "$HOME/.claude/scripts/budget/budget_status.py.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/rules/model-delegation.md",
+                "action": "moved",
+                "backup": "$HOME/.claude/rules/model-delegation.md.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/agents/delegation/a.md",
+                "action": "moved",
+                "backup": "$HOME/.claude/agents/delegation/a.md.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/agents/delegation/b.md",
+                "action": "moved",
+                "backup": "$HOME/.claude/agents/delegation/b.md.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              },
+              {
+                "path": "$HOME/.claude/rules/pacer.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+                "managed": {
+                  "schema": 1,
+                  "hash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                }
+              },
+              {
+                "path": "$HOME/.claude/settings.json",
+                "action": "edited",
+                "backup": "$HOME/.claude/settings.json.pacer-bak-STAMP",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "claude",
+                    "commands": [
+                      "/opt/pacer/bin/pacer msg hook session --planner claude-code",
+                      "/opt/pacer/bin/pacer guard --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook stop --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook prompt --planner claude-code"
+                    ],
+                    "restore": []
+                  },
+                  {
+                    "kind": "json-key",
+                    "key": "statusLine"
+                  }
+                ],
+                "afterHash": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+                "managed": {
+                  "schema": 1,
+                  "hash": "bd0ce7442a4249632b80a07a611ee5824a0e55392926d7231195f9d71eff8912"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "MCP server pacer was not registered"
+            ],
+            "mcp": false,
+            "folder": "$HOME/.claude",
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 161,
+              "files": [
+                {
+                  "path": "$HOME/.claude/scripts/budget/budget_status.py.pacer-bak-STAMP",
+                  "afterHash": "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213"
+                },
+                {
+                  "path": "$HOME/.claude/scripts/budget/budget_status.py",
+                  "beforeHash": "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213",
+                  "size": 9,
+                  "afterHash": null,
+                  "copy": "f-0"
+                },
+                {
+                  "path": "$HOME/.claude/rules/model-delegation.md.pacer-bak-STAMP",
+                  "afterHash": "c048c341b67c45aab35e721f3597dbab91e682f42c7802c3cbefa2a448b3651a"
+                },
+                {
+                  "path": "$HOME/.claude/rules/model-delegation.md",
+                  "beforeHash": "c048c341b67c45aab35e721f3597dbab91e682f42c7802c3cbefa2a448b3651a",
+                  "size": 9,
+                  "afterHash": null,
+                  "copy": "f-1"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/a.md.pacer-bak-STAMP",
+                  "afterHash": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/a.md",
+                  "beforeHash": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7",
+                  "size": 2,
+                  "afterHash": null,
+                  "copy": "f-2"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/b.md.pacer-bak-STAMP",
+                  "afterHash": "0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/b.md",
+                  "beforeHash": "0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f",
+                  "size": 2,
+                  "afterHash": null,
+                  "copy": "f-3"
+                },
+                {
+                  "path": "$HOME/.claude/skills/pacer/SKILL.md",
+                  "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                },
+                {
+                  "path": "$HOME/.claude/rules/pacer.md",
+                  "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                },
+                {
+                  "path": "$HOME/.claude/settings.json.pacer-bak-STAMP",
+                  "afterHash": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34"
+                },
+                {
+                  "path": "$HOME/.claude/settings.json",
+                  "beforeHash": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+                  "size": 139,
+                  "afterHash": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+                  "copy": "f-4"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/unrelated.txt": {
+          "text": "keep\n",
+          "sha256": "f660a7996deacfbc7560e4240054a8ad82eb02fe25a95064257e07084bcacb85",
+          "size": 5,
+          "mode": 384
+        },
+        "$HOME/.claude/settings.json": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"other-start\"\n          }\n        ]\n      },\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook session --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\",\n            \"statusMessage\": \"Checking subscription budgets\"\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Agent|Task|Bash\",\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer guard --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook stop --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook prompt --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"/opt/pacer/bin/pacer statusline\"\n  }\n}\n",
+          "sha256": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+          "size": 1315,
+          "mode": 384
+        },
+        "$HOME/.claude/agents/delegation/a.md.pacer-bak-STAMP": {
+          "text": "a\n",
+          "sha256": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7",
+          "size": 2,
+          "mode": 384
+        },
+        "$HOME/.claude/agents/delegation/b.md.pacer-bak-STAMP": {
+          "text": "b\n",
+          "sha256": "0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f",
+          "size": 2,
+          "mode": 384
+        },
+        "$HOME/.claude/scripts/budget/budget_status.py.pacer-bak-STAMP": {
+          "text": "print(1)\n",
+          "sha256": "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213",
+          "size": 9,
+          "mode": 384
+        },
+        "$HOME/.claude/rules/pacer.md": {
+          "text": "This applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (Claude Code is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nThe budget block arrives at session start. Read it before choosing work or an executor.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**Claude-model subagents (general-purpose, Sonnet, Haiku, …) count as you doing the work**.\nA hook blocks them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n",
+          "sha256": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+          "size": 1966,
+          "mode": 384
+        },
+        "$HOME/.claude/rules/model-delegation.md.pacer-bak-STAMP": {
+          "text": "old rule\n",
+          "sha256": "c048c341b67c45aab35e721f3597dbab91e682f42c7802c3cbefa2a448b3651a",
+          "size": 9,
+          "mode": 384
+        },
+        "$HOME/.claude/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        },
+        "$HOME/.claude/CLAUDE.md": {
+          "text": "# mine\n",
+          "sha256": "49cf24c707d61fd324680bc9e7c5b08ab77c7dc9b9d229397b7844085379095f",
+          "size": 7,
+          "mode": 384
+        },
+        "$HOME/.claude/settings.json.pacer-bak-STAMP": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      { \"hooks\": [ { \"type\": \"command\", \"command\": \"other-start\" } ] }\n    ]\n  }\n}\n",
+          "sha256": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+          "size": 139,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "edit",
+        "path": ".claude/settings.json",
+        "append": "\n"
+      },
+      "result": null,
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "claude-code": {
+            "planner": "claude-code",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/.claude/scripts/budget/budget_status.py",
+                "action": "moved",
+                "backup": "$HOME/.claude/scripts/budget/budget_status.py.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/rules/model-delegation.md",
+                "action": "moved",
+                "backup": "$HOME/.claude/rules/model-delegation.md.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/agents/delegation/a.md",
+                "action": "moved",
+                "backup": "$HOME/.claude/agents/delegation/a.md.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/agents/delegation/b.md",
+                "action": "moved",
+                "backup": "$HOME/.claude/agents/delegation/b.md.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              },
+              {
+                "path": "$HOME/.claude/rules/pacer.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+                "managed": {
+                  "schema": 1,
+                  "hash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                }
+              },
+              {
+                "path": "$HOME/.claude/settings.json",
+                "action": "edited",
+                "backup": "$HOME/.claude/settings.json.pacer-bak-STAMP",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "claude",
+                    "commands": [
+                      "/opt/pacer/bin/pacer msg hook session --planner claude-code",
+                      "/opt/pacer/bin/pacer guard --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook stop --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook prompt --planner claude-code"
+                    ],
+                    "restore": []
+                  },
+                  {
+                    "kind": "json-key",
+                    "key": "statusLine"
+                  }
+                ],
+                "afterHash": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+                "managed": {
+                  "schema": 1,
+                  "hash": "bd0ce7442a4249632b80a07a611ee5824a0e55392926d7231195f9d71eff8912"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "MCP server pacer was not registered"
+            ],
+            "mcp": false,
+            "folder": "$HOME/.claude",
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 161,
+              "files": [
+                {
+                  "path": "$HOME/.claude/scripts/budget/budget_status.py.pacer-bak-STAMP",
+                  "afterHash": "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213"
+                },
+                {
+                  "path": "$HOME/.claude/scripts/budget/budget_status.py",
+                  "beforeHash": "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213",
+                  "size": 9,
+                  "afterHash": null,
+                  "copy": "f-0"
+                },
+                {
+                  "path": "$HOME/.claude/rules/model-delegation.md.pacer-bak-STAMP",
+                  "afterHash": "c048c341b67c45aab35e721f3597dbab91e682f42c7802c3cbefa2a448b3651a"
+                },
+                {
+                  "path": "$HOME/.claude/rules/model-delegation.md",
+                  "beforeHash": "c048c341b67c45aab35e721f3597dbab91e682f42c7802c3cbefa2a448b3651a",
+                  "size": 9,
+                  "afterHash": null,
+                  "copy": "f-1"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/a.md.pacer-bak-STAMP",
+                  "afterHash": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/a.md",
+                  "beforeHash": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7",
+                  "size": 2,
+                  "afterHash": null,
+                  "copy": "f-2"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/b.md.pacer-bak-STAMP",
+                  "afterHash": "0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/b.md",
+                  "beforeHash": "0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f",
+                  "size": 2,
+                  "afterHash": null,
+                  "copy": "f-3"
+                },
+                {
+                  "path": "$HOME/.claude/skills/pacer/SKILL.md",
+                  "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                },
+                {
+                  "path": "$HOME/.claude/rules/pacer.md",
+                  "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                },
+                {
+                  "path": "$HOME/.claude/settings.json.pacer-bak-STAMP",
+                  "afterHash": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34"
+                },
+                {
+                  "path": "$HOME/.claude/settings.json",
+                  "beforeHash": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+                  "size": 139,
+                  "afterHash": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+                  "copy": "f-4"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/unrelated.txt": {
+          "text": "keep\n",
+          "sha256": "f660a7996deacfbc7560e4240054a8ad82eb02fe25a95064257e07084bcacb85",
+          "size": 5,
+          "mode": 384
+        },
+        "$HOME/.claude/settings.json": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"other-start\"\n          }\n        ]\n      },\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook session --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\",\n            \"statusMessage\": \"Checking subscription budgets\"\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Agent|Task|Bash\",\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer guard --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook stop --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook prompt --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"/opt/pacer/bin/pacer statusline\"\n  }\n}\n\n",
+          "sha256": "780c50533c401f2486737a7e8bd831018bd6cd18c2d3f41516166982bb68fae6",
+          "size": 1316,
+          "mode": 384
+        },
+        "$HOME/.claude/agents/delegation/a.md.pacer-bak-STAMP": {
+          "text": "a\n",
+          "sha256": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7",
+          "size": 2,
+          "mode": 384
+        },
+        "$HOME/.claude/agents/delegation/b.md.pacer-bak-STAMP": {
+          "text": "b\n",
+          "sha256": "0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f",
+          "size": 2,
+          "mode": 384
+        },
+        "$HOME/.claude/scripts/budget/budget_status.py.pacer-bak-STAMP": {
+          "text": "print(1)\n",
+          "sha256": "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213",
+          "size": 9,
+          "mode": 384
+        },
+        "$HOME/.claude/rules/pacer.md": {
+          "text": "This applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (Claude Code is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nThe budget block arrives at session start. Read it before choosing work or an executor.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**Claude-model subagents (general-purpose, Sonnet, Haiku, …) count as you doing the work**.\nA hook blocks them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n",
+          "sha256": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+          "size": 1966,
+          "mode": 384
+        },
+        "$HOME/.claude/rules/model-delegation.md.pacer-bak-STAMP": {
+          "text": "old rule\n",
+          "sha256": "c048c341b67c45aab35e721f3597dbab91e682f42c7802c3cbefa2a448b3651a",
+          "size": 9,
+          "mode": 384
+        },
+        "$HOME/.claude/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        },
+        "$HOME/.claude/CLAUDE.md": {
+          "text": "# mine\n",
+          "sha256": "49cf24c707d61fd324680bc9e7c5b08ab77c7dc9b9d229397b7844085379095f",
+          "size": 7,
+          "mode": 384
+        },
+        "$HOME/.claude/settings.json.pacer-bak-STAMP": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      { \"hooks\": [ { \"type\": \"command\", \"command\": \"other-start\" } ] }\n    ]\n  }\n}\n",
+          "sha256": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+          "size": 139,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "preview"
+      },
+      "result": {
+        "agent": "claude-code",
+        "files": [
+          "$HOME/.claude/skills/pacer/SKILL.md",
+          "$HOME/.claude/rules/pacer.md",
+          "$HOME/.claude/settings.json"
+        ],
+        "changes": [
+          {
+            "path": "$HOME/.claude/skills/pacer/SKILL.md",
+            "change": "unchanged",
+            "note": "Matches the installed version"
+          },
+          {
+            "path": "$HOME/.claude/rules/pacer.md",
+            "change": "unchanged",
+            "note": "Matches the installed version"
+          },
+          {
+            "path": "$HOME/.claude/settings.json",
+            "change": "restore",
+            "note": "Changed outside pacer; restored to the installed version"
+          },
+          {
+            "path": "$HOME/.claude/CLAUDE.md",
+            "change": "kept",
+            "note": "Yours. Pacer never edits it"
+          }
+        ],
+        "undo": "pacer uninstall claude-code",
+        "detail": "settings.json: SessionStart + PreToolUse hooks; refresh the existing pacer status line",
+        "undoSnapshot": {
+          "files": [
+            {
+              "path": "$HOME/.claude/scripts/budget/budget_status.py.pacer-bak-STAMP",
+              "change": "remove"
+            },
+            {
+              "path": "$HOME/.claude/scripts/budget/budget_status.py",
+              "change": "restore"
+            },
+            {
+              "path": "$HOME/.claude/rules/model-delegation.md.pacer-bak-STAMP",
+              "change": "remove"
+            },
+            {
+              "path": "$HOME/.claude/rules/model-delegation.md",
+              "change": "restore"
+            },
+            {
+              "path": "$HOME/.claude/agents/delegation/a.md.pacer-bak-STAMP",
+              "change": "remove"
+            },
+            {
+              "path": "$HOME/.claude/agents/delegation/a.md",
+              "change": "restore"
+            },
+            {
+              "path": "$HOME/.claude/agents/delegation/b.md.pacer-bak-STAMP",
+              "change": "remove"
+            },
+            {
+              "path": "$HOME/.claude/agents/delegation/b.md",
+              "change": "restore"
+            },
+            {
+              "path": "$HOME/.claude/skills/pacer/SKILL.md",
+              "change": "remove"
+            },
+            {
+              "path": "$HOME/.claude/rules/pacer.md",
+              "change": "remove"
+            },
+            {
+              "path": "$HOME/.claude/settings.json.pacer-bak-STAMP",
+              "change": "remove"
+            },
+            {
+              "path": "$HOME/.claude/settings.json",
+              "change": "restore"
+            }
+          ]
+        }
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "claude-code": {
+            "planner": "claude-code",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/.claude/scripts/budget/budget_status.py",
+                "action": "moved",
+                "backup": "$HOME/.claude/scripts/budget/budget_status.py.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/rules/model-delegation.md",
+                "action": "moved",
+                "backup": "$HOME/.claude/rules/model-delegation.md.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/agents/delegation/a.md",
+                "action": "moved",
+                "backup": "$HOME/.claude/agents/delegation/a.md.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/agents/delegation/b.md",
+                "action": "moved",
+                "backup": "$HOME/.claude/agents/delegation/b.md.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              },
+              {
+                "path": "$HOME/.claude/rules/pacer.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+                "managed": {
+                  "schema": 1,
+                  "hash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                }
+              },
+              {
+                "path": "$HOME/.claude/settings.json",
+                "action": "edited",
+                "backup": "$HOME/.claude/settings.json.pacer-bak-STAMP",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "claude",
+                    "commands": [
+                      "/opt/pacer/bin/pacer msg hook session --planner claude-code",
+                      "/opt/pacer/bin/pacer guard --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook stop --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook prompt --planner claude-code"
+                    ],
+                    "restore": []
+                  },
+                  {
+                    "kind": "json-key",
+                    "key": "statusLine"
+                  }
+                ],
+                "afterHash": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+                "managed": {
+                  "schema": 1,
+                  "hash": "bd0ce7442a4249632b80a07a611ee5824a0e55392926d7231195f9d71eff8912"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "MCP server pacer was not registered"
+            ],
+            "mcp": false,
+            "folder": "$HOME/.claude",
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 161,
+              "files": [
+                {
+                  "path": "$HOME/.claude/scripts/budget/budget_status.py.pacer-bak-STAMP",
+                  "afterHash": "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213"
+                },
+                {
+                  "path": "$HOME/.claude/scripts/budget/budget_status.py",
+                  "beforeHash": "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213",
+                  "size": 9,
+                  "afterHash": null,
+                  "copy": "f-0"
+                },
+                {
+                  "path": "$HOME/.claude/rules/model-delegation.md.pacer-bak-STAMP",
+                  "afterHash": "c048c341b67c45aab35e721f3597dbab91e682f42c7802c3cbefa2a448b3651a"
+                },
+                {
+                  "path": "$HOME/.claude/rules/model-delegation.md",
+                  "beforeHash": "c048c341b67c45aab35e721f3597dbab91e682f42c7802c3cbefa2a448b3651a",
+                  "size": 9,
+                  "afterHash": null,
+                  "copy": "f-1"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/a.md.pacer-bak-STAMP",
+                  "afterHash": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/a.md",
+                  "beforeHash": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7",
+                  "size": 2,
+                  "afterHash": null,
+                  "copy": "f-2"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/b.md.pacer-bak-STAMP",
+                  "afterHash": "0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/b.md",
+                  "beforeHash": "0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f",
+                  "size": 2,
+                  "afterHash": null,
+                  "copy": "f-3"
+                },
+                {
+                  "path": "$HOME/.claude/skills/pacer/SKILL.md",
+                  "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                },
+                {
+                  "path": "$HOME/.claude/rules/pacer.md",
+                  "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                },
+                {
+                  "path": "$HOME/.claude/settings.json.pacer-bak-STAMP",
+                  "afterHash": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34"
+                },
+                {
+                  "path": "$HOME/.claude/settings.json",
+                  "beforeHash": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+                  "size": 139,
+                  "afterHash": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+                  "copy": "f-4"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/unrelated.txt": {
+          "text": "keep\n",
+          "sha256": "f660a7996deacfbc7560e4240054a8ad82eb02fe25a95064257e07084bcacb85",
+          "size": 5,
+          "mode": 384
+        },
+        "$HOME/.claude/settings.json": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"other-start\"\n          }\n        ]\n      },\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook session --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\",\n            \"statusMessage\": \"Checking subscription budgets\"\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Agent|Task|Bash\",\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer guard --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook stop --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook prompt --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"/opt/pacer/bin/pacer statusline\"\n  }\n}\n\n",
+          "sha256": "780c50533c401f2486737a7e8bd831018bd6cd18c2d3f41516166982bb68fae6",
+          "size": 1316,
+          "mode": 384
+        },
+        "$HOME/.claude/agents/delegation/a.md.pacer-bak-STAMP": {
+          "text": "a\n",
+          "sha256": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7",
+          "size": 2,
+          "mode": 384
+        },
+        "$HOME/.claude/agents/delegation/b.md.pacer-bak-STAMP": {
+          "text": "b\n",
+          "sha256": "0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f",
+          "size": 2,
+          "mode": 384
+        },
+        "$HOME/.claude/scripts/budget/budget_status.py.pacer-bak-STAMP": {
+          "text": "print(1)\n",
+          "sha256": "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213",
+          "size": 9,
+          "mode": 384
+        },
+        "$HOME/.claude/rules/pacer.md": {
+          "text": "This applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (Claude Code is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nThe budget block arrives at session start. Read it before choosing work or an executor.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**Claude-model subagents (general-purpose, Sonnet, Haiku, …) count as you doing the work**.\nA hook blocks them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n",
+          "sha256": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+          "size": 1966,
+          "mode": 384
+        },
+        "$HOME/.claude/rules/model-delegation.md.pacer-bak-STAMP": {
+          "text": "old rule\n",
+          "sha256": "c048c341b67c45aab35e721f3597dbab91e682f42c7802c3cbefa2a448b3651a",
+          "size": 9,
+          "mode": 384
+        },
+        "$HOME/.claude/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        },
+        "$HOME/.claude/CLAUDE.md": {
+          "text": "# mine\n",
+          "sha256": "49cf24c707d61fd324680bc9e7c5b08ab77c7dc9b9d229397b7844085379095f",
+          "size": 7,
+          "mode": 384
+        },
+        "$HOME/.claude/settings.json.pacer-bak-STAMP": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      { \"hooks\": [ { \"type\": \"command\", \"command\": \"other-start\" } ] }\n    ]\n  }\n}\n",
+          "sha256": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+          "size": 139,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "connect"
+      },
+      "result": {
+        "installed": [],
+        "undo": {
+          "available": true
+        }
+      },
+      "calls": [
+        "mcp get pacer",
+        "mcp remove -s user pacer"
+      ],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "claude-code": {
+            "planner": "claude-code",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/.claude/scripts/budget/budget_status.py",
+                "action": "moved",
+                "backup": "$HOME/.claude/scripts/budget/budget_status.py.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/rules/model-delegation.md",
+                "action": "moved",
+                "backup": "$HOME/.claude/rules/model-delegation.md.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/agents/delegation/a.md",
+                "action": "moved",
+                "backup": "$HOME/.claude/agents/delegation/a.md.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/agents/delegation/b.md",
+                "action": "moved",
+                "backup": "$HOME/.claude/agents/delegation/b.md.pacer-bak-STAMP",
+                "undo": []
+              },
+              {
+                "path": "$HOME/.claude/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              },
+              {
+                "path": "$HOME/.claude/rules/pacer.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+                "managed": {
+                  "schema": 1,
+                  "hash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                }
+              },
+              {
+                "path": "$HOME/.claude/settings.json",
+                "action": "edited",
+                "backup": "$HOME/.claude/settings.json.pacer-bak-STAMP",
+                "exact": false,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "claude",
+                    "commands": [
+                      "/opt/pacer/bin/pacer msg hook session --planner claude-code",
+                      "/opt/pacer/bin/pacer guard --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook stop --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook prompt --planner claude-code"
+                    ],
+                    "restore": []
+                  },
+                  {
+                    "kind": "json-key",
+                    "key": "statusLine"
+                  }
+                ],
+                "afterHash": "780c50533c401f2486737a7e8bd831018bd6cd18c2d3f41516166982bb68fae6",
+                "managed": {
+                  "schema": 1,
+                  "hash": "bd0ce7442a4249632b80a07a611ee5824a0e55392926d7231195f9d71eff8912"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "MCP server pacer was not registered"
+            ],
+            "mcp": false,
+            "folder": "$HOME/.claude",
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 161,
+              "files": [
+                {
+                  "path": "$HOME/.claude/scripts/budget/budget_status.py.pacer-bak-STAMP",
+                  "afterHash": "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213"
+                },
+                {
+                  "path": "$HOME/.claude/scripts/budget/budget_status.py",
+                  "beforeHash": "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213",
+                  "size": 9,
+                  "afterHash": null,
+                  "copy": "f-0"
+                },
+                {
+                  "path": "$HOME/.claude/rules/model-delegation.md.pacer-bak-STAMP",
+                  "afterHash": "c048c341b67c45aab35e721f3597dbab91e682f42c7802c3cbefa2a448b3651a"
+                },
+                {
+                  "path": "$HOME/.claude/rules/model-delegation.md",
+                  "beforeHash": "c048c341b67c45aab35e721f3597dbab91e682f42c7802c3cbefa2a448b3651a",
+                  "size": 9,
+                  "afterHash": null,
+                  "copy": "f-1"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/a.md.pacer-bak-STAMP",
+                  "afterHash": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/a.md",
+                  "beforeHash": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7",
+                  "size": 2,
+                  "afterHash": null,
+                  "copy": "f-2"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/b.md.pacer-bak-STAMP",
+                  "afterHash": "0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f"
+                },
+                {
+                  "path": "$HOME/.claude/agents/delegation/b.md",
+                  "beforeHash": "0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f",
+                  "size": 2,
+                  "afterHash": null,
+                  "copy": "f-3"
+                },
+                {
+                  "path": "$HOME/.claude/skills/pacer/SKILL.md",
+                  "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                },
+                {
+                  "path": "$HOME/.claude/rules/pacer.md",
+                  "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                },
+                {
+                  "path": "$HOME/.claude/settings.json.pacer-bak-STAMP",
+                  "afterHash": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34"
+                },
+                {
+                  "path": "$HOME/.claude/settings.json",
+                  "beforeHash": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+                  "size": 139,
+                  "afterHash": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+                  "copy": "f-4"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/unrelated.txt": {
+          "text": "keep\n",
+          "sha256": "f660a7996deacfbc7560e4240054a8ad82eb02fe25a95064257e07084bcacb85",
+          "size": 5,
+          "mode": 384
+        },
+        "$HOME/.claude/settings.json": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"other-start\"\n          }\n        ]\n      },\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook session --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\",\n            \"statusMessage\": \"Checking subscription budgets\"\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Agent|Task|Bash\",\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer guard --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook stop --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook prompt --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"/opt/pacer/bin/pacer statusline\"\n  }\n}\n\n",
+          "sha256": "780c50533c401f2486737a7e8bd831018bd6cd18c2d3f41516166982bb68fae6",
+          "size": 1316,
+          "mode": 384
+        },
+        "$HOME/.claude/agents/delegation/a.md.pacer-bak-STAMP": {
+          "text": "a\n",
+          "sha256": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7",
+          "size": 2,
+          "mode": 384
+        },
+        "$HOME/.claude/agents/delegation/b.md.pacer-bak-STAMP": {
+          "text": "b\n",
+          "sha256": "0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f",
+          "size": 2,
+          "mode": 384
+        },
+        "$HOME/.claude/scripts/budget/budget_status.py.pacer-bak-STAMP": {
+          "text": "print(1)\n",
+          "sha256": "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213",
+          "size": 9,
+          "mode": 384
+        },
+        "$HOME/.claude/rules/pacer.md": {
+          "text": "This applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (Claude Code is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nThe budget block arrives at session start. Read it before choosing work or an executor.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**Claude-model subagents (general-purpose, Sonnet, Haiku, …) count as you doing the work**.\nA hook blocks them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n",
+          "sha256": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+          "size": 1966,
+          "mode": 384
+        },
+        "$HOME/.claude/rules/model-delegation.md.pacer-bak-STAMP": {
+          "text": "old rule\n",
+          "sha256": "c048c341b67c45aab35e721f3597dbab91e682f42c7802c3cbefa2a448b3651a",
+          "size": 9,
+          "mode": 384
+        },
+        "$HOME/.claude/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        },
+        "$HOME/.claude/CLAUDE.md": {
+          "text": "# mine\n",
+          "sha256": "49cf24c707d61fd324680bc9e7c5b08ab77c7dc9b9d229397b7844085379095f",
+          "size": 7,
+          "mode": 384
+        },
+        "$HOME/.claude/settings.json.pacer-bak-STAMP": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      { \"hooks\": [ { \"type\": \"command\", \"command\": \"other-start\" } ] }\n    ]\n  }\n}\n",
+          "sha256": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+          "size": 139,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "disconnect"
+      },
+      "result": {
+        "removed": [
+          "$HOME/.claude/rules/pacer.md",
+          "$HOME/.claude/skills/pacer/SKILL.md",
+          "$HOME/.claude/agents/delegation/b.md",
+          "$HOME/.claude/agents/delegation/a.md",
+          "$HOME/.claude/rules/model-delegation.md",
+          "$HOME/.claude/scripts/budget/budget_status.py",
+          "$HOME/.claude/settings.json"
+        ]
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {}
+      },
+      "tree": {
+        "$HOME/unrelated.txt": {
+          "text": "keep\n",
+          "sha256": "f660a7996deacfbc7560e4240054a8ad82eb02fe25a95064257e07084bcacb85",
+          "size": 5,
+          "mode": 384
+        },
+        "$HOME/.claude/settings.json": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"other-start\"\n          }\n        ]\n      }\n    ]\n  }\n}\n",
+          "sha256": "1eea96c2225c38ce60f2e5ec270d99cfef8e5e63a7b32ae165594a123a1a40ef",
+          "size": 205,
+          "mode": 384
+        },
+        "$HOME/.claude/agents/delegation/b.md": {
+          "text": "b\n",
+          "sha256": "0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f",
+          "size": 2,
+          "mode": 384
+        },
+        "$HOME/.claude/agents/delegation/a.md": {
+          "text": "a\n",
+          "sha256": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7",
+          "size": 2,
+          "mode": 384
+        },
+        "$HOME/.claude/scripts/budget/budget_status.py": {
+          "text": "print(1)\n",
+          "sha256": "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213",
+          "size": 9,
+          "mode": 384
+        },
+        "$HOME/.claude/rules/model-delegation.md": {
+          "text": "old rule\n",
+          "sha256": "c048c341b67c45aab35e721f3597dbab91e682f42c7802c3cbefa2a448b3651a",
+          "size": 9,
+          "mode": 384
+        },
+        "$HOME/.claude/CLAUDE.md": {
+          "text": "# mine\n",
+          "sha256": "49cf24c707d61fd324680bc9e7c5b08ab77c7dc9b9d229397b7844085379095f",
+          "size": 7,
+          "mode": 384
+        },
+        "$HOME/.claude/settings.json.pacer-bak-STAMP": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      { \"hooks\": [ { \"type\": \"command\", \"command\": \"other-start\" } ] }\n    ]\n  }\n}\n",
+          "sha256": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+          "size": 139,
+          "mode": 384
+        }
+      }
+    }
+  ]
+}

@@ -285,12 +285,24 @@ fn read_word(text: &str, exec: bool) -> Option<(String, &str)> {
 
 /// Read back a unit written by [`render_unit`].
 pub fn parse_unit(text: &str) -> Result<ServiceDef, RenderError> {
+    parse_unit_with(text, None)
+}
+
+/// Read a unit pacer wrote, or one TypeScript wrote (no label line, a quoted `StandardOutput`):
+/// `label` names the service when the file does not. For finding an owner and for putting an
+/// old registration back by re-rendering it, never for deciding what may be loaded.
+pub fn parse_unit_lenient(text: &str, label: &str) -> Result<ServiceDef, RenderError> {
+    parse_unit_with(text, Some(label))
+}
+
+fn parse_unit_with(text: &str, fallback: Option<&str>) -> Result<ServiceDef, RenderError> {
     if !text.contains(MARKER) {
         return Err(RenderError::Unreadable("no pacer marker"));
     }
     let label = text
         .lines()
         .find_map(|l| l.strip_prefix("# label: "))
+        .or(fallback)
         .ok_or(RenderError::Unreadable("no label"))?
         .to_owned();
     let mut argv = Vec::new();
@@ -313,6 +325,12 @@ pub fn parse_unit(text: &str) -> Result<ServiceDef, RenderError> {
             env.insert(key.to_owned(), value.to_owned());
         } else if let Some(rest) = line.strip_prefix("StandardOutput=append:") {
             log = Some(rest.replace("%%", "%"));
+        } else if fallback.is_some()
+            && let Some(rest) = line.strip_prefix("StandardOutput=\"")
+            && let Some((word, _)) = read_word(&format!("\"{rest}"), false)
+            && let Some(path) = word.strip_prefix("append:")
+        {
+            log = Some(path.to_owned());
         }
     }
     Ok(ServiceDef {
@@ -321,6 +339,22 @@ pub fn parse_unit(text: &str) -> Result<ServiceDef, RenderError> {
         env,
         log: log.ok_or(RenderError::Unreadable("no StandardOutput"))?,
     })
+}
+
+/// The program a registration file runs, read leniently: it also reads a file TypeScript wrote
+/// (no label line in a unit, other keys in a plist). `None` when there is none to find.
+pub fn binary_in_file(text: &str, plist: bool) -> Option<String> {
+    if plist {
+        let block = between(text, "<key>ProgramArguments</key>", "</array>")?;
+        return strings(block).into_iter().next();
+    }
+    let rest = text
+        .lines()
+        .find_map(|line| line.strip_prefix("ExecStart="))?;
+    match read_word(rest, true) {
+        Some((word, _)) => Some(word),
+        None => rest.split_whitespace().next().map(str::to_owned),
+    }
 }
 
 #[cfg(test)]

@@ -3,14 +3,14 @@ import { readFixtureBundleMetadata } from "./ota-bundle-metadata";
 import { constants, closeSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { HttpClient } from "../../src/api/http-client";
-import type { SnapshotV3 } from "../../src/api/read-model/types";
-import type { UpdateStatus } from "../../src/update/desktop/types";
-import { enumerateNativeProcesses } from "../../src/update/desktop/native-os";
-import { ownProcessIdentity, processIdentity, sameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
-import { readinessProofSchema } from "../../src/update/desktop/native-record";
-import { readAdoption } from "../../src/update/desktop/adoption-store";
-import { makeCtx } from "../../src/ctx";
+import { HttpClient } from "../lib/api-client";
+import type { SnapshotV3 } from "@pacer/view-model/read-model/types";
+import type { UpdateStatus } from "@pacer/view-model/wire/update-status";
+import { enumerateNativeProcesses } from "../lib/native-os";
+import { ownProcessIdentity, processIdentity, sameProcess, type ProcessIdentity } from "../lib/process-identity";
+import { readinessProofSchema } from "../lib/native-record";
+import { readAdoption } from "../lib/adoption-record";
+import { makeScriptCtx } from "../lib/script-ctx";
 import { healthy, loadSession, record, sourceServiceMatchesExecutable } from "./core";
 import { recordOtaEvent } from "./ota-evidence";
 import { assertFixtureLayoutScenario, exactFixtureExternal, initialFixtureVersion, readOtaRecord, updateOtaDriverRecord, type OtaOptions } from "./ota";
@@ -131,7 +131,7 @@ export async function runAttachedExercise(id: string, scenario: string, options:
       }
       throw Error(`Fixture outcome not established (${last?.adoption?.phase ?? last?.phase ?? "unavailable"})`);
     }
-    const ctx = makeCtx({ home: state.pacerHome, pacerHome: state.pacerHome, env: fixtureEnvironment(state) });
+    const ctx = makeScriptCtx({ home: state.pacerHome, pacerHome: state.pacerHome, env: fixtureEnvironment(state) });
 
     if (scenario === "attached") {
       if ((await status()).autoDownload) await waitStatus(value => value.phase === "ready" && value.target === "0.2.4", 120000);

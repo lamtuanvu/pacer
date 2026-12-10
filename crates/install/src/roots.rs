@@ -26,6 +26,31 @@ pub struct InstallRoots {
     pub launch_agents: PathBuf,
     /// `<home>/.config/systemd/user`.
     pub systemd_user: PathBuf,
+    /// The one service label this installation registers: the real one, or under the
+    /// `test-seams` feature the unique label `PACER_TEST_SERVICE_LABEL` names. Nothing outside
+    /// it is ever adopted, booted out or removed.
+    pub service_label: String,
+}
+
+/// The label of the real service on this platform.
+pub fn default_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        crate::guard::REAL_SERVICE_LABEL
+    } else {
+        "pacer-serve"
+    }
+}
+
+/// Env variable that names the unique test label (`test-seams` builds only).
+pub const TEST_SERVICE_LABEL_ENV: &str = "PACER_TEST_SERVICE_LABEL";
+
+fn service_label(env: &HashMap<String, String>) -> String {
+    #[cfg(feature = "test-seams")]
+    if let Some(label) = env.get(TEST_SERVICE_LABEL_ENV).filter(|v| !v.is_empty()) {
+        return label.clone();
+    }
+    let _ = env;
+    default_label().to_owned()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -81,6 +106,7 @@ impl InstallRoots {
             core: bin_dir.join("pacer-core"),
             launch_agents: home.join("Library/LaunchAgents"),
             systemd_user: home.join(".config/systemd/user"),
+            service_label: service_label(env),
             home,
             pacer_home,
             bin_dir,
