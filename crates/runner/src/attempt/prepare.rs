@@ -143,7 +143,12 @@ pub(super) struct Account {
 }
 
 /// The account's environment (`runnerEnv`): its folder, and nothing for default accounts.
-fn account_env(inner: &Inner, ctx: &Ctx, strategy: &Value, runner: &Value) -> Result<Account, String> {
+fn account_env(
+    inner: &Inner,
+    ctx: &Ctx,
+    strategy: &Value,
+    runner: &Value,
+) -> Result<Account, String> {
     let name = runner["account"].as_str().unwrap_or("").to_owned();
     let account = &strategy["accounts"][name.as_str()];
     let mut env = Env::new();
@@ -151,7 +156,12 @@ fn account_env(inner: &Inner, ctx: &Ctx, strategy: &Value, runner: &Value) -> Re
         return Err("endpoint accounts are not available in this build".into());
     }
     let kind = account["kind"].as_str().unwrap_or("");
-    if matches!(kind, "claude" | "codex") && !matches!(account["source"].as_str(), Some("default" | "endpoint" | "opencode")) {
+    if matches!(kind, "claude" | "codex")
+        && !matches!(
+            account["source"].as_str(),
+            Some("default" | "endpoint" | "opencode")
+        )
+    {
         let home = account["home"]
             .as_str()
             .map(|h| match h.strip_prefix('~') {
@@ -162,7 +172,12 @@ fn account_env(inner: &Inner, ctx: &Ctx, strategy: &Value, runner: &Value) -> Re
             })
             .ok_or_else(|| format!("account folder not found: {name}"))?;
         env.insert(
-            if kind == "claude" { "CLAUDE_CONFIG_DIR" } else { "CODEX_HOME" }.into(),
+            if kind == "claude" {
+                "CLAUDE_CONFIG_DIR"
+            } else {
+                "CODEX_HOME"
+            }
+            .into(),
             home,
         );
     }
@@ -218,7 +233,9 @@ fn place(inner: &Inner, ctx: &Ctx, task: &Value, strategy: &Value) -> Result<Pla
         note = format!("ran in place: {error}\n\n");
         placement.mode = Mode::Current;
     }
-    if let Some(refusal) = placement_refusal(&placement, reused.is_some(), busy, dirty && git.is_ok()) {
+    if let Some(refusal) =
+        placement_refusal(&placement, reused.is_some(), busy, dirty && git.is_ok())
+    {
         return Err(refusal.to_owned());
     }
     let mut workdir = PathBuf::from(repo);
@@ -228,19 +245,33 @@ fn place(inner: &Inner, ctx: &Ctx, task: &Value, strategy: &Value) -> Result<Pla
         let path = task_worktree_path(&inner.home, &info.top, id);
         if let Some(w) = reused {
             if !Path::new(w).exists() {
-                return Err("original task worktree is unavailable; restore it before retrying".into());
+                return Err(
+                    "original task worktree is unavailable; restore it before retrying".into(),
+                );
             }
             workdir = PathBuf::from(w);
         } else if path.exists()
             && run(
-                &["git", "-C", &info.top, "show-ref", "--verify", "--quiet", &format!("refs/heads/pacer/{id}")],
+                &[
+                    "git",
+                    "-C",
+                    &info.top,
+                    "show-ref",
+                    "--verify",
+                    "--quiet",
+                    &format!("refs/heads/pacer/{id}"),
+                ],
                 None,
                 Duration::from_secs(10),
             )
             .code
                 == 0
         {
-            workdir = if info.sub.is_empty() { path } else { path.join(&info.sub) };
+            workdir = if info.sub.is_empty() {
+                path
+            } else {
+                path.join(&info.sub)
+            };
         } else {
             let brief = BaseBrief {
                 base: task["brief"]["base"].as_str().map(str::to_owned),
@@ -293,10 +324,7 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         model,
         started_at,
     };
-    let strategy = inner
-        .host
-        .strategy()
-        .map_err(|e| refuse(e.0, 1, None))?;
+    let strategy = inner.host.strategy().map_err(|e| refuse(e.0, 1, None))?;
     let runner = resolve_runner(&strategy, &executor)
         .ok_or_else(|| refuse(format!("runner not configured: {executor}"), 1, None))?
         .clone();
@@ -306,16 +334,25 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         .or(runner["model"].as_str())
         .map(str::to_owned);
     let driver_id = driver_of(&agent).ok_or_else(|| {
-        refuse(format!("{agent} has no structured agent protocol; not available in this build"), 1, model.clone())
+        refuse(
+            format!("{agent} has no structured agent protocol; not available in this build"),
+            1,
+            model.clone(),
+        )
     })?;
-    let account = account_env(inner, ctx, &strategy, &runner).map_err(|e| refuse(e, 1, model.clone()))?;
+    let account =
+        account_env(inner, ctx, &strategy, &runner).map_err(|e| refuse(e, 1, model.clone()))?;
     let placed = place(inner, ctx, task, &strategy).map_err(|e| refuse(e, 1, model.clone()))?;
     let dir = PathBuf::from(task["run"]["dir"].as_str().unwrap_or(""));
     let id_ref = id.as_str();
     // Placement is on the record before the wrapper exists.
     store::update(&inner.home, id_ref, ctx.now, |t| {
         let requested = t["placement"]["requested"].clone();
-        let requested = if requested.is_null() { json!("auto") } else { requested };
+        let requested = if requested.is_null() {
+            json!("auto")
+        } else {
+            requested
+        };
         t["placement"]["requested"] = requested;
         t["placement"]["mode"] = json!(placed.mode.as_str());
         t["placement"]["why"] = json!(placed.why);
@@ -325,27 +362,42 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         t["pendingAttempt"] = json!({"model": model,
             "usageAtStart": {"account": account.name, "usedPct": null, "window": null,
                 "at": ctx.now, "stale": true}});
-        t["startIntent"] = json!({"attempt": attempt, "providerId": "pacer-exec-direct", "dir": text(&dir)});
+        t["startIntent"] =
+            json!({"attempt": attempt, "providerId": "pacer-exec-direct", "dir": text(&dir)});
     });
     let repo = task["brief"]["repo"].as_str().unwrap_or("");
     let shown = if placed.mode == Mode::New {
         if task["worktree"].is_string() {
-            format!("{} (the task worktree; keep its current branch; do not edit {repo} itself)", text(&placed.workdir))
+            format!(
+                "{} (the task worktree; keep its current branch; do not edit {repo} itself)",
+                text(&placed.workdir)
+            )
         } else {
-            format!("{} (a new git worktree of {repo} on branch pacer/{id}; do not edit {repo} itself)", text(&placed.workdir))
+            format!(
+                "{} (a new git worktree of {repo} on branch pacer/{id}; do not edit {repo} itself)",
+                text(&placed.workdir)
+            )
         }
     } else {
         repo.to_owned()
     };
     let prompt = super::prompt::build_prompt(&task["brief"], &id, &shown);
-    let service: Env = ctx.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let service: Env = ctx
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
     let base = inner.login.terminal_env(&service, &placed.workdir);
     let built = executor_env(&base, &service, &account.env, &id, &placed.workdir);
     let mut env = built.env.clone();
     let drivers = pacer_agents::registry();
-    let driver = drivers
-        .get(driver_id)
-        .ok_or_else(|| refuse(format!("driver {driver_id} is not registered"), 1, model.clone()))?;
+    let driver = drivers.get(driver_id).ok_or_else(|| {
+        refuse(
+            format!("driver {driver_id} is not registered"),
+            1,
+            model.clone(),
+        )
+    })?;
     let mut account_vars = std::collections::BTreeMap::new();
     if let Some(v) = service.get("OPENCODE_CONFIG_CONTENT") {
         account_vars.insert("OPENCODE_CONFIG_CONTENT".to_owned(), v.clone());

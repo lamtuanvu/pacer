@@ -91,7 +91,7 @@ pub fn extractor_of(driver: &str) -> &'static str {
 
 /// The JSON form on the attempt record (`AttemptTokens`).
 pub fn tokens_json(t: &Tokens, now: f64) -> Value {
-    let n = |v: Option<u64>| v.map_or(Value::Null, |v| Value::from(v));
+    let n = |v: Option<u64>| v.map_or(Value::Null, Value::from);
     serde_json::json!({"coverage": t.coverage, "input": n(t.input), "cacheRead": n(t.cache_read),
         "cacheWrite": n(t.cache_write), "output": n(t.output), "reasoning": n(t.reasoning),
         "total": n(t.total), "turns": n(t.turns), "source": "adapter", "selfReported": false,
@@ -119,9 +119,11 @@ pub fn upsert(
 ) -> rusqlite::Result<()> {
     let id = task["id"].as_str().unwrap_or("");
     let root: String = db
-        .query_row("SELECT root_id FROM work_nodes WHERE task_id=?", [id], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT root_id FROM work_nodes WHERE task_id=?",
+            [id],
+            |r| r.get(0),
+        )
         .unwrap_or_else(|_| id.to_owned());
     let n = |v: Option<u64>| v.map(|v| v as i64);
     let existing: Option<String> = db
@@ -186,11 +188,22 @@ mod tests {
             "claude",
             "claude-sdk@1",
             &[
-                usage(&[("input", 5), ("output", 5), ("turns", 1)], Some(1.0), Coverage::Measured),
-                usage(&[("input", 2), ("output", 3), ("turns", 1)], Some(1.5), Coverage::Measured),
+                usage(
+                    &[("input", 5), ("output", 5), ("turns", 1)],
+                    Some(1.0),
+                    Coverage::Measured,
+                ),
+                usage(
+                    &[("input", 2), ("output", 3), ("turns", 1)],
+                    Some(1.5),
+                    Coverage::Measured,
+                ),
             ],
         );
-        assert_eq!((t.input, t.output, t.total, t.turns), (Some(7), Some(8), Some(15), Some(2)));
+        assert_eq!(
+            (t.input, t.output, t.total, t.turns),
+            (Some(7), Some(8), Some(15), Some(2))
+        );
         assert_eq!(t.cost, Some(1.5));
         assert_eq!(t.coverage, "measured");
     }

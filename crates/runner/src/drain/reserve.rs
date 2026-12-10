@@ -115,7 +115,25 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
     let use_ = SlotUse::from_tasks(&running);
     let signals = host.machine_signals();
     let has_work = state.work(id)?.is_some();
-    let exclusion = |runner: &str| host.executor_exclusion(ctx, strategy, runner);
+    // A fallback requeue (S1.9b) runs each executor once: those already tried are out.
+    let tried: Vec<String> = if task["fallbackPending"] == true {
+        task["attempts"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x["executor"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let exclusion = |runner: &str| {
+        if tried.iter().any(|t| t == runner) {
+            return Some("already tried".to_owned());
+        }
+        host.executor_exclusion(ctx, strategy, runner)
+    };
     let choice = pick(&SlotInputs {
         strategy,
         routed,
@@ -131,6 +149,38 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
     let executor = match choice {
         Pick::Executor(executor) => executor,
         Pick::Wait(block) => {
+            if !tried.is_empty() && permitted.iter().all(|p| exclusion(p).is_some()) {
+                let last = task["attempts"]
+                    .as_array()
+                    .and_then(|a| a.last())
+                    .cloned()
+                    .unwrap_or_default();
+                let limit = last["limitHit"] == true;
+                let report = if limit {
+                    format!("every executor tried hit a limit ({})", tried.join(", "))
+                } else {
+                    format!(
+                        "executor not working: {}",
+                        last["brokenReason"].as_str().unwrap_or("unknown")
+                    )
+                };
+                let result = serde_json::json!({"status": if limit { "limit" } else { "failed" },
+                    "executor": last["executor"], "files": "(no changes)", "report": report,
+                    "backend": "direct"});
+                let written = hold::refuse(state, id, Some(epoch.rev), ctx.now, result, |t| {
+                    if limit {
+                        t["state"] = json!("limit");
+                    }
+                    if let Some(m) = t.as_object_mut() {
+                        m.remove("fallbackPending");
+                    }
+                })?;
+                return Ok(if written == Written::Yes {
+                    Reserved::Settled
+                } else {
+                    Reserved::Retry
+                });
+            }
             if let Some(tool) = &routed.tool {
                 // Name who qualifies on the waiting task; a stop or an edit that landed first wins.
                 let rev = epoch.rev;

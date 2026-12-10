@@ -34,9 +34,20 @@ pub struct AttemptRunner {
 }
 
 impl AttemptRunner {
-    pub fn new(home: PathBuf, cfg: AttemptConfig, host: Arc<dyn DrainHost>, login: LoginEnv) -> Self {
+    pub fn new(
+        home: PathBuf,
+        cfg: AttemptConfig,
+        host: Arc<dyn DrainHost>,
+        login: LoginEnv,
+    ) -> Self {
         Self {
-            inner: Arc::new(Inner { home, cfg, host, login, reaper: Reaper::default() }),
+            inner: Arc::new(Inner {
+                home,
+                cfg,
+                host,
+                login,
+                reaper: Reaper::default(),
+            }),
         }
     }
 }

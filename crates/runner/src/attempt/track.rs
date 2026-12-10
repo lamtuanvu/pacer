@@ -3,10 +3,7 @@
 use super::{Inner, prepare::Ready, store, usage};
 use pacer_exec::{
     client::AttemptClient,
-    driver::{
-        AgentDriver, AgentEvent, Coverage, DriverState, SessionRef, TurnInput,
-        TurnStatus,
-    },
+    driver::{AgentDriver, AgentEvent, Coverage, DriverState, SessionRef, TurnInput, TurnStatus},
     frames::FromWrapper,
 };
 use pacer_foundation::Ctx;
@@ -42,7 +39,9 @@ fn read(dir: &Path, name: &str) -> String {
 
 fn connect(dir: &Path) -> Option<AttemptClient> {
     let start = Instant::now();
-    let Ok(socket) = pacer_exec::runtime::socket_path(dir) else { return None };
+    let Ok(socket) = pacer_exec::runtime::socket_path(dir) else {
+        return None;
+    };
     loop {
         match AttemptClient::connect(&socket) {
             Ok(c) => return Some(c),
@@ -64,9 +63,18 @@ pub(super) fn run(inner: Arc<Inner>, ctx: Ctx, task: Value, ready: Ready) {
     let mut failure: Option<String> = None;
     if let (Some(driver), Some(mut client)) = (driver, connect(&ready.dir)) {
         let _ = client.hello(0);
-        (exit, failure) = fold(&inner, &ready, &task, driver.as_ref(), &mut client, &mut seen);
+        (exit, failure) = fold(
+            &inner,
+            &ready,
+            &task,
+            driver.as_ref(),
+            &mut client,
+            &mut seen,
+        );
     }
-    let code = exit.or_else(|| read(&ready.dir, "exit").trim().parse().ok()).unwrap_or(1);
+    let code = exit
+        .or_else(|| read(&ready.dir, "exit").trim().parse().ok())
+        .unwrap_or(1);
     let failure = failure.or_else(|| {
         let f = read(&ready.dir, "failure");
         (!f.is_empty()).then_some(f)
@@ -97,7 +105,10 @@ fn fold(
         match frame {
             Some(FromWrapper::Exit { code, failure }) => return (Some(code), failure),
             Some(FromWrapper::Error { code, message }) => {
-                return (None, Some(json!({"code": code, "message": message}).to_string()));
+                return (
+                    None,
+                    Some(json!({"code": code, "message": message}).to_string()),
+                );
             }
             Some(FromWrapper::Live { .. }) if !sent => {
                 sent = true;
@@ -106,7 +117,10 @@ fn fold(
             Some(FromWrapper::Line(line)) => {
                 for event in driver.decode(&line, &mut state) {
                     handle(inner, r, &event, seen, &mut question_since);
-                    if matches!(event, AgentEvent::TurnEnded { .. }) && seen.open.is_empty() && done_at.is_none() {
+                    if matches!(event, AgentEvent::TurnEnded { .. })
+                        && seen.open.is_empty()
+                        && done_at.is_none()
+                    {
                         let _ = client.close();
                         done_at = Some(Instant::now());
                     }
@@ -183,7 +197,8 @@ fn handle(
             });
         }
         AgentEvent::RequestResolved { id } => {
-            seen.open.retain(|o| *o != id.0.to_string());
+            let key = id.0.to_string();
+            seen.open.retain(|o| *o != key);
             if seen.open.is_empty() {
                 *question_since = None;
                 store::update(&inner.home, &r.id, now, |t| {
@@ -210,7 +225,12 @@ fn handle(
             }
         }
         AgentEvent::Warning { category, text } => {
-            let ctx = Ctx::with(inner.home.clone(), inner.home.clone(), Default::default(), now);
+            let ctx = Ctx::with(
+                inner.home.clone(),
+                inner.home.clone(),
+                Default::default(),
+                now,
+            );
             let _ = pacer_store::append_activity(
                 &ctx,
                 json!({"type": "agent_warning", "task": r.id, "text": format!("{category}: {text}")}),

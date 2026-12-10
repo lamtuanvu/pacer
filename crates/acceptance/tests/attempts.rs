@@ -22,7 +22,10 @@ fn setup(strategy: &str) -> Sandbox {
     for tool in ["launchctl", "systemctl"] {
         sb.stub_script(
             tool,
-            &format!("#!/bin/sh\necho \"{tool} $*\" >> '{}'\nexit 0\n", log.display()),
+            &format!(
+                "#!/bin/sh\necho \"{tool} $*\" >> '{}'\nexit 0\n",
+                log.display()
+            ),
         );
     }
     fs::write(sb.home().join(".claude.json"), r#"{"oauthAccount":{}}"#).unwrap();
@@ -53,7 +56,10 @@ fn delegate(sb: &Sandbox, service: &Service, goal: &str) -> String {
             "difficulty": "simple", "force": true}),
     );
     assert_eq!(reply.status, 200, "{}", reply.body);
-    reply.json()["result"]["task_id"].as_str().unwrap().to_owned()
+    reply.json()["result"]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 fn task(sb: &Sandbox, service: &Service, id: &str) -> Value {
@@ -62,7 +68,10 @@ fn task(sb: &Sandbox, service: &Service, id: &str) -> Value {
 
 fn settled(sb: &Sandbox, service: &Service, id: &str) -> Value {
     let done = |t: &Value| {
-        matches!(t["state"].as_str(), Some("done" | "partial" | "failed" | "limit" | "stopped"))
+        matches!(
+            t["state"].as_str(),
+            Some("done" | "partial" | "failed" | "limit" | "stopped")
+        )
     };
     assert!(
         sb.wait_until(WAIT, || done(&task(sb, service, id))),
@@ -81,7 +90,13 @@ fn quiet(sb: &Sandbox) {
 #[test]
 fn d1_a_claude_task_runs_to_done_and_exits_on_the_close_frame() {
     let sb = setup(CLAUDE);
-    claude(&sb, &Scenario { turns: vec![vec![Act::text("all done"), Act::ok("all done")]], ..Scenario::default() });
+    claude(
+        &sb,
+        &Scenario {
+            turns: vec![vec![Act::text("all done"), Act::ok("all done")]],
+            ..Scenario::default()
+        },
+    );
     let service = sb.serve();
     let id = delegate(&sb, &service, "write a note");
     let t = settled(&sb, &service, &id);
@@ -90,6 +105,107 @@ fn d1_a_claude_task_runs_to_done_and_exits_on_the_close_frame() {
     assert_eq!(t["attempts"][0]["exitCode"], 0, "{t}");
     assert!(t["summary"].as_str().unwrap().contains("all done"), "{t}");
     assert!(t["run"].is_null(), "{t}");
+    drop(service);
+    quiet(&sb);
+}
+
+const BOTH: &str = "planner: cursor\naccounts:\n  claude: {kind: claude, usage: unmetered, usage_source: unmetered}\n  codex: {kind: codex, usage: unmetered, usage_source: unmetered}\n  cursor: {kind: cursor, usage: unmetered, usage_source: unmetered}\nrunners:\n  claude-code: {}\n  codex: {}\nrouting:\n  - default: [claude-code, codex]\n";
+
+fn codex(sb: &Sandbox, scenario: &pacer_acceptance::stubs::codex::Scenario) {
+    let file = sb.scratch("codex-scenario").join("scenario.json");
+    fs::write(&file, scenario.to_json().to_string()).unwrap();
+    sb.stub("codex-probe", pacer_acceptance::Recipe::Ok);
+    sb.stub_script(
+        "codex",
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in\n  app-server) PACER_STUB_CODEX_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/codex-probe\" \"$@\" ;;\nesac\n",
+            file.display(),
+            env!("CARGO_BIN_EXE_pacer-stub-codex")
+        ),
+    );
+    fs::create_dir_all(sb.home().join(".codex")).unwrap();
+    fs::write(sb.home().join(".codex/auth.json"), "{}").unwrap();
+}
+
+#[test]
+fn d1_a_codex_task_runs_to_done_with_a_usage_row() {
+    let sb = setup(
+        &CLAUDE
+            .replace("planner: codex", "planner: claude-code")
+            .replace("claude-code: {}", "codex: {}")
+            .replace("[claude-code]", "[codex]"),
+    );
+    codex(&sb, &pacer_acceptance::stubs::codex::Scenario::default());
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "done", "{t}");
+    assert_eq!(t["executor"], "codex", "{t}");
+    assert_eq!(
+        t["attempts"][0]["tokens"]["extractor"], "codex-app-server@1",
+        "{t}"
+    );
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn e1_a_limit_falls_back_to_the_next_executor_once() {
+    let sb = setup(BOTH);
+    claude(
+        &sb,
+        &Scenario {
+            turns: vec![vec![
+                Act::Retry {
+                    error: "rate_limit".into(),
+                    delay_ms: 10,
+                },
+                Act::error("usage limit reached, resets in 2h"),
+            ]],
+            exit_code: 1,
+            ..Scenario::default()
+        },
+    );
+    codex(&sb, &pacer_acceptance::stubs::codex::Scenario::default());
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "done", "{t}");
+    let attempts = t["attempts"].as_array().unwrap();
+    assert_eq!(attempts.len(), 2, "{t}");
+    assert_eq!(attempts[0]["executor"], "claude-code", "{t}");
+    assert_eq!(attempts[0]["limitHit"], true, "{t}");
+    assert_eq!(attempts[1]["executor"], "codex", "{t}");
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn e10_when_every_executor_hit_a_limit_the_task_settles_limit() {
+    let sb = setup(CLAUDE);
+    claude(
+        &sb,
+        &Scenario {
+            turns: vec![vec![
+                Act::Retry {
+                    error: "rate_limit".into(),
+                    delay_ms: 10,
+                },
+                Act::error("usage limit reached, resets in 2h"),
+            ]],
+            exit_code: 1,
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "limit", "{t}");
+    assert_eq!(t["attempts"].as_array().unwrap().len(), 1, "{t}");
+    assert!(
+        t["summary"].as_str().unwrap().contains("hit a limit"),
+        "{t}"
+    );
     drop(service);
     quiet(&sb);
 }

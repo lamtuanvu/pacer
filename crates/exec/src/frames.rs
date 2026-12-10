@@ -17,9 +17,15 @@ pub const MAX_FRAME_BYTES: usize = MAX_TURN_BYTES + 64 * 1024;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ToWrapper {
-    Hello { from_seq: u64 },
-    Send { msg: Value },
-    Stop { grace_ms: u64 },
+    Hello {
+        from_seq: u64,
+    },
+    Send {
+        msg: Value,
+    },
+    Stop {
+        grace_ms: u64,
+    },
     /// End the agent's input (the done rule, R3-B2): the driver's `close`, then the wrapper
     /// drops the agent's stdin, so a CLI that waits for end-of-input finishes and exits.
     Close,

@@ -8,7 +8,6 @@ use pacer_exec::{
     verify::verify_repo,
 };
 use pacer_foundation::Ctx;
-use pacer_routing::runner::resolve_runner;
 use serde_json::{Value, json};
 use std::{collections::HashMap, time::Duration};
 
@@ -29,7 +28,10 @@ fn changed(files: &str) -> bool {
 }
 
 fn last_line_asks(text: &str) -> bool {
-    text.trim().lines().last().is_some_and(|l| l.trim_end().ends_with('?'))
+    text.trim()
+        .lines()
+        .last()
+        .is_some_and(|l| l.trim_end().ends_with('?'))
 }
 
 pub(super) fn settle(
@@ -58,7 +60,9 @@ pub(super) fn settle(
     };
     let ok = completed && !seen.timed_out && !limit;
     let env: HashMap<String, String> = ctx.env.clone();
-    let accept = task["brief"]["acceptance"].as_str().filter(|_| ok && broken.is_none());
+    let accept = task["brief"]["acceptance"]
+        .as_str()
+        .filter(|_| ok && broken.is_none());
     let verification = verify_repo(
         &r.workdir.to_string_lossy(),
         accept,
@@ -95,19 +99,7 @@ pub(super) fn settle(
     if let Some(reason) = &broken {
         let _ = mark_broken(&inner.home, &r.account_key(), reason, now as i64);
     }
-    let strategy = inner.host.strategy().unwrap_or(Value::Null);
-    let remaining: Vec<String> = strategy["runners"]
-        .as_object()
-        .map(|m| m.keys().cloned().collect::<Vec<_>>())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|id| {
-            !tried.contains(id)
-                && resolve_runner(&strategy, id).is_some()
-                && inner.host.executor_exclusion(ctx, &strategy, id).is_none()
-        })
-        .collect();
-    let retry = (limit || broken.is_some()) && !stop_pending && tried.len() < MAX_ATTEMPTS && !remaining.is_empty();
+    let retry = (limit || broken.is_some()) && !stop_pending && tried.len() < MAX_ATTEMPTS;
     let asks = !ok && false;
     let _ = asks;
     let question = completed
@@ -124,13 +116,20 @@ pub(super) fn settle(
         t["executorExitReceipt"] = json!({"attempt": attempt, "providerId": "pacer-exec-direct",
             "dir": r.dir.to_string_lossy(), "startedAt": r.started_at, "exitCode": code});
         if let Some(m) = t.as_object_mut() {
-            for k in ["pendingAttempt", "attemptStartedAt", "question", "runnerPid", "startIntent"] {
+            for k in [
+                "pendingAttempt",
+                "attemptStartedAt",
+                "question",
+                "runnerPid",
+                "startIntent",
+            ] {
                 m.remove(k);
             }
         }
         if retry {
             t["state"] = json!("queued");
             t["queue"] = json!({"reason": "no_slot", "since": now});
+            t["fallbackPending"] = json!(true);
             if let Some(m) = t.as_object_mut() {
                 m.remove("executor");
                 m.remove("run");
@@ -155,7 +154,11 @@ pub(super) fn settle(
         } else {
             "done"
         };
-        let mut report = if output.is_empty() { tail(&stderr, 2000).to_owned() } else { output.clone() };
+        let mut report = if output.is_empty() {
+            tail(&stderr, 2000).to_owned()
+        } else {
+            output.clone()
+        };
         if status == "limit" {
             report = format!("every executor tried hit a limit ({})", tried.join(", "));
             if tried.len() >= MAX_ATTEMPTS {
@@ -164,7 +167,10 @@ pub(super) fn settle(
         } else if let Some(reason) = &broken {
             report = format!("executor not working: {reason}");
         } else if seen.timed_out {
-            report = format!("timed out after {} min\n{report}", (r.timeout_s / 60.0).round());
+            report = format!(
+                "timed out after {} min\n{report}",
+                (r.timeout_s / 60.0).round()
+            );
         }
         let note = t["runNote"].as_str().unwrap_or("").to_owned();
         let why = t["placement"]["why"].as_str().unwrap_or("").to_owned();
@@ -182,14 +188,22 @@ pub(super) fn settle(
         });
         t["state"] = json!(status);
         if let Some(m) = t.as_object_mut() {
-            for k in ["run", "executor", "runnerPid", "queue"] {
+            for k in ["run", "executor", "runnerPid", "queue", "fallbackPending"] {
                 m.remove(k);
             }
         }
     };
     let result = store::settle_write(&inner.home, &r.id, now, write, |db, task| {
-        usage::upsert(db, task, attempt, &usage_record, &tokens_for_row, Some(&account), now)
-            .map_err(|e| pacer_store::StoreError::Admission(e.to_string()))
+        usage::upsert(
+            db,
+            task,
+            attempt,
+            &usage_record,
+            &tokens_for_row,
+            Some(&account),
+            now,
+        )
+        .map_err(|e| pacer_store::StoreError::Admission(e.to_string()))
     });
     if let Err(e) = result {
         let _ = pacer_store::append_activity(
@@ -224,7 +238,15 @@ pub(super) fn refuse(inner: &Inner, ctx: &Ctx, task: &Value, refusal: &super::pr
             "files": "(no changes)", "report": text, "backend": "direct", "code": code});
         t["state"] = json!("failed");
         if let Some(m) = t.as_object_mut() {
-            for k in ["run", "executor", "runnerPid", "queue", "pendingAttempt", "attemptStartedAt", "startIntent"] {
+            for k in [
+                "run",
+                "executor",
+                "runnerPid",
+                "queue",
+                "pendingAttempt",
+                "attemptStartedAt",
+                "startIntent",
+            ] {
                 m.remove(k);
             }
         }
