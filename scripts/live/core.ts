@@ -154,6 +154,8 @@ export function sandboxEnv(session: Session, inherited = process.env): NodeJS.Pr
     PACER_PORT: String(session.port),
     PACER_BACKEND: "direct",
     PACER_NO_UPDATE_CHECK: "1",
+    // A sandbox service never runs the LAN radio: discovery is on in a fresh home, and a live run must not reach the host's network.
+    PACER_DISCOVERY: "off",
     // Marks the sandbox service as the live harness so PACER_TEST_ENTRY_LEASE_S /
     // PACER_TEST_START_DELAY_MS (read once at serve boot onto Ctx) are honored.
     PACER_LIVE_HARNESS: "1",
@@ -177,7 +179,7 @@ export function shellQuote(value: string): string {
 }
 export function environmentScript(session: Session): string {
   const env = sandboxEnv(session);
-  return ["PATH", "PACER_BIN", "PACER_HOME", "PACER_PORT", "PACER_BACKEND", "PACER_NO_UPDATE_CHECK", "PACER_LIVE_HARNESS", "PACER_LOGIN_ENV", "PACER_ORCA_USER_DATA", ...(session.frontDoor === "rust" ? ["PACER_CORE_ARGV"] : []),
+  return ["PATH", "PACER_BIN", "PACER_HOME", "PACER_PORT", "PACER_BACKEND", "PACER_NO_UPDATE_CHECK", "PACER_DISCOVERY", "PACER_LIVE_HARNESS", "PACER_LOGIN_ENV", "PACER_ORCA_USER_DATA", ...(session.frontDoor === "rust" ? ["PACER_CORE_ARGV"] : []),
     ...(session.nativeForwardOps ? ["PACER_FORWARD_OPS"] : []), ...(session.nativePluginHost ? ["PACER_NATIVE_PLUGIN_HOST"] : []), ...(session.localModelPorts ? ["PACER_TEST_LOCAL_SERVER_PORTS"] : []), ...(session.seed ? ["HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] : [])]
     .map(key => `export ${key}=${shellQuote(env[key]!)}`).join("\n") + "\n";
 }
