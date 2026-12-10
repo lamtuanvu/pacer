@@ -343,6 +343,20 @@ fn a_slow_ark_cli_is_stopped_at_its_timeout() {
 }
 
 #[test]
+fn a_command_stopped_at_its_timeout_fails_even_if_it_exits_zero_with_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(dir.path());
+    stub(
+        &bin(dir.path()),
+        "arkcli",
+        "trap '' TERM\necho '{\"items\":[]}'\nsleep 30\nexit 0",
+    );
+    let params = json!({});
+    let error = run_json(&request(&c, &params, None), ARK_ARGV, 500, "arkcli").unwrap_err();
+    assert!(error.starts_with("arkcli exited 1"), "{error}");
+}
+
+#[test]
 fn read_only_mode_spawns_nothing_and_keeps_a_stale_cache_stale() {
     let dir = tempfile::tempdir().unwrap();
     let c = ctx(dir.path());

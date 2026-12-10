@@ -15,7 +15,7 @@ use std::{
     process::{Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -24,6 +24,26 @@ use std::{
 /// Output cap per stream (`MAX_OUTPUT`).
 pub const MAX_OUTPUT: usize = 1_048_576;
 const GRACE: Duration = Duration::from_millis(100);
+/// How long output may stay open after the leader is gone (the host waited 100 ms; a starved
+/// reader thread on a loaded host needs more).
+const POST_EXIT: Duration = Duration::from_millis(250);
+/// Reader threads alive across the service, including those left behind by a descendant that
+/// kept a pipe. Above the cap a new run is refused with the retained-pipes error.
+const MAX_LIVE_READERS: usize = 16;
+static LIVE_READERS: AtomicUsize = AtomicUsize::new(0);
+
+struct ReaderSlot;
+impl ReaderSlot {
+    fn take() -> Self {
+        LIVE_READERS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+impl Drop for ReaderSlot {
+    fn drop(&mut self) {
+        LIVE_READERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// The environment variables every provider command may see.
 const BASE_ENV: &[&str] = &[
@@ -149,6 +169,13 @@ pub fn run(ctx: &Ctx, command: Call<'_>) -> Option<Output> {
     let search = ctx.env.get("PATH").map(String::as_str).unwrap_or_default();
     let path = on_path(search, name)?;
     let exchange = command.exchange;
+    if LIVE_READERS.load(Ordering::SeqCst) + 2 > MAX_LIVE_READERS {
+        return Some(Output {
+            code: 1,
+            retained: true,
+            ..Output::default()
+        });
+    }
     let mut child = match Command::new(&path)
         .args(&command.argv[1..])
         .env_clear()
@@ -204,7 +231,9 @@ pub fn run(ctx: &Ctx, command: Call<'_>) -> Option<Output> {
     if let Some(stream) = child.stderr.take() {
         streams += 1;
         let (big, done, sink) = (big.clone(), done_tx.clone(), err_sink.clone());
+        let slot = ReaderSlot::take();
         std::thread::spawn(move || {
+            let _slot = slot;
             drain(stream, MAX_OUTPUT, big, sink, |_| {});
             let _ = done.send(());
         });
@@ -213,32 +242,37 @@ pub fn run(ctx: &Ctx, command: Call<'_>) -> Option<Output> {
 
     let start = Instant::now();
     let mut timed_out = false;
-    let mut term_at: Option<Instant> = None;
-    let status = loop {
+    let mut status = None;
+    loop {
         if answered.load(Ordering::SeqCst) {
             stdin = None;
         }
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+            Ok(Some(done)) => {
+                status = Some(done);
+                break;
+            }
             Ok(None) => {}
-            Err(_) => break None,
+            Err(_) => break,
         }
-        let stop_wanted = start.elapsed() >= command.timeout || big.load(Ordering::SeqCst);
-        if stop_wanted && term_at.is_none() {
+        if start.elapsed() >= command.timeout || big.load(Ordering::SeqCst) {
             timed_out = !big.load(Ordering::SeqCst);
+            // Stop the whole group. The leader stays unreaped until the group has been killed
+            // for good, even when it dies on the TERM, so the group number stays reserved
+            // (a zombie leader keeps it) and descendants that ignore TERM still get the KILL.
             signal_group(pgid, Signal::SIGTERM);
-            term_at = Some(Instant::now());
-        }
-        if term_at.is_some_and(|at| at.elapsed() >= GRACE) {
+            std::thread::sleep(GRACE);
             signal_group(pgid, Signal::SIGKILL);
+            status = child.wait().ok();
+            break;
         }
         std::thread::sleep(Duration::from_millis(5));
-    };
+    }
     drop(stdin);
     // The leader is reaped, so its group is never signalled again (its number could be reused).
     // Output still open after a short wait is held by a descendant outside the group (as in
     // the TypeScript host: 100 ms, then the streams are abandoned and cleanup is unverified).
-    let deadline = Instant::now() + GRACE;
+    let deadline = Instant::now() + POST_EXIT;
     let retained = (0..streams).any(|_| {
         done_rx
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -376,10 +410,11 @@ mod tests {
             dir.path(),
             "tool",
             &format!(
-                "perl -e 'use POSIX; POSIX::setsid(); open(F, \">{}\"); print F $$; close F; exec \"sleep\", \"30\"' &\nsleep 0.3\necho done",
-                pid_file.display()
+                "perl -e 'use POSIX; POSIX::setsid(); open(F, \">{p}.tmp\"); print F $$; close F; rename \"{p}.tmp\", \"{p}\"; exec \"sleep\", \"30\"' &\nn=0\nwhile [ ! -f {p} ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n+1)); done\necho done",
+                p = pid_file.display()
             ),
         );
+        let _guard = KillRecorded(pid_file.clone());
         let c = ctx(dir.path());
         let started = Instant::now();
         let out = run(
@@ -393,17 +428,68 @@ mod tests {
         )
         .unwrap();
         let took = started.elapsed();
-        // Stop the helper by the pid it recorded, whatever the assertions say.
-        let helper = std::fs::read_to_string(&pid_file)
-            .ok()
-            .and_then(|t| t.trim().parse::<i32>().ok());
-        if let Some(pid) = helper {
-            let _ = nix::sys::signal::kill(Pid::from_raw(pid), Signal::SIGKILL);
-        }
+        let helper = std::fs::read_to_string(&pid_file).ok();
         assert!(helper.is_some(), "the helper never started");
         assert!(out.retained, "{out:?}");
         assert_eq!(out.stdout.trim(), "done");
         assert!(took < Duration::from_secs(10), "{took:?}");
+    }
+
+    /// Kills the process whose pid a stub recorded, however the test ends.
+    struct KillRecorded(std::path::PathBuf);
+    impl Drop for KillRecorded {
+        fn drop(&mut self) {
+            if let Some(pid) = std::fs::read_to_string(&self.0)
+                .ok()
+                .and_then(|t| t.trim().parse::<i32>().ok())
+            {
+                let _ = nix::sys::signal::kill(Pid::from_raw(pid), Signal::SIGKILL);
+            }
+        }
+    }
+
+    #[test]
+    fn a_descendant_that_traps_term_is_killed_when_the_leader_dies_on_term() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("trapper.pid");
+        // The helper ignores TERM; the leader (a plain `sh wait`) dies on it.
+        stub(
+            dir.path(),
+            "tool",
+            &format!(
+                "(trap '' TERM; exec sleep 30) &\necho $! > {p}.tmp && mv {p}.tmp {p}\nwait",
+                p = pid_file.display()
+            ),
+        );
+        let _guard = KillRecorded(pid_file.clone());
+        let c = ctx(dir.path());
+        let mut wait = 400;
+        let out = loop {
+            let out = run(
+                &c,
+                Call {
+                    argv: &["tool"],
+                    env: minimal_environment(&c.env, "tool"),
+                    timeout: Duration::from_millis(wait),
+                    exchange: None,
+                },
+            )
+            .unwrap();
+            if pid_file.exists() || wait > 10_000 {
+                break out;
+            }
+            wait *= 3;
+        };
+        assert!(out.timed_out);
+        let pid: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(
+            nix::sys::signal::kill(Pid::from_raw(pid), None).is_err(),
+            "the TERM-ignoring descendant {pid} survived"
+        );
     }
 
     #[test]

@@ -140,9 +140,15 @@ fn run_json(
     if output.retained {
         return Err(RETAINED.to_string());
     }
-    if output.code != 0 {
+    // A command stopped at its timeout is a failure whatever it printed or exited with.
+    if output.timed_out || output.code != 0 {
         let stderr: String = output.stderr.trim().chars().take(200).collect();
-        return Err(format!("{label} exited {}: {stderr}", output.code));
+        let code = if output.timed_out && output.code == 0 {
+            1
+        } else {
+            output.code
+        };
+        return Err(format!("{label} exited {code}: {stderr}"));
     }
     serde_json::from_str(&output.stdout).map_err(|e| format!("{label} gave invalid JSON: {e}"))
 }
