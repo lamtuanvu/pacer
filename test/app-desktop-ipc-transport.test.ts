@@ -25,10 +25,12 @@ test('desktop terminal attach forwards a recorded attempt query only for task ta
   const attach=async(url:string)=>{const socket=adapter.attachTerminal(url);socket.onopen=()=>socket.send(JSON.stringify({type:'hello',cols:80,rows:24}));await Promise.resolve();};
   await attach(`ws://tauri.localhost/v3/tasks/${id}/session?attempt=2`);
   expect(calls.find(call=>call.command==='terminal_attach')!.args.target).toEqual({kind:'task',id,attempt:2});
-  await attach(`ws://tauri.localhost/v2/tasks/${id}/session`);
+  await attach(`ws://tauri.localhost/v3/tasks/${id}/session`);
   expect(calls.filter(call=>call.command==='terminal_attach').at(-1)!.args.target).toEqual({kind:'task',id});
   // Only a task session addresses a recorded attempt, and only with a positive integer.
   for (const url of [`ws://tauri.localhost/v3/tasks/${id}/session?attempt=0`, `ws://tauri.localhost/v3/tasks/${id}/session?attempt=abc`, `ws://tauri.localhost/v3/terminals/12345678-1234-1234-1234-123456789abc/session?attempt=2`]) expect(()=>adapter.attachTerminal(url)).toThrow();
+  // Protocol 2 session URLs are no longer accepted.
+  expect(()=>adapter.attachTerminal(`ws://tauri.localhost/v2/tasks/${id}/session`)).toThrow();
   expect(calls.filter(call=>call.command==='terminal_attach')).toHaveLength(2);
 });
 
@@ -77,7 +79,7 @@ test('desktop bundle uses relative assets and Tauri style nonce without weakenin
 
 test('desktop terminal maps shared frames to typed commands and acknowledges consumed frames', async () => {
   const {adapter,calls}=bridge();
-  const socket=adapter.attachTerminal('ws://tauri.localhost/v2/tasks/t-20261102-090145-e376/session');
+  const socket=adapter.attachTerminal('ws://tauri.localhost/v3/tasks/t-20261102-090145-e376/session');
   socket.onopen=()=>socket.send(JSON.stringify({type:'hello',v:1,cols:80,rows:24,from:42}));
   await Promise.resolve();
   const attach=calls.find(call=>call.command==='terminal_attach')!;
@@ -92,7 +94,7 @@ test('desktop terminal maps shared frames to typed commands and acknowledges con
 });
 test('a 1.2 desktop pane forwards its protocol range and focus to the session', async () => {
   const {adapter,calls}=bridge();
-  const socket=adapter.attachTerminal('ws://tauri.localhost/v2/tasks/t-20261102-090145-e376/session');
+  const socket=adapter.attachTerminal('ws://tauri.localhost/v3/tasks/t-20261102-090145-e376/session');
   socket.onopen=()=>{socket.send(JSON.stringify({type:'hello',v:1,versions:[1,2],client:'app',label:'pacer app',cols:80,rows:24}));socket.send(JSON.stringify({type:'focus'}));};
   await Promise.resolve();await Promise.resolve();
   // Rust rebuilds the hello from these fields; the range decides whether the host lets this pane type.

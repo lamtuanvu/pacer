@@ -12,8 +12,8 @@ Release builds include the native operations listed in the M2 ledger. In develop
 future native-enabled builds, `PACER_FORWARD_OPS` is a comma-separated list of
 operation names, or `*`, that forces native operations back through the TypeScript
 core. It cannot enable an operation. The setting is read at startup and logged once
-to stderr. `/v2` always forwards; stdio dispatches natively only after an accepted
-protocol 3 `hello`. Work-grant requests remain forwarded to the core for scoped
+to stderr. `/v2` no longer exists (404); stdio dispatches natively only after an accepted
+protocol 3 `hello`, and refuses everything before one with `invalid_input` naming v3. Work-grant requests remain forwarded to the core for scoped
 authorization, and a stdio session holding a work grant, an enforcement or
 assistant identity, a run grant or the orchestrator role runs no operation
 natively. For a diagnostic run, `PACER_DEBUG_NATIVE=1` writes `native <op> <id>`
@@ -118,9 +118,10 @@ The D3 guard refuses generic stdio calls. For a native test-ops sandbox without
 fixture starts the sandbox's Rust front door with the sandbox home and Keychain
 stub. The native test binary is pinned inside the sandbox at `up`, so later Cargo
 builds cannot change the exercised bytes. The fixture sends protocol-3 `hello`,
-`test.echo`, then protocol-2 `hello`, and records
-the exact replies and native execution trace. It then sends fixed v3/v2 `hello`
-requests with `PACER_FORWARD_OPS=*` and checks both replies without a native trace.
+`test.echo`, then protocol-2 `hello` (which must be refused with `invalid_input`
+naming v3), and records the exact replies and native execution trace. It then sends
+the same two `hello` requests with `PACER_FORWARD_OPS=*` and checks both replies
+without a native trace.
 It accepts no operation, path or
 environment override. The normal guarded `live pacer -- api --stdio` remains
 refused. Report native stdio as PASS only when this fixture passes.
@@ -239,7 +240,7 @@ The policy source of truth is exported as `BLOCKED_OPS` from `scripts/live/proxy
 
 A row can pass conditionally only through `CONDITIONAL_OPS` in the same file, which inspects the request body. `config.set` is the only conditional row: the proxy reads at most 256 KiB of UTF-8 JSON and forwards the request only when `key` is exactly one of the `CONFIG_KEYS` and is not `planner`, or is `planner` with `integrations` exactly `"skip"`. Duplicate JSON fields resolve as in the service (the last one wins). A planner change with `integrations: "install"` or without `integrations`, an unknown or differently spelled key, and a malformed, oversized or non-UTF-8 body are refused with the same 403 response and evidence note. The command bar's `config-set` always sends `install`, so a planner change from the command bar stays refused. D3 applies the same body rule to a single inline `pacer api call config.set --params '<json>'`; `--params-file` and repeated `--params` stay refused because the guard cannot inspect them. Other `pacer config set` keys run in-process against the sandbox `strategy.yaml`; `pacer config set planner` is refused by D3 (see above).
 
-`BLOCKED_OPS` matches exact operation names, so the proxy forwards a `/v2/ops/` or `/v3/ops/` request only when its path is exactly `/v2/ops/<name>` or `/v3/ops/<name>` and `<name>` is a registered operation (`OPS` in `src/api/ops.ts`, plus `test.echo` and `_debug.native` from `--native-test-ops` builds). A trailing slash, percent-encoding, a different case or an unknown name gets the same 403 shape with the message `Live validation D8: only exact registered operation paths are forwarded` and an evidence note. Bun already collapses repeated leading slashes before the proxy sees the path and forwards the normalized path, so `//v3/ops/<name>` is checked as `/v3/ops/<name>`.
+`BLOCKED_OPS` matches exact operation names, so the proxy forwards a `/v3/ops/` request (or a stale `/v2/ops/` one, which the service then answers with 404) only when its path is exactly `/v2/ops/<name>` or `/v3/ops/<name>` and `<name>` is a registered operation (`OPS` in `src/api/ops.ts`, plus `test.echo` and `_debug.native` from `--native-test-ops` builds). A trailing slash, percent-encoding, a different case or an unknown name gets the same 403 shape with the message `Live validation D8: only exact registered operation paths are forwarded` and an evidence note. Bun already collapses repeated leading slashes before the proxy sees the path and forwards the normalized path, so `//v3/ops/<name>` is checked as `/v3/ops/<name>`.
 
 `setup.init` is **allowed**: `setup.init` in `src/core/setup.ts` creates only `PACER_HOME/strategy.yaml`, or calls `config.set` with `integrations: "skip"`. Detection reads installed tools; it does not install integrations. Endpoint provider config regeneration itself is under `PACER_HOME/opencode`; account edit/adopt remain refused because their key paths can use the real Keychain. `host.add`, account mapping and repo mapping are conservatively refused even though their immediate config edits are sandbox-local: they enable later work on real hosts. Read-only operations and sandbox state changes remain available. Legacy delegation remains cooperative; new managed work requires strict native child control. Use only the disposable repository and do not register outside repos or add remote runners. This filter is not isolation for arbitrary executor code.
 

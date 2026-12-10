@@ -2163,7 +2163,6 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "chrono-tz",
- "icu_collator",
  "pacer-config",
  "pacer-discovery-ops",
  "pacer-engine",

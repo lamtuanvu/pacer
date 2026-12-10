@@ -167,15 +167,12 @@ async fn desktop_capture_images_are_answered_without_core() {
 }
 
 #[tokio::test]
-async fn v2_and_deferred_patterns_still_reach_core() {
+async fn deferred_patterns_still_reach_core() {
     let (port, server, core, dir) = front_door_without_core().await;
-    // /v2/* and the routes Core still owns are proxied, so they return 502 with
-    // Core unavailable. (`/v2/hello` answers natively while Core is down, and
+    // The routes Core still owns are proxied, so they return 502 with Core
+    // unavailable. (`/v3/hello` answers natively while Core is down, and
     // session WebSockets are native on main, so neither belongs here.)
     for (method, path, headers) in [
-        ("GET", "/v2/tasks", BEARER),
-        // Only v3 snapshots are cached natively; v2 is derived by Core.
-        ("GET", "/v2/snapshot", BEARER),
         ("GET", "/v3/assistant/turns/turn-1/stream", BEARER),
         ("POST", "/v3/ops/not.a.native.op", BEARER),
         (

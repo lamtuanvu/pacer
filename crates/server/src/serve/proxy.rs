@@ -78,7 +78,7 @@ pub fn headers(
 pub async fn forward(mut req: Request<Body>, target: (u16, String), auth: AuthKind) -> Response {
     let app = req.uri().path().starts_with("/app/");
     let path = req.uri().path();
-    if req.method() == "POST" && (path.starts_with("/v2/ops/") || path.starts_with("/v3/ops/")) {
+    if req.method() == "POST" && path.starts_with("/v3/ops/") {
         let (parts, body) = req.into_parts();
         let body = match to_bytes(body, 256 * 1024).await {
             Ok(body) => body,

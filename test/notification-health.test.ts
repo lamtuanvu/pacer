@@ -78,11 +78,8 @@ test("requestAuthorization publishes a targeted control event that replays with 
   expect(control).toBeDefined();
   const value = (control!.envelope.data as EntityData).value;
   expect(value).toMatchObject({ action: "notifications.request", recipients: [desktop.client_id], client_id: desktop.client_id });
-  // v3 wires carry the control event; v2 clients keep it (v3-only).
-  const v3 = eventsSince(ctx, 0, 3).events;
+  const v3 = eventsSince(ctx, 0).events;
   expect(v3.some(e => e.type === "control" && (e.data as { recipients?: string[] }).recipients?.includes(desktop.client_id))).toBe(true);
-  const v2 = eventsSince(ctx, 0, 2).events;
-  expect(v2.some(e => e.type === "control")).toBe(false);
 });
 
 test("notifications.request targets the newest live desktop and returns its permission with wait_s 0", async () => {

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { z } from "zod";
 import { OPS, opNames } from "../src/api/ops";
 import { OP_SCHEMAS, type OpName } from "@pacer/protocol-schema/client/ops";
-import { PROTOCOL_VERSION, PREVIOUS } from "@pacer/protocol-schema/client/protocol";
+import { PROTOCOL_VERSION } from "@pacer/protocol-schema/client/protocol";
 
 const ABSOLUTE_PATH_OPS = new Set(["canvas.project.open", "canvas.project.create", "canvas.project.export"]);
 
@@ -26,5 +26,4 @@ test("every registered op has exactly one package schema, and the registry uses 
 
 test("protocol versions come from the package", () => {
   expect(PROTOCOL_VERSION).toBe("3.0.0");
-  expect(PREVIOUS).toBe("2.8.0");
 });
