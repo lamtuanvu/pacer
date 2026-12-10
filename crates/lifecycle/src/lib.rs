@@ -76,7 +76,7 @@ pub use delegate_admission::{
     prepare_delegate_admission,
 };
 pub use prepared::{AdmissionLifetime, PreparedAdmission};
-pub use state::{AdmissionState, work_node_exists};
+pub use state::{AdmissionState, WORK_REQUESTS, work_node_exists};
 mod strategy;
 pub use strategy::{project_selection, resolve_runner, validate_current, validate_strategy_input};
 
@@ -94,9 +94,12 @@ pub use record_review::{RecordReviewError, TASK_KINDS, record_review_verdict};
 pub use record_stop::{RecordStopError, record_task_stop};
 pub use request_review::{RequestReviewError, request_review};
 pub use wait_settled::task_wait_settled;
+pub mod work_grants;
+pub mod work_restart;
 
 // The P6e decision modules live in `pacer-decisions`; they are re-exported so
 // callers keep their paths.
 pub mod work_reads;
 use pacer_decisions::js;
 pub use pacer_decisions::{Error, JsText, attention, clients, hosts, jobs, notify, runner_check};
+

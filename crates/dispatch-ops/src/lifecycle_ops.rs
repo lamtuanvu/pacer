@@ -193,9 +193,26 @@ fn inexact_number(shape: Shape, p: &Map<String, Value>) -> bool {
         .any(|(name, ..)| matches!(p.get(*name), Some(Value::Number(n)) if n.is_f64()))
 }
 
-/// Inputs Rust would not refuse: Core spawns, supervises and settles the work.
+/// The published params of a lifecycle op, checked as its Zod schema. The caller check is the
+/// native handler's own: a grant holder passes where `authorize` refuses an executor role.
+pub fn check_params(op: &str, params: &Value) -> Result<Map<String, Value>, CoreError> {
+    let Some(shape) = shape(op) else {
+        return Err(CoreError::new(
+            Code::UnknownOp,
+            format!("unknown operation \"{op}\""),
+        ));
+    };
+    let p = params_object(params)?;
+    finish(params_issues(shape, &p))?;
+    Ok(p)
+}
+
+/// Inputs Rust would not refuse: Core spawns, supervises and settles the work. With the core off
+/// there is nothing to forward to: the native handlers in `pacer-task-ops` answer them.
 pub fn lifecycle_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    LIFECYCLE_OPS.contains(&op) && check(ctx, op, params).is_ok()
+    !pacer_foundation::core_off::is_off()
+        && LIFECYCLE_OPS.contains(&op)
+        && check(ctx, op, params).is_ok()
 }
 
 fn refuse<'a>(ctx: &'a Ctx, op: &'static str, params: Value) -> OpFuture<'a> {

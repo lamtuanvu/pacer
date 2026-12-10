@@ -1878,6 +1878,7 @@ dependencies = [
  "pacer-repos",
  "pacer-store",
  "pacer-task-files",
+ "rand 0.9.5",
  "regex",
  "rusqlite",
  "ryu-js",

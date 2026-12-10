@@ -138,16 +138,12 @@ fn stop_forced_stops_a_settled_task() {
 }
 
 #[test]
-fn resume_turn_is_defined_but_disabled_until_s1_11_or_s1_14() {
-    for from in ["done", "failed", "partial", "limit", "needs_input"] {
+fn resume_turn_requeues_settled_and_stopped_work() {
+    for from in ["done", "failed", "partial", "limit", "needs_input", "stopped"] {
+        allowed(Transition::ResumeTurn, from, "queued");
+    }
+    for from in ["queued", "running"] {
         refused(Transition::ResumeTurn, from, "queued");
-        // Not reachable by inference either.
-        let (_dir, mut store) = seeded(from);
-        assert!(
-            store
-                .update(ID, 1, 2000.0, |task| task["state"] = json!("queued"))
-                .is_err()
-        );
     }
 }
 
@@ -207,7 +203,6 @@ fn refused_pairs_are_refused_by_the_generic_update_too() {
     for (from, to) in [
         ("queued", "done"),
         ("done", "running"),
-        ("stopped", "queued"),
         ("failed", "running"),
     ] {
         let (_dir, mut store) = seeded(from);

@@ -131,6 +131,18 @@ pub struct DelegateRequest<'a> {
     pub before_create: Option<Hook<'a>>,
     /// Runs in the same locked section after the row is written (a retry links `retriedBy`).
     pub after_create: Option<AfterHook<'a>>,
+    /// The parent work node of a delegated child (`workParent`): the node registers under it.
+    pub work_parent: Option<String>,
+    /// The idempotency row of a delegated child, written in the same transaction as the task.
+    pub work_request: Option<WorkRequest>,
+}
+
+/// `work_requests(scope,key,fingerprint,task_id)`: one child per (parent, request).
+#[derive(Clone, Debug)]
+pub struct WorkRequest {
+    pub scope: String,
+    pub key: String,
+    pub fingerprint: String,
 }
 
 impl DelegateRequest<'_> {
@@ -147,6 +159,8 @@ impl DelegateRequest<'_> {
             extra: serde_json::Map::new(),
             before_create: None,
             after_create: None,
+            work_parent: None,
+            work_request: None,
         }
     }
 }
@@ -230,9 +244,21 @@ fn refuse(refusal: PolicyRefusal) -> AdmitError {
 
 fn snapshot(
     host: &dyn AdmitHost,
+    state: &mut AdmissionState,
     request: &DelegateRequest<'_>,
     repo: &str,
 ) -> Result<DelegateAdmissionSnapshot, AdmissionError> {
+    let (parent, work, root) = match request.work_parent.as_deref() {
+        Some(id) => {
+            let work = state.work(id)?;
+            let root = match work.as_ref().and_then(|w| w["rootId"].as_str()) {
+                Some(root) => state.work(root)?,
+                None => None,
+            };
+            (Some(state.read(id)?.unwrap_or(Value::Null)), work, root)
+        }
+        None => (None, None, None),
+    };
     let strategy = host.strategy()?;
     let registered = host.registered(repo);
     let repo_ref = request.repo_ref.clone().or_else(|| registered.clone());
@@ -242,9 +268,9 @@ fn snapshot(
         projects: host.projects()?,
         repo: repo_ref.unwrap_or(Value::Null),
         registered,
-        parent: None,
-        work: None,
-        root: None,
+        parent,
+        work,
+        root,
         active: None,
         candidates: None,
         context: None,
@@ -350,6 +376,7 @@ fn admit_unkeyed(
         .as_str()
         .unwrap_or("")
         .to_owned();
+    let state_cell = RefCell::new(&mut *state);
     let refusal: RefCell<Option<AdmitError>> = RefCell::new(None);
     let gate = host.policy();
     let policy_notes: RefCell<Vec<String>> = RefCell::new(vec![]);
@@ -359,7 +386,7 @@ fn admit_unkeyed(
         &default_repo,
         &paths,
         None,
-        || snapshot(host, &request, &repo),
+        || snapshot(host, &mut state_cell.borrow_mut(), &request, &repo),
         |candidate| {
             let outcome = gate
                 .apply(
@@ -384,15 +411,17 @@ fn admit_unkeyed(
     )
     .map_err(|error| refusal.borrow_mut().take().unwrap_or_else(|| error.into()))?;
     let context = || -> Result<Value, AdmissionError> {
-        Ok(snapshot(host, &request, &repo)?.admission_value())
+        Ok(snapshot(host, &mut state_cell.borrow_mut(), &request, &repo)?.admission_value())
     };
     let validate = |input: &Value| -> Result<(), AdmissionError> {
-        snapshot(host, &request, &repo)?.validate_input(input)
+        snapshot(host, &mut state_cell.borrow_mut(), &request, &repo)?.validate_input(input)
     };
     let work = prepared.work_options();
     let source = request.source.clone();
     let creation = |input: &Value| -> Result<Value, AdmissionError> {
         with_lock(ctx, "session-create", LockOptions::default(), || {
+            let mut guard = state_cell.borrow_mut();
+            let state: &mut AdmissionState = &mut guard;
             let mut task = build_record(host, &request, input, source.as_deref(), now);
             if !request.force
                 && let Some(other) = duplicate_of(state, &input["brief"])?
@@ -413,7 +442,13 @@ fn admit_unkeyed(
                     .count();
                 task["queue"] = json!({"reason": "paused", "since": now, "position": queued + 1});
             }
-            state.create(&task, work.as_ref(), None, now)?;
+            state.create_child(
+                &task,
+                work.as_ref(),
+                request.work_parent.as_deref(),
+                request.work_request.as_ref(),
+                now,
+            )?;
             if let Some(after) = after {
                 after(state, &task)?;
             }

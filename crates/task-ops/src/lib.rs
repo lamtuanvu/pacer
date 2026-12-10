@@ -1,5 +1,6 @@
 //! Native task, session, snapshot and attention operation handlers that `pacer-server` assembles into its registry.
 pub mod attention_ops;
+pub mod dispatch_work_ops;
 pub mod files_search_ops;
 pub mod job_ops;
 pub mod lifecycle_ops;

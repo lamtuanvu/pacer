@@ -28,6 +28,9 @@ impl From<serde_json::Error> for AdmissionError {
     }
 }
 
+/// `work_requests` is created lazily, as in TypeScript.
+pub const WORK_REQUESTS: &str = "CREATE TABLE IF NOT EXISTS work_requests(scope TEXT NOT NULL, key TEXT NOT NULL, fingerprint TEXT NOT NULL, task_id TEXT NOT NULL, PRIMARY KEY(scope,key))";
+
 /// Domain adapter over the shared task store; reads never reserve or launch.
 pub struct AdmissionState {
     pub tasks: TaskStore,
@@ -56,6 +59,34 @@ impl AdmissionState {
         self.tasks.create_with(task, now, |db| {
             if let Some(options) = options {
                 register(db, task, options, parent, now).map_err(|e| StoreError::Admission(e.0))?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+    /// `create` for a delegated child: the node registers under `parent` and the idempotency row
+    /// is written in the same transaction as the task.
+    pub fn create_child(
+        &mut self,
+        task: &Value,
+        options: Option<&Value>,
+        parent: Option<&str>,
+        request: Option<&crate::admit::WorkRequest>,
+        now: f64,
+    ) -> Result<(), AdmissionError> {
+        self.tasks.create_with(task, now, |db| {
+            if parent.is_some() && options.is_none() {
+                return Err(StoreError::Admission("Parent has no work policy".into()));
+            }
+            if let Some(options) = options {
+                register(db, task, options, parent, now).map_err(|e| StoreError::Admission(e.0))?;
+            }
+            if let Some(request) = request {
+                db.execute_batch(WORK_REQUESTS)?;
+                db.execute(
+                    "INSERT INTO work_requests(scope,key,fingerprint,task_id) VALUES(?,?,?,?)",
+                    params![request.scope, request.key, request.fingerprint, task["id"].as_str()],
+                )?;
             }
             Ok(())
         })?;

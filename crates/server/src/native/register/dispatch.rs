@@ -1,8 +1,9 @@
 use pacer_dispatch_ops::{
-    dependency_writes, dispatch_ops, enforcement_ops, learning_ops, lifecycle_ops, planning_ops,
+    dependency_writes, dispatch_ops, enforcement_ops, learning_ops, planning_ops,
     preview_ops, tier_targets_ops,
 };
 use pacer_foundation::api::NativeOp;
+use pacer_task_ops::dispatch_work_ops;
 
 pub(crate) fn ops() -> &'static [NativeOp] {
     &[
@@ -32,31 +33,31 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "dispatch.submit",
-            call: lifecycle_ops::dispatch_submit,
+            call: dispatch_work_ops::dispatch_submit,
         },
         NativeOp {
             name: "dispatch.child",
-            call: lifecycle_ops::dispatch_child,
+            call: dispatch_work_ops::dispatch_child,
         },
         NativeOp {
             name: "dispatch.wait",
-            call: lifecycle_ops::dispatch_wait,
+            call: dispatch_work_ops::dispatch_wait,
         },
         NativeOp {
             name: "dispatch.review",
-            call: lifecycle_ops::dispatch_review,
+            call: dispatch_work_ops::dispatch_review,
         },
         NativeOp {
             name: "dispatch.retry",
-            call: lifecycle_ops::dispatch_retry,
+            call: dispatch_work_ops::dispatch_retry,
         },
         NativeOp {
             name: "dispatch.answer",
-            call: lifecycle_ops::dispatch_answer,
+            call: dispatch_work_ops::dispatch_answer,
         },
         NativeOp {
             name: "dispatch.stop",
-            call: lifecycle_ops::dispatch_stop,
+            call: dispatch_work_ops::dispatch_stop,
         },
         NativeOp {
             name: "dispatch.dependencies",

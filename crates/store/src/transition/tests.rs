@@ -38,12 +38,12 @@ fn every_variant_has_exactly_one_row_and_a_unique_name() {
 }
 
 #[test]
-fn only_s1_rows_except_resume_turn_are_enabled() {
+fn only_s1_rows_are_enabled() {
     for row in TABLE {
         let expected = row.owner == "S1" || row.owner == "all";
         assert_eq!(row.enabled, expected, "{}", row.name);
     }
-    assert!(!Transition::ResumeTurn.row().enabled);
+    assert!(Transition::ResumeTurn.row().enabled);
 }
 
 #[test]
@@ -51,9 +51,7 @@ fn refused_pairs_have_no_enabled_row() {
     for (from, to) in [
         ("queued", "done"),
         ("done", "running"),
-        ("stopped", "queued"),
         ("failed", "running"),
-        ("done", "queued"),
         ("queued", "needs_input"),
         ("needs_input", "partial"),
         // Disabled S6 and S5 rows, refused until those slices enable them.
