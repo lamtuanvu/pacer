@@ -16,8 +16,8 @@ import { panBy, ZOOM_STEP, type BoardView } from "../runs/live-board-view";
 import type { BoardState } from "../../../../src/canvas/scan";
 import type { BoardStatus } from "../../../../src/canvas/schema";
 import type { ApiEvent } from "../../../../src/api/protocol";
-import { FIT_ZOOM_MIN, fitToBoards, LABEL_ROOM, LABEL_ROOM_PHONE, spaceRows, ZOOM_MAX } from "./canvas-layout";
-import { boardKeyOf, CanvasStage, layoutBoards, type FailedSlot } from "./CanvasStage";
+import { FIT_ZOOM_MIN, fitToBoards, LABEL_ROOM, LABEL_ROOM_PHONE, phoneFit, SECTION_LABEL_ROOM, spaceRows, ZOOM_MAX } from "./canvas-layout";
+import { boardKeyOf, CanvasStage, layoutBoards, sectionAnchors, type FailedSlot } from "./CanvasStage";
 import { previewOrigin } from "./BoardFrame";
 import { offerReports } from "./report";
 import { VIEWPORT_WIDTHS } from "../../../../src/canvas/report-schema";
@@ -277,13 +277,15 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     const slotRef = laid.filter(b => b.incoming).at(-1) ?? laid.at(-1);
     return slotRef ? failedBranches.map((f, i) => ({ branch: f.branch, x: Math.max(...laid.map(b => b.x + b.w)) + 80 + i * (slotRef.w + 80), y: slotRef.y, w: slotRef.w, h: slotRef.h, ...(agentOf(f.taskId) ? { agent: agentOf(f.taskId)! } : {}) })) : [];
   };
-  const labelRoom = narrow ? LABEL_ROOM_PHONE : LABEL_ROOM;
+  // A row that starts a section carries the section label above its header: on a phone it gets more room.
+  const sectionTops = useMemo(() => new Set(sectionAnchors(laidBase, sections).map(a => a.y)), [laidBase, sections]);
+  const startsSection = (b: { y: number }) => sectionTops.has(b.y);
+  const labelRoom = narrow ? LABEL_ROOM_PHONE + (sectionTops.size ? SECTION_LABEL_ROOM : 0) : LABEL_ROOM;
   const fit = (s: { width: number; height: number }): BoardView => {
     const room = { w: s.width, h: s.height - labelRoom }, base = [...laidBase, ...slotsFor(laidBase)];
     if (!narrow) { const c = fitToBoards(base, room); return { x: c.x, y: c.y + labelRoom, k: c.zoom }; }
-    // On a phone the rows are spaced for their headers in screen pixels, which depend on the zoom the fit chooses: settle it.
-    let c = fitToBoards(base, room);
-    for (let i = 0; i < 4; i++) c = fitToBoards(spaceRows(base, c.zoom), room);
+    // On a phone the rows are spaced for their headers in screen pixels, which depend on the zoom the fit chooses.
+    const c = phoneFit(base, room, startsSection);
     return { x: c.x, y: c.y + labelRoom, k: c.zoom };
   };
   const zoom = (v: BoardView, factor: number, cx: number, cy: number): BoardView => {
@@ -297,7 +299,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const pan = usePanZoom({ viewport: stageRef, fallback: FALLBACK_STAGE, fit, fitMessage: "All boards fitted to the window", zoom, deferDrag: t => !!t?.closest?.("[data-board]"), plainWheel: "pan",
     skipDrag: t => !!t?.closest?.("[data-composer]") });
   // On a phone the rows of boards are spaced for their 44 px headers at the current zoom.
-  const laidOut = useMemo(() => narrow ? spaceRows(laidBase, pan.view.k) : laidBase, [laidBase, narrow, pan.view.k]);
+  const laidOut = useMemo(() => narrow ? spaceRows(laidBase, pan.view.k, startsSection) : laidBase, [laidBase, narrow, pan.view.k, sectionTops]);
   const slots = slotsFor(laidOut);
   const fittedFor = useRef<string | null>(null);
   useEffect(() => {

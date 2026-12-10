@@ -384,6 +384,8 @@
   .pc-work-wrap:has(.cv-sheet) .pc-aurora-launcher[aria-expanded="false"] { display: none; }
   /* Board headers are drawn at screen size outside the scaled board, with a 44 px hit area. */
   .cv-board__head { height: var(--size-44); margin-bottom: var(--space-half); }
+  /* The section label sits above the taller header, not over its hit area. */
+  .cv-section__label { bottom: calc(var(--size-44) + var(--space-1)); }
   .cv-board .cv-board__head > button.pc-btn { min-height: var(--size-44); min-width: var(--size-44); }
 }
 /* The Build sheet (a phone): the result and a failed notice come first; the actions stay in view in a sticky footer. */

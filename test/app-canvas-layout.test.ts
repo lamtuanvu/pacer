@@ -1,6 +1,6 @@
 /** Canvas layout math: fitting, culling and placing incoming boards. */
 import { expect, test } from "bun:test";
-import { FIT_ZOOM_MIN, LABEL_ROOM_PHONE, spaceRows, fitToBoards, headerParts, HEADER_GAP, HEADER_INCOMING, HEADER_MARK, HEADER_STATUS, HEADER_TITLE_MIN, placeIncoming, sectionTitle, visibleBoards, ZOOM_MAX, ZOOM_MIN } from "../app/src/screens/canvas/canvas-layout";
+import { FIT_ZOOM_MIN, LABEL_ROOM_PHONE, phoneFit as phoneCamera, SECTION_LABEL_ROOM, spaceRows, fitToBoards, headerParts, HEADER_GAP, HEADER_INCOMING, HEADER_MARK, HEADER_STATUS, HEADER_TITLE_MIN, placeIncoming, sectionTitle, visibleBoards, ZOOM_MAX, ZOOM_MIN } from "../app/src/screens/canvas/canvas-layout";
 import type { BoardEntry } from "../src/canvas/schema";
 
 const board = (id: string, x: number, y: number, w = 400, h = 300): BoardEntry => ({ id, file: `${id}.html`, title: id, x, y, w, h, status: "draft" });
@@ -123,10 +123,9 @@ test("headerParts never shows an agent mark or Incoming pill on a base board, an
 // --- Phone rows: each row's 44 px header sits above its own boards, never over the row above ----------------------
 
 const HEADER = 44;
-/** The fit a phone settles on, as CanvasPage does it. */
+/** The fit a phone settles on: the same function CanvasPage calls. */
 function phoneFit<T extends { x: number; y: number; w: number; h: number }>(rects: T[], viewport: { w: number; h: number }) {
-  let c = fitToBoards(rects, viewport);
-  for (let i = 0; i < 4; i++) c = fitToBoards(spaceRows(rects, c.zoom), viewport);
+  const c = phoneCamera(rects, viewport);
   return { c, laid: spaceRows(rects, c.zoom) };
 }
 const rowsOf = (n: number) => Array.from({ length: n }, (_, r) => [board(`r${r}a`, 0, r * 420, 640, 400), board(`r${r}b`, 720, r * 420, 640, 400)]).flat();
@@ -173,4 +172,18 @@ test("phone rows: a tall board beside the rows does not merge them, and a board 
   expect(laid[2]!.y).toBe(0);
   const home = laid[0]!, clean = laid[3]!;
   expect(clean.y * k - 44).toBeGreaterThanOrEqual((home.y + home.h) * k - 1e-6);
+});
+
+test("phone: a row that starts a section gets the label room more, and the label clears the 44 px header", () => {
+  const rows = rowsOf(3);
+  const k = 0.07;
+  const starts = (b: { y: number }) => b.y === 420; // the second row starts a section
+  const plain = spaceRows(rows, k), labelled = spaceRows(rows, k, starts);
+  const gap = (laid: typeof rows, r: number) => (laid[r * 2]!.y - (laid[(r - 1) * 2]!.y + laid[(r - 1) * 2]!.h)) * k;
+  expect(gap(labelled, 1) - gap(plain, 1)).toBeCloseTo(SECTION_LABEL_ROOM, 5);
+  // The third row keeps its own plain gap above it, on top of the row moved before it.
+  expect(gap(labelled, 2)).toBeCloseTo(gap(plain, 2), 5);
+  const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
+  const phone = css.slice(css.indexOf("Canvas on a phone (board CanvasPhone)"));
+  expect(phone).toMatch(/\.cv-section__label \{ bottom: calc\(var\(--size-44\) \+ var\(--space-1\)\); \}/);
 });

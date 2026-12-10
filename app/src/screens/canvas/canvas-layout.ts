@@ -12,6 +12,8 @@ export const INCOMING_GAP = 80;
 export const LABEL_ROOM = 32;
 /** On a phone the board header is a 44 px touch row (board CanvasPhone), so a fit leaves room for it. */
 export const LABEL_ROOM_PHONE = 52;
+/** A row that starts a section also carries the section label above its header: this much more room, on a phone. */
+export const SECTION_LABEL_ROOM = 24;
 
 /** Boards whose tops are this close (board pixels) are one row and move together. */
 const ROW_TOLERANCE = 48;
@@ -22,7 +24,7 @@ const ROW_TOLERANCE = 48;
  * of how far those boards moved. The shift is applied in board pixels (screen pixels / zoom). A tall board beside a row,
  * with no horizontal overlap, does not hold the rows apart. Returns a new array; desktop never calls this.
  */
-export function spaceRows<T extends { x: number; y: number; w: number; h: number }>(boards: T[], zoom: number): T[] {
+export function spaceRows<T extends { x: number; y: number; w: number; h: number }>(boards: T[], zoom: number, startsSection?: (b: T) => boolean): T[] {
   if (boards.length < 2 || !(zoom > 0)) return boards;
   const order = boards.map((b, i) => ({ b, i })).sort((a, c) => a.b.y - c.b.y || a.i - c.i);
   const rows: number[][] = [];
@@ -36,11 +38,21 @@ export function spaceRows<T extends { x: number; y: number; w: number; h: number
     for (const i of row) for (const prev of rows.slice(0, n)) for (const a of prev) {
       const A = boards[a]!, B = boards[i]!;
       if (!(A.x < B.x + B.w && B.x < A.x + A.w) || A.y + A.h > B.y) continue;
-      extra = Math.max(extra, shift[a]! + Math.max(0, LABEL_ROOM_PHONE - (B.y - (A.y + A.h)) * zoom));
+      extra = Math.max(extra, shift[a]! + Math.max(0, LABEL_ROOM_PHONE + (startsSection?.(B) ? SECTION_LABEL_ROOM : 0) - (B.y - (A.y + A.h)) * zoom));
     }
     for (const i of row) { shift[i] = extra; if (extra) out[i] = { ...boards[i]!, y: boards[i]!.y + extra / zoom }; }
   });
   return out;
+}
+
+/**
+ * The camera a phone settles on: the rows are spaced for their headers in screen pixels, which depend on the zoom the fit
+ * chooses, so the fit and the spacing are iterated until they agree. `room` is the viewport less the label room above the top row.
+ */
+export function phoneFit<T extends { x: number; y: number; w: number; h: number }>(boards: T[], room: { w: number; h: number }, startsSection?: (b: T) => boolean): Camera {
+  let c = fitToBoards(boards, room);
+  for (let i = 0; i < 4; i++) c = fitToBoards(spaceRows(boards, c.zoom, startsSection), room);
+  return c;
 }
 
 type Rect = { x: number; y: number; w: number; h: number };
