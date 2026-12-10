@@ -45,6 +45,12 @@ enum Probe {
 /// and the time zone pinned (`LC_ALL=C`, `TZ=UTC0`), so the text is the same whatever the
 /// environment of the process that writes or reads it. (`proc_pidinfo` would be numeric on macOS
 /// but needs `unsafe` and `libc`, and foundation allows neither: CRATE-2.)
+///
+/// Caveats: pids are only comparable inside one pid namespace and one uid view. A container
+/// sharing `PACER_HOME` with the host, or a Linux `/proc` mounted with `hidepid=2` (another
+/// uid's process is invisible, so it reads as gone), can make a live owner look gone. Both need
+/// two namespaces or uids sharing one home, which is not supported. macOS `ps` is setuid and
+/// sees every process.
 fn probe(pid: u32) -> Probe {
     #[cfg(target_os = "linux")]
     {
@@ -82,6 +88,7 @@ fn probe(pid: u32) -> Probe {
             .env("TZ", "UTC0")
             .output()
         else {
+            eprintln!("pacer: lock owner probe: cannot run ps for pid {pid}; treating it as alive");
             return Probe::Alive(None);
         };
         let text = String::from_utf8_lossy(&out.stdout);
@@ -197,29 +204,43 @@ fn lock_path(ctx: &Ctx, name: &str) -> Result<PathBuf, LockError> {
     Ok(dir.join(format!("{name}.lock")))
 }
 
+/// The inode of the lock file as opened, with its content: what a takeover must find unchanged.
+fn read_with_inode(file: &PathBuf) -> io::Result<(u64, String)> {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    let mut f = fs::File::open(file)?;
+    let ino = f.metadata()?.ino();
+    let mut content = String::new();
+    f.read_to_string(&mut content)?;
+    Ok((ino, content))
+}
+
+fn aged(file: &PathBuf, stale: Duration) -> bool {
+    fs::metadata(file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+        .is_some_and(|age| age > stale)
+}
+
 /// Removes `file` when its owner is provably dead, or when it is stale with no readable owner
 /// record. Takeovers are serialised by an exclusive `flock` on `<lock>.takeover`, which the
 /// kernel releases when the holder dies, so a stalled or crashed waiter never leaves a guard that
-/// another waiter must time out and steal. The owner record is read again under the `flock` and
-/// the file removed only if it is still the dead owner's: only a takeover removes a dead owner's
-/// lock, so nothing can have replaced it in between.
+/// another waiter must time out and steal. Under the `flock` the file is read again and removed
+/// only if it is the same inode with the same content, and (for the age rule) still old.
 fn take_over(
     file: &PathBuf,
     stale: Duration,
     cache: &mut Option<Cache>,
 ) -> Result<bool, LockError> {
-    let content = match fs::read_to_string(file) {
-        Ok(c) => c,
+    let (ino, content) = match read_with_inode(file) {
+        Ok(v) => v,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
         Err(e) => return Err(e.into()),
     };
-    let age_over = fs::metadata(file)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|m| m.elapsed().ok())
-        .is_some_and(|age| age > stale);
-    let dead = if content.trim().is_empty() || owner_unreadable(&content) {
-        age_over
+    let by_age = content.trim().is_empty() || owner_unreadable(&content);
+    let dead = if by_age {
+        aged(file, stale)
     } else {
         match cache {
             Some(c) if c.content == content && c.at.elapsed() < Duration::from_secs(1) => c.gone,
@@ -249,25 +270,62 @@ fn take_over(
         Ok(()) => {}
         // Another waiter is taking it over: let it finish, then look again.
         Err(fs::TryLockError::WouldBlock) => return Ok(false),
-        Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+        // A volume without `flock`: keep waiting; the timeout reports it.
+        Err(fs::TryLockError::Error(_)) => return Ok(false),
     }
-    let result = remove_if_unchanged(file, &content);
+    let result = remove_if_unchanged(file, ino, &content, by_age.then_some(stale));
     let _ = guard.unlock();
     result
 }
 
-/// Inside the takeover guard: removes the lock only if it still holds the dead owner's record.
-fn remove_if_unchanged(file: &PathBuf, content: &str) -> Result<bool, LockError> {
-    match fs::read_to_string(file) {
-        Ok(again) if again == content => match fs::remove_file(file) {
-            Ok(()) => Ok(true),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
-            Err(e) => Err(e.into()),
-        },
+/// Inside the takeover guard: removes the lock only if it is still the file that was judged dead.
+fn remove_if_unchanged(
+    file: &PathBuf,
+    ino: u64,
+    content: &str,
+    age_rule: Option<Duration>,
+) -> Result<bool, LockError> {
+    match read_with_inode(file) {
+        Ok((now_ino, again)) if now_ino == ino && again == content => {
+            if age_rule.is_some_and(|stale| !aged(file, stale)) {
+                return Ok(false);
+            }
+            match fs::remove_file(file) {
+                Ok(()) => Ok(true),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+                Err(e) => Err(e.into()),
+            }
+        }
         Ok(_) => Ok(false),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
         Err(e) => Err(LockError::from(e)),
     }
+}
+
+/// Creates the lock by writing the owner record to a temp file beside it and linking that into
+/// place: `hard_link` fails when the lock exists, so there is no window in which a lock file
+/// exists without its record. `AlreadyExists` means the lock is held.
+fn create_with_record(file: &PathBuf, record: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = file.with_extension(format!(
+        "lock.tmp{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options.open(&tmp)?;
+    let written = f.write_all(record).and_then(|()| f.flush());
+    drop(f);
+    let linked = written.and_then(|()| fs::hard_link(&tmp, file));
+    let _ = fs::remove_file(&tmp);
+    linked
 }
 
 fn try_acquire(
@@ -276,26 +334,12 @@ fn try_acquire(
     cache: &mut Option<Cache>,
 ) -> Result<Option<Guard>, LockError> {
     loop {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        match options.open(file) {
-            Ok(mut f) => {
-                // The owner record. A waiter that reads the file before this write lands sees an
-                // empty file and falls back to the age rule.
-                let record = own_record().as_bytes().to_vec();
-                let written = if io::Write::write_all(&mut f, &record).is_ok() {
-                    record
-                } else {
-                    Vec::new()
-                };
+        let record = own_record().as_bytes().to_vec();
+        match create_with_record(file, &record) {
+            Ok(()) => {
                 return Ok(Some(Guard {
                     path: file.clone(),
-                    written,
+                    written: record,
                 }));
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
@@ -309,6 +353,40 @@ fn try_acquire(
     }
 }
 
+/// What a waiter that has waited a long time can say about the lock: its record, its age and
+/// what a probe of the owner finds. Logged so the cause of a stall shows up.
+fn describe(file: &PathBuf) -> String {
+    let record = fs::read_to_string(file).unwrap_or_else(|e| format!("<unreadable: {e}>"));
+    let age = fs::metadata(file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+        .map_or_else(|| "?".into(), |a| format!("{}s", a.as_secs()));
+    let verdict = match record.lines().next().and_then(|l| l.split('\t').next()) {
+        Some(pid) => match pid.trim().parse::<u32>() {
+            Ok(pid) => format!("{:?}", probe(pid)),
+            Err(_) => "no readable pid".into(),
+        },
+        None => "empty record".into(),
+    };
+    format!(
+        "{} record={:?} age={age} owner probe={verdict}",
+        file.display(),
+        record.trim_end()
+    )
+}
+
+fn note_wait(file: &PathBuf, waited: Duration, last_note: &mut Duration) {
+    if waited >= *last_note + Duration::from_secs(10) {
+        *last_note = waited - Duration::from_secs(waited.as_secs() % 10);
+        eprintln!(
+            "pacer: waiting {}s for lock {}",
+            waited.as_secs(),
+            describe(file)
+        );
+    }
+}
+
 pub fn with_lock<T>(
     ctx: &Ctx,
     name: &str,
@@ -318,13 +396,16 @@ pub fn with_lock<T>(
     let file = lock_path(ctx, name)?;
     let start = Instant::now();
     let mut cache = None;
+    let mut last_note = Duration::ZERO;
     loop {
         if let Some(_guard) = try_acquire(&file, o.stale, &mut cache)? {
             return Ok(f());
         }
         if start.elapsed() > o.timeout {
+            eprintln!("pacer: timed out waiting for lock {}", describe(&file));
             return Err(LockError::Timeout(file));
         }
+        note_wait(&file, start.elapsed(), &mut last_note);
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -339,13 +420,16 @@ pub async fn with_lock_async<T, F: std::future::Future<Output = T>>(
     let file = lock_path(ctx, name)?;
     let start = Instant::now();
     let mut cache = None;
+    let mut last_note = Duration::ZERO;
     loop {
         if let Some(_guard) = try_acquire(&file, o.stale, &mut cache)? {
             return Ok(f().await);
         }
         if start.elapsed() > o.timeout {
+            eprintln!("pacer: timed out waiting for lock {}", describe(&file));
             return Err(LockError::Timeout(file));
         }
+        note_wait(&file, start.elapsed(), &mut last_note);
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
@@ -574,6 +658,25 @@ mod tests {
         });
         assert!(result.is_ok());
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "999999\tother\n");
+    }
+
+    #[test]
+    fn a_held_lock_file_always_holds_its_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = ctx(&dir);
+        let f = c.pacer_home.join("orca/rec.lock");
+        with_lock(&c, "rec", quick(), || {
+            assert_eq!(std::fs::read_to_string(&f).unwrap(), own_record());
+        })
+        .unwrap();
+        // No temp file is left beside it.
+        let left: Vec<_> = std::fs::read_dir(c.pacer_home.join("orca"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 
     #[test]

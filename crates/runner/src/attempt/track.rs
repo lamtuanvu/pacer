@@ -106,8 +106,6 @@ pub(crate) fn run(
             start,
         );
     }
-    // Progress writes still queued land before anything below writes the outcome.
-    store::flush();
     // Whether the wrapper ended with a receipt or contact was lost (R44), the wrapper's process
     // and the agent's own group are both confirmed gone before the outcome is written and the
     // lease is freed, so a fallback never starts beside a running agent.
@@ -279,16 +277,22 @@ fn no_progress_after(inner: &Inner, ctx: &Ctx) -> Option<Duration> {
     (minutes >= 1.0).then(|| Duration::from_secs_f64(minutes * 60.0))
 }
 
+/// A progress write only stamps the attempt it belongs to, and only while it is running: a late
+/// write cannot touch a finished task or the next attempt.
+fn is_this_attempt(t: &Value, attempt: usize) -> bool {
+    t["state"] == "running" && t["run"]["attempt"].as_u64() == Some(attempt as u64)
+}
+
 /// `progress.phase` (FIX14) on the record, which `current_attempt` and the attention rules read.
 pub(crate) fn write_phase(inner: &Inner, r: &Ready, phase: &str, last_output: Option<f64>) {
     let now = pacer_foundation::ctx::unix_now();
-    let phase = phase.to_owned();
-    store::update_queued(&inner.home, &r.id, now, move |t| {
-        if t["state"] != "running" {
+    let attempt = r.attempt;
+    store::update(&inner.home, &r.id, now, |t| {
+        if !is_this_attempt(t, attempt) {
             return;
         }
         let stalled_at = (phase == "stalled").then_some(now);
-        t["progress"] = json!({"phase": phase.as_str(), "lastOutputAt": last_output,
+        t["progress"] = json!({"phase": phase, "lastOutputAt": last_output,
             "lastChangeAt": null, "files": 0, "commits": 0, "logBytes": 0,
             "host": "local", "updatedAt": now, "stalledAt": stalled_at});
     });
@@ -515,14 +519,14 @@ pub(crate) fn handle(
         AgentEvent::SessionStarted { id, model, .. } => {
             seen.session = Some(id.clone());
             seen.model = model.clone();
-            let (id, model) = (id.clone(), model.clone());
-            store::update_queued(&inner.home, &r.id, now, move |t| {
-                if t["state"] != "running" {
+            let attempt = r.attempt;
+            store::update(&inner.home, &r.id, now, |t| {
+                if !is_this_attempt(t, attempt) {
                     return;
                 }
                 t["harnessSession"] = json!(id);
                 t["pendingAttempt"]["harnessSession"] = json!(id);
-                if let Some(m) = &model {
+                if let Some(m) = model {
                     t["pendingAttempt"]["model"] = json!(m);
                 }
             });
@@ -535,9 +539,9 @@ pub(crate) fn handle(
             *question_since = Instant::now()
                 .checked_sub(ago)
                 .or_else(|| Some(Instant::now()));
-            let summary = summary.clone();
-            store::update_queued(&inner.home, &r.id, now, move |t| {
-                if t["state"] != "running" {
+            let attempt = r.attempt;
+            store::update(&inner.home, &r.id, now, |t| {
+                if !is_this_attempt(t, attempt) {
                     return;
                 }
                 // Replaying keeps the first time the question was asked.
@@ -553,8 +557,9 @@ pub(crate) fn handle(
                 if let Some(since) = question_since.take() {
                     seen.question_secs += since.elapsed().saturating_sub(ago).as_secs_f64();
                 }
-                store::update_queued(&inner.home, &r.id, now, |t| {
-                    if t["state"] != "running" {
+                let attempt = r.attempt;
+                store::update(&inner.home, &r.id, now, |t| {
+                    if !is_this_attempt(t, attempt) {
                         return;
                     }
                     if let Some(m) = t.as_object_mut() {
@@ -592,5 +597,22 @@ pub(crate) fn handle(
             );
         }
         AgentEvent::Progress { .. } | AgentEvent::Usage { .. } => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_progress_write_only_stamps_its_own_running_attempt() {
+        let running = json!({"state": "running", "run": {"attempt": 2}});
+        assert!(is_this_attempt(&running, 2));
+        // The next attempt, or a finished task: a late write changes nothing.
+        assert!(!is_this_attempt(&running, 1));
+        let done = json!({"state": "done", "run": {"attempt": 2}});
+        assert!(!is_this_attempt(&done, 2));
+        let queued = json!({"state": "queued"});
+        assert!(!is_this_attempt(&queued, 1));
     }
 }

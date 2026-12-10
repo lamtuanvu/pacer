@@ -95,6 +95,14 @@ fn settled(sb: &Sandbox, service: &Service, id: &str) -> Value {
 }
 
 /// The tail of every service log of the sandbox, for a failure message.
+/// Whether the record of the running attempt holds the harness session (what a stop reply shows).
+fn session_recorded(sb: &Sandbox, id: &str) -> bool {
+    pacer_store::TaskStore::open(sb.pacer_home())
+        .ok()
+        .and_then(|mut store| store.read(id).ok().flatten())
+        .is_some_and(|t| t["pendingAttempt"]["harnessSession"].is_string())
+}
+
 fn service_logs(sb: &Sandbox) -> String {
     let root = sb.home().parent().map(PathBuf::from).unwrap_or_default();
     let mut out = String::new();
@@ -128,6 +136,35 @@ fn child_pgid(dir: &std::path::Path) -> Option<u32> {
     serde_json::from_str::<Value>(&text).ok()?["pgid"]
         .as_u64()
         .map(|p| p as u32)
+}
+
+/// What is left in process group `pgid`, with each process's state (`ps -g`). A zombie is a
+/// process that has ended and is only waiting for its parent to collect it.
+fn group_left(pgid: u32) -> Vec<String> {
+    let out = std::process::Command::new("/bin/ps")
+        .args(["-A", "-o", "pid=,pgid=,stat=,command="])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| {
+            l.split_whitespace()
+                .nth(1)
+                .and_then(|g| g.parse::<u32>().ok())
+                == Some(pgid)
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Waits for the group to be gone (a zombie is collected by its parent within moments) and says
+/// what was left when it is not.
+fn assert_group_gone(sb: &Sandbox, pgid: u32, what: &str) {
+    assert!(
+        sb.wait_until(Duration::from_secs(15), || group_left(pgid).is_empty()),
+        "{what} still there: {:?}",
+        group_left(pgid)
+    );
 }
 
 fn quiet(sb: &Sandbox) {
@@ -271,10 +308,7 @@ fn v2_a_wrapper_killed_mid_turn_settles_lost_with_its_agent_group_gone() {
         "{t}"
     );
     assert_eq!(t["attempts"][0]["exitCode"], 137, "{t}");
-    assert!(
-        sb.group_processes(wrapper).is_empty(),
-        "wrapper still there"
-    );
+    assert_group_gone(&sb, wrapper, "wrapper");
     let child = child.expect("the agent's group was recorded");
     assert!(
         sb.wait_until(WAIT, || sb.group_processes(child).is_empty()),
@@ -302,6 +336,13 @@ fn v3_stop_interrupts_first_then_settles_stopped_with_everything_gone() {
             .is_ok_and(|j| j.contains("\"user\""))),
         "the turn was never sent"
     );
+    // The agent's `system/init` (which carries the session id) is folded by the tracker a moment
+    // after the turn line: wait until the record has it, so the stop reply has a session to show.
+    assert!(
+        sb.wait_until(WAIT, || session_recorded(&sb, &id)),
+        "the session was never recorded: {}",
+        service_logs(&sb)
+    );
     let wrapper = pid_of(&dir, "pid").unwrap();
     let child = child_pgid(&dir);
     let reply = sb.http(&service, "task.stop", json!({"id": id}));
@@ -315,10 +356,7 @@ fn v3_stop_interrupts_first_then_settles_stopped_with_everything_gone() {
     assert_eq!(t["state"], "stopped", "{t}");
     let journal = fs::read_to_string(dir.join("protocol.jsonl")).unwrap_or_default();
     assert!(journal.contains("interrupt"), "no interrupt was sent first");
-    assert!(
-        sb.group_processes(wrapper).is_empty(),
-        "wrapper still there"
-    );
+    assert_group_gone(&sb, wrapper, "wrapper");
     let child = child.expect("the agent's group was recorded");
     assert!(sb.group_processes(child).is_empty(), "agent still there");
     assert_eq!(starts(&log), 1, "{t}");

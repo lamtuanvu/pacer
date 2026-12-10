@@ -37,64 +37,13 @@ pub(crate) fn try_update(
         }
         backoff(n);
     }
+    eprintln!("pacer: the record write of task {id} gave up after {TRIES} tries: {last}");
     Err(last)
 }
 
 /// A write that only reports progress: a dropped one costs nothing.
 pub(crate) fn update(home: &Path, id: &str, now: f64, mutate: impl Fn(&mut Value)) {
     let _ = try_update(home, id, now, mutate);
-}
-
-type Job = Box<dyn FnOnce() + Send>;
-
-/// One writer thread per process for the tracker's progress writes (phase, session, question):
-/// a slow or contended record write must not stall the frame loop that carries stop, the
-/// deadline and the close frame. Jobs run in order; [`flush`] waits for the queue to drain, and
-/// the settle calls it first so no late progress write lands after the outcome.
-fn queue() -> &'static std::sync::mpsc::Sender<Job> {
-    static QUEUE: std::sync::OnceLock<std::sync::mpsc::Sender<Job>> = std::sync::OnceLock::new();
-    QUEUE.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<Job>();
-        let _ = std::thread::Builder::new()
-            .name("attempt-writes".into())
-            .spawn(move || {
-                while let Ok(job) = rx.recv() {
-                    // One job that panics must not end the writer: every later write would be
-                    // dropped without a word.
-                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
-                        eprintln!("pacer: an attempt progress write panicked; it was dropped");
-                    }
-                }
-            });
-        tx
-    })
-}
-
-/// [`update`] off the caller's thread.
-pub(crate) fn update_queued(
-    home: &Path,
-    id: &str,
-    now: f64,
-    mutate: impl Fn(&mut Value) + Send + 'static,
-) {
-    let (home, id) = (home.to_path_buf(), id.to_owned());
-    let _ = queue().send(Box::new(move || update(&home, &id, now, mutate)));
-}
-
-/// Waits (bounded) until every queued write so far has run. A timeout is logged and the caller
-/// goes on: every queued closure is guarded on `state == "running"`, so one that lands after the
-/// outcome is written changes nothing.
-pub(crate) fn flush() {
-    let (tx, rx) = std::sync::mpsc::channel();
-    if queue()
-        .send(Box::new(move || {
-            let _ = tx.send(());
-        }))
-        .is_ok()
-        && rx.recv_timeout(Duration::from_secs(60)).is_err()
-    {
-        eprintln!("pacer: queued attempt progress writes did not drain in 60 s; settling anyway");
-    }
 }
 
 pub(crate) fn read(home: &Path, id: &str) -> Option<Value> {

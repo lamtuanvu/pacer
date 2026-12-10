@@ -46,9 +46,6 @@ pub(crate) fn settle(
     code: i32,
     failure: Option<&str>,
 ) -> bool {
-    // Every path that settles, the tracker's and recovery's, lets the queued progress writes
-    // land first.
-    store::flush();
     let now = pacer_foundation::ctx::unix_now();
     let stderr = std::fs::read_to_string(r.dir.join("stderr")).unwrap_or_default();
     let output = seen.final_text.clone().unwrap_or_default();
@@ -377,40 +374,6 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use pacer_lifecycle::AdmissionState;
-
-    #[test]
-    fn progress_writes_queued_before_a_settle_cannot_change_a_terminal_task() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut state = AdmissionState::open(dir.path()).unwrap();
-        let id = "t-20261211-000000-bbbb";
-        let task = json!({"id": id, "rev": 1, "brief": {"repo": "/repo", "goal": "g"},
-            "state": "queued", "createdAt": 1.0, "attempts": [], "timeoutS": 60,
-            "requestedExecutor": null,
-            "queue": {"reason": "no_slot", "since": 1.0, "position": 1}});
-        state.create(&task, None, None, 1.0).unwrap();
-        state
-            .tasks
-            .transition(id, 1, 1.2, pacer_store::Transition::Reserve, |t| {
-                t["state"] = json!("running");
-                t["run"] = json!({"attempt": 1, "dir": "/x", "state": "spawned"});
-            })
-            .unwrap();
-        let home = dir.path().to_path_buf();
-        // The outcome is written, then late progress writes (a replay under recovery) run.
-        store::try_update(&home, id, 2.0, |t| t["state"] = json!("done")).unwrap();
-        for text in ["question", "session"] {
-            store::update_queued(&home, id, 3.0, move |t| {
-                if t["state"] != "running" {
-                    return;
-                }
-                t[text] = json!(true);
-            });
-        }
-        store::flush();
-        let now = store::read(&home, id).unwrap();
-        assert_eq!(now["state"], "done");
-        assert!(now.get("question").is_none() && now.get("session").is_none());
-    }
 
     #[test]
     fn a_stop_that_lands_mid_settle_is_seen_on_the_retry() {
