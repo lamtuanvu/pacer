@@ -116,6 +116,14 @@ pub fn registry(forward: &str) -> Registry<'static> {
     Registry::new(register::native_ops(), forward)
 }
 
+/// The `pacer` executable that runs the plugin start gate (`pacer _attempt-exec`): this
+/// process when it is the pacer binary, none under a test harness (children then start
+/// directly, which only library tests do).
+pub(crate) fn plugin_gate_exe() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    (exe.file_stem()? == "pacer").then_some(exe)
+}
+
 /// What both front doors answer: [`registry`] plus the plugin operations, which
 /// each door composes over its own private Core channel. `PACER_FORWARD_OPS`
 /// (the `forward` list) keeps any of them, plugin ops included, in TypeScript.

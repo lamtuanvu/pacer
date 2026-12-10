@@ -1,0 +1,637 @@
+//! The registry: the one owner of plugin children inside `pacer serve`.
+//!
+//! State is derived, not stored: every snapshot rescans the plugin folders and rereads the
+//! `plugins:` grants, so an edit made by another door (or by hand) is seen at once. Only
+//! what disk cannot say is kept: the live lanes, which plugins are starting, why a plugin
+//! last failed, and the crash book (the 60 s window and backoff of the process owner).
+//!
+//! States: `refused` (manifest or entry rejected), `disabled`, `needs_grant`, `idle`,
+//! `starting`, `ready`, `failing` (three crashes in 60 s, or a handshake that was refused,
+//! until `plugin.enable`).
+
+use crate::{
+    discover::{self, Found, Loaded},
+    error::CallError,
+    guard,
+    seams::{CapabilityBroker, DenyAll, Lifecycle, LifecycleObserver, Silent},
+};
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError},
+};
+use pacer_plugin_host::{PluginGrant, PluginsConfig, SpawnSpec};
+use pacer_plugin_ops::public::Entry;
+use pacer_plugin_protocol::{HelloResult, VERSION};
+use pacer_plugin_runtime::{
+    OwnerError, PluginLane, ProcessError, ProcessOwner, SharedOwner, append_plugin_log,
+    crash::CrashBook, crash_message, ready_info, terminate_lanes,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
+};
+use tokio::time::{Instant, sleep_until, timeout_at};
+
+/// How long a plugin has to answer `plugin.hello`.
+pub const HELLO_DEADLINE: Duration = Duration::from_secs(10);
+/// A call with no deadline of its own.
+pub const DEFAULT_CALL: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Debug)]
+pub struct HostConfig {
+    pub home: PathBuf,
+    pub pacer_home: PathBuf,
+    /// `PATH` handed to children (the only inherited variable besides the fixed ones).
+    pub path: String,
+    /// The `pacer` executable that runs `_attempt-exec`, the S1.4 start gate. `None` runs
+    /// the entry directly (library tests); the service always sets it.
+    pub gate_exe: Option<PathBuf>,
+    pub pacer_version: String,
+    /// False when no service owns processes: operations read disk and edit config only.
+    pub serving: bool,
+}
+
+impl HostConfig {
+    pub fn from_ctx(ctx: &Ctx, gate_exe: Option<PathBuf>, serving: bool) -> Self {
+        Self {
+            home: ctx.home.clone(),
+            pacer_home: ctx.pacer_home.clone(),
+            path: ctx.env.get("PATH").cloned().unwrap_or_default(),
+            gate_exe,
+            pacer_version: env!("CARGO_PKG_VERSION").to_owned(),
+            serving,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Live {
+    lanes: HashMap<String, Arc<PluginLane>>,
+    starting: HashSet<String>,
+    /// Why the plugin last stopped answering (crash text), for the refusal that follows.
+    last_error: HashMap<String, String>,
+    /// A handshake that was refused: reported as `failing` until the plugin is enabled.
+    hello_refused: HashMap<String, String>,
+}
+
+pub struct Host {
+    cfg: HostConfig,
+    owner: SharedOwner,
+    crashes: Arc<CrashBook>,
+    live: Mutex<Live>,
+    broker: Arc<dyn CapabilityBroker>,
+    observer: Arc<dyn LifecycleObserver>,
+}
+
+fn core_error(code: Code, message: impl Into<String>) -> CoreError {
+    CoreError::new(code, message.into())
+}
+
+impl Host {
+    /// A host that owns plugin children (inside `pacer serve`).
+    pub fn serving(cfg: HostConfig) -> Arc<Self> {
+        Self::with_seams(cfg, Arc::new(DenyAll), Arc::new(Silent))
+    }
+
+    /// A host with no processes: list, doctor (without the ping), settings and the config
+    /// edits work from disk; a call reports that the service is not running.
+    pub fn disk_only(cfg: HostConfig) -> Arc<Self> {
+        Self::build(
+            HostConfig {
+                serving: false,
+                ..cfg
+            },
+            Arc::new(DenyAll),
+            Arc::new(Silent),
+        )
+    }
+
+    fn build(
+        cfg: HostConfig,
+        broker: Arc<dyn CapabilityBroker>,
+        observer: Arc<dyn LifecycleObserver>,
+    ) -> Arc<Self> {
+        let mut owner = ProcessOwner::native_for_serve();
+        owner.set_log_dir(guard::log_dir(&cfg.pacer_home));
+        let crashes = owner.crash_book();
+        if cfg.serving {
+            // A child a killed service left behind is killed before anything starts.
+            crate::sweep::sweep(&cfg.pacer_home);
+        }
+        Arc::new(Self {
+            cfg,
+            owner: Arc::new(tokio::sync::Mutex::new(owner)),
+            crashes,
+            live: Mutex::new(Live::default()),
+            broker,
+            observer,
+        })
+    }
+
+    /// Plug in S2.12's broker and S2.13/S2.14's observer. Call before the first request.
+    pub fn with_seams(
+        cfg: HostConfig,
+        broker: Arc<dyn CapabilityBroker>,
+        observer: Arc<dyn LifecycleObserver>,
+    ) -> Arc<Self> {
+        Self::build(
+            HostConfig {
+                serving: true,
+                ..cfg
+            },
+            broker,
+            observer,
+        )
+    }
+
+    pub fn config(&self) -> &HostConfig {
+        &self.cfg
+    }
+
+    pub fn is_serving(&self) -> bool {
+        self.cfg.serving
+    }
+
+    fn live(&self) -> MutexGuard<'_, Live> {
+        self.live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The `plugins:` section: the raw JSON, and the grants that parse.
+    pub(crate) fn grants(&self, ctx: &Ctx) -> Result<(Value, PluginsConfig), CoreError> {
+        let raw = pacer_plugin_ops::config::read_config(ctx)?;
+        let mut config = PluginsConfig {
+            disabled: raw["disabled"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect(),
+            ..PluginsConfig::default()
+        };
+        if let Some(installed) = raw["installed"].as_object() {
+            for (id, grant) in installed {
+                // A grant that does not parse covers nothing.
+                if let Ok(grant) = serde_json::from_value::<PluginGrant>(grant.clone()) {
+                    config.installed.insert(id.clone(), grant);
+                }
+            }
+        }
+        Ok((raw, config))
+    }
+
+    fn state_of(&self, found: &Found, config: &PluginsConfig) -> (&'static str, Option<String>) {
+        let Ok(loaded) = &found.outcome else {
+            return ("refused", found.outcome.as_ref().err().cloned());
+        };
+        let id = found.id.as_str();
+        if config.is_disabled(id) {
+            return ("disabled", None);
+        }
+        if !config.grant_covers(&loaded.manifest) {
+            return ("needs_grant", None);
+        }
+        let live = self.live();
+        if let Some(reason) = live.hello_refused.get(id) {
+            return ("failing", Some(reason.clone()));
+        }
+        if self.crashes.is_failing(id) {
+            return ("failing", live.last_error.get(id).cloned());
+        }
+        if let Some(lane) = live.lanes.get(id)
+            && lane.process().is_alive()
+        {
+            return (if lane.is_ready() { "ready" } else { "starting" }, None);
+        }
+        if live.starting.contains(id) {
+            return ("starting", None);
+        }
+        ("idle", None)
+    }
+
+    /// One entry per plugin folder, as the plugin operations read them. A lane that no
+    /// longer has a runnable, enabled, granted plugin behind it is asked to stop.
+    pub fn snapshot(&self, ctx: &Ctx) -> Result<Vec<Entry>, CoreError> {
+        let found =
+            discover::scan(&self.cfg.pacer_home).map_err(|m| core_error(Code::Internal, m))?;
+        let (raw, config) = self.grants(ctx)?;
+        let mut entries = Vec::new();
+        let mut runnable = HashSet::new();
+        for f in &found {
+            let (state, error) = self.state_of(f, &config);
+            if matches!(state, "idle" | "starting" | "ready" | "failing") {
+                runnable.insert(f.id.clone());
+            }
+            let live = self.live();
+            let lane = live.lanes.get(&f.id).filter(|l| l.process().is_alive());
+            let hello = lane.and_then(|l| l.ready_hello());
+            let manifest = f
+                .outcome
+                .as_ref()
+                .ok()
+                .and_then(|l| serde_json::to_value(&l.manifest.wire).ok());
+            let value = json!({
+                "id": f.id,
+                "manifest": manifest,
+                "bundled": false,
+                "grant": raw["installed"].get(&f.id).cloned().unwrap_or(Value::Null),
+                "state": state,
+                "error": error,
+                "pid": lane.and_then(|l| l.process().pid()),
+                "served": hello.as_ref().map_or(json!([]), |h| h["served"].clone()),
+                "protocol": hello.as_ref().and_then(|h| h["protocol"].as_str().map(str::to_owned)),
+                "restarts": self.crashes.count(&f.id),
+            });
+            drop(live);
+            entries.push(
+                serde_json::from_value(value)
+                    .map_err(|e| core_error(Code::Internal, e.to_string()))?,
+            );
+        }
+        // Lanes of plugins that were removed, disabled or lost their grant.
+        let stale: Vec<Arc<PluginLane>> = {
+            let mut live = self.live();
+            let gone: Vec<String> = live
+                .lanes
+                .keys()
+                .filter(|id| !runnable.contains(*id))
+                .cloned()
+                .collect();
+            gone.iter().filter_map(|id| live.lanes.remove(id)).collect()
+        };
+        for lane in stale {
+            lane.process().term();
+        }
+        Ok(entries)
+    }
+
+    fn spawn_spec(&self, id: &str, loaded: &Loaded, dir: &std::path::Path) -> SpawnSpec {
+        // The whole environment a plugin gets. No PACER_* token, no secret, no inherited
+        // variable: secrets reach a plugin only through a broker.
+        let env = HashMap::from([
+            ("PATH".to_owned(), self.cfg.path.clone()),
+            ("HOME".to_owned(), self.cfg.home.display().to_string()),
+            (
+                "PACER_HOME".to_owned(),
+                self.cfg.pacer_home.display().to_string(),
+            ),
+            ("PACER_PLUGIN_ID".to_owned(), id.to_owned()),
+            ("PACER_PLUGIN_PROTOCOL".to_owned(), VERSION.to_owned()),
+        ]);
+        let entry = loaded.entry.display().to_string();
+        let argv = match &self.cfg.gate_exe {
+            Some(exe) => vec![
+                exe.display().to_string(),
+                "_attempt-exec".into(),
+                "-".into(),
+                dir.display().to_string(),
+                entry,
+            ],
+            None => vec![entry],
+        };
+        SpawnSpec {
+            argv,
+            cwd: dir.to_path_buf(),
+            env,
+        }
+    }
+
+    fn note(&self, id: &str, line: &str) {
+        let _ = append_plugin_log(&guard::log_dir(&self.cfg.pacer_home), id, "host", line);
+    }
+
+    fn remember(&self, id: &str, error: &str) {
+        self.live()
+            .last_error
+            .insert(id.to_owned(), error.to_owned());
+        self.note(id, error);
+    }
+
+    fn failing_error(&self, id: &str) -> CallError {
+        let live = self.live();
+        let why = live
+            .hello_refused
+            .get(id)
+            .or_else(|| live.last_error.get(id))
+            .cloned()
+            .unwrap_or_else(|| "it crashed repeatedly".into());
+        CallError::Unavailable(format!(
+            "plugin {id} is failing: {why}; run plugin.enable to start it again"
+        ))
+    }
+
+    /// The runnable plugin `id`: found, valid, enabled and granted. Anything else is the
+    /// reason it cannot answer.
+    fn runnable(&self, ctx: &Ctx, id: &str) -> Result<(PathBuf, Loaded), CallError> {
+        if !self.cfg.serving {
+            return Err(CallError::Unavailable(format!(
+                "plugin {id} is not running: the pacer service is not running, and plugins run only inside it"
+            )));
+        }
+        let found = discover::find(&self.cfg.pacer_home, id)
+            .ok_or_else(|| CallError::Unknown(format!("unknown plugin {id}")))?;
+        let loaded = found
+            .outcome
+            .map_err(|reason| CallError::Refused(format!("plugin {id} is refused: {reason}")))?;
+        let (_, config) = self
+            .grants(ctx)
+            .map_err(|e| CallError::Unavailable(e.message))?;
+        if config.is_disabled(id) {
+            return Err(CallError::Unavailable(format!("plugin {id} is disabled")));
+        }
+        if !config.grant_covers(&loaded.manifest) {
+            return Err(CallError::Unavailable(format!(
+                "plugin {id} needs a grant; run plugin.enable"
+            )));
+        }
+        Ok((found.dir, loaded))
+    }
+
+    async fn start(
+        &self,
+        id: &str,
+        dir: &std::path::Path,
+        loaded: &Loaded,
+        until: Instant,
+    ) -> Result<Arc<PluginLane>, CallError> {
+        let spec = self.spawn_spec(id, loaded, dir);
+        loop {
+            let wait = {
+                let mut owner = timeout_at(until, self.owner.lock()).await.map_err(|_| {
+                    CallError::Timeout(format!("plugin {id} did not start before its deadline"))
+                })?;
+                match owner.ensure(id, &spec) {
+                    Ok(started) => {
+                        let lane = owner.lane(id).ok_or_else(|| {
+                            CallError::Unavailable(format!("plugin {id} is not tracked"))
+                        })?;
+                        if started {
+                            if self.cfg.gate_exe.is_some() {
+                                lane.process().release_gate().await.map_err(|e| {
+                                    CallError::Unavailable(format!("plugin {id}: {e}"))
+                                })?;
+                            }
+                            crate::sweep::record(
+                                &self.cfg.pacer_home,
+                                id,
+                                lane.process().pid(),
+                                &loaded.entry,
+                            );
+                            {
+                                let mut live = self.live();
+                                live.lanes.insert(id.to_owned(), lane.clone());
+                                live.starting.insert(id.to_owned());
+                                live.last_error.remove(id);
+                            }
+                            self.observer.event(
+                                id,
+                                &Lifecycle::Started {
+                                    pid: lane.process().pid(),
+                                },
+                            );
+                        }
+                        return Ok(lane);
+                    }
+                    Err(OwnerError::Backoff { at, .. }) => Instant::from_std(at),
+                    Err(OwnerError::Retiring(_)) => Instant::now() + Duration::from_millis(25),
+                    Err(OwnerError::Failing(_)) => return Err(self.failing_error(id)),
+                    Err(OwnerError::Closing) => {
+                        return Err(CallError::Unavailable("pacer is stopping".into()));
+                    }
+                    Err(error) => {
+                        return Err(CallError::Unavailable(format!("plugin {id}: {error}")));
+                    }
+                }
+            };
+            if wait > until {
+                let why = self.live().last_error.get(id).cloned().unwrap_or_default();
+                return Err(CallError::Unavailable(format!(
+                    "plugin {id} is restarting after a crash ({why}); try again shortly"
+                )));
+            }
+            sleep_until(wait).await;
+        }
+    }
+
+    async fn crashed(&self, lane: &PluginLane, id: &str, method: &str) -> Option<CallError> {
+        let text = crash_message(lane, id, method).await?;
+        self.remember(id, &text);
+        self.live().starting.remove(id);
+        self.observer.event(
+            id,
+            &Lifecycle::Crashed {
+                reason: text.clone(),
+            },
+        );
+        Some(CallError::Unavailable(text))
+    }
+
+    async fn handshake(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        lane: &Arc<PluginLane>,
+        loaded: &Loaded,
+        until: Instant,
+    ) -> Result<(), CallError> {
+        if lane.is_ready() {
+            return Ok(());
+        }
+        let _turn = timeout_at(until, lane.hello_turn().lock())
+            .await
+            .map_err(|_| {
+                CallError::Timeout(format!("plugin {id} did not answer before its deadline"))
+            })?;
+        if lane.is_ready() {
+            return Ok(());
+        }
+        let hello = self.hello_params(ctx, id, loaded)?;
+        let wait = until
+            .saturating_duration_since(Instant::now())
+            .min(HELLO_DEADLINE);
+        let reply = lane
+            .process()
+            .request("plugin.hello", hello.clone(), wait, None)
+            .await;
+        let reply = match reply {
+            Ok(reply) => reply,
+            Err(error) => {
+                if let Some(crash) = self.crashed(lane, id, "plugin.hello").await {
+                    return Err(crash);
+                }
+                let message = format!("plugin {id} did not answer plugin.hello: {error}");
+                self.refuse_handshake(id, &message).await;
+                return Err(CallError::Refused(message));
+            }
+        };
+        match check_hello(&reply, id, loaded) {
+            Ok(()) => {
+                let mut info = ready_info(&reply, &hello);
+                // Only points the manifest declared are served; diagnostic always is.
+                let mut served = vec![json!("diagnostic")];
+                for point in reply["contributes"].as_array().into_iter().flatten() {
+                    let name = point.as_str().unwrap_or("");
+                    if name != "diagnostic"
+                        && loaded.manifest.declared_points.contains(name)
+                        && !served.contains(point)
+                    {
+                        served.push(point.clone());
+                    }
+                }
+                info["served"] = Value::Array(served);
+                lane.mark_ready(Some(info));
+                self.live().starting.remove(id);
+                self.observer.event(id, &Lifecycle::Ready);
+                Ok(())
+            }
+            Err(reason) => {
+                let message = format!("plugin handshake refused: {reason}");
+                self.refuse_handshake(id, &message).await;
+                Err(CallError::Refused(message))
+            }
+        }
+    }
+
+    /// Stop the child and remember why, so it is not left running and not restarted.
+    async fn refuse_handshake(&self, id: &str, message: &str) {
+        self.note(id, message);
+        self.live()
+            .hello_refused
+            .insert(id.to_owned(), message.to_owned());
+        self.live().starting.remove(id);
+        self.observer.event(
+            id,
+            &Lifecycle::HandshakeRefused {
+                reason: message.to_owned(),
+            },
+        );
+        let _ = self.stop(id).await;
+    }
+
+    fn hello_params(&self, ctx: &Ctx, id: &str, loaded: &Loaded) -> Result<Value, CallError> {
+        let config = pacer_plugin_ops::settings::effective_config(ctx, id)
+            .map_err(|e| CallError::Unavailable(e.message))?;
+        let (raw, _) = self
+            .grants(ctx)
+            .map_err(|e| CallError::Unavailable(e.message))?;
+        Ok(json!({
+            "protocol": VERSION,
+            "features": ["chunkedResults", "httpBodyChunks", "fileWriteChunks",
+                "plannerInstallTransactions", "policyObservations", "policyRedactionMetadata"],
+            "pacer": self.cfg.pacer_version,
+            "manifest": serde_json::to_value(&loaded.manifest.wire).unwrap_or(Value::Null),
+            "config": config,
+            "grants": raw["installed"].get(id).cloned().unwrap_or(Value::Null),
+        }))
+    }
+
+    /// One request to plugin `id`: starts the child if needed (gated, backoff honoured),
+    /// runs the handshake once, then sends the call. On the deadline the plugin gets
+    /// `$/cancel` and the caller `plugin_timeout`. The plugin's own `capability.*`
+    /// requests go to the broker (denied until S2.12).
+    pub async fn call(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        method: &str,
+        params: Value,
+        deadline: Duration,
+    ) -> Result<Value, CallError> {
+        let until = Instant::now() + deadline;
+        let (dir, loaded) = self.runnable(ctx, id)?;
+        let lane = self.start(id, &dir, &loaded, until).await?;
+        self.handshake(ctx, id, &lane, &loaded, until).await?;
+        let left = until.saturating_duration_since(Instant::now());
+        let broker = self.broker.clone();
+        let plugin = id.to_owned();
+        // One call at a time per child (the lane's exclusive turn), waiting within the deadline.
+        let _turn = lane.exclusive(until).await.map_err(|_| {
+            CallError::Timeout(format!(
+                "plugin {id} was busy past the deadline of {method}"
+            ))
+        })?;
+        let reply = lane
+            .process()
+            .request_with_handler(method, params, left, None, move |cap, body, _| {
+                let broker = broker.clone();
+                let plugin = plugin.clone();
+                async move { broker.answer(&plugin, &cap, body).await }
+            })
+            .await;
+        match reply {
+            Ok(value) => Ok(value),
+            Err(ProcessError::Timeout) => Err(CallError::Timeout(format!(
+                "plugin {id} did not answer {method} in time"
+            ))),
+            Err(error) => {
+                if let Some(crash) = self.crashed(&lane, id, method).await {
+                    return Err(crash);
+                }
+                Err(CallError::Unavailable(format!("plugin {id}: {error}")))
+            }
+        }
+    }
+
+    /// Stop plugin `id`'s child, if any (SIGTERM, then SIGKILL after the grace). Not a crash.
+    pub async fn stop(&self, id: &str) -> Result<(), CoreError> {
+        let lane = self.live().lanes.remove(id);
+        self.live().starting.remove(id);
+        let mut owner = self.owner.lock().await;
+        if owner.find_plugin(id).is_some() {
+            owner
+                .terminate(id)
+                .await
+                .map_err(|e| core_error(Code::PluginUnavailable, e.to_string()))?;
+        } else if let Some(lane) = lane {
+            lane.process().term();
+        }
+        crate::sweep::forget(&self.cfg.pacer_home, id);
+        self.observer.event(id, &Lifecycle::Stopped);
+        Ok(())
+    }
+
+    /// `plugin.enable` clears the crash window, the backoff and any refused handshake.
+    pub fn reset(&self, id: &str) {
+        self.crashes.clear(id);
+        let mut live = self.live();
+        live.hello_refused.remove(id);
+        live.last_error.remove(id);
+    }
+
+    /// Stop every child (service stop). Nothing starts afterwards.
+    pub async fn shutdown(&self) {
+        let lanes = self.owner.lock().await.close();
+        self.live().lanes.clear();
+        terminate_lanes(lanes).await;
+        crate::sweep::forget_all(&self.cfg.pacer_home);
+    }
+
+    pub fn log_line(&self, id: &str, message: &str) {
+        self.note(id, message);
+    }
+}
+
+/// The handshake's checks: identity, protocol major and version must match the manifest.
+fn check_hello(reply: &Value, id: &str, loaded: &Loaded) -> Result<(), String> {
+    let hello: HelloResult = serde_json::from_value(reply.clone())
+        .map_err(|e| format!("malformed plugin.hello reply ({e})"))?;
+    let major = hello
+        .protocol
+        .split('.')
+        .next()
+        .and_then(|p| p.parse::<u32>().ok());
+    if major != Some(1) {
+        return Err(format!(
+            "plugin speaks protocol {}; this pacer serves {VERSION}",
+            hello.protocol
+        ));
+    }
+    if hello.id != id || hello.version != loaded.manifest.version {
+        return Err("handshake identity does not match the manifest".into());
+    }
+    Ok(())
+}

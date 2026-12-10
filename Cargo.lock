@@ -2149,6 +2149,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-plugin-registry"
+version = "0.0.0"
+dependencies = [
+ "nix 0.31.3",
+ "pacer-exec",
+ "pacer-foundation",
+ "pacer-plugin-host",
+ "pacer-plugin-ops",
+ "pacer-plugin-protocol",
+ "pacer-plugin-runtime",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "pacer-plugin-runtime"
 version = "0.0.0"
 dependencies = [
@@ -2273,6 +2290,7 @@ dependencies = [
  "pacer-planners",
  "pacer-plugin-host",
  "pacer-plugin-ops",
+ "pacer-plugin-registry",
  "pacer-plugin-runtime",
  "pacer-read-model",
  "pacer-runtime",

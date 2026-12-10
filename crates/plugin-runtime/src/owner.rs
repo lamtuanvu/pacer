@@ -392,7 +392,7 @@ impl ProcessOwner {
         Self::with_ownership(Ownership::native_for_serve())
     }
 
-    pub(crate) fn crash_book(&self) -> Arc<CrashBook> {
+    pub fn crash_book(&self) -> Arc<CrashBook> {
         Arc::clone(&self.crashes)
     }
 
@@ -419,6 +419,16 @@ impl ProcessOwner {
     /// The earliest instant this owner starts `id` again after a crash.
     pub fn restart_floor(&self, id: &str) -> Option<std::time::Instant> {
         self.crashes.floor(id)
+    }
+
+    /// True once `id` crashed three times within the window, until it is enabled again.
+    pub fn is_failing(&self, id: &str) -> bool {
+        self.crashes.is_failing(id)
+    }
+
+    /// Crashes of `id` within the window.
+    pub fn crash_count(&self, id: &str) -> usize {
+        self.crashes.count(id)
     }
 
     /// Forget `id`'s crashes (enabling the plugin clears its backoff).

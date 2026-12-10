@@ -203,9 +203,27 @@ impl Ownership {
             } else {
                 HostSocket::Unset
             };
+            // No core: the Rust registry answers from disk and config. This door never owns
+            // children (B2); they run only inside `pacer serve`.
+            let service = if pacer_foundation::core_off::is_off() {
+                Service::with_registry(pacer_plugin_registry::Host::disk_only(
+                    pacer_plugin_registry::HostConfig {
+                        home: std::env::var_os("HOME")
+                            .map(std::path::PathBuf::from)
+                            .unwrap_or_default(),
+                        pacer_home: pacer_home.to_path_buf(),
+                        path: env.get("PATH").cloned().unwrap_or_default(),
+                        gate_exe: None,
+                        pacer_version: env!("CARGO_PKG_VERSION").to_owned(),
+                        serving: false,
+                    },
+                ))
+            } else {
+                Service::default()
+            };
             return Ok((
                 Self {
-                    service: Arc::new(Service::default()),
+                    service: Arc::new(service),
                     session: None,
                 },
                 socket,
