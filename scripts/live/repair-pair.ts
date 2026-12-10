@@ -1,7 +1,7 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compileCommand, compileFrontDoor } from "../release/build";
-import { assetFile, companionFile, hostTarget, sha256Hex } from "../../src/update/manifest";
+import { assetFile, companionFile, hostTarget, sha256Hex } from "../lib/release-manifest";
 import { checkout, record, type Session } from "./core";
 import { exerciseIntegrationSelection } from "./repair-integrations";
 import { updaterFixtureRoot } from "./updater";

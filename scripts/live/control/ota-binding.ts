@@ -2,9 +2,9 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { makeCtx } from "../../../src/ctx";
-import { readNativeTransaction } from "../../../src/update/desktop/native-record";
-import { enumerateNativeProcesses } from "../../../src/update/desktop/native-os";
+import { makeScriptCtx } from "../../lib/script-ctx";
+import { readNativeTransaction } from "../../lib/native-record";
+import { enumerateNativeProcesses } from "../../lib/native-os";
 import { loadSession, type Session } from "../core";
 import { appDigest, readOtaRecord } from "../ota";
 import { withOtaLedgerLock } from "../ota-lock";
@@ -25,7 +25,7 @@ function snapshot(session: Session) {
     if (state.phase !== "prepared" || !state.nativeFixture || state.runtime?.state !== "managed" || state.runtime.request !== null ||
         state.exercise?.scenario !== "upgrade" || state.exercise.state !== "complete" || !state.exercise.transactionId) unavailable();
     if (appDigest(state.currentApp) !== state.sources[1].sha256) unavailable();
-    const ctx = makeCtx({ home: state.pacerHome, pacerHome: state.pacerHome, env: fixtureEnvironment(state) });
+    const ctx = makeScriptCtx({ home: state.pacerHome, pacerHome: state.pacerHome, env: fixtureEnvironment(state) });
     const transaction = readNativeTransaction(ctx, state.exercise.installationId, state.exercise.transactionId);
     if (transaction.record.phase !== "complete" || transaction.journal.state !== "committed" || !transaction.authorization) unavailable();
     return { state, transaction };

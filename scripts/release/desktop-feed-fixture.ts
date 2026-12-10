@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { buildDesktopFeed, DESKTOP_ARCHES, desktopAssetName, desktopDiskImageName, digest, publishDesktopRelease, type DesktopChannel, type DesktopReleaseOptions } from "./desktop-feed";
 import { localFixturePublisher } from "./desktop-publisher";
-import { FIXTURE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
+import { FIXTURE_IDENTIFIERS } from "../lib/desktop-identifiers";
 
 export async function fixtureFeedDryRun(root: string) {
   root = resolve(root);

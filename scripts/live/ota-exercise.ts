@@ -3,11 +3,11 @@ import { prepareManualCandidate } from "./ota-candidate";
 import { constants, closeSync, existsSync, fstatSync, openSync, readFileSync, realpathSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { HttpClient } from "../../src/api/http-client";
-import type { SnapshotV3 } from "../../src/api/read-model/types";
-import type { UpdateStatus } from "../../src/update/desktop/types";
-import { enumerateNativeProcesses } from "../../src/update/desktop/native-os";
-import { ownProcessIdentity, processIdentity, sameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
+import { HttpClient } from "../lib/api-client";
+import type { SnapshotV3 } from "@pacer/view-model/read-model/types";
+import type { UpdateStatus } from "@pacer/view-model/wire/update-status";
+import { enumerateNativeProcesses } from "../lib/native-os";
+import { ownProcessIdentity, processIdentity, sameProcess, type ProcessIdentity } from "../lib/process-identity";
 import { healthy, loadSession, record, sourceServiceMatchesExecutable } from "./core";
 import { recordOtaEvent } from "./ota-evidence";
 import { assertFixtureLayoutScenario, readOtaRecord, resumeOtaStartup, updateOtaDriverRecord, type OtaOptions } from "./ota";
@@ -16,9 +16,9 @@ import { assertOneHandover, assertSurvivorReservation, assertSurvivorsAlive, clo
 import { verifyExerciseOutcome, verifyExerciseSurvivors } from "./ota-outcome";
 import { fixtureRequest, retryFixtureRevision } from "./ota-request";
 import { fixtureEnvironment, fixtureInstallation, inspectFixtureJobs, seedFixtureConsent, verifyFixtureBundle } from "./ota-native";
-import { makeCtx } from "../../src/ctx";
-import { hasReservation } from "../../src/update/desktop/admission";
-import { readNativeTransaction } from "../../src/update/desktop/native-record";
+import { makeScriptCtx } from "../lib/script-ctx";
+import { hasReservation } from "../lib/adoption-record";
+import { readNativeTransaction } from "../lib/native-record";
 import { assertRealAppUnchanged, realAppNote, snapshotRealApp } from "./ota-real-app";
 
 export function incarnationExited(expected: ProcessIdentity): boolean {
@@ -200,7 +200,7 @@ export async function runManagedExercise(id: string, scenario: string, options: 
       // (not the older out-of-tree foreign-path rule, and not a later helper refusal).
       const refusal = leaseTreeRefusalLogged(state.pacerHome, work!.logOffset);
       if (!refusal) throw Error("The service did not refuse a foreign pacer inside a survivor's lease tree");
-      const ctx = makeCtx({ home: state.pacerHome, pacerHome: state.pacerHome, env: fixtureEnvironment(state) });
+      const ctx = makeScriptCtx({ home: state.pacerHome, pacerHome: state.pacerHome, env: fixtureEnvironment(state) });
       const native = (() => { try { return readNativeTransaction(ctx, installationId!, tx); } catch { return null; } })();
       if (native?.authorization) throw Error("An install was authorized despite the foreign pacer process");
       await verifyFixtureBundle(readOtaRecord(id, options), "0.2.3");
@@ -220,7 +220,7 @@ export async function runManagedExercise(id: string, scenario: string, options: 
       // This fault deliberately prevents the service from being relaunched.
       // Require the authorized offline journal, both consumed faults, retained
       // admission and native participant absence; never invent an API response.
-      const ctx = makeCtx({ home: state.pacerHome, pacerHome: state.pacerHome, env: fixtureEnvironment(state) });
+      const ctx = makeScriptCtx({ home: state.pacerHome, pacerHome: state.pacerHome, env: fixtureEnvironment(state) });
       const deadline = Date.now() + 360000;
       let observed = false;
       while (Date.now() < deadline) {
