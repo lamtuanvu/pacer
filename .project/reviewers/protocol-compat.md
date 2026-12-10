@@ -2,7 +2,7 @@
 
 Role: Protect API consumers, both external and the clients in this repo, from unannounced breaking changes.
 Human owner/approver: @lamtuanvu
-Applies when: `src/api/**`, `src/serve/**`, `src/mcp/**`, `scripts/protocol-doc.ts` or `docs/protocol*.md` changes, or a client changes how it reads results or events.
+Applies when: `src/api/**`, `src/serve/**`, `src/mcp/**`, `docs/templates/**`, `crates/server/src/op_catalog.json` or `docs/protocol*.md` changes, or a client changes how it reads results or events.
 Excludes: human-readable CLI text output.
 Review requirement: Advisory.
 
@@ -14,7 +14,7 @@ Read [constitution.md](../constitution.md), [context.md](../context.md), and [ru
 
 - API-1: new fields are additive, and in-repo clients tolerate unknown fields.
 - API-2: any removal or rename is matched by a major bump in `src/api/protocol.ts` and a compat adapter for the previous major.
-- API-3: the protocol docs were regenerated (`bun run protocol:doc`) and the freshness test passes.
+- API-3: the protocol docs were regenerated (`cargo xtask gen`, `cargo xtask docs`) and `cargo xtask gen --check` and `docs --check` pass.
 - API-4: new error codes use `CoreError` and are documented with their HTTP and JSON-RPC mapping.
 - API-5: no op executes free text through a shell.
 - API-6/7: CHANGELOG lists breaking changes and any compat-window removal, with a target release (API-7 is proposed).

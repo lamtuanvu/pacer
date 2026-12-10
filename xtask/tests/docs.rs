@@ -55,3 +55,36 @@ fn plugin_schema_validator_accepts_the_real_file_and_names_each_defect() {
         assert!(found.contains(needle), "{needle} missing from {found}");
     }
 }
+
+#[test]
+fn templates_take_version_numbers_from_their_sources() {
+    let read = |rel: &str| std::fs::read_to_string(root().join(rel)).unwrap();
+    let rendered = docs::render_all(root()).unwrap();
+    let v = xtask::catalog::PROTOCOL_VERSION;
+    assert!(rendered[0].contains(&format!("The protocol version is `{v}`")));
+    assert!(rendered[0].contains(&format!(
+        "previous: \"{}\"",
+        xtask::catalog::PREVIOUS_VERSION
+    )));
+    assert!(rendered[1].contains(&format!(
+        "The protocol version is `{}`",
+        xtask::catalog::PREVIOUS_VERSION
+    )));
+    let plugin: Value = serde_json::from_str(&read("docs/plugin-protocol.schema.json")).unwrap();
+    assert!(rendered[2].starts_with(&format!(
+        "# Plugin protocol v{}",
+        plugin["version"].as_str().unwrap()
+    )));
+    // The prose never repeats a version number that has a source: only placeholders.
+    for (tmpl, _) in docs::OUTPUTS {
+        let text = read(tmpl);
+        for literal in [
+            v,
+            xtask::catalog::PREVIOUS_VERSION,
+            xtask::catalog::V2_REMOVAL_RELEASE,
+        ] {
+            assert!(!text.contains(literal), "{tmpl} hardcodes {literal}");
+        }
+        assert!(!text.contains(&format!("v{}", plugin["version"].as_str().unwrap())));
+    }
+}

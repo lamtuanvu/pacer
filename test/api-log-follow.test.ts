@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startServer } from "../src/serve/http";
 import { createTask, updateTask } from "../src/tasks/store";
-import { renderProtocolDoc } from "../scripts/protocol-doc";
 import { fakeCtx, tmpDir } from "./helpers";
+const protocolDoc = (major: 2 | 3 = 3): string => readFileSync(join(import.meta.dir, "..", "docs", major === 3 ? "protocol.md" : "protocol-v2.md"), "utf8");
 
 let stop: (() => void | Promise<void>) | undefined;
 afterEach(async () => { await stop?.(); stop = undefined; });
@@ -59,5 +60,5 @@ for (const major of [2, 3]) test(`v${major} log follow uses public bearer/cookie
   expect((await fetch(path, { method: "OPTIONS", headers })).status).toBe(405);
 });
 test("public v3 docs list log follow without changing the protocol major", () => {
-  expect(renderProtocolDoc()).toContain("GET /v3/tasks/<id>/log?follow=1");
+  expect(protocolDoc()).toContain("GET /v3/tasks/<id>/log?follow=1");
 });
