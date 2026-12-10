@@ -6,6 +6,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- Design canvas on a phone: **Fit** zooms so the widest row fills the screen width (12 px gutters), never below 30%, and the rest of the canvas is reached by scrolling down, instead of shrinking every board to a speck. A row too wide at 30% pans sideways, with the next board peeking in, an edge fade, a position bar and a "Board 1 of N · scroll sideways" chip. The View menu shows the zoom percent with a **Fit width** button. Desktop Fit is unchanged.
 - Design canvas on a phone: the toolbar is one row (project, **New design**, **View**), with zoom, comment mode, theme, viewport and **Turn off Design** in the **View** menu; board headers are 44 px touch rows and each row of boards keeps room for them; **Build** and **New design** open as full-height sheets with their actions in a sticky footer; the panel keeps room for **Ask pacer**.
 
 ### Fixed
