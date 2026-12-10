@@ -9,16 +9,16 @@ use std::{
     fs,
     io::{Read, Write},
     net::TcpListener,
-    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
 };
 
 fn off() -> Sandbox {
-    let sb = Sandbox::new(Opts::core_off());
+    let mut sb = Sandbox::new(Opts::core_off());
+    // The sandbox default opts out; these scenarios use fixture feeds only.
+    sb.set_env("PACER_NO_UPDATE_CHECK", "0");
     // The service manager is never reached by these scenarios; if something tries, the stub
     // records it and fails, instead of the real tool running.
     let stubs = sb.home().parent().unwrap().join("stubs");
@@ -279,19 +279,51 @@ fn s4_6_5b_an_unmanaged_executable_reports_nothing() {
 }
 
 #[test]
-fn s4_6_6_the_scheduler_loop_refreshes_the_cache_without_any_request() {
+fn s4_6_7_a_broken_strategy_keeps_the_opt_out() {
     let mut sb = off();
-    let base = feed_dir(&sb, "feed", &[("latest.json", r#"{"version":"99.2.0"}"#)]);
+    fs::create_dir_all(sb.pacer_home()).unwrap();
+    fs::write(
+        sb.pacer_home().join("strategy.yaml"),
+        "update_check: false\nfoo: [unclosed\n",
+    )
+    .unwrap();
+    let base = feed_dir(&sb, "feed", &[("latest.json", r#"{"version":"99.0.0"}"#)]);
     sb.set_env("PACER_RELEASE_BASE", &base);
-    sb.set_env("PACER_UPDATE_CHECK_FIRST_S", "0");
-    let service = sb.serve();
-    let file = sb.pacer_home().join("update-check.json");
-    assert!(
-        sb.wait_until(Duration::from_secs(30), || file.exists()),
-        "the update-check loop never wrote the cache"
-    );
-    assert_eq!(cache(&sb)["latest"], "99.2.0");
-    drop(service);
-    assert!(Path::new(&file).exists());
-    no_service_tool_calls(&sb);
+    let result = check(&sb, json!({"force": true}));
+    assert_eq!(result["disabled"], true, "{result}");
+    assert!(!sb.pacer_home().join("update-check.json").exists());
+}
+
+#[test]
+fn s4_6_8_an_invalid_active_name_reads_strategy_yaml() {
+    let mut sb = off();
+    fs::create_dir_all(sb.pacer_home()).unwrap();
+    fs::write(sb.pacer_home().join("active"), "Bad Name\n").unwrap();
+    fs::write(
+        sb.pacer_home().join("strategy.yaml"),
+        "update_check: false\n",
+    )
+    .unwrap();
+    let base = feed_dir(&sb, "feed", &[("latest.json", r#"{"version":"99.0.0"}"#)]);
+    sb.set_env("PACER_RELEASE_BASE", &base);
+    let result = check(&sb, json!({"force": true}));
+    assert_eq!(result["disabled"], true, "{result}");
+}
+
+#[test]
+fn s4_6_9_managed_by_is_reported_beside_a_live_check() {
+    let mut sb = off();
+    let base = feed_dir(&sb, "feed", &[("latest.json", r#"{"version":"99.0.0"}"#)]);
+    sb.set_env("PACER_RELEASE_BASE", &base);
+    let exe = sb
+        .home()
+        .parent()
+        .unwrap()
+        .join("exe/Cellar/pacer/1.0.0/bin/pacer");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(&exe, "#!/bin/sh\n").unwrap();
+    sb.set_env("PACER_BIN", &exe.to_string_lossy());
+    let result = check(&sb, json!({}));
+    assert_eq!(result["available"], true, "{result}");
+    assert_eq!(result["managedBy"], "homebrew", "{result}");
 }

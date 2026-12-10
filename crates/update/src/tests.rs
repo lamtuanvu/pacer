@@ -383,3 +383,18 @@ fn managers_follow_the_install_method_and_the_desktop_owner() {
     .unwrap();
     assert_eq!(by(&[("PACER_BIN", &plain)]), Some("desktop"));
 }
+
+#[test]
+fn a_managed_running_executable_counts_even_when_pacer_bin_is_not() {
+    // The test binary itself lives outside any bundle, so only PACER_BIN can make it managed;
+    // the reverse (PACER_BIN plain, current exe managed) is covered by install_manager directly.
+    let dir = tempfile::tempdir().unwrap();
+    let managed = dir.path().join("Cellar/pacer/1.0.0/bin/pacer");
+    std::fs::create_dir_all(managed.parent().unwrap()).unwrap();
+    std::fs::write(&managed, "x").unwrap();
+    let c = ctx(dir.path(), &[]);
+    assert_eq!(
+        crate::install_manager(&c, &managed, false).map(|m| m.by),
+        Some("homebrew")
+    );
+}

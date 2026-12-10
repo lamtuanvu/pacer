@@ -28,15 +28,6 @@ fn current_version() -> &'static str {
     })
 }
 
-/// The daily check the scheduler loop runs: honours the 24 h cache and the opt-outs and
-/// refreshes `update-check.json`. Returns the newer version when one is known.
-pub fn daily_check(ctx: &Ctx) -> Option<String> {
-    let check = check_for_update(ctx, false, None)?;
-    check.latest.filter(|latest| {
-        is_version(current_version()) && compare_versions(latest, current_version()) > 0
-    })
-}
-
 pub fn update_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         refuse_enforcement(ctx)?;

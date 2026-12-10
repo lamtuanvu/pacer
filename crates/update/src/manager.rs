@@ -93,15 +93,18 @@ pub fn install_manager(ctx: &Ctx, exec: &Path, nightly: bool) -> Option<Manager>
 }
 
 /// `updateManager`: a recorded desktop owner (unless this process is that owner's own
-/// executable), else the install method.
+/// executable), else the install method of `PACER_BIN` or of the running executable, whichever
+/// is managed.
 pub fn update_manager(ctx: &Ctx) -> Option<Manager> {
-    let exec = exec_path(ctx);
+    let running = std::env::current_exe().ok();
     if let Some(recorded) = desktop_owner_executable(ctx) {
         let recorded = canonical(&recorded);
-        let is_owner = exec.as_deref().is_some_and(|e| canonical(e) == recorded)
-            || std::env::current_exe()
-                .ok()
-                .is_some_and(|e| canonical(&e).parent() == recorded.parent());
+        let is_owner = exec_path(ctx)
+            .as_deref()
+            .is_some_and(|e| canonical(e) == recorded)
+            || running
+                .as_deref()
+                .is_some_and(|e| canonical(e).parent() == recorded.parent());
         if !is_owner {
             return Some(Manager {
                 by: "desktop",
@@ -109,5 +112,14 @@ pub fn update_manager(ctx: &Ctx) -> Option<Manager> {
             });
         }
     }
-    install_manager(ctx, &exec?, update_channel_is_nightly(ctx))
+    let nightly = update_channel_is_nightly(ctx);
+    let bin = ctx
+        .env
+        .get("PACER_BIN")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from);
+    [bin, running]
+        .into_iter()
+        .flatten()
+        .find_map(|exec| install_manager(ctx, &exec, nightly))
 }

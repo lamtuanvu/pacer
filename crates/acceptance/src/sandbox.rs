@@ -334,6 +334,9 @@ impl Sandbox {
             ("PACER_CORE_ARGV".into(), core_argv.to_string()),
             ("PACER_DISCOVERY".into(), "off".into()),
             ("PACER_NO_SELF_REPAIR".into(), "1".into()),
+            // Nothing in a sandbox contacts the release host; a scenario that points
+            // PACER_RELEASE_BASE at a fixture sets this to "0".
+            ("PACER_NO_UPDATE_CHECK".into(), "1".into()),
             ("PACER_SERVE_ANNOUNCE".into(), "1".into()),
             ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
         ];

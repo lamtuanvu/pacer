@@ -75,21 +75,79 @@ impl Default for UpdateSettings {
 }
 
 /// `update_check` and `update_channel` of the active strategy, from the typed YAML tree, so block
-/// and flow style, quoting and comments all read alike. An unreadable or unparsable strategy
-/// yields the defaults (checks on, stable). Other validation problems do not matter here.
+/// and flow style, quoting and comments all read alike. The file is chosen like the TypeScript
+/// reader did: the named strategy when `active` is `[A-Za-z0-9_-]+`, else `strategy.yaml`. A
+/// missing file gives the defaults (checks on, stable). A file that does not parse fails
+/// closed: checks are off, since the opt-out cannot be read. Other validation problems do not matter here.
 pub fn update_settings(home: &Path) -> UpdateSettings {
-    let Ok((path, _)) = crate::strategy::strategy_path(home) else {
-        return UpdateSettings::default();
+    let active = fs::read_to_string(home.join("active")).unwrap_or_default();
+    let active = js_trim(&active);
+    let named = !active.is_empty()
+        && active
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    let path = if named {
+        home.join("strategies").join(format!("{active}.yaml"))
+    } else {
+        home.join("strategy.yaml")
     };
     let Ok(text) = fs::read(&path) else {
         return UpdateSettings::default();
     };
     let Ok(doc) = crate::doc::parse_yaml_value(&String::from_utf8_lossy(&text)) else {
-        return UpdateSettings::default();
+        return UpdateSettings {
+            check: false,
+            nightly: false,
+        };
     };
     UpdateSettings {
         check: doc.get("update_check") != Some(&crate::yaml_value::Value::Bool(false)),
         nightly: doc.get("update_channel").and_then(|v| v.as_str()) == Some("nightly"),
+    }
+}
+
+#[cfg(test)]
+mod update_settings_tests {
+    use super::*;
+
+    fn home(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        for (name, text) in files {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap_or(dir.path()))
+                .unwrap_or_else(|e| panic!("{e}"));
+            fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
+        }
+        dir
+    }
+
+    #[test]
+    fn an_unparsable_strategy_fails_closed() {
+        let dir = home(&[("strategy.yaml", "update_check: false\nfoo: [unclosed\n")]);
+        assert!(!update_settings(dir.path()).check);
+        let dir = home(&[("strategy.yaml", "foo: [unclosed\n")]);
+        assert!(!update_settings(dir.path()).check);
+    }
+
+    #[test]
+    fn a_missing_strategy_gives_the_defaults() {
+        assert_eq!(update_settings(home(&[]).path()), UpdateSettings::default());
+    }
+
+    #[test]
+    fn an_invalid_active_name_falls_back_to_strategy_yaml() {
+        let dir = home(&[
+            ("active", "Bad Name\n"),
+            ("strategy.yaml", "update_check: false\n"),
+        ]);
+        assert!(!update_settings(dir.path()).check);
+        let dir = home(&[
+            ("active", "work\n"),
+            ("strategies/work.yaml", "update_channel: nightly\n"),
+            ("strategy.yaml", "update_check: false\n"),
+        ]);
+        let settings = update_settings(dir.path());
+        assert!(settings.check && settings.nightly);
     }
 }
 
