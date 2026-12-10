@@ -3,7 +3,7 @@
 // which run a project belongs to, which task wrote a board, and who should get the person's comments once the author's task is
 // closed. It knows no step names and no kind: the link, the step rows and the revision log are all it reads.
 import type { Ctx } from "../types";
-import { fanoutAttempt, latestFanoutRows } from "../workflow/fanout";
+import { fanoutAttempt, latestFanoutRows, REVIEW_REJECTED } from "../workflow/fanout";
 import { readTask } from "../tasks/store";
 import { isCodeStep } from "../workflow/schema";
 import { branchOwner, getDefinition, getRun, listQuestions, openQuestionsLinkedTo, liveRuns, stepByTaskLineage, stepsOfRun, workflowSchemaPresent, type QuestionRow, type RunRow, type StepRow } from "../workflow/store";
@@ -102,7 +102,7 @@ export interface ReviewContext {
   openQuestion: string | null;
   /** A revision the person asked for is not answered yet: comments sent to its author are open and unreplied. Approval waits. */
   revisionPending: boolean;
-  /** Fan-out branches whose latest attempt failed. */
+  /** Fan-out branches whose latest attempt failed. A branch whose work the review rejected (a variant the person did not choose) is not one. */
   failedBranches: string[];
   /** The boards each fan-out branch wrote, by branch name. */
   boardsByBranch: Record<string, string[]>;
@@ -124,7 +124,7 @@ export function reviewContext(ctx: Ctx, projectId: string): ReviewContext {
   if (!link) return { ...EMPTY, boardsByBranch: {} };
   const open = linkedQuestions(ctx, link.runId, projectId).find(q => q.status === "open");
   const rows = branchRows(ctx, link.runId);
-  const failedBranches = rows.filter(r => r.status === "failed").map(r => r.branch!);
+  const failedBranches = rows.filter(r => r.status === "failed" && r.error !== REVIEW_REJECTED).map(r => r.branch!);
   const boardsByBranch: Record<string, string[]> = {};
   const seen = new Set<string>();
   for (const view of knownViews(ctx, projectId)) {

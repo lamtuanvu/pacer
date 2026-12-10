@@ -1,6 +1,6 @@
 /** Run step tree from `run.get` (shared by the TUI run view and the app run view). Framework-free. */
 import type { RunDetail, RunQuestion, RunStepRow } from "../dashboard/screens/types";
-import { fanoutAttempt } from "../workflow/fanout";
+import { fanoutAttempt, REVIEW_REJECTED } from "../workflow/fanout";
 export interface TreeLine {
   id: string;
   stepId: string;
@@ -107,6 +107,11 @@ function stepWaitsOnYou(
 }
 
 export const WAITING_FOR_REVIEW = "waiting for review";
+
+/** A step whose work the review rejected: for a `review: person` fan-out (design variants) a variant the person did not choose. */
+export function stepRejected(step: { status: string; error?: string }): boolean {
+  return step.status === "failed" && step.error === REVIEW_REJECTED;
+}
 
 /** A step parked for its verdict: it waits with its task's result (a generate
  *  step waiting on its child run does not). The CLI reads the same fact. */

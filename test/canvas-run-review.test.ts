@@ -17,7 +17,8 @@ import type { Ctx } from "../src/types";
 import { onTaskSettled, recordStepResult, startRun, type EngineDeps } from "../src/workflow/engine";
 import { answerQuestion } from "../src/workflow/questions";
 import { parseWorkflow } from "../src/workflow/parse";
-import { addDefinition, getRun, listQuestions, stepsOfRun } from "../src/workflow/store";
+import { addDefinition, getRun, listQuestions, stepsOfRun, updateStep } from "../src/workflow/store";
+import { REVIEW_REJECTED } from "../src/workflow/review";
 import { fakeCtx, tmpDir } from "./helpers";
 
 const SOURCE = `id: t/design-run
@@ -202,6 +203,16 @@ test("a revise answer with no open comment becomes one project thread carrying t
   expect(threads[0]).toMatchObject({ state: "open", delivery: "draft" });
   // The note is also the step result the revise prompt reads.
   expect(stepsOfRun(w.ctx, w.runId).find(s => s.stepId === "review" && s.status === "done")?.result).toEqual({ answer: "revise", note: "Everything needs more air" });
+});
+
+test("a branch whose work the person rejected (a variant not chosen) is not a failed branch of the project read", async () => {
+  const w = await atReview();
+  const b = stepsOfRun(w.ctx, w.runId).find(s => s.stepId === "variants" && s.branch === "b")!;
+  updateStep(w.ctx, { runId: b.runId, stepId: b.stepId, attempt: b.attempt, branch: "b" }, { status: "failed", error: REVIEW_REJECTED });
+  expect(reviewContext(w.ctx, w.projectId).failedBranches).toEqual([]);
+  // A branch whose agent failed is still one.
+  updateStep(w.ctx, { runId: b.runId, stepId: b.stepId, attempt: b.attempt, branch: "b" }, { status: "failed", error: "task failed" });
+  expect(reviewContext(w.ctx, w.projectId).failedBranches).toEqual(["b"]);
 });
 
 test("a failed branch is named by the project read, and the other branch's boards are still listed", async () => {
