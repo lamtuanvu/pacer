@@ -7,7 +7,7 @@
 //! stale with the reason; a live Codex read falls back to the session logs), where the plugin
 //! spawned and only skipped the cache write (design S2.2 scenario 5).
 
-use crate::provider_proc::{Call, Exchange, minimal_environment, run};
+use crate::provider_proc::{Call, Exchange, RETAINED, minimal_environment, run};
 use crate::readers::{AdapterError, ReadRequest, UsageReader, empty, number, parse_ts, to_num};
 use crate::usage_spec::NETWORK_ENV;
 use chrono::{DateTime, Months, Utc};
@@ -82,18 +82,20 @@ fn cached_fetch(
     let failure = if read_only {
         Err("not refreshed in read-only mode".to_string())
     } else {
-        fetch()
+        // As `cachedFetch`: a value that cannot be saved is a failed read.
+        fetch().and_then(|value| {
+            write_json_atomic(path, &json!({"capturedAt": number(now), "value": value}))
+                .map(|()| value)
+                .map_err(|e| format!("cannot save the usage cache: {e}"))
+        })
     };
     match failure {
-        Ok(value) => {
-            let _ = write_json_atomic(path, &json!({"capturedAt": number(now), "value": value}));
-            Cached {
-                value: Some(value),
-                captured_at: Some(now),
-                stale: false,
-                error: None,
-            }
-        }
+        Ok(value) => Cached {
+            value: Some(value),
+            captured_at: Some(now),
+            stale: false,
+            error: None,
+        },
         Err(error) => match hit {
             Some((at, value)) if now >= at && now - at < max_stale => Cached {
                 value: Some(value),
@@ -135,8 +137,8 @@ fn run_json(
     if output.too_large {
         return Err("provider output exceeds per-stream limit".to_string());
     }
-    if output.timed_out {
-        return Err(format!("{label} timed out after {timeout_ms} ms"));
+    if output.retained {
+        return Err(RETAINED.to_string());
     }
     if output.code != 0 {
         let stderr: String = output.stderr.trim().chars().take(200).collect();
@@ -235,6 +237,9 @@ fn read_codex_live_within(
         return Err(AdapterError(
             "provider output exceeds per-stream limit".into(),
         ));
+    }
+    if output.retained {
+        return Err(AdapterError(RETAINED.into()));
     }
     if output.timed_out {
         return Ok(stale_error("Codex usage request timed out"));

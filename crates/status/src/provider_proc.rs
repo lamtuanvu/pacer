@@ -14,7 +14,7 @@ use std::{
     os::unix::process::CommandExt,
     process::{Command, Stdio},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -79,7 +79,12 @@ pub struct Output {
     pub timed_out: bool,
     /// A stream passed its cap; the child was stopped.
     pub too_large: bool,
+    /// A descendant kept an output pipe open past the leader's exit: cleanup is unverified.
+    pub retained: bool,
 }
+
+/// What the plugin host said when a descendant retained the pipes.
+pub const RETAINED: &str = "provider descendant retained output pipes; cleanup unverified";
 
 /// What to write to the child, and when it counts as answered.
 pub struct Exchange {
@@ -101,25 +106,29 @@ fn signal_group(pgid: i32, signal: Signal) {
     let _ = killpg(Pid::from_raw(pgid), signal);
 }
 
-/// Reads one stream up to `cap` bytes; flags `big` and keeps draining nothing past the cap.
+/// Reads one stream into `sink` up to `cap` bytes; flags `big` at the cap.
 fn drain(
     mut stream: impl Read,
     cap: usize,
     big: Arc<AtomicBool>,
+    sink: Arc<Mutex<Vec<u8>>>,
     mut on_line: impl FnMut(&str),
-) -> Vec<u8> {
-    let mut all = Vec::new();
+) {
+    let mut seen = 0usize;
     let mut pending = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
         match stream.read(&mut chunk) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                if all.len() + n > cap {
+                if seen + n > cap {
                     big.store(true, Ordering::SeqCst);
                     break;
                 }
-                all.extend_from_slice(&chunk[..n]);
+                seen += n;
+                if let Ok(mut all) = sink.lock() {
+                    all.extend_from_slice(&chunk[..n]);
+                }
                 pending.extend_from_slice(&chunk[..n]);
                 while let Some(end) = pending.iter().position(|b| *b == b'\n') {
                     let line: Vec<u8> = pending.drain(..=end).collect();
@@ -131,7 +140,6 @@ fn drain(
             }
         }
     }
-    all
 }
 
 /// Runs the command; `None` when its executable is not on `PATH` (the caller reports the
@@ -169,10 +177,21 @@ pub fn run(ctx: &Ctx, command: Call<'_>) -> Option<Output> {
     }
     let cap_out = exchange.as_ref().map_or(MAX_OUTPUT, |e| e.stdout_cap);
     let answered_fn = exchange.as_ref().map(|e| e.answered);
-    let out_handle = child.stdout.take().map(|stream| {
-        let (big, answered, done) = (big.clone(), answered.clone(), done_tx.clone());
+    let out_sink = Arc::new(Mutex::new(Vec::new()));
+    let err_sink = Arc::new(Mutex::new(Vec::new()));
+    let mut streams = 0;
+    // Reader threads are never joined: a descendant outside the group can keep a pipe open
+    // for as long as it likes, and then the thread is left to end with it.
+    if let Some(stream) = child.stdout.take() {
+        streams += 1;
+        let (big, answered, done, sink) = (
+            big.clone(),
+            answered.clone(),
+            done_tx.clone(),
+            out_sink.clone(),
+        );
         std::thread::spawn(move || {
-            let bytes = drain(stream, cap_out, big, |line| {
+            drain(stream, cap_out, big, sink, |line| {
                 if let Some(check) = answered_fn
                     && check(line)
                 {
@@ -180,17 +199,16 @@ pub fn run(ctx: &Ctx, command: Call<'_>) -> Option<Output> {
                 }
             });
             let _ = done.send(());
-            bytes
-        })
-    });
-    let err_handle = child.stderr.take().map(|stream| {
-        let (big, done) = (big.clone(), done_tx.clone());
+        });
+    }
+    if let Some(stream) = child.stderr.take() {
+        streams += 1;
+        let (big, done, sink) = (big.clone(), done_tx.clone(), err_sink.clone());
         std::thread::spawn(move || {
-            let bytes = drain(stream, MAX_OUTPUT, big, |_| {});
+            drain(stream, MAX_OUTPUT, big, sink, |_| {});
             let _ = done.send(());
-            bytes
-        })
-    });
+        });
+    }
     drop(done_tx);
 
     let start = Instant::now();
@@ -217,32 +235,28 @@ pub fn run(ctx: &Ctx, command: Call<'_>) -> Option<Output> {
         std::thread::sleep(Duration::from_millis(5));
     };
     drop(stdin);
-    // A descendant that kept the pipes open outlives its leader: stop its group, which still
-    // exists while any member does, then collect what was written.
-    let closed = |rx: &mpsc::Receiver<()>, n: usize| (0..n).all(|_| rx.recv_timeout(GRACE).is_ok());
-    let streams = usize::from(out_handle.is_some()) + usize::from(err_handle.is_some());
-    if !closed(&done_rx, streams) {
-        signal_group(pgid, Signal::SIGKILL);
-        let _ = closed(&done_rx, streams);
-    }
-    let join = |handle: Option<std::thread::JoinHandle<Vec<u8>>>| {
-        handle
-            .and_then(|h| h.join().ok())
+    // The leader is reaped, so its group is never signalled again (its number could be reused).
+    // Output still open after a short wait is held by a descendant outside the group (as in
+    // the TypeScript host: 100 ms, then the streams are abandoned and cleanup is unverified).
+    let deadline = Instant::now() + GRACE;
+    let retained = (0..streams).any(|_| {
+        done_rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .is_err()
+    });
+    let take = |sink: &Arc<Mutex<Vec<u8>>>| {
+        sink.lock()
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
             .unwrap_or_default()
     };
-    let (stdout, stderr) = (join(out_handle), join(err_handle));
-    let too_large = big.load(Ordering::SeqCst);
+    let (stdout, stderr) = (take(&out_sink), take(&err_sink));
     Some(Output {
-        code: if timed_out {
-            124
-        } else {
-            status.and_then(|s| s.code()).unwrap_or(1)
-        },
+        code: status.and_then(|s| s.code()).unwrap_or(1),
         stdout,
         stderr,
         timed_out,
-        too_large,
+        too_large: big.load(Ordering::SeqCst),
+        retained,
     })
 }
 
@@ -351,6 +365,45 @@ mod tests {
                 "pid {pid} is still alive"
             );
         }
+    }
+
+    #[test]
+    fn a_descendant_outside_the_group_that_holds_the_pipes_does_not_hang_the_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("detached.pid");
+        // `perl` puts the helper in its own session, out of reach of the group kill.
+        stub(
+            dir.path(),
+            "tool",
+            &format!(
+                "perl -e 'use POSIX; POSIX::setsid(); open(F, \">{}\"); print F $$; close F; exec \"sleep\", \"30\"' &\nsleep 0.3\necho done",
+                pid_file.display()
+            ),
+        );
+        let c = ctx(dir.path());
+        let started = Instant::now();
+        let out = run(
+            &c,
+            Call {
+                argv: &["tool"],
+                env: minimal_environment(&c.env, "tool"),
+                timeout: Duration::from_secs(20),
+                exchange: None,
+            },
+        )
+        .unwrap();
+        let took = started.elapsed();
+        // Stop the helper by the pid it recorded, whatever the assertions say.
+        let helper = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|t| t.trim().parse::<i32>().ok());
+        if let Some(pid) = helper {
+            let _ = nix::sys::signal::kill(Pid::from_raw(pid), Signal::SIGKILL);
+        }
+        assert!(helper.is_some(), "the helper never started");
+        assert!(out.retained, "{out:?}");
+        assert_eq!(out.stdout.trim(), "done");
+        assert!(took < Duration::from_secs(10), "{took:?}");
     }
 
     #[test]

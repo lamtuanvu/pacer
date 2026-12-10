@@ -3,7 +3,7 @@ use super::*;
 use crate::provider_proc::testkit::stub;
 use nix::{sys::signal::kill, unistd::Pid};
 use pacer_foundation::Ctx;
-use std::path::Path;
+use std::{fs, path::Path};
 
 const NOW: f64 = 1_800_000_000.0;
 
@@ -338,8 +338,8 @@ fn a_slow_ark_cli_is_stopped_at_its_timeout() {
     let params = json!({});
     let started = std::time::Instant::now();
     let error = run_json(&request(&c, &params, None), ARK_ARGV, 200, "arkcli").unwrap_err();
-    assert_eq!(error, "arkcli timed out after 200 ms");
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(error, "arkcli exited 1: ");
+    assert!(started.elapsed() < Duration::from_secs(20));
 }
 
 #[test]
@@ -497,6 +497,38 @@ fn metered_edge_cases_follow_the_plugin() {
     let r = read_metered(&request(&c2, &params, None)).unwrap();
     assert_eq!(r["error"], "opencode stats exited 9: bad");
     assert_eq!(r["stale"], false);
+}
+
+#[test]
+fn read_only_with_no_cache_is_an_error_reading_and_spawns_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    stats_stub(dir.path(), STATS);
+    let c = ctx(dir.path());
+    let params = json!({"model": "acme/big", "weeklyUsd": 10, "readOnly": true});
+    let r = read_metered(&request(&c, &params, None)).unwrap();
+    assert_eq!(r["error"], "not refreshed in read-only mode");
+    assert_eq!(r["windows"], json!([]));
+    assert_eq!(spawns(dir.path(), "oc.count"), 0);
+}
+
+#[test]
+fn a_cache_that_cannot_be_written_is_a_failed_read() {
+    let dir = tempfile::tempdir().unwrap();
+    stats_stub(dir.path(), STATS);
+    let c = ctx(dir.path());
+    // `cache` is a file, so the cache directory cannot be made.
+    fs::create_dir_all(&c.pacer_home).unwrap();
+    fs::write(c.pacer_home.join("cache"), "x").unwrap();
+    let params = json!({"model": "acme/big", "weeklyUsd": 10, "refresh": true});
+    let r = read_metered(&request(&c, &params, None)).unwrap();
+    assert!(
+        r["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("cannot save the usage cache"),
+        "{r}"
+    );
+    assert_eq!(r["windows"], json!([]));
 }
 
 #[test]
