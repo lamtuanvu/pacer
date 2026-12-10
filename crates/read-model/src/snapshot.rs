@@ -110,27 +110,16 @@ pub struct SnapshotResult {
     /// `attention.snooze` accept, built like the snapshot without its
     /// context-only executor facts or status-updated setup checklist.
     pub raised: Vec<Value>,
-    legacy: Value,
     questions: HashMap<String, String>,
 }
 impl SnapshotResult {
-    pub fn wire(&self, protocol: u8) -> Value {
-        let snapshot = if protocol == 2 {
-            self.v2()
-        } else {
-            self.snapshot.clone()
-        };
-        json!({
-        "protocol":if protocol==2{
-        "2.8.0"}
-        else{
-        "3.0.0"}
-        ,"seq":snapshot["seq"],"snapshot":snapshot}
-        )
+    pub fn wire(&self) -> Value {
+        let snapshot = self.snapshot.clone();
+        json!({"protocol":"3.0.0","seq":snapshot["seq"],"snapshot":snapshot})
     }
     /// Exact JSON.stringify wire bytes, including UTF-16 substring boundaries.
-    pub fn json(&self, protocol: u8) -> String {
-        let value = self.wire(protocol);
+    pub fn json(&self) -> String {
+        let value = self.wire();
         let tasks = array(&value["snapshot"]["tasks"]);
         let attention = array(&value["snapshot"]["attention"]);
         let mut doc = crate::wire::Document::new(value.clone());
@@ -143,95 +132,6 @@ impl SnapshotResult {
             tasks,
         );
         doc.json()
-    }
-    pub fn v2(&self) -> Value {
-        let mut s = self.snapshot.clone();
-        remove(&mut s, "desktopUpdates");
-        remove(&mut s, "runs");
-        let setup = summary::legacy_setup(&s["setup"]);
-        let mut items: Vec<_> = array(&s["attention"])
-            .iter()
-            .filter_map(|a| {
-                if a["id"] == "setup:connect" || crate::events::discovery_id(&a["id"]) {
-                    return None;
-                }
-                let mut a = a.clone();
-                let actions: Vec<_> = array(&a["actions"])
-                    .iter()
-                    .map(|action| {
-                        let mut action = action.clone();
-                        if action["op"] == "dispatch.retry" || action["op"] == "dispatch.answer" {
-                            let answer = action["op"] == "dispatch.answer";
-                            let mut params = json!({"view":"task","id":action["params"]["id"]});
-                            if answer {
-                                params["tab"] = json!("answer");
-                            }
-                            action["op"] = json!("ui.open");
-                            action["params"] = params;
-                        }
-                        action
-                    })
-                    .collect();
-                a["actions"] = json!(actions);
-                let id = if a["id"] == "setup:planner" {
-                    "setup:strategy"
-                } else {
-                    text(&a["id"])
-                };
-                if let Some(i) = array(&setup["items"])
-                    .iter()
-                    .find(|i| format!("setup:{}", text(&i["id"])) == id)
-                {
-                    if i["status"] == "done" {
-                        return None;
-                    }
-                    a["id"] = json!(id);
-                    a["title"] = i["title"].clone();
-                    let actions: Vec<_> = array(&a["actions"])
-                        .iter()
-                        .map(|a| {
-                            let mut a = a.clone();
-                            if a["op"] == "ui.open" {
-                                a["params"]["section"] = i["id"].clone();
-                            }
-                            a
-                        })
-                        .collect();
-                    a["actions"] = json!(actions);
-                }
-                Some(a)
-            })
-            .collect();
-        attention::sort(&mut items);
-        s["counts"]["attention"] = json!(items.len());
-        s["counts"]["problems"] = json!(items.iter().filter(|a| a["severity"] != "decide").count());
-        s["counts"]["setupOpen"] = setup["open"].clone();
-        s["attention"] = json!(items);
-        s["setup"] = setup;
-        if s["machine"]["unlimited"] == true {
-            let max = array(&s["executors"])
-                .iter()
-                .filter(|e| e["rank"] != "planner" && e["host"].is_null() && truth(&e["enabled"]))
-                .map(|e| num(&e["slots"]["max"]))
-                .sum::<f64>()
-                .max(1.0);
-            s["machine"]["max"] = number(max);
-        }
-        if num(&s["seq"]) >= V3_CURSOR_BASE {
-            s["seq"] = number(num(&s["seq"]) - V3_CURSOR_BASE);
-        }
-        s["v"] = json!(1);
-        for key in [
-            "budget",
-            "alerts",
-            "console",
-            "consoles",
-            "serviceInstalled",
-        ] {
-            s[key] = self.legacy[key].clone();
-        }
-        s["service"]["protocol"] = json!("2.8.0");
-        s
     }
 }
 struct CachedStatus {
@@ -248,7 +148,6 @@ struct CachedTasks {
 /// homes; backwards clock movement invalidates task/status/context cache hits.
 #[derive(Default)]
 pub struct ReadModel {
-    consoles: crate::consoles::Consoles,
     stores: HashMap<PathBuf, TaskStore>,
     statuses: HashMap<PathBuf, CachedStatus>,
     tasks: HashMap<PathBuf, CachedTasks>,
@@ -559,15 +458,10 @@ impl ReadModel {
         let snapshot = json!({
         "seq":number(V3_CURSOR_BASE+num(&legacy["seq"])),"at":legacy["at"],"mode":legacy["mode"],"policy":p.policy,"desktopUpdates":p.desktop_updates,"machine":machine,"pause":read_pause(ctx),"attention":attention,"service":service,"planner":planner,"executors":executors,"accounts":accounts,"hosts":hosts,"repos":repos,"setup":setup,"counts":summary::counts(&listed,&executors,&setup,&hosts,&attention),"today":summary::today(ctx.now,&listed,zone),"runs":runs,"tasks":snapshot_tasks,"strategies":strategies}
         );
-        let (console, consoles) = self.consoles.read(ctx, text(&p.service["version"]), alive);
-        legacy["console"] = console;
-        legacy["consoles"] = json!(consoles);
-        legacy["serviceInstalled"] = json!(p.service_installed);
         let questions = crate::wire::questions(self.store(ctx)?)?;
         Ok(SnapshotResult {
             snapshot,
             raised,
-            legacy,
             questions,
         })
     }

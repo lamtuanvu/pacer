@@ -1,20 +1,6 @@
 //! The few ECMAScript semantics the TypeScript reference relies on.
 use serde_json::Value;
 
-/// A regular-expression `\s` character.
-pub(crate) fn space(c: char) -> bool {
-    matches!(c,
-        '\u{0009}'..='\u{000D}' | '\u{0020}' | '\u{00A0}' | '\u{1680}' |
-        '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' |
-        '\u{205F}' | '\u{3000}' | '\u{FEFF}'
-    )
-}
-
-/// A line terminator for multiline `^`, `$` and `.`.
-pub(crate) fn line_end(c: char) -> bool {
-    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
-}
-
 /// `String(n)` for a finite number.
 pub(crate) fn number_text(n: f64) -> String {
     if n == 0.0 {

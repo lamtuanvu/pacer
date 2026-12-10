@@ -87,6 +87,11 @@ test("uncovered CI implementations and workflows select full validation", () => 
   }
 });
 
+test("protocol templates and schemas select the Rust job that runs the xtask freshness checks", () => {
+  for (const path of ["docs/templates/protocol.md.tmpl", "docs/protocol.schema.json", "docs/plugin-protocol.schema.json", "docs/protocol.md"])
+    expect(select([path])).toMatchObject({ bun: true, rust: true });
+});
+
 test("mixed changes use the union; protocol docs and fixtures retain freshness coverage", () => {
   expect(select(["docs/protocol.md", "test/fixtures/ui/tasks.json"]))
     .toMatchObject({ bun: true, e2e: true });

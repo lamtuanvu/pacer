@@ -4,9 +4,9 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { compileTarget } from "./release/build";
 import { compileAssistantPacer, frontDoorCargoTargetDir } from "./lib/assistant-pacer-bin";
-import { ASSISTANT_PACER_EXECUTABLE } from "../src/plugins/native-bundled";
-import { hostTarget } from "../src/update/manifest";
-import { isVersion } from "../src/update/version";
+import { ASSISTANT_PACER_EXECUTABLE } from "./lib/assistant-pacer-bin";
+import { hostTarget } from "./lib/release-manifest";
+import { isVersion } from "./lib/release-manifest";
 
 /** Package version is authoritative; Git describes the local checkout only. */
 export function localBuildVersion(root: string): string {

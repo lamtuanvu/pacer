@@ -1,0 +1,579 @@
+{
+  "schema": 1,
+  "scenario": "claude-code-account",
+  "agent": "claude-code",
+  "now": 1700000000,
+  "pacerArgv": [
+    "/opt/pacer/bin/pacer"
+  ],
+  "claude": "ok",
+  "strategy": "planner: claude-code#work\naccounts:\n  work:\n    kind: claude\n    home: $HOME/work-claude\nrunners:\n  claude-code#work: {}\n",
+  "env": {},
+  "files": {
+    "work-claude/settings.json": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      { \"hooks\": [ { \"type\": \"command\", \"command\": \"other-start\" } ] }\n    ]\n  }\n}\n",
+    ".claude/settings.json": "{\"theme\": \"other\"}\n"
+  },
+  "steps": [
+    {
+      "step": {
+        "op": "preview"
+      },
+      "result": {
+        "agent": "claude-code",
+        "files": [
+          "$HOME/work-claude/skills/pacer/SKILL.md",
+          "$HOME/work-claude/rules/pacer.md",
+          "$HOME/work-claude/settings.json"
+        ],
+        "changes": [
+          {
+            "path": "$HOME/work-claude/skills/pacer/SKILL.md",
+            "change": "create",
+            "note": "Pacer adds this file."
+          },
+          {
+            "path": "$HOME/work-claude/rules/pacer.md",
+            "change": "create",
+            "note": "Pacer adds this file."
+          },
+          {
+            "path": "$HOME/work-claude/settings.json",
+            "change": "update",
+            "note": "Pacer updates its entries and keeps your edits."
+          },
+          {
+            "path": "$HOME/work-claude/CLAUDE.md",
+            "change": "kept",
+            "note": "Yours. Pacer never edits it"
+          }
+        ],
+        "undo": "pacer uninstall claude-code#work",
+        "detail": "settings.json: SessionStart + PreToolUse hooks, and the status line (pacer statusline) because none is set"
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {}
+      },
+      "tree": {
+        "$HOME/.claude/settings.json": {
+          "text": "{\"theme\": \"other\"}\n",
+          "sha256": "f6e1728aff17921f0f036146980896b212d465ad9353a3cafdc8569f142ce17a",
+          "size": 19,
+          "mode": 384
+        },
+        "$HOME/work-claude/settings.json": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      { \"hooks\": [ { \"type\": \"command\", \"command\": \"other-start\" } ] }\n    ]\n  }\n}\n",
+          "sha256": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+          "size": 139,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "connect"
+      },
+      "result": {
+        "installed": [
+          "$HOME/work-claude/skills/pacer/SKILL.md",
+          "$HOME/work-claude/rules/pacer.md",
+          "$HOME/work-claude/settings.json"
+        ],
+        "undo": {
+          "available": true
+        }
+      },
+      "calls": [
+        "mcp get pacer",
+        "mcp remove -s user pacer"
+      ],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "claude-code#work": {
+            "planner": "claude-code#work",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/work-claude/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              },
+              {
+                "path": "$HOME/work-claude/rules/pacer.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+                "managed": {
+                  "schema": 1,
+                  "hash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                }
+              },
+              {
+                "path": "$HOME/work-claude/settings.json",
+                "action": "edited",
+                "backup": "$HOME/work-claude/settings.json.pacer-bak-STAMP",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "claude",
+                    "commands": [
+                      "/opt/pacer/bin/pacer msg hook session --planner claude-code",
+                      "/opt/pacer/bin/pacer guard --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook stop --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook prompt --planner claude-code"
+                    ],
+                    "restore": []
+                  },
+                  {
+                    "kind": "json-key",
+                    "key": "statusLine"
+                  }
+                ],
+                "afterHash": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+                "managed": {
+                  "schema": 1,
+                  "hash": "bd0ce7442a4249632b80a07a611ee5824a0e55392926d7231195f9d71eff8912"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "MCP server pacer was not registered"
+            ],
+            "mcp": false,
+            "account": "work",
+            "folder": "$HOME/work-claude",
+            "configEnv": {
+              "CLAUDE_CONFIG_DIR": "$HOME/work-claude"
+            },
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 139,
+              "files": [
+                {
+                  "path": "$HOME/work-claude/skills/pacer/SKILL.md",
+                  "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                },
+                {
+                  "path": "$HOME/work-claude/rules/pacer.md",
+                  "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                },
+                {
+                  "path": "$HOME/work-claude/settings.json.pacer-bak-STAMP",
+                  "afterHash": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34"
+                },
+                {
+                  "path": "$HOME/work-claude/settings.json",
+                  "beforeHash": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+                  "size": 139,
+                  "afterHash": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+                  "copy": "f-0"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/.claude/settings.json": {
+          "text": "{\"theme\": \"other\"}\n",
+          "sha256": "f6e1728aff17921f0f036146980896b212d465ad9353a3cafdc8569f142ce17a",
+          "size": 19,
+          "mode": 384
+        },
+        "$HOME/work-claude/settings.json": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"other-start\"\n          }\n        ]\n      },\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook session --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\",\n            \"statusMessage\": \"Checking subscription budgets\"\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Agent|Task|Bash\",\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer guard --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook stop --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook prompt --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"/opt/pacer/bin/pacer statusline\"\n  }\n}\n",
+          "sha256": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+          "size": 1315,
+          "mode": 384
+        },
+        "$HOME/work-claude/rules/pacer.md": {
+          "text": "This applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (Claude Code is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nThe budget block arrives at session start. Read it before choosing work or an executor.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**Claude-model subagents (general-purpose, Sonnet, Haiku, …) count as you doing the work**.\nA hook blocks them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n",
+          "sha256": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+          "size": 1966,
+          "mode": 384
+        },
+        "$HOME/work-claude/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        },
+        "$HOME/work-claude/settings.json.pacer-bak-STAMP": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      { \"hooks\": [ { \"type\": \"command\", \"command\": \"other-start\" } ] }\n    ]\n  }\n}\n",
+          "sha256": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+          "size": 139,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "undo"
+      },
+      "result": {
+        "restored": [
+          "$HOME/work-claude/settings.json"
+        ],
+        "removed": [
+          "$HOME/work-claude/skills/pacer/SKILL.md",
+          "$HOME/work-claude/rules/pacer.md",
+          "$HOME/work-claude/settings.json.pacer-bak-STAMP"
+        ],
+        "reverted": [],
+        "kept": []
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "claude-code#work": {
+            "planner": "claude-code#work",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/work-claude/settings.json",
+                "action": "edited",
+                "backup": "$HOME/work-claude/settings.json.pacer-bak-STAMP",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "claude",
+                    "commands": [
+                      "/opt/pacer/bin/pacer msg hook session --planner claude-code",
+                      "/opt/pacer/bin/pacer guard --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook stop --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook prompt --planner claude-code"
+                    ],
+                    "restore": []
+                  },
+                  {
+                    "kind": "json-key",
+                    "key": "statusLine"
+                  }
+                ],
+                "afterHash": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+                "managed": {
+                  "schema": 1,
+                  "hash": "bd0ce7442a4249632b80a07a611ee5824a0e55392926d7231195f9d71eff8912"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "MCP server pacer was not registered"
+            ],
+            "mcp": false,
+            "account": "work",
+            "folder": "$HOME/work-claude",
+            "configEnv": {
+              "CLAUDE_CONFIG_DIR": "$HOME/work-claude"
+            },
+            "undoneAt": 1700000000
+          }
+        }
+      },
+      "tree": {
+        "$HOME/.claude/settings.json": {
+          "text": "{\"theme\": \"other\"}\n",
+          "sha256": "f6e1728aff17921f0f036146980896b212d465ad9353a3cafdc8569f142ce17a",
+          "size": 19,
+          "mode": 384
+        },
+        "$HOME/work-claude/settings.json": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      { \"hooks\": [ { \"type\": \"command\", \"command\": \"other-start\" } ] }\n    ]\n  }\n}\n",
+          "sha256": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+          "size": 139,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "connect"
+      },
+      "result": {
+        "installed": [
+          "$HOME/work-claude/skills/pacer/SKILL.md",
+          "$HOME/work-claude/rules/pacer.md",
+          "$HOME/work-claude/settings.json"
+        ],
+        "undo": {
+          "available": true
+        }
+      },
+      "calls": [
+        "mcp get pacer",
+        "mcp remove -s user pacer"
+      ],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "claude-code#work": {
+            "planner": "claude-code#work",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/work-claude/settings.json",
+                "action": "edited",
+                "backup": "$HOME/work-claude/settings.json.pacer-bak-STAMP",
+                "exact": false,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "claude",
+                    "commands": [
+                      "/opt/pacer/bin/pacer msg hook session --planner claude-code",
+                      "/opt/pacer/bin/pacer guard --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook stop --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook prompt --planner claude-code"
+                    ],
+                    "restore": []
+                  },
+                  {
+                    "kind": "json-key",
+                    "key": "statusLine"
+                  }
+                ],
+                "afterHash": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+                "managed": {
+                  "schema": 1,
+                  "hash": "bd0ce7442a4249632b80a07a611ee5824a0e55392926d7231195f9d71eff8912"
+                }
+              },
+              {
+                "path": "$HOME/work-claude/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              },
+              {
+                "path": "$HOME/work-claude/rules/pacer.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+                "managed": {
+                  "schema": 1,
+                  "hash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "MCP server pacer was not registered"
+            ],
+            "mcp": false,
+            "account": "work",
+            "folder": "$HOME/work-claude",
+            "configEnv": {
+              "CLAUDE_CONFIG_DIR": "$HOME/work-claude"
+            },
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 139,
+              "files": [
+                {
+                  "path": "$HOME/work-claude/skills/pacer/SKILL.md",
+                  "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                },
+                {
+                  "path": "$HOME/work-claude/rules/pacer.md",
+                  "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                },
+                {
+                  "path": "$HOME/work-claude/settings.json",
+                  "beforeHash": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+                  "size": 139,
+                  "afterHash": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+                  "copy": "f-0"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/.claude/settings.json": {
+          "text": "{\"theme\": \"other\"}\n",
+          "sha256": "f6e1728aff17921f0f036146980896b212d465ad9353a3cafdc8569f142ce17a",
+          "size": 19,
+          "mode": 384
+        },
+        "$HOME/work-claude/settings.json": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"other-start\"\n          }\n        ]\n      },\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook session --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\",\n            \"statusMessage\": \"Checking subscription budgets\"\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Agent|Task|Bash\",\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer guard --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook stop --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook prompt --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"/opt/pacer/bin/pacer statusline\"\n  }\n}\n",
+          "sha256": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+          "size": 1315,
+          "mode": 384
+        },
+        "$HOME/work-claude/rules/pacer.md": {
+          "text": "This applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (Claude Code is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nThe budget block arrives at session start. Read it before choosing work or an executor.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**Claude-model subagents (general-purpose, Sonnet, Haiku, …) count as you doing the work**.\nA hook blocks them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n",
+          "sha256": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+          "size": 1966,
+          "mode": 384
+        },
+        "$HOME/work-claude/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "disconnect"
+      },
+      "result": {
+        "removed": []
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "claude-code#work": {
+            "planner": "claude-code#work",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/work-claude/settings.json",
+                "action": "edited",
+                "backup": "$HOME/work-claude/settings.json.pacer-bak-STAMP",
+                "exact": false,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "claude",
+                    "commands": [
+                      "/opt/pacer/bin/pacer msg hook session --planner claude-code",
+                      "/opt/pacer/bin/pacer guard --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook stop --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook prompt --planner claude-code"
+                    ],
+                    "restore": []
+                  },
+                  {
+                    "kind": "json-key",
+                    "key": "statusLine"
+                  }
+                ],
+                "afterHash": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+                "managed": {
+                  "schema": 1,
+                  "hash": "bd0ce7442a4249632b80a07a611ee5824a0e55392926d7231195f9d71eff8912"
+                }
+              },
+              {
+                "path": "$HOME/work-claude/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              },
+              {
+                "path": "$HOME/work-claude/rules/pacer.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+                "managed": {
+                  "schema": 1,
+                  "hash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "MCP server pacer was not registered"
+            ],
+            "mcp": false,
+            "account": "work",
+            "folder": "$HOME/work-claude",
+            "configEnv": {
+              "CLAUDE_CONFIG_DIR": "$HOME/work-claude"
+            },
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 139,
+              "files": [
+                {
+                  "path": "$HOME/work-claude/skills/pacer/SKILL.md",
+                  "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                },
+                {
+                  "path": "$HOME/work-claude/rules/pacer.md",
+                  "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                },
+                {
+                  "path": "$HOME/work-claude/settings.json",
+                  "beforeHash": "f3d1172af5a198684cb2ab9429dbb6626b919cededa356ae832c43b6cfbcda34",
+                  "size": 139,
+                  "afterHash": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+                  "copy": "f-0"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/.claude/settings.json": {
+          "text": "{\"theme\": \"other\"}\n",
+          "sha256": "f6e1728aff17921f0f036146980896b212d465ad9353a3cafdc8569f142ce17a",
+          "size": 19,
+          "mode": 384
+        },
+        "$HOME/work-claude/settings.json": {
+          "text": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"other-start\"\n          }\n        ]\n      },\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook session --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\",\n            \"statusMessage\": \"Checking subscription budgets\"\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Agent|Task|Bash\",\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer guard --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook stop --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook prompt --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"/opt/pacer/bin/pacer statusline\"\n  }\n}\n",
+          "sha256": "3af9e13033447cb25fd4ff9be9c5d41dde965d56cf15d4031c878dcfb23f898a",
+          "size": 1315,
+          "mode": 384
+        },
+        "$HOME/work-claude/rules/pacer.md": {
+          "text": "This applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (Claude Code is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nThe budget block arrives at session start. Read it before choosing work or an executor.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**Claude-model subagents (general-purpose, Sonnet, Haiku, …) count as you doing the work**.\nA hook blocks them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n",
+          "sha256": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+          "size": 1966,
+          "mode": 384
+        },
+        "$HOME/work-claude/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        }
+      }
+    }
+  ]
+}
