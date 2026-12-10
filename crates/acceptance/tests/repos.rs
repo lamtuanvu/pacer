@@ -118,12 +118,21 @@ fn r2_messaging_policy_set_with_an_absolute_path_derives_the_key() {
     let added = ok(&sb, &service, "repo.add", json!({"path": path}));
     let key = added["key"].as_str().unwrap_or_default().to_owned();
     assert!(!key.is_empty(), "{added}");
+    let mut events = sb.events(&service, None);
     let set = ok(
         &sb,
         &service,
         "project.messaging.set",
         json!({"repo": path, "expect_rev": 0, "rules": [], "max_turns": 7}),
     );
+    // One `config` event for the write, not two.
+    let mut configs = 0;
+    while let Some(data) = events.next_data(Duration::from_secs(3)) {
+        if data.contains(r#""area":"project-messaging""#) {
+            configs += 1;
+        }
+    }
+    assert_eq!(configs, 1, "config events for one write");
     assert_eq!(set["repo"], json!(key), "{set}");
     assert_eq!(set["rev"], 1, "{set}");
     let file = sb.pacer_home().join("project-messaging.json");
@@ -193,6 +202,8 @@ fn r4_file_search_stays_inside_the_worktree() {
     fs::create_dir_all(repo.join("src")).unwrap_or_else(|e| panic!("{e}"));
     fs::write(repo.join("src").join("needle.txt"), "x").unwrap_or_else(|e| panic!("{e}"));
     std::os::unix::fs::symlink("/etc", repo.join("escape")).unwrap_or_else(|e| panic!("{e}"));
+    std::os::unix::fs::symlink("/etc/hosts", repo.join("needle-link"))
+        .unwrap_or_else(|e| panic!("{e}"));
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-m", "files"]);
     ok(
@@ -208,7 +219,16 @@ fn r4_file_search_stays_inside_the_worktree() {
         .flatten()
         .filter_map(|r| r["path"].as_str())
         .collect();
-    assert_eq!(paths, vec!["src/needle.txt"], "{found}");
+    // A tracked symlink that matches is listed by name only: nothing behind it is read.
+    assert_eq!(paths, vec!["needle-link", "src/needle.txt"], "{found}");
+    let link = found["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["path"] == "needle-link")
+        .cloned()
+        .unwrap_or(Value::Null);
+    assert!(link.get("size").is_none(), "{link}");
     for query in ["..", "../etc", "escape/passwd", "/etc/passwd"] {
         let found = ok(&sb, &service, "files.search", json!({"query": query}));
         assert_eq!(found["results"], json!([]), "{query}: {found}");

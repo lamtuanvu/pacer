@@ -7,7 +7,6 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
 };
-use pacer_store::publish_config_change;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
@@ -180,12 +179,6 @@ async fn repo_key(ctx: &Ctx, params: &Map<String, Value>) -> Result<String, Core
     Ok(resolved["key"].as_str().unwrap_or_default().to_owned())
 }
 
-fn published(ctx: &Ctx, reply: Value) -> Result<Value, CoreError> {
-    publish_config_change(ctx, "project-messaging")
-        .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
-    Ok(reply)
-}
-
 pub fn project_messaging_get(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = parse("project.messaging.get", params)?;
@@ -204,8 +197,7 @@ pub fn project_messaging_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
                 policy.insert(key.into(), value);
             }
         }
-        let reply = project_messaging::write(ctx, &repo, expect_rev, Some(policy))?;
-        published(ctx, reply)
+        project_messaging::write(ctx, &repo, expect_rev, Some(policy))
     })
 }
 
@@ -213,8 +205,7 @@ pub fn project_messaging_remove(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = parse("project.messaging.remove", params)?;
         let expect_rev = p["expect_rev"].as_i64().unwrap_or(-1);
-        let reply = project_messaging::write(ctx, &repo_key(ctx, &p).await?, expect_rev, None)?;
-        published(ctx, reply)
+        project_messaging::write(ctx, &repo_key(ctx, &p).await?, expect_rev, None)
     })
 }
 

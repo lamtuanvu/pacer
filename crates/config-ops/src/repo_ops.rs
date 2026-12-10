@@ -11,6 +11,8 @@ use std::sync::OnceLock;
 use crate::host_read_ops::{invalid, object, type_name};
 
 /// Says why a repository may not be removed right now (a workflow still holds it).
+/// **S6 must register a holder** (`set_repo_holds`) when the workflow area lands; until then
+/// `repo.remove` never refuses on a hold.
 pub trait RepoHolds: Send + Sync {
     fn hold(&self, ctx: &Ctx, key: &str) -> Option<String>;
 }
@@ -61,13 +63,11 @@ fn parse_key(params: &Value) -> Result<&str, CoreError> {
 pub fn repo_remove(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let key = parse_key(&params)?;
-        if let Some(reason) = held(ctx, key) {
-            return Err(CoreError::new(Code::Conflict, reason));
-        }
         if pacer_repos::remove_needs_core(&ctx.pacer_home, key) {
             return Err(unusable_registry(ctx));
         }
-        pacer_repos::remove_repo(ctx, key)
+        // The hold is asked under the `repos` lock, so a workflow cannot slip in between.
+        pacer_repos::remove_repo_unless(ctx, key, || held(ctx, key))
     })
 }
 
