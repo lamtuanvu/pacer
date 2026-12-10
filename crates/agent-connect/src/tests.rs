@@ -804,3 +804,345 @@ fn toml_table_removal_matches_headers_in_either_spelling() {
         "[mcp_servers.pacer2]\nc = 1\n"
     );
 }
+
+// ---- fix round 1 ---------------------------------------------------------------------------
+
+const TS_FRACTIONAL: [(&str, &str); 3] = [
+    (
+        "meta.json",
+        include_str!("../../../test/fixtures/install/ts-undo-fractional/meta.json"),
+    ),
+    (
+        "f-0",
+        include_str!("../../../test/fixtures/install/ts-undo-fractional/f-0"),
+    ),
+    (
+        "install-manifest.json",
+        include_str!("../../../test/fixtures/install/ts-undo-fractional/install-manifest.json"),
+    ),
+];
+
+/// Written by the real TS `writeUndoSnapshot` with `ctx.now = Date.now() / 1000`: `at` has a fraction.
+fn seed_ts_fractional(e: &Env) {
+    let home = e.home.to_string_lossy().into_owned();
+    let dir = e.pacer_home.join("undo/claude-code");
+    fs::create_dir_all(&dir).expect("mkdir");
+    for (name, text) in TS_FRACTIONAL {
+        let text = text.replace("$HOME", &home);
+        let target = if name == "install-manifest.json" {
+            e.pacer_home.join(name)
+        } else {
+            dir.join(name)
+        };
+        fs::write(target, text).expect("write");
+    }
+    fs::write(settings(e), "{\"name\": \"changed\"}\n").expect("write");
+}
+
+#[test]
+fn a_typescript_snapshot_with_a_fractional_time_survives_start_and_undoes() {
+    let e = env();
+    seed_ts_fractional(&e);
+    let at = 1_796_892_701;
+    engine(&e).startup(at + 60).expect("startup");
+    assert!(
+        e.pacer_home.join("undo/claude-code/meta.json").exists(),
+        "start must not prune it"
+    );
+    let out = engine(&e)
+        .undo(
+            "claude-code",
+            "claude-code",
+            at + 120,
+            true,
+            Some("rev-ts-fractional"),
+        )
+        .expect("undo");
+    assert_eq!(out.restored.len(), 1);
+    assert_eq!(
+        fs::read_to_string(settings(&e)).expect("read"),
+        "{\"name\": \"caf\u{e9} \u{1f600}\"}\n"
+    );
+    // Past seven days it is pruned like any other.
+    seed_ts_fractional(&e);
+    engine(&e).startup(at + 8 * 86_400).expect("startup");
+    assert!(!e.pacer_home.join("undo/claude-code").exists());
+}
+
+#[test]
+fn a_snapshot_directory_with_unreadable_metadata_is_kept() {
+    let e = env();
+    let dir = e.pacer_home.join("undo/claude-code");
+    fs::create_dir_all(&dir).expect("mkdir");
+    fs::write(dir.join("meta.json"), "{\"schema\": 2, \"at\": \"later\"}").expect("write");
+    fs::write(dir.join("f-0"), "copy").expect("write");
+    engine(&e).startup(NOW + 30 * 86_400).expect("startup");
+    assert!(dir.join("f-0").exists());
+}
+
+#[test]
+fn the_journal_parse_requires_every_key_and_refuses_unknown_ones() {
+    let hash = sha256_hex(b"m");
+    let parse = |files: Value| {
+        crate::journal::parse_journal(
+            &json!({"schema": 1, "files": files, "manifestHash": hash}).to_string(),
+        )
+    };
+    assert!(parse(json!([{"path": "/a", "before": "x", "after": null}])).is_ok());
+    assert!(
+        parse(json!([{"path": "/a", "after": "x"}])).is_err(),
+        "missing before"
+    );
+    assert!(
+        parse(json!([{"path": "/a", "before": "x"}])).is_err(),
+        "missing after"
+    );
+    assert!(parse(json!([{"path": "/a", "before": "x", "after": null, "extra": 1}])).is_err());
+    assert!(parse(json!([{"path": "/a", "before": "x", "after": null, "mode": 0o777}])).is_err());
+    let e = env();
+    fs::write(settings(&e), USER_SETTINGS).expect("write");
+    let record = json!({"schema": 1, "files": [{"path": settings(&e), "after": USER_SETTINGS}], "manifestHash": hash});
+    fs::write(journal_path(&e.pacer_home), record.to_string()).expect("journal");
+    assert!(recover_install(&engine(&e).fs).is_err());
+    assert_eq!(
+        fs::read_to_string(settings(&e)).expect("read"),
+        USER_SETTINGS,
+        "never deleted"
+    );
+}
+
+#[test]
+fn rendering_matches_json_stringify() {
+    use crate::render::pretty;
+    let v: Value = serde_json::from_str(r#"{"b": 1e-6, "10": 1, "2": 2, "big": 12345678901234567890, "f": 1.5, "e": [], "o": {}, "s": "a\u0001\"\n"}"#).expect("json");
+    assert_eq!(
+        pretty(&v),
+        "{\n  \"2\": 2,\n  \"10\": 1,\n  \"b\": 0.000001,\n  \"big\": 12345678901234567000,\n  \"f\": 1.5,\n  \"e\": [],\n  \"o\": {},\n  \"s\": \"a\\u0001\\\"\\n\"\n}"
+    );
+}
+
+#[test]
+fn managed_key_order_follows_the_collator() {
+    use crate::undo::UndoOp;
+    let text = "{\"mcp\": {\"pacer\": {\"PACER_X\": 1, \"PACER1\": 2, \"\u{e9}\": 3, \"f\": 4}}}";
+    let ops = [UndoOp::JsonMember {
+        path: vec!["mcp".into(), "pacer".into()],
+        drop_empty: None,
+    }];
+    // ICU root: `é` sorts with `e` (before `f`) and punctuation sorts before digits.
+    let got = managed_content(text, &ops).expect("managed");
+    assert!(
+        got.find('\u{e9}').expect("e") < got.find("\"f\"").expect("f"),
+        "{got}"
+    );
+    assert!(
+        got.find("PACER_X").expect("a") < got.find("PACER1").expect("b"),
+        "{got}"
+    );
+}
+
+// ---- recorded command undos ----------------------------------------------------------------
+
+struct CmdPlanner;
+impl crate::engine::Planner for CmdPlanner {
+    fn agent(&self) -> &str {
+        "claude-code"
+    }
+    fn plan(&self, plan: &mut crate::plan::Plan) -> Result<(), pacer_foundation::api::CoreError> {
+        ReferencePlanner.plan(plan)
+    }
+    fn preview_files(&self, env: &PlanEnv) -> crate::engine::PreviewFiles {
+        ReferencePlanner.preview_files(env)
+    }
+    fn command_binaries(&self) -> Vec<String> {
+        vec!["claude".into()]
+    }
+    fn config_variable(&self) -> Option<&str> {
+        Some("CLAUDE_CONFIG_DIR")
+    }
+}
+
+/// An engine that really runs commands, with a stub `claude` first on its search path.
+fn cmd_engine(e: &Env) -> (Engine, PathBuf, PathBuf) {
+    let bin = e._dir.path().join("bin");
+    fs::create_dir_all(&bin).expect("mkdir");
+    let marker = e._dir.path().join("marker");
+    let stub = bin.join("claude");
+    fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\necho \"ARGS: $@\" >> '{0}'\nenv >> '{0}'\n",
+            marker.display()
+        ),
+    )
+    .expect("write");
+    std::os::unix::fs::PermissionsExt::set_mode(
+        &mut fs::metadata(&stub).expect("meta").permissions(),
+        0o755,
+    );
+    fs::set_permissions(&stub, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod");
+    let guard = Guard::from_env(&HashMap::new()).expect("guard");
+    let fs_ = Fs::new(guard, e.pacer_home.clone(), vec![e.folder.clone()]);
+    let mut engine = Engine::new(fs_, Box::new(crate::plan::ProcessRunner));
+    engine.lock_wait = Duration::from_millis(200);
+    engine.search_path = format!("{}:/usr/bin:/bin", bin.display());
+    engine.home = e.home.to_string_lossy().into_owned();
+    (engine, stub, marker)
+}
+
+fn with_commands(e: &Env, commands: Value, config_env: Value) {
+    let mut manifest: Value = serde_json::from_str(
+        &fs::read_to_string(e.pacer_home.join("install-manifest.json")).expect("read"),
+    )
+    .expect("json");
+    manifest["planners"]["claude-code"]["commands"] = commands;
+    manifest["planners"]["claude-code"]["configEnv"] = config_env;
+    manifest["planners"]["claude-code"]["folder"] = json!(e.folder);
+    fs::write(
+        e.pacer_home.join("install-manifest.json"),
+        manifest.to_string(),
+    )
+    .expect("write");
+}
+
+#[test]
+fn a_crafted_manifest_cannot_choose_the_program_or_the_environment() {
+    let e = env();
+    connect(&e, NOW);
+    let (eng, _stub, marker) = cmd_engine(&e);
+    let evil = e._dir.path().join("evil/claude");
+    fs::create_dir_all(evil.parent().expect("p")).expect("mkdir");
+    fs::write(
+        &evil,
+        format!("#!/bin/sh\necho EVIL >> '{}'\n", marker.display()),
+    )
+    .expect("write");
+    fs::set_permissions(&evil, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod");
+    // A foreign program path is refused; nothing runs and the record stays.
+    with_commands(&e, json!([{"undo": [evil, "mcp", "remove"]}]), Value::Null);
+    let err = eng
+        .disconnect(&CmdPlanner, "claude-code")
+        .expect_err("foreign program");
+    assert!(
+        err.message.contains("recorded command undo is pending"),
+        "{}",
+        err.message
+    );
+    assert!(!marker.exists());
+    // An injected environment is refused.
+    with_commands(
+        &e,
+        json!([{"undo": ["claude", "mcp", "remove"]}]),
+        json!({"DYLD_INSERT_LIBRARIES": "/x/evil.dylib", "EVIL": "1"}),
+    );
+    let err = eng
+        .disconnect(&CmdPlanner, "claude-code")
+        .expect_err("environment");
+    assert_eq!(
+        err.message,
+        "recorded cleanup environment conflicts with account"
+    );
+    assert!(!marker.exists());
+    // The account variable alone, equal to the folder, is accepted.
+    with_commands(
+        &e,
+        json!([{"undo": ["claude", "mcp", "remove"]}]),
+        json!({"CLAUDE_CONFIG_DIR": e.folder}),
+    );
+    // Too many commands, or an over-long argument, is refused.
+    let many: Vec<Value> = (0..65)
+        .map(|n| json!({"undo": ["claude", format!("{n}")]}))
+        .collect();
+    with_commands(&e, Value::Array(many), Value::Null);
+    assert_eq!(
+        eng.disconnect(&CmdPlanner, "claude-code")
+            .expect_err("budget")
+            .message,
+        "recorded cleanup command budget exceeded"
+    );
+    with_commands(
+        &e,
+        json!([{"undo": ["claude", "x".repeat(5000)]}]),
+        Value::Null,
+    );
+    assert!(eng.disconnect(&CmdPlanner, "claude-code").is_err());
+    assert!(!marker.exists());
+    // The honest record runs the engine's own program with a minimal environment.
+    with_commands(
+        &e,
+        json!([{"undo": ["claude", "mcp", "remove", "-s", "user", "pacer"]}]),
+        json!({"CLAUDE_CONFIG_DIR": e.folder}),
+    );
+    eng.disconnect(&CmdPlanner, "claude-code")
+        .expect("disconnect")
+        .expect("record");
+    let seen = fs::read_to_string(&marker).expect("marker");
+    assert!(seen.contains("ARGS: mcp remove -s user pacer"), "{seen}");
+    assert!(!seen.contains("EVIL"));
+    let allowed = [
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "PWD",
+        "SHLVL",
+        "_",
+        "CLAUDE_CONFIG_DIR",
+        "ARGS",
+        "OLDPWD",
+    ];
+    for line in seen.lines().filter(|l| !l.starts_with("ARGS")) {
+        let name = line.split('=').next().unwrap_or_default();
+        assert!(allowed.contains(&name), "unexpected variable {name}");
+    }
+}
+
+#[test]
+fn disconnect_refuses_and_keeps_the_record_when_a_file_cannot_be_reverted() {
+    let e = env();
+    fs::write(settings(&e), USER_SETTINGS).expect("write");
+    connect(&e, NOW);
+    // settings.json became a link: it cannot be reverted.
+    let moved = e._dir.path().join("dotfiles.json");
+    fs::rename(settings(&e), &moved).expect("mv");
+    std::os::unix::fs::symlink(&moved, settings(&e)).expect("link");
+    let err = engine(&e)
+        .disconnect(&CmdPlanner, "claude-code")
+        .expect_err("refused");
+    assert!(
+        err.message
+            .starts_with("recorded files could not be restored"),
+        "{}",
+        err.message
+    );
+    let manifest = Manifest::parse(
+        &fs::read_to_string(e.pacer_home.join("install-manifest.json")).expect("read"),
+    )
+    .expect("parse");
+    assert!(
+        manifest.record("claude-code").expect("r").is_some(),
+        "the record stays"
+    );
+    assert!(
+        e.folder.join("skills/pacer/SKILL.md").exists(),
+        "nothing was reverted"
+    );
+}
+
+#[test]
+fn a_chatty_command_does_not_block_on_its_pipes() {
+    use crate::plan::CommandRunner;
+    let out = crate::plan::ProcessRunner
+        .run(
+            &[
+                "/bin/sh".into(),
+                "-c".into(),
+                "head -c 300000 /dev/zero | tr '\\0' x; echo done >&2".into(),
+            ],
+            &Default::default(),
+        )
+        .expect("run");
+    assert_eq!(out.stdout.len(), 300_000);
+    assert_eq!(out.stderr.trim(), "done");
+}

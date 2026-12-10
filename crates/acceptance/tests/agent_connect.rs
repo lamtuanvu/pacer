@@ -371,3 +371,47 @@ fn s4_3_9_disconnect_removes_only_pacers_entries() {
     assert_eq!(text(&settings(&sb)), USER_SETTINGS);
     assert!(!sb.pacer_home().join("undo/claude-code").exists());
 }
+
+/// 10: a snapshot the real TypeScript writer produced (fractional times) survives restarts and undoes.
+#[test]
+fn s4_3_10_a_typescript_snapshot_with_fractional_times_survives_restart() {
+    let sb = sandbox();
+    let home = sb.home().to_string_lossy().into_owned();
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test/fixtures/install/ts-undo-fractional");
+    let read = |name: &str| {
+        fs::read_to_string(fixtures.join(name))
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+            .replace("$HOME", &home)
+    };
+    let dir = sb.pacer_home().join("undo/claude-code");
+    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    for name in ["meta.json", "f-0"] {
+        fs::write(dir.join(name), read(name)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    fs::write(
+        sb.pacer_home().join("install-manifest.json"),
+        read("install-manifest.json"),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    seed(&sb, "{\"name\": \"changed\"}\n");
+    // Two starts: neither may prune or reject the fractional snapshot.
+    drop(sb.serve());
+    let service = sb.serve();
+    assert!(dir.join("meta.json").exists());
+    let undone = ok(
+        &sb,
+        &service,
+        "agent.undo",
+        json!({"agent": "claude-code", "consent": true, "preview_revision": "rev-ts-fractional"}),
+    );
+    assert_eq!(
+        undone["restored"].as_array().map(Vec::len),
+        Some(1),
+        "{undone}"
+    );
+    assert_eq!(
+        text(&settings(&sb)),
+        "{\"name\": \"caf\u{e9} \u{1f600}\"}\n"
+    );
+}

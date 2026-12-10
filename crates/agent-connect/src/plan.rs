@@ -440,8 +440,11 @@ impl<'a> Plan<'a> {
         }
     }
 
+    /// The service's environment plus the account's config variable, as the TS host did.
     fn command_env(&self) -> BTreeMap<String, String> {
-        self.env.config_env.clone().unwrap_or_default()
+        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        env.extend(self.env.config_env.clone().unwrap_or_default());
+        env
     }
 
     /// Run an agent command and note a failure. `undo` is recorded even when the run failed.
@@ -532,41 +535,57 @@ impl<'a> Plan<'a> {
     }
 }
 
-/// Runs agent CLIs as child processes, each bounded to 30 seconds.
+/// Runs agent CLIs as child processes with exactly the environment given, each bounded to 30
+/// seconds. Both pipes are drained while waiting, so a chatty child cannot block on a full pipe.
 pub struct ProcessRunner;
 
 impl CommandRunner for ProcessRunner {
     fn run(&self, argv: &[String], env: &BTreeMap<String, String>) -> Result<CmdResult, String> {
         use std::{
+            io::Read,
             process::{Command, Stdio},
             time::{Duration, Instant},
         };
+        fn drain(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = pipe.read_to_end(&mut buf);
+                buf
+            })
+        }
         let (program, args) = argv.split_first().ok_or("empty command")?;
         let mut child = Command::new(program)
             .args(args)
+            .env_clear()
             .envs(env)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
+        let out = child.stdout.take().map(drain);
+        let err = child.stderr.take().map(drain);
         let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
+        let status = loop {
             match child.try_wait().map_err(|e| e.to_string())? {
-                Some(_) => break,
+                Some(status) => break status,
                 None if Instant::now() >= deadline => {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err("timed out".into());
                 }
-                None => std::thread::sleep(Duration::from_millis(20)),
+                None => std::thread::sleep(Duration::from_millis(10)),
             }
-        }
-        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        };
+        let text = |h: Option<std::thread::JoinHandle<Vec<u8>>>| {
+            h.and_then(|h| h.join().ok())
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                .unwrap_or_default()
+        };
         Ok(CmdResult {
-            code: out.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            code: status.code().unwrap_or(-1),
+            stdout: text(out),
+            stderr: text(err),
         })
     }
 }

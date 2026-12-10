@@ -4,32 +4,13 @@ use crate::jsonc::{get_member, normalize, parse_jsonc};
 use crate::undo::UndoOp;
 use pacer_foundation::api::{Code, CoreError};
 use serde_json::{Map, Value, json};
-use std::cmp::Ordering;
-
-/// `String.prototype.localeCompare` for the ASCII keys of hook entries: letters compare
-/// case-insensitively first, lower case sorts before upper case on a tie.
-fn locale_cmp(a: &str, b: &str) -> Ordering {
-    let fold = |s: &str| s.to_lowercase();
-    fold(a).cmp(&fold(b)).then_with(|| {
-        for (x, y) in a.chars().zip(b.chars()) {
-            if x != y {
-                return if x.is_lowercase() {
-                    Ordering::Less
-                } else {
-                    Ordering::Greater
-                };
-            }
-        }
-        Ordering::Equal
-    })
-}
 
 fn canonical(value: Value) -> Value {
     match value {
         Value::Array(items) => Value::Array(items.into_iter().map(canonical).collect()),
         Value::Object(map) => {
             let mut entries: Vec<_> = map.into_iter().collect();
-            entries.sort_by(|a, b| locale_cmp(&a.0, &b.0));
+            entries.sort_by(|a, b| pacer_js_json::js_semantics::locale_compare(&a.0, &b.0));
             Value::Object(
                 entries
                     .into_iter()

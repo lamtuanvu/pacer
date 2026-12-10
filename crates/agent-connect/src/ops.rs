@@ -81,7 +81,10 @@ pub fn engine(ctx: &Ctx) -> Result<Engine, CoreError> {
     let guard = Guard::from_env(&ctx.env)
         .map_err(|e| CoreError::new(Code::CapabilityDenied, e.to_string()))?;
     let fs = Fs::new(guard, ctx.pacer_home.clone(), trusted_roots(ctx));
-    Ok(Engine::new(fs, Box::new(crate::plan::ProcessRunner)))
+    let mut engine = Engine::new(fs, Box::new(crate::plan::ProcessRunner));
+    engine.search_path = ctx.env.get("PATH").cloned().unwrap_or_default();
+    engine.home = ctx.home.to_string_lossy().into_owned();
+    Ok(engine)
 }
 
 fn pacer_argv(ctx: &Ctx) -> Result<Vec<String>, CoreError> {

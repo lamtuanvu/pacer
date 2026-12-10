@@ -19,6 +19,7 @@ pub mod managed;
 pub mod ops;
 pub mod plan;
 pub mod record;
+pub mod render;
 pub mod snapshots;
 pub mod undo;
 

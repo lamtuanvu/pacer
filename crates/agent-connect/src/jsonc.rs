@@ -304,9 +304,7 @@ fn line_indent(text: &str, pos: usize) -> &str {
 }
 
 fn render(value: &Value, indent: &str) -> Result<String, CoreError> {
-    let mut value = value.clone();
-    normalize(&mut value);
-    let json = serde_json::to_string_pretty(&value).map_err(|e| fail(e.to_string()))?;
+    let json = crate::render::pretty(value);
     Ok(json.replace('\n', &format!("\n{indent}")))
 }
 

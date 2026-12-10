@@ -49,14 +49,11 @@ fn mode_ok(mode: &Option<u32>) -> bool {
     mode.is_none_or(|m| m & !0o700 == 0)
 }
 
-/// Strict parse: the shape the writer produces and nothing else.
+/// Strict parse: exactly the shape the writer produces; a missing or unknown key is refused.
 pub fn parse_journal(text: &str) -> Result<(Vec<PendingFile>, String), CoreError> {
     let value: serde_json::Value = serde_json::from_str(text).map_err(|_| invalid())?;
     let obj = value.as_object().ok_or_else(invalid)?;
-    if obj.len() != 3
-        || obj.get("schema").and_then(|v| v.as_u64()) != Some(1)
-        || !obj.contains_key("files")
-    {
+    if obj.len() != 3 || obj.get("schema").and_then(|v| v.as_u64()) != Some(1) {
         return Err(invalid());
     }
     let hash = obj
@@ -65,8 +62,39 @@ pub fn parse_journal(text: &str) -> Result<(Vec<PendingFile>, String), CoreError
         .filter(|h| h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
         .ok_or_else(invalid)?
         .to_string();
-    let files = validate(serde_json::from_value(obj["files"].clone()).map_err(|_| invalid())?)?;
-    Ok((files, hash))
+    let mut files = Vec::new();
+    for item in obj
+        .get("files")
+        .and_then(|v| v.as_array())
+        .ok_or_else(invalid)?
+    {
+        let f = item.as_object().ok_or_else(invalid)?;
+        let known = ["path", "before", "after", "mode", "beforeMode"];
+        if f.keys().any(|k| !known.contains(&k.as_str())) {
+            return Err(invalid());
+        }
+        let text = |key: &str| match f.get(key) {
+            Some(serde_json::Value::Null) => Ok(None),
+            Some(serde_json::Value::String(s)) => Ok(Some(s.clone())),
+            _ => Err(invalid()),
+        };
+        let mode = |key: &str| match f.get(key) {
+            None => Ok(None),
+            Some(v) => v
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .map(Some)
+                .ok_or_else(invalid),
+        };
+        files.push(PendingFile {
+            path: text("path")?.ok_or_else(invalid)?,
+            before: text("before")?,
+            after: text("after")?,
+            mode: mode("mode")?,
+            before_mode: mode("beforeMode")?,
+        });
+    }
+    Ok((validate(files)?, hash))
 }
 
 fn validate(files: Vec<PendingFile>) -> Result<Vec<PendingFile>, CoreError> {

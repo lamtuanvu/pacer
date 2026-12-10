@@ -1,5 +1,5 @@
 //! Hook entries in `settings.json` / `hooks.json` style documents, as `src/install/hookjson.ts`.
-use crate::jsonc::{normalize, parse_jsonc};
+use crate::jsonc::parse_jsonc;
 use pacer_foundation::api::{Code, CoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -286,9 +286,7 @@ fn compact(doc: &Doc) -> String {
 }
 
 pub fn render_doc(doc: &Doc) -> Result<String, CoreError> {
-    let mut value = Value::Object(doc.clone());
-    normalize(&mut value);
-    Ok(serde_json::to_string_pretty(&value).map_err(|e| bad(&e.to_string()))? + "\n")
+    Ok(crate::render::pretty(&Value::Object(doc.clone())) + "\n")
 }
 
 pub fn edit_hooks_file(

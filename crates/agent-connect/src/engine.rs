@@ -44,6 +44,10 @@ pub trait Planner: Send + Sync {
     fn command_binaries(&self) -> Vec<String> {
         vec![]
     }
+    /// The one environment variable naming this agent's account folder (`CLAUDE_CONFIG_DIR`).
+    fn config_variable(&self) -> Option<&str> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -95,12 +99,39 @@ pub struct UninstallReport {
     pub removed: Vec<String>,
     pub reverted: Vec<String>,
     pub notes: Vec<String>,
+    /// A file that could not be reverted: disconnect refuses and keeps the record.
+    pub incomplete: bool,
 }
 
 pub struct Engine {
     pub fs: Fs,
     pub runner: Box<dyn CommandRunner>,
     pub lock_wait: Duration,
+    /// Where an allowlisted agent CLI is looked up for recorded command undos.
+    pub search_path: String,
+    pub home: String,
+}
+
+/// Recorded cleanup limits: the stored vectors are arguments only.
+const MAX_UNDO_COMMANDS: usize = 64;
+const MAX_UNDO_BYTES: usize = 1_048_576;
+
+fn which(name: &str, path: &str) -> Option<String> {
+    use std::os::unix::fs::PermissionsExt;
+    path.split(':')
+        .filter(|d| d.starts_with('/'))
+        .find_map(|dir| {
+            let candidate = Path::new(dir).join(name);
+            let meta = std::fs::metadata(&candidate).ok()?;
+            (meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+                .then(|| candidate.to_string_lossy().into_owned())
+        })
+}
+
+/// One recorded undo, vetted: the engine's own program, the stored arguments, a minimal environment.
+struct VettedUndo {
+    argv: Vec<String>,
+    env: BTreeMap<String, String>,
 }
 
 fn read_manifest(fs: &Fs) -> Result<Manifest, CoreError> {
@@ -130,6 +161,8 @@ impl Engine {
             fs,
             runner,
             lock_wait: wait_from_env(),
+            search_path: std::env::var("PATH").unwrap_or_default(),
+            home: std::env::var("HOME").unwrap_or_default(),
         }
     }
 
@@ -532,7 +565,102 @@ impl Engine {
         })
     }
 
-    /// Remove pacer's entries from an agent's files using the record of the connect.
+    /// The recorded undo commands as they may run: the stored vector supplies arguments, never
+    /// the program or the environment (`src/install/recorded-cleanup.ts`).
+    fn vet_undos(
+        &self,
+        planner: &dyn Planner,
+        prior: &PlannerRecord,
+    ) -> Result<Vec<VettedUndo>, CoreError> {
+        let denied = |m: &str| CoreError::new(Code::CapabilityDenied, m);
+        let mut undos: Vec<&Vec<String>> = Vec::new();
+        for c in prior.commands.iter().rev() {
+            if !undos.contains(&&c.undo) {
+                undos.push(&c.undo);
+            }
+        }
+        if undos.len() > MAX_UNDO_COMMANDS
+            || serde_json::to_string(&undos).map_or(0, |t| t.len()) > MAX_UNDO_BYTES
+        {
+            return Err(CoreError::new(
+                Code::TooLarge,
+                "recorded cleanup command budget exceeded",
+            ));
+        }
+        if undos.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut env: BTreeMap<String, String> = BTreeMap::new();
+        env.insert("PATH".into(), self.search_path.clone());
+        env.insert("HOME".into(), self.home.clone());
+        for name in ["TMPDIR", "LANG", "LC_ALL"] {
+            if let Ok(v) = std::env::var(name) {
+                env.insert(name.into(), v);
+            }
+        }
+        if let Some(extra) = prior.config_env.as_ref().filter(|m| !m.is_empty()) {
+            let variable = planner.config_variable();
+            let ok = extra.len() == 1
+                && extra.iter().all(|(k, v)| {
+                    Some(k.as_str()) == variable && prior.folder.as_deref() == Some(v.as_str())
+                });
+            if !ok {
+                return Err(denied(
+                    "recorded cleanup environment conflicts with account",
+                ));
+            }
+            env.extend(extra.clone());
+        }
+        let pending = "recorded command undo is pending; restore the selected agent CLI and retry uninstall --all. Install record retained";
+        let names = planner.command_binaries();
+        let mut out = Vec::new();
+        for argv in undos {
+            let sane = !argv.is_empty()
+                && argv.len() <= 32
+                && argv
+                    .iter()
+                    .all(|a| crate::fsx::js_len(a) <= 4096 && !a.contains('\0'));
+            let selected = sane
+                .then(|| {
+                    names.iter().find_map(|n| {
+                        let found = which(n, &self.search_path)?;
+                        (argv[0] == *n || argv[0] == found).then_some(found)
+                    })
+                })
+                .flatten();
+            let Some(program) = selected else {
+                return Err(denied(pending));
+            };
+            let mut vetted = vec![program];
+            vetted.extend(argv[1..].iter().cloned());
+            out.push(VettedUndo {
+                argv: vetted,
+                env: env.clone(),
+            });
+        }
+        Ok(out)
+    }
+
+    fn check_before_images(&self, files: &[PendingFile]) -> Result<(), CoreError> {
+        for f in files {
+            let image = self.fs.read(Path::new(&f.path))?;
+            let same_text = image.as_ref().map(|i| i.text.as_str()) == f.before.as_deref();
+            let same_mode = match (&image, f.before_mode) {
+                (Some(i), Some(m)) => i.mode & 0o700 == m,
+                _ => true,
+            };
+            if !same_text || !same_mode {
+                return Err(CoreError::new(
+                    Code::Conflict,
+                    "installation before-image or mode changed",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove pacer's entries from an agent's files using the record of the connect. Refuses,
+    /// keeping the record, when a file cannot be reverted.
     pub fn disconnect(
         &self,
         planner: &dyn Planner,
@@ -544,27 +672,21 @@ impl Engine {
             let Some(prior) = prior_record(&manifest, key)? else {
                 return Ok(None);
             };
+            let commands = self.vet_undos(planner, &prior)?;
             let (files, report) = prepare_uninstall(&self.fs, &prior)?;
-            let allowed = planner.command_binaries();
-            let mut seen: Vec<&Vec<String>> = Vec::new();
-            let env: BTreeMap<String, String> = prior.config_env.clone().unwrap_or_default();
-            for c in prior.commands.iter().rev() {
-                if seen.contains(&&c.undo) {
-                    continue;
-                }
-                seen.push(&c.undo);
-                let ok = c.undo.first().is_some_and(|b| {
-                    let base = Path::new(b)
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or(b);
-                    allowed.iter().any(|a| a == base)
-                });
-                let ran = ok && self.runner.run(&c.undo, &env).is_ok_and(|r| r.code == 0);
-                if !ran {
+            if report.incomplete {
+                return Err(CoreError::new(
+                    Code::Conflict,
+                    "recorded files could not be restored; install record, files and backups retained. Resolve the occupied destination or missing backup and retry uninstall",
+                ));
+            }
+            // Files are checked before any command runs, so a conflict leaves nothing half done.
+            self.check_before_images(&files)?;
+            for c in &commands {
+                if !self.runner.run(&c.argv, &c.env).is_ok_and(|r| r.code == 0) {
                     return Err(CoreError::new(
                         Code::PluginUnavailable,
-                        "recorded command undo failed; install record retained. Restore the agent CLI and retry uninstall",
+                        "recorded command undo failed; install record and backups retained. Restore the agent CLI and retry uninstall",
                     ));
                 }
             }
@@ -610,11 +732,14 @@ pub fn prepare_uninstall(
                         });
                         report.restored.push(file.path.clone());
                     }
-                    _ => report.notes.push(format!(
-                        "cannot restore {}; backup kept at {}",
-                        file.path,
-                        file.backup.clone().unwrap_or_default()
-                    )),
+                    _ => {
+                        report.incomplete = true;
+                        report.notes.push(format!(
+                            "cannot restore {}; backup kept at {}",
+                            file.path,
+                            file.backup.clone().unwrap_or_default()
+                        ));
+                    }
                 }
                 return Ok(());
             }
@@ -676,6 +801,7 @@ pub fn prepare_uninstall(
                         report.restored.push(file.path.clone());
                     }
                     None => {
+                        report.incomplete = true;
                         revert(&mut files, &mut report)?;
                         report.notes.push(format!("backup kept at {backup_path}"));
                     }
@@ -689,6 +815,7 @@ pub fn prepare_uninstall(
             Ok(())
         })();
         if let Err(e) = step {
+            report.incomplete = true;
             report.notes.push(format!(
                 "cannot revert {}: {}{}",
                 file.path,

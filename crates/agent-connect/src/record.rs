@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-fn secs<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+pub(crate) fn secs<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
     let n = serde_json::Number::deserialize(d)?;
     n.as_i64()
         .or_else(|| n.as_f64().map(|f| f.floor() as i64))
@@ -183,8 +183,6 @@ impl Manifest {
         for (k, v) in &self.extra {
             doc.insert(k.clone(), v.clone());
         }
-        let mut value = Value::Object(doc);
-        crate::jsonc::normalize(&mut value);
-        serde_json::to_string_pretty(&value).unwrap_or_default() + "\n"
+        crate::render::pretty(&Value::Object(doc)) + "\n"
     }
 }

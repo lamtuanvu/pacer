@@ -40,6 +40,7 @@ struct EntryMeta {
 #[derive(Serialize, Deserialize)]
 struct StoreMeta {
     schema: u32,
+    #[serde(deserialize_with = "crate::record::secs")]
     at: i64,
     revision: String,
     files: BTreeMap<String, EntryMeta>,
@@ -242,7 +243,9 @@ pub fn read_copy(
     Ok(Some((text, entry.mode)))
 }
 
-/// Remove snapshots older than the retention window and any unreadable directory, except `keep`.
+/// Remove snapshots older than the retention window. A directory whose metadata cannot be read
+/// is never deleted for that reason alone (it may be a writer's format this code does not know);
+/// only an abandoned `staging-*` directory goes, once it is itself older than the window.
 pub fn prune(fs: &Fs, keep: &str, now: i64) {
     let Ok(read) = fs::read_dir(root(fs)) else {
         return;
@@ -252,9 +255,24 @@ pub fn prune(fs: &Fs, keep: &str, now: i64) {
         if name == keep {
             continue;
         }
-        let expired = read_meta_at(fs, &entry.path()).is_none_or(|m| now - m.at > UNDO_RETENTION_S);
-        if expired {
-            let _ = fs::remove_dir_all(entry.path());
+        match read_meta_at(fs, &entry.path()) {
+            Some(m) if now - m.at > UNDO_RETENTION_S => {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+            Some(_) => {}
+            None => {
+                let stale = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() as i64 > UNDO_RETENTION_S);
+                if name.starts_with("staging-") && stale {
+                    let _ = fs::remove_dir_all(entry.path());
+                } else {
+                    eprintln!("pacer: undo snapshot {name} has unreadable metadata; kept");
+                }
+            }
         }
     }
 }

@@ -1207,7 +1207,9 @@ pub async fn run_serve(
     };
     // An interrupted agent-connect transaction rolls back and expired undo snapshots go, before
     // any request. Best effort: a busy lock means a connect is in flight and does the same.
-    {
+    // Only where Rust owns the agent ops (core off, or a seam build); until S4.5 the core-on
+    // release leaves the install state to the TypeScript core.
+    if core_off || cfg!(feature = "test-seams") {
         let ctx = ctx.clone();
         let _ = tokio::task::spawn_blocking(move || {
             if let Ok(engine) = pacer_agent_connect::ops::engine(&ctx)
