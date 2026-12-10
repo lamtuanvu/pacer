@@ -9,6 +9,7 @@
 //! Everything here is pure or read-only. Admission, reservations and launches stay with the
 //! operation handlers.
 pub mod capacity;
+pub mod classifier;
 pub mod classify;
 pub mod enforcement;
 pub mod machine;

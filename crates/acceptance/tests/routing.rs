@@ -113,6 +113,152 @@ fn r2_a_goal_is_classified_by_the_rules() {
     assert!(log.contains("task_kind"), "{log}");
 }
 
+fn decisions(sb: &Sandbox) -> Vec<Value> {
+    fs::read_to_string(sb.pacer_home().join("decisions.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+/// A loopback address nothing listens on.
+fn dead_url() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    format!("http://{}", listener.local_addr().unwrap())
+}
+
+/// S2.3 scenario 1 and the keyless-classifier regression: `classifier: default: ollama` with an
+/// unreachable URL, core off. `routing.route` still answers, from the rules, and the decision
+/// log records `fallback: true`. No plugin, bridge or core is involved to refuse the call.
+#[test]
+fn s23_an_unreachable_ollama_falls_back_to_the_rules() {
+    let url = dead_url();
+    let sb = setup(&format!(
+        "{TWO}classifier:\n  default: ollama\n  adapters:\n    ollama: {{base_url: \"{url}/v1\"}}\n"
+    ));
+    let service = sb.serve();
+    let route = ok(
+        &sb,
+        &service,
+        "routing.route",
+        json!({"goal": "fix the flaky parser"}),
+    );
+    assert_eq!(route["kind"], "debug", "{route}");
+    let entries = decisions(&sb);
+    let entry = entries
+        .iter()
+        .find(|e| e["decision"] == "task_kind")
+        .unwrap_or_else(|| panic!("{entries:?}"));
+    assert_eq!(entry["fallback"], true, "{entry}");
+    assert_eq!(entry["fallback_from"], "ollama");
+    assert_eq!(entry["adapter"], "rules");
+}
+
+/// S2.3 scenario 2: the hosted adapter without its key sends no request and the decision
+/// falls back. The stub counts connections.
+#[test]
+fn s23_the_hosted_adapter_without_its_key_sends_nothing() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let hits = std::sync::Arc::new(AtomicUsize::new(0));
+    let counter = std::sync::Arc::clone(&hits);
+    std::thread::spawn(move || {
+        for _ in listener.incoming() {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let mut sb = setup(&format!(
+        "{TWO}classifier:\n  default: jev\n  adapters:\n    jev: {{base_url: \"{url}\", key_env: ACCEPT_NO_SUCH_KEY}}\n"
+    ));
+    sb.unset_env("ACCEPT_NO_SUCH_KEY");
+    let service = sb.serve();
+    let route = ok(
+        &sb,
+        &service,
+        "routing.route",
+        json!({"goal": "fix the flaky parser"}),
+    );
+    assert_eq!(route["kind"], "debug", "{route}");
+    let entries = decisions(&sb);
+    let entry = entries
+        .iter()
+        .find(|e| e["decision"] == "task_kind")
+        .unwrap_or_else(|| panic!("{entries:?}"));
+    assert_eq!(entry["fallback"], true, "{entry}");
+    assert_eq!(entry["fallback_from"], "jev");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "a request was sent without a key"
+    );
+}
+
+/// An answering `ollama` adapter decides the kind of a goal the rules cannot place, and the
+/// decision log records the adapter and not a fallback.
+#[test]
+fn s23_a_working_ollama_answers_the_kind() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut data = Vec::new();
+            let mut chunk = [0u8; 4096];
+            // Read the whole request: closing with unread bytes would reset the connection.
+            loop {
+                let n = stream.read(&mut chunk).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                data.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&data).into_owned();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let length = head
+                        .to_ascii_lowercase()
+                        .lines()
+                        .find_map(|l| {
+                            l.strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                        })
+                        .unwrap_or(0);
+                    if body.len() >= length {
+                        break;
+                    }
+                }
+            }
+            let content = json!({"choices": [{"message": {"content": "{\"choice\": \"performance\", \"confidence\": 0.95}"}}]}).to_string();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{content}",
+                content.len()
+            );
+        }
+    });
+    let sb = setup(&format!(
+        "{TWO}classifier:\n  default: ollama\n  adapters:\n    ollama: {{base_url: \"{url}/v1\"}}\n"
+    ));
+    let service = sb.serve();
+    let route = ok(
+        &sb,
+        &service,
+        "routing.route",
+        json!({"goal": "make it quicker"}),
+    );
+    assert_eq!(route["kind"], "performance", "{route}");
+    let entries = decisions(&sb);
+    let entry = entries
+        .iter()
+        .find(|e| e["decision"] == "task_kind")
+        .unwrap_or_else(|| panic!("{entries:?}"));
+    assert_eq!(
+        (entry["adapter"].as_str(), entry["fallback"].as_bool()),
+        (Some("ollama"), Some(false)),
+        "{entry}"
+    );
+}
+
 /// R3: a runner in `blocked.json` is excluded "Blocked by you" and never ranked.
 #[test]
 fn r3_a_blocked_runner_is_excluded() {
