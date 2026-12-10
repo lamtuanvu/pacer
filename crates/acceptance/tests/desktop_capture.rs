@@ -660,3 +660,207 @@ fn c8_expiry_and_renewal_follow_the_clock() {
     assert_eq!(claim, Value::Null);
     assert_untouched(&sb);
 }
+
+/// Starts a claimed capture and returns `(client_id, token, request_id)`.
+fn claimed(sb: &Sandbox, service: &Service) -> (String, String, String) {
+    let (id, token) = desktop(sb, service);
+    ok(
+        sb,
+        service,
+        "desktop.capture.claim",
+        json!({"client_id": id, "worker_token": token, "windows": windows()}),
+    );
+    let request = ok(
+        sb,
+        service,
+        "desktop.capture.request",
+        json!({"client_id": id, "window": "main"}),
+    );
+    let rid = request["request_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    ok(
+        sb,
+        service,
+        "desktop.capture.claim",
+        json!({"client_id": id, "worker_token": token}),
+    );
+    (id, token, rid)
+}
+
+/// One raw request: returns the reply text up to the end of the connection (write errors are
+/// ignored: the service may answer and close before the whole body is sent).
+fn raw(port: u16, head: &str, body: &[&[u8]]) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap_or_else(|e| panic!("{e}"));
+    stream
+        .write_all(head.as_bytes())
+        .unwrap_or_else(|e| panic!("{e}"));
+    for chunk in body {
+        if stream.write_all(chunk).is_err() {
+            break;
+        }
+    }
+    let mut text = String::new();
+    let _ = stream.read_to_string(&mut text);
+    text
+}
+
+/// 9: a work or task grant is refused every capture operation and the image route, over stdio and
+/// HTTP, never forwarded; a scoped listener refuses them to the service token too.
+#[test]
+fn c9_scoped_sessions_are_refused_never_forwarded() {
+    const OPS: [&str; 6] = [
+        "desktop.capture.register",
+        "desktop.capture.targets",
+        "desktop.capture.request",
+        "desktop.capture.claim",
+        "desktop.capture.complete",
+        "desktop.capture.result",
+    ];
+    let image = "/v3/desktop/capture/11111111-1111-4111-8111-111111111111/image";
+    let mut sb = off();
+    sb.allow_core_reach("hello");
+    sb.set_env("PACER_WORK_GRANT", &format!("pwg_{}", "a".repeat(64)));
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    for op in OPS {
+        let reply = rpc.call(op, json!({}));
+        assert_eq!(
+            reply["error"]["data"]["code"], "not_allowed",
+            "{op}: {reply}"
+        );
+    }
+    assert_eq!(rpc.finish(), Some(0));
+    // A scoped listener: the grant as bearer, and the service's own token.
+    let service = sb.serve();
+    let grant = format!("pwg_{}", "b".repeat(64));
+    for op in OPS {
+        let head = format!(
+            "POST /v3/ops/{op} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {grant}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n",
+            service.port
+        );
+        let text = raw(service.port, &head, &[b"{}"]);
+        assert!(text.starts_with("HTTP/1.1 403"), "{op}: {text}");
+        assert!(text.contains("not_allowed"), "{op}: {text}");
+        let reply = sb.http(&service, op, json!({}));
+        assert_eq!(reply.status, 403, "{op}: {}", reply.body);
+        assert_eq!(reply.json()["error"]["code"], "not_allowed", "{op}");
+    }
+    for method in ["GET", "POST"] {
+        let head = format!(
+            "{method} {image} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {grant}\r\nX-Pacer-Capture-Worker: {}\r\nX-Pacer-Capture-Method: window\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            service.port,
+            "0".repeat(64)
+        );
+        let text = raw(service.port, &head, &[]);
+        // The front door's own guard turns a grant away before the route (plain 403).
+        assert!(text.starts_with("HTTP/1.1 403"), "{method}: {text}");
+        let reply = sb.http_request(&service, method, image, &[], None);
+        assert_eq!(reply.status, 403, "{method}: {}", reply.body);
+        assert_eq!(reply.json()["error"]["code"], "not_allowed", "{method}");
+    }
+    assert_untouched(&sb);
+}
+
+/// 10: a chunked body past 16 MiB (no declared length) is refused 413 while streaming and the claim survives.
+#[test]
+fn c10_a_chunked_body_past_the_limit_is_refused_and_the_claim_survives() {
+    let sb = off();
+    let service = sb.serve();
+    let (_, token, rid) = claimed(&sb, &service);
+    let meta = metadata("11", now_ms());
+    let head = format!(
+        "POST /v3/desktop/capture/{rid}/image HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nX-Pacer-Capture-Worker: {token}\r\nX-Pacer-Capture-Method: window\r\nX-Pacer-Capture-Scale: 1\r\nX-Pacer-Capture-Metadata: {meta}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+        service.port, service.token
+    );
+    let mib = vec![0u8; 1024 * 1024];
+    let size_line = format!("{:x}\r\n", mib.len());
+    let mut pieces: Vec<&[u8]> = Vec::new();
+    for _ in 0..17 {
+        pieces.push(size_line.as_bytes());
+        pieces.push(&mib);
+        pieces.push(b"\r\n");
+    }
+    pieces.push(b"0\r\n\r\n");
+    let text = raw(service.port, &head, &pieces);
+    assert!(
+        text.starts_with("HTTP/1.1 413"),
+        "{}",
+        &text[..text.len().min(300)]
+    );
+    assert!(
+        text.contains("Capture exceeds 16 MiB"),
+        "{}",
+        &text[..text.len().min(300)]
+    );
+    let seen = ok(
+        &sb,
+        &service,
+        "desktop.capture.result",
+        json!({"request_id": rid}),
+    );
+    assert_eq!(seen["status"], "claimed", "{seen}");
+    let good = upload(&sb, &service, &rid, &token, &meta, &PNG);
+    assert_eq!(good.status, 200, "{}", good.body);
+    assert_untouched(&sb);
+}
+
+/// 11: a client that aborts mid-upload gives the reservation back; a retry then succeeds.
+#[test]
+fn c11_an_aborted_upload_is_released_and_the_retry_succeeds() {
+    let sb = off();
+    let service = sb.serve();
+    let (_, token, rid) = claimed(&sb, &service);
+    let meta = metadata("11", now_ms());
+    let head = format!(
+        "POST /v3/desktop/capture/{rid}/image HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nX-Pacer-Capture-Worker: {token}\r\nX-Pacer-Capture-Method: window\r\nX-Pacer-Capture-Scale: 1\r\nX-Pacer-Capture-Metadata: {meta}\r\nContent-Length: {}\r\n\r\n",
+        service.port,
+        service.token,
+        PNG.len()
+    );
+    {
+        let mut stream =
+            TcpStream::connect(("127.0.0.1", service.port)).unwrap_or_else(|e| panic!("{e}"));
+        stream
+            .write_all(head.as_bytes())
+            .unwrap_or_else(|e| panic!("{e}"));
+        stream
+            .write_all(&PNG[..8])
+            .unwrap_or_else(|e| panic!("{e}"));
+        // The reservation is taken before the body is read.
+        assert!(
+            sb.wait_until(std::time::Duration::from_secs(10), || {
+                sb.http(
+                    &service,
+                    "desktop.capture.result",
+                    json!({"request_id": rid}),
+                )
+                .json()["result"]["status"]
+                    == "uploading"
+            }),
+            "the upload never reserved the request"
+        );
+        // A parallel upload meanwhile is a conflict.
+        let parallel = upload(&sb, &service, &rid, &token, &meta, &PNG);
+        assert_eq!(parallel.status, 409, "{}", parallel.body);
+    }
+    // The stream is dropped: the service gives the claim back.
+    assert!(
+        sb.wait_until(std::time::Duration::from_secs(20), || {
+            sb.http(
+                &service,
+                "desktop.capture.result",
+                json!({"request_id": rid}),
+            )
+            .json()["result"]["status"]
+                == "claimed"
+        }),
+        "the aborted upload was never released"
+    );
+    let retry = upload(&sb, &service, &rid, &token, &meta, &PNG);
+    assert_eq!(retry.status, 200, "{}", retry.body);
+    let image = sb.http_raw(&service, "GET", &format!("/v3/desktop/capture/{rid}/image"));
+    assert_eq!(image.bytes, PNG.to_vec());
+    assert_untouched(&sb);
+}

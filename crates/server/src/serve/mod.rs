@@ -1017,6 +1017,14 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             "client operations are not available to a scoped grant",
         ));
     }
+    if (auth == auth::AuthKind::Task || state.scoped_work)
+        && path.starts_with("/v3/ops/desktop.capture.")
+    {
+        return native_error(CoreError::new(
+            Code::NotAllowed,
+            "desktop capture is not available to a scoped grant",
+        ));
+    }
     if path.starts_with("/v2/")
         || still_core_route(path)
         || auth == auth::AuthKind::Task

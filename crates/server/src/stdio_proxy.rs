@@ -256,13 +256,17 @@ async fn forward_input<
             && valid
             && native_id
             && let Some(request) = request.as_ref()
-            && method.is_some_and(|name| name.starts_with("client."))
+            && method.is_some_and(|name| {
+                name.starts_with("client.") || name.starts_with("desktop.capture.")
+            })
         {
             if let Some(id) = request.get("id") {
-                let error = CoreError::new(
-                    Code::NotAllowed,
-                    "client operations are not available to a scoped session",
-                );
+                let what = if method.is_some_and(|name| name.starts_with("client.")) {
+                    "client operations are not available to a scoped session"
+                } else {
+                    "desktop capture is not available to a scoped session"
+                };
+                let error = CoreError::new(Code::NotAllowed, what);
                 write_line(out, &rpc_line(id, Err::<Value, _>(error))?).await?;
             }
             continue;

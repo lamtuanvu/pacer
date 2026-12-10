@@ -18,7 +18,10 @@ use pacer_foundation::{
     api::{Code, CoreError},
 };
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 const UPLOAD_LIMIT: Duration = Duration::from_secs(10);
 
@@ -189,9 +192,21 @@ async fn read_and_complete(
             "Capture metadata header is incomplete or inconsistent",
         ));
     }
-    let at = begin + i64::try_from(started.elapsed().as_millis()).unwrap_or(0);
-    with_broker(&ctx.pacer_home, at, |b| {
-        b.complete(id, worker, &bytes, &raw, Some(&reservation.nonce))
+    let at = || begin + i64::try_from(started.elapsed().as_millis()).unwrap_or(0);
+    let nonce = Some(reservation.nonce.as_str());
+    // The checks that precede the image come first (and under the lock); the PNG itself is
+    // validated on a blocking thread, outside the broker lock.
+    with_broker(&ctx.pacer_home, at(), |b| {
+        b.precheck(id, worker, bytes.len(), nonce).map(|_| ())
+    })?;
+    let bytes = Arc::new(bytes);
+    let checked = Arc::clone(&bytes);
+    let dims =
+        tokio::task::spawn_blocking(move || pacer_desktop_capture::png::validate_png(&checked))
+            .await
+            .map_err(|_| CoreError::new(Code::Internal, "PNG validation did not finish"))??;
+    with_broker(&ctx.pacer_home, at(), |b| {
+        b.complete_validated(id, worker, &bytes, dims, &raw, nonce)
     })
 }
 

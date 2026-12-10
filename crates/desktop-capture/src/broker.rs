@@ -448,18 +448,17 @@ impl Handle<'_> {
         }
     }
 
-    /// Stores a validated image and its metadata as the request's result.
-    pub fn complete(
+    /// Authorization, state and size checks that come before the image is read; the route runs
+    /// them under the lock, validates the PNG outside it and then calls `complete_validated`.
+    pub fn precheck(
         &mut self,
         id: &str,
         token: &str,
-        bytes: &[u8],
-        metadata: &Value,
+        len: usize,
         upload_nonce: Option<&str>,
-    ) -> Result<Value, CoreError> {
+    ) -> Result<String, CoreError> {
         let owner = self.owner(id)?;
         self.authorize(&owner, token)?;
-        let now = self.now;
         let (status, nonce) = {
             let request = self.request_mut(id)?;
             (request.status, request.upload_nonce.clone())
@@ -472,13 +471,42 @@ impl Handle<'_> {
                 "Capture is not awaiting completion",
             ));
         }
-        if bytes.len() > CAPTURE_MAX_BYTES {
+        if len > CAPTURE_MAX_BYTES {
             return Err(CoreError::new(
                 Code::TooLarge,
                 "Desktop image exceeds 16 MiB",
             ));
         }
-        let (width, height) = validate_png(bytes)?;
+        Ok(owner)
+    }
+
+    /// Stores an image and its metadata as the request's result, validating the PNG here.
+    pub fn complete(
+        &mut self,
+        id: &str,
+        token: &str,
+        bytes: &[u8],
+        metadata: &Value,
+        upload_nonce: Option<&str>,
+    ) -> Result<Value, CoreError> {
+        self.precheck(id, token, bytes.len(), upload_nonce)?;
+        let dims = validate_png(bytes)?;
+        self.complete_validated(id, token, bytes, dims, metadata, upload_nonce)
+    }
+
+    /// `complete` for a PNG already validated (`dims`) outside the lock; every other check runs again.
+    pub fn complete_validated(
+        &mut self,
+        id: &str,
+        token: &str,
+        bytes: &[u8],
+        dims: (u32, u32),
+        metadata: &Value,
+        upload_nonce: Option<&str>,
+    ) -> Result<Value, CoreError> {
+        let owner = self.precheck(id, token, bytes.len(), upload_nonce)?;
+        let now = self.now;
+        let (width, height) = dims;
         let parsed = Metadata::parse(metadata).ok_or_else(|| {
             CoreError::new(
                 Code::InvalidInput,
