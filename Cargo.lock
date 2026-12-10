@@ -2451,6 +2451,7 @@ dependencies = [
  "nix 0.31.3",
  "pacer-config",
  "pacer-foundation",
+ "pacer-install",
  "pacer-messaging-ops",
  "pacer-store",
  "ryu-js",

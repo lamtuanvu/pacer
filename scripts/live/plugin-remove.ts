@@ -2,7 +2,7 @@
 import { lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { processIdentity, sameProcess } from "../../src/update/desktop/process-identity";
+import { processIdentity, sameProcess } from "../lib/process-identity";
 import { liveRoot, loadSession, type Session } from "./core";
 import { REMOVE_FIXTURE_ENTRY, REMOVE_FIXTURE_ID, REMOVE_FIXTURE_MANIFEST } from "./seed";
 

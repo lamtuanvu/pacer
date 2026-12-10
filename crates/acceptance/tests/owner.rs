@@ -135,7 +135,17 @@ fn s4_2_a_cli_owner_or_no_record_does_not_defer() {
     assert_eq!(w.sb.cli(&["update"]).code, 69);
     fs::create_dir_all(w.sb.pacer_home()).unwrap();
     fs::write(w.owner_file(), FIXTURE_OWNER).unwrap();
-    assert_eq!(w.sb.cli(&["service", "install"]).code, 69);
+    // The CLI owns the installation: `service install` is not deferred. This development binary
+    // is refused by the guard (the real label), never by the owner record.
+    let out = w.sb.cli(&["service", "install"]);
+    assert_eq!(out.code, 1, "{out:?}");
+    assert!(
+        out.stderr.contains("refusing to register the service")
+            || out.stderr.contains("Refusing development service command"),
+        "{}",
+        out.stderr
+    );
+    assert!(!out.stderr.contains("managed by the pacer app"));
     // An executor session never upgrades.
     let mut sb = Sandbox::new(Opts::core_off());
     sb.set_env("PACER_ROLE", "executor");
@@ -363,10 +373,13 @@ fn s4_2_a_dev_binary_never_reaches_the_real_service_manager() {
 
 /// N9: with a test label the guard's label check does not apply, so only the refusing manager
 /// stands between the verbs and the real launchd/systemd. Nothing changes, not even the link.
+#[cfg(feature = "test-seams")]
 #[test]
 fn s4_2_the_refusing_manager_alone_stops_handback_and_uninstall_for_a_test_label() {
     use pacer_install::render::{ServiceDef, render_plist, render_unit};
-    let w = world();
+    let mut w = world();
+    // A test label, and no recording manager: only the refusing manager stands in the way.
+    w.sb.set_env("PACER_TEST_SERVICE_LABEL", "com.pacer.test.n9");
     w.desktop_owns();
     w.backup("20260101T000000Z", "0.2.0");
     let label = "com.pacer.test.n9";
@@ -469,6 +482,7 @@ mod with_the_recording_service_manager {
     fn with_manager(w: &mut World) -> PathBuf {
         let root = w.sb.home().parent().unwrap().join("svc");
         w.sb.set_env("PACER_TEST_SERVICE_ROOT", &root.display().to_string());
+        w.sb.set_env("PACER_TEST_SERVICE_LABEL", "com.pacer.test.s42");
         w.sb.set_env("PACER_TEST_DESKTOP_IDENTIFIER", "dev.pacer.desktop.fixture");
         root
     }
@@ -603,9 +617,10 @@ mod with_the_recording_service_manager {
         with_manager(&mut w);
         let file = if cfg!(target_os = "macos") {
             w.sb.home()
-                .join("Library/LaunchAgents/com.pacer.serve.plist")
+                .join("Library/LaunchAgents/com.pacer.test.s42.plist")
         } else {
-            w.sb.home().join(".config/systemd/user/pacer-serve.service")
+            w.sb.home()
+                .join(".config/systemd/user/com.pacer.test.s42.service")
         };
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, "not pacer's").unwrap();

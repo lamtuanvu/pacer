@@ -18,6 +18,7 @@ pub mod owner;
 pub mod render;
 pub mod retired;
 pub mod roots;
+pub mod service;
 pub mod service_manager;
 pub mod uninstall;
 pub mod work;
