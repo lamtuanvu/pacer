@@ -2,7 +2,7 @@
 /** Picks the next release version from Conventional Commit titles since the last tag. */
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { isVersion } from "../../src/update/version";
+import { isVersion } from "../lib/release-manifest";
 
 export type Bump = "major" | "minor" | "patch";
 export const BUMPS = ["auto", "major", "minor", "patch"] as const;

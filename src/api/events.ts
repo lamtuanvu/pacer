@@ -1,4 +1,3 @@
-import { V2_STATE, V2_EVENT, V2_PROTOCOL, V3_CURSOR_BASE, toV2Snapshot, toV2Event, v3OnlyEvent, type CompatEvent } from "./v2-compat";
 import type { SnapshotV3 } from "./read-model/types";
 import { buildPlanner } from "./read-model/capacity";
 import { fullTaskTitle, shortTitle } from "../core/short-title";
@@ -17,7 +16,10 @@ import { listTasksWhere, readTask, taskStoreVersion } from "../tasks/store";
 import { computeStatus, type Status } from "../engine/status";
 import { loadStrategy, validateStrategy } from "../config/strategy";
 import type { Ctx } from "../types";
-import { type ApiEvent, PROTOCOL_VERSION } from "./protocol";
+import { type ApiEvent, type ApiEventV3, PROTOCOL_VERSION } from "./protocol";
+
+/** A disjoint safe-integer cursor namespace makes persisted 2.x cursors detectable, including empty outboxes and upgrades with no retention gap. */
+export const V3_CURSOR_BASE = 3_000_000_000_000;
 
 /** The canonical snapshot is the negotiated v3 read model. */
 export async function apiSnapshot(ctx: Ctx) { return liveSnapshot(ctx); }
@@ -66,8 +68,6 @@ export async function liveSnapshot(
   // While the first status is still being computed, say so instead of making clients wait for it.
   if(warming)fields.service={...fields.service,starting:true};
   const result:SnapshotV3={seq:V3_CURSOR_BASE+snapshot.seq,at:snapshot.at,mode:snapshot.mode,...fields,tasks:snapshot.tasks as ApiTask[],strategies:snapshot.strategies??[]};
-  // Legacy-only transport state must survive the overlap without appearing on v3 wires.
-  Object.defineProperty(result,V2_STATE,{value:{budget:snapshot.budget,alerts:snapshot.alerts,console:snapshot.console,consoles:snapshot.consoles,serviceInstalled:snapshot.serviceInstalled}});
   return { protocol: PROTOCOL_VERSION, seq: result.seq, snapshot: result };
 }
 
@@ -118,57 +118,24 @@ function legacyEventsSince(ctx: Ctx, since: number): {
 }
 
 
-export async function liveV2Snapshot(ctx:Ctx,o:Parameters<typeof liveSnapshot>[1]={}) {
- const result=await liveSnapshot(ctx,o),snapshot=toV2Snapshot(result.snapshot);
- return {protocol:V2_PROTOCOL,seq:snapshot.seq,snapshot};
-}
-
-/** Default 2 preserves the in-repo legacy clients during the overlap. */
-export function eventsSince(ctx:Ctx,since:number,protocol:2|3=2):{events:ApiEvent[];last:number;reset:boolean} {
- const oldCursor=protocol===3&&since>0&&since<V3_CURSOR_BASE;
- const rawSince=protocol===3?(since>=V3_CURSOR_BASE?since-V3_CURSOR_BASE:0):since;
+export function eventsSince(ctx:Ctx,since:number):{events:ApiEvent[];last:number;reset:boolean} {
+ const oldCursor=since>0&&since<V3_CURSOR_BASE;
+ const rawSince=since>=V3_CURSOR_BASE?since-V3_CURSOR_BASE:0;
  const batch=legacyEventsSince(ctx,rawSince);
- const converted:CompatEvent[]=batch.events.map(e=>{
+ const converted:ApiEventV3[]=batch.events.map((e):ApiEventV3=>{
   const seq=V3_CURSOR_BASE+e.seq;
-  let event:CompatEvent;
   if(e.type==='budget') {
    const b=e.data as import('../link/envelope').BudgetData;
    // Executor and account rows are published separately by the read-model pump.
    const st:Status={generatedAt:b.generatedAt,strategy:b.strategy,planner:b.planner,mode:b.mode as Status['mode'],disabled:false,calendarPace:false,executors:{ranked:[],excluded:[]},providers:b.providers.map(p=>({...p,usage:'quota',installed:true,windows:[],verdict:p.verdict as import('../types').Verdict,binding:p.usedPct===null?null:{name:p.window??'unknown',lengthS:0,paced:true,usedPct:p.usedPct,pace:p.pacePct??undefined,resetsAt:p.resetsAt,verdict:p.verdict as import('../types').Verdict}}))};
-   event={...e,seq,type:'planner',data:buildPlanner(st)};
-  } else if(e.type==='alert') {
+   return {...e,seq,type:'planner',data:buildPlanner(st)};
+  }
+  if(e.type==='alert') {
    const a=e.data as import('../link/envelope').AlertData;
-   event={...e,seq,type:'notify',data:{key:`${a.key}:${a.at}`,title:a.title,body:a.body,actions:[],url:'/app/#/'}};
-  } else event={...e,seq,type:e.type};
-  const counts=e.data as {attention?:unknown;problems?:unknown}|null;
-  let v2=e;
-  if(e.type==='counts'&&counts&&typeof counts.attention==='number'){
-    const discovery=batch.discoveryOpen.get(e.seq)??0;
-    const workflow=batch.workflowOpen.get(e.seq)??0;
-    const workflowProblems=batch.workflowProblemsOpen.get(e.seq)??0;
-    const open=discovery+workflow;
-    if(open>0||workflowProblems>0){
-      v2={
-        ...e,
-        data:{
-          ...counts,
-          attention:Math.max(0,counts.attention-open),
-          ...(typeof counts.problems==='number'&&workflowProblems>0
-            ?{problems:Math.max(0,counts.problems-workflowProblems)}
-            :{}),
-        },
-      };
-    }
+   return {...e,seq,type:'notify',data:{key:`${a.key}:${a.at}`,title:a.title,body:a.body,actions:[],url:'/app/#/'}};
   }
-  // promptWait is v3-only; strip it from the v2 task event form before attach.
-  if(e.type==='task'&&v2.data&&typeof v2.data==='object'&&!Array.isArray(v2.data)){
-    const {promptWait:_pw,...data}=v2.data as Record<string,unknown>;
-    v2={...v2,data};
-  }
-  Object.defineProperty(event,V2_EVENT,{value:e.type==="planner"||e.type==="desktop.update"||v3OnlyEvent(e)?null:v2});
-  return event;
+  return {...e,seq,type:e.type};
  });
- if(protocol===2)return {...batch,events:converted.map(toV2Event).filter(e=>e!==null)};
  if(oldCursor)converted.unshift({seq:V3_CURSOR_BASE+rawSince,at:ctx.now,type:'reset',data:{reason:'protocol changed; fetch the snapshot again'}});
  return {events:converted,last:V3_CURSOR_BASE+batch.last,reset:oldCursor||batch.reset};
 }

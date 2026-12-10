@@ -53,7 +53,7 @@ async function sandbox() {
   const env = { ...process.env };
   for (const name of Object.keys(env)) if (name.startsWith("PACER_")) delete env[name];
   Object.assign(env, {
-    ...childEnv(home), CODEX_HOME: codexHome, PACER_HOME: pacerHome, PACER_BACKEND: "direct", PACER_NO_UPDATE_CHECK: "1",
+    ...childEnv(home), CODEX_HOME: codexHome, PACER_HOME: pacerHome, PACER_BACKEND: "direct", PACER_NO_UPDATE_CHECK: "1", PACER_DISCOVERY: "off",
     PACER_FAKE_COMPLETE: "1", PACER_LOGIN_ENV: "off", PATH: `${bin}:${process.env.PATH}`, TZ: "Asia/Ho_Chi_Minh",
   });
   symlinkSync(join(root, "test/fixtures/bin/fake-agent"), join(bin, "codex"));

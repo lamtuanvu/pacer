@@ -12,6 +12,39 @@ use std::{
 #[path = "support/keychain_stub.rs"]
 mod keychain_stub;
 
+/// Ops the native catalog serves that the TypeScript core does not register.
+const NATIVE_ONLY_OPS: [&str; 5] = [
+    "discovery.list",
+    "discovery.network.get",
+    "discovery.network.set",
+    "discovery.respond",
+    "discovery.set",
+];
+
+/// Removes the native-only ops from every hello result's `ops` list so the rest compares with
+/// TypeScript, and returns how many hello results carried all of them.
+fn strip_native_only_ops(lines: &mut [serde_json::Value]) -> usize {
+    let mut carried = 0;
+    for line in lines {
+        let Some(ops) = line
+            .get_mut("result")
+            .and_then(|result| result.get_mut("ops"))
+            .and_then(serde_json::Value::as_array_mut)
+        else {
+            continue;
+        };
+        let before = ops.len();
+        ops.retain(|op| {
+            !op.as_str()
+                .is_some_and(|name| NATIVE_ONLY_OPS.contains(&name))
+        });
+        if before - ops.len() == NATIVE_ONLY_OPS.len() {
+            carried += 1;
+        }
+    }
+    carried
+}
+
 fn exchange(command: Command, input: Vec<u8>) -> Output {
     exchange_with_events(command, input, false)
 }
@@ -169,8 +202,15 @@ fn forwards_hello_ops_and_events_unchanged() {
         lines.sort_by_key(|line| line["id"].to_string());
         lines
     };
-    assert_eq!(parse(&actual.stdout), parse(&expected.stdout));
-    assert_eq!(parse(&actual.stdout).len(), 5);
+    let (mut native, mut reference) = (parse(&actual.stdout), parse(&expected.stdout));
+    assert_eq!(
+        strip_native_only_ops(&mut native),
+        1,
+        "native hello lists the discovery ops"
+    );
+    assert_eq!(strip_native_only_ops(&mut reference), 0);
+    assert_eq!(native, reference);
+    assert_eq!(native.len(), 5);
     assert!(String::from_utf8_lossy(&actual.stderr).contains("native hello 1"));
     assert!(
         actual
@@ -183,7 +223,7 @@ fn forwards_hello_ops_and_events_unchanged() {
 }
 
 #[test]
-fn hello_negotiates_v2_v3_and_preserves_validation() {
+fn hello_accepts_only_v3_and_preserves_validation() {
     if Command::new("bun").arg("--version").output().is_err() {
         return;
     }
@@ -240,10 +280,22 @@ fn hello_negotiates_v2_v3_and_preserves_validation() {
             .map(|line| serde_json::from_slice(line).unwrap())
             .collect()
     };
-    assert_eq!(parse(&actual.stdout), parse(&expected.stdout));
+    let (mut native, mut reference) = (parse(&actual.stdout), parse(&expected.stdout));
+    // Three hellos negotiate (3, 3.0, 3e0); each lists the native-only ops.
+    assert_eq!(
+        strip_native_only_ops(&mut native),
+        3,
+        "native hellos list the discovery ops"
+    );
+    assert_eq!(strip_native_only_ops(&mut reference), 0);
+    assert_eq!(native, reference);
     let stderr = String::from_utf8_lossy(&actual.stderr);
-    for id in [1, 2, 5, 6, 7, 9] {
+    // Only protocol 3 negotiates (3, 3.0, 3e0); every other value is the same typed refusal.
+    for id in [2, 6, 7] {
         assert!(stderr.contains(&format!("native hello {id}")), "{stderr}");
+    }
+    for id in [1, 3, 4, 5, 8, 9, 10, 11] {
+        assert!(!stderr.contains(&format!("native hello {id}")), "{stderr}");
     }
 }
 
@@ -275,7 +327,14 @@ fn forward_override_disables_hello_and_preserves_protocol() {
             .collect();
         assert_eq!(replies.len(), 2);
         assert_eq!(replies[0]["result"]["protocol"], "3.0.0");
-        assert_eq!(replies[1]["result"]["protocol"], "2.8.0");
+        // Protocol 2 was removed: the core refuses it with a message naming v3.
+        assert_eq!(replies[1]["error"]["data"]["code"], "invalid_input");
+        assert!(
+            replies[1]["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("v3")
+        );
         assert!(
             !String::from_utf8_lossy(&output.stderr).contains("native hello"),
             "{forward}"
@@ -713,7 +772,7 @@ fn subscribe_without_params_defaults_to_zero_like_typescript() {
 }
 
 #[test]
-fn hello_resets_the_subscription() {
+fn a_protocol_2_hello_is_refused_naming_v3_and_leaves_the_subscription() {
     let home = tempfile::tempdir().unwrap();
     seed_event(home.path());
     let (core, _record) = recording_core(home.path(), &snapshot_parts());
@@ -726,33 +785,72 @@ fn hello_resets_the_subscription() {
             .is_some(),
         "the first subscription did not stream"
     );
-    // A changed protocol clears the timer, as in stdio.ts:336.
     session.send(json!({"jsonrpc":"2.0","id":3,"method":"hello","params":{"protocol":2}}));
-    assert!(
-        session
-            .wait_for(
-                |line| line["method"] == "event",
-                Duration::from_millis(1200)
-            )
-            .is_none(),
-        "hello did not stop the event timer"
+    let refused = session
+        .wait_for(|line| line["id"] == 3, Duration::from_secs(15))
+        .unwrap_or_else(|| panic!("no reply to the protocol 2 hello"));
+    assert_eq!(
+        refused["error"]["data"]["code"], "invalid_input",
+        "{refused}"
     );
+    assert!(
+        refused["error"]["message"].as_str().unwrap().contains("v3"),
+        "{refused}"
+    );
+    // The refusal changes nothing: the connection stays on protocol 3.
     session.send(json!({"jsonrpc":"2.0","id":4,"method":"subscribe","params":{"since":0}}));
     assert!(
         session
             .wait_for(|line| line["method"] == "event", Duration::from_secs(15))
             .is_some(),
-        "a fresh subscribe after hello did not stream"
+        "a subscribe after the refused hello did not stream"
     );
     let (_, stderr, code) = session.drain();
     assert_eq!(code, 0, "{stderr}");
 }
 
 #[test]
-fn snapshot_v2_and_v3_shapes() {
+fn nothing_is_served_before_a_protocol_3_hello() {
     let home = tempfile::tempdir().unwrap();
     let (core, record) = recording_core(home.path(), &snapshot_parts());
-    let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hello\",\"params\":{\"protocol\":3}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"snapshot\"}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"hello\",\"params\":{\"protocol\":2}}\n{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"snapshot\"}\n".to_vec();
+    let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"snapshot\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"hello\"}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"hello\",\"params\":{\"protocol\":2}}\n{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"plugin.list\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"hello\",\"params\":{\"protocol\":3}}\n".to_vec();
+    let output = exchange(proxy(&core, home.path()), input);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lines: Vec<Value> = output
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .collect();
+    for id in [1, 2, 3, 4] {
+        let reply = lines.iter().find(|line| line["id"] == id).unwrap();
+        assert_eq!(reply["error"]["data"]["code"], "invalid_input", "{reply}");
+        assert!(
+            reply["error"]["message"].as_str().unwrap().contains("v3"),
+            "{reply}"
+        );
+    }
+    let hello = lines.iter().find(|line| line["id"] == 5).unwrap();
+    assert_eq!(hello["result"]["protocol"], "3.0.0", "{hello}");
+    assert!(hello["result"].get("previous").is_none(), "{hello}");
+    assert!(
+        hello["result"].get("previousRemovedIn").is_none(),
+        "{hello}"
+    );
+    let recorded = fs::read_to_string(&record).unwrap_or_default();
+    assert!(!recorded.contains("plugin.list"), "{recorded}");
+    assert!(!recorded.contains("snapshot"), "{recorded}");
+}
+
+#[test]
+fn snapshot_is_the_v3_shape() {
+    let home = tempfile::tempdir().unwrap();
+    let (core, record) = recording_core(home.path(), &snapshot_parts());
+    let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hello\",\"params\":{\"protocol\":3}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"snapshot\"}\n".to_vec();
     let output = exchange(proxy(&core, home.path()), input);
     assert!(
         output.status.success(),
@@ -772,9 +870,6 @@ fn snapshot_v2_and_v3_shapes() {
         v3["result"]["snapshot"]["desktopUpdates"].is_array(),
         "{v3}"
     );
-    let v2 = lines.iter().find(|line| line["id"] == 4).unwrap();
-    assert_eq!(v2["result"]["protocol"], "2.8.0", "{v2}");
-    assert!(v2["result"]["snapshot"].get("runs").is_none(), "{v2}");
     let recorded = fs::read_to_string(&record).unwrap_or_default();
     assert!(
         !recorded.contains("\"snapshot\""),
@@ -782,7 +877,7 @@ fn snapshot_v2_and_v3_shapes() {
     );
     assert_eq!(
         recorded.matches("_internal.snapshot-probe.parts").count(),
-        2,
+        1,
         "{recorded}"
     );
 }

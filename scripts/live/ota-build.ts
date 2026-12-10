@@ -9,10 +9,10 @@ import { compileCommand, frontDoorBuildCommand, frontDoorBuildEnvironment, rustT
 import { stageDesktopPackage, verifyDesktopExecutable } from "../release/desktop";
 import { desktopAssetName, digest, verifyUpdateSignature, type DesktopArch } from "../release/desktop-feed";
 import { inspectDesktopArchive } from "../release/desktop-verify";
-import { assetFile, companionFile, hostTarget } from "../../src/update/manifest";
-import { parsePlistDictionary } from "../../src/service";
-import { parseNativeFixture, type NativeFixture } from "../../src/update/desktop/native-fixture";
-import { FIXTURE_IDENTIFIERS, RELEASE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
+import { assetFile, companionFile, hostTarget } from "../lib/release-manifest";
+import { parsePlistDictionary } from "../lib/plist";
+import { parseNativeFixture, type NativeFixture } from "../lib/native-fixture";
+import { FIXTURE_IDENTIFIERS, RELEASE_IDENTIFIERS } from "../lib/desktop-identifiers";
 import { overlayPublishedBaseline } from "./ota-baseline-request-stages";
 import { assertExternalCargoTargetIdentity, validateExternalCargoTarget } from "./ota-external-cargo-target";
 

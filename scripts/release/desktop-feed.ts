@@ -2,10 +2,10 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { compareVersions } from "../../src/update/version";
+import { compareVersions } from "../lib/release-manifest";
 import { verifyProductionArchive, verifyProductionDiskImage } from "./desktop-verify";
-import { validSignerPins, type SignerPins } from "../../src/update/desktop/signer-requirement";
-import { FIXTURE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
+import { validSignerPins, type SignerPins } from "../lib/signer-requirement";
+import { FIXTURE_IDENTIFIERS } from "../lib/desktop-identifiers";
 import { isNightlyVersion } from "./nightly";
 
 /** The desktop update channels. Each has one feed file on the `desktop-updates` branch and one compiled feed URL. */

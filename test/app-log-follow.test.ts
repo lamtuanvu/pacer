@@ -14,7 +14,8 @@ function sourceFixture() {
   }
   return { sources, Source: FakeSource };
 }
-for (const major of [2, 3]) test(`plain log follows the negotiated v${major} service and closes on cleanup`, async () => {
+const major = 3;
+test(`plain log follows the negotiated v${major} service and closes on cleanup`, async () => {
   const { sources, Source } = sourceFixture(), received: string[] = [];
   const cleanup = followLog({ hello: async () => ({ protocol: `${major}.0.0`, pacer: "test", ops: [], events: [] }) }, "task / encoded", {
     open: () => received.push("open"), log: event => received.push(event.data), done: () => received.push("done"), error: () => received.push("error"),
@@ -44,4 +45,11 @@ test("plain log surfaces failed negotiation without silently falling back", asyn
   const cleanup = followLog({ hello: async () => { throw failure; } }, "task", { open() {}, log() {}, done() {}, error(value) { error = value; } }, Source);
   await Bun.sleep(0);
   expect(error).toBe(failure); expect(sources).toHaveLength(0); cleanup();
+});
+test("plain log refuses a protocol 2 service instead of falling back", async () => {
+  const { sources, Source } = sourceFixture();
+  let error: unknown;
+  followLog({ hello: async () => ({ protocol: "2.8.0", pacer: "test", ops: [], events: [] }) }, "task", { open() {}, log() {}, done() {}, error(value) { error = value; } }, Source);
+  await Bun.sleep(0);
+  expect(error).toBeInstanceOf(Error); expect(sources).toHaveLength(0);
 });

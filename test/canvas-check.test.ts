@@ -287,7 +287,7 @@ test("the same content is checked once: two calls at once share a run, and a cha
 
 test("findings are announced as events and survive a second identical run without a new event", async () => {
   const { ctx, id } = await setup({ a: "FAIL" });
-  const count = () => eventsSince(ctx, 0, 3).events.filter(e => e.type === "canvas_finding").length;
+  const count = () => eventsSince(ctx, 0).events.filter(e => e.type === "canvas_finding").length;
   await check(ctx, id, "a");
   const first = count();
   expect(first).toBeGreaterThan(0);

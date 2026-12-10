@@ -188,6 +188,12 @@ fn run_core_off(
     exe: &std::path::Path,
     version: &str,
 ) -> i32 {
+    // The installation owner decides first: a desktop-owned install defers `update` and
+    // `service install|uninstall`, `--release-ownership` hands it back, `uninstall --all`
+    // removes what was recorded.
+    if let Some(code) = pacer_install::cli::run(args, env, exe) {
+        return code;
+    }
     let env = child_env(env, exe);
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     if words == ["api", "--stdio"] {

@@ -6,7 +6,6 @@ import { join, relative } from "node:path";
 import { callOp } from "../src/api/ops";
 import { eventsSince } from "../src/api/events";
 import { helloBody } from "../src/api/protocol";
-import { V3_ONLY_OPS, v2Hello } from "../src/api/v2-compat";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
 import { addThread, replyThread } from "../src/canvas/comments";
 import { replaceFindings, withIds } from "../src/canvas/findings";
@@ -41,8 +40,8 @@ async function fixture(ctx: Ctx = fakeCtx()) {
   return { ctx, root, state, id: state.project.id };
 }
 
-const boardEvents = (ctx: Ctx, after = 0) => eventsSince(ctx, after, 3).events.filter(e => e.type === "canvas_board");
-const lastSeq = (ctx: Ctx) => eventsSince(ctx, 0, 3).events.at(-1)?.seq ?? 0;
+const boardEvents = (ctx: Ctx, after = 0) => eventsSince(ctx, after).events.filter(e => e.type === "canvas_board");
+const lastSeq = (ctx: Ctx) => eventsSince(ctx, 0).events.at(-1)?.seq ?? 0;
 
 async function rejects(p: Promise<unknown>, code: string) {
   let err: unknown;
@@ -167,7 +166,7 @@ test("board.set publishes one canvas_board entity event visible through eventsSi
   const events = boardEvents(ctx, seq);
   expect(events).toHaveLength(1);
   expect(events[0]!.data).toMatchObject({ projectId: id, id: "a", view: "base", title: "Renamed" });
-  expect(eventsSince(ctx, seq, 3).events.filter(e => e.type === "canvas_project")).toHaveLength(1);
+  expect(eventsSince(ctx, seq).events.filter(e => e.type === "canvas_project")).toHaveLength(1);
 });
 
 test("board.get adds the preview url; list, revisions and remove", async () => {
@@ -254,21 +253,17 @@ test("close drops the project from the list and later operations on it", async (
   expect(boardEvents(ctx, seq).map(e => e.data)).toEqual([{ id: `${id}/base/a`, removed: true }, { id: `${id}/base/b`, removed: true }]);
   expect((await callOp(ctx, "canvas.project.list", {}) as { projects: unknown[] }).projects).toEqual([]);
   await rejects(callOp(ctx, "canvas.project.get", { id }), "not_found");
-  expect(eventsSince(ctx, 0, 3).events.filter(e => e.type === "canvas_project").at(-1)!.data).toEqual({ id, removed: true });
+  expect(eventsSince(ctx, 0).events.filter(e => e.type === "canvas_project").at(-1)!.data).toEqual({ id, removed: true });
 });
 
-test("hello lists every canvas operation and event kind, v3 only", () => {
+test("hello lists every canvas operation and event kind", () => {
   const hello = helloBody();
   for (const op of CANVAS_OPS) {
     expect(hello.ops).toContain(op);
-    expect(V3_ONLY_OPS.has(op)).toBe(true);
-    expect(v2Hello().ops).not.toContain(op);
   }
   expect(hello.events).toContain("canvas_project");
   expect(hello.events).toContain("canvas_board");
   expect(hello.events).toContain("canvas_finding");
-  expect(v2Hello().events).not.toContain("canvas_board");
-  expect(v2Hello().events).not.toContain("canvas_finding");
 });
 
 // ---- Fix round 1 ----
@@ -420,7 +415,7 @@ test("project state and the canvas_project event carry the index's sections and 
   const got = await callOp(ctx, "canvas.project.get", { id: opened.project.id }) as Got;
   expect(got.sections).toEqual([{ id: "sign-in", title: "Sign in" }]);
   expect(got.branch).toBe("design/signup");
-  const project = eventsSince(ctx, 0, 3).events.filter(e => e.type === "canvas_project").at(-1)!.data as Record<string, unknown>;
+  const project = eventsSince(ctx, 0).events.filter(e => e.type === "canvas_project").at(-1)!.data as Record<string, unknown>;
   expect(project).toMatchObject({ id: opened.project.id, sections: [{ id: "sign-in", title: "Sign in" }], branch: "design/signup" });
 });
 

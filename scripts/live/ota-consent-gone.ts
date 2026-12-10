@@ -1,7 +1,7 @@
 /** Pure helpers for the consent-gone-formula live driver (formula → cask switch). */
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parsePlistDictionary } from "../../src/service";
+import { parsePlistDictionary } from "../lib/plist";
 
 /** Seed a CLI owner record naming the attached formula path. */
 export function seedCliOwnerRecord(pacerHome: string, executable: string, at = Math.floor(Date.now() / 1000)): void {

@@ -203,9 +203,9 @@ export function createIpcTransport(core: IpcCore | undefined) {
       return source as unknown as EventSource;
     },
     attachTerminal(url: string): SessionSocket {
-      // Older callers may still hand over a v2 URL; IPC accepts either version and always attaches over v3.
+      // Protocol 3 only: a /v2 URL is refused.
       const parsed = new URL(url,'http://ipc.invalid'), path = parsed.pathname;
-      const match = /^\/v[23]\/(tasks|terminals)\/([^/]+)\/session$/.exec(path);
+      const match = /^\/v3\/(tasks|terminals)\/([^/]+)\/session$/.exec(path);
       if (!match) throw Error('Unsupported terminal target');
       // Only a task session addresses a recorded attempt, and only with a positive integer
       // (Rust validates it again before rebuilding the service URL).
