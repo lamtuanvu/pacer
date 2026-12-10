@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 pacer-decisions = { path = "../decisions" }
+pacer-task-files = { path = "../task-files" }
 pacer-store = { path = "../store" }
 pacer-foundation = { path = "../foundation" }
 pacer-repos = { path = "../repos" }

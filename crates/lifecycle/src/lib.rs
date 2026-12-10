@@ -11,7 +11,6 @@ mod brief;
 mod capacity;
 mod dependencies;
 mod dismiss;
-pub mod files_search;
 mod json;
 mod lineage;
 mod record_review;
@@ -19,7 +18,6 @@ mod record_stop;
 mod request_review;
 mod schema;
 mod semantics;
-mod task_diff;
 
 pub use brief::{AdmissionError, ExecutorResolution, ValidationContext};
 pub use capacity::{
@@ -100,9 +98,9 @@ pub use run_spawn::{
     drain_launch_run_spawn_plan, guard_run_spawn_plan, resolve_launch_admission_lease,
     runner_log_path, self_command, supervisor_run_spawn_spec, validate_run_spawn_plan,
 };
-pub use task_diff::{
+pub use pacer_task_files::{
     CommandGit, DiffFile, DiffOptions, GitRun, GitRunResult, TaskDiff, TaskDiffError,
-    progress_base, task_diff, task_diff_to_json,
+    files_search, progress_base, task_diff, task_diff_to_json,
 };
 pub use wait_settled::task_wait_settled;
 

@@ -1846,6 +1846,7 @@ dependencies = [
  "pacer-js-json",
  "pacer-repos",
  "pacer-store",
+ "pacer-task-files",
  "regex",
  "rusqlite",
  "ryu-js",
@@ -2377,6 +2378,21 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "pacer-task-files"
+version = "0.1.0"
+dependencies = [
+ "pacer-foundation",
+ "pacer-repos",
+ "pacer-store",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
 ]
