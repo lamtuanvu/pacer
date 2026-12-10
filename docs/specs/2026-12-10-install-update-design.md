@@ -89,7 +89,7 @@ Apply (`update.apply` job, `pacer update [--check] [--to] [--base] [--no-restart
 4. The swap runs in a short-lived detached `pacer _update-apply` child, so a service restart during `update.apply` does not kill the job. Progress goes to the job store; a client sees the final state after reconnect.
 5. Quarantine: after the swap, clear the `com.apple.quarantine` attribute on the replaced file or show it is not set (open defect 1198).
 
-Trust note: the signature covers the checksum file, so a compromised release host cannot serve a modified binary to a Rust-to-Rust update. It does not protect the first hop: the last TypeScript updater and every `install.sh` install check hashes from the same origin only. The channel is bound too: the trusted comment is `pacer-release <version> <channel>`, and a prerelease is refused on the stable channel unless `--to` names it. Feeds are unsigned, so a feed that hides an update (a freeze) is accepted. `install.sh` stays hash-only (section 6, S4.16) and says so.
+Trust note: the signature covers the checksum file, so a compromised release host cannot serve a modified binary to a Rust-to-Rust update. It does not protect the first hop: the last TypeScript updater and every `install.sh` install check hashes from the same origin only. The channel is bound too: the trusted comment is `pacer-release <version> <channel>`, naming the channel of the feed that offered the version. Stable releases are accepted on both channels; a nightly release is refused on the stable channel unless `--to` names it. Feeds are unsigned, so a feed that hides an update (a freeze) is accepted. `install.sh` stays hash-only (section 6, S4.16) and says so.
 
 ### 5.2 Desktop update, running work and admission (S4.10 to S4.13)
 
@@ -261,7 +261,7 @@ Sizes are agent-days; tier is builder / reviewer (m medium, L largest). Total 63
 6. Given running attempts, when the service restarts after update, then they keep running and re-attach.
 7. Given owner `desktop`, a Homebrew or npm install, or a delegated-task caller, then refused with the stated message.
 8. Given the replaced file carries a quarantine attribute, then it is cleared.
-9. Given a build without `test-seams`, when `SHA256SUMS.sig` was made with the test key, then it is rejected. A trusted comment with another version or channel is rejected; a prerelease offered on the stable channel is refused without `--to`.
+9. Given a build without `test-seams`, when `SHA256SUMS.sig` was made with the test key, then it is rejected. A trusted comment with another version is rejected. A nightly release offered to a stable client is refused without `--to`. A nightly client accepts a newer stable release signed with channel `stable`.
 10. Given `pacer update --to` a TypeScript-era version that has no `.sig`, then it fails (intended: no rollback).
 
 ### S4.9
@@ -322,7 +322,7 @@ Given a registered worker with two windows, when `request`, `claim`, upload and 
 The fixture records the exact last TypeScript tag (v0.22.0 today). The oldest desktop helper still offered the update is covered as well as the newest.
 1. On Linux only: given a temp install built from the recorded fixture, when the old `pacer update` runs against a feed carrying the first Rust-only build, then the binary is replaced, the service restarts under the Fake manager and status is healthy. It is not run on a developer's Mac: the old updater calls `/usr/bin/security` and `codesign` by absolute path and would use the login Keychain's `pacer local code signing` identity if present.
 2. Given leftover `pacer-core` and TypeScript state files, then the Rust binary deletes `pacer-core` on first start, logs it once, never executes it and loses no data (B19).
-3. Given a task still running under a TypeScript `_run` runner at upgrade time, then it finishes and its result is recorded, or it is marked interrupted; `pacer-core` is not deleted while such a runner holds it.
+3. Given a task still running under a TypeScript `_run` runner at upgrade time, then it finishes and its result is recorded, or it is marked interrupted; `pacer-core` is not deleted while such a runner holds it. Detection: the task store has an attempt row in a running state with a TypeScript runner marker, or a live process whose executable is `pacer-core` that the service itself recorded; the delete is retried at the next start.
 4. Given a desktop install with `owner.json` `desktop`, then the CLI defers and the desktop OTA fixture upgrade completes.
 5. Given a macOS fixture binary re-signed with `codesign` and an identity in a temporary keychain passed explicitly with `--keychain`, and one signed otherwise, then the first Rust start works with either signature. The login Keychain is never touched and the old updater is not run for this.
 6. Given the live OTA fixture with a helper built from the source of the shipped tag with the `ota-fixture` feature, when it swaps a paired old app for the first one-binary app, then the update commits. The production signed helper cannot drive the fixture bundle; its behaviour on a signed app stays UNVERIFIED until S8.9. Wire frames (`ota/wire.rs`) and any post-commit readiness step are the unread part.
