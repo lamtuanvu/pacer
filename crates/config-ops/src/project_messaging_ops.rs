@@ -1,36 +1,17 @@
-//! Native repository messaging policy ops (`src/api/ops-msg.ts`). Absolute
-//! checkout paths need the Core repository probe; Node read errors, Zod issues
-//! for an unusable policy file, and nested rule or liveness issues are only
-//! reproduced by TypeScript. Those inputs stay forwarded.
+//! Native repository messaging policy ops. An absolute checkout path is resolved to its
+//! repository key here (read-only identity probe); an unusable policy file is `invalid_input`
+//! naming the file. Nothing is forwarded.
 #![allow(clippy::result_large_err)]
 use pacer_config::project_messaging::{self, liveness, project_key, rule, rules};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
 };
+use pacer_store::publish_config_change;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
 const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
-
-pub fn project_messaging_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    if !op.starts_with("project.messaging.") {
-        return false;
-    }
-    let absolute = params
-        .get("repo")
-        .and_then(Value::as_str)
-        .is_some_and(|repo| Path::new(repo).is_absolute());
-    let nested = op == "project.messaging.set"
-        && (params
-            .get("rules")
-            .and_then(Value::as_array)
-            .is_some_and(|items| items.iter().any(|item| rule(item).is_none()))
-            || params
-                .get("liveness")
-                .is_some_and(|v| liveness(v).is_none()));
-    absolute || nested || project_messaging::read_projects(&ctx.pacer_home).is_err()
-}
 
 fn received(value: Option<&Value>) -> &'static str {
     match value {
@@ -177,34 +158,45 @@ fn parse(op: &str, params: Value) -> Result<Map<String, Value>, CoreError> {
     }
 }
 
-fn repo_key(params: &Map<String, Value>) -> Result<&str, CoreError> {
+/// The repository key of `repo`: a key is itself, an absolute path is resolved through the
+/// read-only repository identity (a linked worktree uses its main checkout's key).
+async fn repo_key(ctx: &Ctx, params: &Map<String, Value>) -> Result<String, CoreError> {
     let repo = params["repo"].as_str().unwrap_or("");
     if project_key(repo) {
-        Ok(repo)
-    } else if Path::new(repo).is_absolute() {
-        Err(CoreError::new(
-            Code::Unavailable,
-            "absolute repository paths require the forwarded project.messaging operation",
-        ))
-    } else {
-        Err(CoreError::new(
+        return Ok(repo.to_owned());
+    }
+    if !Path::new(repo).is_absolute() {
+        return Err(CoreError::new(
             Code::InvalidInput,
             "repo must be an absolute path or a repository key",
-        ))
+        ));
     }
+    let (ctx, path) = (ctx.clone(), repo.to_owned());
+    let resolved = tokio::task::spawn_blocking(move || {
+        pacer_repos::resolve_repo_read_only(&ctx, &path, false)
+    })
+    .await
+    .map_err(|error| CoreError::new(Code::Internal, error.to_string()))??;
+    Ok(resolved["key"].as_str().unwrap_or_default().to_owned())
+}
+
+fn published(ctx: &Ctx, reply: Value) -> Result<Value, CoreError> {
+    publish_config_change(ctx, "project-messaging")
+        .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
+    Ok(reply)
 }
 
 pub fn project_messaging_get(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = parse("project.messaging.get", params)?;
-        project_messaging::get(&ctx.pacer_home, repo_key(&p)?)
+        project_messaging::get(&ctx.pacer_home, &repo_key(ctx, &p).await?)
     })
 }
 
 pub fn project_messaging_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let mut p = parse("project.messaging.set", params)?;
-        let repo = repo_key(&p)?.to_owned();
+        let repo = repo_key(ctx, &p).await?;
         let expect_rev = p["expect_rev"].as_i64().unwrap_or(-1);
         let mut policy = Map::new();
         for key in ["rules", "max_turns", "liveness"] {
@@ -212,7 +204,8 @@ pub fn project_messaging_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
                 policy.insert(key.into(), value);
             }
         }
-        project_messaging::write(ctx, &repo, expect_rev, Some(policy))
+        let reply = project_messaging::write(ctx, &repo, expect_rev, Some(policy))?;
+        published(ctx, reply)
     })
 }
 
@@ -220,7 +213,8 @@ pub fn project_messaging_remove(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = parse("project.messaging.remove", params)?;
         let expect_rev = p["expect_rev"].as_i64().unwrap_or(-1);
-        project_messaging::write(ctx, repo_key(&p)?, expect_rev, None)
+        let reply = project_messaging::write(ctx, &repo_key(ctx, &p).await?, expect_rev, None)?;
+        published(ctx, reply)
     })
 }
 

@@ -51,8 +51,6 @@ pub(crate) use pacer_core_bridge::msg_write_sync;
 pub(crate) use pacer_messaging_ops::msg_ops;
 pub(crate) use pacer_messaging_ops::msg_writes;
 pub mod plugins;
-use pacer_config_ops::project_messaging_ops;
-use pacer_config_ops::repo_ops;
 use pacer_config_ops::runner_ops;
 pub(crate) use pacer_core_bridge::setup_effects_sync;
 pub(crate) use pacer_task_ops::session_ops;
@@ -92,8 +90,6 @@ use pacer_config_ops::strategy_preview_ops;
 #[doc(hidden)]
 pub use pacer_discovery_ops::network::set_probe_outputs_for_tests;
 pub use planning_ops::planning_stays_forwarded;
-pub(crate) use project_messaging_ops::project_messaging_stays_forwarded;
-pub(crate) use repo_ops::repo_remove_stays_forwarded;
 
 /// Re-exports that preserve the forward names for the per-area modules in [`forward`]
 /// (the M3 gate counts the `*_stays_forwarded` names, and `config_ops_diff`
