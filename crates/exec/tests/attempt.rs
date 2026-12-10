@@ -13,7 +13,7 @@ use pacer_exec::env::executor_env;
 use pacer_exec::frames::FromWrapper;
 use pacer_exec::journal;
 use pacer_exec::login_env::{Env, TerminalEnv};
-use pacer_exec::orphan::{Orphan, stop_orphaned_run, stop_orphaned_run_with};
+use pacer_exec::orphan::{Orphan, stop_orphaned_run, stop_orphaned_run_seen};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
@@ -272,8 +272,6 @@ fn n14_a_group_whose_leader_died_is_still_stopped() {
                 >= 2
         })
     });
-    // The wrapper's last write before it dies bounds the births of the run's members.
-    std::fs::write(fx.dir.join("protocol.jsonl.last"), "").unwrap();
     killpg(Pid::from_raw(wrapper), Signal::SIGKILL).unwrap();
     wait_until("the wrapper is reaped", Duration::from_secs(5), || {
         !fx.reaper.poll().is_empty()
@@ -286,7 +284,18 @@ fn n14_a_group_whose_leader_died_is_still_stopped() {
     });
     assert!(group_alive(pgid), "a background tool keeps the group");
     assert_eq!(
-        stop_orphaned_run_with(&fx.dir, Duration::from_secs(2), &|| true, true),
+        stop_orphaned_run_seen(
+            &fx.dir,
+            Duration::from_secs(2),
+            &|| true,
+            true,
+            Some(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs() as i64
+            ),
+        ),
         Orphan::Settled
     );
     wait_until("the group is gone", Duration::from_secs(10), || {

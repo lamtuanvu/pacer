@@ -104,7 +104,12 @@ impl Fx {
     ) -> i32 {
         let mut launch = launch;
         launch.secrets = secrets.is_some();
-        launch::prepare(&self.dir, launch).unwrap();
+        // Sockets live under the fixture's own temp dir, never `$TMPDIR/pacer-<uid>`.
+        let runtime = self.root.path().join("rt");
+        launch::prepare_in(&self.dir, launch, &|k| {
+            (k == "PACER_RUNTIME_DIR").then(|| runtime.display().to_string())
+        })
+        .unwrap();
         let started = start_attempt(
             &exe(),
             &self.dir,

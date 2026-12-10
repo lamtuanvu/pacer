@@ -29,6 +29,56 @@ pub enum LockError {
     Io(#[from] io::Error),
 }
 
+/// The identity of a process: its pid and its start time, which tells a reused pid from the
+/// original (`ps -o lstart=`). `None` when the process is gone or is a zombie.
+fn identity_of(pid: u32) -> Option<String> {
+    let out = std::process::Command::new("/bin/ps")
+        .args(["-o", "stat=,lstart=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().next()?.trim();
+    let (stat, start) = line.split_once(char::is_whitespace)?;
+    if stat.starts_with(['Z', 'X', 'E']) {
+        return None;
+    }
+    Some(start.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// This process's owner record: `<pid>\t<start time>`.
+fn own_record() -> &'static str {
+    static RECORD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    RECORD.get_or_init(|| {
+        let pid = std::process::id();
+        match identity_of(pid) {
+            Some(start) => format!("{pid}\t{start}\n"),
+            None => format!("{pid}\n"),
+        }
+    })
+}
+
+/// Whether the process a lock file names is gone: no such pid, or a pid now held by a process
+/// that started at a different time. A record without a readable owner says nothing (`false`).
+fn owner_is_gone(content: &str) -> bool {
+    let line = content.lines().next().unwrap_or("");
+    let (pid, start) = match line.split_once('\t') {
+        Some((p, s)) => (p, Some(s)),
+        None => (line, None),
+    };
+    let Ok(pid) = pid.trim().parse::<u32>() else {
+        return false;
+    };
+    if pid == 0 {
+        return false;
+    }
+    match identity_of(pid) {
+        None => true,
+        Some(now) => {
+            start.is_some_and(|s| s.split_whitespace().collect::<Vec<_>>().join(" ") != now)
+        }
+    }
+}
+
 struct Guard(PathBuf);
 impl Drop for Guard {
     fn drop(&mut self) {
@@ -55,6 +105,81 @@ fn lock_path(ctx: &Ctx, name: &str) -> Result<PathBuf, LockError> {
     Ok(dir.join(format!("{name}.lock")))
 }
 
+/// Removes `file` when its owner is dead, or when it is stale with no owner record. Takeovers are
+/// serialised by a short-lived `<lock>.takeover` file, and the owner is read again inside it, so
+/// two waiters cannot both take one lock and neither removes a lock another waiter just made.
+fn take_over(file: &PathBuf, stale: Duration) -> Result<bool, LockError> {
+    let content = match fs::read_to_string(file) {
+        Ok(c) => c,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(e) => return Err(e.into()),
+    };
+    let age_over = fs::metadata(file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+        .is_some_and(|age| age > stale);
+    let dead = if content.trim().is_empty() {
+        age_over
+    } else {
+        owner_is_gone(&content) || age_over && owner_unreadable(&content)
+    };
+    if !dead {
+        return Ok(false);
+    }
+    let guard = file.with_extension("lock.takeover");
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(&guard) {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            // A takeover that crashed halfway leaves its guard behind; it is only ever held for
+            // the length of one read and one unlink.
+            if fs::metadata(&guard)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|m| m.elapsed().ok())
+                .is_some_and(|age| age > Duration::from_secs(10))
+            {
+                let _ = fs::remove_file(&guard);
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(e.into()),
+    }
+    let result = remove_if_unchanged(file, &content);
+    let _ = fs::remove_file(&guard);
+    result
+}
+
+/// Inside the takeover guard: removes the lock only if it still holds the dead owner's record.
+fn remove_if_unchanged(file: &PathBuf, content: &str) -> Result<bool, LockError> {
+    match fs::read_to_string(file) {
+        Ok(again) if again == content => match fs::remove_file(file) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+            Err(e) => Err(e.into()),
+        },
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(LockError::from(e)),
+    }
+}
+
+/// A record whose pid could not be read: only the age decides.
+fn owner_unreadable(content: &str) -> bool {
+    content
+        .lines()
+        .next()
+        .and_then(|l| l.split('\t').next())
+        .is_none_or(|p| p.trim().parse::<u32>().is_err())
+}
+
 fn try_acquire(file: &PathBuf, stale: Duration) -> Result<Option<Guard>, LockError> {
     loop {
         let mut options = OpenOptions::new();
@@ -65,21 +190,15 @@ fn try_acquire(file: &PathBuf, stale: Duration) -> Result<Option<Guard>, LockErr
             options.mode(0o600);
         }
         match options.open(file) {
-            Ok(_) => return Ok(Some(Guard(file.clone()))),
+            Ok(mut f) => {
+                // The owner record. A waiter that reads the file before this write lands sees an
+                // empty file and falls back to the age rule.
+                let _ = io::Write::write_all(&mut f, own_record().as_bytes());
+                return Ok(Some(Guard(file.clone())));
+            }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                match fs::metadata(file) {
-                    Ok(meta) => {
-                        if meta.modified()?.elapsed().is_ok_and(|age| age > stale) {
-                            match fs::remove_file(file) {
-                                Ok(()) => {}
-                                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                                Err(e) => return Err(e.into()),
-                            }
-                            continue;
-                        }
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                    Err(e) => return Err(e.into()),
+                if take_over(file, stale)? {
+                    continue;
                 }
                 return Ok(None);
             }
@@ -169,6 +288,109 @@ mod tests {
         );
         assert!(!f.exists());
     }
+    fn lock_file(c: &Ctx, name: &str, content: &str) -> PathBuf {
+        std::fs::create_dir_all(c.pacer_home.join("orca")).unwrap();
+        let f = c.pacer_home.join(format!("orca/{name}.lock"));
+        std::fs::write(&f, content).unwrap();
+        f
+    }
+
+    fn quick() -> LockOptions {
+        LockOptions {
+            timeout: Duration::from_millis(300),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_lock_whose_owner_died_is_taken_over_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = ctx(&dir);
+        // A child that has exited and been reaped: its pid is free.
+        let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        let f = lock_file(&c, "dead", &format!("{pid}\tThu Jan  1 00:00:00 1970\n"));
+        let started = Instant::now();
+        assert_eq!(with_lock(&c, "dead", quick(), || 1).unwrap(), 1);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(!f.exists());
+    }
+
+    #[test]
+    fn a_lock_whose_owner_is_alive_is_not_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = ctx(&dir);
+        lock_file(&c, "live", own_record());
+        assert!(matches!(
+            with_lock(&c, "live", quick(), || ()),
+            Err(LockError::Timeout(_))
+        ));
+        // Even an old file: the owner is alive, so the age rule does not apply to it.
+        let f = c.pacer_home.join("orca/live.lock");
+        let old = std::time::SystemTime::now() - Duration::from_secs(600);
+        std::fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert!(f.exists());
+    }
+
+    #[test]
+    fn a_reused_pid_is_not_the_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = ctx(&dir);
+        // This process's pid with another start time: the original owner died, the pid was reused.
+        lock_file(
+            &c,
+            "reused",
+            &format!("{}\tMon Jan  1 00:00:00 2001\n", std::process::id()),
+        );
+        assert_eq!(with_lock(&c, "reused", quick(), || 2).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_fresh_lock_without_an_owner_record_waits_for_the_age_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = ctx(&dir);
+        let f = lock_file(&c, "plain", "");
+        assert!(matches!(
+            with_lock(&c, "plain", quick(), || ()),
+            Err(LockError::Timeout(_))
+        ));
+        assert!(f.exists());
+    }
+
+    #[test]
+    fn contending_takeovers_of_a_dead_lock_never_overlap() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = ctx(&dir);
+        let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        lock_file(&c, "race", &format!("{pid}\tThu Jan  1 00:00:00 1970\n"));
+        let inside = std::sync::atomic::AtomicUsize::new(0);
+        let overlap = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for _ in 0..6 {
+                scope.spawn(|| {
+                    with_lock(&c, "race", LockOptions::default(), || {
+                        use std::sync::atomic::Ordering::SeqCst;
+                        if inside.fetch_add(1, SeqCst) != 0 {
+                            overlap.store(true, SeqCst);
+                        }
+                        std::thread::sleep(Duration::from_millis(30));
+                        inside.fetch_sub(1, SeqCst);
+                    })
+                    .unwrap();
+                });
+            }
+        });
+        assert!(!overlap.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
     #[test]
     fn times_out_on_a_held_lock() {
         let dir = tempfile::tempdir().unwrap();

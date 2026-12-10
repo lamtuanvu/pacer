@@ -52,13 +52,27 @@ fn run_start(dir: &Path) -> Option<i64> {
     Some(secs as i64)
 }
 
-/// When the wrapper stopped writing: the newest write among the run directory's records (its
-/// `exit`, the journal, `child`, `started`). Nothing of this run was born after it, so it bounds
-/// the births the leaderless-group rule accepts.
-fn run_ended(dir: &Path) -> Option<i64> {
-    std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(|e| e.ok()?.metadata().ok()?.modified().ok())
+/// The files only the wrapper writes. The service's own markers and the agent's stderr are not
+/// among them: they are written later, by others, and would widen the bound.
+const WRAPPER_FILES: [&str; 7] = [
+    "exit",
+    "protocol.jsonl",
+    "child",
+    "started",
+    "pid",
+    "harness-session",
+    "failure",
+];
+
+/// Where the run's last member can have been born: when the caller saw the wrapper die (its
+/// reap or the moment contact was lost), else the newest write among the wrapper's own files.
+fn run_ended(dir: &Path, observed: Option<i64>) -> Option<i64> {
+    if observed.is_some() {
+        return observed;
+    }
+    WRAPPER_FILES
+        .iter()
+        .filter_map(|n| std::fs::metadata(dir.join(n)).ok()?.modified().ok())
         .filter_map(|m| Some(m.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64))
         .max()
 }
@@ -112,7 +126,13 @@ fn live(rows: &[Proc]) -> impl Iterator<Item = &Proc> {
 /// be attributed. The recorded child anchors the group to this run. When it is gone but members
 /// remain (the agent exited and left background tools in its group), the leaderless rule decides
 /// (N14).
-fn attribute(rows: &[Proc], child: &Child, start: i64, dir: &Path) -> Option<Option<String>> {
+fn attribute(
+    rows: &[Proc],
+    child: &Child,
+    start: i64,
+    dir: &Path,
+    observed: Option<i64>,
+) -> Option<Option<String>> {
     let in_window = |birth: i64| birth >= start - SLOP_S && birth <= child.at + SLOP_S;
     match live(rows).find(|p| p.pid == child.pid && p.pgid == child.pgid) {
         Some(anchor) => {
@@ -130,7 +150,7 @@ fn attribute(rows: &[Proc], child: &Child, start: i64, dir: &Path) -> Option<Opt
             rows,
             child.pgid,
             start,
-            run_ended(dir),
+            run_ended(dir, observed),
             crate::procs::boot_time(),
         )
         .then_some(None),
@@ -151,7 +171,7 @@ pub fn run_group_alive(dir: &Path, rows: &[Proc]) -> bool {
     if !live(rows).any(|p| p.pgid == child.pgid) {
         return false;
     }
-    run_start(dir).is_some_and(|start| attribute(rows, &child, start, dir).is_some())
+    run_start(dir).is_some_and(|start| attribute(rows, &child, start, dir, None).is_some())
 }
 
 /// `guard` is called before every signal; false aborts (the caller lost
@@ -168,6 +188,19 @@ pub fn stop_orphaned_run_with(
     grace: Duration,
     guard: &dyn Fn() -> bool,
     wrapper_reaped: bool,
+) -> Orphan {
+    stop_orphaned_run_seen(dir, grace, guard, wrapper_reaped, None)
+}
+
+/// [`stop_orphaned_run_with`] for a caller that saw the wrapper die: `observed_end` (unix
+/// seconds, the reap or the moment contact was lost) is the upper bound for the births of the
+/// members of a leaderless group. Without it the newest write of the wrapper's own files is.
+pub fn stop_orphaned_run_seen(
+    dir: &Path,
+    grace: Duration,
+    guard: &dyn Fn() -> bool,
+    wrapper_reaped: bool,
+    observed_end: Option<i64>,
 ) -> Orphan {
     let Some(wrapper) = crate::launch::read_pid(dir).filter(|&p| p > 1) else {
         return Orphan::Refused;
@@ -195,12 +228,12 @@ pub fn stop_orphaned_run_with(
     let Some(start) = run_start(dir) else {
         return Orphan::Refused;
     };
-    let Some(anchor_birth) = attribute(&rows, &child, start, dir) else {
+    let Some(anchor_birth) = attribute(&rows, &child, start, dir, observed_end) else {
         return Orphan::NotOurs;
     };
     let upper = anchor_birth
         .is_none()
-        .then(|| run_ended(dir).map(|e| e + SLOP_S))
+        .then(|| run_ended(dir, observed_end).map(|e| e + SLOP_S))
         .flatten();
     for (sig, wait) in [
         (Signal::SIGTERM, grace.min(Duration::from_secs(25))),

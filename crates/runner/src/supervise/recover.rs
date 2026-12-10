@@ -228,11 +228,12 @@ pub(super) fn task(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut
             let reaped = wrapper.is_some_and(|p| inner.reaper.ended(p).is_some());
             if facts.group_alive
                 && !matches!(
-                    pacer_exec::orphan::stop_orphaned_run_with(
+                    pacer_exec::orphan::stop_orphaned_run_seen(
                         &dir,
                         Duration::from_secs(5),
                         &|| true,
                         reaped || wrapper.is_none(),
+                        Some(ctx.now as i64),
                     ),
                     pacer_exec::orphan::Orphan::Settled | pacer_exec::orphan::Orphan::NotOurs
                 )

@@ -413,3 +413,43 @@ fn b2_a_stop_during_the_handshake_sends_no_turn_and_means_no_executor_ran() {
     drop(service);
     quiet(&sb);
 }
+
+/// R2-B1: a service SIGKILLed while its tracker holds the task's record lock leaves the lock
+/// file behind. The restarted service must take it over at once (the owner is dead), not wait
+/// out the two-minute age rule.
+#[test]
+fn v1_a_crash_while_holding_the_task_lock_does_not_stall_the_restart() {
+    let sb = setup(&[]);
+    let log = claude(&sb, &long_turn(4000));
+    let mut service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let dir = run_dir(&sb, &id);
+    assert!(
+        sb.wait_until(WAIT, || fs::read_to_string(dir.join("protocol.jsonl"))
+            .is_ok_and(|j| j.contains("\"user\""))),
+        "the turn was never sent"
+    );
+    crash(&mut service);
+    drop(service);
+    // What the dead tracker left: the lock file of its record, owned by a process that is gone.
+    let mut gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+    let pid = gone.id();
+    gone.wait().unwrap();
+    let lock = sb.pacer_home().join("orca").join(format!("task-{id}.lock"));
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    fs::write(&lock, format!("{pid}\tThu Jan  1 00:00:00 1970\n")).unwrap();
+    let began = std::time::Instant::now();
+    let service = sb.serve();
+    let done = |t: &Value| t["state"] == "done";
+    assert!(
+        sb.wait_until(Duration::from_secs(40), || done(&task(&sb, &service, &id))),
+        "the restart stalled on the dead holder's lock: {}\n{}",
+        task(&sb, &service, &id),
+        service_logs(&sb)
+    );
+    assert!(began.elapsed() < Duration::from_secs(40));
+    assert_eq!(starts(&log), 1);
+    no_lease(&sb);
+    drop(service);
+    quiet(&sb);
+}

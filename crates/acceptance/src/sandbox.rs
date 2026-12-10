@@ -695,6 +695,24 @@ impl Sandbox {
     }
 }
 
+/// Whether `pid` is alive, leads group `pgid` and started at `lstart` (`ps -o lstart=`).
+fn leader_is(pid: i64, pgid: i64, lstart: &str) -> bool {
+    let Ok(out) = Command::new("/bin/ps")
+        .args(["-o", "pgid=,lstart=", "-p", &pid.to_string()])
+        .output()
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut fields = text.split_whitespace();
+    let Some(group) = fields.next().and_then(|g| g.parse::<i64>().ok()) else {
+        return false;
+    };
+    let now = fields.collect::<Vec<_>>().join(" ");
+    let recorded = lstart.split_whitespace().collect::<Vec<_>>().join(" ");
+    group == pgid && !now.is_empty() && now == recorded
+}
+
 impl Sandbox {
     /// Attempt wrappers outlive the service that started them (they are their own session), so
     /// the groups above do not cover them. Kill every wrapper whose command names this sandbox
@@ -728,8 +746,17 @@ impl Sandbox {
                 let child = std::fs::read(attempt.path().join("child"))
                     .ok()
                     .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-                if let Some(pgid) = child.and_then(|c| c["pgid"].as_i64())
+                // A recorded group is signalled only while its leader is still the process the
+                // wrapper recorded: same pid, same group, same start time. A group that ended
+                // has its id free for anybody.
+                if let Some(child) = child
+                    && let (Some(pid), Some(pgid), Some(lstart)) = (
+                        child["pid"].as_i64(),
+                        child["pgid"].as_i64(),
+                        child["lstart"].as_str(),
+                    )
                     && pgid > 1
+                    && leader_is(pid, pgid, lstart)
                 {
                     groups.insert(pgid as i32);
                 }

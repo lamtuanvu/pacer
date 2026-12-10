@@ -85,9 +85,18 @@ impl Launch {
 /// Step 2 of the write-ahead order: create the run directory exclusively
 /// (0700) and write `launch.json` (0600). The socket path is chosen here, so
 /// an over-long path fails the launch before anything spawns.
-pub fn prepare(dir: &Path, mut launch: Launch) -> Result<Launch> {
+pub fn prepare(dir: &Path, launch: Launch) -> Result<Launch> {
+    prepare_in(dir, launch, &|k| std::env::var(k).ok())
+}
+
+/// [`prepare`] choosing the control socket's directory from `env` instead of the process's.
+pub fn prepare_in(
+    dir: &Path,
+    mut launch: Launch,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Launch> {
     launch.validate()?;
-    launch.socket = crate::runtime::socket_path(dir)?;
+    launch.socket = crate::runtime::socket_path_in(dir, env)?;
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent)?;
     }

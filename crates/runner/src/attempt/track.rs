@@ -106,6 +106,8 @@ pub(crate) fn run(
             start,
         );
     }
+    // Progress writes still queued land before anything below writes the outcome.
+    store::flush();
     // Whether the wrapper ended with a receipt or contact was lost (R44), the wrapper's process
     // and the agent's own group are both confirmed gone before the outcome is written and the
     // lease is freed, so a fallback never starts beside a running agent.
@@ -214,7 +216,7 @@ pub(crate) fn ensure_stopped(inner: &Inner, r: &Ready) -> bool {
 /// (R1-N1). With the wrapper gone, stop that group under R46's guard: only a group that provably
 /// belongs to this run is signalled. True when nothing of the run is left alive.
 pub(crate) fn stop_agent_group(inner: &Inner, dir: &Path, wrapper: i32) -> bool {
-    use pacer_exec::orphan::{Orphan, stop_orphaned_run_with};
+    use pacer_exec::orphan::{Orphan, stop_orphaned_run_seen};
     if !dir.join("child").exists() {
         // The gate never opened, or `child` was never written: no agent ran.
         return true;
@@ -222,7 +224,14 @@ pub(crate) fn stop_agent_group(inner: &Inner, dir: &Path, wrapper: i32) -> bool 
     let reaped = inner.reaper.ended(wrapper).is_some();
     // A group that is not ours is not this run's to stop and does not keep the run alive.
     matches!(
-        stop_orphaned_run_with(dir, Duration::from_secs(5), &|| true, reaped),
+        // The wrapper is gone by now: nothing of the run can have been born after this moment.
+        stop_orphaned_run_seen(
+            dir,
+            Duration::from_secs(5),
+            &|| true,
+            reaped,
+            Some(pacer_foundation::ctx::unix_now() as i64),
+        ),
         Orphan::Settled | Orphan::NotOurs
     )
 }
@@ -273,12 +282,13 @@ fn no_progress_after(inner: &Inner, ctx: &Ctx) -> Option<Duration> {
 /// `progress.phase` (FIX14) on the record, which `current_attempt` and the attention rules read.
 pub(crate) fn write_phase(inner: &Inner, r: &Ready, phase: &str, last_output: Option<f64>) {
     let now = pacer_foundation::ctx::unix_now();
-    store::update(&inner.home, &r.id, now, |t| {
+    let phase = phase.to_owned();
+    store::update_queued(&inner.home, &r.id, now, move |t| {
         if t["state"] != "running" {
             return;
         }
         let stalled_at = (phase == "stalled").then_some(now);
-        t["progress"] = json!({"phase": phase, "lastOutputAt": last_output,
+        t["progress"] = json!({"phase": phase.as_str(), "lastOutputAt": last_output,
             "lastChangeAt": null, "files": 0, "commits": 0, "logBytes": 0,
             "host": "local", "updatedAt": now, "stalledAt": stalled_at});
     });
@@ -392,10 +402,6 @@ fn fold(
             continue;
         }
         next_poll = Instant::now() + Duration::from_millis(500);
-        if let Some(since) = question_since {
-            seen.question_secs += since.elapsed().as_secs_f64();
-            question_since = Some(Instant::now());
-        }
         // FIX13 and FIX14: the phase is written when it changes, at most once a second. A task
         // waiting on a question is not stalled, whatever its silence.
         if live {
@@ -425,7 +431,11 @@ fn fold(
                 write_phase(inner, r, phase, last_output_at);
             }
         }
-        let deadline = Duration::from_secs_f64(r.timeout_s + seen.question_secs);
+        // Time spent waiting on a person does not count: the closed questions, plus the one
+        // still open, measured from when it was asked (the journal's time, so a restart keeps it).
+        let waiting =
+            seen.question_secs + question_since.map_or(0.0, |s| s.elapsed().as_secs_f64());
+        let deadline = Duration::from_secs_f64(r.timeout_s + waiting);
         let stop_requested = store::read(&inner.home, &r.id)
             .is_some_and(|t| t.get("stopPending").is_some_and(|v| !v.is_null()));
         let grace_over = done_at.is_some_and(|d| d.elapsed() > DONE_GRACE);
@@ -445,11 +455,18 @@ fn fold(
         if let Some(at) = stop_at {
             use nix::sys::signal::Signal;
             let waited = at.elapsed();
-            if waited > Duration::from_secs(15) && !termed {
+            // The same wrapper, still: a pid that was reused meanwhile is not signalled.
+            if waited > Duration::from_secs(15)
+                && !termed
+                && pacer_exec::procs::wrapper_alive(r.pid, &r.dir)
+            {
                 termed = true;
                 pacer_exec::procs::kill_tree(r.pid, Signal::SIGTERM);
             }
-            if waited > Duration::from_secs(20) && !killed {
+            if waited > Duration::from_secs(20)
+                && !killed
+                && pacer_exec::procs::wrapper_alive(r.pid, &r.dir)
+            {
                 killed = true;
                 pacer_exec::procs::kill_tree(r.pid, Signal::SIGKILL);
             }
@@ -498,10 +515,11 @@ pub(crate) fn handle(
         AgentEvent::SessionStarted { id, model, .. } => {
             seen.session = Some(id.clone());
             seen.model = model.clone();
-            store::update(&inner.home, &r.id, now, |t| {
+            let (id, model) = (id.clone(), model.clone());
+            store::update_queued(&inner.home, &r.id, now, move |t| {
                 t["harnessSession"] = json!(id);
                 t["pendingAttempt"]["harnessSession"] = json!(id);
-                if let Some(m) = model {
+                if let Some(m) = &model {
                     t["pendingAttempt"]["model"] = json!(m);
                 }
             });
@@ -514,7 +532,8 @@ pub(crate) fn handle(
             *question_since = Instant::now()
                 .checked_sub(ago)
                 .or_else(|| Some(Instant::now()));
-            store::update(&inner.home, &r.id, now, |t| {
+            let summary = summary.clone();
+            store::update_queued(&inner.home, &r.id, now, move |t| {
                 // Replaying keeps the first time the question was asked.
                 if t["question"]["text"] != json!(summary) {
                     t["question"] = json!({"text": summary, "at": line_at});
@@ -528,7 +547,7 @@ pub(crate) fn handle(
                 if let Some(since) = question_since.take() {
                     seen.question_secs += since.elapsed().saturating_sub(ago).as_secs_f64();
                 }
-                store::update(&inner.home, &r.id, now, |t| {
+                store::update_queued(&inner.home, &r.id, now, |t| {
                     if let Some(m) = t.as_object_mut() {
                         m.remove("question");
                     }
