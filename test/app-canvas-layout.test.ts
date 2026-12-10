@@ -1,6 +1,6 @@
 /** Canvas layout math: fitting, culling and placing incoming boards. */
 import { expect, test } from "bun:test";
-import { FIT_ZOOM_MIN, LABEL_ROOM_PHONE, phoneFit as phoneCamera, SECTION_LABEL_ROOM, spaceRows, fitToBoards, headerParts, HEADER_GAP, HEADER_INCOMING, HEADER_MARK, HEADER_STATUS, HEADER_TITLE_MIN, placeIncoming, sectionTitle, visibleBoards, ZOOM_MAX, ZOOM_MIN } from "../app/src/screens/canvas/canvas-layout";
+import { FIT_ZOOM_MIN, LABEL_ROOM_PHONE, PHONE_FIT_MIN, phoneFit as phoneCamera, phoneSideways, rowsOf as rowGroups, SECTION_LABEL_ROOM, spaceRows, fitToBoards, headerParts, HEADER_GAP, HEADER_INCOMING, HEADER_MARK, HEADER_STATUS, HEADER_TITLE_MIN, placeIncoming, sectionTitle, visibleBoards, ZOOM_MAX, ZOOM_MIN } from "../app/src/screens/canvas/canvas-layout";
 import type { BoardEntry } from "../src/canvas/schema";
 
 const board = (id: string, x: number, y: number, w = 400, h = 300): BoardEntry => ({ id, file: `${id}.html`, title: id, x, y, w, h, status: "draft" });
@@ -124,31 +124,78 @@ test("headerParts never shows an agent mark or Incoming pill on a base board, an
 
 const HEADER = 44;
 /** The fit a phone settles on: the same function CanvasPage calls. */
-function phoneFit<T extends { x: number; y: number; w: number; h: number }>(rects: T[], viewport: { w: number; h: number }) {
+function phoneFit<T extends { x: number; y: number; w: number; h: number }>(rects: T[], viewport: { w: number; h?: number }) {
   const c = phoneCamera(rects, viewport);
   return { c, laid: spaceRows(rects, c.zoom) };
 }
 const rowsOf = (n: number) => Array.from({ length: n }, (_, r) => [board(`r${r}a`, 0, r * 420, 640, 400), board(`r${r}b`, 720, r * 420, 640, 400)]).flat();
 
 for (const n of [2, 3, 4]) {
-  test(`phone fit with ${n} rows: no row's ${HEADER} px header overlaps the boards of the row above`, () => {
+  test(`phone fit with ${n} rows: the zoom is the widest row's, the rows' 44 px headers clear the row above, and the canvas runs on below the stage`, () => {
     const rects = rowsOf(n);
     const { c, laid } = phoneFit(rects, { w: 375, h: 380 });
     const k = c.zoom;
-    // Without spacing the gap between rows is a few screen pixels: the problem being fixed.
-    expect(20 * k).toBeLessThan(HEADER);
+    // The rows are 1360 px wide: 351 / 1360 = 0.2581, so the floor (30%) holds and the widest row pans sideways.
+    expect(k).toBe(PHONE_FIT_MIN);
     for (let r = 1; r < n; r++) {
       const above = laid.filter(b => b.id.startsWith(`r${r - 1}`)), here = laid.filter(b => b.id.startsWith(`r${r}`));
       const aboveBottom = Math.max(...above.map(b => (b.y + b.h) * k));
       for (const b of here) expect(b.y * k - HEADER).toBeGreaterThanOrEqual(aboveBottom - 1e-6);
-      // Boards of one row stay together.
       expect(new Set(here.map(b => b.y)).size).toBe(1);
     }
-    // The whole spaced canvas still fits the viewport (the fit accounted for the added room).
-    const bottom = Math.max(...laid.map(b => c.y + (b.y + b.h) * k));
-    expect(bottom).toBeLessThanOrEqual(380 + 1);
+    // Fit no longer squeezes the whole canvas into the height: from three rows on it runs below the stage.
+    if (n >= 3) expect(Math.max(...laid.map(b => c.y + (b.y + b.h) * k))).toBeGreaterThan(380);
   });
 }
+
+test("phone fit: the widest row fills the stage less 12 px gutters, from the left gutter, and the zoom is never above 4", () => {
+  // Rows of 1170 (desktop board) and 390 + 390 + 80 gap: the 1170 row is the widest.
+  const rects = [board("a", 0, 0, 1170, 780), board("b", 0, 900, 390, 800), board("c", 470, 900, 390, 800)];
+  const c = phoneCamera(rects, { w: 375 });
+  expect(c.zoom).toBeCloseTo(351 / 1170, 4);
+  expect(c.x).toBeCloseTo(12, 1);
+  // The widest row spans the stage less the gutters.
+  expect(1170 * c.zoom).toBeCloseTo(351, 0);
+  // A single narrow row does not shrink: 390 wide at 351 is 0.9.
+  expect(phoneCamera([board("p", 0, 0, 390, 800)], { w: 375 }).zoom).toBeCloseTo(351 / 390, 4);
+  expect(phoneCamera([board("t", 0, 0, 40, 40)], { w: 375 }).zoom).toBe(4);
+  // A row's width counts from its own first board, not from the canvas origin.
+  expect(phoneCamera([board("s", 5000, 0, 351, 500)], { w: 375 }).zoom).toBe(1);
+  expect(phoneCamera([], { w: 375 })).toEqual({ x: 0, y: 0, zoom: 1 });
+});
+
+test("phone fit: a single very wide row clamps at 30% and pans sideways", () => {
+  const row = [0, 1, 2, 3].map(i => board(`w${i}`, i * 1250, 0, 1170, 780));
+  const c = phoneCamera(row, { w: 375 });
+  expect(c.zoom).toBe(PHONE_FIT_MIN);
+  // The row is 4 * 1250 - 80 = 4920 wide: 1476 px at 30%, far past the stage.
+  expect(rowGroups(row).length).toBe(1);
+  const at = (x: number) => phoneSideways(row, { x, y: 0, zoom: c.zoom }, { w: 375, h: 292 });
+  const start = at(c.x)!;
+  expect(start).toMatchObject({ index: 1, count: 4, before: false, after: true });
+  expect(start.thumb.left).toBe(0);
+  expect(start.thumb.width).toBeCloseTo(375 / (4920 * 0.3), 3);
+  // Panned by 1.2 boards: board 2 is the one in the middle, the canvas goes on both ways.
+  const mid = at(c.x - 1250 * 0.3 * 1.2)!;
+  expect(mid).toMatchObject({ index: 2, before: true, after: true });
+  const end = at(375 - 4920 * 0.3 - 12)!;
+  expect(end).toMatchObject({ index: 4, before: true, after: false });
+  expect(end.thumb.left + end.thumb.width).toBeCloseTo(1, 3);
+});
+
+test("phone fit: nothing to scroll sideways when the canvas is inside the stage", () => {
+  const rows = rowsOf(3).filter(b => b.id.endsWith("a"));
+  const c = phoneCamera(rows, { w: 375 });
+  expect(phoneSideways(rows, { x: c.x, y: 0, zoom: c.zoom }, { w: 375, h: 292 })).toBeNull();
+  expect(phoneSideways([], { x: 0, y: 0, zoom: 1 }, { w: 375, h: 292 })).toBeNull();
+});
+
+test("desktop fit is unchanged: everything in view, centred, whatever the rows", () => {
+  const rects = rowsOf(3);
+  const c = fitToBoards(rects, { w: 1440, h: 800 });
+  expect(c.zoom).toBeLessThan(1);
+  for (const b of rects) { expect(c.x + b.x * c.zoom).toBeGreaterThanOrEqual(0); expect(c.x + (b.x + b.w) * c.zoom).toBeLessThanOrEqual(1440); expect(c.y + (b.y + b.h) * c.zoom).toBeLessThanOrEqual(800); }
+});
 
 test("phone row spacing at any zoom: the shortfall is made up in screen pixels, a roomy gap is left alone, one row is untouched", () => {
   const two = rowsOf(2);
@@ -186,4 +233,31 @@ test("phone: a row that starts a section gets the label room more, and the label
   const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
   const phone = css.slice(css.indexOf("Canvas on a phone (board CanvasPhone)"));
   expect(phone).toMatch(/\.cv-section__label \{ bottom: calc\(var\(--size-44\) \+ var\(--space-1\)\); \}/);
+});
+
+test("phone: a canvas panned off-centre that still fits the stage has no sideways state", () => {
+  const rows = [board("only", 0, 0, 1000, 600)];
+  expect(phoneSideways(rows, { x: -300, y: 0, zoom: 0.3 }, { w: 375, h: 292 })).toBeNull();
+});
+
+test("phone fit: rows that do not share a left edge fill the width by the whole canvas's extent", () => {
+  // Row 1: x 0..400. Row 2: x 500..1500. The canvas is 1500 wide, so the floor holds, and row 2 is the widest row.
+  const offset = [board("a", 0, 0, 400, 300), board("b", 500, 900, 1000, 600)];
+  expect(phoneCamera(offset, { w: 375 }).zoom).toBe(PHONE_FIT_MIN);
+  // Where the whole canvas fits at the zoom it chooses, nothing runs past the right edge: 351 / 1000 with row 2 at 500..1500 is not it, so use narrower rows.
+  const fits = [board("a", 0, 0, 100, 300), board("b", 200, 900, 400, 600)];
+  const c = phoneCamera(fits, { w: 375 });
+  expect(c.zoom).toBeCloseTo(351 / 600, 4);
+  expect(c.x + 600 * c.zoom).toBeCloseTo(375 - 12, 1);
+  expect(phoneSideways(fits, { x: c.x, y: c.y, zoom: c.zoom }, { w: 375, h: 292 })).toBeNull();
+});
+
+test("phone: the sideways state follows the row nearest the vertical middle of the stage, not the widest row", () => {
+  // A wide row (4 boards) on top, a one-board row below it, 1000 board px apart.
+  const rows = [...[0, 1, 2, 3].map(i => board(`w${i}`, i * 1250, 0, 1170, 780)), board("solo", 0, 1000, 390, 800)];
+  const k = 0.3, stage = { w: 375, h: 292 };
+  // Top row in view: it is the wide one.
+  expect(phoneSideways(rows, { x: 12, y: 60, zoom: k }, stage)).toMatchObject({ index: 1, count: 4, after: true });
+  // Scrolled down to the one-board row: it fits, so there is no sideways state at all.
+  expect(phoneSideways(rows, { x: 12, y: 60 - 1000 * k, zoom: k }, stage)).toBeNull();
 });

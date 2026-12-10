@@ -48,7 +48,10 @@ export function ViewMenu(p: ViewMenuProps) {
         <IconButton size="sm" variant="quiet" aria-label="Zoom out (−)" disabled={!p.zoom.canOut} onClick={p.zoom.onOut}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></IconButton>
         <span className="cv-zoom" aria-hidden="true">{p.zoom.pct}%</span>
         <IconButton size="sm" variant="quiet" aria-label="Zoom in (+)" disabled={!p.zoom.canIn} onClick={p.zoom.onIn}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></IconButton>
-        <Button size="sm" variant="quiet" aria-label="Fit all boards (0)" onClick={p.zoom.onFit}>Fit</Button>
+      </div>}
+      {p.zoom && <div className="cv-viewmenu__row cv-viewmenu__row--fit">
+        <Button size="sm" aria-label="Fit width (0)" onClick={p.zoom.onFit}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4" /></svg>Fit width</Button>
+        <span className="cv-cap">fills the screen with the widest row; never below 30%</span>
       </div>}
       {p.comment && <div className="cv-viewmenu__row cv-viewmenu__row--comment">
         <label className="cv-viewmenu__switch"><strong>Comment mode</strong><span className="cv-cap" aria-hidden="true">{p.comment.on ? "On" : "Off"}</span>

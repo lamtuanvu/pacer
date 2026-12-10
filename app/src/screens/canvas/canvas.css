@@ -408,3 +408,13 @@
   .pc-dialog--fill .cv-new__status { flex-basis: 100%; }
   .pc-dialog--fill .cv-enable__actions .pc-btn { flex: 1 1 0; width: auto; }
 }
+/* Fit on a phone (board CanvasPhoneFit): a row too wide for the stage pans sideways; fades, a position bar and a chip say so. */
+.cv-viewmenu__row--fit { align-items: flex-start; }
+.cv-viewmenu__row--fit > .cv-cap { flex: 1 1 0; min-width: 0; }
+.cv-fade { position: absolute; z-index: var(--layer-sticky); top: 0; bottom: 0; width: var(--size-36); pointer-events: none; }
+.cv-fade--right { right: 0; background: linear-gradient(90deg, transparent, var(--surface-lane)); }
+.cv-fade--left { left: 0; background: linear-gradient(270deg, transparent, var(--surface-lane)); }
+.cv-thumb { position: absolute; z-index: var(--layer-sticky); left: var(--space-3); right: var(--space-3); bottom: var(--size-6); height: var(--size-4); pointer-events: none; }
+.cv-thumb > span { position: absolute; top: 0; left: 0; width: 100%; transform-origin: 0 0; height: var(--size-4); border-radius: var(--radius-xs); background: var(--ink-muted); opacity: 0.7; }
+.cv-sideways > .pc-pill { box-shadow: var(--shadow-popover); }
+.cv-sideways { position: absolute; z-index: var(--layer-sticky); left: var(--space-3); bottom: var(--size-20); pointer-events: none; }

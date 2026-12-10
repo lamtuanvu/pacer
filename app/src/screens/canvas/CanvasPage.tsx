@@ -16,7 +16,7 @@ import { panBy, ZOOM_STEP, type BoardView } from "../runs/live-board-view";
 import type { BoardState } from "../../../../src/canvas/scan";
 import type { BoardStatus } from "../../../../src/canvas/schema";
 import type { ApiEvent } from "../../../../src/api/protocol";
-import { FIT_ZOOM_MIN, fitToBoards, LABEL_ROOM, LABEL_ROOM_PHONE, phoneFit, SECTION_LABEL_ROOM, spaceRows, ZOOM_MAX } from "./canvas-layout";
+import { FIT_ZOOM_MIN, fitToBoards, LABEL_ROOM, LABEL_ROOM_PHONE, phoneFit, phoneSideways, SECTION_LABEL_ROOM, spaceRows, ZOOM_MAX } from "./canvas-layout";
 import { boardKeyOf, CanvasStage, layoutBoards, sectionAnchors, type FailedSlot } from "./CanvasStage";
 import { previewOrigin } from "./BoardFrame";
 import { offerReports } from "./report";
@@ -280,12 +280,12 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   // A row that starts a section carries the section label above its header: on a phone it gets more room.
   const sectionTops = useMemo(() => new Set(sectionAnchors(laidBase, sections).map(a => a.y)), [laidBase, sections]);
   const startsSection = (b: { y: number }) => sectionTops.has(b.y);
-  const labelRoom = narrow ? LABEL_ROOM_PHONE + (sectionTops.size ? SECTION_LABEL_ROOM : 0) : LABEL_ROOM;
+  const labelRoom = narrow ? LABEL_ROOM_PHONE + (laidBase.length && sectionTops.has(Math.min(...laidBase.map(b => b.y))) ? SECTION_LABEL_ROOM : 0) : LABEL_ROOM;
   const fit = (s: { width: number; height: number }): BoardView => {
     const room = { w: s.width, h: s.height - labelRoom }, base = [...laidBase, ...slotsFor(laidBase)];
     if (!narrow) { const c = fitToBoards(base, room); return { x: c.x, y: c.y + labelRoom, k: c.zoom }; }
-    // On a phone the rows are spaced for their headers in screen pixels, which depend on the zoom the fit chooses.
-    const c = phoneFit(base, room, startsSection);
+    // On a phone the widest row fills the stage width (never below 30%); the rest is reached by scrolling down.
+    const c = phoneFit(base, { w: s.width });
     return { x: c.x, y: c.y + labelRoom, k: c.zoom };
   };
   const zoom = (v: BoardView, factor: number, cx: number, cy: number): BoardView => {
@@ -296,7 +296,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     return { x: round(cx - (cx - v.x) * ratio), y: round(cy - (cy - v.y) * ratio), k: Math.round(k * 10000) / 10000 };
   };
   // A drag that starts on a board pans once it moves; a click without movement still selects the board.
-  const pan = usePanZoom({ viewport: stageRef, fallback: FALLBACK_STAGE, fit, fitMessage: "All boards fitted to the window", zoom, deferDrag: t => !!t?.closest?.("[data-board]"), plainWheel: "pan",
+  const pan = usePanZoom({ viewport: stageRef, fallback: FALLBACK_STAGE, fit, fitMessage: narrow ? "Fitted to the width; scroll down for more rows" : "All boards fitted to the window", zoom, deferDrag: t => !!t?.closest?.("[data-board]"), plainWheel: "pan",
     skipDrag: t => !!t?.closest?.("[data-composer]") });
   // On a phone the rows of boards are spaced for their 44 px headers at the current zoom.
   const laidOut = useMemo(() => narrow ? spaceRows(laidBase, pan.view.k, startsSection) : laidBase, [laidBase, narrow, pan.view.k, sectionTops]);
@@ -442,6 +442,11 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const chooseTheme = (t: "light" | "dark") => { setTheme(t); if (projectId) saveTheme(projectId, t); };
 
   const pct = Math.round(pan.view.k * 100);
+  // On a phone a row too wide for the stage pans sideways: the next board peeks in, the edges fade and a chip says where it is.
+  const sideways = narrow && stageShown ? phoneSideways([...laidOut, ...slots], { x: pan.view.x, y: pan.view.y, zoom: pan.view.k }, { w: stageSize.width, h: stageSize.height }) : null;
+  // Said when the board in the middle changes, never while panning between the same two.
+  const [boardNote, setBoardNote] = useState("");
+  useEffect(() => { setBoardNote(sideways ? `Board ${sideways.index} of ${sideways.count}` : ""); }, [sideways?.index, sideways?.count, !!sideways]);
   const incoming = boards.filter(b => b.incoming).length;
   const incomingFromTasks = boards.every(b => !b.incoming || b.view.startsWith("task:"));
   const brokenViews = (state?.views ?? []).filter(v => v.view !== "base" && v.indexError);
@@ -542,6 +547,12 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   </section></div>;
   else body = <CanvasStage boards={laidOut} failed={slots} previewBase={state.preview_base} origin={origin} view={pan.view} viewport={stageSize} stageRef={stageRef} handlers={handlers}
     dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} theme={theme} reload={reload} comments={comments} findingFor={findingFor} buildFor={buildFor}>
+    {sideways && <>
+      {sideways.before && <div className="cv-fade cv-fade--left" aria-hidden="true" />}
+      {sideways.after && <div className="cv-fade cv-fade--right" aria-hidden="true" />}
+      <span className="cv-thumb" aria-hidden="true"><span style={{ transform: `translateX(${sideways.thumb.left * 100}%) scaleX(${sideways.thumb.width})` }} /></span>
+      <span className="cv-sideways"><Pill tone="neutral">Board {sideways.index} of {sideways.count} · scroll sideways</Pill></span>
+    </>}
     {comments.on && <p className="cv-mode"><strong>Comment mode</strong><span>{narrow ? "Tap an element." : <>Click an element, or press <Kbd size="sm">Enter</Kbd> on a focused board. <Kbd size="sm">Esc</Kbd> leaves.</>}</span></p>}
     {comments.composing && !narrow && <Composer comments={comments} stage={stageSize} narrow={false} />}
   </CanvasStage>;
@@ -566,6 +577,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     {message && !(statusShown && message === statusFail) && <Alert tone="warning" title="Not saved" compact>{message}</Alert>}
     <p className="sr-only" role="status" aria-live="polite">{said}</p>
     <p className="sr-only" role="status" aria-live="polite">{pan.announce}</p>
+    <p className="sr-only" role="status" aria-live="polite">{boardNote}</p>
     <p className="sr-only" role="status" aria-live="polite">{comments.announce}</p>
     {/* The sheet is outside the canvas, whose keys would otherwise take what is typed. */}
     {comments.composing && narrow && <Composer comments={comments} stage={stageSize} narrow />}

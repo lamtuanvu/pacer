@@ -46,13 +46,17 @@ const retriedAt = new Map<string, { at: number; n: number }>();
 export const retryWait = (n: number): number => Math.min(RETRY_MAX_S, RETRY_MIN_S * 2 ** Math.max(0, n - 1));
 const retriedKey = (ctx: Ctx, projectId: string) => `${ctx.pacerHome}\0${projectId}`;
 /** Per project: the pages seen at the last pass, and since when it has had none. */
-const pagesSeen = new Map<string, { pages: number; noneSince: number | null }>();
+const pagesSeen = new Map<string, { pages: number; noneSince: number | null; at: number }>();
+/** How many projects are remembered (tests). */
+export const pagesSeenCount = (): number => pagesSeen.size;
 /** Starts the doubling over for a project's contents when a page arrived since the last pass. */
 function noticeArrival(ctx: Ctx, projectId: string, pages: number, now: number): void {
   const key = retriedKey(ctx, projectId), seen = pagesSeen.get(key) ?? { pages: 0, noneSince: null };
   const arrived = pages > seen.pages && (seen.pages > 0 || seen.noneSince === null || now - seen.noneSince >= RETRY_MIN_S);
   if (arrived) for (const [stamp, r] of retriedAt) if (stamp.startsWith(`${key}\0`)) r.n = 0;
-  pagesSeen.set(key, { pages, noneSince: pages > 0 ? null : seen.pages > 0 || seen.noneSince === null ? now : seen.noneSince });
+  // A project nobody has looked at for longer than the longest wait (closed, removed, another home) is forgotten, so the map cannot grow without bound.
+  for (const [k, v] of pagesSeen) if (k !== key && now - v.at >= RETRY_MAX_S) pagesSeen.delete(k);
+  pagesSeen.set(key, { at: now, pages, noneSince: pages > 0 ? null : seen.pages > 0 || seen.noneSince === null ? now : seen.noneSince });
 }
 const nowS = (ctx: Ctx): number => (ctx.clock ?? (() => Math.floor(Date.now() / 1000)))();
 

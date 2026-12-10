@@ -50,3 +50,29 @@ test("the check scheduler creates no canvas table, and takes no write lock, in a
     expect(tables()).toEqual(before);
   } finally { scheduler.stop(); writer.exec("ROLLBACK"); writer.close(); }
 });
+
+test("the pages-seen memory forgets a project nobody has looked at for longer than the longest retry wait", async () => {
+  const { checkProject, pagesSeenCount, RETRY_MAX_S } = await import("../src/canvas/check-schedule");
+  const ctx = checkHome();
+  installChecker(ctx, "fx-check-p");
+  await enableChecker(ctx, "fx-check-p");
+  const open = async (name: string) => {
+    const root = join(realpathSync(tmpDir()), "design", name);
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, "canvas.json"), JSON.stringify({ v: 1, name, kind: "fx-kind", boards: [{ id: "a", file: "a.html", title: "A", x: 0, y: 0, w: 400, h: 300, status: "draft" }] }));
+    writeFileSync(join(root, "a.html"), "ok");
+    return ((await callOp(ctx, "canvas.project.open", { path: root }, { participant: "human" })) as ProjectState).project.id;
+  };
+  try {
+    const one = await open("one"), two = await open("two");
+    let t = 5_000_000;
+    const at = { ...ctx, clock: () => t } as typeof ctx;
+    const base = pagesSeenCount();
+    await checkProject(at, one);
+    await checkProject(at, two);
+    expect(pagesSeenCount()).toBe(base + 2);
+    t += RETRY_MAX_S + 1;
+    await checkProject(at, two);
+    expect(pagesSeenCount()).toBe(base + 1);
+  } finally { await shutdownPlugins(ctx); }
+}, 30_000);
