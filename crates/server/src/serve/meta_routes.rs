@@ -308,7 +308,7 @@ mod snapshot_tests {
             stub_core().await,
             "t",
         ));
-        let build = snapshot_build(core, 3, Some(cache));
+        let build = snapshot_build(core, Some(cache));
         let mut body = None;
         for _ in 0..40 {
             body = build().await;
@@ -354,7 +354,7 @@ mod snapshot_tests {
             stub_core().await,
             "t",
         ));
-        let build = snapshot_build(core, 3, Some(cache));
+        let build = snapshot_build(core, Some(cache));
         let mut body = None;
         for _ in 0..40 {
             body = build().await;

@@ -2400,6 +2400,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-ssh"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "nix 0.31.3",
+ "pacer-config",
+ "pacer-foundation",
+ "pacer-routing",
+ "regex",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "pacer-status"
 version = "0.0.0"
 dependencies = [

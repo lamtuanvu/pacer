@@ -1,0 +1,384 @@
+{
+ "target": "dev@box.example",
+ "control_path": "/cp/cm-%C",
+ "nonce": "0b6c0f3e-5a41-4f0e-9a64-6f0c1a2b3c4d",
+ "cases": {
+  "probe": {
+   "op": {
+    "kind": "probe"
+   },
+   "argv": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/cp/cm-%C",
+    "-o",
+    "ControlPersist=60",
+    "--",
+    "dev@box.example",
+    "bash -lc 'printf '\\''__PACER_BEGIN__\\n'\\''; printf '\\''glibc=%s\\n'\\'' \"$(getconf GNU_LIBC_VERSION 2>/dev/null | sed '\\''s/^glibc //'\\'')\"\nprintf '\\''os=%s\\n'\\'' \"$(uname -s)\"\nprintf '\\''arch=%s\\n'\\'' \"$(uname -m)\"\nprintf '\\''git=%s\\n'\\'' \"$(git --version)\"\nprintf '\\''codex=%s\\n'\\'' \"$(command -v codex || true)\"\nprintf '\\''claude=%s\\n'\\'' \"$(command -v claude || true)\"\nprintf '\\''setsid=%s\\n'\\'' \"$(command -v setsid || true)\"\nprintf '\\''script=%s\\n'\\'' \"$(script --version 2>/dev/null || true)\"\nprintf '\\''tail=%s\\n'\\'' \"$(command -v tail)\"\nprintf '\\''home=%s\\n'\\'' \"$HOME\"' pacer"
+   ]
+  },
+  "check_repo": {
+   "op": {
+    "kind": "check_repo",
+    "path": "/srv/it's $(x) `y`; a b"
+   },
+   "argv": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/cp/cm-%C",
+    "-o",
+    "ControlPersist=60",
+    "--",
+    "dev@box.example",
+    "bash -lc 'printf '\\''__PACER_BEGIN__\\n'\\''; path=\"$1\"; shift\ncase \"$path\" in '\\''~/'\\''*) path=\"$HOME/${path#??}\" ;; esac\ncase \"$1\" in\n  home) test -d \"$path\" ;;\n  clone) [ ! -e \"$path\" ] && [ ! -L \"$path\" ] || exit 1; git clone -- \"$2\" \"$path\" ;;\n  *)\n    if [ ! -d \"$path\" ]; then printf '\\''exists=0\\n'\\''; exit 0; fi\n    printf '\\''exists=1\\n'\\''\n    git -C \"$path\" rev-parse --show-toplevel >/dev/null 2>&1 || exit 0\n    printf '\\''git=1\\n'\\''\n    printf '\\''origin=%s\\n'\\'' \"$(git -C \"$path\" remote get-url origin 2>/dev/null)\"\n    printf '\\''name=%s\\n'\\'' \"$(git -C \"$path\" config --local user.name)\"\n    printf '\\''email=%s\\n'\\'' \"$(git -C \"$path\" config --local user.email)\"\n    ;;\nesac' pacer '/srv/it'\\''s $(x) `y`; a b' check"
+   ]
+  },
+  "check_home": {
+   "op": {
+    "kind": "check_home",
+    "path": "~/.codex-2"
+   },
+   "argv": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/cp/cm-%C",
+    "-o",
+    "ControlPersist=60",
+    "--",
+    "dev@box.example",
+    "bash -lc 'printf '\\''__PACER_BEGIN__\\n'\\''; path=\"$1\"; shift\ncase \"$path\" in '\\''~/'\\''*) path=\"$HOME/${path#??}\" ;; esac\ncase \"$1\" in\n  home) test -d \"$path\" ;;\n  clone) [ ! -e \"$path\" ] && [ ! -L \"$path\" ] || exit 1; git clone -- \"$2\" \"$path\" ;;\n  *)\n    if [ ! -d \"$path\" ]; then printf '\\''exists=0\\n'\\''; exit 0; fi\n    printf '\\''exists=1\\n'\\''\n    git -C \"$path\" rev-parse --show-toplevel >/dev/null 2>&1 || exit 0\n    printf '\\''git=1\\n'\\''\n    printf '\\''origin=%s\\n'\\'' \"$(git -C \"$path\" remote get-url origin 2>/dev/null)\"\n    printf '\\''name=%s\\n'\\'' \"$(git -C \"$path\" config --local user.name)\"\n    printf '\\''email=%s\\n'\\'' \"$(git -C \"$path\" config --local user.email)\"\n    ;;\nesac' pacer '~/.codex-2' home"
+   ]
+  },
+  "clone": {
+   "op": {
+    "kind": "clone",
+    "path": "~/code/r",
+    "url": "https://example.com/o/r.git"
+   },
+   "argv": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/cp/cm-%C",
+    "-o",
+    "ControlPersist=60",
+    "--",
+    "dev@box.example",
+    "bash -lc 'printf '\\''__PACER_BEGIN__\\n'\\''; ( path=\"$1\"; shift\ncase \"$path\" in '\\''~/'\\''*) path=\"$HOME/${path#??}\" ;; esac\ncase \"$1\" in\n  home) test -d \"$path\" ;;\n  clone) [ ! -e \"$path\" ] && [ ! -L \"$path\" ] || exit 1; git clone -- \"$2\" \"$path\" ;;\n  *)\n    if [ ! -d \"$path\" ]; then printf '\\''exists=0\\n'\\''; exit 0; fi\n    printf '\\''exists=1\\n'\\''\n    git -C \"$path\" rev-parse --show-toplevel >/dev/null 2>&1 || exit 0\n    printf '\\''git=1\\n'\\''\n    printf '\\''origin=%s\\n'\\'' \"$(git -C \"$path\" remote get-url origin 2>/dev/null)\"\n    printf '\\''name=%s\\n'\\'' \"$(git -C \"$path\" config --local user.name)\"\n    printf '\\''email=%s\\n'\\'' \"$(git -C \"$path\" config --local user.email)\"\n    ;;\nesac\n); pacer_result=$?; printf '\\''\\n__PACER_DONE__=0b6c0f3e-5a41-4f0e-9a64-6f0c1a2b3c4d\\n'\\''; exit \"$pacer_result\"' pacer '~/code/r' clone https://example.com/o/r.git"
+   ]
+  },
+  "identity": {
+   "op": {
+    "kind": "identity",
+    "path": "/srv/r",
+    "name": "A O'Neil",
+    "email": "a@example.com"
+   },
+   "argv": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/cp/cm-%C",
+    "-o",
+    "ControlPersist=60",
+    "--",
+    "dev@box.example",
+    "bash -lc 'printf '\\''__PACER_BEGIN__\\n'\\''; ( path=\"$1\"\ncase \"$path\" in '\\''~/'\\''*) path=\"$HOME/${path#??}\" ;; esac\ngit -C \"$path\" config --local user.name \"$2\" && git -C \"$path\" config --local user.email \"$3\"\n); pacer_result=$?; printf '\\''\\n__PACER_DONE__=0b6c0f3e-5a41-4f0e-9a64-6f0c1a2b3c4d\\n'\\''; exit \"$pacer_result\"' pacer /srv/r 'A O'\\''Neil' a@example.com"
+   ]
+  },
+  "clean": {
+   "op": {
+    "kind": "clean",
+    "worktree": "/w/x",
+    "run_dir": "/home/u/.pacer-remote/runs/t-20261211-010203-abcd",
+    "checkout": "~/code/r",
+    "task": "t-20261211-010203-abcd",
+    "delete_branch": "pacer/t-20261211-010203-abcd",
+    "force": false
+   },
+   "argv": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/cp/cm-%C",
+    "-o",
+    "ControlPersist=60",
+    "--",
+    "dev@box.example",
+    "bash -lc 'printf '\\''__PACER_BEGIN__\\n'\\''; ( worktree=\"$1\"; D=\"$2\"; checkout=\"$3\"; task=\"$4\"; delete_branch=\"$5\"\ncase \"$worktree\" in '\\''~/'\\''*) worktree=\"$HOME/${worktree#??}\" ;; esac\ncase \"$D\" in '\\''~/'\\''*) D=\"$HOME/${D#??}\" ;; esac\ncase \"$checkout\" in '\\''~/'\\''*) checkout=\"$HOME/${checkout#??}\" ;; esac\n# Resolve the task run directory before deleting anything; reject traversal and symlink escapes.\nremote_home=$(cd \"$HOME\" && pwd -P) || exit 1\nruns=$(cd \"$HOME/.pacer-remote/runs\" && pwd -P) || exit 1\nD=$(cd \"$(dirname \"$D\")\" && pwd -P) || exit 1\ncase \"$D\" in \"$remote_home/.pacer-remote/runs/\"*) ;; *) exit 1 ;; esac\n[ \"$(basename \"$D\")\" = \"$task\" ] && [ \"$D\" = \"$runs/$task\" ] || exit 1\ncd \"$checkout\" || exit 1\nif [ -d \"$worktree\" ]; then\n  if [ \"${6:-}\" = force ]; then\n    git worktree remove --force \"$worktree\" || exit 1\n  else\n    dirty=$(git -C \"$worktree\" status --porcelain) || exit 1\n    [ -z \"$dirty\" ] || { printf '\\''uncommitted changes; keeping remote worktree\\n'\\'' >&2; exit 1; }\n    git worktree remove \"$worktree\" || exit 1\n  fi\nfi\nrm -rf \"$D\" || exit 1\nif [ -n \"$delete_branch\" ] && git show-ref --verify --quiet \"refs/heads/$delete_branch\"; then\n  git branch -D \"$delete_branch\" || exit 1\nfi\n); pacer_result=$?; printf '\\''\\n__PACER_DONE__=0b6c0f3e-5a41-4f0e-9a64-6f0c1a2b3c4d\\n'\\''; exit \"$pacer_result\"' pacer /w/x /home/u/.pacer-remote/runs/t-20261211-010203-abcd '~/code/r' t-20261211-010203-abcd pacer/t-20261211-010203-abcd"
+   ]
+  },
+  "clean_force": {
+   "op": {
+    "kind": "clean",
+    "worktree": "/w/x",
+    "run_dir": "/home/u/.pacer-remote/runs/t-20261211-010203-abcd",
+    "checkout": "/c",
+    "task": "t-20261211-010203-abcd",
+    "delete_branch": "",
+    "force": true
+   },
+   "argv": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/cp/cm-%C",
+    "-o",
+    "ControlPersist=60",
+    "--",
+    "dev@box.example",
+    "bash -lc 'printf '\\''__PACER_BEGIN__\\n'\\''; ( worktree=\"$1\"; D=\"$2\"; checkout=\"$3\"; task=\"$4\"; delete_branch=\"$5\"\ncase \"$worktree\" in '\\''~/'\\''*) worktree=\"$HOME/${worktree#??}\" ;; esac\ncase \"$D\" in '\\''~/'\\''*) D=\"$HOME/${D#??}\" ;; esac\ncase \"$checkout\" in '\\''~/'\\''*) checkout=\"$HOME/${checkout#??}\" ;; esac\n# Resolve the task run directory before deleting anything; reject traversal and symlink escapes.\nremote_home=$(cd \"$HOME\" && pwd -P) || exit 1\nruns=$(cd \"$HOME/.pacer-remote/runs\" && pwd -P) || exit 1\nD=$(cd \"$(dirname \"$D\")\" && pwd -P) || exit 1\ncase \"$D\" in \"$remote_home/.pacer-remote/runs/\"*) ;; *) exit 1 ;; esac\n[ \"$(basename \"$D\")\" = \"$task\" ] && [ \"$D\" = \"$runs/$task\" ] || exit 1\ncd \"$checkout\" || exit 1\nif [ -d \"$worktree\" ]; then\n  if [ \"${6:-}\" = force ]; then\n    git worktree remove --force \"$worktree\" || exit 1\n  else\n    dirty=$(git -C \"$worktree\" status --porcelain) || exit 1\n    [ -z \"$dirty\" ] || { printf '\\''uncommitted changes; keeping remote worktree\\n'\\'' >&2; exit 1; }\n    git worktree remove \"$worktree\" || exit 1\n  fi\nfi\nrm -rf \"$D\" || exit 1\nif [ -n \"$delete_branch\" ] && git show-ref --verify --quiet \"refs/heads/$delete_branch\"; then\n  git branch -D \"$delete_branch\" || exit 1\nfi\n); pacer_result=$?; printf '\\''\\n__PACER_DONE__=0b6c0f3e-5a41-4f0e-9a64-6f0c1a2b3c4d\\n'\\''; exit \"$pacer_result\"' pacer /w/x /home/u/.pacer-remote/runs/t-20261211-010203-abcd /c t-20261211-010203-abcd '' force"
+   ]
+  },
+  "question": {
+   "op": {
+    "kind": "question",
+    "dir": "/w/x y"
+   },
+   "argv": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/cp/cm-%C",
+    "-o",
+    "ControlPersist=60",
+    "--",
+    "dev@box.example",
+    "bash -lc 'printf '\\''__PACER_BEGIN__\\n'\\''; file=\"$1/.pacer-question\"\n[ -f \"$file\" ] || exit 0\n[ \"$(wc -c < \"$file\")\" -le 4000 ] || { echo \"question exceeds 1000 characters\" >&2; exit 1; }\ncat \"$file\"' pacer '/w/x y'"
+   ]
+  },
+  "usage_none": {
+   "op": {
+    "kind": "usage"
+   },
+   "argv": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/cp/cm-%C",
+    "-o",
+    "ControlPersist=60",
+    "--",
+    "dev@box.example",
+    "bash -lc 'printf '\\''__PACER_BEGIN__\\n'\\''; home=\"${1:-$HOME/.codex}\"\ncase \"$home\" in '\\''~/'\\''*) home=\"$HOME/${home#??}\" ;; esac\n[ -d \"$home/sessions\" ] || exit 0\nwhile IFS= read -r -d '\\'''\\'' file; do\n  mtime=$(stat -c %Y \"$file\" 2>/dev/null) || mtime=$(stat -f %m \"$file\") || continue\n  printf '\\''%s %s\\n'\\'' \"$mtime\" \"$file\"\ndone < <(find \"$home/sessions\" -type f -name '\\''rollout-*.jsonl'\\'' -print0) |\nsort -rn | head -n 15 | while read -r mtime file; do\n  tail -c 4000000 \"$file\" | while IFS= read -r line; do\n    case \"$line\" in *'\\''\"rate_limits\"'\\''*) printf '\\''%s\\n'\\'' \"$line\";; esac\n  done || true\ndone' pacer"
+   ]
+  },
+  "usage_home": {
+   "op": {
+    "kind": "usage",
+    "home": "~/.codex"
+   },
+   "argv": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/cp/cm-%C",
+    "-o",
+    "ControlPersist=60",
+    "--",
+    "dev@box.example",
+    "bash -lc 'printf '\\''__PACER_BEGIN__\\n'\\''; home=\"${1:-$HOME/.codex}\"\ncase \"$home\" in '\\''~/'\\''*) home=\"$HOME/${home#??}\" ;; esac\n[ -d \"$home/sessions\" ] || exit 0\nwhile IFS= read -r -d '\\'''\\'' file; do\n  mtime=$(stat -c %Y \"$file\" 2>/dev/null) || mtime=$(stat -f %m \"$file\") || continue\n  printf '\\''%s %s\\n'\\'' \"$mtime\" \"$file\"\ndone < <(find \"$home/sessions\" -type f -name '\\''rollout-*.jsonl'\\'' -print0) |\nsort -rn | head -n 15 | while read -r mtime file; do\n  tail -c 4000000 \"$file\" | while IFS= read -r line; do\n    case \"$line\" in *'\\''\"rate_limits\"'\\''*) printf '\\''%s\\n'\\'' \"$line\";; esac\n  done || true\ndone' pacer '~/.codex'"
+   ]
+  },
+  "binary_check": {
+   "op": {
+    "kind": "binary_check",
+    "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "argv": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/cp/cm-%C",
+    "-o",
+    "ControlPersist=60",
+    "--",
+    "dev@box.example",
+    "bash -lc 'printf '\\''__PACER_BEGIN__\\n'\\''; hash=\"$1\"; action=\"$2\"\n[[ \"$hash\" =~ ^[a-f0-9]{64}$ ]] || exit 1\numask 077\ndir=\"$HOME/.pacer-remote/bin/$hash\"\nfile=\"$dir/pacer\"\nchecksum() { if command -v sha256sum >/dev/null; then sha256sum \"$1\"; else shasum -a 256 \"$1\"; fi; }\nif [ \"$action\" = check ]; then\n  [ -x \"$file\" ] && [ \"$(checksum \"$file\" | cut -d '\\'' '\\'' -f 1)\" = \"$hash\" ] || exit 1\nelse\n  mkdir -p \"$dir\" || exit 1\n  chmod 700 \"$HOME/.pacer-remote\" \"$HOME/.pacer-remote/bin\" \"$dir\" || exit 1\n  tmp=$(mktemp \"$dir/upload.XXXXXX\") || exit 1\n  trap '\\''rm -f \"$tmp\"'\\'' EXIT\n  # Decode portably on GNU and BSD hosts.\n  if base64 --help 2>&1 | grep -q -- --decode; then base64 --decode > \"$tmp\"; else base64 -D > \"$tmp\"; fi\n  [ \"$(checksum \"$tmp\" | cut -d '\\'' '\\'' -f 1)\" = \"$hash\" ] || { echo '\\''remote binary hash mismatch'\\'' >&2; exit 1; }\n  chmod 700 \"$tmp\" && mv -f \"$tmp\" \"$file\" || exit 1\nfi\nprintf '\\''%s\\n'\\'' \"$file\"' pacer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa check"
+   ]
+  },
+  "binary_upload": {
+   "op": {
+    "kind": "binary_upload",
+    "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "argv": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/cp/cm-%C",
+    "-o",
+    "ControlPersist=60",
+    "--",
+    "dev@box.example",
+    "bash -lc 'printf '\\''__PACER_BEGIN__\\n'\\''; ( hash=\"$1\"; action=\"$2\"\n[[ \"$hash\" =~ ^[a-f0-9]{64}$ ]] || exit 1\numask 077\ndir=\"$HOME/.pacer-remote/bin/$hash\"\nfile=\"$dir/pacer\"\nchecksum() { if command -v sha256sum >/dev/null; then sha256sum \"$1\"; else shasum -a 256 \"$1\"; fi; }\nif [ \"$action\" = check ]; then\n  [ -x \"$file\" ] && [ \"$(checksum \"$file\" | cut -d '\\'' '\\'' -f 1)\" = \"$hash\" ] || exit 1\nelse\n  mkdir -p \"$dir\" || exit 1\n  chmod 700 \"$HOME/.pacer-remote\" \"$HOME/.pacer-remote/bin\" \"$dir\" || exit 1\n  tmp=$(mktemp \"$dir/upload.XXXXXX\") || exit 1\n  trap '\\''rm -f \"$tmp\"'\\'' EXIT\n  # Decode portably on GNU and BSD hosts.\n  if base64 --help 2>&1 | grep -q -- --decode; then base64 --decode > \"$tmp\"; else base64 -D > \"$tmp\"; fi\n  [ \"$(checksum \"$tmp\" | cut -d '\\'' '\\'' -f 1)\" = \"$hash\" ] || { echo '\\''remote binary hash mismatch'\\'' >&2; exit 1; }\n  chmod 700 \"$tmp\" && mv -f \"$tmp\" \"$file\" || exit 1\nfi\nprintf '\\''%s\\n'\\'' \"$file\"\n); pacer_result=$?; printf '\\''\\n__PACER_DONE__=0b6c0f3e-5a41-4f0e-9a64-6f0c1a2b3c4d\\n'\\''; exit \"$pacer_result\"' pacer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa upload"
+   ]
+  },
+  "bundle_out": {
+   "op": {
+    "kind": "bundle_out",
+    "repo": "/srv/r",
+    "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "branch": "pacer/t-20261211-010203-abcd"
+   },
+   "argv": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/cp/cm-%C",
+    "-o",
+    "ControlPersist=60",
+    "--",
+    "dev@box.example",
+    "bash -lc 'printf '\\''__PACER_BEGIN__\\n'\\''; cd \"$1\" || exit 1\nbranch=\"$3\"\ncase \"$branch\" in pacer/*) ;; *) branch=\"pacer/$branch\" ;; esac\ngit bundle create - \"$2..$branch\"' pacer /srv/r bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb pacer/t-20261211-010203-abcd"
+   ]
+  },
+  "session_pipe": {
+   "op": {
+    "kind": "session_pipe",
+    "dir": "/home/u/.pacer-remote/runs/t-20261211-010203-abcd/2"
+   },
+   "argv": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=/cp/cm-%C",
+    "-o",
+    "ControlPersist=60",
+    "--",
+    "dev@box.example",
+    "bash -lc 'printf '\\''__PACER_BEGIN__\\n'\\''; # socket exec pipe: use the uploaded runtime, without extra host dependencies.\nD=\"$1\"\ncase \"$D\" in '\\''~/'\\''*) D=\"$HOME/${D#??}\" ;; esac\nbinary=$(cat \"$D/session.binary\") || exit 1\nif [ -f \"$D/session.sock.path\" ]; then path=$(cat \"$D/session.sock.path\"); else path=\"$D/session.sock\"; fi\nexec \"$binary\" _session \"socket:$path\"' pacer /home/u/.pacer-remote/runs/t-20261211-010203-abcd/2"
+   ]
+  }
+ }
+}
