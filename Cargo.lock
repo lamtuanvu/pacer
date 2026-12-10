@@ -2140,6 +2140,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-runtime"
+version = "0.0.0"
+dependencies = [
+ "nix 0.31.3",
+ "pacer-foundation",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "pacer-screen"
 version = "0.1.0"
 dependencies = [
@@ -2186,6 +2200,7 @@ dependencies = [
  "pacer-plugin-ops",
  "pacer-plugin-runtime",
  "pacer-read-model",
+ "pacer-runtime",
  "pacer-session-ops",
  "pacer-sessions",
  "pacer-status",

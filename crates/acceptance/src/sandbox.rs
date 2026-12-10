@@ -140,7 +140,9 @@ fn debug_dir() -> PathBuf {
 }
 
 /// The `pacer` under test: `PACER_ACCEPTANCE_PACER`, else `<target>/debug/pacer`, brought up to
-/// date once per process so a stale binary can never answer for the tree.
+/// date once per process so a stale binary can never answer for the tree. A `test-seams` harness
+/// builds `pacer` with its seams and runs a private copy (`pacer-test-seams`), so a concurrent
+/// plain build of the same target directory cannot swap the binary under a running suite.
 fn locate_pacer() -> PathBuf {
     static BUILT: std::sync::Once = std::sync::Once::new();
     if let Some(path) = std::env::var_os("PACER_ACCEPTANCE_PACER") {
@@ -154,14 +156,29 @@ fn locate_pacer() -> PathBuf {
                 build.env_remove(key);
             }
         }
+        build.args(["build", "-p", "pacer"]);
+        #[cfg(feature = "test-seams")]
+        build.args(["--features", "test-seams"]);
         let status = build
-            .args(["build", "-p", "pacer"])
             .status()
             .unwrap_or_else(|e| panic!("cannot run cargo build -p pacer: {e}"));
         assert!(status.success(), "cargo build -p pacer failed");
+        // Copy, then rename over the old copy: a process still running the old one keeps it.
+        #[cfg(feature = "test-seams")]
+        {
+            let partial = debug_dir().join(format!("{PACER_BIN}.{}.tmp", std::process::id()));
+            std::fs::copy(debug_dir().join("pacer"), &partial)
+                .and_then(|_| std::fs::rename(&partial, debug_dir().join(PACER_BIN)))
+                .unwrap_or_else(|e| panic!("cannot copy the seam build: {e}"));
+        }
     });
-    guarded(&debug_dir().join("pacer"))
+    guarded(&debug_dir().join(PACER_BIN))
 }
+
+#[cfg(feature = "test-seams")]
+const PACER_BIN: &str = "pacer-test-seams";
+#[cfg(not(feature = "test-seams"))]
+const PACER_BIN: &str = "pacer";
 
 /// Refuses a binary override that resolves into the real install or outside this build tree.
 fn guarded(path: &Path) -> PathBuf {
