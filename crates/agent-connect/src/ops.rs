@@ -51,6 +51,10 @@ pub trait Targets: Send + Sync {
     fn sources(&self, _ctx: &Ctx) -> Vec<PathBuf> {
         vec![]
     }
+    /// Whether a root must never be trusted: credential stores and pacer's own state.
+    fn private(&self, _ctx: &Ctx, _path: &Path) -> bool {
+        false
+    }
     /// The skills of enabled plugins; `None` when they cannot be collected (nothing is written
     /// or removed).
     fn skills(&self, _ctx: &Ctx) -> Option<SkillList> {
@@ -115,15 +119,6 @@ impl Registry {
         Self { planners, targets }
     }
 
-    /// The planners compiled into this crate for its own tests; the real four live in
-    /// `pacer-planners`.
-    pub fn builtin() -> Self {
-        #[cfg(test)]
-        return Self::new(vec![Arc::new(crate::reference::ReferencePlanner)]);
-        #[cfg(not(test))]
-        Self::new(vec![])
-    }
-
     pub fn find(&self, agent: &str) -> Option<Arc<dyn Planner>> {
         self.planners.iter().find(|p| p.agent() == agent).cloned()
     }
@@ -133,12 +128,14 @@ impl Registry {
     }
 }
 
-/// A root an environment variable or a strategy supplies: absolute, no `..`, and neither `/`
-/// nor the home folder itself, which would put every file in reach of an undo.
-pub fn acceptable_root(path: &Path, home: &Path) -> bool {
+/// A root an environment variable or a strategy supplies: absolute, no `..`, and not `/`, the
+/// home folder, an ancestor of the home folder or of the data home, which would put every file in
+/// reach of an undo.
+pub fn acceptable_root(path: &Path, home: &Path, pacer_home: &Path) -> bool {
     path.is_absolute()
         && path.parent().is_some()
-        && path != home
+        && !home.starts_with(path)
+        && !pacer_home.starts_with(path)
         && !path
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
@@ -150,11 +147,10 @@ pub fn trusted_roots(ctx: &Ctx, targets: &dyn Targets) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = ["claude-code", "codex", "cursor", "opencode"]
         .iter()
         .map(|a| default_folder(ctx, a))
+        .chain(env_path(ctx, "CODEX_HOME"))
+        .chain(targets.roots(ctx))
+        .filter(|p| acceptable_root(p, &ctx.home, &ctx.pacer_home) && !targets.private(ctx, p))
         .collect();
-    let supplied = env_path(ctx, "CODEX_HOME")
-        .into_iter()
-        .chain(targets.roots(ctx));
-    roots.extend(supplied.filter(|p| acceptable_root(p, &ctx.home)));
     roots.sort();
     roots.dedup();
     roots
@@ -183,11 +179,16 @@ fn pacer_argv(ctx: &Ctx) -> Result<Vec<String>, CoreError> {
     }
     let exe = std::env::current_exe().map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
     let argv = vec![exe.to_string_lossy().into_owned()];
-    if argv.iter().any(|a| a.contains("/.worktrees/")) {
+    if argv.iter().any(|a| {
+        a.contains("/.worktrees/")
+            || a.contains("/pacer-cargo-target/")
+            || a.contains("/target/debug/")
+            || a.contains("/target/release/")
+    }) {
         return Err(CoreError::new(
             Code::Internal,
             format!(
-                "Refusing to install transient worktree command {}; set PACER_BIN to a stable pacer executable.",
+                "Refusing to install transient worktree or build output command {}; set PACER_BIN to a stable pacer executable.",
                 shell_command(&argv)
             ),
         ));
@@ -213,6 +214,11 @@ pub fn plan_env(
     };
     let text = |p: &PathBuf| p.to_string_lossy().into_owned();
     Ok(PlanEnv {
+        process_env: ctx
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
         home: text(&ctx.home),
         binary,
         skills,

@@ -72,11 +72,16 @@ impl AgentEffects for HttpEffects {
 }
 
 /// The native effects for a request whose agent has a compiled-in planner; `None` leaves the
-/// request with the core.
+/// request with the core. Only where Rust owns the agent ops (core off, or a seam build): until
+/// S4.5 the core-on service leaves the install state to the TypeScript core, because the engine's
+/// guard refuses the real data home (test `the_engine_guard_refuses_the_real_data_home...` in pacer-agent-connect).
 pub(crate) fn native_effects(
     ctx: &Ctx,
     params: &Value,
 ) -> Option<pacer_agent_connect::ops::NativeEffects> {
+    if !(pacer_foundation::core_off::is_off() || cfg!(feature = "test-seams")) {
+        return None;
+    }
     let agent = params.get("agent").and_then(Value::as_str)?;
     pacer_planners::has_planner(agent).then(|| pacer_agent_connect::ops::NativeEffects {
         ctx: ctx.clone(),

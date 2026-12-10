@@ -15,8 +15,9 @@ use pacer_foundation::api::{Code, CoreError};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
+/// A planner failure: the TypeScript host reports these as `plugin_unavailable`.
 fn conflict(message: String) -> CoreError {
-    CoreError::new(Code::Conflict, message)
+    CoreError::new(Code::PluginUnavailable, message)
 }
 
 /// `~/x` and `$HOME/x` become absolute; anything with white space, or not absolute, is not a
@@ -448,7 +449,7 @@ pub fn plan(plan: &mut Plan) -> Result<(), CoreError> {
 }
 
 /// `plannerPrivatePath`: credential stores and pacer's own state are never installation sources.
-fn private_path(home: &str, pacer_home: &Path, path: &Path) -> bool {
+pub fn private_path(home: &str, pacer_home: &Path, path: &Path) -> bool {
     let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let fold = |p: &Path| p.to_string_lossy().to_lowercase();
     let home_path = Path::new(home);

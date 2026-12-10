@@ -33,6 +33,8 @@ pub struct PlanSkill {
 
 #[derive(Clone, Debug, Default)]
 pub struct PlanEnv {
+    /// The environment agent commands start with (the context's, not the process's).
+    pub process_env: BTreeMap<String, String>,
     /// The user's home, for `~` in a status line command and for default folders.
     pub home: String,
     /// The agent CLI the planner runs (`claude`), looked up before planning; `None` when absent
@@ -129,8 +131,9 @@ pub struct Plan<'a> {
     command_undos: Vec<Vec<String>>,
 }
 
+/// A planner failure: the TypeScript host reports these as `plugin_unavailable`.
 fn fail(message: String) -> CoreError {
-    CoreError::new(Code::Conflict, message)
+    CoreError::new(Code::PluginUnavailable, message)
 }
 
 fn unsafe_file(e: &CoreError) -> bool {
@@ -506,9 +509,13 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// The service's environment plus the account's config variable, as the TS host did.
+    /// The request context's environment with its HOME, plus the account's config variable. The
+    /// process environment is never consulted, so a context built over a temp home stays there.
     fn command_env(&self) -> BTreeMap<String, String> {
-        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut env: BTreeMap<String, String> = self.env.process_env.clone();
+        if !self.env.home.is_empty() {
+            env.insert("HOME".into(), self.env.home.clone());
+        }
         env.extend(self.env.config_env.clone().unwrap_or_default());
         env
     }

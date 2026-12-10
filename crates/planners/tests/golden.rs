@@ -199,8 +199,21 @@ fn calls(sb: &Sandbox) -> Vec<String> {
         .collect()
 }
 
-fn effect(ctx: &Ctx, registry: &Registry, kind: &str, params: Value) -> Result<Value, String> {
-    run_effect(ctx, registry, &json!({"kind": kind, "params": params})).map_err(|e| e.message)
+fn code_name(code: pacer_foundation::api::Code) -> String {
+    serde_json::to_value(code)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+fn effect(
+    ctx: &Ctx,
+    registry: &Registry,
+    kind: &str,
+    params: Value,
+) -> Result<Value, (String, String)> {
+    run_effect(ctx, registry, &json!({"kind": kind, "params": params}))
+        .map_err(|e| (code_name(e.code), e.message))
 }
 
 fn run_step(
@@ -209,9 +222,9 @@ fn run_step(
     registry: &Registry,
     agent: &str,
     step: &Value,
-) -> (Value, Option<String>) {
+) -> (Value, Option<(String, String)>) {
     let op = step["op"].as_str().expect("op");
-    let result: Result<Value, String> = match op {
+    let result: Result<Value, (String, String)> = match op {
         "preview" => effect(ctx, registry, "preview", json!({"agent": agent})).map(|p| {
             let mut out = json!({
                 "agent": p["agent"], "files": p["files"], "changes": p["changes"], "undo": p["undo"],
@@ -253,7 +266,7 @@ fn run_step(
             engine
                 .connect(&*planner, env, true, None)
                 .map(|o| json!({"installed": o.installed, "notes": o.notes}))
-                .map_err(|e| e.message)
+                .map_err(|e| (code_name(e.code), e.message))
         }
         "undo" => {
             let doc: Value = serde_json::from_str(
@@ -310,12 +323,18 @@ fn every_recorded_run_replays_byte_for_byte() {
         {
             let (result, error) = run_step(&sb, &ctx, &registry, &agent, &step["step"]);
             let at = format!("{name} step {i} {}", step["step"]);
-            let want_error = step
-                .get("error")
-                .map(|e| e["message"].as_str().unwrap_or_default());
+            let want_error = step.get("error").map(|e| {
+                (
+                    e["code"].as_str().unwrap_or_default(),
+                    e["message"].as_str().unwrap_or_default(),
+                )
+            });
             match (&error, want_error) {
                 (None, None) => {}
-                (Some(got), Some(want)) => {
+                (Some((got_code, got)), Some((want_code, want))) => {
+                    if got_code != want_code {
+                        failures.push(format!("{at}: error code {got_code} != {want_code}"));
+                    }
                     let got = stamp(&got.replace(&home, "$HOME"));
                     // The parser's own words may differ after the path; the path and the verb must not.
                     let head = |s: &str| s.split(": ").next().unwrap_or_default().to_string();

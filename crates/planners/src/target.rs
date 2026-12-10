@@ -8,7 +8,10 @@ use pacer_foundation::{
     api::{Code, CoreError},
 };
 use serde_json::Value;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 /// `allowedPair`: the account kind an agent can use.
 fn allowed_pair(agent: &str, kind: &str) -> bool {
@@ -102,10 +105,28 @@ impl Targets for StrategyTargets {
 
     fn sources(&self, ctx: &Ctx) -> Vec<PathBuf> {
         let home = ctx.home.to_string_lossy();
-        let folder = pacer_agent_connect::ops::default_folder(ctx, "claude-code");
-        claude::statusline_source(&home, &ctx.pacer_home, &folder.to_string_lossy())
+        let mut folders = vec![pacer_agent_connect::ops::default_folder(ctx, "claude-code")];
+        if let Some(strategy) = Self::strategy(ctx) {
+            let accounts = strategy.value().get("accounts").and_then(Value::as_object);
+            for (_, account) in accounts.into_iter().flatten() {
+                if account.get("kind").and_then(Value::as_str) == Some("claude")
+                    && let Some(folder) = pacer_account_ops::account_folder(ctx, account)
+                {
+                    folders.push(folder);
+                }
+            }
+        }
+        let mut out: Vec<PathBuf> = folders
+            .iter()
+            .filter_map(|f| claude::statusline_source(&home, &ctx.pacer_home, &f.to_string_lossy()))
             .map(PathBuf::from)
-            .into_iter()
-            .collect()
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn private(&self, ctx: &Ctx, path: &Path) -> bool {
+        claude::private_path(&ctx.home.to_string_lossy(), &ctx.pacer_home, path)
     }
 }

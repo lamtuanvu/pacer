@@ -24,9 +24,6 @@ pub mod snapshots;
 pub mod undo;
 
 #[cfg(test)]
-pub mod reference;
-
-#[cfg(test)]
 mod tests;
 
 use pacer_foundation::api::{Code, CoreError};
