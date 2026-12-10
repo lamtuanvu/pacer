@@ -18,16 +18,16 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 
 | Bucket | Code files | Tests | Support | Code lines |
 | --- | ---: | ---: | ---: | ---: |
-| `binary-e2e` | 19 | 16 | 3 | 4916 |
-| `src-unit` | 1103 | 1007 | 96 | 183873 |
-| `kept` | 398 | 284 | 114 | 43682 |
-| `parity` | 162 | 149 | 13 | 33614 |
+| `binary-e2e` | 20 | 17 | 3 | 5025 |
+| `src-unit` | 1100 | 1003 | 97 | 183207 |
+| `kept` | 399 | 285 | 114 | 43854 |
+| `parity` | 160 | 147 | 13 | 33277 |
 | `plugin` | 49 | 42 | 7 | 10237 |
-| **Total** | 1731 | 1498 | 233 | 276322 |
+| **Total** | 1728 | 1494 | 234 | 275600 |
 
-Data files: 310 in 62 groups. 4 groups have no referencing file; 6 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
+Data files: 332 in 63 groups. 4 groups have no referencing file; 6 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
-Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
+Code files that reach `src/` transitively: 1373, of which 80 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
 
 ## Code files
 
@@ -50,7 +50,6 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/api-client.test.ts` | test | `src-unit` | src | 70 | 5 | yes | api |
 | `test/api-desktop-reconciliation.test.ts` | test | `src-unit` | src | 58 | 7 | yes | api |
 | `test/api-desktop-update.test.ts` | test | `src-unit` | src | 991 | 20 | yes | api |
-| `test/api-discovery.test.ts` | test | `src-unit` | src | 41 | 2 | yes | api |
 | `test/api-events.test.ts` | test | `src-unit` | src | 137 | 20 | yes | api |
 | `test/api-http.test.ts` | test | `src-unit` | src | 361 | 13 | yes | api |
 | `test/api-log-follow.test.ts` | test | `src-unit` | src | 64 | 2 | yes | api |
@@ -549,12 +548,10 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/desktop-update-verification-cache.test.ts` | test | `src-unit` | src | 28 | 1 | yes | desktop |
 | `test/desktop-validation-ipc.test.ts` | test | `kept` | none | 11 | 0 | no | desktop |
 | `test/direct.test.ts` | test | `binary-e2e` | e2e | 275 | 11 | yes | direct |
-| `test/discovery-attention.test.ts` | test | `src-unit` | src | 95 | 6 | yes | discovery |
-| `test/discovery-cli.test.ts` | test | `src-unit` | src | 137 | 11 | yes | discovery |
-| `test/discovery-network.test.ts` | test | `src-unit` | src | 287 | 2 | yes | discovery |
-| `test/discovery-ops.test.ts` | test | `src-unit` | src | 242 | 16 | yes | discovery |
-| `test/discovery-radio.test.ts` | test | `src-unit` | src | 325 | 9 | yes | discovery |
-| `test/discovery-state.test.ts` | test | `src-unit` | src | 97 | 2 | yes | discovery |
+| `test/discovery-attention.test.ts` | test | `src-unit` | src | 99 | 6 | yes | discovery |
+| `test/discovery-cli.test.ts` | test | `src-unit` | src | 121 | 3 | yes | discovery |
+| `test/discovery-off-harness.test.ts` | test | `binary-e2e` | e2e | 109 | 0 | no | discovery |
+| `test/discovery-state.test.ts` | test | `src-unit` | src | 82 | 1 | yes | discovery |
 | `test/dismiss-store-parity.test.ts` | test | `parity` | parity | 36 | 1 | yes | dismiss |
 | `test/dispatch-actual-model.test.ts` | test | `src-unit` | src | 7 | 1 | yes | dispatch |
 | `test/dispatch-api.test.ts` | test | `src-unit` | src | 130 | 9 | yes | dispatch |
@@ -934,6 +931,7 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/live-harness.test.ts` | test | `src-unit` | src | 1040 | 11 | yes | live |
 | `test/live-integrations.test.ts` | test | `kept` | none | 30 | 0 | yes | live |
 | `test/live-keychain.test.ts` | test | `src-unit` | src | 81 | 4 | yes | live |
+| `test/live-no-src.test.ts` | test | `kept` | none | 172 | 0 | no | live |
 | `test/live-ota-adoption-outcome.test.ts` | test | `kept` | none | 41 | 0 | no | live |
 | `test/live-ota-baseline-request-stages.test.ts` | test | `src-unit` | src | 146 | 1 | yes | live |
 | `test/live-ota-build.test.ts` | test | `kept` | none | 203 | 0 | yes | live |
@@ -947,7 +945,7 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/live-ota-exercise-record.test.ts` | test | `kept` | none | 94 | 0 | no | live |
 | `test/live-ota-layout-cli.test.ts` | test | `kept` | none | 26 | 0 | no | live |
 | `test/live-ota-lock.test.ts` | test | `kept` | none | 31 | 0 | yes | live |
-| `test/live-ota-native.test.ts` | test | `src-unit` | src | 66 | 1 | yes | live |
+| `test/live-ota-native.test.ts` | test | `src-unit` | src | 68 | 1 | yes | live |
 | `test/live-ota-outcome.test.ts` | test | `kept` | none | 36 | 0 | no | live |
 | `test/live-ota-paired-build.test.ts` | test | `kept` | none | 65 | 0 | yes | live |
 | `test/live-ota-paired-proof.test.ts` | test | `kept` | none | 49 | 0 | no | live |
@@ -960,7 +958,7 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/live-plugin-remove.test.ts` | test | `src-unit` | src | 106 | 1 | yes | live |
 | `test/live-process-cleanup.test.ts` | test | `src-unit` | src | 278 | 1 | yes | live |
 | `test/live-proxy-trace.test.ts` | test | `kept` | none | 101 | 0 | no | live |
-| `test/live-repair.test.ts` | test | `src-unit` | src | 84 | 3 | yes | live |
+| `test/live-repair.test.ts` | test | `src-unit` | src | 94 | 3 | yes | live |
 | `test/live-session-stream-fault.test.ts` | test | `kept` | none | 82 | 0 | yes | live |
 | `test/live-settings.test.ts` | test | `kept` | none | 62 | 0 | yes | live |
 | `test/live-terminal-guard.test.ts` | test | `kept` | none | 30 | 0 | yes | live |
@@ -1019,7 +1017,6 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/native-config-ops.test.ts` | test | `src-unit` | src | 394 | 3 | yes | native |
 | `test/native-config-set-parity.test.ts` | test | `parity` | parity | 156 | 0 | yes | native |
 | `test/native-desktop-capture-update-parity.test.ts` | test | `parity` | parity | 240 | 6 | yes | native |
-| `test/native-discovery-desktop-parity.test.ts` | test | `parity` | parity | 155 | 2 | yes | native |
 | `test/native-dispatch-dependencies-parity.test.ts` | test | `parity` | parity | 177 | 4 | yes | native |
 | `test/native-dispatch-enforcement-parity.test.ts` | test | `parity` | parity | 178 | 0 | yes | native |
 | `test/native-dispatch-lifecycle-effects.test.ts` | test | `parity` | parity | 104 | 3 | yes | native |
@@ -1061,7 +1058,6 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/native-runner-check-forwarding.test.ts` | test | `parity` | parity | 132 | 3 | yes | native |
 | `test/native-runner-check-parity.test.ts` | test | `parity` | parity | 63 | 2 | yes | native |
 | `test/native-runner-check-stdio.test.ts` | test | `parity` | parity | 82 | 0 | no | native |
-| `test/native-runner-discovery-attention-parity.test.ts` | test | `parity` | parity | 182 | 8 | yes | native |
 | `test/native-runner-models-ops-parity.test.ts` | test | `parity` | parity | 465 | 0 | no | native |
 | `test/native-runner-models-parity.test.ts` | test | `parity` | parity | 219 | 0 | no | native |
 | `test/native-scoped-stdio-parity.test.ts` | test | `parity` | parity | 97 | 7 | yes | native |
@@ -1116,6 +1112,7 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/placement.test.ts` | test | `src-unit` | src | 46 | 6 | yes | placement |
 | `test/planner-command-fixtures.ts` | support | `src-unit` | src | 49 | 2 | yes | planner |
 | `test/planner-detect-fixtures.ts` | support | `src-unit` | src | 64 | 2 | yes | planner |
+| `test/planner-goldens.ts` | support | `src-unit` | src | 323 | 4 | yes | planner |
 | `test/planner-tier-fallback.test.ts` | test | `src-unit` | src | 208 | 17 | yes | planner |
 | `test/planner-undo.test.ts` | test | `src-unit` | src | 340 | 6 | yes | planner |
 | `test/plugin-canvas-check-consent.test.ts` | test | `src-unit` | src | 62 | 5 | yes | plugin |
@@ -1255,7 +1252,7 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/plugins-observations-negative.test.ts` | test | `src-unit` | src | 77 | 4 | yes | plugins |
 | `test/plugins-ops.test.ts` | test | `src-unit` | src | 50 | 3 | yes | plugins |
 | `test/plugins-owner-deadline.test.ts` | test | `src-unit` | src | 46 | 4 | yes | plugins |
-| `test/plugins-pairing.test.ts` | test | `src-unit` | src | 112 | 10 | yes | plugins |
+| `test/plugins-pairing.test.ts` | test | `src-unit` | src | 30 | 1 | yes | plugins |
 | `test/plugins-planner-batch-regressions.test.ts` | test | `src-unit` | src | 410 | 17 | yes | plugins |
 | `test/plugins-planner-cutover.test.ts` | test | `src-unit` | src | 130 | 5 | yes | plugins |
 | `test/plugins-planner-install.test.ts` | test | `src-unit` | src | 450 | 4 | yes | plugins |
@@ -1397,7 +1394,7 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/runner.test.ts` | test | `src-unit` | src | 741 | 22 | yes | runner |
 | `test/runners-config-model.test.ts` | test | `src-unit` | src | 114 | 3 | yes | runners |
 | `test/runners-config.test.ts` | test | `src-unit` | src | 60 | 4 | yes | runners |
-| `test/scripts-no-src-imports.test.ts` | test | `src-unit` | src | 59 | 6 | yes | scripts |
+| `test/scripts-no-src-imports.test.ts` | test | `src-unit` | src | 62 | 6 | yes | scripts |
 | `test/self-signing-cert.test.ts` | test | `kept` | none | 27 | 0 | yes | self |
 | `test/send-cli.test.ts` | test | `src-unit` | src | 51 | 2 | yes | send |
 | `test/send.test.ts` | test | `src-unit` | src | 372 | 14 | yes | send |
@@ -1810,6 +1807,7 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/fixtures/owning-call-methods.json` | 1 | `src-unit` |
 | `test/fixtures/p6e` | 1 | `parity` |
 | `test/fixtures/parity-basic` | 2 | `parity` |
+| `test/fixtures/planners` | 22 | `src-unit` |
 | `test/fixtures/plugin-manifest-parity.json` | 1 | `parity` |
 | `test/fixtures/plugin-operation-number-parity.json` | 1 | outside-test |
 | `test/fixtures/plugin-public-parity.json` | 1 | outside-test |
