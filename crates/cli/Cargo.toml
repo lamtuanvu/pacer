@@ -9,9 +9,8 @@ rust-version.workspace = true
 [features]
 default = ["core"]
 core = ["pacer-server/core"]
-test-seams = ["pacer-server/test-seams"]
+test-seams = ["pacer-server/test-seams", "pacer-exec/test-seams"]
 test-ops = ["pacer-server/test-ops"]
-test-seams = ["pacer-exec/test-seams"]
 
 [dependencies]
 serde_json = { workspace = true, features = ["raw_value"] }

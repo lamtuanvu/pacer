@@ -89,17 +89,29 @@ pub trait Channel {
     fn next_id(&mut self) -> String;
 }
 
-/// A permission profile. `autonomous` is the only one S1 defines.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PermissionProfile {
-    pub name: String,
+pub use pacer_hooks::{DriverLaunch, LaunchMode, PermissionProfile};
+
+/// The profile as stored in `launch.json`. Only the autonomous profile runs
+/// through the wrapper (Ask is a direct launch, no wrapper or journal), and an
+/// Ask grant must never reach disk, so no other form parses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProfileRecord {
+    Autonomous,
 }
 
-impl PermissionProfile {
-    pub fn autonomous() -> Self {
-        Self {
-            name: "autonomous".into(),
-        }
+impl ProfileRecord {
+    pub fn profile(self) -> PermissionProfile {
+        PermissionProfile::Autonomous
+    }
+
+    pub fn launch(self) -> DriverLaunch {
+        DriverLaunch::autonomous()
+    }
+
+    /// The record of a profile; `None` for anything that must not be stored.
+    pub fn of(profile: &PermissionProfile) -> Option<Self> {
+        matches!(profile, PermissionProfile::Autonomous).then_some(Self::Autonomous)
     }
 }
 
@@ -117,11 +129,11 @@ pub struct RunnerSpec {
     pub account_env: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct AttemptPlan {
     pub attempt: u32,
     pub session: SessionSpec,
-    pub profile: PermissionProfile,
+    pub launch: DriverLaunch,
 }
 
 /// Whether the harness session is created or resumed.
@@ -144,8 +156,8 @@ pub enum Support {
 }
 
 /// What the driver wants run: argv, extra env and profile. The service writes
-/// it into `launch.json`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// the storable part into `launch.json` (see [`ProfileRecord`]).
+#[derive(Debug, Clone, PartialEq)]
 pub struct LaunchSpec {
     pub argv: Vec<String>,
     pub env: BTreeMap<String, String>,

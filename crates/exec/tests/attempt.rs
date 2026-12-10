@@ -50,14 +50,49 @@ fn e4_the_key_reaches_the_agent_and_no_file() {
             "the key is in {path:?}"
         );
     }
-    // The wrapper does not hold the key in its own environment either.
-    // (The agent's environment is the only place it appears.)
     let names: Vec<_> = std::fs::read_dir(&fx.dir)
         .unwrap()
         .flatten()
         .map(|e| e.file_name())
         .collect();
     assert!(names.iter().any(|n| n == "protocol.jsonl"));
+}
+
+// E4 (wrapper): the wrapper's own environment never holds the key; only the
+// agent's does. Read through `ps -E` while both are running.
+#[test]
+fn e4_the_wrapper_process_does_not_hold_the_key() {
+    let mut fx = Fx::new();
+    let launch = fx.launch(
+        "echo up > $OUT/up\nwhile [ ! -e $OUT/go ]; do sleep 0.1; done\n\
+         echo '{\"type\":\"result\",\"status\":\"completed\"}'",
+    );
+    let secrets = BTreeMap::from([("PACER_KEY_K".to_string(), SECRET.to_string())]);
+    let wrapper = fx.start_with(launch, env_base(), Some(secrets));
+    wait_until("the agent runs", Duration::from_secs(20), || {
+        fx.out.join("up").exists()
+    });
+    let env_of = |pid: i32| {
+        let out = std::process::Command::new("ps")
+            .args(["-wwE", "-o", "command=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    let wrapper_env = env_of(wrapper);
+    // The wrapper's environment is readable only if `ps` shows it at all (a
+    // protected system binary hides its own, so the check is made on the
+    // wrapper, which is our own executable).
+    if wrapper_env.contains("PATH=") {
+        assert!(
+            !wrapper_env.contains("PACER_KEY_K") && !wrapper_env.contains(SECRET),
+            "the wrapper holds the key in its environment"
+        );
+    } else {
+        eprintln!("SKIPPED: ps does not show environments here");
+    }
+    std::fs::write(fx.out.join("go"), "").unwrap();
+    assert_eq!(fx.wait_exit(), 0);
 }
 
 // E5: the service's token never reaches the agent; the role and task do.
@@ -218,26 +253,47 @@ fn v4_orphan_scan_kills_the_group_only_when_it_is_provably_the_runs() {
     );
 }
 
-// V4: a wrapper pid reused by another process is `Unverified`: nothing is signalled.
+// V4: the wrapper died and its pid went to a bystander. The scan is not
+// stopped by the bystander (N16): the recorded child still proves the group is
+// this run's, so the group is stopped and the bystander is left alone.
 #[test]
-fn v4_a_reused_wrapper_pid_is_unverified() {
+fn v4_a_reused_wrapper_pid_does_not_stop_the_scan() {
     let mut fx = Fx::new();
     let launch = fx.launch("sleep 120");
     let _ = fx.start(launch);
     fx.wait_file("started");
     let pgid = fx.child_pgid().unwrap();
+    let wrapper = pacer_exec::launch::read_pid(&fx.dir).unwrap();
+    let pid_file = fx.dir.join("pid");
+    let mtime = std::fs::metadata(&pid_file).unwrap().modified().unwrap();
+    nix::sys::signal::kill(Pid::from_raw(wrapper), Signal::SIGKILL).unwrap();
+    wait_until("the wrapper is gone", Duration::from_secs(10), || {
+        !pid_alive(wrapper)
+    });
     // The `pid` file now names a live process that is not this run's wrapper.
-    let bystander = std::process::Command::new("sleep")
+    let mut bystander = std::process::Command::new("sleep")
         .arg("60")
         .spawn()
         .unwrap();
-    std::fs::write(fx.dir.join("pid"), bystander.id().to_string()).unwrap();
-    assert_eq!(
-        stop_orphaned_run(&fx.dir, Duration::from_millis(100), &|| true),
-        Orphan::Unverified
-    );
+    std::fs::write(&pid_file, bystander.id().to_string()).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&pid_file)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
     assert!(group_alive(pgid));
-    let mut bystander = bystander;
+    assert_eq!(
+        stop_orphaned_run(&fx.dir, Duration::from_millis(500), &|| true),
+        Orphan::Settled
+    );
+    wait_until("the group is gone", Duration::from_secs(10), || {
+        !group_alive(pgid)
+    });
+    assert!(
+        pid_alive(bystander.id() as i32),
+        "the bystander was not signalled"
+    );
     let _ = bystander.kill();
     let _ = bystander.wait();
 }
@@ -383,9 +439,7 @@ echo '{"type":"result","status":"completed"}'
     assert_eq!(&all[..3], &[1, 2, 3]);
     drop(a);
     // Reattach from seq 3: replay starts there.
-    let mut c = fx.connect();
-    c.hello(3).unwrap();
-    let frames = Fx::until(&mut c, |f| matches!(f, FromWrapper::Live { .. }));
+    let (mut c, frames) = fx.attach(3);
     assert_eq!(seqs(&frames).first(), Some(&3));
     assert!(!seqs(&frames).contains(&2));
     c.send(json!({"type":"user","text":"go"})).unwrap();
@@ -394,6 +448,81 @@ echo '{"type":"result","status":"completed"}'
         frames.last(),
         Some(FromWrapper::Exit { code: 0, .. })
     ));
+}
+
+// B3: ids are unique across reconnects, and the wrapper refuses a repeat.
+#[test]
+fn request_ids_are_unique_across_reconnects_and_repeats_are_refused() {
+    use pacer_exec::driver::Channel;
+    let mut fx = Fx::new();
+    let launch = fx.launch("sleep 60");
+    fx.start(launch);
+    let mut a = fx.connect();
+    a.hello(0).unwrap();
+    Fx::until(&mut a, |f| matches!(f, FromWrapper::Live { .. }));
+    let first = a.next_id();
+    a.send(json!({"method":"m","id": first})).unwrap();
+    Fx::until(
+        &mut a,
+        |f| matches!(f, FromWrapper::Line(l) if l.dir == Dir::In && l.msg["id"] == json!(first)),
+    );
+    drop(a);
+    let (mut b, _) = fx.attach(0);
+    let second = b.next_id();
+    assert_ne!(first, second, "a new connection reuses no id");
+    // Replaying an id already in the journal is refused, and not journaled twice.
+    b.send(json!({"method":"m","id": first})).unwrap();
+    let frames = Fx::until(&mut b, |f| matches!(f, FromWrapper::Error { .. }));
+    assert!(
+        matches!(frames.last(), Some(FromWrapper::Error { code, .. }) if code == "duplicate_id")
+    );
+    // A non-object message and a response impersonating a wrapper id are refused too.
+    b.send(json!("text")).unwrap();
+    let frames = Fx::until(&mut b, |f| matches!(f, FromWrapper::Error { .. }));
+    assert!(
+        matches!(frames.last(), Some(FromWrapper::Error { code, .. }) if code == "bad_message")
+    );
+    b.send(json!({"id":"w-1","result":{}})).unwrap();
+    let frames = Fx::until(&mut b, |f| matches!(f, FromWrapper::Error { .. }));
+    assert!(matches!(frames.last(), Some(FromWrapper::Error { code, .. }) if code == "bad_id"));
+    let sent = journal::read_from(&fx.dir, 0)
+        .unwrap()
+        .lines
+        .iter()
+        .filter(|l| l.dir == Dir::In && l.msg["id"] == json!(first))
+        .count();
+    assert_eq!(sent, 1);
+}
+
+// N6: the agent and its directory are named by absolute path.
+#[test]
+fn a_relative_argv0_or_cwd_is_refused() {
+    let mut fx = Fx::new();
+    let mut launch = fx.launch("true");
+    launch.argv[0] = "sh".into();
+    assert!(launch.validate().is_err());
+    let mut launch = fx.launch("true");
+    launch.cwd = "relative/dir".into();
+    assert!(launch.validate().is_err());
+    assert!(fx.launch("true").validate().is_ok());
+}
+
+// N19: a second wrapper on a directory loses the `pid` race and writes no receipt.
+#[test]
+fn a_second_wrapper_on_a_live_directory_writes_nothing() {
+    let mut fx = Fx::new();
+    let launch = fx.launch("sleep 60");
+    fx.start(launch);
+    fx.wait_file("started");
+    let pid_before = std::fs::read(fx.dir.join("pid")).unwrap();
+    let code = std::process::Command::new(exe())
+        .args(["_attempt", fx.dir.to_str().unwrap()])
+        .env_clear()
+        .status()
+        .unwrap();
+    assert_eq!(code.code(), Some(2));
+    assert!(!fx.dir.join("exit").exists());
+    assert_eq!(std::fs::read(fx.dir.join("pid")).unwrap(), pid_before);
 }
 
 // A frame before hello is refused; a service id without the s- prefix is refused.
@@ -500,6 +629,33 @@ fn modes_are_private_and_the_agent_keeps_its_umask() {
     );
 }
 
+// B1: with no `umask` in launch.json the agent keeps the umask the wrapper was
+// started with, not the wrapper's private 077.
+#[test]
+fn an_absent_umask_leaves_the_agent_the_starting_umask() {
+    let mut fx = Fx::new();
+    let launch = fx.launch(&format!(
+        "touch {}/made; echo '{{\"type\":\"result\",\"status\":\"completed\"}}'",
+        fx.cwd.display()
+    ));
+    assert!(launch.umask.is_none());
+    // This process's umask, as a child shell reports it.
+    let reported = std::process::Command::new("/bin/sh")
+        .args(["-c", "umask"])
+        .output()
+        .unwrap();
+    let mask = u32::from_str_radix(String::from_utf8_lossy(&reported.stdout).trim(), 8).unwrap();
+    fx.start(launch);
+    assert_eq!(fx.wait_exit(), 0);
+    assert_eq!(
+        mode(&fx.cwd.join("made")),
+        0o666 & !mask,
+        "the agent runs under the umask the wrapper started with (not 077)"
+    );
+    // The wrapper's own files stay private regardless.
+    assert_eq!(mode(&fx.dir.join("pid")), 0o600);
+}
+
 // A missing agent binary: the wrapper still records a receipt (127) and stderr says why.
 #[test]
 fn a_missing_binary_exits_127_with_a_message() {
@@ -530,7 +686,7 @@ fn a_used_directory_is_never_restarted() {
     assert_eq!(fx.out_file("starts").lines().count(), 1);
 }
 
-// The agent inherits stdio and the (spent) gate descriptor, nothing else: not the
+// The agent inherits stdio only (the gate is a byte on stdin, so no fd 3): not the
 // control socket, the journal, the secrets pipe or the service's descriptors.
 #[test]
 fn the_agent_inherits_no_stray_descriptors() {
@@ -559,7 +715,7 @@ fn the_agent_inherits_no_stray_descriptors() {
                 .ok()
         })
         .collect();
-    assert!(numeric.iter().all(|&fd| fd <= 3 || fd == 255), "{report}");
+    assert!(numeric.iter().all(|&fd| fd <= 2 || fd == 255), "{report}");
     assert!(
         numeric.contains(&0) && numeric.contains(&1) && numeric.contains(&2),
         "{report}"

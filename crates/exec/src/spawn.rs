@@ -60,6 +60,25 @@ fn c(bytes: impl Into<Vec<u8>>) -> Result<CString> {
     CString::new(bytes).map_err(|_| invalid("a NUL byte in an argument or the environment"))
 }
 
+/// Descriptors above 2 that are open right now (from `/proc/self/fd`) and are
+/// not spawn targets. The directory handle used for the listing is gone by the
+/// time each entry is re-checked, so it is never named.
+#[cfg(target_os = "linux")]
+fn inherited_fds(spec: &Spawn<'_>) -> Vec<RawFd> {
+    let listed: Vec<RawFd> = std::fs::read_dir("/proc/self/fd")
+        .map(|dir| {
+            dir.flatten()
+                .filter_map(|e| e.file_name().to_str()?.parse::<RawFd>().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    listed
+        .into_iter()
+        .filter(|fd| *fd > 2 && !spec.fds.iter().any(|(_, t)| t == fd))
+        .filter(|fd| Path::new(&format!("/proc/self/fd/{fd}")).exists())
+        .collect()
+}
+
 pub fn spawn(spec: &Spawn<'_>) -> Result<Pid> {
     let mut actions = PosixSpawnFileActions::init()?;
     for (src, target) in spec.fds {
@@ -67,6 +86,12 @@ pub fn spawn(spec: &Spawn<'_>) -> Result<Pid> {
             return Err(invalid("a spawn source descriptor must be above 3"));
         }
         actions.add_dup2(src.as_raw_fd(), *target)?;
+    }
+    // Linux has no close-everything flag: close every other inherited
+    // descriptor explicitly (N2). Sources are closed here too, once duplicated.
+    #[cfg(target_os = "linux")]
+    for fd in inherited_fds(spec) {
+        actions.add_close(fd)?;
     }
     let mut attr = PosixSpawnAttr::init()?;
     let mut default = SigSet::empty();

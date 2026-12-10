@@ -104,23 +104,67 @@ pub fn broken_reason(
     Some(reason.chars().take(500).collect())
 }
 
+/// Each git call is bounded in time and output (N5).
+const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const GIT_OUTPUT_CAP: u64 = 64 << 20;
+/// An untracked file over this size is hashed by name and size, not content.
+const FILE_CAP: u64 = 16 << 20;
+
+/// git with no user or system configuration and no external programs: the
+/// repository's own `core.fsmonitor` or `diff.external` must not run here.
 fn git(repo: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("git")
+    use std::io::Read;
+    let mut cmd = Command::new("git");
+    cmd.env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("LC_ALL", "C")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
         .arg("-C")
         .arg(repo)
+        .args(["-c", "core.fsmonitor=", "-c", "diff.external="])
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    out.status.success().then_some(out.stdout)
+        .stdout(Stdio::piped());
+    let mut child = cmd.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = (&mut stdout).take(GIT_OUTPUT_CAP + 1).read_to_end(&mut buf);
+        // Keep draining so git is never blocked on a full pipe.
+        let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+        buf
+    });
+    let end = std::time::Instant::now() + GIT_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if std::time::Instant::now() < end => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let out = reader.join().ok()?;
+    (status?.success() && out.len() as u64 <= GIT_OUTPUT_CAP).then_some(out)
 }
 
 /// A digest of the repository's content: HEAD, the binary diff against HEAD
 /// and every untracked file. `None` when git cannot say.
 pub fn repo_fingerprint(repo: &Path) -> Option<String> {
+    use std::io::Read;
+    use std::os::unix::ffi::OsStrExt;
     let head = git(repo, &["rev-parse", "HEAD"])?;
-    let diff = git(repo, &["diff", "--binary", "HEAD"])?;
+    let diff = git(
+        repo,
+        &["diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD"],
+    )?;
     let others = git(repo, &["ls-files", "--others", "--exclude-standard", "-z"])?;
     let mut hash = Sha256::new();
     for part in [&head, &diff, &others] {
@@ -128,15 +172,24 @@ pub fn repo_fingerprint(repo: &Path) -> Option<String> {
         hash.update([0u8]);
     }
     for path in others.split(|&b| b == 0).filter(|p| !p.is_empty()) {
-        use std::os::unix::ffi::OsStrExt;
         let file = repo.join(std::ffi::OsStr::from_bytes(path));
         let meta = std::fs::symlink_metadata(&file).ok()?;
         hash.update(path);
         hash.update([0u8]);
         if meta.file_type().is_symlink() {
             hash.update(std::fs::read_link(&file).ok()?.as_os_str().as_bytes());
+        } else if meta.is_file() && meta.len() <= FILE_CAP {
+            let mut content = Vec::new();
+            std::fs::File::open(&file)
+                .ok()?
+                .take(FILE_CAP)
+                .read_to_end(&mut content)
+                .ok()?;
+            hash.update(&content);
         } else {
-            hash.update(std::fs::read(&file).ok()?);
+            // A FIFO, device, socket or huge file is never opened: its name,
+            // kind and size stand for it.
+            hash.update(format!("skipped:{}:{}", meta.len(), meta.is_file()).as_bytes());
         }
         hash.update([0u8]);
     }
@@ -209,5 +262,52 @@ mod tests {
         assert_eq!(a, repo_fingerprint(dir.path()).unwrap());
         std::fs::write(dir.path().join("new.txt"), "x").unwrap();
         assert_ne!(a, repo_fingerprint(dir.path()).unwrap());
+    }
+
+    #[test]
+    fn a_fifo_and_a_hostile_config_do_not_hang_or_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .arg("-C")
+                    .arg(dir.path())
+                    .args(args)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
+        };
+        run(&["init", "-q"]);
+        run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "i",
+        ]);
+        // An untracked FIFO would block a plain read forever.
+        let fifo = dir.path().join("pipe");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        // A repository config that would run a program during `git diff`.
+        let marker = dir.path().join("ran");
+        run(&[
+            "config",
+            "core.fsmonitor",
+            &format!("touch {}", marker.display()),
+        ]);
+        assert!(repo_fingerprint(dir.path()).is_some());
+        assert!(!marker.exists(), "the repository's fsmonitor hook ran");
     }
 }

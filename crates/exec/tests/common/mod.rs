@@ -4,7 +4,7 @@
 use nix::sys::signal::{Signal, kill, killpg};
 use nix::unistd::Pid;
 use pacer_exec::client::{AttemptClient, ConnectError};
-use pacer_exec::driver::{PermissionProfile, SessionSpec};
+use pacer_exec::driver::{ProfileRecord, SessionSpec};
 use pacer_exec::frames::FromWrapper;
 use pacer_exec::launch::{self, Launch};
 use pacer_exec::procs::Reaper;
@@ -82,7 +82,7 @@ impl Fx {
             argv: vec!["/bin/sh".into(), script.display().to_string()],
             cwd: self.cwd.clone(),
             env_names: Default::default(),
-            profile: PermissionProfile::autonomous(),
+            profile: ProfileRecord::Autonomous,
             session: SessionSpec::New { id: None },
             socket: PathBuf::new(),
             umask: None,
@@ -145,6 +145,24 @@ impl Fx {
                 Err(e) => panic!("connect: {e:?}"),
             }
         }
+    }
+
+    /// Connect and say hello, retrying while the previous connection's close
+    /// has not been noticed yet (`busy`). Returns the client and the frames up
+    /// to and including `live`.
+    pub fn attach(&self, from_seq: u64) -> (AttemptClient, Vec<FromWrapper>) {
+        for _ in 0..100 {
+            let mut client = self.connect();
+            client.hello(from_seq).unwrap();
+            let frames = Self::until(&mut client, |f| {
+                matches!(f, FromWrapper::Live { .. } | FromWrapper::Error { .. })
+            });
+            match frames.last() {
+                Some(FromWrapper::Live { .. }) => return (client, frames),
+                _ => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+        panic!("could not attach");
     }
 
     /// Frames until `pred` matches one, or the connection ends.

@@ -1740,6 +1740,7 @@ dependencies = [
  "jiff",
  "nix 0.31.3",
  "pacer-foundation",
+ "pacer-hooks",
  "regex",
  "serde",
  "serde_json",

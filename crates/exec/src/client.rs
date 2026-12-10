@@ -23,6 +23,9 @@ pub enum ConnectError {
 pub struct AttemptClient {
     stream: UnixStream,
     buf: Vec<u8>,
+    /// The journal seq at `live`: ids are `s-<seq>-<n>`, so a new service
+    /// life never reuses an id (B3). The wrapper also refuses duplicates.
+    live_seq: u64,
     next_id: u64,
 }
 
@@ -32,6 +35,7 @@ impl AttemptClient {
             Ok(stream) => Ok(Self {
                 stream,
                 buf: Vec::new(),
+                live_seq: 0,
                 next_id: 0,
             }),
             Err(e) => Err(match e.kind() {
@@ -67,9 +71,12 @@ impl AttemptClient {
         loop {
             if let Some(i) = self.buf.iter().position(|&b| b == b'\n') {
                 let line: Vec<u8> = self.buf.drain(..=i).collect();
-                return serde_json::from_slice(&line[..i])
-                    .map(Some)
-                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e));
+                let frame: FromWrapper = serde_json::from_slice(&line[..i])
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+                if let FromWrapper::Live { seq } = &frame {
+                    self.live_seq = *seq;
+                }
+                return Ok(Some(frame));
             }
             if self.buf.len() > MAX_FRAME_BYTES {
                 return Err(std::io::Error::new(
@@ -116,6 +123,11 @@ impl Channel for AttemptClient {
                 None => return Ok(None),
                 Some(FromWrapper::Line(line)) if line.dir == Dir::Out => return Ok(Some(line.msg)),
                 Some(FromWrapper::Exit { .. }) => return Err(AdapterError::Closed),
+                // A refused message (`bad_id`, `too_large`, `agent_gone`, ...)
+                // must not leave the driver waiting out its timeout.
+                Some(FromWrapper::Error { code, message }) => {
+                    return Err(AdapterError::Protocol(format!("{code}: {message}")));
+                }
                 Some(_) => {}
             }
         }
@@ -123,7 +135,7 @@ impl Channel for AttemptClient {
 
     fn next_id(&mut self) -> String {
         self.next_id += 1;
-        format!("s-{}", self.next_id)
+        format!("s-{}-{}", self.live_seq, self.next_id)
     }
 }
 

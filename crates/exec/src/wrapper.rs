@@ -25,7 +25,7 @@ use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
 use nix::unistd::Pid;
 use pacer_foundation::fsutil::write_private;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::{BufReader, Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -80,8 +80,18 @@ enum Ev {
 struct Conn {
     id: u64,
     stream: UnixStream,
+    connected_at: Instant,
+    /// `hello` was received; the replay may still be streaming.
     hello: bool,
+    /// The replay is done: this connection now receives every new line.
+    live: bool,
+    replay: Option<journal::Reader>,
 }
+
+/// A connection that sends no `hello` within this long is dropped (N10).
+const HELLO_WITHIN: Duration = Duration::from_secs(5);
+/// Replay lines sent per loop pass, so a long journal never stalls the loop.
+const REPLAY_CHUNK: usize = 256;
 
 struct Stopping {
     stage: u8,
@@ -102,6 +112,8 @@ struct Core<'a> {
     conn: Option<Conn>,
     conn_ids: u64,
     ids: u64,
+    /// Every service id used so far; a repeat is refused (B3).
+    seen_ids: HashSet<String>,
     agent: Pid,
     exited: Option<Ended>,
     eof: bool,
@@ -210,7 +222,7 @@ impl Core<'_> {
 
     fn broadcast(&mut self, line: &JournalLine) {
         if let Some(conn) = &mut self.conn
-            && conn.hello
+            && conn.live
             && write_frame(&mut conn.stream, &FromWrapper::Line(line.clone())).is_err()
         {
             self.conn = None;
@@ -309,7 +321,9 @@ impl Core<'_> {
                 let msg = parse_agent_line(&bytes, dropped);
                 self.record(Dir::Out, msg.clone());
                 if self.exited.is_none()
-                    && let Some(reply) = self.driver.respond_static(&msg, &self.launch.profile)
+                    && let Some(reply) = self
+                        .driver
+                        .respond_static(&msg, &self.launch.profile.profile())
                 {
                     let _ = self.write(&reply);
                 }
@@ -363,7 +377,10 @@ impl Core<'_> {
         self.conn = Some(Conn {
             id,
             stream,
+            connected_at: Instant::now(),
             hello: false,
+            live: false,
+            replay: None,
         });
     }
 
@@ -386,34 +403,72 @@ impl Core<'_> {
     }
 
     fn replay(&mut self, from_seq: u64) {
-        let mut torn = 0;
-        let mut failed = false;
+        let reader = journal::Reader::open(self.dir, from_seq).ok().flatten();
         if let Some(conn) = &mut self.conn {
-            let stream = &mut conn.stream;
-            let _ = journal::each_from(
-                self.dir,
-                from_seq,
-                &mut |line| {
-                    failed = write_frame(stream, &FromWrapper::Line(line)).is_err();
-                    !failed
-                },
-                &mut torn,
-            );
+            conn.hello = true;
+            conn.replay = reader;
+        }
+    }
+
+    fn replaying(&self) -> bool {
+        self.conn.as_ref().is_some_and(|c| c.hello && !c.live)
+    }
+
+    /// Send up to `REPLAY_CHUNK` replay lines; at the end of the journal,
+    /// send `live` and turn on the stream. Runs between loop passes (N12).
+    fn pump_replay(&mut self) {
+        let Some(conn) = &mut self.conn else {
+            return;
+        };
+        if !conn.hello || conn.live {
+            return;
+        }
+        let mut failed = false;
+        let mut done = conn.replay.is_none();
+        if let Some(reader) = &mut conn.replay {
+            for _ in 0..REPLAY_CHUNK {
+                match reader.next_line() {
+                    Ok(Some(line)) => {
+                        if write_frame(&mut conn.stream, &FromWrapper::Line(line)).is_err() {
+                            failed = true;
+                            break;
+                        }
+                    }
+                    _ => {
+                        done = true;
+                        break;
+                    }
+                }
+            }
         }
         if failed {
             self.conn = None;
             return;
         }
-        let seq = self.journal.last_seq();
-        self.reply(&FromWrapper::Live { seq });
-        if let Some(conn) = &mut self.conn {
-            conn.hello = true;
+        if done {
+            let seq = self.journal.last_seq();
+            if let Some(conn) = &mut self.conn {
+                conn.replay = None;
+                conn.live = true;
+            }
+            self.reply(&FromWrapper::Live { seq });
+        }
+    }
+
+    fn drop_silent_connection(&mut self) {
+        if self
+            .conn
+            .as_ref()
+            .is_some_and(|c| !c.hello && c.connected_at.elapsed() > HELLO_WITHIN)
+        {
+            self.error("hello_required", "no hello within 5 seconds");
+            self.conn = None;
         }
     }
 
     fn on_send(&mut self, msg: Value) {
-        if let Some(why) = bad_service_id(&msg) {
-            return self.error("bad_id", why);
+        if let Err((code, why)) = check_service_message(&msg, &mut self.seen_ids) {
+            return self.error(code, why);
         }
         if serde_json::to_vec(&msg).map_or(0, |b| b.len()) > MAX_TURN_BYTES {
             return self.error("too_large", "a message is capped at 8 MiB");
@@ -427,13 +482,20 @@ impl Core<'_> {
     /// The main loop; returns once the agent has exited and its output drained.
     fn run(&mut self) {
         loop {
+            let wait = if self.replaying() {
+                Duration::ZERO
+            } else {
+                TICK
+            };
             let ev = self
                 .pending
                 .pop_front()
-                .or_else(|| self.rx.recv_timeout(TICK).ok());
+                .or_else(|| self.rx.recv_timeout(wait).ok());
             if let Some(ev) = ev {
                 self.handle(ev);
             }
+            self.pump_replay();
+            self.drop_silent_connection();
             self.poll_agent();
             self.advance_stop();
             self.journal.maybe_sync();
@@ -467,24 +529,49 @@ impl Core<'_> {
     }
 }
 
-/// A service-originated JSON-RPC request or control request must carry an
-/// `s-` string id, so it can never collide with the wrapper's `w-` ids.
-/// Responses (answers to the agent's own requests) keep the agent's ids.
-fn bad_service_id(msg: &Value) -> Option<&'static str> {
-    let obj = msg.as_object()?;
-    let prefixed = |v: Option<&Value>| {
-        v.and_then(Value::as_str)
-            .is_some_and(|s| s.starts_with("s-"))
+/// What the service may send (B3, N11): a JSON object; a request or control
+/// request carries a fresh `s-` string id (never one used before, so ids stay
+/// unique across reconnects); a response may answer an agent request but not
+/// impersonate one of the wrapper's own `w-` ids.
+fn check_service_message(
+    msg: &Value,
+    seen: &mut HashSet<String>,
+) -> Result<(), (&'static str, &'static str)> {
+    let Some(obj) = msg.as_object() else {
+        return Err(("bad_message", "a message must be a JSON object"));
     };
-    if obj.contains_key("method") && obj.contains_key("id") && !prefixed(obj.get("id")) {
-        return Some("a request id from the service must be a string starting with s-");
+    let id_of = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_owned);
+    let fresh = |id: Option<String>, seen: &mut HashSet<String>, what| match id {
+        Some(id) if id.starts_with("s-") => {
+            if seen.insert(id) {
+                Ok(())
+            } else {
+                Err(("duplicate_id", "that id was already used"))
+            }
+        }
+        _ => Err(("bad_id", what)),
+    };
+    if obj.contains_key("method") && obj.contains_key("id") {
+        return fresh(
+            id_of(obj.get("id")),
+            seen,
+            "a request id from the service must be a string starting with s-",
+        );
     }
-    if obj.get("type").and_then(Value::as_str) == Some("control_request")
-        && !prefixed(obj.get("request_id"))
+    if obj.get("type").and_then(Value::as_str) == Some("control_request") {
+        return fresh(
+            id_of(obj.get("request_id")),
+            seen,
+            "a control request_id from the service must be a string starting with s-",
+        );
+    }
+    if !obj.contains_key("method")
+        && (obj.contains_key("result") || obj.contains_key("error"))
+        && id_of(obj.get("id")).is_some_and(|id| id.starts_with("w-"))
     {
-        return Some("a control request_id from the service must be a string starting with s-");
+        return Err(("bad_id", "a response may not use a w- id"));
     }
-    None
+    Ok(())
 }
 
 fn read_agent_lines(out: std::fs::File, tx: Sender<Ev>) {
@@ -549,21 +636,8 @@ fn open_secrets(launch: &Launch) -> crate::error::Result<BTreeMap<String, String
     crate::secrets::read(&mut file)
 }
 
-/// What stands between `posix_spawn` and the agent: the gate.
-struct Gate {
-    writer: std::fs::File,
-}
-
-impl Gate {
-    fn release(mut self) -> std::io::Result<()> {
-        self.writer.write_all(b"g")?;
-        self.writer.flush()
-    }
-}
-
 struct Spawned {
     pid: Pid,
-    gate: Gate,
     stdin: std::fs::File,
     stdout: std::fs::File,
 }
@@ -572,15 +646,14 @@ fn spawn_exec(
     dir: &Path,
     launch: &Launch,
     env: &[(String, String)],
+    original_umask: u32,
 ) -> crate::error::Result<Spawned> {
     let exe = std::env::current_exe()?;
     let exe = exe.canonicalize().unwrap_or(exe);
-    let (gate_r, gate_w) = std::io::pipe()?;
     let (in_r, in_w) = std::io::pipe()?;
     let (out_r, out_w) = std::io::pipe()?;
     let stderr = create_new_private(&dir.join("stderr"))?;
-    let (gate_r, in_r, out_w, stderr): (OwnedFd, OwnedFd, OwnedFd, OwnedFd) = (
-        high(OwnedFd::from(gate_r))?,
+    let (in_r, out_w, stderr): (OwnedFd, OwnedFd, OwnedFd) = (
         high(OwnedFd::from(in_r))?,
         high(OwnedFd::from(out_w))?,
         high(OwnedFd::from(stderr))?,
@@ -588,7 +661,12 @@ fn spawn_exec(
     let mut argv = vec![
         exe.display().to_string(),
         "_attempt-exec".into(),
-        launch.umask.clone().unwrap_or_else(|| "-".into()),
+        // No `umask` in launch.json: the agent gets the umask the wrapper was
+        // started with, not the wrapper's own private 077 (B1).
+        launch
+            .umask
+            .clone()
+            .unwrap_or_else(|| format!("{original_umask:04o}")),
         launch.cwd.display().to_string(),
     ];
     argv.extend(launch.argv.iter().cloned());
@@ -596,19 +674,11 @@ fn spawn_exec(
         exe: &exe,
         argv: &argv,
         env,
-        fds: &[
-            (in_r.as_fd(), 0),
-            (out_w.as_fd(), 1),
-            (stderr.as_fd(), 2),
-            (gate_r.as_fd(), 3),
-        ],
+        fds: &[(in_r.as_fd(), 0), (out_w.as_fd(), 1), (stderr.as_fd(), 2)],
         isolation: Isolation::Group,
     })?;
     Ok(Spawned {
         pid,
-        gate: Gate {
-            writer: std::fs::File::from(OwnedFd::from(gate_w)),
-        },
         stdin: std::fs::File::from(OwnedFd::from(in_w)),
         stdout: std::fs::File::from(OwnedFd::from(out_r)),
     })
@@ -634,15 +704,33 @@ fn write_child(dir: &Path, pid: Pid) -> crate::error::Result<()> {
 
 /// Run one attempt. Returns the process exit code (also the `exit` receipt).
 pub fn run_attempt(dir: &Path, drivers: &Drivers) -> i32 {
-    let _ = umask(Mode::from_bits_truncate(0o077));
+    // The wrapper's own files are private; the agent gets the umask we were
+    // started with (or `launch.umask`).
+    let original = umask(Mode::from_bits_truncate(0o077)).bits() as u32;
     if !is_fresh(dir) {
         log(dir, "refusing to start: the attempt directory is not fresh");
         return 2;
     }
-    if write_private(&dir.join("pid"), std::process::id().to_string().as_bytes()).is_err() {
-        return EXIT_WRAPPER_FAILED;
+    // `pid` is the lock: created exclusively, before anything else is written.
+    // A second wrapper on the same directory loses here and writes no receipt.
+    match create_new_private(&dir.join("pid")) {
+        Ok(mut f) => {
+            if f.write_all(std::process::id().to_string().as_bytes())
+                .is_err()
+            {
+                return EXIT_WRAPPER_FAILED;
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            log(
+                dir,
+                "refusing to start: another wrapper owns this directory",
+            );
+            return 2;
+        }
+        Err(_) => return EXIT_WRAPPER_FAILED,
     }
-    match attempt(dir, drivers) {
+    match attempt(dir, drivers, original) {
         Ok(code) => code,
         Err(e) => {
             log(dir, &format!("wrapper failed: {e}"));
@@ -653,7 +741,7 @@ pub fn run_attempt(dir: &Path, drivers: &Drivers) -> i32 {
     }
 }
 
-fn attempt(dir: &Path, drivers: &Drivers) -> crate::error::Result<i32> {
+fn attempt(dir: &Path, drivers: &Drivers, original_umask: u32) -> crate::error::Result<i32> {
     use crate::error::invalid;
     let launch = Launch::read(dir)?;
     let driver = drivers
@@ -672,7 +760,7 @@ fn attempt(dir: &Path, drivers: &Drivers) -> crate::error::Result<i32> {
     }
     let listener = socket::bind_fresh(&launch.socket)?;
     let socket_path = launch.socket.clone();
-    let result = attempt_bound(dir, &launch, driver, listener, &env);
+    let result = attempt_bound(dir, &launch, driver, listener, &env, original_umask);
     let _ = std::fs::remove_file(&socket_path);
     result
 }
@@ -683,6 +771,7 @@ fn attempt_bound(
     driver: Arc<dyn AgentDriver>,
     listener: UnixListener,
     env: &[(String, String)],
+    original_umask: u32,
 ) -> crate::error::Result<i32> {
     // Signals are blocked before any thread exists, so every thread inherits
     // the mask and only the signal thread receives them.
@@ -692,7 +781,7 @@ fn attempt_bound(
     }
     signals.thread_block()?;
     let journal = Journal::create(dir, launch.journal_cap())?;
-    let spawned = spawn_exec(dir, launch, env)?;
+    let spawned = spawn_exec(dir, launch, env, original_umask)?;
     // The agent group exists but the agent has not run: the gate is closed.
     if let Err(e) = write_child(dir, spawned.pid) {
         let _ = killpg(spawned.pid, Signal::SIGKILL);
@@ -725,10 +814,6 @@ fn attempt_bound(
     }
     let (stdin_tx, stdin_rx) = channel();
     std::thread::spawn({
-        let stdin = spawned.stdin;
-        move || write_agent_lines(stdin, stdin_rx)
-    });
-    std::thread::spawn({
         let tx = tx.clone();
         let stdout = spawned.stdout;
         move || read_agent_lines(stdout, tx)
@@ -746,6 +831,7 @@ fn attempt_bound(
         conn: None,
         conn_ids: 0,
         ids: 0,
+        seen_ids: HashSet::new(),
         agent: spawned.pid,
         exited: None,
         eof: false,
@@ -763,16 +849,20 @@ fn attempt_bound(
     {
         std::thread::sleep(Duration::from_millis(ms));
     }
-    // The agent runs from here on: exactly one per attempt.
-    if spawned.gate.release().is_err() {
+    // The agent runs from here on: exactly one per attempt. The gate is one
+    // byte on the agent's stdin; `_attempt-exec` reads it and then execs, so
+    // no extra descriptor survives into the agent (N1).
+    let mut stdin = spawned.stdin;
+    if stdin.write_all(b"g").and_then(|()| stdin.flush()).is_err() {
         let _ = killpg(spawned.pid, Signal::SIGKILL);
         let _ = waitpid(spawned.pid, None);
         return Err(invalid_gate());
     }
+    std::thread::spawn(move || write_agent_lines(stdin, stdin_rx));
     let spec = LaunchSpec {
         argv: launch.argv.clone(),
         env: BTreeMap::new(),
-        profile: launch.profile.clone(),
+        profile: launch.profile.profile(),
         session: launch.session.clone(),
     };
     match driver.open(&mut core, &spec) {
@@ -802,8 +892,8 @@ fn invalid_gate() -> crate::error::ExecError {
 }
 
 /// `pacer _attempt-exec <umask|-> <cwd> <argv...>`: wait at the gate, then
-/// become the agent. fd 3 is the gate; end-of-file means the wrapper died
-/// before releasing it, and no agent runs.
+/// become the agent. The gate is the first byte on stdin; end-of-file means
+/// the wrapper died before releasing it, and no agent runs.
 pub fn run_attempt_exec(args: &[String]) -> i32 {
     use std::os::unix::process::CommandExt;
     let [mask, cwd, program, rest @ ..] = args else {
@@ -811,13 +901,20 @@ pub fn run_attempt_exec(args: &[String]) -> i32 {
         return 2;
     };
     let mut byte = [0u8; 1];
-    match std::fs::File::open("/dev/fd/3").and_then(|mut gate| gate.read(&mut byte)) {
-        Ok(1) => {}
-        // EOF: the wrapper is gone and never released the gate.
-        Ok(_) => return 0,
-        Err(e) => {
-            eprintln!("pacer: the gate cannot be read: {e}");
-            return 0;
+    let stdin = std::io::stdin();
+    loop {
+        match nix::unistd::read(stdin.as_fd(), &mut byte) {
+            Ok(1) => break,
+            Err(nix::errno::Errno::EINTR) => {}
+            // EOF: the wrapper is gone and never released the gate.
+            Ok(_) => {
+                eprintln!("pacer: gate closed before release; the agent did not run");
+                return 0;
+            }
+            Err(e) => {
+                eprintln!("pacer: the gate cannot be read: {e}");
+                return 0;
+            }
         }
     }
     if mask != "-" {
@@ -860,16 +957,36 @@ pub fn main(cmd: &str, args: &[String], drivers: &Drivers) -> i32 {
 mod tests {
     use super::*;
 
+    fn check(msg: Value) -> Result<(), (&'static str, &'static str)> {
+        check_service_message(&msg, &mut HashSet::new())
+    }
+
     #[test]
     fn service_ids_must_carry_the_prefix() {
-        assert!(bad_service_id(&json!({"method":"turn/start","id":7})).is_some());
-        assert!(bad_service_id(&json!({"method":"turn/start","id":"w-1"})).is_some());
-        assert!(bad_service_id(&json!({"method":"turn/start","id":"s-1"})).is_none());
-        assert!(bad_service_id(&json!({"type":"control_request","request_id":"x"})).is_some());
-        assert!(bad_service_id(&json!({"type":"control_request","request_id":"s-9"})).is_none());
+        assert!(check(json!({"method":"turn/start","id":7})).is_err());
+        assert!(check(json!({"method":"turn/start","id":"w-1"})).is_err());
+        assert!(check(json!({"method":"turn/start","id":"s-1"})).is_ok());
+        assert!(check(json!({"type":"control_request","request_id":"x"})).is_err());
+        assert!(check(json!({"type":"control_request","request_id":"s-9"})).is_ok());
         // A response keeps the agent's id.
-        assert!(bad_service_id(&json!({"id":7,"result":{}})).is_none());
-        assert!(bad_service_id(&json!({"type":"user","text":"hi"})).is_none());
+        assert!(check(json!({"id":7,"result":{}})).is_ok());
+        assert!(check(json!({"type":"user","text":"hi"})).is_ok());
+    }
+
+    #[test]
+    fn a_repeated_id_and_odd_messages_are_refused() {
+        let mut seen = HashSet::new();
+        let req = json!({"method":"turn/start","id":"s-3-1"});
+        assert!(check_service_message(&req, &mut seen).is_ok());
+        assert_eq!(
+            check_service_message(&req, &mut seen).unwrap_err().0,
+            "duplicate_id"
+        );
+        assert_eq!(check(json!("text")).unwrap_err().0, "bad_message");
+        assert_eq!(check(json!([1])).unwrap_err().0, "bad_message");
+        assert!(check(json!({"id":"w-4","result":{}})).is_err());
+        assert!(check(json!({"id":"w-4","error":{}})).is_err());
+        assert!(check(json!({"id":"a-4","result":{}})).is_ok());
     }
 
     #[test]

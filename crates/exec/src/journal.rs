@@ -174,6 +174,51 @@ fn scan(
     }
 }
 
+/// An incremental reader over the live journal, for replay in chunks.
+pub struct Reader {
+    inner: BufReader<File>,
+    last: u64,
+    from_seq: u64,
+}
+
+impl Reader {
+    pub fn open(dir: &Path, from_seq: u64) -> std::io::Result<Option<Self>> {
+        match File::open(dir.join(FILE)) {
+            Ok(f) => Ok(Some(Self {
+                inner: BufReader::new(f),
+                last: 0,
+                from_seq,
+            })),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The next line with `seq >= from_seq`; `None` at the end of what is
+    /// written so far. Damaged lines are skipped.
+    pub fn next_line(&mut self) -> std::io::Result<Option<JournalLine>> {
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            if self.inner.read_until(b'\n', &mut buf)? == 0 {
+                return Ok(None);
+            }
+            if buf.last() != Some(&b'\n') {
+                return Ok(None);
+            }
+            match serde_json::from_slice::<JournalLine>(&buf) {
+                Ok(line) if line.seq > self.last => {
+                    self.last = line.seq;
+                    if line.seq >= self.from_seq {
+                        return Ok(Some(line));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Checkpoint {
     seq: u64,

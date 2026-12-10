@@ -34,7 +34,7 @@ impl AgentDriver for FakeDriver {
         Ok(LaunchSpec {
             argv: vec![r.executor.clone()],
             env: BTreeMap::new(),
-            profile: a.profile.clone(),
+            profile: a.launch.profile.clone(),
             session: a.session.clone(),
         })
     }
@@ -152,7 +152,7 @@ impl AgentDriver for FakeDriver {
             Some("permission") => Some(json!({
                 "type": "answer",
                 "id": msg.get("id"),
-                "allow": p.name == "autonomous",
+                "allow": matches!(p, PermissionProfile::Autonomous),
             })),
             Some("question") => None,
             _ => Some(json!({"type": "answer", "id": msg.get("id"), "error": "unknown request"})),

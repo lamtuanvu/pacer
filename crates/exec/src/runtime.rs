@@ -50,6 +50,46 @@ pub fn ensure_private_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The directory that holds the runtime directory must not let another user
+/// replace it: owned by us or root, and if group/world writable then sticky
+/// (like `/tmp`). Symlinks to such a directory are fine (`/tmp` itself is one
+/// on macOS); the directory we create inside it is checked with `lstat`.
+fn check_base(base: &Path) -> Result<()> {
+    let meta = std::fs::metadata(base)?;
+    if !meta.is_dir() {
+        return Err(invalid(format!("{} is not a directory", base.display())));
+    }
+    if meta.uid() != uid() && meta.uid() != 0 {
+        return Err(invalid(format!(
+            "{} is owned by another user",
+            base.display()
+        )));
+    }
+    if meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0 {
+        return Err(invalid(format!(
+            "{} is writable by others and not sticky",
+            base.display()
+        )));
+    }
+    Ok(())
+}
+
+/// The last resort (N7): an unpredictable name, created fresh, so a squatter
+/// cannot have planted the directory first.
+fn fallback_dir(name: &str) -> Result<PathBuf> {
+    use std::io::Read;
+    let mut random = [0u8; 16];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
+    let dir = Path::new("/tmp").join(format!("pacer-{}-{}", uid(), hex::encode(random)));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    ensure_private_dir(&dir)?;
+    let path = dir.join(name);
+    if path.as_os_str().len() > MAX_SOCKET_PATH {
+        return Err(invalid("the fallback socket path is over 100 bytes"));
+    }
+    Ok(path)
+}
+
 /// The candidate runtime directories, in order, for this environment.
 pub fn candidates(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     let name = format!("pacer-{}", uid());
@@ -89,16 +129,23 @@ pub fn socket_path_in(run_dir: &Path, env: &dyn Fn(&str) -> Option<String>) -> R
             ));
             continue;
         }
-        match ensure_private_dir(&dir) {
+        let checked = dir
+            .parent()
+            .map_or(Ok(()), check_base)
+            .and_then(|()| ensure_private_dir(&dir));
+        match checked {
             Ok(()) => return Ok(path),
             Err(ExecError::Invalid(e)) => why.push(e),
             Err(e) => why.push(format!("{}: {e}", dir.display())),
         }
     }
-    Err(invalid(format!(
-        "no usable runtime directory for the control socket ({})",
-        why.join("; ")
-    )))
+    match fallback_dir(&name) {
+        Ok(path) => Ok(path),
+        Err(e) => Err(invalid(format!(
+            "no usable runtime directory for the control socket ({}; fallback: {e})",
+            why.join("; ")
+        ))),
+    }
 }
 
 pub fn socket_path(run_dir: &Path) -> Result<PathBuf> {
@@ -166,5 +213,32 @@ mod tests {
         )
         .unwrap();
         assert!(ok.starts_with(short.path()), "{ok:?}");
+    }
+
+    #[test]
+    fn a_world_writable_base_without_the_sticky_bit_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("open");
+        std::fs::create_dir(&base).unwrap();
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(check_base(&base).is_err());
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o1777)).unwrap();
+        assert!(check_base(&base).is_ok());
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(check_base(&base).is_ok());
+    }
+
+    #[test]
+    fn the_fallback_directory_is_fresh_private_and_unpredictable() {
+        let a = fallback_dir("x.sock").unwrap();
+        let b = fallback_dir("x.sock").unwrap();
+        assert_ne!(a, b);
+        for path in [&a, &b] {
+            let dir = path.parent().unwrap();
+            assert_eq!(std::fs::metadata(dir).unwrap().mode() & 0o777, 0o700);
+            assert!(path.as_os_str().len() <= MAX_SOCKET_PATH);
+            std::fs::remove_dir(dir).unwrap();
+        }
     }
 }

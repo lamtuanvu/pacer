@@ -3,7 +3,7 @@
 //! `launch.json` holds no secrets: environment *names* only. The values travel
 //! in the wrapper's own environment, and keys on fd 3.
 
-use crate::driver::{PermissionProfile, SessionSpec};
+use crate::driver::{ProfileRecord, SessionSpec};
 use crate::error::{Result, invalid};
 use pacer_foundation::fsutil::write_private;
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ pub struct Launch {
     /// recorded.
     #[serde(default)]
     pub env_names: BTreeSet<String>,
-    pub profile: PermissionProfile,
+    pub profile: ProfileRecord,
     pub session: SessionSpec,
     /// The control socket (in the short runtime dir). Filled by `prepare`.
     #[serde(default)]
@@ -54,6 +54,13 @@ impl Launch {
     pub fn validate(&self) -> Result<()> {
         if self.argv.is_empty() || self.argv.iter().any(|a| a.contains('\0')) {
             return Err(invalid("launch.json: argv must be a non-empty list"));
+        }
+        // The agent is found by absolute path, never by the wrapper's PATH
+        // or working directory (N6).
+        if !Path::new(&self.argv[0]).is_absolute() || !self.cwd.is_absolute() {
+            return Err(invalid(
+                "launch.json: argv[0] and cwd must be absolute paths",
+            ));
         }
         if self.argv.len() > 32 || self.argv.iter().any(|a| a.len() > 4096) {
             return Err(invalid("launch.json: argv is limited to 32 x 4096 bytes"));

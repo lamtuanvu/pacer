@@ -2,8 +2,9 @@
 //! stop the agent group it left, but only if it provably belongs to this run.
 //!
 //! Guards, all of which must hold before any signal:
-//! - the wrapper pid is gone, or alive with a command that is not this run's
-//!   wrapper (a reused pid: `Unverified`, nothing is signalled);
+//! - the wrapper is gone: no live process at its pid runs this run's wrapper
+//!   command. A pid reused by an unrelated process does not count as the
+//!   wrapper and does not stop the scan (the child checks below still decide);
 //! - the recorded child is alive and its birth time lies inside the run
 //!   window (after the wrapper started, not after the `child` record was
 //!   written), so a pid reused by an unrelated process is not mistaken for it;
@@ -26,8 +27,6 @@ pub enum Orphan {
     /// Cannot attribute the group to this run, or the wrapper is alive: no
     /// signal was sent.
     Refused,
-    /// The wrapper pid belongs to another process now; nothing was signalled.
-    Unverified,
 }
 
 #[derive(Debug, Deserialize)]
@@ -50,6 +49,10 @@ fn run_start(dir: &Path) -> Option<i64> {
     Some(secs as i64)
 }
 
+fn wrapper_running(rows: &[Proc], wrapper: i32, dir: &Path) -> bool {
+    live(rows).any(|p| p.pid == wrapper && is_wrapper_command(&p.command, dir))
+}
+
 fn live(rows: &[Proc]) -> impl Iterator<Item = &Proc> {
     rows.iter().filter(|p| !p.is_dead())
 }
@@ -63,12 +66,8 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
     let Some(rows) = table() else {
         return Orphan::Refused;
     };
-    if let Some(w) = live(&rows).find(|p| p.pid == wrapper) {
-        return if is_wrapper_command(&w.command, dir) {
-            Orphan::Refused
-        } else {
-            Orphan::Unverified
-        };
+    if wrapper_running(&rows, wrapper, dir) {
+        return Orphan::Refused;
     }
     let Some(child) = std::fs::read(dir.join("child"))
         .ok()
@@ -97,16 +96,23 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
         return Orphan::Refused;
     }
     let anchor_birth = anchor.lstart.clone();
+    // TODO(S1.10, N14): when the anchor is gone but members remain, accept
+    // the group if no live member has pid == pgid and every member was born
+    // inside [start - 2 s, now]. Until then such a group is `Refused` (this
+    // matches the TypeScript scan).
     for (sig, wait) in [
         (Signal::SIGTERM, grace.min(Duration::from_secs(25))),
         (Signal::SIGKILL, Duration::from_secs(1)),
     ] {
+        // One signal per stage; then poll until the group is gone or the
+        // stage's time is up (N15).
         let end = Instant::now() + wait;
+        let mut sent = false;
         loop {
             let Some(rows) = table() else {
                 return Orphan::Refused;
             };
-            if live(&rows).any(|p| p.pid == wrapper) {
+            if wrapper_running(&rows, wrapper, dir) {
                 return Orphan::Refused;
             }
             let members: Vec<&Proc> = live(&rows).filter(|p| p.pgid == child.pgid).collect();
@@ -124,10 +130,13 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
             {
                 return Orphan::Refused;
             }
-            if !guard() {
-                return Orphan::Refused;
+            if !sent {
+                if !guard() {
+                    return Orphan::Refused;
+                }
+                let _ = killpg(Pid::from_raw(child.pgid), sig);
+                sent = true;
             }
-            let _ = killpg(Pid::from_raw(child.pgid), sig);
             if Instant::now() >= end {
                 break;
             }
@@ -135,9 +144,7 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
         }
     }
     match table() {
-        Some(rows) if !live(&rows).any(|p| p.pgid == child.pgid || p.pid == wrapper) => {
-            Orphan::Settled
-        }
+        Some(rows) if !live(&rows).any(|p| p.pgid == child.pgid) => Orphan::Settled,
         _ => Orphan::Refused,
     }
 }
