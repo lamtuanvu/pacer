@@ -103,6 +103,15 @@ test("a manifest whose read throws is refused with the error, and does not hide 
   expect(byId["fx-good"]).toMatchObject({ state: "needs_grant" });
 });
 
+test("a dangling symlink in the plugins folder is skipped and does not hide the other plugins", () => {
+  const ctx = home();
+  symlinkSync(join(ctx.pacerHome, "missing-target"), join(ctx.pacerHome, "plugins", "fx-aa-dangling"));
+  installFixture("good", join(ctx.pacerHome, "plugins"));
+  const byId = Object.fromEntries(registry().list(ctx).map(p => [p.id, p]));
+  expect(byId["fx-aa-dangling"]).toBeUndefined();
+  expect(byId["fx-good"]).toMatchObject({ state: "needs_grant" });
+});
+
 test("discovery lists installed plugins with their static states", async () => {
   const ctx = home();
   for (const f of ["good", "old-protocol", "bad-manifest", "mismatch"] as const) installFixture(f, join(ctx.pacerHome, "plugins"));

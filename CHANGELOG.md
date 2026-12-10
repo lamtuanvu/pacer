@@ -10,6 +10,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Fixed
 
+- Plugins: a dangling symlink in the plugins folder is skipped instead of stopping discovery of every plugin.
 - Design canvas: when no page can render a board, its checks retry after 1, 2, 4 … up to 15 minutes instead of every minute, and start over at once when a canvas page opens.
 - Design canvas: two builds of one project started together now start one run, not two. A start that crashed before its run was stored no longer leaves its run branch behind: the next start of that home takes it back (a note under `$PACER_HOME/run-seeds/` records it). Private grant and check folders left by a killed process are removed (they are now named `pacer-grant-<pid>-…` and `pacer-check-<pid>-…`).
 - Design canvas: a started design run whose project can't be registered is still returned, and the activity log says so, instead of failing the call and inviting a second run.

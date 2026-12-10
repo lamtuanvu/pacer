@@ -1861,7 +1861,9 @@ export class PluginRegistry {
       apply(e, refusal, this.offByDefault(b.manifest.id) ? cfg.installed[b.manifest.id] ?? null : null);
     }
     const root = join(ctx.pacerHome, "plugins");
-    const folders = existsSync(root) ? readdirSync(root).filter(f => statSync(join(root, f)).isDirectory()) : [];
+    // An entry that can't be stat'ed (a dangling symlink, say) is skipped, not allowed to end discovery for every plugin.
+    const isDir = (f: string) => { try { return statSync(join(root, f)).isDirectory(); } catch { return false; } };
+    const folders = existsSync(root) ? readdirSync(root).filter(isDir) : [];
     for (const id of this.refusedShadows) if (!folders.includes(id)) this.refusedShadows.delete(id);
     for (const folder of folders) {
       const dir = join(root, folder);
