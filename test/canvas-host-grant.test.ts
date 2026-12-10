@@ -1,13 +1,13 @@
 // What a tool call of a canvas.projects plugin gets besides the project folder: the project's stored layout reports and the
 // service's approval records, read only, in private copies that end with the call (P3-R28).
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { callOp } from "../src/api/ops";
 import { executor } from "./fixtures/plugin-tools";
-import { privateFolder, sweepPrivateFolders } from "../src/canvas/private-copy";
+import { privateFolder, SWEEP_EVERY_MS, sweepPrivateFolders } from "../src/canvas/private-copy";
 import { reportKey, reportPath } from "../src/canvas/report";
 import { recordApproval } from "../src/canvas/store";
 import { shutdownPlugins } from "../src/plugins";
@@ -140,6 +140,20 @@ test("C6: a private folder left by a process that was killed is removed; a live 
   expect(readdirSync(root).sort()).toEqual([`other-${dead}-x`, `pacer-grant-${process.pid}-bbbbbb`, `pacer-grant-${process.ppid}-cccccc`, "pacer-grant-dddddd"].sort());
   const made = privateFolder("pacer-grant-", []);
   try { expect(basename(made.dir).startsWith(`pacer-grant-${process.pid}-`)).toBe(true); } finally { made.dispose(); }
+});
+
+test("M4: a long-running process sweeps again after SWEEP_EVERY_MS, not only at its first folder", () => {
+  const root = realpathSync(tmpdir()), prefix = "pacer-check-";
+  privateFolder(prefix, []).dispose(); // this process has swept once now
+  const dead = Bun.spawnSync(["true"]).pid, left = join(root, `${prefix}${dead}-zzzzzz`);
+  mkdirSync(left);
+  try {
+    privateFolder(prefix, []).dispose();
+    expect(existsSync(left)).toBe(true); // within the interval: not swept again
+    const now = Date.now(), clock = spyOn(Date, "now").mockImplementation(() => now + SWEEP_EVERY_MS);
+    try { privateFolder(prefix, []).dispose(); } finally { clock.mockRestore(); }
+    expect(existsSync(left)).toBe(false);
+  } finally { rmSync(left, { recursive: true, force: true }); }
 });
 
 test("the reports are capped in total size", async () => {

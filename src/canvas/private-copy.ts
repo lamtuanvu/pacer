@@ -1,6 +1,7 @@
 // A private folder that holds copies of files for one plugin call: 0700 folders and 0600 files, because the originals live in
 // pacer's own data, which is never granted. The caller removes it with `dispose` when the call ends, however it ends. A
-// folder is named after the process that made it, so one left by a process that was killed is removed by the next.
+// folder is named after the process that made it, so one left by a process that was killed is removed by a later call
+// (at most every SWEEP_EVERY_MS per prefix). A folder named before pids were (no `<pid>-`) is never touched.
 import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -15,9 +16,10 @@ export interface PrivateFile {
   optional?: boolean;
 }
 
-const swept = new Set<string>();
+export const SWEEP_EVERY_MS = 10 * 60 * 1000;
+const sweptAt = new Map<string, number>();
 
-/** Removes this user's folders of `prefix` in `root` whose process is gone; once per prefix and process. */
+/** Removes this user's folders of `prefix` in `root` whose process is gone. */
 export function sweepPrivateFolders(root: string, prefix: string): void {
   let names: string[];
   try { names = readdirSync(root); } catch { return; }
@@ -34,7 +36,8 @@ export function sweepPrivateFolders(root: string, prefix: string): void {
 
 export function privateFolder(prefix: string, files: readonly PrivateFile[], dirs: readonly string[] = []): { dir: string; dispose: () => void } {
   const root = realpathSync(tmpdir());
-  if (!swept.has(prefix)) { swept.add(prefix); sweepPrivateFolders(root, prefix); }
+  const last = sweptAt.get(prefix);
+  if (last === undefined || Date.now() - last >= SWEEP_EVERY_MS) { sweptAt.set(prefix, Date.now()); sweepPrivateFolders(root, prefix); }
   const dir = mkdtempSync(join(root, `${prefix}${process.pid}-`));
   const dispose = () => rmSync(dir, { recursive: true, force: true });
   try {
