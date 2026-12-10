@@ -1923,6 +1923,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-planners"
+version = "0.0.0"
+dependencies = [
+ "pacer-account-ops",
+ "pacer-agent-connect",
+ "pacer-config",
+ "pacer-foundation",
+ "pacer-install",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "pacer-plugin"
 version = "0.8.0"
 dependencies = [
@@ -2222,6 +2237,7 @@ dependencies = [
  "pacer-mdns",
  "pacer-messaging-ops",
  "pacer-models",
+ "pacer-planners",
  "pacer-plugin-ops",
  "pacer-plugin-runtime",
  "pacer-read-model",

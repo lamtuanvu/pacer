@@ -72,14 +72,42 @@ impl AgentEffects for HttpEffects {
 }
 
 /// The native effects for a request whose agent has a compiled-in planner; `None` leaves the
-/// request with the core (until S4.4 supplies every planner).
+/// request with the core. Only where Rust owns the agent ops (core off, or a seam build): until
+/// S4.5 the core-on service leaves the install state to the TypeScript core, because the engine's
+/// guard refuses the real data home (test `the_engine_guard_refuses_the_real_data_home...` in pacer-agent-connect).
 pub(crate) fn native_effects(
     ctx: &Ctx,
     params: &Value,
 ) -> Option<pacer_agent_connect::ops::NativeEffects> {
+    if !native_allowed(
+        pacer_foundation::core_off::is_off(),
+        cfg!(feature = "test-seams"),
+    ) {
+        return None;
+    }
     let agent = params.get("agent").and_then(Value::as_str)?;
-    pacer_agent_connect::ops::has_planner(agent).then(|| pacer_agent_connect::ops::NativeEffects {
+    pacer_planners::has_planner(agent).then(|| pacer_agent_connect::ops::NativeEffects {
         ctx: ctx.clone(),
-        registry: std::sync::Arc::new(pacer_agent_connect::ops::Registry::builtin()),
+        registry: std::sync::Arc::new(pacer_planners::registry()),
     })
+}
+
+/// Whether the native agent ops answer: only where Rust owns them (core off, or a seam build).
+pub(crate) fn native_allowed(core_off: bool, test_seams: bool) -> bool {
+    core_off || test_seams
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::native_allowed;
+
+    #[test]
+    fn the_core_on_service_forwards_agent_ops_to_typescript() {
+        assert!(
+            !native_allowed(false, false),
+            "core on, release build: forward"
+        );
+        assert!(native_allowed(true, false), "core off: native");
+        assert!(native_allowed(false, true), "seam build: native");
+    }
 }
