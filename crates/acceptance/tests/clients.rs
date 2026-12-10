@@ -326,7 +326,7 @@ fn k7_canvas_report_workers_are_forwarded_to_the_core() {
     // The fake core is announced asynchronously; the door answers 502 until it is.
     assert!(
         sb.wait_until(Duration::from_secs(30), || {
-            sb.http(&service, "workflow.list", json!({})).status == 200
+            sb.http(&service, "canvas.finding.list", json!({})).status == 200
         }),
         "the fake core never came up"
     );

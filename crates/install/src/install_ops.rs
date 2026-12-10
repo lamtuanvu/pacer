@@ -89,6 +89,40 @@ pub fn admit(ctx: &Ctx, params: &Value) -> Result<(), CoreError> {
     consent(params)
 }
 
+/// `service.install` with no Core: the whole transaction runs here, through the service
+/// manager the gate chose (the real one only for the installed pacer on its own roots).
+pub async fn service_install_native(ctx: &Ctx, params: Value) -> Result<Value, CoreError> {
+    admit(ctx, &params)?;
+    let env = ctx.env.clone();
+    tokio::task::spawn_blocking(move || install_now(&env))
+        .await
+        .map_err(|e| CoreError::new(Code::Internal, format!("service install failed: {e}")))?
+}
+
+fn install_now(env: &std::collections::HashMap<String, String>) -> Result<Value, CoreError> {
+    use crate::service::{Failure, Setup};
+    let exe = std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .map_err(|e| CoreError::new(Code::Unavailable, format!("cannot locate executable: {e}")))?;
+    let setup = Setup::from_env(env, &exe).map_err(|m| CoreError::new(Code::NotAllowed, m))?;
+    let service = setup.service();
+    let code = |failure: &Failure| match failure {
+        Failure::Conflict(_) => Code::Conflict,
+        Failure::NotAllowed(_) => Code::NotAllowed,
+        Failure::Failed(_) => Code::Unavailable,
+    };
+    let report = service
+        .install(false)
+        .map_err(|f| CoreError::new(code(&f), f.message().to_owned()))?;
+    if report.reload_pending {
+        return Ok(json!({"installed": true, "running": true, "restarting": true}));
+    }
+    let status = service
+        .status(std::time::Duration::from_secs(2))
+        .map_err(|f| CoreError::new(code(&f), f.message().to_owned()))?;
+    Ok(json!({"installed": status.installed, "running": status.running}))
+}
+
 pub async fn service_install(
     ctx: &Ctx,
     params: Value,

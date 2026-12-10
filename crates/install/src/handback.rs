@@ -59,14 +59,7 @@ pub struct ServiceReregister<'a> {
     pub wait: Duration,
 }
 
-/// The label of the real service on this platform.
-pub fn default_label() -> &'static str {
-    if cfg!(target_os = "macos") {
-        crate::guard::REAL_SERVICE_LABEL
-    } else {
-        "pacer-serve"
-    }
-}
+pub use crate::roots::default_label;
 
 /// Where the registration for `label` lives.
 pub fn registration_file(roots: &InstallRoots, label: &str) -> PathBuf {
@@ -77,58 +70,33 @@ pub fn registration_file(roots: &InstallRoots, label: &str) -> PathBuf {
     }
 }
 
-/// The registration this installation already has: the one with the real label, else the one
-/// pacer-marked file in the platform's directory. A file at the real path without the pacer
-/// marker is an error: it is not ours and is never overwritten or removed.
+/// The registration this installation already has: the file for its one service label. A file
+/// there without the pacer marker is an error: it is not ours and is never overwritten or
+/// removed. Registrations under any other label are not this installation's and are never
+/// adopted.
 pub fn find_registration(roots: &InstallRoots) -> Result<Option<(PathBuf, ServiceDef)>, String> {
-    let (dir, extension) = if cfg!(target_os = "macos") {
-        (&roots.launch_agents, "plist")
+    let path = registration_file(roots, &roots.service_label);
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Ok(None);
+    };
+    let def = if cfg!(target_os = "macos") {
+        render::parse_plist(&text)
     } else {
-        (&roots.systemd_user, "service")
+        render::parse_unit(&text)
     };
-    let parse = |path: PathBuf| -> Result<Option<(PathBuf, ServiceDef)>, String> {
-        let Ok(text) = fs::read_to_string(&path) else {
-            return Ok(None);
-        };
-        let def = if cfg!(target_os = "macos") {
-            render::parse_plist(&text)
-        } else {
-            render::parse_unit(&text)
-        };
-        def.map(|def| Some((path.clone(), def))).map_err(|e| {
-            format!(
-                "{} is not a pacer registration ({e}); left unchanged",
-                path.display()
-            )
-        })
-    };
-    let real = registration_file(roots, default_label());
-    if real.exists() {
-        return parse(real);
-    }
-    let mut found = Vec::new();
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|e| e == extension)
-                && fs::read_to_string(&path).is_ok_and(|t| t.contains(render::MARKER))
-                && let Some(pair) = parse(path)?
-            {
-                found.push(pair);
-            }
-        }
-    }
-    match found.len() {
-        0 | 1 => Ok(found.pop()),
-        _ => Err("several pacer registrations exist; cannot tell which one to use".into()),
-    }
+    def.map(|def| Some((path.clone(), def))).map_err(|e| {
+        format!(
+            "{} is not a pacer registration ({e}); left unchanged",
+            path.display()
+        )
+    })
 }
 
 impl Reregister for ServiceReregister<'_> {
     fn prepare(&self, _executable: &Path) -> Result<(), String> {
         let label = match find_registration(self.roots)? {
             Some((_, def)) => def.label,
-            None => default_label().to_owned(),
+            None => self.roots.service_label.clone(),
         };
         self.guard
             .check_label(&label, "register the service")
@@ -142,7 +110,7 @@ impl Reregister for ServiceReregister<'_> {
         let (file, label, mut def) = match find_registration(self.roots)? {
             Some((file, def)) => (file, def.label.clone(), def),
             None => {
-                let label = default_label();
+                let label = self.roots.service_label.as_str();
                 let env = BTreeMap::from([
                     (
                         "HOME".into(),

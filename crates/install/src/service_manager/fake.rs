@@ -16,11 +16,32 @@ use std::{
 pub struct Fake {
     guard: Guard,
     root: PathBuf,
+    kind: &'static str,
 }
 
 impl Fake {
     pub fn new(guard: Guard, root: PathBuf) -> Self {
-        Self { guard, root }
+        Self {
+            guard,
+            root,
+            kind: "fake",
+        }
+    }
+
+    /// Behave as `launchd` (plist registrations) or `systemd` (unit registrations) for the
+    /// code that tells them apart.
+    pub fn with_kind(mut self, kind: &'static str) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// The pid a started job reports: the one in `<root>/pid` when a test names the process
+    /// that stands for the running service, else this process's own.
+    fn job_pid(&self) -> u32 {
+        fs::read_to_string(self.root.join("pid"))
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or_else(std::process::id)
     }
 
     fn job(&self, label: &str) -> PathBuf {
@@ -112,7 +133,7 @@ fn sanitize(label: &str) -> String {
 
 impl ServiceManager for Fake {
     fn kind(&self) -> &'static str {
-        "fake"
+        self.kind
     }
 
     fn bootstrap(&self, label: &str, definition: &Path) -> Result<(), ServiceError> {
@@ -131,7 +152,7 @@ impl ServiceManager for Fake {
         let state = JobState {
             loaded: true,
             running: true,
-            pid: Some(std::process::id()),
+            pid: Some(self.job_pid()),
         };
         self.write(label, &state, &definition.display().to_string())?;
         self.event("bootstrap", label)
@@ -156,7 +177,7 @@ impl ServiceManager for Fake {
             .read(label)
             .ok_or_else(|| ServiceError::Failed(format!("{label} is not loaded")))?;
         state.running = true;
-        state.pid = Some(std::process::id());
+        state.pid = Some(self.job_pid());
         self.write(label, &state, &file)?;
         self.event("restart", label)
     }

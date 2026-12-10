@@ -23,6 +23,9 @@ pub struct Fs {
     guard: Guard,
     pacer_home: PathBuf,
     roots: Vec<PathBuf>,
+    /// Exact files outside every root that a connect may read and edit: the one script a status
+    /// line names (`plannerSelectedSources`).
+    files: std::sync::Mutex<Vec<PathBuf>>,
 }
 
 /// Platform aliases of the root volume are real paths, not redirections.
@@ -66,6 +69,18 @@ impl Fs {
             guard,
             pacer_home,
             roots,
+            files: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Admit one exact file beside the roots. The path is still checked like any other (no `..`,
+    /// no linked directory above it, a regular file).
+    pub fn allow_file(&self, path: &Path) {
+        if let Ok(path) = lexical(path)
+            && let Ok(mut files) = self.files.lock()
+            && !files.contains(&path)
+        {
+            files.push(path);
         }
     }
 
@@ -80,7 +95,10 @@ impl Fs {
     /// Whether `path` is allowed at all: inside `$PACER_HOME` or under a trusted agent root.
     pub fn confine(&self, path: &Path) -> Result<PathBuf, CoreError> {
         let path = lexical(path)?;
-        if path.starts_with(&self.pacer_home) || self.roots.iter().any(|r| path.starts_with(r)) {
+        if path.starts_with(&self.pacer_home)
+            || self.roots.iter().any(|r| path.starts_with(r))
+            || self.files.lock().is_ok_and(|f| f.contains(&path))
+        {
             return Ok(path);
         }
         Err(denied(format!(
