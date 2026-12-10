@@ -407,6 +407,15 @@ impl Sandbox {
         self.allowed_skips.push(what.to_owned());
     }
 
+    /// Every stderr line the sandbox's long-running children have written so far.
+    pub fn stderr_lines(&self) -> Vec<String> {
+        let logs = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        logs.iter()
+            .filter_map(|path| std::fs::read_to_string(path).ok())
+            .flat_map(|text| text.lines().map(str::to_owned).collect::<Vec<_>>())
+            .collect()
+    }
+
     /// The core-off skip lines the sandbox's long-running children have written so far.
     pub fn core_skips(&self) -> Vec<String> {
         let logs = self.logs.lock().unwrap_or_else(|e| e.into_inner());

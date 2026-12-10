@@ -110,6 +110,8 @@ pub fn account_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
         "account.usage.check" if pacer_foundation::core_off::is_off() => false,
         "account.usage.check" => refusals::refusal(ctx, op, params).is_none(),
         "account.list" => account_list_ops::list_stays_forwarded(ctx, params),
+        // Core-off, the service answers the headless command itself (S2.8).
+        "account.signin" if pacer_foundation::core_off::is_off() => false,
         "account.signin" => account_list_ops::signin_refusal(ctx, params).is_none(),
         _ => false,
     }

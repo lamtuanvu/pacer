@@ -6,8 +6,8 @@
 //! redaction. The Core bridge supplies only the reads that need the TypeScript
 //! plugin host, the Orca CLI or login probes: the Orca label, the sign-in state,
 //! the usage reading and the endpoint row, with the strategy text they were read
-//! against. `account.signin` refuses natively; opening the login terminal
-//! forwards.
+//! against. `account.signin` refuses natively. With the core off it also answers the headless
+//! command text; with the core running, opening the login terminal forwards.
 use crate::{
     authorize, forwarded,
     js::{keys, prototype_key},
@@ -302,6 +302,81 @@ pub(crate) fn signin_refusal(ctx: &Ctx, params: &Value) -> Option<CoreError> {
         .then(|| CoreError::new(Code::NotAllowed, "Orca account folder not found"))
 }
 
+/// What a native `account.signin` answers, and the account whose usage the caller refreshes.
+pub struct SigninPlan {
+    pub account: String,
+    pub reply: Value,
+}
+
+/// `signin` with no terminal-open op (S5): the refusals, then the command text a headless host
+/// returns (`{opened: false, target: "none", command}`). The login folder is quoted for the shell;
+/// nothing is run.
+pub fn account_signin_plan(ctx: &Ctx, params: &Value) -> Result<SigninPlan, CoreError> {
+    authorize(ctx)?;
+    if params::object(params).is_some_and(|p| p.contains_key("interactive")) {
+        return Err(CoreError::new(
+            Code::Unavailable,
+            "the interactive terminal arrives with terminal open (S5)",
+        ));
+    }
+    let name = match signin_params(params) {
+        Some(name) => name,
+        None => return Err(builtin_or_invalid(params)),
+    };
+    if prototype_key(&name) {
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            format!("unknown account: {name}"),
+        ));
+    }
+    let s = load_strategy(&ctx.pacer_home)
+        .map_err(|e| CoreError::new(Code::InvalidInput, format!("strategy: {e}")))?;
+    if let Some(refusal) = signin_refusal(ctx, params) {
+        return Err(refusal);
+    }
+    let account = &s["accounts"][&name];
+    if account.is_null() {
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            format!("unknown account: {name}"),
+        ));
+    }
+    let codex = account["kind"] == "codex";
+    let folder = account_folder(ctx, account)
+        .unwrap_or_else(|| ctx.home.join(if codex { ".codex" } else { ".claude" }));
+    let command = format!(
+        "{}={} {}",
+        if codex {
+            "CODEX_HOME"
+        } else {
+            "CLAUDE_CONFIG_DIR"
+        },
+        shq(&path_text(&folder)),
+        if codex { "codex login" } else { "claude" },
+    );
+    Ok(SigninPlan {
+        account: name,
+        reply: json!({"opened": false, "target": "none", "command": command}),
+    })
+}
+
+/// `target: "builtin"` is a valid TypeScript input that needs the S5 terminal; anything else
+/// outside the schema is invalid.
+fn builtin_or_invalid(params: &Value) -> CoreError {
+    let builtin = params::object(params).is_some_and(|p| {
+        p.get("target").and_then(Value::as_str) == Some("builtin")
+            && p.get("name").and_then(params::id).is_some()
+    });
+    if builtin {
+        CoreError::new(
+            Code::Unavailable,
+            "the built-in terminal arrives with terminal open (S5)",
+        )
+    } else {
+        CoreError::new(Code::InvalidInput, "invalid account.signin parameters")
+    }
+}
+
 /// Reached only for the native refusals; opening the login forwards.
 pub fn account_signin_stub(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
@@ -431,5 +506,127 @@ mod tests {
             public_value(json!({"a": "me@x.test", "b": ["ok", "x@y"], "c": 1})),
             json!({"a": "[redacted]", "b": ["ok", "[redacted]"], "c": 1})
         );
+    }
+
+    fn signin_ctx(root: &Path, accounts: &str) -> Ctx {
+        let ctx = ctx(root);
+        std::fs::write(
+            ctx.pacer_home.join("strategy.yaml"),
+            format!("planner: claude-code\naccounts:\n{accounts}runners:\n  claude-code: {{}}\n"),
+        )
+        .unwrap();
+        ctx
+    }
+
+    fn shell_value(command: &str, program: &str, var: &str) -> String {
+        let probe = command
+            .strip_suffix(program)
+            .unwrap_or_else(|| panic!("{command}"));
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("{probe}printenv {var}"))
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    #[test]
+    fn signin_refuses_an_unknown_account_and_an_endpoint_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = signin_ctx(
+            dir.path(),
+            "  ep: {kind: endpoint, base_url: \"http://127.0.0.1:9/v1\", usage: unmetered}\n  c: {kind: claude}\n",
+        );
+        let unknown = account_signin_plan(&ctx, &json!({"name": "nope"}))
+            .err()
+            .unwrap();
+        assert_eq!(unknown.code, Code::InvalidInput);
+        assert_eq!(unknown.message, "unknown account: nope");
+        let endpoint = account_signin_plan(&ctx, &json!({"name": "ep"}))
+            .err()
+            .unwrap();
+        assert_eq!(endpoint.code, Code::NotAllowed);
+        assert_eq!(endpoint.message, "account ep has no supported login");
+        let proto = account_signin_plan(&ctx, &json!({"name": "__proto__"}))
+            .err()
+            .unwrap();
+        assert_eq!(proto.code, Code::InvalidInput);
+    }
+
+    #[test]
+    fn signin_answers_the_command_for_the_default_and_a_set_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = signin_ctx(
+            dir.path(),
+            "  c: {kind: claude}\n  x: {kind: codex}\n  w: {kind: codex, home: /srv/codex-w}\n",
+        );
+        let home = path_text(&ctx.home);
+        let reply = |name: &str| account_signin_plan(&ctx, &json!({"name": name})).unwrap();
+        let claude = reply("c");
+        assert_eq!(claude.account, "c");
+        assert_eq!(
+            claude.reply,
+            json!({"opened": false, "target": "none", "command": format!("CLAUDE_CONFIG_DIR={home}/.claude claude")})
+        );
+        assert_eq!(
+            reply("x").reply["command"],
+            json!(format!("CODEX_HOME={home}/.codex codex login"))
+        );
+        assert_eq!(
+            reply("w").reply["command"],
+            "CODEX_HOME=/srv/codex-w codex login"
+        );
+    }
+
+    #[test]
+    fn signin_quotes_hostile_folder_names_for_the_shell() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in [
+            "/srv/with space",
+            "/srv/it's",
+            "/srv/dollar $HOME $(id)",
+            "/srv/back`id`tick",
+            "/srv/new\nline",
+            "/srv/\"double\" ; rm -rf x",
+            "/srv/glob*?[a]",
+            "/srv/back\\slash",
+        ] {
+            let quoted = serde_json::to_string(folder).unwrap();
+            for (kind, program, var) in [
+                ("claude", "claude", "CLAUDE_CONFIG_DIR"),
+                ("codex", "codex login", "CODEX_HOME"),
+            ] {
+                let ctx = signin_ctx(
+                    dir.path(),
+                    &format!("  c: {{kind: claude}}\n  a: {{kind: {kind}, home: {quoted}}}\n"),
+                );
+                let plan = account_signin_plan(&ctx, &json!({"name": "a"})).unwrap();
+                let command = plan.reply["command"].as_str().unwrap();
+                assert_eq!(
+                    shell_value(command, program, var),
+                    format!("{folder}\n"),
+                    "{command}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn signin_inputs_outside_the_schema_are_not_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = signin_ctx(dir.path(), "  c: {kind: claude}\n");
+        let bad = account_signin_plan(&ctx, &json!({"name": "c", "target": "bad"}))
+            .err()
+            .unwrap();
+        assert_eq!(bad.code, Code::InvalidInput);
+        let builtin = account_signin_plan(&ctx, &json!({"name": "c", "target": "builtin"}))
+            .err()
+            .unwrap();
+        assert_eq!(builtin.code, Code::Unavailable);
+        let interactive = account_signin_plan(&ctx, &json!({"interactive": "init", "name": "c"}))
+            .err()
+            .unwrap();
+        assert_eq!(interactive.code, Code::Unavailable);
+        assert!(account_signin_plan(&ctx, &json!({"name": "c", "target": "tmux"})).is_ok());
     }
 }

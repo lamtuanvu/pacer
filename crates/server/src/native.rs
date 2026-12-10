@@ -54,6 +54,7 @@ pub(crate) mod setup_doctor_sync;
 pub(crate) use pacer_core_bridge::snapshot_sync;
 pub(crate) mod doctor_fix;
 pub(crate) mod runner_jobs;
+pub(crate) mod signin_jobs;
 pub(crate) mod status_runtime;
 pub(crate) mod usage_jobs;
 pub(crate) use pacer_core_bridge::task_clean_sync;

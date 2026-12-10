@@ -39,7 +39,7 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "account.signin",
-            call: crate::native::account_list_ops::account_signin_stub,
+            call: crate::native::signin_jobs::account_signin,
         },
     ]
 }
