@@ -235,5 +235,7 @@ test("C7: a project that cannot be registered after the run started does not fai
     expect(getRun(ctx, started.run_id)).not.toBeNull();
     const warned = readActivity(ctx).entries.find(e => e.level === "warn" && e.text.includes(started.run_id));
     expect(warned?.text).toContain("could not be registered");
+    expect(warned?.kind).toBe("config"); // M6: not a task start
+    expect(readActivity(ctx).entries.filter(e => e.kind === "task_started" && e.text.includes("could not be registered"))).toEqual([]);
   } finally { spy.mockRestore(); }
 });

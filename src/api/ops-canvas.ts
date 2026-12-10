@@ -951,7 +951,8 @@ export const canvasOps: Record<string, OpDef> = {
         }
       } catch (error) {
         try {
-          appendActivity(ctx, { kind: "task_started", level: "warn", repo: plan.repo,
+          // "config", as other "done, but a registry or setting was not updated" warnings: the run did start; its project registry entry did not.
+          appendActivity(ctx, { kind: "config", level: "warn", repo: plan.repo,
             text: `run ${run.id} started, but its canvas project ${plan.folder} could not be registered (${(error instanceof Error ? error.message : String(error)).slice(0, 200)}); open the folder with pacer canvas open once the run has written it` });
         } catch { /* the activity log must not fail a started run */ }
       }
