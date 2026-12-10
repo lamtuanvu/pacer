@@ -3,15 +3,22 @@
 //! Later steps (workflow, messaging, assistant) plug into the core loop
 //! through the traits here, so they never edit the core-loop crates. Every
 //! trait has a no-op default (`Noop*`), and [`Hooks`] bundles one
-//! `Arc<dyn ...>` per point. The core loop holds a [`Hooks`] and calls it at
-//! the named point; a later step builds a [`Hooks`] with its own
-//! implementations.
+//! `Arc<dyn ...>` per point.
 //!
-//! Hook methods are synchronous and must be quick: they decide, they do not
-//! wait on the process layer. This crate has no dependencies, in particular
-//! none on the process layer or the driver crate. The permission profile and
-//! MCP injection types in [`profile`] are defined here so the driver trait
-//! (`pacer-exec`) and the Claude driver can consume them.
+//! Pure reads (`is_workflow_executor_task`, `pin_planner`, `planner_eligible`,
+//! `needs_run_branch_merge`, `review_hold`, `hidden`, `visible`, `authorize`,
+//! `can_read_run`) are synchronous and must be quick. Hooks that do work
+//! (`merge_on_accept`, `on_run_ended`, `start_turn_if_idle`, grant revocation
+//! is sync bookkeeping) return a [`HookFuture`], so an implementation can run
+//! git or start a turn without blocking the scheduler.
+//!
+//! Each point holds one implementation. A second user of a point needs a
+//! composite; [`Hooks::notify_run_ended`] is the hand-written one for run end.
+//!
+//! This crate has no dependencies, in particular none on the process layer or
+//! the driver crate. The permission profile and MCP injection types in
+//! [`profile`] live here so the driver trait (`pacer-exec`) and the drivers
+//! can consume them. They may move to the driver crate when it lands.
 
 pub mod profile;
 pub mod workflow;
@@ -19,22 +26,55 @@ pub mod workflow;
 use std::sync::Arc;
 
 pub use profile::{
-    AskProfile, DriverLaunch, LaunchMode, McpServerSpec, PermissionProfile, SecretEnv,
+    AskIsolation, AskProfile, DriverLaunch, LaunchMode, McpServerSpec, PermissionProfile,
+    ProfileError, SecretEnv,
 };
 pub use workflow::{
-    CleanupHoldsHook, DrainHook, GrantDecision, GrantHook, HoldAction, IssuedGrant, ListFilterHook,
-    MergeOutcome, NoopCleanupHolds, NoopDrain, NoopGrant, NoopListFilter, NoopReview, NoopRunEnd,
-    NoopRunner, PlannerPin, ReviewHook, RunEnd, RunEndHook, RunnerHook, TaskRef,
+    CallerRef, CleanupHoldsHook, DrainHook, GrantDecision, GrantHook, GrantTarget, HoldAction,
+    HookFuture, IssuedGrant, ListFilterHook, MergeOutcome, NoopCleanupHolds, NoopDrain, NoopGrant,
+    NoopListFilter, NoopReview, NoopRunEnd, NoopRunner, PlannerPin, ReviewHook, RunEnd, RunEndHook,
+    RunGrantRequest, RunnerHook, TaskRef, TerminalState, WaitReason, resolve_grant,
 };
+
+/// Options for starting a message turn (TS `startTurnIfIdle` options).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TurnOpts {
+    pub automatic: bool,
+    pub replay: bool,
+    pub executor: Option<String>,
+    pub guard: bool,
+}
+
+/// What `start_turn_if_idle` did (TS `Delivery`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    TurnStarted,
+    Queued,
+    Pull,
+    Held,
+    Closed,
+    Cap,
+    LiveUnavailable,
+    NoSession,
+    Live,
+}
 
 /// Message-turn hooks for the messaging area (S5.6).
 pub trait MessageTurnHooks: Send + Sync {
-    /// A run (task attempt) ended; messaging reports it to its thread.
-    fn on_run_ended(&self, _end: &RunEnd) {}
+    /// A run ended; messaging reports it to its thread. Runs before the core
+    /// auto-cleans the task and drains the queue; its failure is logged and
+    /// swallowed by the caller, so it returns nothing.
+    fn on_run_ended<'a>(&'a self, _end: &'a RunEnd) -> HookFuture<'a, ()> {
+        Box::pin(async {})
+    }
     /// The task layer wants a message turn started for this task if its
-    /// thread is idle (restart work for a turn). Returns whether one started.
-    fn start_turn_if_idle(&self, _task: &TaskRef) -> bool {
-        false
+    /// thread is idle (restart work for a turn).
+    fn start_turn_if_idle<'a>(
+        &'a self,
+        _task: &'a TaskRef,
+        _opts: &'a TurnOpts,
+    ) -> HookFuture<'a, Delivery> {
+        Box::pin(async { Delivery::NoSession })
     }
 }
 
@@ -55,6 +95,12 @@ pub struct Hooks {
     pub messages: Arc<dyn MessageTurnHooks>,
 }
 
+impl std::fmt::Debug for Hooks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hooks").finish_non_exhaustive()
+    }
+}
+
 impl Default for Hooks {
     fn default() -> Self {
         Self {
@@ -73,9 +119,9 @@ impl Default for Hooks {
 impl Hooks {
     /// The core loop calls this when a run ends: the workflow hook first,
     /// then the messaging hook.
-    pub fn notify_run_ended(&self, end: &RunEnd) {
-        self.run_end.on_run_ended(end);
-        self.messages.on_run_ended(end);
+    pub async fn notify_run_ended(&self, end: &RunEnd) {
+        self.run_end.on_run_ended(end).await;
+        self.messages.on_run_ended(end).await;
     }
 }
 
