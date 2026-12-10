@@ -40,8 +40,22 @@ const BLOCKS_MAX: usize = 32;
 
 pub struct Tools {
     host: Arc<Host>,
+    admission: Admission,
+}
+
+/// Four calls run and sixteen wait; the rest are refused.
+struct Admission {
     slots: Arc<tokio::sync::Semaphore>,
-    waiting: AtomicUsize,
+    waiting: Arc<AtomicUsize>,
+}
+
+/// Counts a caller as waiting until it is let in, or dropped while it queues.
+struct Waiting(Arc<AtomicUsize>);
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 fn bad(message: impl Into<String>) -> CoreError {
@@ -86,12 +100,41 @@ fn error_text(message: &str) -> String {
     message.chars().take(ERROR_TEXT_MAX).collect()
 }
 
+impl Admission {
+    fn new(running: usize) -> Self {
+        Self {
+            slots: Arc::new(tokio::sync::Semaphore::new(running)),
+            waiting: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    async fn admit(&self) -> Result<tokio::sync::OwnedSemaphorePermit, CoreError> {
+        let full = || {
+            CoreError::new(
+                Code::PluginUnavailable,
+                "plugin tool call capacity exhausted",
+            )
+        };
+        if let Ok(permit) = self.slots.clone().try_acquire_owned() {
+            return Ok(permit);
+        }
+        // The check and the increment are one step, so the bound is exact.
+        self.waiting
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < WAITING).then_some(n + 1)
+            })
+            .map_err(|_| full())?;
+        // Dropped with the future, so a caller that gives up while queued gives its place back.
+        let _waiting = Waiting(Arc::clone(&self.waiting));
+        self.slots.clone().acquire_owned().await.map_err(|_| full())
+    }
+}
+
 impl Tools {
     pub fn new(host: Arc<Host>) -> Self {
         Self {
             host,
-            slots: Arc::new(tokio::sync::Semaphore::new(RUNNING)),
-            waiting: AtomicUsize::new(0),
+            admission: Admission::new(RUNNING),
         }
     }
 
@@ -306,29 +349,7 @@ impl Tools {
     }
 
     async fn admit(&self) -> Result<tokio::sync::OwnedSemaphorePermit, CoreError> {
-        let full = || {
-            CoreError::new(
-                Code::PluginUnavailable,
-                "plugin tool call capacity exhausted",
-            )
-        };
-        if let Ok(permit) = self.slots.clone().try_acquire_owned() {
-            return Ok(permit);
-        }
-        // The check and the increment are one step, so the bound is exact.
-        self.waiting
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < WAITING).then_some(n + 1)
-            })
-            .map_err(|_| full())?;
-        let permit = self.slots.clone().acquire_owned().await;
-        self.waiting.fetch_sub(1, Ordering::AcqRel);
-        permit.map_err(|_| {
-            CoreError::new(
-                Code::PluginUnavailable,
-                "plugin tool call capacity exhausted",
-            )
-        })
+        self.admission.admit().await
     }
 
     async fn run(
@@ -503,7 +524,42 @@ fn valid_command_result(v: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[tokio::test]
+    async fn a_caller_that_drops_while_queued_gives_its_place_back() {
+        let gate = Arc::new(Admission::new(1));
+        let _held = gate.admit().await.unwrap();
+        // Seventeen queue; sixteen fit, so the last is refused at once.
+        let mut queued = Vec::new();
+        for _ in 0..WAITING {
+            let gate = Arc::clone(&gate);
+            queued.push(tokio::spawn(async move { gate.admit().await.map(|_| ()) }));
+        }
+        tokio::task::yield_now().await;
+        while gate.waiting.load(Ordering::Acquire) < WAITING {
+            tokio::task::yield_now().await;
+        }
+        assert!(gate.admit().await.is_err(), "the 17th is refused");
+        for task in &queued {
+            task.abort();
+        }
+        for task in queued {
+            let _ = task.await;
+        }
+        assert_eq!(gate.waiting.load(Ordering::Acquire), 0);
+        // A later caller queues again (and is let in once the slot frees).
+        let later = {
+            let gate = Arc::clone(&gate);
+            tokio::spawn(async move { gate.admit().await.map(|_| ()) })
+        };
+        while gate.waiting.load(Ordering::Acquire) < 1 {
+            tokio::task::yield_now().await;
+        }
+        drop(_held);
+        assert!(later.await.unwrap().is_ok());
+    }
 
     #[test]
     fn results_are_checked_closed() {

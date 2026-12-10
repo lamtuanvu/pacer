@@ -50,6 +50,7 @@ while IFS= read -r line; do
       brokered "$id"
       reply "$id" '{"stdout":"counted\n","stderr":"","exitCode":0}';;
     *'"method":"ui.action"'*)
+      : > action-started
       [ -f slow ] && sleep 4
       reply "$id" '{"result":"done"}';;
     *'"method":"diagnostic.ping"'*)
@@ -872,7 +873,14 @@ fn a1_a_concurrent_or_excess_ui_action_is_a_conflict() {
     let (first, second) = std::thread::scope(|scope| {
         let a =
             scope.spawn(|| call_as(&service, "plugin.ui.action", &service.token, &[], action(1)));
-        std::thread::sleep(Duration::from_millis(1500));
+        // The second action goes out once the plugin holds the first, not after a guess.
+        assert!(
+            sb.wait_until(Duration::from_secs(30), || fx
+                .dir
+                .join("action-started")
+                .exists()),
+            "the first action never reached the plugin"
+        );
         let b = call_as(&service, "plugin.ui.action", &service.token, &[], action(2));
         (a.join().unwrap(), b)
     });
