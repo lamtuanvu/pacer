@@ -239,9 +239,11 @@ pub fn render_unit(def: &ServiceDef) -> Result<String, RenderError> {
         ));
     }
     out.push_str("Restart=always\nKillMode=process\n");
+    // systemd expands `%` specifiers (such as `%h`) in the log path.
+    let spec_escaped = def.log.replace('%', "%%");
     out.push_str(&format!(
         "StandardOutput=append:{}\nStandardError=append:{}\n",
-        def.log, def.log
+        spec_escaped, spec_escaped
     ));
     out.push_str("\n[Install]\nWantedBy=default.target\n");
     Ok(out)
@@ -310,7 +312,7 @@ pub fn parse_unit(text: &str) -> Result<ServiceDef, RenderError> {
                 .ok_or(RenderError::Unreadable("Environment"))?;
             env.insert(key.to_owned(), value.to_owned());
         } else if let Some(rest) = line.strip_prefix("StandardOutput=append:") {
-            log = Some(rest.to_owned());
+            log = Some(rest.replace("%%", "%"));
         }
     }
     Ok(ServiceDef {

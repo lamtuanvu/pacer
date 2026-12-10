@@ -51,6 +51,10 @@ impl From<io::Error> for ServiceError {
     }
 }
 
+fn non_empty_env<'a>(def: &'a crate::render::ServiceDef, name: &str) -> Option<&'a String> {
+    def.env.get(name).filter(|v| !v.is_empty())
+}
+
 /// Refuse a registration file whose contents would load or run the real install, whatever
 /// `label` says: the manager registers the label *inside* the file. The file must be one
 /// pacer's renderer wrote (a plist for `.plist`, a unit otherwise); its label must equal
@@ -101,11 +105,28 @@ pub(crate) fn check_definition(
         return Err(unreadable(&"the program path is not absolute"));
     }
     guard.check_path(Path::new(program), "register a service that runs")?;
+    // The manager resolves a relative path against the job's directory, not ours: refuse every
+    // path the file names unless it is absolute.
+    let absolute = |what: &str, value: &str| {
+        if Path::new(value).is_absolute() {
+            Ok(())
+        } else {
+            Err(unreadable(&format!("{what} is not an absolute path")))
+        }
+    };
+    absolute("the log path", &def.log)?;
+    for name in ["PACER_HOME", "HOME"] {
+        if let Some(value) = non_empty_env(&def, name) {
+            absolute(name, value)?;
+        }
+    }
     guard.check_path(Path::new(&def.log), "register a service that logs to")?;
     // The service manager supplies the account's real HOME when the file sets none, so an
     // absent data home means the account's own `.pacer`.
-    let non_empty = |name: &str| def.env.get(name).filter(|v| !v.is_empty());
-    match (non_empty("PACER_HOME"), non_empty("HOME")) {
+    match (
+        non_empty_env(&def, "PACER_HOME"),
+        non_empty_env(&def, "HOME"),
+    ) {
         (Some(home), _) => {
             guard.check_path(Path::new(home), "register a service whose data home is")?
         }

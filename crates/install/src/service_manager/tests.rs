@@ -459,3 +459,67 @@ fn an_empty_program_list_and_a_non_absolute_program_are_refused_without_panickin
         &label,
     );
 }
+
+// ---- review round 3 regressions ----
+
+#[test]
+fn relative_data_home_home_and_log_paths_are_refused() {
+    let label = test_label("r4");
+    let account = tempfile::tempdir().unwrap();
+    let rel_real = account
+        .path()
+        .join("x")
+        .display()
+        .to_string()
+        .trim_start_matches('/')
+        .to_owned();
+    type Edit = Box<dyn Fn(&mut crate::render::ServiceDef)>;
+    let r1 = rel_real.clone();
+    let edits: Vec<(&str, Edit)> = vec![
+        (
+            "relative PACER_HOME",
+            Box::new(move |d| {
+                d.env.insert("PACER_HOME".into(), format!("{r1}/.pacer"));
+            }),
+        ),
+        (
+            "dot PACER_HOME",
+            Box::new(|d| {
+                d.env.insert("PACER_HOME".into(), ".pacer".into());
+            }),
+        ),
+        (
+            "relative HOME",
+            Box::new(|d| {
+                d.env.remove("PACER_HOME");
+                d.env.insert("HOME".into(), ".".into());
+            }),
+        ),
+        (
+            "relative log",
+            Box::new(move |d| d.log = format!("{rel_real}/.pacer/logs/serve.log")),
+        ),
+        (
+            "specifier log",
+            Box::new(|d| d.log = "%h/.pacer/logs/serve.log".into()),
+        ),
+    ];
+    for (what, edit) in edits {
+        let mut d = def_for(&label);
+        edit(&mut d);
+        bootstrap_refused("a.plist", &crate::render::render_plist(&d).unwrap(), &label);
+        let unit = crate::render::render_unit(&d).unwrap();
+        bootstrap_refused("a.service", &unit, &label);
+        let _ = what;
+    }
+}
+
+#[test]
+fn a_percent_in_the_unit_log_path_is_escaped_and_round_trips() {
+    let mut d = def_for("pacer-test-r5");
+    d.log = "/opt/test/100%/%h.log".into();
+    let text = crate::render::render_unit(&d).unwrap();
+    assert!(text.contains("StandardOutput=append:/opt/test/100%%/%%h.log\n"));
+    assert!(text.contains("StandardError=append:/opt/test/100%%/%%h.log\n"));
+    assert_eq!(crate::render::parse_unit(&text).unwrap(), d);
+}
