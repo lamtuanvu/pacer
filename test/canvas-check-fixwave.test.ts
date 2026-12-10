@@ -6,7 +6,7 @@ import { callOp } from "../src/api/ops";
 import { eventsSince } from "../src/api/events";
 import { clientControl } from "../src/clients/control";
 import * as report from "../src/canvas/report";
-import { checkProject, RETRY_MIN_S } from "../src/canvas/check-schedule";
+import { checkProject, RETRY_MAX_S, RETRY_MIN_S, retryWait } from "../src/canvas/check-schedule";
 import { checkersFor, listFindings, projectCheckers, runChecks, UNVERIFIED_NO_RENDERER, UNVERIFIED_RULE, checkViewport } from "../src/canvas/check";
 import { checkRecord, isOverridden, rememberedKinds } from "../src/canvas/findings";
 import { reportKey, reportPath } from "../src/canvas/report";
@@ -189,6 +189,23 @@ test("I2: a tab that drops and enrols again cannot make the recheck more often t
     expect(await checkProject(ctx, id)).toBe(1);
   } finally { spy.mockRestore(); }
 }, 60_000);
+
+test("C2: each failed retry of a board no page can render doubles the wait, up to the maximum", async () => {
+  expect([1, 2, 3, 4, 5, 6, 20].map(retryWait)).toEqual([60, 120, 240, 480, 900, 900, 900].map(s => s * RETRY_MIN_S / 60));
+  expect(retryWait(99)).toBe(RETRY_MAX_S);
+  const { ctx, id } = await setup({ a: "fine" });
+  const spy = spyOn(report, "connectedPages").mockImplementation(() => 1);
+  try {
+    expect(await checkProject(ctx, id)).toBe(1); // first check: nothing renders it
+    expect(await checkProject(ctx, id)).toBe(1); // the first retry comes at once
+    for (let n = 1; n <= 5; n++) {
+      ctx.now += retryWait(n) - 1;
+      expect(await checkProject(ctx, id)).toBe(0); // not before the doubled wait
+      ctx.now += 1;
+      expect(await checkProject(ctx, id)).toBe(1);
+    }
+  } finally { spy.mockRestore(); }
+}, 120_000);
 
 test("I5: with no check plugin, an idle pass writes nothing; with one, a pass over unchanged boards writes nothing either", async () => {
   const none = await setup({ a: "fine" }, { plugins: [] });

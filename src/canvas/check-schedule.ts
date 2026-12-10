@@ -33,11 +33,15 @@ const hasCheckState = (ctx: Ctx, projectId: string): boolean => {
 /**
  * Boards that were checked while no page could render them are checked again while a page that shows the project is
  * connected, at most once per content every `RETRY_MIN_S`. A retry that fails too (the page was busy, reloading after the
- * edit, or slow) is tried again at the next interval, so the board never stays unverified until someone checks by hand.
+ * edit, or slow) is tried again later, so the board never stays unverified until someone checks by hand. Each failed
+ * retry doubles the wait, up to `RETRY_MAX_S`, so a page that can never render this board does not cost a full check
+ * of it every minute.
  */
-/** When a content was last retried, kept across connections, so a tab that keeps dropping and enrolling again cannot make a recheck more often than every `RETRY_MIN_S`. */
-export const RETRY_MIN_S = 60;
-const retriedAt = new Map<string, number>();
+/** When a content was last retried and how often, kept across connections, so a tab that keeps dropping and enrolling again cannot make a recheck more often than the wait. */
+export const RETRY_MIN_S = 60, RETRY_MAX_S = 15 * 60;
+const retriedAt = new Map<string, { at: number; n: number }>();
+/** The wait after `n` retries of one content. */
+export const retryWait = (n: number): number => Math.min(RETRY_MAX_S, RETRY_MIN_S * 2 ** Math.max(0, n - 1));
 const retriedKey = (ctx: Ctx, projectId: string) => `${ctx.pacerHome}\0${projectId}`;
 const nowS = (ctx: Ctx): number => (ctx.clock ?? (() => Math.floor(Date.now() / 1000)))();
 
@@ -70,10 +74,11 @@ export async function checkProject(ctx: Ctx, projectId: string, stopped: () => b
     const record = records.get(JSON.stringify([board.view, board.id]));
     if (record?.key === key && record.signature === signature) {
       const stamp = `${retriedKey(ctx, projectId)}\0${key}`, now = nowS(ctx);
-      const again = pages > 0 && unrendered.has(JSON.stringify([board.view, board.id])) && now - (retriedAt.get(stamp) ?? -Infinity) >= RETRY_MIN_S;
+      const last = retriedAt.get(stamp);
+      const again = pages > 0 && unrendered.has(JSON.stringify([board.view, board.id])) && (!last || now - last.at >= retryWait(last.n));
       if (!again) continue;
-      if (retriedAt.size > 256) for (const [k, at] of retriedAt) if (now - at >= RETRY_MIN_S) retriedAt.delete(k);
-      retriedAt.set(stamp, now);
+      if (retriedAt.size > 256) for (const [k, r] of retriedAt) if (now - r.at >= RETRY_MAX_S) retriedAt.delete(k);
+      retriedAt.set(stamp, { at: now, n: (last?.n ?? 0) + 1 });
     }
     try { await runChecks(ctx, projectId, board.id, board.view); ran++; } catch { /* a board that cannot be read has no findings to make */ }
   }
