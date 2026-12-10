@@ -10,7 +10,6 @@
 //! Callers holding a work grant never reach these handlers.
 #![allow(clippy::result_large_err)]
 use pacer_config::strategy::load_strategy;
-use pacer_routing::{is_exact, model_inventory, stored_observations};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
@@ -18,6 +17,7 @@ use pacer_foundation::{
     lock::{LockOptions, with_lock},
 };
 use pacer_lifecycle::AdmissionState;
+use pacer_routing::{is_exact, model_inventory, stored_observations};
 use rusqlite::OptionalExtension;
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, time::Duration};

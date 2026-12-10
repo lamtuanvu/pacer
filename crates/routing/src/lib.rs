@@ -17,8 +17,8 @@
 mod candidates;
 pub mod capacity;
 pub mod classify;
-pub mod enforcement;
 mod decision;
+pub mod enforcement;
 mod explain;
 mod hash;
 mod inventory;

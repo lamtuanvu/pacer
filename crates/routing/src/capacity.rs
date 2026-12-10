@@ -145,7 +145,9 @@ impl Block {
         match self {
             Self::NoSlot {
                 limit, used, max, ..
-            } => json!({"reason": "no_slot", "limit": limit, "capacity": {"used": used, "max": max}}),
+            } => {
+                json!({"reason": "no_slot", "limit": limit, "capacity": {"used": used, "max": max}})
+            }
             Self::Machine(guard) => {
                 json!({"reason": guard.code(), "limit": "machine", "detail": guard.detail,
                     "machine": guard.machine})
@@ -167,9 +169,7 @@ pub fn slot_block(
     signals: Option<&Signals>,
 ) -> Option<Block> {
     let runner = resolve_runner(strategy, runner_id);
-    let id = runner
-        .and_then(|r| r["id"].as_str())
-        .unwrap_or(runner_id);
+    let id = runner.and_then(|r| r["id"].as_str()).unwrap_or(runner_id);
     let limit = slot_limit(strategy, runner_id);
     let used = use_.by_executor.get(id).copied().unwrap_or(0);
     if used >= limit.executor {
@@ -249,12 +249,20 @@ mod tests {
         let s = strategy(json!({"local_max_tasks": 4}));
         assert_eq!(
             slot_limit(&s, "claude-code"),
-            SlotLimits { executor: 1, host: None, local: Some(4) }
+            SlotLimits {
+                executor: 1,
+                host: None,
+                local: Some(4)
+            }
         );
         assert_eq!(slot_limit(&s, "codex").executor, 2);
         assert_eq!(
             slot_limit(&s, "codex@box"),
-            SlotLimits { executor: 3, host: Some(3), local: None }
+            SlotLimits {
+                executor: 3,
+                host: Some(3),
+                local: None
+            }
         );
     }
 
@@ -278,7 +286,10 @@ mod tests {
     #[test]
     fn the_machine_guard_applies_only_to_fresh_local_starts() {
         let s = strategy(json!({}));
-        let critical = Signals { memory_pressure: Some(Pressure::Critical), load_per_core: None };
+        let critical = Signals {
+            memory_pressure: Some(Pressure::Critical),
+            load_per_core: None,
+        };
         let none = SlotUse::default();
         let block = slot_block(&s, "claude-code", &none, Some(&critical)).expect("held");
         assert_eq!(block.text(), "this machine waits: memory pressure critical");

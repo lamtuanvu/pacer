@@ -92,7 +92,11 @@ pub fn control_files(ctx: &Ctx, strategy: &Value, runner_id: &str, repo: &Path) 
                 .join("opencode");
             let jsonc = dir.join("opencode.jsonc");
             vec![
-                if jsonc.exists() { jsonc } else { dir.join("opencode.json") },
+                if jsonc.exists() {
+                    jsonc
+                } else {
+                    dir.join("opencode.json")
+                },
                 repo.join("opencode.json"),
                 repo.join("opencode.jsonc"),
             ]
@@ -101,7 +105,12 @@ pub fn control_files(ctx: &Ctx, strategy: &Value, runner_id: &str, repo: &Path) 
 }
 
 /// `localTarget`: the target for `runner_id`, or the refusal text. Spawns nothing.
-pub fn local_target(ctx: &Ctx, strategy: &Value, runner_id: &str, repo: &Path) -> Result<Target, String> {
+pub fn local_target(
+    ctx: &Ctx,
+    strategy: &Value,
+    runner_id: &str,
+    repo: &Path,
+) -> Result<Target, String> {
     let runner = &strategy["runners"][runner_id];
     if runner.is_null()
         || strategy["providers"][runner_id].is_null()
@@ -137,7 +146,8 @@ fn checked_versions() -> &'static Mutex<HashMap<String, String>> {
 }
 
 fn version_key(binary: &Path) -> String {
-    let mtime = std::fs::metadata(binary).map_or(0, |m| m.mtime_nsec() / 1_000_000 + m.mtime() * 1000);
+    let mtime =
+        std::fs::metadata(binary).map_or(0, |m| m.mtime_nsec() / 1_000_000 + m.mtime() * 1000);
     format!("{}:{mtime}", binary.display())
 }
 
@@ -150,7 +160,10 @@ fn parse_version(text: &str) -> Option<String> {
             let mut end = start;
             let mut groups = 0;
             loop {
-                let digits = bytes[end..].iter().take_while(|b| b.is_ascii_digit()).count();
+                let digits = bytes[end..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_digit())
+                    .count();
                 end += digits;
                 if bytes.get(end) == Some(&b'.')
                     && bytes.get(end + 1).is_some_and(u8::is_ascii_digit)
@@ -167,7 +180,10 @@ fn parse_version(text: &str) -> Option<String> {
                     && bytes.get(end + 1).is_some_and(u8::is_ascii_alphanumeric)
                 {
                     end += 1;
-                    end += bytes[end..].iter().take_while(|b| b.is_ascii_alphanumeric()).count();
+                    end += bytes[end..]
+                        .iter()
+                        .take_while(|b| b.is_ascii_alphanumeric())
+                        .count();
                 }
                 return Some(text[start..end].to_owned());
             }
@@ -219,7 +235,10 @@ fn resolve_version(ctx: &Ctx, target: &Target, how: Version) -> Resolved {
     let cache = checked_versions();
     if how == Version::CachedOnly {
         let known = cache.lock().ok().and_then(|c| c.get(&key).cloned());
-        return known.map_or_else(|| Resolved::Unverified(target.agent.clone()), Resolved::Version);
+        return known.map_or_else(
+            || Resolved::Unverified(target.agent.clone()),
+            Resolved::Version,
+        );
     }
     match run_version(ctx, &target.binary) {
         Some(version) => {
@@ -248,7 +267,8 @@ pub fn support_reason(target: &Target, repo: &Path) -> Option<String> {
 fn file_identity(path: &Path) -> Value {
     match std::fs::metadata(path) {
         Ok(meta) => json!([
-            std::fs::canonicalize(path).map_or_else(|_| path.display().to_string(), |p| p.display().to_string()),
+            std::fs::canonicalize(path)
+                .map_or_else(|_| path.display().to_string(), |p| p.display().to_string()),
             meta.dev(),
             meta.ino(),
             meta.len(),
@@ -260,9 +280,19 @@ fn file_identity(path: &Path) -> Value {
 
 /// The fingerprint a certificate must match: the CLI, its identity and the control files.
 pub fn fingerprint(target: &Target, version: &str) -> String {
-    let files: Vec<Value> = target.control_files.iter().map(|f| file_identity(f)).collect();
-    let text = json!([FINGERPRINT_SCHEMA, target.agent, version, LAUNCH_MODE,
-        file_identity(&target.binary), files])
+    let files: Vec<Value> = target
+        .control_files
+        .iter()
+        .map(|f| file_identity(f))
+        .collect();
+    let text = json!([
+        FINGERPRINT_SCHEMA,
+        target.agent,
+        version,
+        LAUNCH_MODE,
+        file_identity(&target.binary),
+        files
+    ])
     .to_string();
     Sha256::digest(text.as_bytes())
         .iter()
@@ -283,7 +313,12 @@ pub enum Certificate {
 }
 
 /// `certificateStatus`, read-only.
-pub fn certificate(ctx: &Ctx, target: &Target, version: &str, store: &ReadOnlyStore) -> Certificate {
+pub fn certificate(
+    ctx: &Ctx,
+    target: &Target,
+    version: &str,
+    store: &ReadOnlyStore,
+) -> Certificate {
     const MISSING: &str = "Native subagent control has not been verified";
     if !store.has("enforcement_certificates") {
         return Certificate::Refused(MISSING);
@@ -371,9 +406,18 @@ mod tests {
 
     #[test]
     fn versions_parse_like_the_regular_expression() {
-        assert_eq!(parse_version("claude 2.1.281 (Claude Code)").as_deref(), Some("2.1.281"));
-        assert_eq!(parse_version("v1.2-beta3 rest").as_deref(), Some("1.2-beta3"));
-        assert_eq!(parse_version("build 7 then 3.4.5.6.7").as_deref(), Some("3.4.5.6"));
+        assert_eq!(
+            parse_version("claude 2.1.281 (Claude Code)").as_deref(),
+            Some("2.1.281")
+        );
+        assert_eq!(
+            parse_version("v1.2-beta3 rest").as_deref(),
+            Some("1.2-beta3")
+        );
+        assert_eq!(
+            parse_version("build 7 then 3.4.5.6.7").as_deref(),
+            Some("3.4.5.6")
+        );
         assert_eq!(parse_version("no digits"), None);
         assert_eq!(parse_version("only 12"), None);
     }
@@ -386,23 +430,35 @@ mod tests {
         let s = strategy();
         let st = store(&ctx);
         let why = |id: &str, how| exclusion(&ctx, &s, id, &repo, &st, how).0;
-        assert_eq!(why("codex@box", Version::Probe).as_deref(), Some("Strict native control requires a local executor"));
-        assert_eq!(why("agy", Version::Probe).as_deref(), Some("Strict native control requires a local executor"));
+        assert_eq!(
+            why("codex@box", Version::Probe).as_deref(),
+            Some("Strict native control requires a local executor")
+        );
+        assert_eq!(
+            why("agy", Version::Probe).as_deref(),
+            Some("Strict native control requires a local executor")
+        );
         let mut no_provider = s.clone();
         no_provider["providers"] = json!({});
         assert_eq!(
-            exclusion(&ctx, &no_provider, "codex", &repo, &st, Version::Probe).0.as_deref(),
+            exclusion(&ctx, &no_provider, "codex", &repo, &st, Version::Probe)
+                .0
+                .as_deref(),
             Some("Strict native control requires a local executor")
         );
         let mut s2 = s.clone();
         s2["providers"]["agy"] = json!({});
         assert_eq!(
-            exclusion(&ctx, &s2, "agy", &repo, &st, Version::Probe).0.as_deref(),
+            exclusion(&ctx, &s2, "agy", &repo, &st, Version::Probe)
+                .0
+                .as_deref(),
             Some("No native control adapter for agy")
         );
         let empty = Ctx::with(dir.path().into(), ctx.pacer_home.clone(), Map::new(), 100.0);
         assert_eq!(
-            exclusion(&empty, &s, "claude-code", &repo, &st, Version::Probe).0.as_deref(),
+            exclusion(&empty, &s, "claude-code", &repo, &st, Version::Probe)
+                .0
+                .as_deref(),
             Some("Executor claude-code is not installed")
         );
     }
@@ -419,10 +475,17 @@ mod tests {
         assert!(reason.is_some_and(|r| r.contains("Codex tool-result observation")));
         assert_eq!(unverified, None);
         let (reason, _) = exclusion(&ctx, &s, "claude-code", &repo, &st, Version::Probe);
-        assert_eq!(reason.as_deref(), Some("Native subagent control has not been verified"));
+        assert_eq!(
+            reason.as_deref(),
+            Some("Native subagent control has not been verified")
+        );
         // The probe filled the cache: the cached form now reads the same.
-        let (reason, unverified) = exclusion(&ctx, &s, "claude-code", &repo, &st, Version::CachedOnly);
-        assert_eq!(reason.as_deref(), Some("Native subagent control has not been verified"));
+        let (reason, unverified) =
+            exclusion(&ctx, &s, "claude-code", &repo, &st, Version::CachedOnly);
+        assert_eq!(
+            reason.as_deref(),
+            Some("Native subagent control has not been verified")
+        );
         assert_eq!(unverified, None);
     }
 
@@ -432,11 +495,28 @@ mod tests {
         let ctx = setup(dir.path(), "3.1.4");
         let repo = dir.path().join("repo");
         let st = store(&ctx);
-        let (reason, unverified) = exclusion(&ctx, &strategy(), "claude-code", &repo, &st, Version::CachedOnly);
+        let (reason, unverified) = exclusion(
+            &ctx,
+            &strategy(),
+            "claude-code",
+            &repo,
+            &st,
+            Version::CachedOnly,
+        );
         assert_eq!((reason, unverified.as_deref()), (None, Some("claude-code")));
         let broken = setup(dir.path(), "nothing");
-        let (reason, _) = exclusion(&broken, &strategy(), "claude-code", &repo, &st, Version::Probe);
-        assert_eq!(reason.as_deref(), Some("Could not verify claude-code version"));
+        let (reason, _) = exclusion(
+            &broken,
+            &strategy(),
+            "claude-code",
+            &repo,
+            &st,
+            Version::Probe,
+        );
+        assert_eq!(
+            reason.as_deref(),
+            Some("Could not verify claude-code version")
+        );
     }
 
     #[test]
@@ -450,18 +530,30 @@ mod tests {
         let conn = tasks.connection().expect("connection");
         conn.execute_batch("CREATE TABLE IF NOT EXISTS enforcement_certificates(target TEXT PRIMARY KEY, fingerprint TEXT, probed_at REAL, expires REAL, evidence TEXT)").expect("table");
         let put = |fp: &str, expires: f64| {
-            conn.execute("INSERT OR REPLACE INTO enforcement_certificates VALUES(?,?,?,?,?)",
-                rusqlite::params![certificate_key(&target), fp, 1.0, expires, "{}"]).expect("row");
+            conn.execute(
+                "INSERT OR REPLACE INTO enforcement_certificates VALUES(?,?,?,?,?)",
+                rusqlite::params![certificate_key(&target), fp, 1.0, expires, "{}"],
+            )
+            .expect("row");
         };
         let ask = || exclusion(&ctx, &s, "claude-code", &repo, &store(&ctx), Version::Probe).0;
         put(&fingerprint(&target, "4.0.0"), 200.0);
         assert_eq!(ask(), None);
         put(&fingerprint(&target, "4.0.0"), 50.0);
-        assert_eq!(ask().as_deref(), Some("Native subagent control verification expired"));
+        assert_eq!(
+            ask().as_deref(),
+            Some("Native subagent control verification expired")
+        );
         put("other", 200.0);
-        assert_eq!(ask().as_deref(), Some("Executor or native control configuration changed"));
+        assert_eq!(
+            ask().as_deref(),
+            Some("Executor or native control configuration changed")
+        );
         std::fs::create_dir_all(repo.join(".claude")).expect("dir");
         std::fs::write(repo.join(".claude/settings.json"), "{}").expect("settings");
-        assert_eq!(ask().as_deref(), Some("Project-level native control overrides need an exact-environment canary"));
+        assert_eq!(
+            ask().as_deref(),
+            Some("Project-level native control overrides need an exact-environment canary")
+        );
     }
 }

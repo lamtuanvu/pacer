@@ -94,8 +94,14 @@ pub fn exclude_by_policy(
     excluded: &mut Vec<Value>,
 ) {
     let reason = selection.exclusion_reason();
-    for id in strategy["runners"].as_object().into_iter().flat_map(|r| r.keys()) {
-        if selection.executors.iter().any(|e| e == id) || excluded.iter().any(|e| e["id"] == id.as_str()) {
+    for id in strategy["runners"]
+        .as_object()
+        .into_iter()
+        .flat_map(|r| r.keys())
+    {
+        if selection.executors.iter().any(|e| e == id)
+            || excluded.iter().any(|e| e["id"] == id.as_str())
+        {
             continue;
         }
         let runner = &strategy["runners"][id];
@@ -247,7 +253,12 @@ mod tests {
             .as_array()
             .into_iter()
             .flatten()
-            .map(|e| (e["id"].as_str().unwrap_or("").to_owned(), e["reason"].as_str().unwrap_or("").to_owned()))
+            .map(|e| {
+                (
+                    e["id"].as_str().unwrap_or("").to_owned(),
+                    e["reason"].as_str().unwrap_or("").to_owned(),
+                )
+            })
             .collect()
     }
 
@@ -255,9 +266,23 @@ mod tests {
     fn host_and_unverified_cursor_runners_are_excluded_in_the_ranking() {
         let out = run(None, None);
         let why = excluded(&out);
-        assert!(why.contains(&("codex@box".into(), "remote hosts not available".into())), "{why:?}");
-        assert!(why.contains(&("cursor".into(), "cursor ACP not verified in this build".into())), "{why:?}");
-        let ids: Vec<&str> = out["ranked"].as_array().into_iter().flatten().filter_map(|e| e["id"].as_str()).collect();
+        assert!(
+            why.contains(&("codex@box".into(), "remote hosts not available".into())),
+            "{why:?}"
+        );
+        assert!(
+            why.contains(&(
+                "cursor".into(),
+                "cursor ACP not verified in this build".into()
+            )),
+            "{why:?}"
+        );
+        let ids: Vec<&str> = out["ranked"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e["id"].as_str())
+            .collect();
         assert_eq!(ids, vec!["codex"]);
         assert_eq!(out["kind"], Value::Null);
         assert!(out["uncertain"].is_array());
@@ -272,10 +297,24 @@ mod tests {
         assert_eq!(out["policy"]["repoKey"], "k");
         assert_eq!(out["ranked"][0]["id"], "codex");
         let why = excluded(&out);
-        assert!(why.contains(&("claude-code".into(), "project policy (k)".into())), "{why:?}");
-        assert!(why.contains(&("cursor".into(), "project policy (k)".into())), "{why:?}");
-        let keys: Vec<&str> = out.as_object().expect("object").keys().map(String::as_str).collect();
-        assert_eq!(keys, vec!["policy", "kind", "ranked", "uncertain", "excluded"]);
+        assert!(
+            why.contains(&("claude-code".into(), "project policy (k)".into())),
+            "{why:?}"
+        );
+        assert!(
+            why.contains(&("cursor".into(), "project policy (k)".into())),
+            "{why:?}"
+        );
+        let keys: Vec<&str> = out
+            .as_object()
+            .expect("object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            vec!["policy", "kind", "ranked", "uncertain", "excluded"]
+        );
     }
 
     #[test]
@@ -301,9 +340,15 @@ mod tests {
     #[test]
     fn the_fallback_tier_guards_only_complex_work_or_a_minimum() {
         let targets = json!({"simple": "small", "standard": "medium", "complex": "frontier"});
-        assert_eq!(fallback_tier(Some("complex"), &targets, None), Some("frontier"));
+        assert_eq!(
+            fallback_tier(Some("complex"), &targets, None),
+            Some("frontier")
+        );
         assert_eq!(fallback_tier(Some("simple"), &targets, None), None);
-        assert_eq!(fallback_tier(None, &targets, Some("frontier")), Some("frontier"));
+        assert_eq!(
+            fallback_tier(None, &targets, Some("frontier")),
+            Some("frontier")
+        );
         assert_eq!(fallback_tier(None, &targets, None), None);
     }
 }

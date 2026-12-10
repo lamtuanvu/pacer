@@ -1,14 +1,14 @@
 //! Differential driver for `test/dispatch-decision-parity.test.ts`: one JSON request
 //! per stdin line, one `JSON.stringify` reply per stdout line.
 #![allow(clippy::result_large_err)]
+use pacer_foundation::api::CoreError;
+use pacer_js_json::stringify;
 use pacer_routing::{
     Explain, LadderPreview, Object, Ranked, ReadOnlyStore, SelectOptions, apply_learned_fit,
     build_candidates, build_explanation, decision_hash, evaluate_ladder, exclusion_reason,
     explain_ranked, model_inventory, parse_observation, reason, select_model, status_observations,
     target_tier, tier_buckets,
 };
-use pacer_foundation::api::CoreError;
-use pacer_js_json::stringify;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
 

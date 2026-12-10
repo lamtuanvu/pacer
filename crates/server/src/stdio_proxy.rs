@@ -464,12 +464,9 @@ async fn forward_input<
                 }
                 if crate::native::preview_ops::needs_dispatch_parts(op.name) {
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
-                    let mut bridge = crate::native::dispatch_preview_sync::StdioBridge {
+                    let mut bridge = crate::native::preview_bridge::StdioBridge {
                         core: &mut core,
                         frames: &mut plugins.frames,
-                        prefix: sync.0,
-                        key: sync.1,
-                        replies: &mut *sync.2,
                         ctx: request_ctx.clone(),
                         status: std::sync::Arc::clone(&status),
                     };

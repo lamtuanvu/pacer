@@ -70,7 +70,11 @@ pub fn route_by_runner_tools(needs: &[String], strategy: &Value) -> ToolRoute {
         .filter(|n| !runners.iter().any(|r| has(r, n)))
         .cloned()
         .collect();
-    let missing = if absent.is_empty() { needs.to_vec() } else { absent };
+    let missing = if absent.is_empty() {
+        needs.to_vec()
+    } else {
+        absent
+    };
     ToolRoute {
         filtered: true,
         qualified: Vec::new(),
@@ -121,7 +125,10 @@ mod tests {
     #[test]
     fn one_runner_must_advertise_every_need() {
         let r = route_by_runner_tools(&needs(&["browser"]), &strategy());
-        assert_eq!((r.qualified, r.why.as_str()), (vec!["claude-code".to_owned()], "advertises browser"));
+        assert_eq!(
+            (r.qualified, r.why.as_str()),
+            (vec!["claude-code".to_owned()], "advertises browser")
+        );
         // Split across runners is not enough: every need is missing.
         let split = route_by_runner_tools(&needs(&["browser", "desktop"]), &strategy());
         assert!(split.qualified.is_empty());

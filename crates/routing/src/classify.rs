@@ -138,7 +138,10 @@ fn keywords() -> &'static [(&'static str, Regex)] {
             ("migration", "migrate|migration|migrating"),
             ("debug", "debug|debugging|bug|bugs|fix"),
             ("refactor", "refactor|refactoring"),
-            ("performance", "performance|optimize|optimization|optimizing"),
+            (
+                "performance",
+                "performance|optimize|optimization|optimizing",
+            ),
             ("boilerplate", "boilerplate|scaffold|scaffolding"),
             ("research", "research|investigate|investigation"),
         ]
@@ -247,7 +250,11 @@ impl Rules {
     fn result_check(state: &Value) -> Answer {
         if let Some(passed) = state["acceptance"]["passed"].as_bool() {
             let tail = state["acceptance"]["tail"].as_str().unwrap_or("").trim();
-            return Answer::rules(json!(passed), if tail.is_empty() { 0.6 } else { 0.95 }, None);
+            return Answer::rules(
+                json!(passed),
+                if tail.is_empty() { 0.6 } else { 0.95 },
+                None,
+            );
         }
         Answer::rules(json!(state["status"] == "done"), 0.5, None)
     }
@@ -354,14 +361,15 @@ impl Config {
                 .collect(),
             shadow_external: section["shadow_external"] == true,
             timeout: Duration::from_millis(
-                section["timeout_ms"].as_f64().filter(|t| *t > 0.0).unwrap_or(3000.0) as u64,
+                section["timeout_ms"]
+                    .as_f64()
+                    .filter(|t| *t > 0.0)
+                    .unwrap_or(3000.0) as u64,
             ),
-            log_state: section["log_state"]
-                .as_str()
-                .map_or_else(
-                    || (if configured { "full" } else { "trimmed" }).to_owned(),
-                    str::to_owned,
-                ),
+            log_state: section["log_state"].as_str().map_or_else(
+                || (if configured { "full" } else { "trimmed" }).to_owned(),
+                str::to_owned,
+            ),
         }
     }
 
@@ -400,7 +408,10 @@ pub fn redact_error(message: &str) -> String {
     static PATTERNS: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     let patterns = PATTERNS.get_or_init(|| {
         vec![
-            (never_failing(r#"(?i-u:\bBearer)\s+[^\s,;"']+"#), "Bearer [redacted]"),
+            (
+                never_failing(r#"(?i-u:\bBearer)\s+[^\s,;"']+"#),
+                "Bearer [redacted]",
+            ),
             (never_failing(r"(?-u:\b)sk-[A-Za-z0-9_-]+"), "[redacted]"),
             (never_failing(r"[A-Za-z0-9+/_=-]{32,}"), "[redacted]"),
         ]
@@ -615,7 +626,13 @@ pub fn decide(
 }
 
 /// The task-kind state asked over (`taskKindState`).
-pub fn task_kind_state(goal: &str, scope: Option<&str>, context: Option<&str>, constraints: Option<&str>, planner_kind: Option<&str>) -> Value {
+pub fn task_kind_state(
+    goal: &str,
+    scope: Option<&str>,
+    context: Option<&str>,
+    constraints: Option<&str>,
+    planner_kind: Option<&str>,
+) -> Value {
     let mut state = serde_json::Map::new();
     state.insert("goal".into(), json!(goal));
     if let Some(scope) = scope {
@@ -675,7 +692,11 @@ pub fn classify_task_kind(
         },
     )
     .ok()?;
-    let value = decided.answer.value.as_str().filter(|v| KINDS.contains(v))?;
+    let value = decided
+        .answer
+        .value
+        .as_str()
+        .filter(|v| KINDS.contains(v))?;
     Some((
         value.to_owned(),
         if tagged.is_some() {
@@ -692,14 +713,22 @@ mod tests {
     use std::collections::HashMap as Map;
 
     fn rules(state: Value, decision: Decision) -> Answer {
-        Rules.ask(&state, decision, Duration::from_secs(3)).expect("rules answer")
+        Rules
+            .ask(&state, decision, Duration::from_secs(3))
+            .expect("rules answer")
     }
 
     #[test]
     fn a_planner_tag_gives_confidence_one() {
-        let a = rules(json!({"goal": "fix tests", "planner_kind": "docs"}), Decision::TaskKind);
+        let a = rules(
+            json!({"goal": "fix tests", "planner_kind": "docs"}),
+            Decision::TaskKind,
+        );
         assert_eq!((a.value, a.confidence), (json!("docs"), 1.0));
-        let a = rules(json!({"goal": "fix it", "planner_kind": "nonsense"}), Decision::TaskKind);
+        let a = rules(
+            json!({"goal": "fix it", "planner_kind": "nonsense"}),
+            Decision::TaskKind,
+        );
         assert_eq!(a.value, json!("debug"));
     }
 
@@ -738,9 +767,15 @@ mod tests {
 
     #[test]
     fn scope_context_and_constraints_count_as_the_brief() {
-        let a = rules(json!({"goal": "do it", "scope": "docs"}), Decision::TaskKind);
+        let a = rules(
+            json!({"goal": "do it", "scope": "docs"}),
+            Decision::TaskKind,
+        );
         assert_eq!(a.value, json!("docs"));
-        let a = rules(json!({"goal": "do it", "context": "bug"}), Decision::TaskKind);
+        let a = rules(
+            json!({"goal": "do it", "context": "bug"}),
+            Decision::TaskKind,
+        );
         assert_eq!(a.value, json!("debug"));
     }
 
@@ -752,7 +787,10 @@ mod tests {
         let a = rules(json!({"goal": long, "kind": "docs"}), Decision::Difficulty);
         assert_eq!(a.value, json!(0.8));
         let scope = "a,b,c,d,e,f";
-        let a = rules(json!({"goal": "g", "scope": scope, "repo_files": 6000, "kind": "debug"}), Decision::Difficulty);
+        let a = rules(
+            json!({"goal": "g", "scope": scope, "repo_files": 6000, "kind": "debug"}),
+            Decision::Difficulty,
+        );
         assert_eq!(a.value, json!(0.3));
         let a = rules(json!({"goal": "g"}), Decision::Difficulty);
         assert_eq!(a.value, json!(0.7));
@@ -766,9 +804,15 @@ mod tests {
         assert_eq!(g("pacer-helper"), json!(false));
         assert_eq!(g("foo-executor"), json!(false));
         assert_eq!(g("general-purpose"), json!(true));
-        let r = rules(json!({"acceptance": {"passed": true, "tail": "ok"}}), Decision::ResultCheck);
+        let r = rules(
+            json!({"acceptance": {"passed": true, "tail": "ok"}}),
+            Decision::ResultCheck,
+        );
         assert_eq!((r.value, r.confidence), (json!(true), 0.95));
-        let r = rules(json!({"acceptance": {"passed": false, "tail": " "}}), Decision::ResultCheck);
+        let r = rules(
+            json!({"acceptance": {"passed": false, "tail": " "}}),
+            Decision::ResultCheck,
+        );
         assert_eq!(r.confidence, 0.6);
         let r = rules(json!({"status": "done"}), Decision::ResultCheck);
         assert_eq!((r.value, r.confidence), (json!(true), 0.5));
@@ -812,7 +856,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         let ctx = ctx(dir.path());
         let state = json!({"goal": "write tests", "planner_kind": null});
-        let ask = |use_adapter| Ask { decision: Decision::TaskKind, state: &state, acted_on: false, task_id: None, use_adapter };
+        let ask = |use_adapter| Ask {
+            decision: Decision::TaskKind,
+            state: &state,
+            acted_on: false,
+            task_id: None,
+            use_adapter,
+        };
         let mut adapters = Adapters::new();
         adapters.register(Box::new(Fixed("ollama", Ok(0.3))));
         let done = decide(&ctx, &configured(json!({})), &adapters, &ask(None)).expect("decided");
@@ -822,16 +872,29 @@ mod tests {
         adapters.register(Box::new(Fixed("ollama", Err("boom Bearer abc123"))));
         let done = decide(&ctx, &configured(json!({})), &adapters, &ask(None)).expect("decided");
         assert!(done.fallback);
-        let missing = decide(&ctx, &configured(json!({})), &Adapters::new(), &ask(None)).expect("decided");
+        let missing =
+            decide(&ctx, &configured(json!({})), &Adapters::new(), &ask(None)).expect("decided");
         assert_eq!(missing.adapter, "rules");
-        let confident = decide(&ctx, &configured(json!({})), &{
-            let mut a = Adapters::new();
-            a.register(Box::new(Fixed("ollama", Ok(0.9))));
-            a
-        }, &ask(None)).expect("decided");
-        assert_eq!((confident.adapter.as_str(), confident.fallback), ("ollama", false));
+        let confident = decide(
+            &ctx,
+            &configured(json!({})),
+            &{
+                let mut a = Adapters::new();
+                a.register(Box::new(Fixed("ollama", Ok(0.9))));
+                a
+            },
+            &ask(None),
+        )
+        .expect("decided");
+        assert_eq!(
+            (confident.adapter.as_str(), confident.fallback),
+            ("ollama", false)
+        );
         let log = std::fs::read_to_string(ctx.pacer_home.join("decisions.jsonl")).expect("log");
-        let lines: Vec<Value> = log.lines().map(|l| serde_json::from_str(l).expect("json")).collect();
+        let lines: Vec<Value> = log
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("json"))
+            .collect();
         assert_eq!(lines.len(), 4);
         assert_eq!(lines[0]["fallback_reason"], "confidence 0.3 below 0.6");
         assert_eq!(lines[0]["attempted"]["confidence"], 0.3);
@@ -857,7 +920,10 @@ mod tests {
             Some(("debug".into(), KindSource::Classifier))
         );
         let vague = task_kind_state("ponder", None, None, None, None);
-        assert_eq!(classify_task_kind(&ctx, &cfg, &none, &vague, None, false), None);
+        assert_eq!(
+            classify_task_kind(&ctx, &cfg, &none, &vague, None, false),
+            None
+        );
     }
 
     #[test]
@@ -868,7 +934,10 @@ mod tests {
         let text = trimmed["goal"].as_str().expect("text");
         assert!(text.starts_with("see ~/x "));
         assert!(text.ends_with("..."));
-        assert_eq!(redact_state(&json!("/home/meat"), "/home/me"), json!("/home/meat"));
+        assert_eq!(
+            redact_state(&json!("/home/meat"), "/home/me"),
+            json!("/home/meat")
+        );
         assert_eq!(Config::from_strategy(&json!({})).log_state, "trimmed");
         assert_eq!(configured(json!({})).log_state, "full");
         assert_eq!(state_hash(&json!({"a": 1})).len(), 16);

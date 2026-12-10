@@ -90,7 +90,10 @@ pub enum PolicyCode {
 }
 
 /// `requirePolicyIdentity`.
-pub fn require_policy_identity(identity_unverified: bool, projects: &Value) -> Result<(), PolicyError> {
+pub fn require_policy_identity(
+    identity_unverified: bool,
+    projects: &Value,
+) -> Result<(), PolicyError> {
     if identity_unverified && policy_is_strict(projects) {
         return Err(PolicyError {
             code: PolicyCode::InvalidInput,
@@ -133,11 +136,19 @@ mod tests {
 
     #[test]
     fn selection_resolves_references_to_runner_ids() {
-        let projects = json!({"projects": {"github.com/a/b": {"rev": 3, "executors": ["codex#codex@local"]}}});
-        let selection = project_selection(&strategy(), "github.com/a/b", &projects).expect("strict");
+        let projects =
+            json!({"projects": {"github.com/a/b": {"rev": 3, "executors": ["codex#codex@local"]}}});
+        let selection =
+            project_selection(&strategy(), "github.com/a/b", &projects).expect("strict");
         assert_eq!(selection.executors, vec!["codex"]);
-        assert_eq!(selection.exclusion_reason(), "project policy (github.com/a/b)");
-        assert_eq!(selection.policy()["executors"], json!(["codex#codex@local"]));
+        assert_eq!(
+            selection.exclusion_reason(),
+            "project policy (github.com/a/b)"
+        );
+        assert_eq!(
+            selection.policy()["executors"],
+            json!(["codex#codex@local"])
+        );
         assert!(project_selection(&strategy(), "other", &projects).is_none());
     }
 
@@ -147,13 +158,20 @@ mod tests {
         let open = json!({"projects": {"k": {"rev": 1, "executors": null}}});
         let error = require_policy_identity(true, &projects).expect_err("strict");
         assert_eq!(error.code, PolicyCode::InvalidInput);
-        assert_eq!(error.message, "Cannot establish repository identity for project routing");
+        assert_eq!(
+            error.message,
+            "Cannot establish repository identity for project routing"
+        );
         assert!(require_policy_identity(true, &open).is_ok());
         assert!(require_policy_identity(false, &projects).is_ok());
         let selection = project_selection(&strategy(), "k", &projects);
-        let error = require_project_executor(selection.as_ref(), Some("claude-code")).expect_err("forbidden");
+        let error = require_project_executor(selection.as_ref(), Some("claude-code"))
+            .expect_err("forbidden");
         assert_eq!(error.code, PolicyCode::NotAllowed);
-        assert_eq!(error.message, "claude-code is forbidden by project policy for k");
+        assert_eq!(
+            error.message,
+            "claude-code is forbidden by project policy for k"
+        );
         assert!(require_project_executor(selection.as_ref(), Some("codex")).is_ok());
         assert!(require_project_executor(None, Some("claude-code")).is_ok());
     }

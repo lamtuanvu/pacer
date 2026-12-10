@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 /// Cursor is ACP-listed, but its argv is unverified until S1.21 records it.
 pub const CURSOR_ACP_VERIFIED: bool = false;
 
-pub const AGY_UNSUPPORTED: &str = "agy has no structured agent protocol; not available in this build";
+pub const AGY_UNSUPPORTED: &str =
+    "agy has no structured agent protocol; not available in this build";
 pub const CURSOR_UNVERIFIED: &str = "cursor ACP not verified in this build";
 pub const ORCA_UNAVAILABLE: &str = "orca backend not available in this build";
 pub const REMOTE_UNAVAILABLE: &str = "remote hosts not available";
@@ -49,7 +50,11 @@ impl HostRunner for LocalHost {
 
 /// Why this build cannot run the runner, or `None`. Order: remote host, orca backend, then the
 /// agent's protocol.
-pub fn runner_exclusion(strategy: &Value, runner: &Value, hosts: &dyn HostRunner) -> Option<String> {
+pub fn runner_exclusion(
+    strategy: &Value,
+    runner: &Value,
+    hosts: &dyn HostRunner,
+) -> Option<String> {
     if let Some(alias) = runner["host"].as_str().filter(|h| !h.is_empty()) {
         return hosts.exclusion(alias);
     }
@@ -70,7 +75,9 @@ pub fn unsupported_runners(strategy: &Value, hosts: &dyn HostRunner) -> Vec<(Str
         .as_object()
         .into_iter()
         .flatten()
-        .filter_map(|(id, runner)| runner_exclusion(strategy, runner, hosts).map(|why| (id.clone(), why)))
+        .filter_map(|(id, runner)| {
+            runner_exclusion(strategy, runner, hosts).map(|why| (id.clone(), why))
+        })
         .collect()
 }
 
@@ -82,7 +89,10 @@ pub fn mark_unsupported(strategy: &Value, providers: &mut [Value], hosts: &dyn H
         let Some(runner) = crate::runner::resolve_runner(strategy, &id) else {
             continue;
         };
-        if provider.get("unavailableReason").is_some_and(|r| !r.is_null()) {
+        if provider
+            .get("unavailableReason")
+            .is_some_and(|r| !r.is_null())
+        {
             continue;
         }
         if let Some(why) = runner_exclusion(strategy, runner, hosts) {
@@ -133,6 +143,9 @@ mod tests {
         mark_unsupported(&strategy(), &mut providers, &LocalHost);
         assert_eq!(providers[0]["unavailableReason"], AGY_UNSUPPORTED);
         assert!(providers[1].get("unavailableReason").is_none());
-        assert_eq!(providers[2]["unavailableReason"], "account folder not found");
+        assert_eq!(
+            providers[2]["unavailableReason"],
+            "account folder not found"
+        );
     }
 }

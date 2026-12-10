@@ -1,8 +1,9 @@
-//! Core bridges for native `dispatch.preview` and `dispatch.explain`: the
-//! cache-only usage-broker parts (now native `pacer-status` parts) and the
-//! dispatch parts (`dispatch_parts_sync`).
-use crate::native::{dispatch_parts_sync, preview_ops::Bridge, status_runtime};
+//! Bridges for native `dispatch.preview` and `dispatch.explain`: the cache-only usage-broker
+//! parts (native `pacer-status` parts) and the dispatch parts (executor guards and enforcement
+//! exclusions), both answered in this process.
+use crate::native::{preview_ops::Bridge, status_runtime};
 use pacer_config_ops::strategy_load::native_load;
+use pacer_dispatch_ops::guards::native_parts;
 use pacer_foundation::{Ctx, api::OpFuture};
 use pacer_status::compute::StatusRuntime;
 use serde_json::Value;
@@ -20,8 +21,21 @@ pub fn dispatch_preview_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> 
         || crate::native::preview_ops::stays_forwarded(ctx, op, params)
 }
 
+/// The dispatch parts, read on a blocking thread: the enforcement probe runs `--version`.
+fn parts(ctx: Ctx, params: Value) -> OpFuture<'static> {
+    Box::pin(async move {
+        tokio::task::spawn_blocking(move || native_parts(&ctx, &params))
+            .await
+            .map_err(|error| {
+                pacer_foundation::api::CoreError::new(
+                    pacer_foundation::api::Code::Internal,
+                    error.to_string(),
+                )
+            })?
+    })
+}
+
 pub(crate) struct HttpBridge {
-    pub(crate) target: Option<(u16, String)>,
     pub(crate) ctx: Ctx,
     pub(crate) status: Arc<StatusRuntime>,
 }
@@ -31,16 +45,13 @@ impl Bridge for HttpBridge {
         status_runtime::broker_parts(&self.status, self.ctx.clone(), params)
     }
     fn parts(&mut self, params: Value) -> OpFuture<'_> {
-        Box::pin(dispatch_parts_sync::http(self.target.clone(), params))
+        parts(self.ctx.clone(), params)
     }
 }
 
 pub(crate) struct StdioBridge<'a, W> {
     pub(crate) core: &'a mut W,
     pub(crate) frames: &'a mut tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
-    pub(crate) prefix: &'a str,
-    pub(crate) key: &'a str,
-    pub(crate) replies: &'a mut tokio::sync::mpsc::UnboundedReceiver<Value>,
     pub(crate) ctx: Ctx,
     pub(crate) status: Arc<StatusRuntime>,
 }
@@ -61,12 +72,6 @@ impl<W: tokio::io::AsyncWrite + Unpin + Send> Bridge for StdioBridge<'_, W> {
         })
     }
     fn parts(&mut self, params: Value) -> OpFuture<'_> {
-        Box::pin(dispatch_parts_sync::stdio(
-            self.core,
-            self.prefix,
-            self.key,
-            params,
-            self.replies,
-        ))
+        parts(self.ctx.clone(), params)
     }
 }

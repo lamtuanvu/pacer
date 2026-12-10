@@ -15,9 +15,7 @@ fn segment(s: &str) -> bool {
 }
 
 fn host_segment(s: &str) -> bool {
-    s.as_bytes()
-        .first()
-        .is_some_and(u8::is_ascii_alphanumeric)
+    s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && s.bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
 }
@@ -43,8 +41,7 @@ pub fn resolve_runner<'a>(s: &'a Value, id: &str) -> Option<&'a Value> {
     {
         return Some(runner);
     }
-    let (agent, account, host) = if s["accounts"][id]["kind"] == "endpoint"
-        && !AGENTS.contains(&id)
+    let (agent, account, host) = if s["accounts"][id]["kind"] == "endpoint" && !AGENTS.contains(&id)
     {
         ("opencode", Some(id), None)
     } else {
@@ -137,10 +134,22 @@ mod tests {
             "runnerAliases": {"fast": "codex#work"},
             "accounts": {"main": {"name": "main", "kind": "codex"}},
         });
-        assert_eq!(resolve_runner(&s, "fast"), Some(&json!({"id": "codex#work"})));
-        assert_eq!(resolve_runner(&s, "codex#main"), Some(&json!({"id": "codex"})));
-        assert_eq!(resolve_runner(&s, "codex@local"), Some(&json!({"id": "codex"})));
-        assert_eq!(resolve_runner(&s, "codex@box"), Some(&json!({"id": "codex@box"})));
+        assert_eq!(
+            resolve_runner(&s, "fast"),
+            Some(&json!({"id": "codex#work"}))
+        );
+        assert_eq!(
+            resolve_runner(&s, "codex#main"),
+            Some(&json!({"id": "codex"}))
+        );
+        assert_eq!(
+            resolve_runner(&s, "codex@local"),
+            Some(&json!({"id": "codex"}))
+        );
+        assert_eq!(
+            resolve_runner(&s, "codex@box"),
+            Some(&json!({"id": "codex@box"}))
+        );
         assert!(resolve_runner(&s, "nope").is_none());
         assert!(resolve_runner(&s, "codex@a@b").is_none());
         assert_eq!(runner_host("codex@box"), Some("box"));

@@ -450,8 +450,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         if crate::native::preview_ops::needs_dispatch_parts(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
-            let mut bridge = crate::native::dispatch_preview_sync::HttpBridge {
-                target: state.core.target().await,
+            let mut bridge = crate::native::preview_bridge::HttpBridge {
                 ctx: ctx.clone(),
                 status: Arc::clone(&state.status),
             };

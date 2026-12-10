@@ -89,7 +89,10 @@ impl MachineReaders for SystemReaders {
         if !cfg!(target_os = "macos") {
             return None;
         }
-        sysctl("kern.memorystatus_vm_pressure_level")?.trim().parse().ok()
+        sysctl("kern.memorystatus_vm_pressure_level")?
+            .trim()
+            .parse()
+            .ok()
     }
     fn load(&self) -> Option<(f64, usize)> {
         let cores = std::thread::available_parallelism().ok()?.get();
