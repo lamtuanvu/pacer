@@ -325,6 +325,18 @@ test("closing a compare returns focus to Compare selected", async () => {
   expect(doc.activeElement).toBe(button(container, "Compare selected"));
 });
 
+test("a compare names when each revision was made as the app writes times everywhere (UI-17), not as a locale date string", async () => {
+  const { container } = await open({ "canvas.project.get": () => spread(), "canvas.board.revisions": () => ({ revisions: REVS }) }, { projectId: PROJECT_ID, board: "sign-in-a" });
+  await until(() => domText(container as never).includes("3 revisions"), 3000);
+  await act(async () => { fire(button(container, /^Revisions/), "click"); await tick(); });
+  const boxes = all(container).filter(n => n.tagName === "input" && attr(n, "type") === "checkbox");
+  await act(async () => { fire(boxes[0]!, "change"); fire(boxes[1]!, "change"); await tick(); });
+  await act(async () => { fire(button(container, "Compare selected"), "click"); await tick(); });
+  const captions = all(container).filter(n => /cv-compare__caption/.test(attr(n, "class") ?? "")).map(text);
+  expect(captions.length).toBe(2);
+  for (const c of captions) { expect(c).not.toMatch(/\d+\/\d+\/\d+|AM|PM/); expect(c).toMatch(/\d{2}:\d{2}|Yesterday|\d{1,2} \w{3}/); }
+});
+
 test("section labels use the index's titles and count the incoming boards with them; the toolbar names the branch", async () => {
   const { container } = await open({ "canvas.project.get": () => projectState({ branch: "design/signup", sections: [{ id: "sign-in", title: "Sign in" }], boards: [
     boardState("sign-in-a", { title: "Sign in · A", section: "sign-in" }),

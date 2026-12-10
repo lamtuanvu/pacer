@@ -438,6 +438,25 @@ test("a failed branch gets a slot that says Failed, and a row in the Boards list
   expect(all(root).some(n => attr(n, "data-step") === "variants" && /Settled · branch b failed/.test(text(n)))).toBe(true);
 });
 
+test("on a phone the fit a failed branch's slot causes is not announced as a move to Board i of N", async () => {
+  const boards = [0, 1, 2, 3].map(i => boardState(`w${i}`, { title: `W${i}`, x: i * 1250, y: 0, w: 1170, h: 780 }));
+  const run = (failed: string[]) => ({ runId: "run_1", step: "critique", status: "running", openQuestion: null, revisionPending: false, failedBranches: failed, boardsByBranch: { a: ["w0"] } });
+  let project = { ...projectState({ boards }), check_kinds: ["design"], run: run([]) };
+  let steps = [row("system", "done"), row("variants", "running", { branch: "a" }), row("variants", "running", { branch: "b", taskId: "tsk_b" })].map(r => ({ ...r, runId: "run_1" }));
+  const { root, client } = await open({ "canvas.project.get": () => project, "run.get": () => ({ run: RUN, steps, definition: def, questions: [] }), "run.list": () => [] }, { narrow: true, project });
+  const chip = () => all(root).map(text).find(t => /scroll sideways/.test(t) && t.length < 60);
+  const said = () => all(root).filter(n => attr(n, "role") === "status").map(text);
+  await until(() => !!chip(), 3000);
+  expect(chip()).toMatch(/^Board \d of 4 · scroll sideways$/);
+  // Branch b fails: its slot arrives beyond the boards, the canvas fits itself again and the count of boards changes.
+  project = { ...project, run: run(["b"]) };
+  steps = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "failed", { branch: "b", taskId: "tsk_b" }), row("variants", "done"), row("critique", "running")].map(r => ({ ...r, runId: "run_1" }));
+  await mount(dom!, <TaskContext.Provider value={{ state: { ...stateWith(), invalidations: { runs: 1, canvas: 1 } } as StoreState, api: client as never }}><CanvasPage projectId={PROJECT_ID} board="sign-in-a" query={{ repo: null, scope: null }} /></TaskContext.Provider>);
+  await until(() => all(root).some(n => attr(n, "data-failed-branch") === "b"), 3000);
+  expect(chip()).toMatch(/^Board \d of 5 · scroll sideways$/);
+  expect(said().some(t => /^Board \d/.test(t))).toBe(false);
+});
+
 test("the run strip announces a state change in a live region, not its first reading", async () => {
   let steps = [row("system", "running")].map(r => ({ ...r, runId: "run_1" }));
   const project = { ...projectState({ boards: [boardState("sign-in-a")] }), check_kinds: ["design"], run: { runId: "run_1", step: "system", status: "running", openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: {} } };

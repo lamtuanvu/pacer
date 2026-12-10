@@ -97,7 +97,7 @@ function walker() {
 }
 function pageColour() {
   function see(el) { return el ? String(win.getComputedStyle(el).backgroundColor || "") : ""; }
-  function clear(c) { return !c || c === "transparent" || /, 0\\)$/.test(c); }
+  function clear(c) { return !c || c === "transparent" || /(a\\(.*,|\\/) 0\\)$/.test(c); }
   var c = see(doc.documentElement), p;
   if (clear(c)) c = see(doc.body);
   if (clear(c) && doc.documentElement) {

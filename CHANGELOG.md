@@ -11,6 +11,11 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Fixed
 
+- Design canvas: a board whose file is missing or too large to preview no longer says "No findings" in its header (it is never checked; the board draws no count for it).
+- Design canvas: turning Design off no longer leaves "9 blocking" or "No findings" in the board headers until the page is reloaded; they say "Not checked", as after a reload.
+- Design canvas: a revision compare names when each revision was made as the app writes times everywhere ("18:36", "Yesterday 18:36") instead of a locale date string.
+- Design canvas on a phone: the fit the canvas makes itself (on load, or when a failed branch's slot arrives) is no longer announced as a move to "Board i of N"; only a pan is.
+- Design canvas: the page background the checks use treats any zero-alpha colour (`transparent`, `oklch(0 0 0 / 0)`, `color(srgb 0 0 0 / 0)`) as unset, and no longer mistakes an opaque colour whose last channel is 0 (`rgb(255, 200, 0)`) for transparent.
 - Plugins: a dangling symlink in the plugins folder is skipped instead of stopping discovery of every plugin.
 - Design canvas: when no page can render a board, its checks retry after 1, 2, 4 … up to 15 minutes instead of every minute, and start over at once when a canvas page opens.
 - Design canvas: two builds of one project started together now start one run, not two. A start that crashed before its run was stored no longer leaves its run branch behind: the next start of that home takes it back (a note under `$PACER_HOME/run-seeds/` records it). Private grant and check folders left by a killed process are removed (they are now named `pacer-grant-<pid>-…` and `pacer-check-<pid>-…`).

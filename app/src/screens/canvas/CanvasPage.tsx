@@ -307,7 +307,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     const key = `${state?.project.id}:${slots.length}`;
     if (!state || !laidOut.length || fittedFor.current === key) return;
     fittedFor.current = key;
-    pan.setView(fit(pan.size()));
+    pan.refit();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fit once per project
   }, [state?.project.id, laidOut.length, slots.length]);
 
@@ -359,7 +359,9 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const noChecks = !!onKind && !design;
   const currentFindings = current ? findingsOf(findings, current) : [];
   const buildFor = (b: BoardState) => buildHeader(b);
-  const findingFor = (b: BoardState) => design ? (isCheckingNote(b.status_note) ? CHECKING : headerCount(findingsOf(findings, b))) : noChecks ? null : findings.length ? headerCount(findingsOf(findings, b)) : offKind ? NOT_CHECKED : null;
+  // A board with no file or too large to preview is never checked: its header says nothing, as the board draws it. With the kind off
+  // the old findings of this session are not shown (a fresh load has none), so the header says Not checked.
+  const findingFor = (b: BoardState) => b.problem ? null : design ? (isCheckingNote(b.status_note) ? CHECKING : headerCount(findingsOf(findings, b))) : noChecks ? null : offKind ? NOT_CHECKED : findings.length ? headerCount(findingsOf(findings, b)) : null;
   const override = async () => {
     if (!current) return;
     const blocking = countsOf(currentFindings).open;

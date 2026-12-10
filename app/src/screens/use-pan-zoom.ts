@@ -40,6 +40,8 @@ export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt,
     const r = viewport.current?.getBoundingClientRect?.();
     return r && r.width > 0 && r.height > 0 ? { width: r.width, height: r.height } : fallback;
   };
+  /** A fit the screen makes itself (on load, or when the canvas grows): a change of view like the person's Fit, but said nowhere. */
+  const refit = () => { setView(fit(size())); setFits(n => n + 1); };
   const act = (a: BoardKeyAction | null) => {
     if (!a) return;
     if (a.type === "pan") { setView(v => panBy(v, a.dx, a.dy)); return; }
@@ -103,7 +105,7 @@ export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt,
     setView(v => zoom(v, e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, e.clientX - (r?.left ?? 0), e.clientY - (r?.top ?? 0)));
   };
   return {
-    view, setView, dragging, announce, setAnnounce, size, act, fits,
+    view, setView, dragging, announce, setAnnounce, size, act, fits, refit,
     handlers: { onKeyDown, onPointerDown, onPointerMove, onPointerUp: endDrag, onPointerCancel: endDrag, onWheel, onClickCapture },
   };
 }

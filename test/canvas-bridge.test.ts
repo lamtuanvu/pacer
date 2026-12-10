@@ -413,6 +413,21 @@ test("a report gives each element's computed style, overflow and accessible name
   expect(JSON.stringify(chunks)).not.toContain("secret");
 });
 
+test("any zero-alpha colour on the root is clear, an opaque one that merely ends in 0 is not (page colour)", async () => {
+  const BODY_BG = "rgb(9, 8, 7)";
+  const pageOf = async (rootBg: string) => {
+    const b = runBridge();
+    const html = b.doc.documentElement as FakeEl, body = b.doc.body as FakeEl;
+    reportable(b, [html, body], e => ({ backgroundColor: e === html ? rootBg : BODY_BG }));
+    b.init();
+    const chunks = await reported(b);
+    return (chunks.at(-1) as unknown as { pageBackground?: string }).pageBackground;
+  };
+  for (const clear of ["rgba(0, 0, 0, 0)", "transparent", "oklch(0 0 0 / 0)", "color(srgb 0 0 0 / 0)", "lab(50 20 20 / 0)", "hsla(0, 0%, 0%, 0)", ""]) expect(await pageOf(clear)).toBe(BODY_BG);
+  // Opaque or part-transparent colours stand for the page; "rgb(255, 200, 0)" has a zero blue channel, not a zero alpha.
+  for (const solid of ["rgb(255, 200, 0)", "rgba(0, 0, 0, 0.5)", "oklch(0.5 0.1 90)", "oklch(0 0 0 / 0.5)", "color(srgb 1 0.8 0)"]) expect(await pageOf(solid)).toBe(solid);
+});
+
 test("a board of 6000 elements yields 5000, truncated, in chunks of at most 200 the host's rate limit lets through", async () => {
   const b = runBridge();
   const kids = Array.from({ length: 6000 }, () => el("p")), root = el("html", {}, el("body", {}, ...kids));
