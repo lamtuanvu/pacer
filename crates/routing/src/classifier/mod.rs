@@ -51,13 +51,19 @@ fn string_or(section: &Value, key: &str, default: &str) -> String {
         .to_owned()
 }
 
-fn url_or_default(section: &Value, default: &str) -> String {
-    section["base_url"]
-        .as_str()
-        .filter(|u| http::valid_base_url(u))
-        .unwrap_or(default)
-        .to_owned()
+/// The configured base URL. Absent means the default; present but invalid (not http(s), no
+/// host, or user info) is `None`, and the adapter then fails closed: it never sends a key or
+/// task text to an origin the person did not configure.
+fn base_url_of(section: &Value, default: &str) -> Option<String> {
+    match section.get("base_url") {
+        None | Some(Value::Null) => Some(default.to_owned()),
+        Some(Value::String(url)) => http::parse_base_url(url).map(|_| url.clone()),
+        Some(_) => None,
+    }
 }
+
+/// The fixed reason an adapter with an unusable `base_url` gives.
+pub(crate) const INVALID_BASE_URL: &str = "invalid base_url";
 
 fn price(section: &Value, key: &str) -> Option<f64> {
     section[key].as_f64().filter(|n| *n >= 0.0)
@@ -72,7 +78,7 @@ pub fn build_adapters(strategy: &Value, keys: Arc<dyn KeyLookup>) -> Adapters {
     let hosted = &section["jev"];
     let mut adapters = Adapters::new();
     adapters.register(Box::new(Ollama {
-        base_url: url_or_default(local, DEFAULT_OLLAMA_URL),
+        base_url: base_url_of(local, DEFAULT_OLLAMA_URL),
         model: string_or(local, "model", DEFAULT_OLLAMA_MODEL),
         max_tokens: local["max_tokens"]
             .as_u64()
@@ -85,7 +91,7 @@ pub fn build_adapters(strategy: &Value, keys: Arc<dyn KeyLookup>) -> Adapters {
         keys: Arc::clone(&keys),
     }));
     adapters.register(Box::new(Hosted {
-        base_url: url_or_default(hosted, DEFAULT_HOSTED_URL),
+        base_url: base_url_of(hosted, DEFAULT_HOSTED_URL),
         model: string_or(hosted, "model", DEFAULT_HOSTED_MODEL),
         key_name: string_or(hosted, "key_env", DEFAULT_HOSTED_KEY),
         usd_per_mtok_in: price(hosted, "usd_per_mtok_in"),

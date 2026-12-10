@@ -394,7 +394,7 @@ fn a_local_ollama_is_not_external_and_a_remote_one_is() {
         ("https://example.com/v1", true),
     ] {
         let o = Ollama {
-            base_url: url.into(),
+            base_url: Some(url.into()),
             model: "m".into(),
             max_tokens: 1,
             key_name: None,
@@ -556,9 +556,69 @@ fn the_secrets_file_needs_mode_0600_and_is_read_after_the_environment() {
 }
 
 #[test]
-fn urls_with_credentials_or_odd_schemes_fall_back_to_the_default() {
-    assert!(!http::valid_base_url("http://user:pw@host/v1"));
-    assert!(!http::valid_base_url("ftp://host"));
-    assert!(!http::valid_base_url("host:80"));
-    assert!(http::valid_base_url("https://host:8443/v1"));
+fn only_http_urls_with_a_host_and_no_user_info_are_valid() {
+    assert!(http::parse_base_url("http://user:pw@host/v1").is_none());
+    assert!(http::parse_base_url("http://user@host/v1").is_none());
+    assert!(http::parse_base_url("ftp://host").is_none());
+    assert!(http::parse_base_url("host:80").is_none());
+    assert!(http::parse_base_url("https://host:8443/v1").is_some());
+}
+
+/// F2: an invalid or credentialed `base_url` fails closed. The default origin gets no request.
+#[test]
+fn an_invalid_base_url_fails_closed_and_never_reaches_the_default_origin() {
+    for bad in [
+        "not a url",
+        "ftp://host/v1",
+        "http://u:p@127.0.0.1:9/",
+        "http://u@host/",
+    ] {
+        for adapter in ["jev", "ollama"] {
+            let d = dir();
+            let ctx = ctx(&d, &[("K", "sk-must-not-leak-9999")]);
+            let s = strategy(json!({"default": adapter,
+                "adapters": {adapter: {"base_url": bad, "key_env": "K"}}}));
+            let out = run(&ctx, &s, Decision::TaskKind);
+            assert_eq!(
+                (out.adapter.as_str(), out.fallback),
+                ("rules", true),
+                "{adapter} {bad}"
+            );
+            let entry = &log(&ctx)[0];
+            assert_eq!(
+                entry["fallback_reason"], "invalid base_url",
+                "{adapter} {bad}"
+            );
+            let logged = std::fs::read_to_string(ctx.pacer_home.join("decisions.jsonl")).unwrap();
+            assert!(
+                !logged.contains("must-not-leak") && !logged.contains("u:p"),
+                "{logged}"
+            );
+        }
+    }
+}
+
+/// F3: `secrets/` as a directory (the endpoint store layout) is "no file key", not an error.
+#[test]
+fn a_secrets_directory_means_no_file_key_and_ollama_goes_anonymous() {
+    let server = stub(vec![(
+        200,
+        "",
+        chat("{\"choice\": \"docs\", \"confidence\": 0.9}"),
+        0,
+    )]);
+    let d = dir();
+    let ctx = ctx(&d, &[]);
+    std::fs::create_dir_all(ctx.pacer_home.join("secrets")).unwrap();
+    assert_eq!(EnvSecretsKeys::from_ctx(&ctx).key("ANY").unwrap(), None);
+    let s = strategy(
+        json!({"default": "ollama", "adapters": {"ollama": {"base_url": server.url, "key_env": "UNSET"}}}),
+    );
+    let out = run(&ctx, &s, Decision::TaskKind);
+    assert_eq!((out.adapter.as_str(), out.fallback), ("ollama", false));
+    assert!(
+        !server.seen.lock().unwrap()[0]
+            .to_ascii_lowercase()
+            .contains("authorization")
+    );
 }

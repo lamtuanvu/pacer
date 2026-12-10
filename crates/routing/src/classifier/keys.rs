@@ -38,6 +38,10 @@ impl KeyLookup for EnvSecretsKeys {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err("secrets file is unreadable".into()),
         };
+        if meta.is_dir() {
+            // The endpoint store keeps `secrets/<name>.key` files here; there is no file key.
+            return Ok(None);
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

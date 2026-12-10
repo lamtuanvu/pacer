@@ -2,28 +2,23 @@ use super::MAX_RESPONSE_BYTES;
 use serde_json::Value;
 use std::time::Duration;
 
-/// An http(s) URL without user info.
-pub(crate) fn valid_base_url(url: &str) -> bool {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return false;
-    };
-    if scheme != "http" && scheme != "https" {
-        return false;
-    }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    !authority.is_empty() && !authority.contains('@')
+/// A parsed http(s) URL with a host and no user info.
+pub(crate) fn parse_base_url(url: &str) -> Option<url::Url> {
+    let parsed = url::Url::parse(url).ok()?;
+    let ok = matches!(parsed.scheme(), "http" | "https")
+        && parsed.host_str().is_some_and(|h| !h.is_empty())
+        && parsed.username().is_empty()
+        && parsed.password().is_none();
+    ok.then_some(parsed)
 }
 
-/// `localhost`, `127.0.0.1`, `[::1]` and `*.localhost`: an answer from there stays on the machine.
+/// `localhost`, `127.0.0.1`, `[::1]` and `*.localhost` by the parsed host: an answer from
+/// there stays on the machine. An unparsable URL is not local.
 pub(crate) fn is_local_url(url: &str) -> bool {
-    let rest = url.split_once("://").map_or("", |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = if let Some(end) = authority.strip_prefix('[').and_then(|a| a.find(']')) {
-        &authority[..end + 2]
-    } else {
-        authority.split(':').next().unwrap_or_default()
+    let Some(parsed) = parse_base_url(url) else {
+        return false;
     };
-    let host = host.to_ascii_lowercase();
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
     host == "localhost" || host == "127.0.0.1" || host == "[::1]" || host.ends_with(".localhost")
 }
 

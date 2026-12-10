@@ -8,7 +8,8 @@ use std::{
 
 /// The hosted classifier (`plugins/pacer-classify/jev.ts`): always `external`, bearer key by name.
 pub struct Hosted {
-    pub(super) base_url: String,
+    /// `None`: the configured URL is invalid and every ask fails.
+    pub(super) base_url: Option<String>,
     pub(super) model: String,
     pub(super) key_name: String,
     pub(super) usd_per_mtok_in: Option<f64>,
@@ -123,13 +124,14 @@ impl Classifier for Hosted {
     }
     fn ask(&self, state: &Value, decision: Decision, timeout: Duration) -> Result<Answer, String> {
         let question = decision.question();
+        let base = self.base_url.as_deref().ok_or(super::INVALID_BASE_URL)?;
         // No key, no request: the task text never leaves the machine without one.
         let Some(key) = self.keys.key(&self.key_name)? else {
             return Err(format!("Missing API key: {}", self.key_name));
         };
         let started = Instant::now();
         let reply = http::post_json(
-            &http::join_url(&self.base_url, "/v1/systemone"),
+            &http::join_url(base, "/v1/systemone"),
             &request(&bounded_state(state), &question, &self.model),
             timeout,
             Some(&key),

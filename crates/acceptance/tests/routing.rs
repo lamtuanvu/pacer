@@ -151,6 +151,8 @@ fn s23_an_unreachable_ollama_falls_back_to_the_rules() {
         .unwrap_or_else(|| panic!("{entries:?}"));
     assert_eq!(entry["fallback"], true, "{entry}");
     assert_eq!(entry["fallback_from"], "ollama");
+    // Only the adapter says this; an adapter missing from the build says "not available".
+    assert_eq!(entry["fallback_reason"], "connection refused", "{entry}");
     assert_eq!(entry["adapter"], "rules");
 }
 
@@ -187,6 +189,11 @@ fn s23_the_hosted_adapter_without_its_key_sends_nothing() {
         .unwrap_or_else(|| panic!("{entries:?}"));
     assert_eq!(entry["fallback"], true, "{entry}");
     assert_eq!(entry["fallback_from"], "jev");
+    let reason = entry["fallback_reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("Missing API key: ACCEPT_NO_SUCH_KEY"),
+        "{entry}"
+    );
     assert_eq!(
         hits.load(Ordering::SeqCst),
         0,

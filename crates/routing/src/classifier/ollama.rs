@@ -9,7 +9,8 @@ use std::{
 
 /// An OpenAI-compatible chat endpoint (`plugins/pacer-classify/ollama.ts`), local by default.
 pub struct Ollama {
-    pub(super) base_url: String,
+    /// `None`: the configured URL is invalid and every ask fails.
+    pub(super) base_url: Option<String>,
     pub(super) model: String,
     pub(super) max_tokens: u64,
     /// The key's name; a name with no key set means an anonymous request, as in TypeScript.
@@ -110,17 +111,20 @@ impl Classifier for Ollama {
         "ollama"
     }
     fn external(&self) -> bool {
-        !http::is_local_url(&self.base_url)
+        self.base_url
+            .as_deref()
+            .is_none_or(|u| !http::is_local_url(u))
     }
     fn ask(&self, state: &Value, decision: Decision, timeout: Duration) -> Result<Answer, String> {
         let question = decision.question();
+        let base = self.base_url.as_deref().ok_or(super::INVALID_BASE_URL)?;
         let key = match &self.key_name {
             Some(name) => self.keys.key(name)?,
             None => None,
         };
         let started = Instant::now();
         let reply = http::post_json(
-            &http::join_url(&self.base_url, "/chat/completions"),
+            &http::join_url(base, "/chat/completions"),
             &json!({"model": self.model, "temperature": 0, "stream": false,
                 "max_tokens": self.max_tokens,
                 "messages": [{"role": "user", "content": prompt(&question, &bounded_state(state))}],
