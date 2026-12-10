@@ -59,6 +59,7 @@ pub(crate) use pacer_task_ops::session_ops;
 pub(crate) mod setup_doctor_sync;
 pub(crate) use pacer_core_bridge::snapshot_sync;
 pub(crate) mod status_runtime;
+pub(crate) mod usage_jobs;
 pub(crate) use pacer_core_bridge::task_clean_sync;
 pub(crate) use pacer_core_bridge::task_review_sync;
 use pacer_task_ops::snapshot_get_ops;

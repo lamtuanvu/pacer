@@ -1,6 +1,5 @@
 use pacer_account_ops::{
     account_add, account_adopt, account_edit, account_models, account_remove, account_test,
-    account_usage_check,
 };
 use pacer_foundation::api::NativeOp;
 
@@ -32,7 +31,7 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "account.usage.check",
-            call: account_usage_check,
+            call: crate::native::usage_jobs::account_usage_check,
         },
         NativeOp {
             name: "account.list",

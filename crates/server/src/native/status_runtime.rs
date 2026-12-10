@@ -91,12 +91,14 @@ pub(crate) fn warm_login(rt: &Arc<StatusRuntime>, ctx: &Ctx) {
 }
 
 fn build(door: Arc<dyn pacer_status::usage::PluginDoor>) -> Arc<StatusRuntime> {
-    Arc::new(StatusRuntime {
+    let runtime = Arc::new(StatusRuntime {
         usage: pacer_status::usage::NativeUsage::new(door.clone()),
         door,
         login: LoginPaths::new(),
         activity: ActivityRebuilds::new(),
-    })
+    });
+    super::usage_jobs::set_status(&runtime);
+    runtime
 }
 
 /// The service-owned status cache fed by this door's runtime. `run_serve`
