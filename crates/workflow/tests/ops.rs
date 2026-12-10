@@ -165,3 +165,115 @@ fn a_prompt_wraps_data_in_nonce_markers_and_ends_with_the_result_instruction() {
     assert!(text.contains("do it"));
     assert!(text.contains("r1") && text.contains("s1"));
 }
+
+#[test]
+fn eight_concurrent_first_callers_all_succeed() {
+    let (_dir, ctx) = ctx();
+    let ctx = std::sync::Arc::new(ctx);
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let ctx = ctx.clone();
+            std::thread::spawn(move || call(&ctx, "workflow.list", json!({})))
+        })
+        .collect();
+    for handle in handles {
+        let rows = handle
+            .join()
+            .unwrap_or_else(|_| panic!("thread"))
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(rows.as_array().map(Vec::len), Some(5));
+    }
+}
+
+#[test]
+fn an_older_partial_schema_is_upgraded_in_place() {
+    let (dir, ctx) = ctx();
+    std::fs::create_dir_all(dir.path().join(".pacer/state")).unwrap_or_else(|e| panic!("{e}"));
+    {
+        let db = Connection::open(dir.path().join(".pacer/state/tasks.db"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        db.execute_batch(
+            "CREATE TABLE workflow_defs(id TEXT NOT NULL, version INTEGER NOT NULL, source TEXT NOT NULL, def TEXT NOT NULL, added_at REAL NOT NULL, PRIMARY KEY(id, version));
+             CREATE TABLE workflow_runs(id TEXT PRIMARY KEY, workflow TEXT NOT NULL, version INTEGER NOT NULL, status TEXT NOT NULL, created_at REAL NOT NULL);
+             INSERT INTO workflow_runs VALUES('r1','w',1,'done',1.0);",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let rows = call(&ctx, "workflow.list", json!({})).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(rows.as_array().map(Vec::len), Some(5));
+    let db = Connection::open(dir.path().join(".pacer/state/tasks.db"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let letter: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('workflow_runs') WHERE name = 'letter'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(letter, 1);
+    let kept: i64 = db
+        .query_row("SELECT COUNT(*) FROM workflow_runs", [], |r| r.get(0))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(kept, 1);
+}
+
+#[test]
+fn text_after_length_renders_nothing_and_the_source_cap_counts_utf16_units() {
+    let mut steps = HashMap::new();
+    steps.insert("a".to_owned(), Some(json!({"items": [1, 2, 3]})));
+    let scope = RenderScope {
+        brief: String::new(),
+        steps,
+        branch: None,
+        run_id: "r".to_owned(),
+        step_id: "s".to_owned(),
+    };
+    let ok = render_prompt_with_nonce("n={{steps.a.result.items.length}}", &scope, None, "x");
+    assert!(ok.contains("\n3\n"), "{ok}");
+    let more = render_prompt_with_nonce("n={{steps.a.result.items.length.x}}", &scope, None, "x");
+    assert!(!more.contains("--- data x from step"), "{more}");
+    // 150,000 astral characters are 300,000 UTF-16 units, over the 262,144 cap.
+    let (_dir, ctx) = ctx();
+    let (code, message) = call(
+        &ctx,
+        "workflow.validate",
+        json!({"source": "\u{1F600}".repeat(150_000)}),
+    )
+    .err()
+    .unwrap_or_default();
+    assert_eq!(code, "InvalidInput");
+    assert!(message.contains("Too big"), "{message}");
+}
+
+#[test]
+fn an_astral_character_outside_a_string_in_a_condition_shows_a_replacement_character() {
+    // TypeScript prints the lone high surrogate here, which JSON cannot carry, so this is
+    // pinned on the Rust side only (recorded deviation).
+    let err = parse_condition("result.x == \u{1F600}")
+        .err()
+        .unwrap_or_default();
+    assert!(err.contains('\u{FFFD}'), "{err}");
+}
+
+fn forwarded(env: &[(&str, &str)], op: &str) -> bool {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let env = env
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    let ctx = Ctx::with("/nonexistent".into(), dir.path().join(".pacer"), env, 1.0);
+    pacer_workflow::workflow_defs_stay_forwarded(&ctx, op)
+}
+
+#[test]
+fn credentialed_role_and_task_callers_stay_forwarded() {
+    assert!(!forwarded(&[], "workflow.list"));
+    for op in ["workflow.validate", "workflow.add", "workflow.list"] {
+        assert!(forwarded(&[("PACER_RUN_GRANT", "g")], op), "{op}");
+        assert!(forwarded(&[("PACER_ROLE", "orchestrator")], op), "{op}");
+    }
+    assert!(forwarded(&[("PACER_TASK_ID", "t")], "workflow.list"));
+    assert!(forwarded(&[("PACER_TASK_ID", "t")], "workflow.validate"));
+    assert!(!forwarded(&[("PACER_TASK_ID", "t")], "workflow.add"));
+    assert!(!forwarded(&[("PACER_RUN_GRANT", "g")], "workflow.other"));
+}

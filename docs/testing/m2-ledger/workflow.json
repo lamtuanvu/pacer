@@ -10,13 +10,13 @@
     {
       "name": "workflow.list",
       "status": "selective",
-      "reason": "S6.W1: native with the core off. A first call seeds the five bundled definitions (origin `bundled`, from `crates/workflow/data`, headless orchestrator only) and refreshes a changed bundled row unless a live run is pinned to it; rows of other origins are never touched. Task-scoped, granted, role and executor callers still forward until S6.W6. `crates/acceptance/tests/workflow.rs`.",
+      "reason": "S6.W1: native with the core off. A first call seeds the five bundled definitions (origin `bundled`, from `crates/workflow/data`, headless orchestrator only) and refreshes a changed bundled row unless a live run is pinned to it; rows of other origins are never touched. Task-scoped, granted, role and executor callers still forward until S6.W6. `crates/acceptance/tests/workflow.rs`. Rows of origin `plugin:pacer-dev@...` seeded by the TypeScript plugin sync (including `interactive: true` feature workflows) are shown unchanged until the M3 cutover migrates them.",
       "slice": "S6.W1"
     },
     {
       "name": "workflow.validate",
       "status": "selective",
-      "reason": "S6.W1: native with the core off, no stored state. Accepts and rejects what `src/workflow/validate.ts` does with the same error paths and text over the corpus. Known deviations: YAML syntax-error wording from the Rust parser for some inputs, and YAML merge keys (`<<`) are refused. Credentialed, role and executor callers still forward until S6.W6. `crates/acceptance/tests/workflow.rs`.",
+      "reason": "S6.W1: native with the core off, no stored state. Accepts and rejects what `src/workflow/validate.ts` does with the same error paths and text over the corpus. Known deviations, pinned in `crates/workflow/tests/corpus.rs` and `tests/ops.rs`: the wording of the rejection differs for a nested compact mapping (`a: b: c`) and for YAML merge keys (`<<`), which both runtimes reject; an astral character outside a string in a `when` shows U+FFFD in the error where TypeScript shows a lone surrogate. Credentialed, role and executor callers still forward until S6.W6. `crates/acceptance/tests/workflow.rs`.",
       "slice": "S6.W1"
     }
   ]

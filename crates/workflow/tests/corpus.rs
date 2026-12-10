@@ -165,18 +165,34 @@ fn rust_answers_what_the_typescript_validator_answered() {
         }
     }
     let _ = WorkflowError::new("", "");
-    // Recorded deviations (see the S6.W1 build report): the saphyr parser words a
-    // nested-compact-mapping syntax error differently, and refuses YAML merge keys
-    // (`<<`) that the `yaml` package expands. Both stay rejected or accepted exactly
-    // as the report says; nothing else may differ.
-    let known = ["bad yaml 2", "merge keys"];
-    let (expected, unexpected): (Vec<_>, Vec<_>) = failures
-        .into_iter()
-        .partition(|f| known.iter().any(|k| f.starts_with(&format!("{k}:"))));
+    // Recorded deviations (see the ledger): the Rust YAML parser words two rejections
+    // differently. Both are still rejected; the exact Rust answers are pinned here, so any
+    // other change to them fails.
+    let known = [
+        (
+            "bad yaml 2",
+            "invalid YAML or JSON: mapping values are not allowed in this context at byte 4 line 1 column 5",
+        ),
+        (
+            "merge keys",
+            "invalid YAML or JSON: YAML merge keys (<<) are not supported; write the merged keys out",
+        ),
+    ];
+    let mut pinned = 0;
+    let mut unexpected = Vec::new();
+    for failure in failures {
+        let hit = known
+            .iter()
+            .find(|(k, _)| failure.starts_with(&format!("{k}:")));
+        match hit {
+            Some((_, text)) if failure.contains(&format!("got  [(\"\", {text:?})]")) => pinned += 1,
+            _ => unexpected.push(failure),
+        }
+    }
     assert_eq!(
-        expected.len(),
+        pinned,
         known.len(),
-        "known deviations changed: {expected:?}"
+        "known deviations changed: {unexpected:?}"
     );
     let failures = unexpected;
     assert!(

@@ -55,11 +55,12 @@ fn lookup<'a>(expr: &str, scope: &'a RenderScope) -> Option<Lookup<'a>> {
                 return None;
             }
             let mut current = scope.steps.get(segments[1])?.as_ref()?;
-            for segment in &segments[3..] {
+            for (at, segment) in segments[3..].iter().enumerate() {
                 current = match current {
                     Value::Object(map) => map.get(*segment)?,
                     Value::Array(items) if *segment == "length" => {
-                        return Some(Lookup::Length(items.len()));
+                        // A number has no fields: anything after `length` renders nothing.
+                        return (at + 4 == segments.len()).then_some(Lookup::Length(items.len()));
                     }
                     Value::Array(items) => items.get(
                         segment

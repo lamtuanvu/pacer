@@ -89,7 +89,7 @@ fn source_param(params: &Value) -> Result<String, CoreError> {
     };
     match object.get("source") {
         Some(Value::String(text)) => {
-            let length = text.chars().count();
+            let length = text.encode_utf16().count();
             if length < 1 {
                 Err(invalid(
                     "source: Too small: expected string to have >=1 characters".into(),

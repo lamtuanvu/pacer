@@ -38,9 +38,61 @@ fn internal(error: impl std::fmt::Display) -> CoreError {
     CoreError::new(Code::Internal, error.to_string())
 }
 
-/// Creates what is missing, with exactly the pinned shape, and adds the `workflow_defs`
-/// columns a database written by an older release lacks.
-pub fn ensure_schema(db: &Connection) -> Result<(), CoreError> {
+/// A column the pin has and the database lacks: `(table, ADD COLUMN text)`.
+fn missing_columns(db: &Connection) -> Result<Vec<(String, String)>, CoreError> {
+    let pin = Connection::open_in_memory().map_err(internal)?;
+    pin.execute_batch(SCHEMA_PIN).map_err(internal)?;
+    let mut out = Vec::new();
+    for table in TABLES {
+        let live = columns_of(db, table)?;
+        if live.is_empty() {
+            continue; // the table is created whole
+        }
+        for (name, ddl, primary) in columns_of_pin(&pin, table)? {
+            if !primary && !live.contains(&name) {
+                out.push(((*table).to_owned(), format!("{name} {ddl}")));
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn columns_of(db: &Connection, table: &str) -> Result<Vec<String>, CoreError> {
+    let mut stmt = db
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(internal)?;
+    stmt.query_map([], |row| row.get::<_, String>(1))
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)
+}
+
+/// `(name, type with default, is primary key)` of each pinned column.
+fn columns_of_pin(pin: &Connection, table: &str) -> Result<Vec<(String, String, bool)>, CoreError> {
+    let mut stmt = pin
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(internal)?;
+    stmt.query_map([], |row| {
+        let name: String = row.get(1)?;
+        let kind: String = row.get(2)?;
+        let notnull: i64 = row.get(3)?;
+        let default: Option<String> = row.get(4)?;
+        let primary: i64 = row.get(5)?;
+        let mut ddl = kind;
+        if let Some(default) = default {
+            ddl.push_str(&format!(" DEFAULT {default}"));
+            if notnull != 0 {
+                ddl.push_str(" NOT NULL");
+            }
+        }
+        Ok((name, ddl, primary != 0))
+    })
+    .map_err(internal)?
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(internal)
+}
+
+fn tables_present(db: &Connection) -> Result<usize, CoreError> {
     let present: i64 = db
         .query_row(
             &format!(
@@ -55,31 +107,32 @@ pub fn ensure_schema(db: &Connection) -> Result<(), CoreError> {
             |row| row.get(0),
         )
         .map_err(internal)?;
-    if present as usize != TABLES.len() {
-        db.execute_batch(&format!("BEGIN IMMEDIATE;\n{SCHEMA_PIN}\nCOMMIT;"))
-            .map_err(internal)?;
+    Ok(present as usize)
+}
+
+/// Creates what is missing, with exactly the pinned shape, and adds the columns a database
+/// written by an older release lacks (the TypeScript store's own upgrade ladder, derived
+/// from the pin). A database that is already complete is only read. The probe is repeated
+/// inside the write transaction, so concurrent first callers never both alter.
+pub fn ensure_schema(db: &Connection) -> Result<(), CoreError> {
+    if tables_present(db)? == TABLES.len() && missing_columns(db)?.is_empty() {
+        return Ok(());
     }
-    let mut probe = db
-        .prepare("PRAGMA table_info(workflow_defs)")
-        .map_err(internal)?;
-    let columns = probe
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(internal)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(internal)?;
-    for (name, ddl) in [
-        ("origin", "TEXT NOT NULL DEFAULT 'manual'"),
-        ("disabled", "INTEGER NOT NULL DEFAULT 0"),
-        ("invalid", "INTEGER NOT NULL DEFAULT 0"),
-    ] {
-        if !columns.iter().any(|c| c == name) {
-            db.execute_batch(&format!(
-                "ALTER TABLE workflow_defs ADD COLUMN {name} {ddl}"
-            ))
-            .map_err(internal)?;
+    db.execute_batch("BEGIN IMMEDIATE").map_err(internal)?;
+    let run = || -> Result<(), CoreError> {
+        for (table, column) in missing_columns(db)? {
+            db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column}"))
+                .map_err(internal)?;
+        }
+        db.execute_batch(SCHEMA_PIN).map_err(internal)
+    };
+    match run() {
+        Ok(()) => db.execute_batch("COMMIT").map_err(internal),
+        Err(e) => {
+            let _ = db.execute_batch("ROLLBACK");
+            Err(e)
         }
     }
-    Ok(())
 }
 
 /// `JSON.parse` of a stored number column the way Bun returns it.
@@ -228,15 +281,9 @@ fn identity(def: &Y) -> Result<(String, i64), CoreError> {
 /// never touched.
 pub fn ensure_bundled(db: &mut Connection, now: f64) -> Result<(), CoreError> {
     for item in bundled::definitions() {
-        let existing = find(db, &item.id, item.version)?;
-        let stale = match &existing {
-            None => true,
-            Some(row) if row.origin == bundled::ORIGIN => {
-                row.source != item.source || prompts_of(db, &item.id, item.version)? != item.prompts
-            }
-            Some(_) => false,
-        };
-        if !stale {
+        // A read decides whether anything needs writing; the decision is made again inside
+        // the write transaction, because another caller may have seeded in between.
+        if !needs_write(db, &item)? {
             continue;
         }
         let checked = crate::validate::check_source(item.source);
@@ -249,7 +296,10 @@ pub fn ensure_bundled(db: &mut Connection, now: f64) -> Result<(), CoreError> {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
-        if existing.is_some() {
+        if !needs_write(&tx, &item)? {
+            continue;
+        }
+        if find(&tx, &item.id, item.version)?.is_some() {
             let pinned: i64 = tx
                 .query_row(
                     "SELECT COUNT(*) FROM workflow_runs WHERE workflow = ? AND version = ? AND status IN ('running', 'waiting')",
@@ -267,7 +317,7 @@ pub fn ensure_bundled(db: &mut Connection, now: f64) -> Result<(), CoreError> {
             .map_err(internal)?;
         } else {
             tx.execute(
-                "INSERT INTO workflow_defs(id, version, source, def, added_at, origin, disabled, invalid) VALUES (?, ?, ?, ?, ?, ?, 0, 0)",
+                "INSERT INTO workflow_defs(id, version, source, def, added_at, origin, disabled, invalid) VALUES (?, ?, ?, ?, ?, ?, 0, 0) ON CONFLICT(id, version) DO NOTHING",
                 params![item.id, item.version, item.source, stringify(&def), now, bundled::ORIGIN],
             )
             .map_err(internal)?;
@@ -276,6 +326,17 @@ pub fn ensure_bundled(db: &mut Connection, now: f64) -> Result<(), CoreError> {
         tx.commit().map_err(internal)?;
     }
     Ok(())
+}
+
+/// Whether the bundled definition is missing or its `bundled` row is out of date.
+fn needs_write(db: &Connection, item: &bundled::Bundled) -> Result<bool, CoreError> {
+    Ok(match find(db, &item.id, item.version)? {
+        None => true,
+        Some(row) if row.origin == bundled::ORIGIN => {
+            row.source != item.source || prompts_of(db, &item.id, item.version)? != item.prompts
+        }
+        Some(_) => false,
+    })
 }
 
 /// `listDefinitions`: every definition, ordered by id then version.
@@ -319,6 +380,10 @@ pub fn with_store<T>(
     own.busy_timeout(std::time::Duration::from_millis(5000))
         .map_err(internal)?;
     ensure_schema(&own)?;
-    ensure_bundled(&mut own, ctx.now)?;
+    // A database that cannot be written (read-only, full, locked) still answers what it
+    // holds; the bundled definitions are seeded on a later call.
+    if let Err(e) = ensure_bundled(&mut own, ctx.now) {
+        eprintln!("workflow: bundled definitions not seeded: {}", e.message);
+    }
     run(&mut own)
 }
