@@ -28,6 +28,9 @@ fn valid_purpose(purpose: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
+/// The host's own plugin id: only rotation signs under it, never a caller of `sign`.
+const HOST_ID: &str = "pacer";
+
 /// The exact bytes a signature covers: domain, plugin id, purpose, then the payload.
 pub fn signed_message(plugin_id: &str, purpose: &str, payload: &[u8]) -> Vec<u8> {
     let mut message = format!("{SIG_DOMAIN}\0{plugin_id}\0{purpose}\0").into_bytes();
@@ -78,7 +81,7 @@ fn refuse(
     reason: &str,
     message: &str,
 ) -> CoreError {
-    let _ = audit_signature(
+    if let Err(e) = audit_signature(
         ctx,
         &Entry {
             plugin_id,
@@ -88,7 +91,12 @@ fn refuse(
             reason: Some(reason),
             machine_id: None,
         },
-    );
+    ) {
+        eprintln!(
+            "pacer: could not audit a refused signing request: {}",
+            e.message
+        );
+    }
     invalid(message)
 }
 
@@ -132,6 +140,26 @@ pub fn sign(
     purpose: &str,
     payload: &[u8],
 ) -> Result<Signed, CoreError> {
+    if !valid_purpose(plugin_id) {
+        return Err(refuse(
+            ctx,
+            plugin_id,
+            purpose,
+            payload,
+            "invalid plugin id",
+            "Plugin id must be 2-64 lowercase letters, digits and hyphens",
+        ));
+    }
+    if plugin_id == HOST_ID {
+        return Err(refuse(
+            ctx,
+            plugin_id,
+            purpose,
+            payload,
+            "reserved plugin id",
+            "The plugin id \"pacer\" is reserved for the host",
+        ));
+    }
     check_request(ctx, plugin_id, purpose, payload)?;
     with_identity_lock(ctx, || {
         let (identity, key) = load_locked(ctx, env)?;
@@ -142,7 +170,7 @@ pub fn sign(
                 plugin_id,
                 purpose,
                 payload,
-                "copied home",
+                "home looks copied",
                 "This home looks copied from another machine, so it cannot sign. Run machine.rotate (pacer machine rotate --yes) to give it its own identity.",
             ));
         }

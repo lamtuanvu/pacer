@@ -45,6 +45,13 @@ fn clock() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
+/// Caller-chosen text is logged at most this long (refused requests carry whatever the caller sent).
+const AUDIT_TEXT_MAX: usize = 64;
+
+fn capped(text: &str) -> String {
+    text.chars().take(AUDIT_TEXT_MAX).collect()
+}
+
 pub fn audit_path(ctx: &Ctx) -> std::path::PathBuf {
     ctx.pacer_home.join("logs").join("identity-audit.jsonl")
 }
@@ -86,14 +93,14 @@ pub(super) fn audit_signature(ctx: &Ctx, e: &Entry<'_>) -> Result<(), CoreError>
             );
             return append(
                 ctx,
-                json!({"at":js_number(ctx.now),"pluginId":e.plugin_id,"purpose":"","outcome":"suppressed","reason":reason}),
+                json!({"at":js_number(ctx.now),"pluginId":capped(e.plugin_id),"purpose":"","outcome":"suppressed","reason":reason}),
             );
         }
     }
     let mut line = Map::new();
     line.insert("at".into(), js_number(ctx.now));
-    line.insert("pluginId".into(), e.plugin_id.into());
-    line.insert("purpose".into(), e.purpose.into());
+    line.insert("pluginId".into(), capped(e.plugin_id).into());
+    line.insert("purpose".into(), capped(e.purpose).into());
     if let Some(payload) = e.payload {
         line.insert("sha256".into(), sha256_hex(payload).into());
     }

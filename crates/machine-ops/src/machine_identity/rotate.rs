@@ -22,6 +22,15 @@ fn field<'a>(pending: &'a Map<String, Value>, key: &str) -> &'a str {
 /// Announce a committed rotation: activity line, then the `machine` entity event.
 fn announce(ctx: &Ctx, pending: &Map<String, Value>) -> Result<(), CoreError> {
     let (old_id, new_id) = (field(pending, "oldId"), field(pending, "newId"));
+    if !pending.contains_key("signature") {
+        // A copied home's new identity is not a succession of the original: log it, tell no peer.
+        return pacer_store::append_activity(
+            ctx,
+            json!({"kind":"config","level":"info","text":format!("Machine identity replaced on a copied home ({})", new_id.chars().take(8).collect::<String>())}),
+        )
+        .map(|_| ())
+        .map_err(io_error);
+    }
     let short = |id: &str| id.chars().take(8).collect::<String>();
     pacer_store::append_activity(
         ctx,
@@ -56,19 +65,27 @@ fn commit(
         "publicId".into(),
         pending.get("newId").cloned().unwrap_or(Value::Null),
     );
-    next.insert(
-        "rotatedFrom".into(),
-        pending.get("oldId").cloned().unwrap_or(Value::Null),
-    );
-    next.insert("saltHash".into(), Value::String(salt_hash(salt)));
-    let mut last = Map::new();
-    for key in ["oldId", "newId", "signature"] {
-        if let Some(value) = pending.get(key) {
-            last.insert(key.into(), value.clone());
-        }
+    if pending.contains_key("signature") {
+        next.insert(
+            "rotatedFrom".into(),
+            pending.get("oldId").cloned().unwrap_or(Value::Null),
+        );
+    } else {
+        next.shift_remove("rotatedFrom");
     }
-    last.insert("at".into(), js_number(ctx.now));
-    next.insert("lastRotation".into(), Value::Object(last));
+    next.insert("saltHash".into(), Value::String(salt_hash(salt)));
+    if pending.contains_key("signature") {
+        let mut last = Map::new();
+        for key in ["oldId", "newId", "signature"] {
+            if let Some(value) = pending.get(key) {
+                last.insert(key.into(), value.clone());
+            }
+        }
+        last.insert("at".into(), js_number(ctx.now));
+        next.insert("lastRotation".into(), Value::Object(last));
+    } else {
+        next.shift_remove("lastRotation");
+    }
     write_meta(ctx, &next)?;
     Ok(next)
 }
@@ -108,9 +125,17 @@ fn rotate_locked(ctx: &Ctx, env: &Env<'_>) -> Result<Value, CoreError> {
     let key = Key::generate()?;
     let new_id = key.id.clone();
     let salt = new_salt()?;
-    let signature = sign_rotation(ctx, &old_key, &new_id)?;
-    let pending = json!({"oldId":old.id,"newId":new_id,"signature":signature,"stagedAt":js_number(ctx.now),"saltHash":salt_hash(&salt)});
-    let pending = pending.as_object().cloned().unwrap_or_default();
+    // A copied home must not announce itself as the original machine's successor: no statement.
+    let copied = truthy(meta.get("cloneDetected"));
+    let mut pending = Map::new();
+    pending.insert("oldId".into(), Value::String(old.id.clone()));
+    pending.insert("newId".into(), Value::String(new_id.clone()));
+    if !copied {
+        let signature = sign_rotation(ctx, &old_key, &new_id)?;
+        pending.insert("signature".into(), Value::String(signature));
+    }
+    pending.insert("stagedAt".into(), js_number(ctx.now));
+    pending.insert("saltHash".into(), Value::String(salt_hash(&salt)));
     let keychain = keychain_backend(meta.get("backend"));
     let mut staged = meta.clone();
     staged.insert("pendingRotation".into(), Value::Object(pending.clone()));

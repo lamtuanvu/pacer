@@ -25,6 +25,10 @@ fn ctx_at(home: &Path) -> Ctx {
     )
 }
 
+fn meta_text(ctx: &Ctx) -> String {
+    fs::read_to_string(meta_path(ctx)).unwrap()
+}
+
 fn audit_lines(ctx: &Ctx) -> Vec<Value> {
     fs::read_to_string(audit_path(ctx))
         .unwrap_or_default()
@@ -74,10 +78,10 @@ fn bad_purposes_and_transport_payloads_are_refused_and_audited() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx_at(dir.path());
     for purpose in ["", "a", "Upper", "-lead", "has space", &"a".repeat(65)] {
-        let e = sign(&ctx, &file_env(), "p", purpose, b"x").unwrap_err();
+        let e = sign(&ctx, &file_env(), "plug", purpose, b"x").unwrap_err();
         assert_eq!(e.code, Code::InvalidInput, "{purpose}");
     }
-    assert!(sign(&ctx, &file_env(), "p", "transport-key", b"short").is_err());
+    assert!(sign(&ctx, &file_env(), "plug", "transport-key", b"short").is_err());
     let lines = audit_lines(&ctx);
     assert_eq!(lines.len(), 7);
     assert!(lines.iter().all(|l| l["outcome"] == "refused"));
@@ -106,15 +110,27 @@ fn transport_key_signature_records_the_key_and_rotation_clears_it() {
 fn after_a_rotation_only_the_new_key_signs() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx_at(dir.path());
-    let before = sign(&ctx, &file_env(), "p", "check-it", b"m").unwrap();
+    let before = sign(&ctx, &file_env(), "plug", "check-it", b"m").unwrap();
     let r = rotate(&ctx, &file_env()).unwrap();
     let (old, new) = (r["oldId"].as_str().unwrap(), r["newId"].as_str().unwrap());
     assert_eq!(before.machine_id, old);
-    let after = sign(&ctx, &file_env(), "p", "check-it", b"m").unwrap();
+    let after = sign(&ctx, &file_env(), "plug", "check-it", b"m").unwrap();
     assert_eq!(after.machine_id, new);
-    assert!(verify_from(new, "p", "check-it", b"m", &after.signature));
-    assert!(!verify_from(old, "p", "check-it", b"m", &after.signature));
-    assert!(verify_from(old, "p", "check-it", b"m", &before.signature));
+    assert!(verify_from(new, "plug", "check-it", b"m", &after.signature));
+    assert!(!verify_from(
+        old,
+        "plug",
+        "check-it",
+        b"m",
+        &after.signature
+    ));
+    assert!(verify_from(
+        old,
+        "plug",
+        "check-it",
+        b"m",
+        &before.signature
+    ));
 }
 
 #[test]
@@ -212,7 +228,7 @@ fn no_secret_value_appears_in_any_security_argv() {
         security: &fake,
     };
     machine_get(&ctx, &env).unwrap();
-    sign(&ctx, &env, "p", "check-it", b"m").unwrap();
+    sign(&ctx, &env, "plug", "check-it", b"m").unwrap();
     rotate(&ctx, &env).unwrap();
     machine_set(&ctx, &env, "renamed", 2).unwrap();
     let argv = fake.argv.lock().unwrap();
@@ -251,17 +267,86 @@ fn a_copied_home_cannot_sign_until_it_rotates() {
         machine_get(&ctx, &file_env()).unwrap()["cloneSuspected"],
         true
     );
-    let e = sign(&ctx, &file_env(), "p", "check-it", b"m").unwrap_err();
+    let e = sign(&ctx, &file_env(), "plug", "check-it", b"m").unwrap_err();
     assert_eq!(e.code, Code::InvalidInput);
     assert!(e.message.contains("copied") && e.message.contains("machine.rotate"));
     let lines = audit_lines(&ctx);
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0]["outcome"], "refused");
-    assert_eq!(lines[0]["reason"], "copied home");
+    assert_eq!(lines[0]["reason"], "home looks copied");
+    let before_id = machine_get(&ctx, &file_env()).unwrap()["id"].clone();
     rotate(&ctx, &file_env()).unwrap();
-    assert_eq!(
-        machine_get(&ctx, &file_env()).unwrap()["cloneSuspected"],
-        false
-    );
-    assert!(sign(&ctx, &file_env(), "p", "check-it", b"m").is_ok());
+    let after = machine_get(&ctx, &file_env()).unwrap();
+    assert_eq!(after["cloneSuspected"], false);
+    assert_ne!(after["id"], before_id);
+    // No succession statement from the copied key.
+    assert!(after.get("rotatedFrom").is_none() && after.get("rotationSignature").is_none());
+    assert!(!meta_text(&ctx).contains("lastRotation") && !meta_text(&ctx).contains("rotatedFrom"));
+    assert_eq!(audit_lines(&ctx).len(), 1, "rotation signed nothing");
+    assert!(sign(&ctx, &file_env(), "plug", "check-it", b"m").is_ok());
+}
+
+#[test]
+fn a_plugin_cannot_sign_as_the_host_or_with_a_malformed_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx_at(dir.path());
+    machine_get(&ctx, &file_env()).unwrap();
+    let id = machine_get(&ctx, &file_env()).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // A forged rotation statement for the host.
+    let forged = format!("{id}\0{}", "a".repeat(52)).into_bytes();
+    let e = sign(&ctx, &file_env(), "pacer", "rotate", &forged).unwrap_err();
+    assert_eq!(e.code, Code::InvalidInput);
+    // An id with a NUL would shift the domain separation.
+    for bad in ["a\0b", "A", "x", "-ab", "", &"a".repeat(65)] {
+        assert!(sign(&ctx, &file_env(), bad, "cc", b"P").is_err(), "{bad:?}");
+    }
+    let lines = audit_lines(&ctx);
+    assert_eq!(lines.len(), 7);
+    assert!(lines.iter().all(|l| l["outcome"] == "refused"));
+    assert_eq!(lines[0]["reason"], "reserved plugin id");
+    assert_eq!(lines[1]["reason"], "invalid plugin id");
+    assert!(sign(&ctx, &file_env(), "pairing", "rotate", &forged).is_ok());
+}
+
+#[test]
+fn audited_purposes_are_capped() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx_at(dir.path());
+    let long = "X".repeat(100_000);
+    let _ = sign(&ctx, &file_env(), "p1", &long, b"x");
+    assert!(fs::metadata(audit_path(&ctx)).unwrap().len() < 1000);
+    assert_eq!(audit_lines(&ctx)[0]["purpose"].as_str().unwrap().len(), 64);
+}
+
+#[test]
+fn concurrent_refusals_at_the_audit_limit_move_one_generation_and_lose_no_line() {
+    for _ in 0..5 {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_at(dir.path());
+        let path = audit_path(&ctx);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let seed =
+            "{\"at\":1,\"pluginId\":\"seed\",\"purpose\":\"seed-line\",\"outcome\":\"signed\"}\n";
+        let count = (AUDIT_MAX_BYTES as usize / seed.len()) + 1;
+        fs::write(&path, seed.repeat(count)).unwrap();
+        let gate = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let (ctx, gate) = (ctx.clone(), gate.clone());
+                std::thread::spawn(move || {
+                    gate.wait();
+                    let _ = sign(&ctx, &file_env(), &format!("plug-{i}"), "BAD", b"x");
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let moved = fs::read_to_string(format!("{}.1", path.display())).unwrap();
+        assert_eq!(moved.lines().count(), count);
+        assert_eq!(audit_lines(&ctx).len(), 8);
+    }
 }

@@ -153,6 +153,10 @@ fn m4_a_copied_home_is_flagged_as_copied() {
     ok(&sb, &service, "machine.rotate", json!({}));
     let fresh = ok(&sb, &service, "machine.get", json!({}));
     assert_eq!(fresh["cloneSuspected"], false, "{fresh}");
+    // The copy gets its own identity with no succession statement from the copied key.
+    assert_ne!(fresh["id"], seen["id"]);
+    assert!(fresh.get("rotatedFrom").is_none(), "{fresh}");
+    assert!(fresh.get("rotationSignature").is_none(), "{fresh}");
 }
 
 /// M5: control and bidi characters are stripped and the name is cut to 64.
