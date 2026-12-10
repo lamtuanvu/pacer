@@ -50,7 +50,11 @@ fn absent(error: &io::Error) -> bool {
 
 /// `path.normalize(path) === path` for an absolute path: no `.`, `..`, empty or repeated parts.
 fn normalized(path: &str) -> bool {
-    Path::new(path).components().collect::<PathBuf>() == Path::new(path)
+    Path::new(path)
+        .components()
+        .collect::<PathBuf>()
+        .as_os_str()
+        == std::ffi::OsStr::new(path)
 }
 
 /// This task's own worktree root, or why the recorded path `wt` is not it.

@@ -179,9 +179,7 @@ pub fn task_dismiss(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         // every door (FIX20). A dismissal the clean could not finish still succeeds.
         let (home_ctx, ids) = (ctx.clone(), dismissed_ids.clone());
         let _ = tokio::task::spawn_blocking(move || {
-            for id in &ids {
-                pacer_cleanup::auto_clean_task(&home_ctx, id);
-            }
+            pacer_cleanup::auto_clean_bounded(&home_ctx, &ids, pacer_cleanup::bounded::REQUEST)
         })
         .await;
         Ok(json!({

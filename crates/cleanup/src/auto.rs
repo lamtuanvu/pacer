@@ -54,6 +54,11 @@ fn task_activity(ctx: &Ctx, task: &Value, text: String) {
     let _ = append_activity(ctx, entry);
 }
 
+/// Writes "Kept worktree: <reason>" to the task's activity.
+pub(crate) fn record_kept(ctx: &Ctx, task_id: &str, reason: &str) {
+    record_error(ctx, task_id, reason);
+}
+
 fn record_error(ctx: &Ctx, task_id: &str, error: &str) {
     if let Ok(mut store) = TaskStore::open(&ctx.pacer_home)
         && let Ok(Some(task)) = store.read(task_id)

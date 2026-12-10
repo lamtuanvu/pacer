@@ -12,6 +12,7 @@
 //! touched; git always gets `--` before a path; nothing is ever followed out of the root.
 //! Tests use temporary repositories and homes only.
 pub mod auto;
+pub mod bounded;
 mod chain;
 mod messages;
 pub mod resolution;
@@ -21,6 +22,7 @@ mod runs;
 pub mod sweep;
 
 pub use auto::{auto_clean_enabled, auto_clean_sweep, auto_clean_task};
+pub use bounded::auto_clean_bounded;
 pub use chain::{cleanable, cleanable_chain};
 pub use resolution::{Resolver, resolution_reason};
 pub use retention::{Maintenance, maintain, prune_task_changes, retention_days};

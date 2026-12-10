@@ -9,33 +9,34 @@ const AWAITING_TURN: &str = "task has messages waiting for its next turn; review
 const DAY_S: f64 = 86_400.0;
 
 /// `awaitingTurn`: undelivered messages to the task, or its questions not yet answered.
-fn awaiting_turn(store: &mut TaskStore, task: &str) -> i64 {
+fn awaiting_turn(store: &mut TaskStore, task: &str) -> Result<i64, String> {
     let to = format!("task:{task}");
-    store
-        .connection()
-        .ok()
-        .and_then(|db| {
-            db.query_row(
-                "SELECT COUNT(*) FROM messages WHERE (recipient=?1 AND status IN ('pending','held')) OR (sender=?1 AND kind='question' AND status IN ('pending','delivered'))",
-                [to],
-                |r| r.get::<_, i64>(0),
-            )
-            .ok()
-        })
-        .unwrap_or(0)
+    let db = store.connection().map_err(|e| e.to_string())?;
+    db.query_row(
+        "SELECT COUNT(*) FROM messages WHERE (recipient=?1 AND status IN ('pending','held')) OR (sender=?1 AND kind='question' AND status IN ('pending','delivered'))",
+        [to],
+        |r| r.get::<_, i64>(0),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// `lastMessageAt`: when the task's thread last changed, or `None` without messages.
-fn last_message_at(store: &mut TaskStore, task: &str) -> Option<f64> {
-    store.connection().ok().and_then(|db| {
-        db.query_row(
-            "SELECT MAX(created_at) FROM messages WHERE task_id=?1",
-            [task],
-            |r| r.get::<_, Option<f64>>(0),
-        )
-        .ok()
-        .flatten()
-    })
+fn last_message_at(store: &mut TaskStore, task: &str) -> Result<Option<f64>, String> {
+    let db = store.connection().map_err(|e| e.to_string())?;
+    db.query_row(
+        "SELECT MAX(created_at) FROM messages WHERE task_id=?1",
+        [task],
+        |r| r.get::<_, Option<f64>>(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// A missing `messages` table means no message was ever sent; any other failure is an error.
+fn zero<T: Default>(read: Result<T, String>) -> Result<T, String> {
+    match read {
+        Err(e) if e.contains("no such table") => Ok(T::default()),
+        other => other,
+    }
 }
 
 /// `messaging.keep_worktree_days` of the strategy, or its default.
@@ -62,13 +63,21 @@ pub fn kept_for_messages(ctx: &Ctx, store: &mut TaskStore, t: &Value) -> Option<
     {
         return None;
     }
-    if truthy(t.get("pendingTurn")) || awaiting_turn(store, id(t)) > 0 {
+    // A failed read keeps the task, as a thrown `awaitingTurn` does in TypeScript.
+    let waiting = match zero(awaiting_turn(store, id(t))) {
+        Ok(n) => n,
+        Err(e) => return Some(format!("could not read messages: {e}")),
+    };
+    if truthy(t.get("pendingTurn")) || waiting > 0 {
         return Some(AWAITING_TURN.to_owned());
     }
+    let last_message = match zero(last_message_at(store, id(t))) {
+        Ok(at) => at.unwrap_or(0.0),
+        Err(e) => return Some(format!("could not read messages: {e}")),
+    };
     let days = keep_worktree_days(ctx);
     let at = |v: Option<&Value>| v.and_then(Value::as_f64).unwrap_or(0.0);
-    let last = last_message_at(store, id(t))
-        .unwrap_or(0.0)
+    let last = last_message
         .max(at(t
             .get("attempts")
             .and_then(Value::as_array)

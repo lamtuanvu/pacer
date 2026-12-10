@@ -52,7 +52,7 @@ impl CleanResult {
     }
 }
 
-const REMOTE: &str = "remote worktree cleanup needs the host plugin; not cleaned here";
+const REMOTE: &str = "remote worktree is not cleaned by this service yet; the TypeScript core cleans it while it runs";
 const SHARED: &str = "worktree is shared with an active or unreviewed task";
 const BUSY: &str = "worktree has an active agent session or pending checks";
 
@@ -150,7 +150,10 @@ fn decide(ctx: &Ctx, store: &mut TaskStore, t: &Value, o: CleanOpts) -> Result<O
     if t.pointer("/run/mode").and_then(Value::as_str) != Some("new") {
         return Ok(Outcome::Skip);
     }
-    let top = match std::fs::canonicalize(text(t, "/brief/repo").unwrap_or("")) {
+    let top = match crate::bounded::canonicalize(
+        text(t, "/brief/repo").unwrap_or(""),
+        crate::bounded::PROBE,
+    ) {
         Ok(top) => Some(top),
         Err(e)
             if matches!(e.kind(), std::io::ErrorKind::NotFound) || e.raw_os_error() == Some(20) =>
@@ -204,7 +207,6 @@ fn decide(ctx: &Ctx, store: &mut TaskStore, t: &Value, o: CleanOpts) -> Result<O
     {
         return Ok(Outcome::Kept(SHARED.to_owned()));
     }
-    let bytes = tree_bytes(&own.real);
     let Some(top) = top else {
         // Without the repository git cannot check or remove the worktree; --force deletes only
         // this task's verified directory.
@@ -221,7 +223,11 @@ fn decide(ctx: &Ctx, store: &mut TaskStore, t: &Value, o: CleanOpts) -> Result<O
         if !unchanged_dirs(&own.ids) {
             return Ok(Outcome::Kept(WORKTREE_CHANGED.to_owned()));
         }
+        let bytes = tree_bytes(&own.real);
         if !o.dry_run {
+            if crate::bounded::expired() {
+                return Ok(Outcome::Kept(crate::bounded::TIMED_OUT.to_owned()));
+            }
             let Some(aside) = move_aside(&own.ids, tid) else {
                 return Ok(Outcome::Kept(WORKTREE_CHANGED.to_owned()));
             };
@@ -238,8 +244,12 @@ fn decide(ctx: &Ctx, store: &mut TaskStore, t: &Value, o: CleanOpts) -> Result<O
     if path.exists() && !o.force && worktree_dirty(&path_text) != Some(false) {
         return Ok(Outcome::Kept("uncommitted changes; use --force".to_owned()));
     }
+    let bytes = tree_bytes(&own.real);
     if o.dry_run {
         return Ok(Outcome::Removed(Some(bytes)));
+    }
+    if crate::bounded::expired() {
+        return Ok(Outcome::Kept(crate::bounded::TIMED_OUT.to_owned()));
     }
     if path.exists()
         && let Err(reason) = remove_task_worktree(&top.to_string_lossy(), &path_text, o.force)

@@ -43,9 +43,7 @@ fn clean_ids(request: &Value) -> Option<Vec<String>> {
 async fn clean_native(ctx: &pacer_foundation::Ctx, ids: Vec<String>) -> Result<Value, CoreError> {
     let ctx = ctx.clone();
     tokio::task::spawn_blocking(move || {
-        for id in &ids {
-            pacer_cleanup::auto_clean_task(&ctx, id);
-        }
+        pacer_cleanup::auto_clean_bounded(&ctx, &ids, pacer_cleanup::bounded::REQUEST)
     })
     .await
     .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;

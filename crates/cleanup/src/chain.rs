@@ -110,9 +110,9 @@ pub fn ancestor_owns_worktree(
     false
 }
 
+/// The cached real path (`cachedPath`): never touches a filesystem that may be hung.
 fn real(path: &str) -> String {
-    std::fs::canonicalize(path)
-        .map_or_else(|_| path.to_owned(), |p| p.to_string_lossy().into_owned())
+    pacer_repos::cached_path(path).real
 }
 
 /// Another task that is not cleanable still uses this path or one inside or around it.

@@ -264,5 +264,71 @@ fn remote_worktrees_are_not_cleaned_here() {
     );
     let r = clean_task(&fx.ctx, &tid, FORCE);
     assert!(r.removed.is_empty() && wt.exists());
-    assert!(reason(&r).contains("host plugin"));
+    assert!(reason(&r).contains("not cleaned by this service yet"));
+}
+
+#[test]
+fn a_task_with_unreadable_messages_is_kept() {
+    let fx = Fx::new();
+    let tid = id(17);
+    let wt = fx.worktree(&tid);
+    // Resolved without a verdict and able to take a turn: its worktree depends on its messages.
+    fx.task(
+        &tid,
+        &wt,
+        json!({"review": null, "resolved": "reviewed", "run": {"mode": "new", "workdir": wt, "executor": "codex"}}),
+    );
+    pacer_store::TaskStore::open(&fx.ctx.pacer_home)
+        .unwrap()
+        .connection()
+        .unwrap()
+        .execute_batch("CREATE TABLE messages(id TEXT)")
+        .unwrap();
+    let r = clean_task(&fx.ctx, &tid, CleanOpts::default());
+    assert!(r.removed.is_empty() && wt.exists(), "{r:?}");
+    assert!(
+        reason(&r).starts_with("could not read messages: "),
+        "{}",
+        reason(&r)
+    );
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn a_clean_past_its_deadline_keeps_the_worktree() {
+    use pacer_cleanup::{auto_clean_bounded, bounded::slow_resolve};
+    let fx = Fx::new();
+    let tid = id(18);
+    let wt = fx.worktree(&tid);
+    fx.task(&tid, &wt, json!({}));
+    slow_resolve(600);
+    let late = auto_clean_bounded(
+        &fx.ctx,
+        std::slice::from_ref(&tid),
+        std::time::Duration::from_millis(100),
+    );
+    assert_eq!(late, vec![tid.clone()]);
+    // The abandoned work finishes its slow resolve, sees the deadline and deletes nothing.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    slow_resolve(0);
+    assert!(wt.exists());
+    let texts: Vec<String> = pacer_store::read_activity(
+        &fx.ctx,
+        &pacer_store::ActivityOptions {
+            task_id: Some(&tid),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .entries
+    .iter()
+    .map(|e| e["text"].as_str().unwrap().to_owned())
+    .collect();
+    assert!(
+        texts.contains(&"Kept worktree: cleanup timed out; worktree kept".to_owned()),
+        "{texts:?}"
+    );
+    // With time to spare it cleans as before.
+    let late = auto_clean_bounded(&fx.ctx, &[tid], std::time::Duration::from_secs(30));
+    assert!(late.is_empty() && !wt.exists());
 }
