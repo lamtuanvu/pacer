@@ -1,0 +1,191 @@
+//! Reservation (R32, write-ahead step 1): under `slots` then `project-strategies`, the first
+//! permitted candidate that is neither excluded nor slot-blocked takes the task from `queued` to
+//! `running`, in one compare-and-swap on the revision the decision read. The attempt runner
+//! (S1.9b) continues from `run.state: reserved`.
+use super::{
+    decide::{Pick, Routed, SlotInputs, apply_route_decision, no_project_executor, pick},
+    epoch::{Check, Epoch},
+    hold::{self, Written},
+    host::{DrainError, DrainHost},
+};
+use pacer_engine::pause::read_pause;
+use pacer_foundation::{
+    Ctx,
+    lock::{LockOptions, with_lock},
+};
+use pacer_lifecycle::AdmissionState;
+use pacer_routing::{
+    capacity::{SLOT_STATES, SlotUse},
+    project::{Selection, require_policy_identity},
+};
+use pacer_store::{StoreError, Transition};
+use serde_json::{Value, json};
+
+/// How a reservation attempt ended.
+pub(super) enum Reserved {
+    /// The task is `running` with `run.state: reserved`; `queue` is the wait it had.
+    Task { task: Box<Value>, queue: Value },
+    /// A decision input changed: read again.
+    Retry,
+    /// The task left the queue, was stopped, or the drain is paused: nothing to do.
+    Gone,
+    /// No slot: the wait was refreshed.
+    Waiting,
+    /// The task was refused (DROP4) or held (identity).
+    Settled,
+}
+
+pub(super) struct Reservation<'a> {
+    pub ctx: &'a Ctx,
+    pub host: &'a dyn DrainHost,
+    pub epoch: &'a Epoch,
+    pub strategy: &'a Value,
+    pub selection: Option<&'a Selection>,
+    pub projects: &'a Value,
+    pub repo: &'a Value,
+    pub routed: &'a Routed,
+    pub permitted: &'a [String],
+}
+
+/// The locks, then [`commit`]. A lock that cannot be taken leaves the task for the next tick.
+pub(super) fn reserve(
+    state: &mut AdmissionState,
+    input: &Reservation<'_>,
+) -> Result<Reserved, DrainError> {
+    let ctx = input.ctx;
+    let outer = with_lock(ctx, "slots", LockOptions::default(), || {
+        with_lock(ctx, "project-strategies", LockOptions::default(), || {
+            commit(state, input)
+        })
+    });
+    match outer {
+        Ok(Ok(inner)) => inner,
+        Ok(Err(_)) | Err(_) => Ok(Reserved::Gone),
+    }
+}
+
+fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserved, DrainError> {
+    let Reservation {
+        ctx,
+        host,
+        epoch,
+        strategy,
+        selection,
+        projects,
+        repo,
+        routed,
+        permitted,
+    } = *input;
+    let task = match epoch.check(state, host)? {
+        Check::Current(task) => *task,
+        Check::Changed => return Ok(Reserved::Retry),
+        Check::Gone => return Ok(Reserved::Gone),
+    };
+    let id = epoch.id.as_str();
+    if let Err(error) = require_policy_identity(repo["identityUnverified"] == true, projects) {
+        hold::hold(
+            state,
+            id,
+            ctx.now,
+            &format!("Route policy: {}", error.message),
+        )?;
+        return Ok(Reserved::Settled);
+    }
+    if read_pause(ctx).is_some() {
+        return Ok(Reserved::Gone);
+    }
+    // DROP4: a project names executors and none is permitted.
+    if selection.is_some() && permitted.is_empty() && task["interactionMode"] != "conversation" {
+        let result = no_project_executor(&routed.ranking);
+        let written = hold::refuse(state, id, Some(epoch.rev), ctx.now, result, |t| {
+            if let Some(tool) = &routed.tool {
+                apply_route_decision(t, tool, None);
+            }
+        })?;
+        return Ok(if written == Written::Yes {
+            Reserved::Settled
+        } else {
+            Reserved::Retry
+        });
+    }
+    let running = state.tasks.list(&pacer_store::TaskFilter {
+        states: Some(SLOT_STATES),
+        ..Default::default()
+    })?;
+    let use_ = SlotUse::from_tasks(&running);
+    let signals = host.machine_signals();
+    let has_work = state.work(id)?.is_some();
+    let exclusion = |runner: &str| host.executor_exclusion(ctx, strategy, runner);
+    let choice = pick(&SlotInputs {
+        strategy,
+        routed,
+        permitted,
+        use_: &use_,
+        signals: &signals,
+        requested: task["requestedExecutor"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()),
+        has_work,
+        excluded: &exclusion,
+    });
+    let executor = match choice {
+        Pick::Executor(executor) => executor,
+        Pick::Wait(block) => {
+            if let Some(tool) = &routed.tool {
+                // Name who qualifies on the waiting task; a stop or an edit that landed first wins.
+                let rev = epoch.rev;
+                let _ = state.tasks.update_admitted(id, rev, ctx.now, |_, t| {
+                    apply_route_decision(t, tool, None);
+                    Ok(())
+                });
+            }
+            hold::refresh_capacity_wait(state, id, ctx.now, block.as_ref())?;
+            return Ok(Reserved::Waiting);
+        }
+    };
+    // A dependency or deadline that changed since the loop looked, before anything is written.
+    if !state.pending_dependencies(id)?.is_empty()
+        || state.work(id)?.is_some_and(|w| {
+            w["options"]["expiresAt"]
+                .as_f64()
+                .is_some_and(|at| at <= ctx.now)
+        })
+    {
+        return Ok(Reserved::Gone);
+    }
+    let queue = task["queue"].clone();
+    let attempt = task["attempts"].as_array().map_or(0, Vec::len) + 1;
+    let dir = ctx
+        .pacer_home
+        .join("runs")
+        .join(id)
+        .join(attempt.to_string());
+    let written = state
+        .tasks
+        .transition(id, epoch.rev, ctx.now, Transition::Reserve, |t| {
+            t["state"] = json!("running");
+            t["executor"] = json!(executor);
+            if let Some(map) = t.as_object_mut() {
+                map.remove("queue");
+                map.remove("runnerPid");
+            }
+            t["run"] = json!({"attempt": attempt, "dir": dir.to_string_lossy(),
+                "state": "reserved", "executor": executor});
+            if let Some(tool) = &routed.tool {
+                apply_route_decision(t, tool, Some(&executor));
+            }
+        });
+    match written {
+        Ok(task) => Ok(Reserved::Task {
+            task: Box::new(task),
+            queue,
+        }),
+        Err(
+            StoreError::Conflict
+            | StoreError::Unchanged
+            | StoreError::UnknownTask(_)
+            | StoreError::StateChanged { .. },
+        ) => Ok(Reserved::Retry),
+        Err(error) => Err(error.into()),
+    }
+}

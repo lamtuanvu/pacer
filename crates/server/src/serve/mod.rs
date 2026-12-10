@@ -31,6 +31,10 @@ mod log_sse;
 #[cfg(test)]
 #[path = "tests/log_sse.rs"]
 mod log_sse_tests;
+// The production launcher is the attempt runner (S1.9b); until it joins, only a `test-seams`
+// build registers the loop.
+#[cfg_attr(not(feature = "test-seams"), allow(dead_code))]
+mod drain_loop;
 mod loops;
 pub(crate) mod meta_routes;
 #[cfg(test)]
@@ -1374,20 +1378,25 @@ pub async fn run_serve(
     });
     // The one scheduler for background loops (pacer-runtime): it takes run/runtime.lock, so a
     // second serve on this home runs none. Health shows in /health and service.status.
-    let loops = loops::start(
-        &ctx,
-        core_off,
-        radio
-            .iter()
-            .map(|r| r.clone() as Arc<dyn pacer_runtime::Loop>)
-            .collect(),
-        Some(status_loops::StatusParts {
-            runtime: status.clone(),
-            cache: status_cache.clone(),
-            ctx: ctx.clone(),
-            handle: tokio::runtime::Handle::current(),
-        }),
-    );
+    let status_parts = status_loops::StatusParts {
+        runtime: status.clone(),
+        cache: status_cache.clone(),
+        ctx: ctx.clone(),
+        handle: tokio::runtime::Handle::current(),
+    };
+    #[allow(unused_mut)]
+    let mut service_loops: Vec<Arc<dyn pacer_runtime::Loop>> = radio
+        .iter()
+        .map(|r| r.clone() as Arc<dyn pacer_runtime::Loop>)
+        .collect();
+    #[cfg(feature = "test-seams")]
+    if core_off {
+        service_loops.push(Arc::new(drain_loop::DrainLoop::new(
+            status_parts.clone(),
+            Arc::new(drain_loop::SeamLauncher),
+        )));
+    }
+    let loops = loops::start(&ctx, core_off, service_loops, Some(status_parts));
     beats.attach_runtime(loops.clone());
     let probe = if core_off {
         // No core to probe: the service itself is the only thing health can speak for.

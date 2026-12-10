@@ -49,6 +49,7 @@ pacer-agent-connect = { path = "../agent-connect" }
 pacer-planners = { path = "../planners" }
 pacer-update = { path = "../update" }
 pacer-runtime = { path = "../runtime" }
+pacer-runner = { path = "../runner" }
 pacer-assistant-ops = { path = "../assistant-ops" }
 pacer-workflow = { path = "../workflow" }
 pacer-machine-ops = { path = "../machine-ops" }

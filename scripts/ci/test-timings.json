@@ -952,8 +952,6 @@
  "test/routing-balance.test.ts": 0.97,
  "test/routing-eligibility.test.ts": 0.91,
  "test/routing-worktree-regression.test.ts": 11.42,
- "test/run-spawn-launch-parity.test.ts": 0.0,
- "test/run-spawn-parity.test.ts": 0.0,
  "test/runner-check-model.test.ts": 0.02,
  "test/runner-check.test.ts": 2.37,
  "test/runner-delegate-model.test.ts": 0.41,

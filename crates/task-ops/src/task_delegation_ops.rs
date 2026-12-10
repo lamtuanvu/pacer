@@ -26,6 +26,7 @@ mod native;
 use super::files_search_ops::providers;
 use super::lifecycle_ops::{invalid, type_name};
 use super::session_context_ops::authorize;
+pub use native::policy_gate;
 
 pub const DELEGATION_OPS: &[&str] = &[
     "task.delegate",

@@ -2227,6 +2227,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-runner"
+version = "0.0.0"
+dependencies = [
+ "pacer-admission",
+ "pacer-config",
+ "pacer-engine",
+ "pacer-foundation",
+ "pacer-lifecycle",
+ "pacer-routing",
+ "pacer-store",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "pacer-runtime"
 version = "0.0.0"
 dependencies = [
@@ -2293,6 +2310,7 @@ dependencies = [
  "pacer-plugin-runtime",
  "pacer-read-model",
  "pacer-routing",
+ "pacer-runner",
  "pacer-runtime",
  "pacer-session-ops",
  "pacer-sessions",
