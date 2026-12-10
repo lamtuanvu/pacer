@@ -139,3 +139,52 @@ fn settings_numeric_and_string_fields_match_typescript_parser() {
         assert_eq!(parse_manifest(manifest.clone()).is_ok(), accepted, "{name}");
     }
 }
+
+/// As in TypeScript: objects and arrays in a tool's inputSchema nest at most 100 levels, the root object being level 1.
+#[test]
+fn tool_input_schema_depth_is_capped_at_100_levels() {
+    let manifest = |levels: usize, array: bool| {
+        let mut inner = if array {
+            serde_json::json!([])
+        } else {
+            serde_json::json!({})
+        };
+        for _ in 0..levels - 2 {
+            inner = if array {
+                serde_json::json!([inner])
+            } else {
+                serde_json::json!({ "a": inner })
+            };
+        }
+        serde_json::json!({"id":"fx-deep","version":"1.0.0","publisher":"fixture","host":">=1.13.0","contributes":{"mcpTools":[{"name":"deep","description":"d","inputSchema":{"type":"object","p":inner}}]}})
+    };
+    // An `$async` key does not hide the depth, before or after the deep part in the walk.
+    for async_first in [true, false] {
+        let mut raw = manifest(101, false);
+        let schema = raw["contributes"]["mcpTools"][0]["inputSchema"]
+            .as_object_mut()
+            .unwrap();
+        if async_first {
+            let deep = schema.remove("p").unwrap();
+            schema.insert("$async".into(), serde_json::json!(true));
+            schema.insert("p".into(), deep);
+        } else {
+            schema.insert("q".into(), serde_json::json!({"$async": true}));
+        }
+        let error = parse_manifest(raw).unwrap_err().to_string();
+        assert!(
+            error.contains("inputSchema is nested at most 100 levels deep"),
+            "async first {async_first}: {error}"
+        );
+    }
+    for array in [false, true] {
+        assert!(parse_manifest(manifest(100, array)).is_ok(), "100 levels");
+        let error = parse_manifest(manifest(101, array))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("inputSchema is nested at most 100 levels deep"),
+            "{error}"
+        );
+    }
+}

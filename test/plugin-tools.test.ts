@@ -359,6 +359,31 @@ async function installGone(tools: string[] = ["echo"], commands: string[] = []):
   writeFileSync(join(dir, "main.ts"), "", { mode: 0o755 });
 }
 
+test("a manifest refuses an input schema nested deeper than 100 levels, however deep, without throwing", () => {
+  const dir = tmpDir();
+  // Written as text: a 60 000-level object cannot go through JSON.stringify. The root object counts as level 1.
+  const deep = (levels: number) => `{"type":"object","p":${'{"a":'.repeat(levels - 2)}{}${"}".repeat(levels - 2)}}`;
+  const readSchema = (schema: string) => {
+    const path = join(dir, "pacer-plugin.json");
+    writeFileSync(path, `{"id":"fx-manifest","version":"1.0.0","publisher":"test","host":">=1.13.0","entry":"main.ts","capabilities":[],"contributes":{"mcpTools":[{"name":"tool","description":"d","inputSchema":${schema}}]}}`);
+    return readManifestFile(path);
+  };
+  const read = (levels: number) => readSchema(deep(levels));
+  expect(read(100).ok).toBe(true);
+  for (const levels of [101, 60_000]) {
+    const started = performance.now();
+    const result = read(levels);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(result).toEqual({ ok: false, error: "contributes.mcpTools.0.inputSchema: inputSchema is nested at most 100 levels deep" });
+  }
+  // An `$async` key does not hide the depth, before or after the deep part in the walk.
+  const nested = (levels: number) => `${'{"a":'.repeat(levels - 2)}{}${"}".repeat(levels - 2)}`;
+  for (const levels of [101, 60_000]) for (const schema of [`{"type":"object","$async":true,"p":${nested(levels)}}`, `{"type":"object","p":${nested(levels)},"q":{"$async":true}}`])
+    expect(readSchema(schema)).toEqual({ ok: false, error: "contributes.mcpTools.0.inputSchema: inputSchema is nested at most 100 levels deep" });
+  // Arrays count as levels too.
+  expect(readManifestFile((writeFileSync(join(dir, "pacer-plugin.json"), `{"id":"fx-manifest","version":"1.0.0","publisher":"test","host":">=1.13.0","entry":"main.ts","capabilities":[],"contributes":{"mcpTools":[{"name":"tool","description":"d","inputSchema":{"type":"object","enum":${"[".repeat(100)}${"]".repeat(100)}}}]}}`), join(dir, "pacer-plugin.json"))).ok).toBe(false);
+});
+
 test("removing a plugin forgets its opt-in", async () => {
   const registry = pluginRegistry(s.ctx);
   await installGone();
