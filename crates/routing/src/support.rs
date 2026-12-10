@@ -82,19 +82,14 @@ pub fn unsupported_runners(strategy: &Value, hosts: &dyn HostRunner) -> Vec<(Str
 }
 
 /// Sets `unavailableReason` on provider rows the build cannot run, as `route` does for
-/// remote exclusions: the ranking reports them as excluded. An existing reason wins.
+/// remote exclusions (`p.unavailableReason = reason`): the ranking reports them as excluded, and
+/// the build's reason replaces an earlier one.
 pub fn mark_unsupported(strategy: &Value, providers: &mut [Value], hosts: &dyn HostRunner) {
     for provider in providers {
         let id = provider["id"].as_str().unwrap_or("").to_owned();
         let Some(runner) = crate::runner::resolve_runner(strategy, &id) else {
             continue;
         };
-        if provider
-            .get("unavailableReason")
-            .is_some_and(|r| !r.is_null())
-        {
-            continue;
-        }
         if let Some(why) = runner_exclusion(strategy, runner, hosts) {
             provider["unavailableReason"] = json!(why);
         }
@@ -134,7 +129,7 @@ mod tests {
     }
 
     #[test]
-    fn marking_keeps_an_earlier_reason() {
+    fn marking_replaces_an_earlier_reason() {
         let mut providers = vec![
             json!({"id": "agy"}),
             json!({"id": "codex"}),
@@ -143,9 +138,6 @@ mod tests {
         mark_unsupported(&strategy(), &mut providers, &LocalHost);
         assert_eq!(providers[0]["unavailableReason"], AGY_UNSUPPORTED);
         assert!(providers[1].get("unavailableReason").is_none());
-        assert_eq!(
-            providers[2]["unavailableReason"],
-            "account folder not found"
-        );
+        assert_eq!(providers[2]["unavailableReason"], CURSOR_UNVERIFIED);
     }
 }
