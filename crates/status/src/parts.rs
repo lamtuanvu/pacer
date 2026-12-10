@@ -232,8 +232,10 @@ pub async fn account_list_parts(ctx: &Ctx, rt: &StatusRuntime) -> Result<Value, 
     };
     // Strategy errors keep the loader's own words, as `accounts.list` reports them.
     let (path, name) = strategy_path(&ctx.pacer_home)?;
-    let text =
-        fs::read_to_string(&path).map_err(|e| invalid(format!("strategy read failed: {e}")))?;
+    let text = fs::read_to_string(&path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => CoreError::from(StrategyError::Missing(path.clone())),
+        _ => invalid(format!("strategy read failed: {e}")),
+    })?;
     let strategy = parse_strategy(&text, &path, &name)?;
     let (name, path) = (name, path.to_string_lossy().into_owned());
     let readings: Readings = Readings::default();

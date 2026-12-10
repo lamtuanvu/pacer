@@ -135,21 +135,43 @@ fn orca_refusal() -> CoreError {
 }
 
 /// `account.add`: the caller synchronizes endpoints and publishes `accounts`. A Claude or Codex
-/// account replies with its list row, which needs the list parts: use [`account_add_with_parts`].
+/// account replies `{account: {name}}`; [`account_add_row`] swaps in its list row.
 pub fn account_add(ctx: &Ctx, params: Value) -> OpFuture<'_> {
-    Box::pin(async move {
-        authorize(ctx)?;
-        if params::orca_requested(&params) {
-            return Err(orca_refusal());
-        }
-        if params::subscription(&params).is_some() {
-            return Err(CoreError::new(
-                Code::Unavailable,
-                "account list bridge unavailable",
-            ));
-        }
-        endpoint::save(ctx, "account.add", &params).await
-    })
+    Box::pin(async move { account_add_bare(ctx, &params).await })
+}
+
+/// Whether an `account.add` reply still needs its list row (a Claude or Codex add).
+#[must_use]
+pub fn account_add_needs_row(params: &Value) -> bool {
+    params::subscription(params).is_some() && !params::orca_requested(params)
+}
+
+/// Replaces a bare add reply's `account` with that account's list row, composed over `parts`.
+///
+/// # Errors
+/// The list cannot be composed, or no longer holds the account just added.
+pub async fn account_add_row(
+    ctx: &Ctx,
+    mut reply: Value,
+    parts: OpFuture<'_>,
+) -> Result<Value, CoreError> {
+    let name = reply["account"]["name"].as_str().unwrap_or("").to_owned();
+    let rows = account_list_ops::account_list(ctx, json!({}), parts).await?;
+    let row = rows
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["name"] == name.as_str())
+        .cloned()
+        .ok_or_else(|| {
+            CoreError::new(
+                Code::Conflict,
+                format!("account {name} was added but is no longer in the account list"),
+            )
+            .hint("It may have been removed since; run pacer account list.")
+        })?;
+    reply["account"] = row;
+    Ok(reply)
 }
 
 /// `account.add` over the list parts the reply row is composed from.
@@ -158,27 +180,29 @@ pub async fn account_add_with_parts(
     params: Value,
     parts: OpFuture<'_>,
 ) -> Result<Value, CoreError> {
+    let bare = account_add_bare(ctx, &params).await?;
+    if account_add_needs_row(&params) {
+        account_add_row(ctx, bare, parts).await
+    } else {
+        Ok(bare)
+    }
+}
+
+/// The add itself; a Claude or Codex add replies with `{account: {name}}` until its row is added.
+async fn account_add_bare(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
     authorize(ctx)?;
-    if params::orca_requested(&params) {
+    if params::orca_requested(params) {
         return Err(orca_refusal());
     }
-    let Some(p) = params::subscription(&params) else {
-        return endpoint::save(ctx, "account.add", &params).await;
+    let Some(p) = params::subscription(params) else {
+        return endpoint::save(ctx, "account.add", params).await;
     };
     let added = subscription::add(ctx, &p)?;
-    let rows = account_list_ops::account_list(ctx, json!({}), parts).await?;
-    let row = rows
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|r| r["name"] == added.name.as_str())
-        .cloned()
-        .ok_or_else(forwarded)?;
     let mut result = serde_json::Map::new();
     if let Some(migrated) = added.migrated {
         result.insert("migrated".into(), migrated);
     }
-    result.insert("account".into(), row);
+    result.insert("account".into(), json!({"name": added.name}));
     Ok(Value::Object(result))
 }
 

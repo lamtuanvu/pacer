@@ -2,7 +2,7 @@
 //! `account.adopt`, `account.remove` and `account.list` are answered natively. Agents are scripts
 //! first on `PATH`, servers are stubs on 127.0.0.1, and no Keychain is read (file keys only; the
 //! Keychain scenario needs the `test-seams` build, which looks the `security` tool up on `PATH`).
-use pacer_acceptance::{Opts, Sandbox, Service};
+use pacer_acceptance::{Opts, Rpc, Sandbox, Service};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
@@ -11,7 +11,11 @@ const BASE: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude, us
 const MODELS: &str = r#"[{"id": "m1", "context": 1000, "output": 100, "tools": true}]"#;
 
 fn sandbox() -> Sandbox {
-    let mut sb = Sandbox::new(Opts::core_off());
+    sandbox_with(Opts::core_off())
+}
+
+fn sandbox_with(opts: Opts) -> Sandbox {
+    let mut sb = Sandbox::new(opts);
     // Never merge a login-shell PATH: no real agent CLI can be resolved.
     sb.set_env("PACER_LOGIN_ENV", "off");
     // A path that is not a checkout or a temp directory: the status-line wiring accepts it.
@@ -337,4 +341,108 @@ fn a_keychain_key_is_written_through_the_security_stub_only() {
     assert!(!sb.pacer_home().join("secrets/kc.key").exists());
     assert!(store.join("item").is_file());
     assert!(!reply.to_string().contains(KEY));
+}
+
+/// A stdio door with the fake core running: `hello` done, native account ops answered natively.
+fn stdio_core_on() -> (Sandbox, Rpc) {
+    let sb = sandbox_with(Opts::core_on());
+    opencode_ok(&sb);
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    (sb, rpc)
+}
+
+fn rpc_ok(rpc: &mut Rpc, op: &str, params: Value) -> Value {
+    let reply = rpc.call(op, params);
+    assert!(reply["error"].is_null(), "{op}: {reply}");
+    reply["result"].clone()
+}
+
+/// With the core running, a stdio Codex add is not refused for a missing sync bridge: it is made,
+/// synchronized and answered with its list row.
+#[test]
+fn stdio_with_a_core_a_codex_add_replies_with_its_list_row() {
+    let (sb, mut rpc) = stdio_core_on();
+    let reply = rpc_ok(
+        &mut rpc,
+        "account.add",
+        json!({"kind": "codex", "name": "work"}),
+    );
+    let folder = sb.home().join(".codex-work");
+    assert_eq!(mode(&folder), 0o700);
+    assert_eq!(reply["account"]["name"], "work", "{reply}");
+    assert_eq!(reply["account"]["signedIn"], false, "{reply}");
+    assert_eq!(
+        reply["account"]["folder"],
+        json!(folder.display().to_string())
+    );
+    assert!(strategy(&sb).contains("work:"), "{}", strategy(&sb));
+}
+
+/// With the core running, a stdio endpoint add with a key stores it privately and never echoes it.
+#[test]
+fn stdio_with_a_core_an_endpoint_add_stores_its_key_and_echoes_nothing() {
+    let (sb, mut rpc) = stdio_core_on();
+    let params = json!({"kind": "endpoint", "name": "ep", "base_url": "http://127.0.0.1:9/v1",
+        "key_source": "file", "key": KEY, "usage": "unmetered", "test": false,
+        "models": serde_json::from_str::<Value>(MODELS).unwrap_or_default()});
+    let reply = rpc_ok(&mut rpc, "account.add", params);
+    assert_eq!(reply["state"], "not_tested", "{reply}");
+    assert_eq!(reply["account"]["connection"]["key"], "present", "{reply}");
+    assert!(!reply.to_string().contains(KEY));
+    let key = sb.pacer_home().join("secrets/ep.key");
+    assert_eq!(fs::read_to_string(&key).unwrap_or_default(), KEY);
+    assert_eq!(mode(&key), 0o600);
+    assert_absent(&sb, KEY, &key);
+}
+
+/// With the core running, stdio edit, adopt and remove reach the same native handlers.
+#[test]
+fn stdio_with_a_core_edit_adopt_and_remove_are_native() {
+    let (sb, mut rpc) = stdio_core_on();
+    let key = sb.pacer_home().join("secrets/ep.key");
+    rpc_ok(
+        &mut rpc,
+        "account.add",
+        json!({"kind": "endpoint", "name": "ep", "base_url": "http://127.0.0.1:9/v1",
+            "key_source": "file", "key": KEY, "usage": "unmetered", "test": false,
+            "models": serde_json::from_str::<Value>(MODELS).unwrap_or_default()}),
+    );
+    let edited = rpc_ok(
+        &mut rpc,
+        "account.edit",
+        json!({"name": "ep", "key": "sk-endpoint-9999999999OTHER"}),
+    );
+    assert_eq!(edited["state"], "not_tested", "{edited}");
+    assert_eq!(
+        fs::read_to_string(&key).unwrap_or_default(),
+        "sk-endpoint-9999999999OTHER"
+    );
+    rpc_ok(
+        &mut rpc,
+        "account.add",
+        json!({"kind": "codex", "name": "spare"}),
+    );
+    let removed = rpc_ok(&mut rpc, "account.remove", json!({"name": "spare"}));
+    assert_eq!(removed["removed"], true, "{removed}");
+    assert!(!strategy(&sb).contains("spare:"), "{}", strategy(&sb));
+}
+
+/// With the core running, a stdio adopt of an external provider is native too.
+#[test]
+fn stdio_with_a_core_adopt_is_native() {
+    let (sb, mut rpc) = stdio_core_on();
+    let cfg = sb.home().join(".config/opencode");
+    fs::create_dir_all(&cfg).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(cfg.join("opencode.json"), r#"{"provider": {"ext": {"options": {"baseURL": "http://127.0.0.1:9/v1"}, "models": {"mx": {}}}}}"#).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(sb.pacer_home().join("strategy.yaml"), "planner: claude-code\naccounts:\n  claude: {kind: claude, usage: quota}\n  ext: {kind: endpoint, usage: unmetered, model: ext/mx}\nrunners:\n  claude-code: {}\n  \"opencode#ext\": {model: ext/mx}\n").unwrap_or_else(|e| panic!("{e}"));
+    let reply = rpc_ok(
+        &mut rpc,
+        "account.adopt",
+        json!({"name": "ext", "key_source": "file", "key": KEY}),
+    );
+    assert_eq!(reply["account"]["connection"]["models"][0]["id"], "mx");
+    let key = sb.pacer_home().join("secrets/ext.key");
+    assert_eq!(fs::read_to_string(&key).unwrap_or_default(), KEY);
+    assert_absent(&sb, KEY, &key);
 }

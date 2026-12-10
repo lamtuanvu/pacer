@@ -346,3 +346,17 @@ async fn account_list_parts_report_a_broken_strategy_in_the_loaders_words() {
         error.message
     );
 }
+
+#[tokio::test]
+async fn account_list_parts_name_a_missing_strategy_like_the_loader() {
+    let h = harness();
+    fs::remove_file(h.home.join(".pacer/strategy.yaml")).unwrap();
+    let error = pacer_status::parts::account_list_parts(&h.ctx(), &h.rt)
+        .await
+        .unwrap_err();
+    assert!(
+        error.message.starts_with("no strategy found at "),
+        "{}",
+        error.message
+    );
+}
