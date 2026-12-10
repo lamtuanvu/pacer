@@ -1570,6 +1570,7 @@ version = "0.2.3"
 dependencies = [
  "flate2",
  "jiff",
+ "pacer-exec",
  "pacer-foundation",
  "pacer-install",
  "pacer-server",
@@ -1757,6 +1758,23 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "pacer-exec"
+version = "0.0.0"
+dependencies = [
+ "hex",
+ "jiff",
+ "nix 0.31.3",
+ "pacer-foundation",
+ "pacer-hooks",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
