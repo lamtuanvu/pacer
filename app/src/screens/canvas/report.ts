@@ -13,7 +13,7 @@ import { connectFrame, type FrameBridge } from "./bridge-host";
  *  request. A request that waited has less. */
 const PAGE_TIMEOUT_MS = 12000;
 export interface ReportRequest { request_id: string; action: ReportAction }
-type Measured = Pick<LayoutReport, "truncated" | "elements">;
+type Measured = Pick<LayoutReport, "truncated" | "elements" | "pageBackground">;
 
 function measure(src: string, { w, h }: { w: number; h: number }, ms: number, left: AbortSignal): Promise<Measured | undefined> {
   return new Promise(resolve => {
@@ -47,9 +47,9 @@ function measure(src: string, { w, h }: { w: number; h: number }, ms: number, le
 }
 
 /** The upload's JSON, cut to the size the service takes. */
-export function reportBody({ truncated, elements }: Measured): string {
+export function reportBody({ truncated, elements, pageBackground }: Measured): string {
   for (let keep = elements.length; ;) {
-    const body = JSON.stringify({ v: 1, truncated: truncated || keep < elements.length, elements: elements.slice(0, keep) });
+    const body = JSON.stringify({ v: 1, truncated: truncated || keep < elements.length, elements: elements.slice(0, keep), ...(pageBackground ? { pageBackground } : {}) });
     const bytes = new TextEncoder().encode(body).length;
     if (bytes <= REPORT_MAX_BYTES) return body;
     keep = Math.floor(keep * REPORT_MAX_BYTES / bytes * 0.98);

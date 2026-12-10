@@ -32,6 +32,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - Plugins: a link in the plugins folder that points nowhere is still skipped, but one that cannot be followed for another reason (no permission, a loop, a disk error) is listed as refused with "plugin folder cannot be read: <code>" instead of disappearing without a reason.
 - Plugin tools: strings in a tool input schema's `enum`, `const`, `default`, `examples` and `$comment` values reach agents as one clean line, like its titles and descriptions, and a plugin whose input schema has a property name (or any key) with a control character is refused when its manifest is read ("inputSchema property names have no control characters"), on the TypeScript and native hosts.
 - Design canvas on a phone: the "Board i of N" position is announced only when the person pans or changes the board in the middle, not once right after **Fit**, whose own message already speaks.
+- Design canvas: layout reports carry the page colour the browser rendered in each theme (`pageBackground`, optional: the root's background, else the body's, else the canvas colour of the page's colour scheme), and the design plugin's contrast check measures text against it instead of guessing the dark page colour from the `bg` token. Reports without it still validate and keep the guess.
 
 
 ## [0.25.0] - 2026-12-10

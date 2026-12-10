@@ -45,8 +45,8 @@ export type FromFrame =
   /** Answers `probe` and `step`; a null hit is the board itself (or the end of its elements). */
   | { t: "element"; id: number; hit: ElementHit | null }
   | { t: "scrolled"; x: number; y: number }
-  /** Part `seq` (from 0) of the answer to `report`; `truncated` holds for the whole report in the last one. */
-  | { t: "report"; id: number; seq: number; last: boolean; truncated: boolean; elements: ReportElement[] };
+  /** Part `seq` (from 0) of the answer to `report`; `truncated` and `pageBackground` hold for the whole report in the last one. */
+  | { t: "report"; id: number; seq: number; last: boolean; truncated: boolean; elements: ReportElement[]; pageBackground?: string };
 
 const num = z.number().finite();
 const size = z.object({ w: num, h: num }).strict();
@@ -67,7 +67,7 @@ export const fromFrameSchema: z.ZodType<FromFrame> = z.discriminatedUnion("t", [
   z.object({ t: z.literal("resized"), size }).strict(),
   z.object({ t: z.literal("element"), id: z.number().int(), hit: hitSchema.nullable() }).strict(),
   z.object({ t: z.literal("scrolled"), x: num, y: num }).strict(),
-  z.object({ t: z.literal("report"), id: z.number().int(), seq: z.number().int(), last: z.boolean(), truncated: z.boolean(), elements: z.array(reportElementSchema).max(REPORT.chunk) }).strict(),
+  z.object({ t: z.literal("report"), id: z.number().int(), seq: z.number().int(), last: z.boolean(), truncated: z.boolean(), elements: z.array(reportElementSchema).max(REPORT.chunk), pageBackground: z.string().max(REPORT.style).optional() }).strict(),
 ]);
 
 /** What the selector builder needs from an element. */

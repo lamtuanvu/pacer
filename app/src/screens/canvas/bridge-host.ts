@@ -38,7 +38,7 @@ export interface FrameBridge {
   /** Outlines one element of the board, named by its selector; null clears it. */
   highlight(selector: string | null): void;
   /** The board's computed layout, one at a time; undefined when it did not give a valid one. A board may never answer: the caller keeps the time and calls `close`. */
-  report(): Promise<Pick<LayoutReport, "truncated" | "elements"> | undefined>;
+  report(): Promise<Pick<LayoutReport, "truncated" | "elements" | "pageBackground"> | undefined>;
   close(): void;
 }
 
@@ -46,7 +46,7 @@ export function connectFrame(iframe: HTMLIFrameElement, on: FrameEvents, now: ()
   let port: MessagePort | null = null, own: Window | null = null, picking = false, ids = 0, from = -Infinity, heard = 0;
   const asked = new Map<number, (hit: ElementHit | null | undefined) => void>();
   const lookups = new Map<number, Map<string, Anchor>>();
-  let report: { id: number; seq: number; elements: LayoutReport["elements"]; done(truncated?: boolean): void } | null = null;
+  let report: { id: number; seq: number; elements: LayoutReport["elements"]; done(truncated?: boolean, pageBackground?: string): void } | null = null;
 
   const post = (m: ToFrame) => { port?.postMessage(m); };
   const hangUp = () => {
@@ -81,7 +81,7 @@ export function connectFrame(iframe: HTMLIFrameElement, on: FrameEvents, now: ()
         if (report?.id !== m.id) break;
         // A gap is a chunk the rate limit dropped.
         if (m.seq !== report.seq++ || report.elements.push(...m.elements) > REPORT.elements) report.done();
-        else if (m.last) report.done(m.truncated);
+        else if (m.last) report.done(m.truncated, m.pageBackground);
         break;
       // "hit": a click the board reports by itself. A board could invent one, so the page finds its own clicks and probes.
     }
@@ -116,7 +116,10 @@ export function connectFrame(iframe: HTMLIFrameElement, on: FrameEvents, now: ()
     report: () => new Promise(answer => {
       if (!port || report) return answer(undefined);
       const id = ++ids, elements: LayoutReport["elements"] = [];
-      report = { id, seq: 0, elements, done(truncated) { report = null; answer(truncated === undefined ? undefined : { truncated, elements }); } };
+      report = { id, seq: 0, elements, done(truncated, pageBackground) {
+        report = null;
+        answer(truncated === undefined ? undefined : { truncated, elements, ...(pageBackground ? { pageBackground } : {}) });
+      } };
       post({ t: "report", id });
     }),
     highlight(selector) { post({ t: "highlight", selector }); },
