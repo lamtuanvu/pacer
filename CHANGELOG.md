@@ -4,16 +4,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
-### Added
-
-- Workflow authors get three options for design runs, all optional and unused by the `pacer-dev` workflows. A fan-out may `join: settled`: it waits until no branch is running, succeeds when at least one branch succeeded, fails only when all failed, and adds `failedBranches` to the join result. A code step or fan-out `each` may say `review: person`: only the person accepts, rejects or sends back its work, and agents are refused on it (`task.review`, `dispatch.review`, `pacer review`, and skipping the parked step), with no `review_due` wake-up for the orchestrator. A `human` step's `question` may carry `link: { canvas }`, a template that must resolve to a canvas project id (otherwise the step fails to start); the question then reports `link: { canvas }` and the app shows **Open canvas**, a disabled link when the canvas is not open, and a "Revision in progress" pill while approval waits for the author to answer the comments. See [the workflow frame design](docs/specs/2026-11-19-workflow-frame-design.md).
-- `pacer canvas` commands now work for an agent under a work grant: they go to the service on the grant, which names the task. `pacer canvas wait` keeps its connection for its timeout plus 30 seconds.
-
 ### Changed
 
-- Behaviour change: a step result with a required key set to `null` is now refused with `invalid_input`, so the agent sees the error and resubmits; it was accepted before.
-- Behaviour change: a run whose publish fails in a repository with no `origin` now fails with a clear message instead of asking for the approval again and looping. This also applies to `pacer-dev` runs.
-- A client that holds a work or run grant (`pwg_`, `prg_`) skips the hello call. The service still authorizes every call.
 - **Use the app's service** no longer runs a separate replacement step with its own recovery. Confirming makes the desktop app the owner of the installation and, if you choose, points the terminal command at the app (the previous command is kept as `~/.local/bin/pacer.pre-app-<time>`). The app then pauses running work and registers the service to its own CLI, and the new service resumes that work. A service too old to pause stops its work, which resumes as after a crash; the confirmation says so.
 - If the desktop app can't move the service to its own copy, it keeps using the current service, even an older one, resumes any paused work and tries again on its own (after 20 seconds, then every 5 minutes). A notification says so the first time, and **Settings → Updates** shows the reason with **Try again**. If the app's own command-line tool is missing, it does not retry and says to reinstall pacer.
 - When the desktop app owns the installation, it also moves a service that runs another executable than its own CLI, such as a Homebrew or terminal install, or the terminal command link, to the app. This replaces the separate repair of a service registered through the terminal command.
@@ -24,6 +16,19 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - The desktop app's previous updater: its update helper, transaction journals, recovery jobs, rollback and the native update connection to the service. On launch the app removes what it and the previous service replacement left behind, including their recovery jobs.
 - The **Replacing the pacer service**, **Kept your current service** and **Service replacement needs attention** pages, and the previous updater's **Installing update** and **Restoring the previous version** pages.
 - Service adoption. `desktop.update.adopt` and `desktop.update.adoptCancel` now fail with `not_allowed` and point to **Use the app's service**. Like the other `desktop.update.*` operations they stay in protocol 3 until the next major version; `desktop.update.status` reports that the desktop app manages its own updates, and the snapshot's `desktopUpdates` list is empty.
+
+## [0.24.0] - 2026-12-09
+
+### Added
+
+- Workflow authors get three options for design runs, all optional and unused by the `pacer-dev` workflows. A fan-out may `join: settled`: it waits until no branch is running, succeeds when at least one branch succeeded, fails only when all failed, and adds `failedBranches` to the join result. A code step or fan-out `each` may say `review: person`: only the person accepts, rejects or sends back its work, and agents are refused on it (`task.review`, `dispatch.review`, `pacer review`, and skipping the parked step), with no `review_due` wake-up for the orchestrator. A `human` step's `question` may carry `link: { canvas }`, a template that must resolve to a canvas project id (otherwise the step fails to start); the question then reports `link: { canvas }` and the app shows **Open canvas**, a disabled link when the canvas is not open, and a "Revision in progress" pill while approval waits for the author to answer the comments. See [the workflow frame design](docs/specs/2026-11-19-workflow-frame-design.md).
+- `pacer canvas` commands now work for an agent under a work grant: they go to the service on the grant, which names the task. `pacer canvas wait` keeps its connection for its timeout plus 30 seconds.
+
+### Changed
+
+- Behaviour change: a step result with a required key set to `null` is now refused with `invalid_input`, so the agent sees the error and resubmits; it was accepted before.
+- Behaviour change: a run whose publish fails in a repository with no `origin` now fails with a clear message instead of asking for the approval again and looping. This also applies to `pacer-dev` runs.
+- A client that holds a work or run grant (`pwg_`, `prg_`) skips the hello call. The service still authorizes every call.
 
 ### Fixed
 
