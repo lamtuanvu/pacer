@@ -203,6 +203,36 @@ button:focus-visible,a:focus-visible,[role="tab"]:focus-visible,[role="radio"]:f
 </div>
 <dc-import hint-size="100%,28px" name="StatusBar"></dc-import>
 </div>
+<figure style="margin:24px 16px 32px;display:flex;flex-direction:column;gap:8px;font-family:var(--font-sans);font-size:13px;color:var(--ink);" data-fig="">
+<figcaption><b>Narrow toolbar · light · 1024 window, panel open</b> <span class="cap">· a toolbar 890 px wide or less puts Turn off Design, Comment, theme and viewport in a View menu (as on a phone), so New design is always in view; zoom and Fit stay. The folder path is shown only when the toolbar is wider than 1240 px.</span></figcaption>
+<div style="width:1024px;height:520px;box-sizing:border-box;display:flex;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface-page);color:var(--ink);font-family:var(--font-sans);font-size:13px;">
+<div class="mainc">
+<div class="tbar" role="toolbar" aria-label="Canvas, narrow">
+<button class="pick" type="button" aria-haspopup="listbox" aria-label="Project: Sign-up flow. Change project" title="Sign-up flow"><span style="font-weight:650;max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Sign-up flow</span></button>
+<span aria-hidden="true" class="sep"></span>
+<span class="cvw" style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;"><span class="lbl">View</span><span class="mono" style="color:var(--ink);font-weight:600;">main</span></span>
+<span style="flex-grow:1;"></span>
+<div role="group" aria-label="Zoom" style="display:inline-flex;align-items:center;gap:2px;"><button class="ib" type="button" aria-label="Zoom out (−)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button><span class="cap" aria-hidden="true" style="min-width:52px;text-align:center;color:var(--ink);font-weight:600;">25%</span><button class="ib" type="button" aria-label="Zoom in (+)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><button class="tbtn" type="button" aria-label="Fit all boards (0)">Fit</button></div>
+<button class="pc-btn pc-btn--secondary pc-btn--sm" type="button" aria-expanded="true" aria-controls="narrow-menu" style="border-color:var(--ink);">View<svg class="g" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 15l-6-6-6 6"/></svg></button>
+<span aria-hidden="true" class="sep"></span>
+<button class="pc-btn pc-btn--primary pc-btn--sm" type="button"><svg class="g" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New design</button>
+</div>
+<section class="stage" style="min-height:0;">
+<div id="narrow-menu" role="group" aria-label="View" style="position:absolute;right:150px;top:8px;width:316px;box-sizing:border-box;padding:8px;display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:8px;background:var(--surface-card);box-shadow:0 8px 24px rgba(0,0,0,.14);z-index:2;">
+<div style="display:flex;align-items:center;justify-content:space-between;min-height:36px;padding:0 8px;"><b>Comment mode</b><span class="cap">Off</span></div>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding:0 8px;"><span class="lbl">Theme</span><div class="seg" role="radiogroup" aria-label="Theme"><button class="sg" type="button" role="radio" aria-checked="true">Light</button><button class="sg" type="button" role="radio" aria-checked="false">Dark</button></div></div>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding:0 8px;"><span class="lbl">Viewport</span><div class="seg" role="radiogroup" aria-label="Viewport"><button class="sg" type="button" role="radio" aria-checked="true">Desktop</button><button class="sg" type="button" role="radio" aria-checked="false">Tablet</button><button class="sg" type="button" role="radio" aria-checked="false">Phone</button></div></div>
+<div style="height:1px;background:var(--line);"></div>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding:0 8px;"><button class="tbtn" type="button">Turn off Design</button><span class="cap">Hides New design and Build</span></div>
+</div>
+<div class="sec" style="left:24px;top:24px;"><span class="lbl">Sign in</span><span class="cap">· 2 boards</span></div>
+<div class="bd" style="left:24px;top:50px;width:240px;"><div class="bh"><span class="bt">Sign in · A</span></div><div class="bx" style="width:240px;height:160px;"></div></div>
+<div class="bd" style="left:284px;top:50px;width:240px;"><div class="bh"><span class="bt">Sign in · B</span></div><div class="bx" style="width:240px;height:160px;"></div></div>
+</section>
+</div>
+<aside style="width:320px;flex-shrink:0;display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--surface-page);"><div style="height:37px;display:flex;align-items:flex-end;border-bottom:1px solid var(--line);padding:0 8px;gap:4px;"><span class="ptab" style="border-bottom-color:var(--ink);color:var(--ink);">Boards</span><span class="ptab">Findings</span><span class="ptab">System</span><span class="ptab">Revisions</span></div></aside>
+</div>
+</figure>
 </x-dc>
 <script data-dc-script="" data-props='{"$preview":{"width":1440,"height":900}}' type="text/x-dc">
 class Component extends DCLogic {
