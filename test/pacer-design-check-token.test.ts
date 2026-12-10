@@ -70,6 +70,9 @@ test("a colour the checks cannot evaluate is said, never skipped; the colour spa
 test("C5: a painted colour the checks cannot evaluate is said on a board with no design system too, since contrast skips it", () => {
   const found = checkBoard("<p>x</p>", null, report([el({ selector: "#a", text: "x", color: "color-mix(in srgb, red, blue)" }), el({ selector: "#b", background: "color-mix(in srgb, red, blue)" })]));
   expect(only(found, "color.unverified").map(f => f.selector)).toEqual(["#a", "#b"]);
+  // M5: token.color does not apply without a system, so the message names only contrast.
+  expect(only(found, "color.unverified")[0]!.message).toContain("so a11y.contrast was not checked");
+  expect(only(found, "color.unverified")[0]!.message).not.toContain("token.color");
   expect(only(found, "a11y.contrast")).toEqual([]);
 });
 

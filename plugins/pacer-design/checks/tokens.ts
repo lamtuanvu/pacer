@@ -3,9 +3,9 @@ import { declarations, type HtmlDoc } from "./html";
 import { colorKind, COLOR_FUNCTIONS, leadingColor, NAMED_COLORS, parseColor, rgbKey } from "./color";
 import type { Finding, Report, ReportElement } from "./types";
 
-/** A colour the checks cannot evaluate: said, not skipped. */
-const unverified = (what: string, selector: string): Finding => ({
-  rule: "color.unverified", severity: "warn", message: `${what} is a colour the checks cannot evaluate, so token.color and a11y.contrast were not checked for this element`, ...(selector ? { selector } : {}),
+/** A colour the checks cannot evaluate: said, not skipped. Without a design system token.color does not apply, so only contrast is named. */
+const unverified = (what: string, selector: string, system = true): Finding => ({
+  rule: "color.unverified", severity: "warn", message: `${what} is a colour the checks cannot evaluate, so ${system ? "token.color and a11y.contrast were" : "a11y.contrast was"} not checked for this element`, ...(selector ? { selector } : {}),
 });
 const sel = (selector: string) => (selector ? { selector } : {});
 const near = (value: number, scale: readonly number[]) => scale.some(s => Math.abs(s - value) <= 0.5);
@@ -49,12 +49,12 @@ const text = (e: ReportElement) => e.text.trim() !== "";
 const firstColor = (s: string) => parseColor(leadingColor(s));
 
 /** `color.unverified`, computed: painted colours the checks cannot evaluate. With or without a design system, since `a11y.contrast` skips them too. */
-export function unverifiedColorFindings(report: Report): Finding[] {
+export function unverifiedColorFindings(report: Report, system = true): Finding[] {
   const out: Finding[] = [];
   for (const e of report.elements) {
     const fgText = leadingColor(e.color), bgText = leadingColor(e.background);
-    if (text(e) && colorKind(fgText) === "unverified") out.push(unverified(`text colour ${fgText.slice(0, 80)}`, e.selector));
-    if (colorKind(bgText) === "unverified") out.push(unverified(`background ${bgText.slice(0, 80)}`, e.selector));
+    if (text(e) && colorKind(fgText) === "unverified") out.push(unverified(`text colour ${fgText.slice(0, 80)}`, e.selector, system));
+    if (colorKind(bgText) === "unverified") out.push(unverified(`background ${bgText.slice(0, 80)}`, e.selector, system));
   }
   return out;
 }

@@ -97,7 +97,7 @@ export function decorativeSelectors(doc: HtmlDoc): Set<string> {
 }
 
 function renderFindings(doc: HtmlDoc, tokens: Tokens, report: Report, ctx: CheckContext, viewport?: Finding["viewport"]): Finding[] {
-  const out: Finding[] = [...contrastFindings(report, tokens), ...unverifiedColorFindings(report), ...nameFindings(report, decorativeSelectors(doc)), ...overflowFindings(report)];
+  const out: Finding[] = [...contrastFindings(report, tokens), ...unverifiedColorFindings(report, tokens !== null), ...nameFindings(report, decorativeSelectors(doc)), ...overflowFindings(report)];
   if (tokens) {
     out.push(...computedColorFindings(report, tokens), ...sizeFindings(report, tokens), ...fontFindings(report, tokens));
     if (ctx.components?.length) {
