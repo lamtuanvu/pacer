@@ -64,8 +64,9 @@ fi
     if (!real) continue;
     writeFileSync(join(d, tool), `#!/bin/sh
 for a do
-  case $a in
-    */../*|*/./*|*/..|/[Aa]pplications/[Pp]acer.app*|"$REAL_HOME"/.local/bin*|"$REAL_HOME"/.pacer*|"$REAL_HOME"/Library/LaunchAgents*)
+  la=$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')
+  case $la in
+    */../*|*/./*|*/..|/applications/pacer.app*|"$LREAL_HOME"/.local/bin*|"$LREAL_HOME"/.pacer*|"$LREAL_HOME"/library/launchagents*)
       echo "BLOCKED ${tool} $*" >> "\${FIREWALL_LOG:-/dev/null}"; exit 99 ;;
   esac
 done
@@ -78,7 +79,7 @@ const REAL_HOME = userInfo().homedir;
 
 async function runInstall(env: Record<string, string>, bin: string | null = fakeBin("Darwin", "arm64"), args: string[] = []) {
   const PATH = bin ? `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` : (process.env.PATH ?? "/usr/bin:/bin");
-  const e = { HOME: tmpDir(), PACER_HOME: join(tmpDir(), ".pacer"), TMPDIR: tmpDir(), PATH, REAL_HOME, ...env, PACER_PORT: String(closedPort()) };
+  const e = { HOME: tmpDir(), PACER_HOME: join(tmpDir(), ".pacer"), TMPDIR: tmpDir(), PATH, REAL_HOME, LREAL_HOME: REAL_HOME.toLowerCase(), ...env, PACER_PORT: String(closedPort()) };
   const p = Bun.spawn([SHELL, INSTALL_SH, ...args], { env: e, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { code, out, err };
@@ -624,7 +625,7 @@ test("the test firewall itself refuses a '..' path aimed at the real install", (
   const bin = fakeBin("Linux", "x86_64");
   const probe = `${tmpDir()}/nope/../../${REAL_HOME.replace(/^\//, "")}/.local/bin/.probe`;
   const flog = join(tmpDir(), "firewall");
-  const r = Bun.spawnSync([join(bin, "mkdir"), "-p", probe], { env: { REAL_HOME, FIREWALL_LOG: flog } });
+  const r = Bun.spawnSync([join(bin, "mkdir"), "-p", probe], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", REAL_HOME, LREAL_HOME: REAL_HOME.toLowerCase(), FIREWALL_LOG: flog } });
   expect(r.exitCode).toBe(99);
   expect(existsSync(probe)).toBe(false);
 });
@@ -671,4 +672,32 @@ test("the live repair scenario expects one installed binary and a byte-identical
   expect(live).not.toContain("exact verified pair");
   expect(live).toContain("Shell installer changed a leftover pacer-core");
   expect(live).toContain("Shell installer requested a pacer-core");
+});
+
+test("the test firewall refuses a case variant of the real install path", () => {
+  const bin = fakeBin("Linux", "x86_64");
+  const probe = join(REAL_HOME, ".LOCAL/Bin", `.probe-${Date.now()}`);
+  const flog = join(tmpDir(), "firewall");
+  const r = Bun.spawnSync([join(bin, "mkdir"), "-p", probe], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", REAL_HOME, LREAL_HOME: REAL_HOME.toLowerCase(), FIREWALL_LOG: flog } });
+  expect(r.exitCode).toBe(99);
+  expect(readFileSync(flog, "utf8")).toContain("BLOCKED");
+  expect(existsSync(probe)).toBe(false);
+});
+
+test("a dangling symlink in the missing part of the install path is refused", async () => {
+  const root = tmpDir();
+  release(root, "0.2.0");
+  const base = tmpDir();
+  const link = join(base, "link");
+  symlinkSync(join(REAL_HOME, ".local/bin/.nonexistent-probe-target"), link); // dangling, aimed into the account
+  for (const dir of [join(link, "sub"), link]) {
+    const flog = join(tmpDir(), "firewall");
+    const r = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir, FIREWALL_LOG: flog });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("symlink");
+    expect(existsSync(flog)).toBe(false);
+  }
+  const viaHome = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: join(tmpDir(), "bin"), PACER_HOME: join(link, ".pacer") });
+  expect(viaHome.code).toBe(1);
+  expect(viaHome.err).toContain("symlink");
 });

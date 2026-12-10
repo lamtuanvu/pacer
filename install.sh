@@ -252,8 +252,19 @@ canon() {
   done
   printf '%s%s\n' "$(cd "$d" && pwd -P)" "$tail_"
 }
+# no_dangling <path> <what>: a symlink in the part of the path that does not exist as a
+# directory yet (dangling, or pointing at a file) could be re-pointed into the real install.
+no_dangling() {
+  nd=${1%/}
+  while [ -n "$nd" ] && [ ! -d "$nd" ]; do
+    if [ -L "$nd" ]; then die "$2 passes through the symlink $nd, which does not lead to a directory. Nothing was installed"; fi
+    nd=${nd%/*}
+  done
+}
 plain_path "$dir" "the install directory"
 [ -z "${PACER_HOME:-}" ] || plain_path "$PACER_HOME" PACER_HOME
+no_dangling "$dir" "the install directory"
+[ -z "${PACER_HOME:-}" ] || no_dangling "$PACER_HOME" PACER_HOME
 guard_dir=$(lower "$(canon "$dir")")
 case $guard_dir/ in
   /applications/pacer.app/*) die "$dir is inside the desktop app; the app updates itself. Nothing was installed" ;;
