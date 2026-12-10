@@ -112,6 +112,60 @@ fn a_missing_command_is_an_error_the_pump_treats_as_not_delivered() {
 }
 
 #[test]
+fn availability_needs_the_command_on_the_search_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("l");
+    let with = OsNotifier::with_platform(Platform::Linux).with_search_path(dir.path().as_os_str());
+    assert!(!with.available());
+    fake(dir.path(), "notify-send", &log, 0, "");
+    assert!(with.available());
+}
+
+#[test]
+fn the_child_gets_a_cleared_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bin, log) = (dir.path().join("bin"), dir.path().join("argv.log"));
+    std::fs::create_dir(&bin).unwrap();
+    let env_out = dir.path().join("env");
+    fake(
+        &bin,
+        "notify-send",
+        &log,
+        0,
+        &format!("env > '{}'", env_out.display()),
+    );
+    // SAFETY-free check: the test process env holds PATH/HOME at least; secrets are not forwarded.
+    let notifier = OsNotifier::with_platform(Platform::Linux).with_search_path(bin.as_os_str());
+    assert!(
+        notifier
+            .deliver(&ctx(dir.path()), &message("t", "b"))
+            .unwrap()
+    );
+    let text = std::fs::read_to_string(&env_out).unwrap();
+    for line in text.lines() {
+        let name = line.split('=').next().unwrap();
+        assert!(
+            [
+                "PATH",
+                "HOME",
+                "LANG",
+                "PWD",
+                "SHLVL",
+                "_",
+                "DISPLAY",
+                "WAYLAND_DISPLAY",
+                "DBUS_SESSION_BUS_ADDRESS",
+                "XDG_RUNTIME_DIR",
+                "OLDPWD"
+            ]
+            .contains(&name)
+                || name.starts_with("LC_"),
+            "leaked {name}"
+        );
+    }
+}
+
+#[test]
 fn an_unknown_platform_spawns_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let (bin, log) = (dir.path().join("bin"), dir.path().join("argv.log"));
@@ -151,7 +205,7 @@ fn a_command_that_hangs_is_killed_at_the_bound() {
     );
     let notifier = OsNotifier::with_platform(Platform::Linux)
         .with_search_path(bin.as_os_str())
-        .with_timeout(Duration::from_millis(300));
+        .with_timeout(Duration::from_millis(2500));
     let start = Instant::now();
     assert_eq!(
         notifier.deliver(&ctx(dir.path()), &message("t", "b")),
@@ -177,4 +231,8 @@ fn text_beyond_the_bounds_is_clipped_and_nul_is_replaced() {
     assert!(argv[3].starts_with("a b"));
     let mac = pacer_events::notifier_os::argv(Platform::MacOs, "-v", "b").unwrap();
     assert_eq!(mac[7], " -v");
+    assert_eq!(
+        pacer_events::notifier_os::argv(Platform::MacOs, "t", "-edo").unwrap()[8],
+        " -edo"
+    );
 }

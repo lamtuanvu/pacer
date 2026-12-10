@@ -25,8 +25,10 @@ use std::{
     time::Duration,
 };
 
-/// The longest a single delivery may take before the pump stops waiting for it.
-pub const DELIVER_BOUND: Duration = Duration::from_secs(5);
+/// The longest a single delivery may take before the pump stops waiting for it. It exceeds the
+/// OS notifier's own 5 s so a late success is still recorded. Notifier implementations must
+/// bound themselves; an abandoned thread lives until its `deliver` returns.
+pub const DELIVER_BOUND: Duration = Duration::from_secs(6);
 
 /// What a notifier receives. Title and body are already clipped.
 #[derive(Clone, Debug, PartialEq)]
@@ -164,7 +166,11 @@ fn lock_options() -> LockOptions {
 ///
 /// Three steps, so the OS call never runs under the `notifications` lock: decide and publish
 /// to presenters under the lock; deliver through the notifier without it (each call bounded by
-/// [`DELIVER_BOUND`]); record the deliveries under the lock again. A notifier that is
+/// [`DELIVER_BOUND`]); record the deliveries under the lock again.
+///
+/// Precondition: one caller at a time per home (the pump, which the scheduler ticks serially and
+/// `run/runtime.lock` admits once per home). Nothing else stops two callers from delivering the
+/// same candidate between steps 1 and 3. A notifier that is
 /// [`Notifier::available`] false counts as nothing to retry: it does not block `acknowledged`.
 pub fn dispatch(
     ctx: &Ctx,
@@ -183,15 +189,19 @@ pub fn dispatch(
         notify::transitions(&mut candidates, &items, &level, events);
         let mut sent = Vec::new();
         let mut pending = Vec::new();
+        let mut queued: std::collections::HashSet<String> = Default::default();
         let mut failed = false;
         for candidate in &candidates {
-            if ledger.get(&candidate.key).is_some() {
+            // Keys already queued in this pass (or covered by their ack keys) are delivered once.
+            if ledger.get(&candidate.key).is_some() || queued.contains(&candidate.key) {
                 continue;
             }
             let presenters = presenters(ctx);
             let mut data = candidate.data.clone();
             if !notify::assign_presenters(&mut data, &presenters) {
                 if notifier.available() {
+                    queued.insert(candidate.key.clone());
+                    queued.extend(candidate.ack_keys.iter().flatten().cloned());
                     pending.push(Pending {
                         candidate: candidate.clone(),
                         message: message(candidate),

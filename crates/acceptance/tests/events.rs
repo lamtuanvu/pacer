@@ -425,3 +425,19 @@ fn s2_4_a_recovered_notification_without_a_presenter_goes_to_the_os_command() {
     );
     drop(service);
 }
+
+/// S2.4 B3: every sandbox resolves the OS notification commands to recording stubs, so no
+/// scenario can reach the real desktop notifier.
+#[test]
+fn s2_4_a_sandbox_resolves_the_os_notifiers_to_its_stubs() {
+    let sb = off();
+    for name in ["osascript", "notify-send"] {
+        let out = sb.run_on_path("sh", &["-c", &format!("command -v {name}")]);
+        let found = out.stdout.trim().to_owned();
+        assert_eq!(
+            found,
+            sb.stubs_dir().join(name).to_string_lossy(),
+            "{name} resolves outside the sandbox"
+        );
+    }
+}

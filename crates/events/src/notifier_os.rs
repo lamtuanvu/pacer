@@ -46,11 +46,14 @@ pub fn argv(platform: Platform, title: &str, body: &str) -> Option<Vec<String>> 
     match platform {
         Platform::MacOs => {
             // A leading dash would read as an osascript option; a space keeps the text intact.
-            let title = if title.starts_with('-') {
-                format!(" {title}")
-            } else {
-                title
+            let guard = |t: String| {
+                if t.starts_with('-') {
+                    format!(" {t}")
+                } else {
+                    t
+                }
             };
+            let (title, body) = (guard(title), guard(body));
             Some(
                 [
                     "osascript",
@@ -136,7 +139,10 @@ fn is_executable(path: &std::path::Path) -> bool {
 
 impl Notifier for OsNotifier {
     fn available(&self) -> bool {
-        self.platform != Platform::Other
+        match argv(self.platform, "", "") {
+            Some(argv) => self.resolve(&argv[0]).is_some(),
+            None => false,
+        }
     }
 
     fn deliver(&self, _: &Ctx, message: &Message) -> Result<bool, String> {
@@ -152,8 +158,29 @@ impl Notifier for OsNotifier {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        if let Some(path) = &self.search_path {
+        // The child sees only what a desktop notification needs, never the service's secrets.
+        command.env_clear();
+        if let Some(path) = self
+            .search_path
+            .clone()
+            .or_else(|| std::env::var_os("PATH"))
+        {
             command.env("PATH", path);
+        }
+        for (key, value) in std::env::vars_os() {
+            let name = key.to_string_lossy();
+            let keep = matches!(
+                name.as_ref(),
+                "HOME"
+                    | "LANG"
+                    | "DISPLAY"
+                    | "WAYLAND_DISPLAY"
+                    | "DBUS_SESSION_BUS_ADDRESS"
+                    | "XDG_RUNTIME_DIR"
+            ) || name.starts_with("LC_");
+            if keep {
+                command.env(key, value);
+            }
         }
         let mut child = command
             .spawn()

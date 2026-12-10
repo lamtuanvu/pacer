@@ -258,6 +258,18 @@ impl Sandbox {
             &["remote", "add", "origin", &origin.to_string_lossy()],
         );
         git(&repo, &["push", "-u", "origin", "main"]);
+        // Never reach the real desktop notifier: recording stubs for every OS notification
+        // command sit first on the sandbox PATH. A scenario can overwrite them (`stub_script`).
+        let notify_log = base.join("os-notifications.log");
+        for name in ["osascript", "notify-send"] {
+            write_script(
+                &base.join("stubs").join(name),
+                &format!(
+                    "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> '{}'; done\nexit 0\n",
+                    notify_log.display()
+                ),
+            );
+        }
         if let Some(yaml) = &opts.strategy_yaml {
             std::fs::write(base.join("pacer-home/strategy.yaml"), yaml)
                 .unwrap_or_else(|e| panic!("cannot write strategy.yaml: {e}"));

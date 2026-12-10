@@ -111,16 +111,31 @@ fn with_no_notifier_and_no_presenter_the_handoff_is_acknowledged() {
     assert!(ledger(dir.path()).get("update:x:1000").is_none());
 }
 
+#[test]
+fn a_duplicate_candidate_in_one_pass_is_delivered_once() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("settings.json"),
+        r#"{"notifications":"all"}"#,
+    )
+    .unwrap();
+    let ev = json!({"type":"task","data":{"id":"t1","state":"done","updatedAt":1100,"goal":"g"}});
+    let recording = Arc::new(RecordingNotifier::new());
+    let notifier: Arc<dyn Notifier> = recording.clone();
+    dispatch(&ctx(dir.path()), &[], &[ev.clone(), ev], &notifier, || {});
+    assert_eq!(recording.messages().len(), 1, "{:?}", recording.messages());
+}
+
 struct Hangs;
 impl Notifier for Hangs {
     fn deliver(&self, _: &Ctx, _: &Message) -> Result<bool, String> {
-        std::thread::sleep(Duration::from_secs(8));
+        std::thread::sleep(Duration::from_secs(9));
         Ok(true)
     }
 }
 
 #[test]
-fn a_hung_notifier_is_abandoned_after_five_seconds_and_the_lock_stays_free() {
+fn a_hung_notifier_is_abandoned_after_the_bound_and_the_lock_stays_free() {
     let dir = tempfile::tempdir().unwrap();
     let notifier: Arc<dyn Notifier> = Arc::new(Hangs);
     let start = Instant::now();
@@ -142,7 +157,7 @@ fn a_hung_notifier_is_abandoned_after_five_seconds_and_the_lock_stays_free() {
     });
     let took = start.elapsed();
     assert!(
-        took >= Duration::from_secs(5) && took < Duration::from_secs(7),
+        took >= Duration::from_secs(6) && took < Duration::from_secs(8),
         "{took:?}"
     );
     assert!(other.join().unwrap(), "the lock was held during delivery");
