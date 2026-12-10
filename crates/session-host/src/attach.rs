@@ -1,11 +1,15 @@
-//! Native attach client (`src/session/attach.ts`).
+//! Native attach client (`src/session/attach.ts`), run by `pacer attach`.
+//!
+//! It speaks session protocol 1.2 only (S5 drop-list item 1): every viewer that is not read-only
+//! types into the shared PTY, and there is no controller to take, force or release. A host that
+//! does not negotiate 1.2 is shown read-only. Recordings of any version still replay.
 use crate::hub::frame_type;
 use pacer_sessions::{
     attach::{Action, AttachKeys},
     framing::{WireDecoder, encode_record, wire},
     recording::read_recording,
     version::{SESSION_PROTOCOL, negotiate, parse_versions},
-    viewer::{EXIT, OUTPUT, SNAPSHOT, render_session_frame},
+    viewer::{OUTPUT, SNAPSHOT, render_session_frame},
     viewer_admission::ViewerAdmission,
 };
 use serde_json::{Value, json};
@@ -18,13 +22,26 @@ use tokio::{
     net::UnixStream,
 };
 
+/// Hands a takeover back for review (`task.hand_back`); the argument is who did it
+/// (`cli:<terminal>`). It runs on a blocking thread.
+#[derive(Clone)]
+pub struct HandBack(pub std::sync::Arc<HandBackFn>);
+
+/// The hand-back callback: `Err` carries the message shown in the viewer.
+pub type HandBackFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+
+impl std::fmt::Debug for HandBack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HandBack")
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct AttachOptions {
     pub replay: bool,
     pub attempt: Option<u64>,
-    pub control: bool,
-    pub force: bool,
     pub read_only: bool,
+    pub hand_back: Option<HandBack>,
 }
 
 fn session_socket_path(dir: &Path) -> PathBuf {
@@ -125,6 +142,9 @@ pub async fn attach_session(dir: &Path, options: AttachOptions, label: &str) -> 
     }
 }
 
+/// The recording log's output record type (`recording_writer`).
+const LOG_OUTPUT: u8 = 1;
+
 pub fn replay_session(
     dir: &Path,
     stdout: &mut impl Write,
@@ -137,12 +157,11 @@ pub fn replay_session(
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         render_session_frame(SNAPSHOT, &data, stdout, stderr)?;
     }
+    // Recording records are typed by the log (`1` output, `2` resize, `3` other), not by the
+    // wire frame types: only output is drawn, as `src/session/attach.ts` does.
     for frame in read.frames {
-        if frame.kind == OUTPUT {
+        if frame.kind == LOG_OUTPUT {
             render_session_frame(OUTPUT, &frame.data, stdout, stderr)?;
-        }
-        if frame.kind == EXIT && render_session_frame(EXIT, &frame.data, stdout, stderr)? {
-            break;
         }
     }
     Ok(())
@@ -175,7 +194,9 @@ async fn live_attach(dir: &Path, socket_path: &Path, options: &AttachOptions) ->
     let mut decoder = WireDecoder::default();
     let mut keys = AttachKeys::new(takeover);
     keys.set_read_only(read_only);
-    let mut shared: Option<bool> = None;
+    keys.set_hand_back(options.hand_back.is_some());
+    let hand_back = options.hand_back.as_ref();
+    let mut negotiated = false;
 
     #[cfg(unix)]
     let _raw = raw_mode::Guard::stdin().ok().flatten();
@@ -194,12 +215,11 @@ async fn live_attach(dir: &Path, socket_path: &Path, options: &AttachOptions) ->
                 }
                 for frame in decoder.push(&socket_buf[..n]).map_err(io::Error::other)? {
                     if handle_socket_frame(
-                        &frame.kind,
+                        frame.kind,
                         &frame.data,
-                        options,
                         read_only,
                         &mut keys,
-                        &mut shared,
+                        &mut negotiated,
                         &mut stream,
                     )
                     .await?
@@ -217,7 +237,7 @@ async fn live_attach(dir: &Path, socket_path: &Path, options: &AttachOptions) ->
                 if keys.push(&stdin_buf[..n], &mut actions) {
                     break;
                 }
-                apply_actions(&mut stream, &mut actions).await?;
+                apply_actions(&mut stream, &mut actions, hand_back).await?;
             }
         }
     }
@@ -250,64 +270,39 @@ async fn admit_remote(stream: &mut UnixStream) -> io::Result<()> {
     }
 }
 
+/// The first control frame carries the host's protocol range. On 1.2 the viewer types (unless
+/// read-only) and reports its size; a host without 1.2 is watched read-only.
 async fn handle_socket_frame(
-    kind: &u8,
+    kind: u8,
     data: &[u8],
-    options: &AttachOptions,
     read_only: bool,
     keys: &mut AttachKeys,
-    shared: &mut Option<bool>,
+    negotiated: &mut bool,
     stream: &mut UnixStream,
 ) -> io::Result<bool> {
-    if *kind == frame_type::CONTROL && shared.is_none() {
+    if kind == frame_type::CONTROL && !*negotiated {
+        *negotiated = true;
         let state: Value = serde_json::from_slice(data).map_err(io::Error::other)?;
-        let negotiated = negotiate(
+        let minor = negotiate(
             parse_versions(state.get("versions").unwrap_or(&Value::Null)),
             SESSION_PROTOCOL,
         );
-        let is_shared = negotiated.is_some_and(|minor| minor >= 2);
-        *shared = Some(is_shared);
-        if is_shared {
-            keys.shared_host(read_only);
-            if !read_only {
-                send_frame(stream, frame_type::FOCUS, b"{}").await?;
-                send_size(stream).await?;
-            }
-        } else if options.control && !read_only {
-            let mut actions = Vec::new();
-            keys.take(options.force, &mut actions);
-            apply_actions(stream, &mut actions).await?;
-        }
-    }
-    if *kind == frame_type::CONTROL && shared == &Some(false) {
-        let state: Value = serde_json::from_slice(data).map_err(io::Error::other)?;
-        let you = state.get("you").and_then(Value::as_bool) == Some(true) && !read_only;
-        let mut actions = Vec::new();
-        keys.control_state(
-            you,
-            state.get("controller").and_then(Value::as_str),
-            state.get("reason").and_then(Value::as_str),
-            &mut actions,
-        );
-        apply_actions(stream, &mut actions).await?;
-        if you {
+        let typing = minor.is_some() && !read_only;
+        keys.shared_host(!typing);
+        if typing {
+            send_frame(stream, frame_type::FOCUS, b"{}").await?;
             send_size(stream).await?;
-        }
-        if !you
-            && let Some(controller) = state.get("controller").and_then(Value::as_str)
-            && state.get("reason").and_then(Value::as_str) != Some("refused")
-        {
-            let cleaned: String = controller
-                .chars()
-                .filter(|c| !matches!(*c, '\0'..='\x1f' | '\x7f'))
-                .collect();
+        } else if !read_only {
             let mut stderr = io::stderr().lock();
-            let _ = writeln!(stderr, "Control is held from {cleaned}.");
+            let _ = writeln!(
+                stderr,
+                "This session runs on an older pacer; watching read-only."
+            );
         }
     }
     let mut stdout = io::stdout().lock();
     let mut stderr = io::stderr().lock();
-    render_session_frame(*kind, data, &mut stdout, &mut stderr)
+    render_session_frame(kind, data, &mut stdout, &mut stderr)
 }
 
 async fn send_size(stream: &mut UnixStream) -> io::Result<()> {
@@ -323,13 +318,37 @@ async fn send_frame(stream: &mut UnixStream, kind: u8, data: &[u8]) -> io::Resul
     Ok(())
 }
 
-async fn apply_actions(stream: &mut UnixStream, actions: &mut Vec<Action>) -> io::Result<()> {
+async fn apply_actions(
+    stream: &mut UnixStream,
+    actions: &mut Vec<Action>,
+    hand_back: Option<&HandBack>,
+) -> io::Result<()> {
     for action in std::mem::take(actions) {
         match action {
             Action::Frame(kind, data) => send_frame(stream, kind, &data).await?,
             Action::Prompt(message) => {
                 let mut stderr = io::stderr().lock();
                 let _ = stderr.write_all(message.as_bytes());
+            }
+            Action::HandBack => {
+                let Some(HandBack(hand_back)) = hand_back.cloned() else {
+                    continue;
+                };
+                let _ = writeln!(io::stderr().lock(), "Handing the task back for review.");
+                let by = format!("cli:{}", viewer_label());
+                let outcome = tokio::task::spawn_blocking(move || hand_back(&by))
+                    .await
+                    .unwrap_or_else(|_| Err("hand back failed".into()));
+                if let Err(error) = outcome {
+                    let cleaned: String = error
+                        .chars()
+                        .filter(|c| !matches!(*c, '\0'..='\x1f' | '\x7f'))
+                        .collect();
+                    let _ = writeln!(
+                        io::stderr().lock(),
+                        "Could not hand the task back: {cleaned}"
+                    );
+                }
             }
         }
     }
@@ -348,7 +367,7 @@ pub fn write_test_recording(dir: &Path, output: &[u8]) -> io::Result<()> {
         output_offset: None,
     })
     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    let record = encode_record(OUTPUT, 0.0, output);
+    let record = encode_record(LOG_OUTPUT, 0.0, output);
     std::fs::write(dir.join("session.log"), [header, record].concat())?;
     Ok(())
 }

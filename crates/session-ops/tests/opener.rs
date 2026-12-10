@@ -40,13 +40,7 @@ fn headless_deps() -> TerminalDeps {
                 >
         },
     );
-    TerminalDeps::for_test(
-        "linux",
-        BTreeMap::new(),
-        Arc::new(|_| None),
-        noop_run,
-        Arc::new(|| Box::pin(async { false })),
-    )
+    TerminalDeps::for_test("linux", BTreeMap::new(), Arc::new(|_| None), noop_run)
 }
 
 #[tokio::test]
@@ -194,7 +188,6 @@ async fn darwin_open_writes_launch_script_without_gui() {
         BTreeMap::from([("TERM_PROGRAM".into(), "Apple_Terminal".into())]),
         Arc::new(|name| (name == "open").then(|| "/usr/bin/open".into())),
         run,
-        Arc::new(|| Box::pin(async { false })),
     );
     let request = TerminalRequest {
         argv: vec!["codex".into(), "login".into()],
@@ -217,4 +210,99 @@ async fn darwin_open_writes_launch_script_without_gui() {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
         0o700
     );
+}
+
+type Recorded = Arc<Mutex<Vec<Vec<String>>>>;
+
+fn recording_deps(
+    platform: &'static str,
+    env: BTreeMap<String, String>,
+) -> (TerminalDeps, Recorded) {
+    let seen: Recorded = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    let run: Arc<
+        dyn Fn(
+                Vec<String>,
+                u64,
+                BTreeMap<String, String>,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<Output = pacer_session_ops::opener::RunOutcome>
+                        + Send
+                        + 'static,
+                >,
+            > + Send
+            + Sync,
+    > = Arc::new(move |argv, _timeout, _env| {
+        record.lock().unwrap().push(argv);
+        Box::pin(async {
+            pacer_session_ops::opener::RunOutcome {
+                code: 0,
+                stdout: String::new(),
+            }
+        })
+    });
+    let deps = TerminalDeps::for_test(
+        platform,
+        env,
+        Arc::new(|name| matches!(name, "open" | "tmux").then(|| format!("/stub/{name}"))),
+        run,
+    );
+    (deps, seen)
+}
+
+fn request(target: OpenTarget) -> TerminalRequest {
+    TerminalRequest {
+        argv: vec!["codex".into(), "login".into()],
+        env: BTreeMap::new(),
+        title: "Sign in".into(),
+        target,
+        worktree: None,
+        request_id: None,
+    }
+}
+
+/// S5.5 scenario 7: a template with shell syntax is split into words; the words reach the
+/// terminal app literally and nothing interprets them.
+#[tokio::test]
+async fn a_template_with_shell_syntax_is_split_into_literal_argv() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    std::fs::write(
+        c.pacer_home.join("strategy.yaml"),
+        "planner: claude-code\naccounts:\n  claude: {kind: claude}\nterminal:\n  open: \"myterm --title 'a;b' x;touch$(pwned) {cmd}\"\n",
+    )
+    .unwrap();
+    assert!(pacer_config::strategy::load_strategy(&c.pacer_home).is_ok());
+    let (deps, seen) = recording_deps("darwin", BTreeMap::new());
+    let opened = open_in_terminal(&c, request(OpenTarget::Terminal), &deps)
+        .await
+        .unwrap();
+    assert!(opened.opened);
+    let argv = seen.lock().unwrap().pop().unwrap();
+    assert_eq!(&argv[..4], ["myterm", "--title", "a;b", "x;touch$(pwned)"]);
+    assert_eq!(argv.len(), 5);
+    assert!(argv[4].ends_with(".sh"), "{argv:?}");
+    assert!(!dir.path().join("pwned").exists());
+}
+
+/// The Orca target is gone: `Auto` tries the terminal app, then tmux, and never runs `orca`.
+#[tokio::test]
+async fn auto_never_reaches_orca_and_falls_back_to_tmux() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = BTreeMap::from([
+        ("TMUX".to_owned(), "/tmp/tmux-1/default,1,0".to_owned()),
+        (
+            "SSH_CONNECTION".to_owned(),
+            "10.0.0.1 1 10.0.0.2 22".to_owned(),
+        ),
+    ]);
+    let (deps, seen) = recording_deps("linux", env);
+    let opened = open_in_terminal(&ctx(&dir), request(OpenTarget::Auto), &deps)
+        .await
+        .unwrap();
+    assert_eq!(opened.target, "tmux");
+    let runs = seen.lock().unwrap().clone();
+    assert!(runs.iter().all(|argv| argv[0] != "orca"), "{runs:?}");
+    assert_eq!(runs.last().unwrap()[..2], ["tmux", "new-window"]);
 }

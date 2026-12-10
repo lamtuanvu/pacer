@@ -1,10 +1,11 @@
 //! The service's background loops: one `pacer-runtime` scheduler per `pacer serve`.
 //!
 //! S1 sub-slices register their loops in [`register`] as they land (drain, supervise, pump,
-//! usage, observations, status, sweep, retention, certification). Until then the scheduler
+//! usage, observations, status, sweep, retention, certification) and S5 its terminal liveness. Until then the scheduler
 //! runs with none, and still holds `run/runtime.lock`, writes health and stops on shutdown.
 use super::pump_loop::PumpLoop;
 use super::status_loops::{ActivityLoop, ObservationsLoop, StatusLoop, StatusParts, UsageLoop};
+use super::terminal_loop::TerminalLivenessLoop;
 use pacer_foundation::Ctx;
 use pacer_runtime::{Runtime, RuntimeOpts, health_path};
 
@@ -17,6 +18,11 @@ pub(super) fn start(ctx: &Ctx, core_off: bool, status: Option<StatusParts>) -> R
     );
     let runtime = Runtime::new(opts);
     register(&runtime, status, core_off);
+    if core_off
+        && let Err(error) = runtime.register(std::sync::Arc::new(TerminalLivenessLoop(ctx.clone())))
+    {
+        eprintln!("pacer: terminal liveness loop: {error}");
+    }
     if let Err(error) = runtime.start() {
         eprintln!("pacer: background loops did not start: {error}");
     }

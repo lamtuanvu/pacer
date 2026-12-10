@@ -6,6 +6,11 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# `PACER_TEST_TERMINAL_SHELL` replaces the login shell of a `terminal.create` shell, so the
+# acceptance harness never runs the account's login shell. Never in a release build.
+test-seams = []
+
 [dependencies]
 tokio.workspace = true
 serde.workspace = true
@@ -17,7 +22,6 @@ pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-js-json = { path = "../js-json" }
 pacer-config = { path = "../config" }
 pacer-lifecycle = { path = "../lifecycle" }
-pacer-plugin-capabilities = { path = "../plugin-capabilities" }
 pacer-admission = { path = "../admission" }
 pacer-session-host = { path = "../session-host" }
 pacer-sessions = { path = "../sessions" }

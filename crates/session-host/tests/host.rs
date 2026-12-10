@@ -132,7 +132,7 @@ async fn non_interactive_pty_run_writes_artifacts_routes_stdin_and_sets_private_
 
     let ver = read_session_version(&dir).unwrap();
     assert_eq!(ver.pacer, "0.2.3");
-    assert_eq!(ver.versions, [1, 2]);
+    assert_eq!(ver.versions, [2, 2]);
     assert!(ver.identity.is_some());
 
     let state: Value =
@@ -236,7 +236,9 @@ async fn interactive_host_answers_terminal_queries_and_masks_secrets() {
 }
 
 #[tokio::test]
-async fn viewer_take_input_resize_release_and_takeover_handback_work() {
+/// Session 1.2: a viewer types and sizes the shared PTY without taking control. (A 1.1 viewer's
+/// take/release hand back is gone with the controller protocol; `task.hand_back` hands back.)
+async fn shared_viewer_input_and_resize_reach_the_takeover_pty() {
     let root = tempdir().unwrap();
     let home = root.path().join("home");
     let pacer_home = root.path().join("pacer");
@@ -280,7 +282,7 @@ async fn viewer_take_input_resize_release_and_takeover_handback_work() {
             &wire(
                 frame_type::HELLO,
                 serde_json::to_vec(
-                    &json!({ "v": 1, "versions": [1, 1], "client": "cli", "label": "tester" }),
+                    &json!({ "v": 1, "versions": [2, 2], "client": "cli", "label": "tester" }),
                 )
                 .unwrap()
                 .as_slice(),
@@ -305,10 +307,6 @@ async fn viewer_take_input_resize_release_and_takeover_handback_work() {
         }
     }
 
-    stream
-        .write_all(&wire(frame_type::TAKE, b"{}").unwrap())
-        .await
-        .unwrap();
     stream
         .write_all(
             &wire(
@@ -336,17 +334,8 @@ async fn viewer_take_input_resize_release_and_takeover_handback_work() {
     assert!(dir.join("session.human-input").is_file());
     assert!(read_held_report(&dir, Some(1)).is_none());
 
-    stream
-        .write_all(&wire(frame_type::RELEASE, b"{}").unwrap())
-        .await
-        .unwrap();
+    fs::write(&done_file, "go").unwrap();
 
-    let report = wait_for(|| read_report(&dir)).await;
-    assert_eq!(report.status, "done");
-    assert_eq!(report.source.as_deref(), Some("user"));
-    assert!(report.summary.contains("Handed back"));
-
-    let _ = &done_file;
     let mut saw_exit = false;
     while !saw_exit {
         let n = stream.read(&mut buf).await.unwrap();
@@ -361,7 +350,7 @@ async fn viewer_take_input_resize_release_and_takeover_handback_work() {
     }
     assert!(saw_exit);
     let code = host_handle.await.unwrap();
-    assert_eq!(code, 143);
+    assert_eq!(code, 0);
     assert!(!sock.exists());
 
     let rec = read_recording(&dir, None).unwrap();
@@ -487,7 +476,7 @@ async fn rotation_and_recording_failure_never_kill_running_session() {
         .write_all(
             &wire(
                 frame_type::HELLO,
-                b"{\"v\":1,\"client\":\"cli\",\"label\":\"resilient\"}",
+                b"{\"v\":1,\"versions\":[2,2],\"client\":\"cli\",\"label\":\"resilient\"}",
             )
             .unwrap(),
         )
@@ -557,7 +546,11 @@ async fn delivery_window_skips_human_input_and_long_dir_uses_short_socket_alias(
     );
 
     let arg = dir.to_string_lossy().into_owned();
-    let env = base_env(&home, &pacer_home);
+    // The short socket goes under a private TMPDIR, never the shared $TMPDIR/pacer-<uid>.
+    let tmp = root.path().join("t");
+    fs::create_dir_all(&tmp).unwrap();
+    let mut env = base_env(&home, &pacer_home);
+    env.insert("TMPDIR".into(), tmp.to_string_lossy().into_owned());
     let host = tokio::spawn(async move { session_host(&arg, env, "0.2.3").await });
 
     let alias = wait_for(|| {
@@ -567,6 +560,7 @@ async fn delivery_window_skips_human_input_and_long_dir_uses_short_socket_alias(
             .filter(|p| p.exists())
     })
     .await;
+    assert!(alias.starts_with(tmp.join(format!("pacer-{}", nix::unistd::Uid::current()))));
     assert!(alias.to_string_lossy().contains("pacer-"));
     assert!(alias.to_string_lossy().len() < 104);
 
@@ -975,8 +969,12 @@ async fn long_dir_replaces_stale_hashed_socket_before_listening() {
     fs::create_dir_all(&work).unwrap();
     fs::create_dir_all(&dir).unwrap();
 
-    let sock_path = pacer_session_host::socket::socket_path(&dir).unwrap();
+    // The short socket goes under a private TMPDIR, never the shared $TMPDIR/pacer-<uid>.
+    let tmp = root.path().join("t");
+    fs::create_dir_all(&tmp).unwrap();
+    let sock_path = pacer_session_host::socket::socket_path_in(&dir, &tmp).unwrap();
     assert_ne!(sock_path, dir.join("session.sock"));
+    assert!(sock_path.starts_with(&tmp));
     let _ = fs::remove_file(&sock_path);
     {
         let _stale = std::os::unix::net::UnixListener::bind(&sock_path).unwrap();
@@ -999,7 +997,8 @@ async fn long_dir_replaces_stale_hashed_socket_before_listening() {
     );
 
     let arg = dir.to_string_lossy().into_owned();
-    let env = base_env(&home, &pacer_home);
+    let mut env = base_env(&home, &pacer_home);
+    env.insert("TMPDIR".into(), tmp.to_string_lossy().into_owned());
     let host = tokio::spawn(async move { session_host(&arg, env, "0.2.3").await });
 
     let alias = wait_for(|| {
@@ -1013,7 +1012,13 @@ async fn long_dir_replaces_stale_hashed_socket_before_listening() {
 
     let mut stream = UnixStream::connect(&alias).await.unwrap();
     stream
-        .write_all(&wire(frame_type::HELLO, b"{\"v\":1,\"label\":\"rebind\"}").unwrap())
+        .write_all(
+            &wire(
+                frame_type::HELLO,
+                b"{\"v\":1,\"versions\":[2,2],\"label\":\"rebind\"}",
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     let mut decoder = WireDecoder::with_max_frame(MAX_FRAME);

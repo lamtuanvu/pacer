@@ -332,7 +332,7 @@ async fn session_host_admitted(
         None => tokio::sync::mpsc::channel::<Vec<u8>>(1).1,
     };
 
-    let (listener, sock_path) = bind_session_socket(dir);
+    let (listener, sock_path) = bind_session_socket(dir, env);
     let accept_handle = listener.map(|listener| {
         let hub_ref = Arc::clone(&hub);
         tokio::spawn(async move {
@@ -719,8 +719,17 @@ fn build_pty_argv(dir: &Path, argv: &[String], interactive: bool) -> Vec<String>
     wrapped
 }
 
-fn bind_session_socket(dir: &Path) -> (Option<UnixListener>, Option<PathBuf>) {
-    let Ok(sock_path) = socket::socket_path(dir) else {
+/// Binds the viewer socket. A long run directory gets a short path under the host's `TMPDIR`
+/// (its environment, not only the process's, so a test can place it in a private directory).
+fn bind_session_socket(
+    dir: &Path,
+    env: &HashMap<String, String>,
+) -> (Option<UnixListener>, Option<PathBuf>) {
+    let base = env
+        .get("TMPDIR")
+        .filter(|path| path.starts_with('/'))
+        .map_or_else(std::env::temp_dir, PathBuf::from);
+    let Ok(sock_path) = socket::socket_path_in(dir, &base) else {
         return (None, None);
     };
     #[cfg(unix)]

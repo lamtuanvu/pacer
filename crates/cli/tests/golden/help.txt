@@ -75,7 +75,7 @@ Install and service
 
 Sessions and messaging
   session start|end|resume|io                               work interactively or stream JSON session I/O
-  attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]
+  attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux]]
                                                             attach a terminal to a running task
   takeover <task-id> [--no-attach]                          take over a headless run
   watch <task-id> [--timeout <seconds>] [--json]            stream output until settled (default 600, max 3000)

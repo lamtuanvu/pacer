@@ -1,4 +1,11 @@
 //! Built-in and external terminal opener (`src/terminal/open.ts`).
+//!
+//! [`open_terminal`] is the one entry point for code that needs a terminal for a person (a
+//! sign-in, an interactive runner set-up, a planner terminal): it runs `argv` in the built-in
+//! terminal, the configured terminal app (a preset or a `{cmd}` template) or a tmux window.
+//! Every launch is argv only: a template is split into words without a shell, and the command
+//! reaches the terminal app as the path of a private launch script whose body quotes each word.
+//! The Orca target was dropped with the Orca integration (S5 drop-list item 2).
 #![allow(clippy::result_large_err, clippy::type_complexity)]
 use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_blocker};
 use pacer_config::host::shell_quote;
@@ -19,13 +26,16 @@ use std::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpenTarget {
+    /// The configured terminal app, then tmux (inside a tmux session).
     Auto,
-    Orca,
     Terminal,
     Tmux,
     Builtin,
 }
 
+/// What to run and where. `env` names must be shell identifiers; `worktree` is informational
+/// (the built-in terminal starts in the home directory, as in TypeScript); `request_id` makes a
+/// built-in open idempotent.
 pub struct TerminalRequest {
     pub argv: Vec<String>,
     pub env: BTreeMap<String, String>,
@@ -35,6 +45,7 @@ pub struct TerminalRequest {
     pub request_id: Option<String>,
 }
 
+/// The outcome: `opened:false` carries the copyable `command` for a person to run.
 #[derive(Debug, serde::Serialize)]
 pub struct Opened {
     pub opened: bool,
@@ -81,7 +92,6 @@ pub struct TerminalDeps {
             + Send
             + Sync,
     >,
-    orca_available: Arc<dyn Fn() -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>,
 }
 
 #[derive(Debug, Clone)]
@@ -99,8 +109,6 @@ impl TerminalDeps {
             .collect();
         let path = env.get("PATH").cloned().unwrap_or_default();
         let which_path = path.clone();
-        let which_orca = path.clone();
-        let env_orca = env.clone();
         let run: Arc<
             dyn Fn(
                     Vec<String>,
@@ -110,7 +118,6 @@ impl TerminalDeps {
                 + Send
                 + Sync,
         > = Arc::new(|argv, timeout_ms, run_env| Box::pin(run_process(argv, timeout_ms, run_env)));
-        let run_orca = run.clone();
         Self {
             platform: if cfg!(target_os = "macos") {
                 "darwin"
@@ -122,30 +129,6 @@ impl TerminalDeps {
             env,
             which: Arc::new(move |name| resolve_on_path(name, &which_path)),
             run,
-            orca_available: Arc::new(move || {
-                let run = run_orca.clone();
-                let env = env_orca.clone();
-                let path = which_orca.clone();
-                Box::pin(async move {
-                    if resolve_on_path("orca", &path).is_none() {
-                        return false;
-                    }
-                    let outcome = run(
-                        vec!["orca".into(), "status".into(), "--json".into()],
-                        15_000,
-                        viewer_env(&env),
-                    )
-                    .await;
-                    if outcome.code != 0 {
-                        return false;
-                    }
-                    let reply: Value =
-                        serde_json::from_str(outcome.stdout.trim()).unwrap_or(Value::Null);
-                    reply["ok"] == true
-                        && reply["result"]["runtime"]["state"] == "ready"
-                        && reply["result"]["runtime"]["reachable"] == true
-                })
-            }),
         }
     }
 
@@ -162,14 +145,12 @@ impl TerminalDeps {
                 + Send
                 + Sync,
         >,
-        orca_available: Arc<dyn Fn() -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>,
     ) -> Self {
         Self {
             platform,
             env,
             which,
             run,
-            orca_available,
         }
     }
 
@@ -181,10 +162,12 @@ impl TerminalDeps {
         let env = viewer_env(&self.env);
         (self.run)(argv, timeout_ms, env).await
     }
+}
 
-    pub async fn orca_available(&self) -> bool {
-        (self.orca_available)().await
-    }
+/// Opens `request` for a person: the built-in terminal for [`OpenTarget::Builtin`], else the
+/// terminal app or tmux. Never runs a shell to start the terminal app.
+pub async fn open_terminal(ctx: &Ctx, request: TerminalRequest) -> Result<Opened, CoreError> {
+    NativeTerminalOpener.open(ctx, request).await
 }
 
 pub async fn open(
@@ -296,21 +279,15 @@ async fn open_admitted(
     prune_old_scripts(&terminal_dir)?;
 
     let targets = match request.target {
-        OpenTarget::Auto => vec![
-            LaunchTarget::Orca,
-            LaunchTarget::Terminal,
-            LaunchTarget::Tmux,
-        ],
-        OpenTarget::Orca => vec![LaunchTarget::Orca],
+        OpenTarget::Auto => vec![LaunchTarget::Terminal, LaunchTarget::Tmux],
         OpenTarget::Terminal => vec![LaunchTarget::Terminal],
         OpenTarget::Tmux => vec![LaunchTarget::Tmux],
         OpenTarget::Builtin => vec![],
     };
 
     for target in targets {
-        if try_launch_target(ctx, deps, target, &request, &terminal_dir, &command).await {
+        if try_local_terminal(ctx, deps, target, &request, &terminal_dir, &command).await {
             let name = match target {
-                LaunchTarget::Orca => "orca",
                 LaunchTarget::Terminal => "terminal",
                 LaunchTarget::Tmux => "tmux",
             };
@@ -333,94 +310,8 @@ async fn open_admitted(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LaunchTarget {
-    Orca,
     Terminal,
     Tmux,
-}
-
-async fn try_launch_target(
-    ctx: &Ctx,
-    deps: &TerminalDeps,
-    target: LaunchTarget,
-    request: &TerminalRequest,
-    terminal_dir: &Path,
-    command: &str,
-) -> bool {
-    match target {
-        LaunchTarget::Orca => try_orca(ctx, deps, request, terminal_dir, command).await,
-        LaunchTarget::Terminal | LaunchTarget::Tmux => {
-            try_local_terminal(ctx, deps, target, request, terminal_dir, command).await
-        }
-    }
-}
-
-async fn try_orca(
-    ctx: &Ctx,
-    deps: &TerminalDeps,
-    request: &TerminalRequest,
-    terminal_dir: &Path,
-    command: &str,
-) -> bool {
-    if !deps.orca_available().await {
-        return false;
-    }
-    let mut selector = request
-        .worktree
-        .as_ref()
-        .map(|p| p.to_string_lossy().into_owned());
-    if selector.is_none() {
-        let outcome = deps
-            .run(
-                vec![
-                    "orca".into(),
-                    "worktree".into(),
-                    "show".into(),
-                    "--worktree".into(),
-                    "active".into(),
-                    "--json".into(),
-                ],
-                5_000,
-            )
-            .await;
-        if outcome.code != 0 {
-            return false;
-        }
-        let reply: Value = serde_json::from_str(&outcome.stdout).unwrap_or(Value::Null);
-        if reply["ok"] == true
-            && let Some(id) = reply["result"]["worktree"]["id"].as_str()
-        {
-            selector = Some(format!("id:{id}"));
-        }
-    }
-    let Some(selector) = selector else {
-        return false;
-    };
-    let script = match write_launch_script(ctx, request, terminal_dir, command) {
-        Ok(script) => script,
-        Err(_) => return false,
-    };
-    let outcome = deps
-        .run(
-            vec![
-                "orca".into(),
-                "terminal".into(),
-                "create".into(),
-                "--worktree".into(),
-                selector,
-                "--title".into(),
-                request.title.clone(),
-                "--command".into(),
-                shell_quote(&script),
-                "--json".into(),
-            ],
-            5_000,
-        )
-        .await;
-    if outcome.code != 0 {
-        return false;
-    }
-    let reply: Value = serde_json::from_str(&outcome.stdout).unwrap_or(Value::Null);
-    reply["ok"] == true && reply["result"]["terminal"]["handle"].is_string()
 }
 
 async fn try_local_terminal(

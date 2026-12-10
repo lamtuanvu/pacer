@@ -574,9 +574,7 @@ pub fn admit_with(
                             .enable_all()
                             .build()
                             .map_err(|error| CoreError::new(Code::Unavailable, error.to_string()))
-                            .and_then(|rt| {
-                                rt.block_on(super::info::session_info(&ctx, &id, None, true))
-                            })
+                            .and_then(|rt| rt.block_on(super::info::session_info(&ctx, &id, true)))
                     })
                     .join()
                     .map_err(|_| {

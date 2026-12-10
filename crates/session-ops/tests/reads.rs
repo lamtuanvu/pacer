@@ -52,6 +52,20 @@ fn json_eq(left: &Value, right: &Value) -> bool {
     }
 }
 
+/// S5.5 drops session protocol 1.0/1.1 (drop-list item 1): the TypeScript golden negotiates
+/// minor 1 with an unversioned host, Rust negotiates nothing and calls that host unsupported.
+fn session_1_2_only(mut expect: Value) -> Value {
+    if expect.get("sessionMinor").and_then(Value::as_u64) == Some(1)
+        && let Some(map) = expect.as_object_mut()
+    {
+        map.remove("sessionMinor");
+        if let Some(view) = map.get_mut("hostVersion") {
+            view["supported"] = Value::Bool(false);
+        }
+    }
+    expect
+}
+
 fn strip_volatile(value: &Value) -> Value {
     match value {
         Value::Array(items) => Value::Array(items.iter().map(strip_volatile).collect()),
@@ -254,7 +268,7 @@ fn session_reads_parity_goldens() {
                 other => panic!("{name}: expected native admission, got {other:?}"),
             };
             let got = strip_volatile(&got);
-            let expect = strip_volatile(row.get("result").unwrap());
+            let expect = session_1_2_only(strip_volatile(row.get("result").unwrap()));
             assert!(
                 json_eq(&got, &expect),
                 "{name}: got {got} expected {expect}"

@@ -3,7 +3,7 @@
 use pacer_session_host::attach::{
     AttachOptions, attach_session, replay_session, write_test_recording,
 };
-use pacer_sessions::{attach::AttachKeys, framing::encode_record, viewer::OUTPUT};
+use pacer_sessions::{attach::AttachKeys, framing::encode_record};
 use tempfile::tempdir;
 
 #[test]
@@ -19,10 +19,11 @@ fn replay_session_writes_output_frames() {
     );
 }
 
+/// A recording stores output as record type 1, a resize as 2 and a marker as 3 (the
+/// recording writer's types, not the wire frame types). Replay draws only the output.
 #[test]
-fn replay_session_stops_on_exit_frame() {
+fn replay_session_draws_output_records_only() {
     use pacer_sessions::framing::{LogHeader, encode_header};
-    use pacer_sessions::viewer::EXIT;
     let dir = tempdir().unwrap();
     let header = encode_header(&LogHeader {
         cols: 80,
@@ -32,21 +33,22 @@ fn replay_session_stops_on_exit_frame() {
         output_offset: None,
     })
     .unwrap();
-    let out = encode_record(OUTPUT, 0.0, b"before");
-    let exit = encode_record(EXIT, 1.0, br#"{"reason":"done"}"#);
-    let tail = encode_record(OUTPUT, 2.0, b"after");
+    let before = encode_record(1, 0.0, b"before");
+    let resize = encode_record(2, 1.0, &[0, 100, 0, 30]);
+    let marker = encode_record(3, 2.0, br#"{"event":"take","label":"marker-label"}"#);
+    let after = encode_record(1, 3.0, b"after");
     std::fs::write(
         dir.path().join("session.log"),
-        [header, out, exit, tail].concat(),
+        [header, before, resize, marker, after].concat(),
     )
     .unwrap();
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     replay_session(dir.path(), &mut stdout, &mut stderr).unwrap();
-    assert!(String::from_utf8_lossy(&stdout).contains("before"));
-    assert!(!String::from_utf8_lossy(&stdout).contains("after"));
-    let err = String::from_utf8(stderr).unwrap();
-    assert!(err.contains("done"));
+    let out = String::from_utf8_lossy(&stdout);
+    assert!(out.contains("before") && out.contains("after"), "{out:?}");
+    assert!(!out.contains("marker-label"), "{out:?}");
+    assert!(stderr.is_empty());
 }
 
 #[test]

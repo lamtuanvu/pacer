@@ -138,8 +138,11 @@ pub static VERBS: &[Verb] = &[
         .text("start|end|resume|io")
         .needs_service(),
     Verb::new(&["attach"], Sessions, "attach a terminal to a running task", P)
-        .text("<task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]")
-        .needs_service(),
+        .text("<task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux]]")
+        .args(verbs::attach::ARGS)
+        .flags(verbs::attach::FLAGS)
+        .op(Op::Stream)
+        .native(verbs::attach::attach),
     Verb::new(&["takeover"], Sessions, "take over a headless run", P)
         .text("<task-id> [--no-attach]")
         .needs_service()

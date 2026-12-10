@@ -65,3 +65,42 @@ fn attach_keys_match_typescript_golden() {
         assert_eq!(json!(detached), row["detached"], "{}", row["name"]);
     }
 }
+
+/// Session 1.2 keys (`src/session/attach.ts` `AttachKeys`): `Ctrl-] h` hands a takeover back when
+/// the viewer may, `Ctrl-] r` explains instead of sending the 1.1 release frame.
+#[test]
+fn shared_takeover_hands_back_with_ctrl_bracket_h() {
+    let mut keys = AttachKeys::new(true);
+    keys.shared_host(false);
+    keys.set_hand_back(true);
+    let mut actions = Vec::new();
+    assert!(!keys.push(b"ab\x1dh", &mut actions));
+    assert_eq!(
+        actions,
+        vec![Action::Frame(10, b"ab".to_vec()), Action::HandBack]
+    );
+
+    let mut actions = Vec::new();
+    keys.push(b"\x1dr", &mut actions);
+    assert_eq!(
+        actions,
+        vec![Action::Prompt(
+            "Press Ctrl-] h to hand the task back for review.\n".into()
+        )]
+    );
+
+    // Without a hand-back route `h` is typed through, as TypeScript does.
+    let mut plain = AttachKeys::new(false);
+    plain.shared_host(false);
+    let mut actions = Vec::new();
+    plain.push(b"\x1dh\x1dr", &mut actions);
+    assert_eq!(
+        actions,
+        vec![
+            Action::Frame(10, vec![0x1d, b'h']),
+            Action::Prompt(
+                "Every attached terminal can type; there is no control to release.\n".into()
+            ),
+        ]
+    );
+}

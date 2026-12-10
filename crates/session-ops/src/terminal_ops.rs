@@ -33,7 +33,7 @@ pub(crate) fn providers(ctx: &Ctx) -> Vec<String> {
         .unwrap_or_default()
 }
 
-const LOCK: &str = "terminal-registry";
+use crate::liveness::{LOCK, write_marker};
 const MAX_LIVE: u64 = 16;
 const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 const TITLE_RANGE: &str = "Terminal title must be 1\u{2013}80 characters";
@@ -46,10 +46,6 @@ fn invalid(message: impl Into<String>) -> CoreError {
 
 fn internal(error: impl std::fmt::Display) -> CoreError {
     CoreError::new(Code::Internal, error.to_string())
-}
-
-fn marker_path(ctx: &Ctx, id: &str) -> PathBuf {
-    root(ctx).join(id).join("published.json")
 }
 
 /// The "last published" marker, in the same format the TypeScript registry writes. It lives
@@ -75,11 +71,10 @@ fn publish_terminal(ctx: &Ctx, id: &str, value: Option<&Value>, marker: &Value) 
     };
     let event = json!({"type": "entity", "data": data});
     let errors = pacer_store::publish(ctx, &[event]).errors;
-    if errors.is_empty() {
-        let text = quoted::stringify(marker);
-        if let Err(error) = write_private(&marker_path(ctx, id), text.as_bytes()) {
-            eprintln!("pacer: terminal marker write failed: {error}");
-        }
+    if errors.is_empty()
+        && let Err(error) = write_marker(ctx, id, marker)
+    {
+        eprintln!("pacer: terminal marker write failed: {error}");
     }
     for error in errors {
         eprintln!("pacer: terminal publication failed: {error}");
@@ -568,6 +563,7 @@ pub async fn call(ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::liveness::marker_path;
     use std::collections::HashMap;
 
     fn ctx(dir: &tempfile::TempDir, env: &[(&str, &str)]) -> Ctx {

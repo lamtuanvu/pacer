@@ -373,6 +373,14 @@ pub fn launch_env(
 }
 
 pub fn shell_argv(ctx: &Ctx) -> Vec<String> {
+    #[cfg(feature = "test-seams")]
+    if let Some(shell) = ctx
+        .env
+        .get("PACER_TEST_TERMINAL_SHELL")
+        .filter(|shell| shell.starts_with('/'))
+    {
+        return vec![shell.clone(), "-l".into()];
+    }
     let env: BTreeMap<String, String> = ctx
         .env
         .iter()

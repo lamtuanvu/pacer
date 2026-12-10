@@ -3,7 +3,6 @@
 use pacer_config::strategy::load_strategy;
 use pacer_foundation::Ctx;
 use pacer_foundation::api::{Code, CoreError};
-use pacer_plugin_capabilities::{CapabilityEffect, NativeOrcaStatus};
 use pacer_sessions::dirs::{session_directory, session_socket};
 use pacer_sessions::takeover::availability as takeover_availability;
 use pacer_sessions::targets::{attach_command, valid_task_id};
@@ -13,7 +12,6 @@ use pacer_sessions::version::{
 use pacer_store::TaskStore;
 use serde_json::{Value, json};
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 fn host_version_view(dir: &Path, current: &str) -> Value {
     let host = read_session_version(dir);
@@ -53,19 +51,11 @@ fn session_process_alive(dir: &Path) -> bool {
     }
 }
 
-fn load_orca_workers(ctx: &Ctx) -> Vec<Value> {
-    let path = ctx.pacer_home.join("orca.json");
-    let Ok(bytes) = std::fs::read(&path) else {
-        return Vec::new();
-    };
-    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
-        return Vec::new();
-    };
-    value
-        .get("workers")
-        .and_then(Value::as_object)
-        .map(|m| m.values().cloned().collect())
-        .unwrap_or_default()
+fn on_path(ctx: &Ctx, bin: &str) -> bool {
+    let path = ctx.env.get("PATH").map(String::as_str).unwrap_or_default();
+    path.split(':')
+        .filter(|dir| !dir.is_empty())
+        .any(|dir| Path::new(dir).join(bin).is_file())
 }
 
 fn has_desktop(ctx: &Ctx) -> bool {
@@ -136,44 +126,12 @@ fn detect_terminal(ctx: &Ctx) -> Option<String> {
     None
 }
 
-async fn orca_ready(ctx: &Ctx) -> bool {
-    let path = ctx
-        .env
-        .get("PATH")
-        .cloned()
-        .or_else(|| std::env::var("PATH").ok())
-        .unwrap_or_default();
-    let mut selected: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    for dir in path.split(':') {
-        let candidate = Path::new(dir).join("orca");
-        if candidate.is_file() {
-            selected.insert("orca".into(), candidate.to_string_lossy().into_owned());
-            break;
-        }
-    }
-    let Some(executable) = selected.get("orca") else {
-        return false;
-    };
-    let Ok(mut status) = NativeOrcaStatus::prepare(
-        executable,
-        ctx.env.clone(),
-        Instant::now() + Duration::from_secs(15),
-    ) else {
-        return false;
-    };
-    let reply = status.call("capability.orca.status", json!({})).await.ok();
-    reply
-        .and_then(|value| {
-            value.get("runtime").and_then(|runtime| {
-                (runtime.get("state").and_then(Value::as_str) == Some("ready")
-                    && runtime.get("reachable").and_then(Value::as_bool) == Some(true))
-                .then_some(true)
-            })
-        })
-        .unwrap_or(false)
-}
-
+/// `terminalSetting`: no terminal on a host without a desktop (an SSH session, or Linux without
+/// a display), whatever the strategy says; else `terminal.open`, else the detected terminal.
 pub(crate) fn terminal_setting(ctx: &Ctx) -> Option<String> {
+    if !has_desktop(ctx) {
+        return None;
+    }
     let open = load_strategy(&ctx.pacer_home).ok().and_then(|strategy| {
         strategy
             .pointer("/terminal/open")
@@ -189,12 +147,7 @@ pub(crate) fn terminal_setting(ctx: &Ctx) -> Option<String> {
     detect_terminal(ctx)
 }
 
-pub async fn session_info(
-    ctx: &Ctx,
-    id: &str,
-    orca_live: Option<bool>,
-    include_targets: bool,
-) -> Result<Value, CoreError> {
+pub async fn session_info(ctx: &Ctx, id: &str, include_targets: bool) -> Result<Value, CoreError> {
     if !valid_task_id(id) {
         return Err(CoreError::new(
             Code::InvalidInput,
@@ -230,23 +183,6 @@ pub async fn session_info(
         "targets": <Vec<&str>>::new(),
         "attach": {"cli": attach_cli, "ws": format!("/v2/tasks/{id}/session")},
     });
-    let worker = load_orca_workers(ctx)
-        .into_iter()
-        .find(|w| w.get("taskId").and_then(Value::as_str) == Some(id));
-    let backend = task
-        .pointer("/result/backend")
-        .or_else(|| task.get("backend"))
-        .and_then(Value::as_str);
-    if worker.is_some() || backend == Some("orca") {
-        info["host"] = json!("orca");
-        if worker.as_ref().and_then(|w| w.get("terminal")).is_some() {
-            info["live"] = json!(orca_live.unwrap_or(false));
-        }
-        if info["live"].as_bool() == Some(true) {
-            info["targets"] = json!(["orca"]);
-        }
-        return Ok(info);
-    }
     let Some(dir) = session_directory(ctx, id)? else {
         return Ok(info);
     };
@@ -313,13 +249,10 @@ pub async fn session_info(
     if info["live"].as_bool() == Some(true) {
         targets.insert(0, "app");
     }
-    if orca_ready(ctx).await {
-        targets.push("orca");
-    }
     if terminal_setting(ctx).is_some() {
         targets.push("terminal");
     }
-    if ctx.env.contains_key("TMUX") {
+    if ctx.env.contains_key("TMUX") && on_path(ctx, "tmux") {
         targets.push("tmux");
     }
     info["targets"] = json!(targets);
