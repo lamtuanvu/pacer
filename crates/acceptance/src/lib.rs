@@ -15,6 +15,7 @@ mod lifecycle;
 mod rpc;
 mod sandbox;
 mod stub;
+pub mod stubs;
 
 pub use http::{HttpReply, SseReader};
 pub use rpc::Rpc;

@@ -1,0 +1,18 @@
+[package]
+name = "pacer-agents"
+version = "0.0.0"
+description = "Agent drivers: pacer as a protocol client of each harness (Claude stream-json control protocol; Codex app-server and ACP follow)."
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pacer-exec = { path = "../exec" }
+pacer-hooks = { path = "../hooks" }
+serde.workspace = true
+serde_json.workspace = true
+uuid = { version = "1", features = ["v4"] }
+
+[lints]
+workspace = true

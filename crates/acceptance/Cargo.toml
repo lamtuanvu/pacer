@@ -8,14 +8,17 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-# Fault-injection seams (`Sandbox::seam`). Never part of a release build.
-test-seams = []
+# Fault-injection seams (`Sandbox::seam`) and the attempt wrapper stand-in that
+# carries the protocol drivers. Never part of a release build.
+test-seams = ["dep:pacer-exec", "dep:pacer-agents"]
 
 [dependencies]
 serde_json.workspace = true
 pacer-foundation = { path = "../foundation" }
 tempfile = "3"
 nix = { version = "0.31", features = ["signal", "fs"] }
+pacer-exec = { path = "../exec", optional = true }
+pacer-agents = { path = "../agents", optional = true }
 
 [dev-dependencies]
 # Builds a tasks.db as a TypeScript release leaves it (F1).
@@ -31,3 +34,14 @@ path = "src/bin/fake_core.rs"
 [[bin]]
 name = "pacer-stub-agent"
 path = "src/bin/stub_agent.rs"
+
+[[bin]]
+name = "pacer-stub-claude"
+path = "src/bin/stub_claude.rs"
+
+# `pacer _attempt` / `_attempt-exec` with the protocol drivers registered, so
+# driver scenarios run the real wrapper without the whole CLI.
+[[bin]]
+name = "pacer-attempt-drivers"
+path = "src/bin/attempt_drivers.rs"
+required-features = ["test-seams"]

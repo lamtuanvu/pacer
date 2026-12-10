@@ -1456,6 +1456,8 @@ name = "pacer-acceptance"
 version = "0.0.0"
 dependencies = [
  "nix 0.31.3",
+ "pacer-agents",
+ "pacer-exec",
  "pacer-foundation",
  "pacer-store",
  "serde_json",
@@ -1489,6 +1491,17 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "pacer-agents"
+version = "0.0.0"
+dependencies = [
+ "pacer-exec",
+ "pacer-hooks",
+ "serde",
+ "serde_json",
  "uuid",
 ]
 
