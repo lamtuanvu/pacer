@@ -170,10 +170,12 @@ export function assertRunGrantTarget(ctx: Ctx, grant: RunGrant, name: string, pa
     if (!runInGrant(ctx, grant, runId)) throw new CoreError("not_allowed", "Operation is outside this run grant");
     const step = typeof p.step === "string" ? p.step : typeof p.step_id === "string" ? p.step_id : undefined;
     if (typeof step !== "string" || !step) throw new CoreError("invalid_input", "Step id is required");
-    // Skipping a `review: person` branch would choose for the person, whether it is parked for review or still running.
+    // A failed or held branch of a `review: person` step (a variant the person rejected, say) is the person's to resolve
+    // (P3-R33): the orchestrator neither dismisses nor skips it. Without a branch the engine picks the open one, so every
+    // row of the step counts then.
     if (name === "step.skip") {
       const branch = typeof p.branch === "string" ? p.branch : undefined;
-      const rows = stepsOfRun(ctx, runId).filter(r => r.stepId === step && r.branch === branch && r.taskId);
+      const rows = stepsOfRun(ctx, runId).filter(r => r.stepId === step && (branch === undefined || r.branch === branch) && r.taskId);
       if (rows.some(r => personReviewedStep(ctx, r.taskId!))) throw new CoreError("not_allowed", PERSON_REVIEW_REFUSAL);
     }
     return;
@@ -208,8 +210,8 @@ export function assertRunGrantTarget(ctx: Ctx, grant: RunGrant, name: string, pa
       throw new CoreError("not_allowed", "PACER_ROLE=orchestrator: send_back only continues a step task of this run that waits for review");
     }
     if (!mine) throw new CoreError("not_allowed", "Operation is outside this run grant");
-    // Choosing a design variant, say: the step's work is the person's to accept or reject (P3-R33). Stopping it before it
-    // parks for the person would reject it for them.
+    // Choosing a design variant, say: the step's work is the person's to accept or reject (P3-R33). Stopping its task,
+    // running or parked, would reject it for them.
     if (personReviewedStep(ctx, id)) throw new CoreError("not_allowed", PERSON_REVIEW_REFUSAL);
     return;
   }
