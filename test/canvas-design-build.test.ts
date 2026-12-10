@@ -3,6 +3,7 @@
 import { mkdirSync, readFileSync, realpathSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { readActivity } from "../src/activity/log";
 import * as toolCall from "../src/plugins/tool-call";
 import { callOp, type OpDeps } from "../src/api/ops";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
@@ -370,8 +371,10 @@ test("C6/M2: a note whose branch cannot be removed is kept for the next start; a
     const old = new Date(Date.now() - SEED_NOTE_MAX_AGE_MS - 60_000);
     utimesSync(join(notes, "run_eeeeeeeeee.json"), old, old);
     const errors = spyOn(console, "error").mockImplementation(() => {});
-    try { await build(ctx, id, {}); expect(errors.mock.calls.flat().join("\n")).toContain("dropped run seed note run_eeeeeeeeee.json"); } finally { errors.mockRestore(); }
+    try { await build(ctx, id, {}); expect(errors.mock.calls.flat().join("\n")).toContain("dropped run seed note run_eeeeeeeeee.json"); expect(errors.mock.calls.flat().join("\n")).not.toContain("malformed"); } finally { errors.mockRestore(); }
     expect(readdirSync(notes)).toEqual(["run_bbbbbbbbbb.json"]);
+    // B2: the malformed note is reported through the activity log, not the console.
+    expect(readActivity(ctx, { kinds: ["config"] }).entries.some(e => e.level === "warn" && e.text.includes("malformed run seed note run_cccccccccc.json"))).toBe(true);
   } finally { await shutdownPlugins(ctx); }
 });
 

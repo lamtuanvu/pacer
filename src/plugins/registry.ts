@@ -1861,7 +1861,9 @@ export class PluginRegistry {
       apply(e, refusal, this.offByDefault(b.manifest.id) ? cfg.installed[b.manifest.id] ?? null : null);
     }
     const root = join(ctx.pacerHome, "plugins");
-    const folders = existsSync(root) ? readdirSync(root).filter(f => statSync(join(root, f)).isDirectory()) : [];
+    // An entry that can't be stat'ed (a dangling symlink, say) is skipped, not allowed to end discovery for every plugin.
+    const isDir = (f: string) => { try { return statSync(join(root, f)).isDirectory(); } catch { return false; } };
+    const folders = existsSync(root) ? readdirSync(root).filter(isDir) : [];
     for (const id of this.refusedShadows) if (!folders.includes(id)) this.refusedShadows.delete(id);
     for (const folder of folders) {
       const dir = join(root, folder);
@@ -1874,7 +1876,11 @@ export class PluginRegistry {
         }
         continue;
       }
-      const read = readManifestFile(join(dir, "pacer-plugin.json"));
+      // A manifest whose check throws (one nested past what the recursive check can walk, say) refuses that plugin
+      // only: the rest of the folders are still discovered.
+      let read: ReturnType<typeof readManifestFile>;
+      try { read = readManifestFile(join(dir, "pacer-plugin.json")); }
+      catch (e) { read = { ok: false, error: `manifest cannot be read: ${e instanceof Error ? e.message : String(e)}` }; }
       if (!read.ok) { apply(this.entry(folder, null, false, dir), read.error, null); continue; }
       const m = read.manifest;
       let refusal: string | null = null;
