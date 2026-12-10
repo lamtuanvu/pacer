@@ -336,10 +336,18 @@ fn create_with_record(file: &PathBuf, record: &[u8]) -> io::Result<()> {
     }
 }
 
+/// `link(2)` refused because the filesystem has no hard links: EPERM (1 everywhere) or ENOTSUP,
+/// which is 45 on macOS and 95 on Linux (where it equals EOPNOTSUPP). std maps ENOTSUP to
+/// `Unsupported` and EPERM to `PermissionDenied` on both, so the raw numbers only back that up.
 fn no_hard_links(e: &io::Error) -> bool {
+    #[cfg(target_os = "macos")]
+    const ENOTSUP: i32 = 45;
+    #[cfg(not(target_os = "macos"))]
+    const ENOTSUP: i32 = 95;
+    const EPERM: i32 = 1;
     e.kind() == io::ErrorKind::Unsupported
         || e.kind() == io::ErrorKind::PermissionDenied
-        || matches!(e.raw_os_error(), Some(1 | 45 | 95))
+        || matches!(e.raw_os_error(), Some(EPERM | ENOTSUP))
 }
 
 fn create_in_place(file: &PathBuf, record: &[u8]) -> io::Result<()> {
@@ -363,7 +371,21 @@ fn create_in_place(file: &PathBuf, record: &[u8]) -> io::Result<()> {
 /// Best effort: removes temp files of the naming pattern above that a crashed process left
 /// behind, once they are over an hour old.
 fn sweep_temps(file: &std::path::Path) {
+    use std::{collections::HashMap, sync::Mutex};
+    static LAST: Mutex<Option<HashMap<PathBuf, Instant>>> = Mutex::new(None);
     let Some(dir) = file.parent() else { return };
+    // At most once a minute per directory in this process.
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        let map = last.get_or_insert_with(HashMap::new);
+        if map
+            .get(dir)
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(60))
+        {
+            return;
+        }
+        map.insert(dir.to_path_buf(), Instant::now());
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };

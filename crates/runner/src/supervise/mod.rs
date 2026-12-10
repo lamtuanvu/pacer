@@ -110,7 +110,6 @@ impl AttemptRunner {
         for task in running.iter().chain(gaps.iter()) {
             self.task(ctx, task, startup, &mut report);
         }
-        self.sweep_leases(ctx, &mut state);
         // Leases of an earlier service life whose attempts are gone expire by process identity.
         let _ = pacer_admission::reconcile(&home);
         if startup || self.sweep_due() {
@@ -128,42 +127,6 @@ impl AttemptRunner {
             report.swept = swept.dirs + swept.sockets;
         }
         report
-    }
-
-    /// A task that is over and whose wrapper is gone holds no slot: a release that failed in the
-    /// tracker (busy store, refusal) is made good here, with a log line.
-    fn sweep_leases(&self, ctx: &Ctx, state: &mut AdmissionState) {
-        let Ok(ids) = pacer_admission::task_lease_ids(&ctx.pacer_home) else {
-            return;
-        };
-        for id in ids {
-            if self.inner().is_active(&id) {
-                continue;
-            }
-            let Ok(Some(task)) = state.read(&id) else {
-                continue;
-            };
-            let over = matches!(
-                task["state"].as_str(),
-                Some("done" | "partial" | "failed" | "limit" | "stopped")
-            );
-            let wrapper = task["run"]["pid"]
-                .as_u64()
-                .zip(task["run"]["dir"].as_str())
-                .is_some_and(|(pid, dir)| {
-                    pacer_exec::procs::wrapper_alive(pid as i32, std::path::Path::new(dir))
-                });
-            if over
-                && !wrapper
-                && let Ok(n) = pacer_admission::release_task_leases(&ctx.pacer_home, &id)
-                && n > 0
-            {
-                eprintln!(
-                    "pacer: freed {n} lease(s) left by task {id} ({})",
-                    task["state"]
-                );
-            }
-        }
     }
 
     fn sweep_due(&self) -> bool {

@@ -245,8 +245,9 @@ impl Launcher for AttemptRunner {
 const RELEASE_TRIES: u32 = 5;
 
 /// Frees `lease`, retrying with a growing pause (1, 2, 3 and 4 s) when the admission store is
-/// busy or refuses. The last error is logged with the task and the lease, never dropped; the
-/// supervise pass frees a lease that is still left after a terminal task (`sweep_leases`).
+/// busy or refuses. The last error is logged with the task and the lease, never dropped. A lease
+/// that still fails stays held until admission's own liveness rule (the holder process is gone)
+/// or a restart frees it: R46 keeps the lease of an unverified stop, so nothing here guesses.
 pub(crate) fn release(ctx: &Ctx, lease: &WorkLease, task: &str) {
     let mut last = String::new();
     for attempt in 1..=RELEASE_TRIES {

@@ -416,26 +416,29 @@ fn l1_a_failed_lease_release_is_retried() {
     quiet(&sb);
 }
 
-/// Every try fails (more injected failures than tries): the error is logged with the task and
-/// the lease, and the supervise pass frees the lease of the finished task.
+/// Every try fails (more injected failures than tries): the final error is logged with the task
+/// and the lease, and the lease stays held. Its holder is this live service, so admission's
+/// liveness rule does not free it; only a restart (or the holder's end) does.
 #[test]
-fn l2_a_lease_left_by_a_finished_task_is_freed_by_the_sweep_and_the_error_is_logged() {
+fn l2_a_lease_that_cannot_be_released_is_logged_and_stays_held() {
     let sb = setup(&[("PACER_TEST_FINISH_FAILS", "5")]);
     let log = claude(&sb, &Scenario::default());
     let service = sb.serve();
     let id = delegate(&sb, &service, "write a note");
     let t = settled(&sb, &service, &id);
     assert_eq!(t["state"], "done", "{t}");
-    no_lease(&sb);
-    let logs = service_logs(&sb);
+    let logged = |s: &str| s.contains("failed after 5 tries: injected release failure");
     assert!(
-        logs.contains("failed after 5 tries: injected release failure")
-            && logs.contains(&format!("of task {id}")),
-        "the release failure was not logged: {logs}"
+        sb.wait_until(WAIT, || logged(&service_logs(&sb))),
+        "the release failure was not logged: {}",
+        service_logs(&sb)
     );
-    assert!(
-        logs.contains(&format!("left by task {id}")),
-        "the sweep did not say it freed the lease: {logs}"
+    let logs = service_logs(&sb);
+    assert!(logs.contains(&format!("of task {id}")), "{logs}");
+    assert_eq!(
+        pacer_admission::lease_count(&sb.pacer_home()).unwrap(),
+        1,
+        "the lease must stay: {logs}"
     );
     assert_eq!(starts(&log), 1, "{t}");
     drop(service);
