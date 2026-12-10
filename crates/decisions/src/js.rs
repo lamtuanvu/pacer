@@ -12,7 +12,7 @@ impl Text {
     pub fn slice(&self, max: usize) -> Self {
         Self(self.0[..self.0.len().min(max)].to_vec())
     }
-    pub(crate) fn clip(&self, max: usize) -> Self {
+    pub fn clip(&self, max: usize) -> Self {
         if self.0.len() <= max {
             self.clone()
         } else {
