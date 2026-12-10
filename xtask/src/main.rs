@@ -24,11 +24,25 @@ fn run() -> Result<(), Box<dyn Error>> {
             _ => Err("usage: cargo xtask gen [--check]".into()),
         };
     }
+    if args.first().map(String::as_str) == Some("ts-types") {
+        let usage = "usage: cargo xtask ts-types --out <file> [--check]";
+        let (mut out, mut check) = (None, false);
+        let mut rest = args.iter().skip(1);
+        while let Some(arg) = rest.next() {
+            match arg.as_str() {
+                "--check" => check = true,
+                "--out" => out = rest.next().map(|p| root.join(p)),
+                _ => return Err(usage.into()),
+            }
+        }
+        let out = out.ok_or(usage)?;
+        return xtask::ts_types::run(root, &out, check).map_err(Into::into);
+    }
     let policy = deps::Policy::from_toml(&fs::read_to_string(root.join("xtask/crates.toml"))?)?;
     let check = match args.as_slice() {
         [command] if command == "loc" || command == "deps" => false,
         [command, flag] if command == "loc" && flag == "--check" => true,
-        _ => return Err("usage: cargo xtask gen [--check] | loc [--check] | deps".into()),
+        _ => return Err("usage: cargo xtask gen [--check] | ts-types --out <file> [--check] | loc [--check] | deps".into()),
     };
     let metadata = deps::metadata(root)?;
     if args[0] == "deps" {

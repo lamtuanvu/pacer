@@ -267,7 +267,8 @@ if (import.meta.main) {
   const outputs = [
     ["protocol.md", renderProtocolDoc(3)],
     ["protocol-v2.md", renderProtocolDoc(2)],
-    ["protocol.schema.json", JSON.stringify(clientProtocolSchema(), null, 2) + "\n"],
+    // docs/protocol.schema.json is derived from the op catalog by `cargo xtask gen`; test/protocol-schema.test.ts
+    // keeps the zod registry in step with it until P2 removes the zod op schemas.
   ] as const;
   for (const [file, doc] of outputs) {
     const path = join(import.meta.dir, "..", "docs", file);
