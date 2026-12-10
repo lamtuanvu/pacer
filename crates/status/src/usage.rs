@@ -276,6 +276,7 @@ impl NativeUsage {
             }
             let _ = this;
         };
+        let mut transient = false;
         let raced = tokio::time::timeout(
             Duration::from_secs(10),
             self.base(&ctx, &cfg, account.as_ref(), mode.refresh, mode.read_only),
@@ -317,12 +318,17 @@ impl NativeUsage {
             }
             Ok(Err(error)) => {
                 let code = code_name(&error.code);
+                // B1: a missing link (`unavailable`) is transient. It is shown, but never
+                // memoized, never recorded as an auth fact and never saved.
+                transient = matches!(error.code, Code::Unavailable);
                 let reading = json!({
                     "windows": [], "capturedAt": null, "stale": false,
                     "error": format!("CoreError: {}", error.message),
                     "errorCode": code,
                 });
-                record(self, &reading);
+                if !transient {
+                    record(self, &reading);
+                }
                 match last_good.as_ref().filter(|good| has_windows(good)) {
                     Some(good) => merge_last_good(good, &reading["error"], Some(code), None),
                     None => reading,
@@ -351,9 +357,17 @@ impl NativeUsage {
         {
             let mut sources = self.inner.sources.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(entry) = sources.get_mut(&key) {
-                entry.value = Some(value.clone());
+                if !transient {
+                    entry.value = Some(value.clone());
+                } else {
+                    // Forget the attempt so the next read asks again at once.
+                    entry.at = f64::NEG_INFINITY;
+                }
                 entry.pending = None;
             }
+        }
+        if transient {
+            return value;
         }
         if let (Some(account), Some(scope)) = (&account, &scope) {
             if let Some(identity) = scope.get("identity").and_then(Value::as_str) {
