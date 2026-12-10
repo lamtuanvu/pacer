@@ -355,3 +355,19 @@ test("C6: a branch seeded by a start that died before its run was stored is take
     expect(readdirSync(join(ctx.pacerHome, "run-seeds"))).toEqual([]);
   } finally { await shutdownPlugins(ctx); }
 });
+
+test("C6/M2: a note whose branch cannot be removed is kept for the next start; a malformed note is removed", async () => {
+  const { ctx, id } = await world();
+  try {
+    const notes = join(ctx.pacerHome, "run-seeds");
+    mkdirSync(notes, { recursive: true });
+    const dead = Bun.spawnSync(["true"]).pid;
+    // The repository is gone (an unmounted volume, say): the branch cannot be confirmed gone, so the note stays.
+    writeFileSync(join(notes, "run_bbbbbbbbbb.json"), JSON.stringify({ repo: join(realpathSync(tmpDir()), "gone"), pid: dead }));
+    writeFileSync(join(notes, "run_cccccccccc.json"), "{not json");
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try { await build(ctx, id, {}); } finally { errors.mockRestore(); }
+    expect(readdirSync(notes)).toEqual(["run_bbbbbbbbbb.json"]);
+  } finally { await shutdownPlugins(ctx); }
+});
+

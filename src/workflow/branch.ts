@@ -172,14 +172,20 @@ export async function createSeededBranch(ctx: Ctx, repo: string, branch: string,
   }
 }
 
-/** Removes a seeded branch whose run was never stored. */
-export async function dropSeededBranch(ctx: Ctx, repo: string, branch: string): Promise<void> {
-  try { const top = await resolveRepoTop(ctx, repo); await ctx.run(["git", "-C", top, "update-ref", "-d", `refs/heads/${branch}`], 10_000, { env: gitQuietEnv(ctx) }); } catch { /* nothing to remove */ }
+/** Removes a seeded branch whose run was never stored. True when the branch is gone afterwards (or never was). */
+export async function dropSeededBranch(ctx: Ctx, repo: string, branch: string): Promise<boolean> {
+  try {
+    const top = await resolveRepoTop(ctx, repo), env = gitQuietEnv(ctx);
+    await ctx.run(["git", "-C", top, "update-ref", "-d", `refs/heads/${branch}`], 10_000, { env });
+    const left = await ctx.run(["git", "-C", top, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`], 10_000, { env });
+    return left.code === 1;
+  } catch { return false; }
 }
 
 /**
  * A seeded branch is made before its run's row. So a crash in between cannot leave a branch no run owns, the start first leaves
  * a note in pacer's home (`run-seeds/<run id>.json`) and removes it once the row is written or the branch is taken back.
+ * Notes of starts that died are looked at by the next seeded start, not at service start-up.
  */
 const seedNotes = (ctx: Ctx) => join(ctx.pacerHome, "run-seeds");
 const seeding = new Set<string>();
@@ -200,10 +206,17 @@ export async function dropOrphanSeededBranches(ctx: Ctx, stored: (runId: string)
   for (const name of names) {
     const runId = name.endsWith(".json") ? name.slice(0, -5) : "";
     if (!/^run_[a-z2-7]{10}$/.test(runId) || seeding.has(runId)) continue;
-    let note: { repo?: unknown; pid?: unknown };
-    try { note = JSON.parse(readFileSync(join(seedNotes(ctx), name), "utf8")); } catch { continue; }
-    if (typeof note.pid === "number" && note.pid !== process.pid && alive(note.pid)) continue;
-    if (!stored(runId) && typeof note.repo === "string") await dropSeededBranch(ctx, note.repo, runBranchName(runId));
+    let note: { repo?: unknown; pid?: unknown } | null = null;
+    try { note = JSON.parse(readFileSync(join(seedNotes(ctx), name), "utf8")); } catch { /* malformed below */ }
+    if (!note || typeof note !== "object" || typeof note.repo !== "string" || typeof note.pid !== "number") {
+      // Not a note this code wrote: it names no branch to take back, so it goes (said once, as it is removed).
+      console.error(`pacer: removed a malformed run seed note ${name}`);
+      seedingDone(ctx, runId);
+      continue;
+    }
+    if (note.pid !== process.pid && alive(note.pid)) continue;
+    // A branch that could not be removed (its repository is on a volume that is not mounted, say) keeps its note for the next start.
+    if (!stored(runId) && !(await dropSeededBranch(ctx, note.repo, runBranchName(runId)))) continue;
     seedingDone(ctx, runId);
   }
 }
