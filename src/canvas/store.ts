@@ -73,6 +73,8 @@ export function canvasDatabase(ctx: Ctx): Database {
         project_id TEXT NOT NULL, root TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(project_id, root));
       CREATE TABLE IF NOT EXISTS canvas_approvals(
         project_id TEXT NOT NULL, board TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project_id, board));
+      CREATE TABLE IF NOT EXISTS canvas_builds(
+        project_id TEXT NOT NULL, board TEXT NOT NULL, run_id TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project_id, board));
       CREATE TABLE IF NOT EXISTS canvas_view_index(
         project_id TEXT NOT NULL, view TEXT NOT NULL, files TEXT NOT NULL, PRIMARY KEY(project_id, view));
       -- Phase 4: the run a canvas kind started for a project (canvas.kind.start), known before any of its steps touches the project.
@@ -263,6 +265,20 @@ export function clearApproval(ctx: Ctx, projectId: string, board: string): void 
 export function listApprovals(ctx: Ctx, projectId: string): Map<string, string> {
   return new Map(canvasDatabase(ctx).query<{ board: string; hash: string }, [string]>(
     "SELECT board, hash FROM canvas_approvals WHERE project_id = ?").all(projectId).map(r => [r.board, r.hash]));
+}
+
+/** The latest build run started for a board (base view), and the content it was started for. */
+export interface BuildRow { board: string; runId: string; hash: string; at: number }
+export function recordBuild(ctx: Ctx, projectId: string, board: string, runId: string, hash: string): void {
+  canvasDatabase(ctx).query(
+    `INSERT INTO canvas_builds(project_id, board, run_id, hash, at) VALUES(?,?,?,?,?)
+     ON CONFLICT(project_id, board) DO UPDATE SET run_id = excluded.run_id, hash = excluded.hash, at = excluded.at`,
+  ).run(projectId, board, runId, hash, Date.now());
+}
+export function listBuilds(ctx: Ctx, projectId: string): BuildRow[] {
+  return canvasDatabase(ctx).query<{ board: string; run_id: string; hash: string; at: number }, [string]>(
+    "SELECT board, run_id, hash, at FROM canvas_builds WHERE project_id = ? ORDER BY board").all(projectId)
+    .map(r => ({ board: r.board, runId: r.run_id, hash: r.hash, at: r.at }));
 }
 
 /** Remembers a view's last good canvas.json (written only when it changes), so a malformed or missing

@@ -1,6 +1,6 @@
 // Starting a build from approved boards (phase 5, Task 4): person only, the service's approvals decide, the kind's own handoff tool
 // is called, and the run's brief carries repository-relative paths and the check command. The core names no kind.
-import { mkdirSync, readFileSync, realpathSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { readActivity } from "../src/activity/log";
@@ -26,7 +26,7 @@ import { gitInfo } from "../src/core/git";
 import { createTaskWorktree, resolveWorktreeBase } from "../src/supervisor/worktree";
 import { listTasks, updateTask } from "../src/tasks/store";
 import { registerWork } from "../src/dispatch/work";
-import { callPluginTool } from "../src/plugins/tool-call";
+import { callPluginTool, runPluginCommand } from "../src/plugins/tool-call";
 import { storedVerify } from "../src/canvas/findings";
 import { projectState } from "../src/canvas/scan";
 import { fakeBrowser } from "./fixtures/fake-browser";
@@ -139,7 +139,7 @@ test("an approved board is handed off and a run starts with repository-relative 
     expect(run.brief).toContain("design/handoff/home.accept.json");
     expect(run.brief).toContain(`pacer x pacer-design verify --project ${id} --board home --url http://127.0.0.1:<port>/`);
     expect(run.brief).toContain("needs the planner or the person");
-    expect(run.brief).toContain(`writes it there (\`pacer x pacer-design handoff --project ${id} --boards home\`), then runs the check.`);
+    expect(run.brief).toContain("adds `--run <this run's id>`, so it reads the run's worktree and never their own checkout.");
     expect(run.brief).not.toContain(folder);
     expect(run.brief).not.toContain(ctx.home);
     expect(run.brief.length).toBeLessThanOrEqual(8000);
@@ -147,6 +147,18 @@ test("an approved board is handed off and a run starts with repository-relative 
   } finally { await shutdownPlugins(ctx); }
 });
 const dirOf = (folder: string) => folder.replace(/\/design$/, "");
+
+test("a started build is listed on the project for the person, so the canvas shows it instead of offering Build this again", async () => {
+  const { ctx, id } = await world();
+  try {
+    expect((await callOp(ctx, "canvas.project.get", { id }, HUMAN) as any).builds).toEqual([]);
+    const out = await build(ctx, id, {}) as any;
+    const got = await callOp(ctx, "canvas.project.get", { id }, HUMAN) as any;
+    expect(got.builds).toEqual([{ board: "home", runId: out.run.id, hash: sha(HTML), at: expect.any(Number), workflow: "pacer-dev/feature", status: getRun(ctx, out.run.id)!.status }]);
+    // An agent reads runs through the run operations.
+    expect((await callOp(ctx, "canvas.project.get", { id }, { participant: "claude-code" }) as any).builds).toEqual([]);
+  } finally { await shutdownPlugins(ctx); }
+});
 
 test("the core names no kind: the handoff tool comes from the contribution", () => {
   for (const file of ["src/canvas/build.ts", "src/canvas/kinds.ts"]) expect(readFileSync(file, "utf8").replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "")).not.toMatch(/pacer-design|"handoff"|"design"/);
@@ -232,21 +244,77 @@ test("C6: two submits at the same time start one run, not two", async () => {
   } finally { await shutdownPlugins(ctx); }
 }, 120_000);
 
-test("a build is refused while the approved boards or the project folder have uncommitted changes, and nothing is written or started", async () => {
-  for (const [what, change, path] of [
-    ["changed board", (folder: string) => writeFileSync(join(folder, "boards", "other.html"), "<p>edited</p>"), "design/boards/other.html"],
-    ["new file", (folder: string) => writeFileSync(join(folder, "notes.md"), "draft"), "design/notes.md"],
-  ] as const) {
-    const { ctx, id, folder, repo } = await world();
-    try {
-      change(folder);
-      const refused = await code(build(ctx, id, {}));
-      expect(refused, what).toMatchObject({ code: "conflict", message: expect.stringContaining(`commit the design first: ${path}`) });
-      expect(existsSync(join(folder, "handoff")), what).toBe(false);
-      expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length, what).toBe(0);
-      expect(gitOut(repo, "branch", "--list", "pacer/*"), what).toBe("");
-    } finally { await shutdownPlugins(ctx); }
-  }
+test("uncommitted design changes go onto the run branch without a commit: the person's checkout, index and branch stay as they are", async () => {
+  const { ctx, id, folder, repo } = await world();
+  try {
+    writeFileSync(join(folder, "boards", "other.html"), "<p>edited</p>");
+    writeFileSync(join(folder, "notes.md"), "draft");
+    mkdirSync(join(folder, "notes"), { recursive: true });
+    writeFileSync(join(folder, "notes", "copy.txt"), "Sign up");
+    writeFileSync(join(repo, "outside.txt"), "not the design");
+    writeFileSync(join(repo, ".gitignore"), "design/*.log\n");
+    writeFileSync(join(folder, "debug.log"), "ignored");
+    const statusBefore = gitOut(repo, "status", "--porcelain");
+    const out = await build(ctx, id, {}) as any;
+    const branch = getRun(ctx, out.run.id)!.branch!;
+    expect(gitOut(repo, "show", `${branch}:design/boards/other.html`)).toBe("<p>edited</p>");
+    expect(gitOut(repo, "show", `${branch}:design/notes.md`)).toBe("draft");
+    expect(gitOut(repo, "show", `${branch}:design/notes/copy.txt`)).toBe("Sign up");
+    expect(gitOut(repo, "show", `${branch}:design/boards/home.html`)).toBe(HTML);
+    const changed = gitOut(repo, "diff", "--name-only", "main", branch).split("\n").sort();
+    expect(changed).toEqual(["design/boards/other.html", "design/handoff/home.accept.json", "design/handoff/home.md", "design/notes.md", "design/notes/copy.txt"]);
+    expect(gitOut(repo, "status", "--porcelain")).toBe(statusBefore);
+    expect(gitOut(repo, "rev-list", "--count", "main")).toBe("1");
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("a design that changes while the handoff runs is refused: the run never gets content other than what was handed off", async () => {
+  const { ctx, id, folder, repo } = await world();
+  const spy = spyOn(toolCall, "callPluginTool").mockImplementation(async () => {
+    writeFileSync(join(folder, "boards", "other.html"), "<p>changed meanwhile</p>");
+    return { content: [{ type: "text", text: result() }], isError: false };
+  });
+  try {
+    expect(await code(build(ctx, id, {}))).toMatchObject({ code: "conflict", message: expect.stringContaining("the design changed while the build was starting") });
+    expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length).toBe(0);
+    expect(gitOut(repo, "branch", "--list", "pacer/*")).toBe("");
+  } finally { spy.mockRestore(); await shutdownPlugins(ctx); }
+});
+
+test("a file name git would unquote, or a link, never brings in a file from outside the project folder", async () => {
+  const { ctx, id, folder, repo } = await world({ atRoot: true });
+  const outside = join(dirname(repo), "outside.txt");
+  try {
+    writeFileSync(outside, "SECRET outside the repository");
+    // `git hash-object --stdin-paths` would read this name as "../outside.txt".
+    writeFileSync(join(folder, '"..\\057outside.txt"'), "only a strangely named file");
+    symlinkSync(outside, join(folder, "link.txt"));
+    const branch = getRun(ctx, ((await build(ctx, id, {})) as any).run.id)!.branch!;
+    // No blob on the branch holds the outside file's text (git grep exits 1 when nothing matches).
+    expect(Bun.spawnSync(["git", "grep", "-l", "SECRET", branch], { cwd: repo }).exitCode).toBe(1);
+    expect(gitOut(repo, "show", `${branch}:"..\\057outside.txt"`)).toBe("only a strangely named file");
+    expect(gitOut(repo, "ls-tree", branch, "link.txt")).toMatch(/^120000 /);
+  } finally { rmSync(outside, { force: true }); await shutdownPlugins(ctx); }
+});
+
+test("a board file deleted on disk is deleted on the run branch", async () => {
+  const { ctx, id, folder, repo } = await world();
+  try {
+    rmSync(join(folder, "boards", "other.html"));
+    const branch = getRun(ctx, ((await build(ctx, id, {})) as any).run.id)!.branch!;
+    expect(gitOut(repo, "ls-tree", "-r", "--name-only", branch, "design/boards")).toBe("design/boards/home.html");
+    expect(gitOut(repo, "ls-files", "design/boards")).toContain("design/boards/other.html");
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("an approved board edited after approval is not built: only approved, unchanged boards are handed off", async () => {
+  const { ctx, id, folder, repo } = await world();
+  try {
+    writeFileSync(join(folder, "boards", "home.html"), HTML + "<p>changed</p>");
+    expect(await code(build(ctx, id, {}))).toMatchObject({ code: "conflict", message: expect.stringContaining("not approved") });
+    expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length).toBe(0);
+    expect(gitOut(repo, "branch", "--list", "pacer/*")).toBe("");
+  } finally { await shutdownPlugins(ctx); }
 });
 
 test("an uncommitted earlier handoff in the person's folder does not block a build and is left as it was", async () => {
@@ -287,16 +355,70 @@ test("approve, build: the step's real worktree holds the handoff, and verify the
   } finally { await shutdownPlugins(ctx); }
 });
 
-test("the run's configured base must hold the design: a board committed only on the person's branch is refused with its path (N1)", async () => {
+/** A build whose first step has its real worktree, as a delegated step gets it. */
+async function builtStep(ctx: any, id: string, repo: string) {
+  const out = await build(ctx, id, {}) as any;
+  const step = listTasks(ctx).find(t => t.brief.repo === repo && t.brief.goal.includes("This step is build"))!;
+  const info = await gitInfo(ctx.run, repo);
+  if ("error" in info) throw Error(info.error);
+  const base = await resolveWorktreeBase(ctx, info.top, step.brief);
+  if ("error" in base) throw Error(base.error);
+  const wt = await createTaskWorktree(ctx, info, step.id, base.sha);
+  if ("error" in wt) throw Error(wt.error);
+  updateTask(ctx, step.id, t => { t.state = "running"; t.worktree = realpathSync(wt.path); });
+  return { run: out.run.id as string, step, workdir: realpathSync(wt.workdir) };
+}
+
+test("the person or a planner verifies a build in the run's worktree with --run, without touching their checkout", async () => {
+  const fake = fakeBrowser("ok", shown, { w: 1440, h: 900 });
+  const { ctx, id, folder, repo } = await world({ browser: fake.path });
+  try {
+    const { run, step } = await builtStep(ctx, id, repo);
+    const input = { project: id, board: "home", url: "http://127.0.0.1:5173/" };
+    // The person's checkout has no handoff: without --run, verify says so.
+    const plain = await callPluginTool(ctx, "pacer-design", "verify", input, { kind: "user" });
+    expect(plain.isError).toBe(true);
+    expect(plain.content[0]!.text).toContain("--run");
+    const done = await callPluginTool(ctx, "pacer-design", "verify", { ...input, run }, { kind: "user" });
+    expect(done.isError, done.content[0]!.text).toBe(false);
+    expect(storedVerify(ctx, id, "base", "home")).toMatchObject({ hash: sha(HTML), from: `task:${step.id}` });
+    // The command form takes the same flag.
+    const cmd = await runPluginCommand(ctx, "pacer-design", "verify", ["--project", id, "--board", "home", "--url", "http://127.0.0.1:5173/", "--run", run], undefined, { kind: "user" });
+    expect(cmd.exitCode, cmd.stderr).toBe(0);
+    const byView = await runPluginCommand(ctx, "pacer-design", "verify", ["--project", id, "--board", "home", "--url", "http://127.0.0.1:5173/", "--view", `task:${step.id}`], undefined, { kind: "user" });
+    expect(byView.exitCode, byView.stderr).toBe(0);
+    expect(existsSync(join(folder, "handoff"))).toBe(false);
+    expect(gitOut(repo, "status", "--porcelain")).toBe("");
+    // The run's worktree is another agent's: a person's call reads it and never writes there.
+    const wrote = await callPluginTool(ctx, "pacer-design", "handoff", { project: id, boards: ["home"], run }, { kind: "user" });
+    expect(wrote.isError).toBe(true);
+    expect(wrote.content[0]!.text).toMatch(/read.only|denied|not allowed/i);
+    // A run that has no worktree with the project yet, or an unknown one, is refused by name.
+    await expect(callPluginTool(ctx, "pacer-design", "verify", { ...input, run: "run_aaaaaaaaaa" }, { kind: "user" })).rejects.toThrow(/no run run_aaaaaaaaaa/);
+    await expect(callPluginTool(ctx, "pacer-design", "verify", { ...input, run: "../etc" }, { kind: "user" })).rejects.toThrow(/run id/);
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("an executor verifies in its own worktree: --run is refused for it", async () => {
+  const fake = fakeBrowser("ok", shown, { w: 1440, h: 900 });
+  const { ctx, id, repo } = await world({ browser: fake.path });
+  try {
+    const { run, step, workdir } = await builtStep(ctx, id, repo);
+    registerWork(ctx, step.id, { allowDelegation: true });
+    const caller = { kind: "executor" as const, taskId: step.id, workdir };
+    await expect(callPluginTool(ctx, "pacer-design", "verify", { project: id, board: "home", url: "http://127.0.0.1:5173/", run }, caller)).rejects.toThrow(/own worktree/);
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("a board committed only on the person's branch reaches a run seeded on the configured base (N1)", async () => {
   const { ctx, id, folder, repo } = await world({ strategy: "execution: {base_branch: main}\n" });
   try {
     git(repo, "checkout", "-q", "-b", "feature");
     writeFileSync(join(folder, "boards", "other.html"), "<p>only on feature</p>");
     git(repo, "commit", "-qam", "feature board");
-    const refused = await code(build(ctx, id, {}));
-    expect(refused).toMatchObject({ code: "conflict", message: expect.stringMatching(/base main does not have the design you approved: design\/boards\/other\.html$/) });
-    expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length).toBe(0);
-    expect(gitOut(repo, "branch", "--list", "pacer/*")).toBe("");
+    const run = getRun(ctx, ((await build(ctx, id, {})) as any).run.id)!;
+    expect(gitOut(repo, "rev-parse", `${run.branch}^`)).toBe(gitOut(repo, "rev-parse", "main"));
+    expect(gitOut(repo, "show", `${run.branch}:design/boards/other.html`)).toBe("<p>only on feature</p>");
   } finally { await shutdownPlugins(ctx); }
 });
 

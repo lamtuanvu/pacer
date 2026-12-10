@@ -157,6 +157,31 @@ test("a build that is refused says why, right under the button, and offers it ag
   expect(hasButton(root, /^Build this$/)).toBe(true);
 });
 
+test("once a build has started, Build this is gone and the tab shows the running build", async () => {
+  const { root } = await open(project());
+  await build(root);
+  await fire(button(root, /^Build this$/), "click");
+  expect(hasButton(root, /^Build this/)).toBe(false);
+  expect(text(root)).toContain("Build run");
+});
+
+test("a build run the service lists for the board shows as running after a reload, with no Build this", async () => {
+  const p = { ...project(), builds: [{ board: "sign-in-a", runId: "run_abcdefghij", hash: HASH, at: 1, workflow: "pacer-dev/feature", status: "waiting" }] };
+  const { root } = await open(p);
+  await build(root);
+  expect(hasButton(root, /^Build this/)).toBe(false);
+  expect(text(root)).toContain("Running");
+  expect(attr(must(all(root).find(n => n.tagName === "a" && text(n) === "Open run"), "run link"), "href")).toContain("run_abcdefghij");
+});
+
+test("a build run that ended without building shows how it ended and offers Build this again", async () => {
+  const p = { ...project(), builds: [{ board: "sign-in-a", runId: "run_abcdefghij", hash: HASH, at: 1, workflow: "pacer-dev/feature", status: "failed" }] };
+  const { root } = await open(p);
+  await build(root);
+  expect(text(root)).toContain("Failed");
+  expect(hasButton(root, /^Build this$/)).toBe(true);
+});
+
 // --- Handoff states -------------------------------------------------------------
 
 test("after a handoff the board says 'Handed off' in its header and the tab says what is missing", async () => {

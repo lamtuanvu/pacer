@@ -11,7 +11,7 @@ import {
   commandRunParams, mcpToolCallParams, pluginMcpName, SCHEMA_NAME_MAPS, SCHEMA_TEXT_KEYS, SCHEMA_VALUE_KEYS, TOOL_CALL_DEADLINE_MS,
   type CommandContribution, type McpToolContribution, type PluginCaller,
 } from "./tools-protocol";
-import { canvasResources } from "./canvas-grant";
+import { canvasResources, type ViewChoice } from "./canvas-grant";
 import { hostGrant } from "../canvas/host-grant";
 import { appendPluginLog } from "./host";
 import { callerTrees, withTrees } from "./tree-grant";
@@ -122,7 +122,7 @@ function assertParams<T>(schema: { safeParse(value: unknown): { success: true; d
  * one its input names (`project`, or `--project` of a command), else the recent ones. Its executor caller reaches only the
  * projects inside its own worktree, and no other folder of it.
  */
-async function callResources(ctx: Ctx, manifest: PluginManifest, caller: PluginCaller, project?: unknown, from?: unknown, boards?: readonly string[]): Promise<Granted> {
+async function callResources(ctx: Ctx, manifest: PluginManifest, caller: PluginCaller, project?: unknown, from?: unknown, boards?: readonly string[], choice: ViewChoice = {}): Promise<Granted> {
   const declared = (name: string) => manifest.capabilities.some(capability => capability.name === name);
   const task = caller.kind === "executor" ? readTask(ctx, caller.taskId) ?? undefined : undefined;
   const requests = caller.kind === "executor" ? callerTrees(ctx, caller, task) : [];
@@ -130,7 +130,7 @@ async function callResources(ctx: Ctx, manifest: PluginManifest, caller: PluginC
   if (declared("canvas.projects")) {
     // `callerTrees` above has already refused a task on another machine.
     const notes: string[] = [];
-    const resources = canvasResources(ctx, caller, task, project, notes, from);
+    const resources = canvasResources(ctx, caller, task, project, notes, from, choice);
     for (const note of notes) appendPluginLog(ctx, manifest.id, "canvas", note);
     // The project the call names also brings the service's reports and approvals of it (read only copies that end with the call).
     // `canvasResources` has already refused a project the caller may not reach, an executor's included.
@@ -175,10 +175,10 @@ export async function callPluginTool(ctx: Ctx, pluginId: string, name: string, i
   // The input goes to the plugin as sent. Checking it against the plugin's `inputSchema` is the plugin's work (ruling P3-R18):
   // the schema is its own text, a check would run it on the service's main thread, and no rule of pacer's rests on the answer.
   const params = assertParams(mcpToolCallParams, { name, input, caller });
-  const named = input !== null && typeof input === "object" ? input as { project?: unknown; from?: unknown } : {};
+  const named = input !== null && typeof input === "object" ? input as { project?: unknown; from?: unknown; run?: unknown; view?: unknown } : {};
   const named_ = input !== null && typeof input === "object" ? input as { board?: unknown; boards?: unknown } : {};
   const boards = Array.isArray(named_.boards) ? named_.boards.filter((b): b is string => typeof b === "string") : typeof named_.board === "string" ? [named_.board] : undefined;
-  const granted = await callResources(ctx, manifest, caller, named.project, named.from, boards);
+  const granted = await callResources(ctx, manifest, caller, named.project, named.from, boards, { run: named.run, view: named.view });
   try {
     return await call<ToolResult>(ctx, pluginId, "mcpTool.call", params, caller, granted.resources, options);
   } catch (error) {
@@ -196,7 +196,8 @@ export async function runPluginCommand(ctx: Ctx, pluginId: string, name: string,
   if (!commandsOf(manifest).some(candidate => candidate.name === name)) unknownName("command", pluginId, name, commandsOf(manifest));
   const params = assertParams(commandRunParams, { name, argv, ...(stdin === undefined ? {} : { stdin }), caller });
   const listed = flagOfArgv(argv, "boards") ?? flagOfArgv(argv, "board");
-  const granted = await callResources(ctx, manifest, caller, projectOfArgv(argv), flagOfArgv(argv, "from"), listed?.split(",").map(b => b.trim()).filter(Boolean));
+  const granted = await callResources(ctx, manifest, caller, projectOfArgv(argv), flagOfArgv(argv, "from"), listed?.split(",").map(b => b.trim()).filter(Boolean),
+    { run: flagOfArgv(argv, "run"), view: flagOfArgv(argv, "view") });
   try { return await call<CommandResult>(ctx, pluginId, "command.run", params, caller, granted.resources, options); }
   catch (error) {
     // An error the plugin sent is its own text: say whose, so `pacer x` does not print it as pacer's. pacer's own
