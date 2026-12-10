@@ -7,16 +7,17 @@ use std::sync::LazyLock;
 /// Controls, format characters (zero-width, bidi, soft hyphen, invisible operators, the BOM),
 /// line and paragraph separators and the whole tag block. The zero-width joiner stays so joined
 /// emoji keep their meaning.
-static STRIP: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"[[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\x{E0000}-\x{E007F}]--\x{200D}]").ok());
+// A pattern that fails to compile must stop the process, never fall back to weaker cleaning.
+#[allow(clippy::expect_used)]
+static STRIP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\x{E0000}-\x{E007F}]--\x{200D}]")
+        .expect("the strip class is a valid pattern")
+});
 
 /// The text cleaned of everything [`STRIP`] names, trimmed, and cut at a character boundary to at
 /// most `max` bytes; None when nothing is left.
 pub fn sanitize_text(raw: &str, max: usize) -> Option<String> {
-    let cleaned = match STRIP.as_ref() {
-        Some(strip) => strip.replace_all(raw, "").into_owned(),
-        None => raw.chars().filter(|c| !c.is_control()).collect(),
-    };
+    let cleaned = STRIP.replace_all(raw, "").into_owned();
     let mut text = js_trim(&cleaned).to_owned();
     while text.len() > max {
         text.pop();

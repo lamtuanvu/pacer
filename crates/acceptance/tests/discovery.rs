@@ -308,7 +308,7 @@ mod radio {
 #[test]
 fn d1_discovery_off_binds_no_udp_socket() {
     let mut sb = off();
-    // The radio loop runs, but the home says off (and a fresh home says off too).
+    // The radio loop runs, but the home says off.
     sb.set_env("PACER_DISCOVERY", "on");
     write_state(&sb, &state(false, json!({}), json!({})));
     let service = sb.serve();
@@ -331,14 +331,29 @@ fn d1_discovery_off_binds_no_udp_socket() {
     assert!(!sb.marker_present());
 }
 
-/// D1b: a fresh home has discovery off and the service writes nothing about it.
+/// Whether the service has any UDP socket on the mDNS port (None when lsof is not installed).
+fn binds_mdns(service: &Service) -> Option<bool> {
+    let lsof = ["/usr/sbin/lsof", "/usr/bin/lsof"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())?;
+    let out = std::process::Command::new(lsof)
+        .args(["-nP", "-a", "-p", &service.pid.to_string(), "-i", "UDP"])
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    Some(String::from_utf8_lossy(&out.stdout).contains(":5353"))
+}
+
+/// D1b: a fresh home has discovery on (ADR 0013) and the service writes nothing until an answer is
+/// recorded; turning it off and on writes the 0600 file.
 #[test]
-fn d1b_a_fresh_home_is_off_and_untouched() {
+fn d1b_a_fresh_home_is_on_and_untouched() {
     let sb = off();
     let service = sb.serve();
     let list = ok(&sb, &service, "discovery.list", json!({}));
-    assert_eq!(list["enabled"], false, "{list}");
+    assert_eq!(list["enabled"], true, "{list}");
     assert!(!state_path(&sb).exists());
+    ok(&sb, &service, "discovery.set", json!({"enabled": false}));
+    assert_eq!(read_state(&sb)["enabled"], false);
     ok(&sb, &service, "discovery.set", json!({"enabled": true}));
     assert_eq!(read_state(&sb)["enabled"], true);
     assert_eq!(
@@ -347,6 +362,24 @@ fn d1b_a_fresh_home_is_off_and_untouched() {
             .unwrap_or(0),
         0o600
     );
+}
+
+/// D1c: a test sandbox with a fresh home (discovery on by default, `PACER_DISCOVERY=off` from the
+/// sandbox) runs no radio and opens no socket on the mDNS port, so no test reaches a real network.
+#[test]
+fn d1c_a_sandbox_with_a_fresh_home_opens_no_socket() {
+    let sb = off();
+    let service = sb.serve();
+    std::thread::sleep(Duration::from_secs(6));
+    let list = ok(&sb, &service, "discovery.list", json!({}));
+    assert_eq!(list["enabled"], true, "{list}");
+    assert_eq!(
+        list["available"], false,
+        "no radio loop under PACER_DISCOVERY=off"
+    );
+    assert_ne!(binds_mdns(&service), Some(true));
+    assert!(!state_path(&sb).exists());
+    assert!(!sb.marker_present());
 }
 
 /// D4: Pair with no pairing plugin is `unavailable` with a hint, the core is not asked, and the

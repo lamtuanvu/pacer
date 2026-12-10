@@ -43,19 +43,24 @@ async fn error(future: OpFuture<'_>) -> (Code, String) {
 async fn set_creates_state_and_counts_settings_revisions() {
     let dir = tempfile::tempdir().unwrap();
     let c = ctx(&dir);
-    // A home that never had a state file has discovery off.
+    // A home that never had a state file has discovery on (ADR 0013), so turning it on moves no network setting.
     let value = discovery_set(&c, json!({"enabled": true})).await.unwrap();
-    assert_eq!(value, json!({"enabled": true, "rev": 1, "networksRev": 1}));
+    assert_eq!(value, json!({"enabled": true, "rev": 1, "networksRev": 0}));
     assert_eq!(
         read(&dir),
-        "{\n  \"rev\": 1,\n  \"networksRev\": 1,\n  \"enabled\": true,\n  \"networks\": {},\n  \"silenced\": {},\n  \"seen\": {},\n  \"prompts\": []\n}\n"
+        "{\n  \"rev\": 1,\n  \"networksRev\": 0,\n  \"enabled\": true,\n  \"networks\": {},\n  \"silenced\": {},\n  \"seen\": {},\n  \"prompts\": []\n}\n"
     );
     // The same value moves rev but not networksRev.
-    let value = discovery_set(&c, json!({"enabled": true, "expect_rev": 1}))
+    let value = discovery_set(&c, json!({"enabled": true, "expect_rev": 0}))
         .await
         .unwrap();
-    assert_eq!(value, json!({"enabled": true, "rev": 2, "networksRev": 1}));
-    let stale = discovery_set(&c, json!({"enabled": false, "expect_rev": 0}))
+    assert_eq!(value, json!({"enabled": true, "rev": 2, "networksRev": 0}));
+    // Turning it off is a settings change; a client still holding the old revision conflicts.
+    let value = discovery_set(&c, json!({"enabled": false, "expect_rev": 0}))
+        .await
+        .unwrap();
+    assert_eq!(value, json!({"enabled": false, "rev": 3, "networksRev": 1}));
+    let stale = discovery_set(&c, json!({"enabled": true, "expect_rev": 0}))
         .await
         .unwrap_err();
     assert_eq!(stale.code, Code::Conflict);
@@ -67,9 +72,9 @@ async fn set_creates_state_and_counts_settings_revisions() {
 }
 
 #[tokio::test]
-async fn a_fresh_home_has_discovery_off_and_a_file_without_the_key_has_it_on() {
+async fn a_fresh_home_has_discovery_on_and_a_file_can_turn_it_off() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(read_state(&ctx(&dir)).doc["enabled"], false);
+    assert_eq!(read_state(&ctx(&dir)).doc["enabled"], true);
     write(&dir, r#"{"rev":2}"#);
     assert_eq!(read_state(&ctx(&dir)).doc["enabled"], true);
     write(&dir, r#"{"rev":2,"enabled":false}"#);

@@ -263,9 +263,15 @@ async fn wifi_port(iface: &str) -> bool {
         .any(|block| WIFI_PORT.is_match(block) && capture(&DEVICE, Some(block), 1) == Some(iface))
 }
 
+/// SEC-16: a network name is untrusted text that reaches the state file and the attention title,
+/// so it is cleaned like any discovered text; a name with nothing left counts as no name.
+fn clean_ssid(ssid: &str) -> Option<String> {
+    crate::sanitize::sanitize_text(ssid, 64)
+}
+
 fn usable_ssid(ssid: Option<&str>) -> Option<String> {
     ssid.filter(|s| !s.is_empty() && *s != "<redacted>")
-        .map(str::to_owned)
+        .and_then(clean_ssid)
 }
 
 async fn darwin() -> Option<Found> {
@@ -336,7 +342,7 @@ async fn linux() -> Option<Found> {
             .find_map(|line| line.strip_prefix("yes:"))
             .map(|value| js_trim(&unescape(value)).to_owned())
     });
-    let ssid = ssid.filter(|s| !s.is_empty());
+    let ssid = ssid.filter(|s| !s.is_empty()).and_then(|s| clean_ssid(&s));
     let incomplete = ssid.is_none()
         && Path::new(NMCLI).exists()
         && Path::new(&format!("/sys/class/net/{iface}/wireless")).exists();

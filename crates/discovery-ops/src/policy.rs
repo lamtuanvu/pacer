@@ -55,7 +55,7 @@ pub fn take_prompt(doc: &mut Map<String, Value>, now: f64) -> bool {
         .collect();
     let allowed = prompts.len() < PROMPTS_PER_HOUR;
     if allowed {
-        prompts.push(json!(now));
+        prompts.push(json!(now as i64));
     }
     doc.insert("prompts".into(), Value::Array(prompts));
     allowed
@@ -110,7 +110,7 @@ mod tests {
             take_prompt(&mut doc, 3_900.0),
             "the first two are an hour old"
         );
-        assert_eq!(doc["prompts"], json!([3900.0]));
+        assert_eq!(doc["prompts"], json!([3900]));
     }
 
     #[test]

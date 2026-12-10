@@ -112,9 +112,16 @@ fn off_or_unreadable_or_without_a_network_the_radio_does_nothing() {
     let _guard = TEST_PROBE.blocking_lock();
     let dir = tempfile::tempdir().unwrap();
     let c = ctx(&dir);
-    // A fresh home never listens and writes nothing.
-    assert_eq!(config(&c, "studio")["enabled"], false);
-    assert!(!dir.path().join("discovery").exists());
+    // A fresh home has discovery on (ADR 0013): it listens, records the network unanswered, advertises nothing.
+    let fresh = config(&c, "studio");
+    assert_eq!(
+        (
+            fresh["enabled"].clone(),
+            fresh["listen"].clone(),
+            fresh["advertise"].clone()
+        ),
+        (json!(true), json!(true), Value::Null)
+    );
     write(&dir, &json!({"rev": 3, "enabled": false}));
     let off = config(&c, "studio");
     assert_eq!(
@@ -250,4 +257,30 @@ fn the_network_question_is_open_only_while_the_radio_is_live_and_unanswered() {
     s["networks"][KEY]["advertise"] = json!(true);
     write(&dir, &s);
     assert!(open_network_question(&c).is_none());
+}
+
+#[test]
+fn observations_queued_before_discovery_was_turned_off_record_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    write(
+        &dir,
+        &json!({"rev": 3, "networksRev": 1, "enabled": false, "networks": {}, "silenced": {}, "seen": {}, "prompts": []}),
+    );
+    let before = fs::read_to_string(dir.path().join("discovery/state.json")).unwrap();
+    let got = record_observations(&c, &[obs(&"a".repeat(26), json!("m"))], None).unwrap();
+    assert!(got.events.is_empty());
+    assert_eq!(got.accepted, 0);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("discovery/state.json")).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn a_home_with_no_state_file_has_discovery_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    let got = record_observations(&c, &[obs(&"a".repeat(26), json!("m"))], None).unwrap();
+    assert_eq!(got.events.len(), 1);
 }

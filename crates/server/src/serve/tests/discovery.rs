@@ -476,6 +476,26 @@ mod over_a_memory_link {
     }
 
     #[test]
+    fn observations_queued_when_discovery_is_turned_off_record_nothing() {
+        let world = world(Some(on_state(json!({}))));
+        world.radio.pass_with(&world.ctx, &config(Value::Null));
+        hear(&world, [192, 168, 1, 20], peer_packets("studio"));
+        // The responder hears it; the next tick would record it.
+        std::thread::sleep(Duration::from_millis(400));
+        let state = world.ctx.pacer_home.join("discovery/state.json");
+        let mut off = on_state(json!({}));
+        off["enabled"] = json!(false);
+        std::fs::write(&state, off.to_string()).unwrap();
+        let off_config = json!({"rev": 2, "enabled": false, "listen": false, "iface": null, "ifaceAddr": null, "ifaceMask": null, "advertise": null});
+        world.radio.pass_with(&world.ctx, &off_config);
+        world.radio.pass_with(&world.ctx, &off_config);
+        assert_eq!(seen(&world), json!({}), "nothing recorded while off");
+        let outbox = world.ctx.pacer_home.join("link/outbox.jsonl");
+        let events = std::fs::read_to_string(outbox).unwrap_or_default();
+        assert!(!events.contains("discovery.found"), "{events}");
+    }
+
+    #[test]
     fn advertising_withdraws_with_a_goodbye_when_the_radio_stops() {
         let world = world(Some(on_state(json!({}))));
         let advert = json!({"instance": "a".repeat(26), "port": 9, "txt": {"id": "a".repeat(26), "name": "studio", "v": "1"}});

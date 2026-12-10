@@ -45,7 +45,7 @@ pub(crate) struct State {
 
 impl State {
     fn empty() -> Map<String, Value> {
-        let Value::Object(doc) = json!({"rev":0,"networksRev":0,"enabled":false,"networks":{},"silenced":{},"seen":{},"prompts":[]})
+        let Value::Object(doc) = json!({"rev":0,"networksRev":0,"enabled":true,"networks":{},"silenced":{},"seen":{},"prompts":[]})
         else {
             unreachable!("object literal")
         };
@@ -62,8 +62,8 @@ impl State {
     }
 }
 
-/// `readState`: the merged document (a home that never had a state file has discovery off; a
-/// file that does not say otherwise has it on, as installs that already answered keep it), or the failed-closed one when the file exists but cannot be
+/// `readState`: the merged document (discovery is on by default, ADR 0013: a home with no state file, or a
+/// file that does not say otherwise, has it on), or the failed-closed one when the file exists but cannot be
 /// read or does not parse, or holds a document of the wrong shape (discovery off, `corrupt`).
 pub(crate) fn read_state(ctx: &Ctx) -> State {
     let corrupt = || {

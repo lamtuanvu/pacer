@@ -29,7 +29,7 @@
       "name": "discovery.set",
       "status": "native",
       "slice": "S5.4",
-      "reason": "S5.4: native on both doors. Writes `discovery/state.json` (a home with no file is off) and publishes `config`. Corrupt state is recovered only by this op."
+      "reason": "S5.4: native on both doors. Writes `discovery/state.json` (a home with no file is on) and publishes `config`. Corrupt state is recovered only by this op."
     }
   ]
 }

@@ -129,6 +129,13 @@ async fn forward_plugin_read(
     proxy::forward(Request::from_parts(parts, Body::from(bytes)), target, auth).await
 }
 
+/// Whether this service has a LAN radio loop: not under `PACER_DISCOVERY=off`. The loop opens
+/// nothing until the home's state says discovery is on; a home with no state file is on (ADR 0013),
+/// so test sandboxes set `PACER_DISCOVERY=off`.
+fn discovery_wanted(ctx: &Ctx) -> bool {
+    ctx.env.get("PACER_DISCOVERY").map(String::as_str) != Some("off")
+}
+
 async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Response {
     let v2 = deprecation::is_v2_path(req.uri().path());
     let path = req.uri().path().to_owned();
@@ -145,12 +152,6 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
 
 /// Core-off: a response that stands for an unreachable core becomes the typed
 /// `unavailable` error naming the operation and the slice that will own it.
-/// Whether this service has a LAN radio loop: not under `PACER_DISCOVERY=off`. The loop opens
-/// nothing until the home's state file turns discovery on, so a fresh home stays silent.
-fn discovery_wanted(ctx: &Ctx) -> bool {
-    ctx.env.get("PACER_DISCOVERY").map(String::as_str) != Some("off")
-}
-
 async fn core_off_answer(path: &str, response: Response) -> Response {
     let op = path
         .strip_prefix("/v3/ops/")
@@ -1285,10 +1286,10 @@ pub async fn run_serve(
     };
     let beats = Arc::new(heartbeat::Heartbeat::new());
     // Pair is handed to the plugins the core's registry holds, until the plugin owner is native.
-    if !core_off {
-        pacer_discovery_ops::handover::set_pairing_handler(Some(Arc::new(
-            crate::native::pairing::CorePairing::new(ctx.clone(), core.clone()),
-        )));
+    if let Some(handler) = crate::native::pairing::installed(core_off, || {
+        crate::native::pairing::CorePairing::new(ctx.clone(), core.clone())
+    }) {
+        pacer_discovery_ops::handover::set_pairing_handler(Some(handler));
     }
     // The LAN radio is a loop on that scheduler.
     let radio = discovery_wanted(&ctx).then(|| {

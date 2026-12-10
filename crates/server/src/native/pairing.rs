@@ -11,20 +11,39 @@ use pacer_plugin_ops::extension::{ExtensionCalls, find_all};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
+type Calls = Box<dyn ExtensionCalls>;
+
 pub(crate) struct CorePairing {
     ctx: Ctx,
-    core: Arc<CoreChild>,
+    /// A fresh registry link per hand-over, so concurrent ones never share a response queue.
+    calls: Box<dyn Fn() -> Calls + Send + Sync>,
 }
 
 impl CorePairing {
     pub(crate) fn new(ctx: Ctx, core: Arc<CoreChild>) -> Self {
-        Self { ctx, core }
+        Self::with_calls(ctx, move || Box::new(DoorCalls::http(core.clone())))
     }
+
+    pub(crate) fn with_calls(ctx: Ctx, calls: impl Fn() -> Calls + Send + Sync + 'static) -> Self {
+        Self {
+            ctx,
+            calls: Box::new(calls),
+        }
+    }
+}
+
+/// The handler a service installs: none when it runs without a core, because the plugin registry
+/// lives there and Pair is then `unavailable`.
+pub(crate) fn installed(
+    core_off: bool,
+    make: impl FnOnce() -> CorePairing,
+) -> Option<Arc<dyn PairingHandler>> {
+    (!core_off).then(|| Arc::new(make()) as Arc<dyn PairingHandler>)
 }
 
 struct CoreRegistry {
     ctx: Ctx,
-    calls: DoorCalls,
+    calls: Calls,
 }
 
 impl PairingRegistry for CoreRegistry {
@@ -52,7 +71,7 @@ impl PairingHandler for CorePairing {
                 handed_over: false,
                 plugin: None,
             };
-            let mut calls = DoorCalls::http(self.core.clone());
+            let mut calls = (self.calls)();
             let Ok(entries) = calls.entries(&self.ctx).await else {
                 return none;
             };
@@ -77,3 +96,6 @@ impl PairingHandler for CorePairing {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

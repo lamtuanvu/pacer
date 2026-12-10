@@ -162,7 +162,12 @@ pub fn record_observations(
     network: Option<&NetworkInfo>,
 ) -> Result<Recorded, CoreError> {
     let mut out = Recorded::default();
-    if batch.is_empty() || read_state(ctx).corrupt {
+    if batch.is_empty() {
+        return Ok(out);
+    }
+    // Observations still queued when discovery was turned off (or the state failed closed) are dropped.
+    let current = read_state(ctx);
+    if current.corrupt || current.doc["enabled"] != true {
         return Ok(out);
     }
     let now = ctx.now.floor();
