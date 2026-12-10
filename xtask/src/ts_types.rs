@@ -2,6 +2,12 @@
 //!
 //! Reads only the neutral schema bundle (P1), so the web app (P2) needs neither zod nor `src/`.
 //! Output is deterministic: definitions in schema order, properties in schema order.
+//!
+//! Fidelity: validation-only keywords (lengths, patterns, bounds, `format`, `default`,
+//! `propertyNames`) are ignored, so `additionalProperties: {}` and `propertyNames` both become
+//! `[key: string]: unknown`. Structural keywords the generator cannot express (`allOf`, `not`,
+//! `prefixItems`, `if`, `patternProperties`, ...) and a `required` key with no property are errors,
+//! so a schema change never degrades silently to `unknown`.
 use serde_json::{Map, Value};
 use std::{fmt::Write, fs, path::Path};
 
@@ -85,13 +91,20 @@ fn paren(part: &str, _joiner: &str) -> String {
     part.to_string()
 }
 
-fn object(map: &Map<String, Value>, indent: usize) -> String {
+fn object(map: &Map<String, Value>, indent: usize) -> Result<String, String> {
     let required: Vec<&str> = map
         .get("required")
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
     let pad = "  ".repeat(indent + 1);
+    let props = map.get("properties").and_then(Value::as_object);
+    if let Some(missing) = required
+        .iter()
+        .find(|r| !props.is_some_and(|p| p.contains_key(**r)))
+    {
+        return Err(format!("required key `{missing}` has no property schema"));
+    }
     let mut lines = Vec::new();
     if let Some(props) = map.get("properties").and_then(Value::as_object) {
         for (name, schema) in props {
@@ -103,7 +116,7 @@ fn object(map: &Map<String, Value>, indent: usize) -> String {
             lines.push(format!(
                 "{pad}{}{opt}: {};",
                 key(name),
-                ty(schema, indent + 1)
+                ty(schema, indent + 1)?
             ));
         }
     }
@@ -112,65 +125,95 @@ fn object(map: &Map<String, Value>, indent: usize) -> String {
         Some(Value::Object(extra)) => {
             lines.push(format!(
                 "{pad}[key: string]: {};",
-                ty(&Value::Object(extra.clone()), indent + 1)
+                ty(&Value::Object(extra.clone()), indent + 1)?
             ));
         }
         _ => lines.push(format!("{pad}[key: string]: unknown;")),
     }
     if lines.is_empty() {
-        return "Record<string, never>".into();
+        return Ok("Record<string, never>".into());
     }
-    format!("{{\n{}\n{}}}", lines.join("\n"), "  ".repeat(indent))
+    Ok(format!(
+        "{{\n{}\n{}}}",
+        lines.join("\n"),
+        "  ".repeat(indent)
+    ))
 }
 
-fn ty(schema: &Value, indent: usize) -> String {
+const UNSUPPORTED: [&str; 9] = [
+    "not",
+    "prefixItems",
+    "if",
+    "then",
+    "else",
+    "patternProperties",
+    "dependentSchemas",
+    "contains",
+    "unevaluatedProperties",
+];
+
+fn ty(schema: &Value, indent: usize) -> Result<String, String> {
     let Some(map) = schema.as_object() else {
-        return "unknown".into();
+        return Ok("unknown".into());
     };
+    if let Some(bad) = UNSUPPORTED.iter().find(|k| map.contains_key(**k)) {
+        return Err(format!("unsupported keyword `{bad}`"));
+    }
     if let Some(target) = map.get("$ref").and_then(Value::as_str) {
-        return target
+        return Ok(target
             .strip_prefix("#/$defs/")
-            .map_or("unknown".into(), ident);
+            .map_or("unknown".into(), ident));
     }
     if let Some(v) = map.get("const") {
-        return literal(v);
+        return Ok(literal(v));
     }
     if let Some(items) = map.get("enum").and_then(Value::as_array) {
-        return union(items.iter().map(literal).collect());
+        return Ok(union(items.iter().map(literal).collect()));
     }
     for keyword in ["anyOf", "oneOf"] {
         if let Some(items) = map.get(keyword).and_then(Value::as_array) {
-            return union(items.iter().map(|s| ty(s, indent)).collect());
+            let parts: Result<Vec<_>, _> = items.iter().map(|s| ty(s, indent)).collect();
+            return Ok(union(parts?));
         }
     }
-    if let Some(items) = map.get("allOf").and_then(Value::as_array) {
-        return items
+    if map.contains_key("allOf") {
+        // Only an allOf with no sibling structure is an intersection we can state faithfully.
+        if map.contains_key("properties") || map.contains_key("type") {
+            return Err("unsupported keyword `allOf` next to `properties` or `type`".into());
+        }
+        let items = map
+            .get("allOf")
+            .and_then(Value::as_array)
+            .ok_or("allOf is not an array")?;
+        let parts: Result<Vec<_>, _> = items
             .iter()
-            .map(|s| paren(&ty(s, indent), " & "))
-            .collect::<Vec<_>>()
-            .join(" & ");
+            .map(|s| ty(s, indent).map(|t| paren(&t, " & ")))
+            .collect();
+        return Ok(parts?.join(" & "));
     }
-    let one = |name: &str| -> String {
-        match name {
+    let one = |name: &str| -> Result<String, String> {
+        Ok(match name {
             "string" => "string".into(),
             "number" | "integer" => "number".into(),
             "boolean" => "boolean".into(),
             "null" => "null".into(),
             "array" => match map.get("items") {
-                Some(items) => format!("Array<{}>", ty(items, indent)),
+                Some(items) => format!("Array<{}>", ty(items, indent)?),
                 None => "unknown[]".into(),
             },
-            "object" => object(map, indent),
-            _ => "unknown".into(),
-        }
+            "object" => object(map, indent)?,
+            other => return Err(format!("unsupported type `{other}`")),
+        })
     };
     match map.get("type") {
         Some(Value::String(name)) => one(name),
         Some(Value::Array(names)) => {
-            union(names.iter().filter_map(Value::as_str).map(one).collect())
+            let parts: Result<Vec<_>, _> =
+                names.iter().filter_map(Value::as_str).map(one).collect();
+            Ok(union(parts?))
         }
         _ if map.contains_key("properties") => object(map, indent),
-        _ => "unknown".into(),
+        _ => Ok("unknown".into()),
     }
 }
 
@@ -181,7 +224,8 @@ pub fn render(schema: &Value) -> Result<String, String> {
         .ok_or("schema has no $defs")?;
     let mut out = String::from(HEADER);
     for (name, def) in defs {
-        let _ = write!(out, "\nexport type {} = {};\n", ident(name), ty(def, 0));
+        let body = ty(def, 0).map_err(|e| format!("{name}: {e}"))?;
+        let _ = write!(out, "\nexport type {} = {};\n", ident(name), body);
     }
     Ok(out)
 }

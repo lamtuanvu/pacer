@@ -8,6 +8,8 @@ use std::{fs, path::Path};
 
 pub const CATALOG: &str = "crates/server/src/op_catalog.json";
 pub const SCHEMA: &str = "docs/protocol.schema.json";
+/// The client protocol version. Rust owns it; the schema file must carry exactly this value.
+pub const PROTOCOL_VERSION: &str = "3.0.0";
 const DRAFT: &str = "https://json-schema.org/draft/2020-12/schema";
 
 /// `account.usage.check` becomes `AccountUsageCheck`; the bundle names it `AccountUsageCheckParams`.
@@ -143,17 +145,14 @@ pub fn render(schema: &Value) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-/// What the on-disk schema must look like. The version is the one value kept in the schema file.
+/// What the on-disk schema must look like, derived from the catalog and `PROTOCOL_VERSION`.
 pub fn expected_schema(root: &Path) -> Result<String, String> {
     let catalog = read_catalog(root)?;
     validate_catalog(&catalog)?;
-    let path = root.join(SCHEMA);
-    let version = fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.get("version").cloned())
-        .ok_or_else(|| format!("{}: unreadable or has no version", path.display()))?;
-    render(&client_schema(&catalog, &version))
+    render(&client_schema(
+        &catalog,
+        &Value::String(PROTOCOL_VERSION.into()),
+    ))
 }
 
 /// Ops (or extra definitions) whose bundle definitions differ between `expected` and `actual`.
@@ -195,7 +194,7 @@ pub fn drift(catalog: &Map<String, Value>, expected: &Value, actual: &Value) -> 
     problems
 }
 
-/// `Ok(true)` when the file was rewritten. In check mode a stale schema is an error naming the ops.
+/// Rewrites the schema from the catalog; in check mode a stale schema is an error naming the ops or definitions.
 pub fn run(root: &Path, check: bool) -> Result<(), String> {
     let catalog = read_catalog(root)?;
     let wanted = expected_schema(root)?;
@@ -213,9 +212,22 @@ pub fn run(root: &Path, check: bool) -> Result<(), String> {
         .and_then(|t| serde_json::from_str(t).ok())
         .unwrap_or(Value::Null);
     let mut problems = drift(&catalog, &expected, &actual);
+    for key in ["title", "version", "$schema"] {
+        if expected.get(key) != actual.get(key) {
+            problems.push(format!(
+                "`{key}` differs (expected {})",
+                expected.get(key).unwrap_or(&Value::Null)
+            ));
+        }
+    }
+    for name in ["ApiError", "Hello"] {
+        if expected["$defs"].get(name) != actual["$defs"].get(name) {
+            problems.push(format!("definition `{name}` differs from its Rust source"));
+        }
+    }
     if problems.is_empty() {
         problems.push(format!(
-            "{SCHEMA} differs from the catalog (formatting or version)"
+            "{SCHEMA} differs from the catalog in formatting only"
         ));
     }
     Err(format!(

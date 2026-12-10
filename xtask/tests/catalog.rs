@@ -9,7 +9,7 @@ fn write(root: &Path, catalog_json: &Value) {
     fs::write(&c, serde_json::to_string_pretty(catalog_json).unwrap()).unwrap();
     let s = root.join(catalog::SCHEMA);
     fs::create_dir_all(s.parent().unwrap()).unwrap();
-    fs::write(&s, r#"{"version":"9.9.9"}"#).unwrap();
+    fs::write(&s, "{}").unwrap();
 }
 
 fn sample() -> Value {
@@ -29,7 +29,7 @@ fn derives_schema_and_check_passes_then_names_the_op_that_drifted() {
     catalog::run(d.path(), true).unwrap();
     let schema: Value =
         serde_json::from_str(&fs::read_to_string(d.path().join(catalog::SCHEMA)).unwrap()).unwrap();
-    assert_eq!(schema["version"], "9.9.9");
+    assert_eq!(schema["version"], catalog::PROTOCOL_VERSION);
     let defs = &schema["$defs"];
     assert!(defs["TaskGetParams"].get("$schema").is_none());
     assert_eq!(
@@ -116,4 +116,51 @@ fn committed_catalog_derives_the_committed_schema_without_bun() {
     // The real tree: byte-identical, and nothing here shells out to bun or reads src/.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     catalog::run(root, true).unwrap();
+}
+
+#[test]
+fn typescript_generator_refuses_what_it_cannot_express() {
+    for (def, needle) in [
+        (
+            json!({"not": {"type": "string"}}),
+            "unsupported keyword `not`",
+        ),
+        (
+            json!({"type": "array", "prefixItems": [{"type": "string"}]}),
+            "prefixItems",
+        ),
+        (
+            json!({"type": "object", "properties": {}, "required": ["x"]}),
+            "required key `x`",
+        ),
+        (
+            json!({"allOf": [{"type": "string"}], "type": "string"}),
+            "allOf",
+        ),
+    ] {
+        let err = ts_types::render(&json!({"$defs": {"D": def}})).unwrap_err();
+        assert!(err.starts_with("D: ") && err.contains(needle), "{err}");
+    }
+}
+
+#[test]
+fn version_edit_and_hello_edit_are_named_not_blessed() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), &sample());
+    catalog::run(d.path(), false).unwrap();
+    let path = d.path().join(catalog::SCHEMA);
+    let good = fs::read_to_string(&path).unwrap();
+    assert!(good.contains(&format!("\"version\": \"{}\"", catalog::PROTOCOL_VERSION)));
+    fs::write(&path, good.replace(catalog::PROTOCOL_VERSION, "9.9.9")).unwrap();
+    assert!(
+        catalog::run(d.path(), true)
+            .unwrap_err()
+            .contains("`version` differs")
+    );
+    fs::write(&path, good.replace("\"hint\"", "\"hint2\"")).unwrap();
+    assert!(
+        catalog::run(d.path(), true)
+            .unwrap_err()
+            .contains("definition `ApiError` differs")
+    );
 }
