@@ -3693,8 +3693,8 @@ mod tests {
     #[tokio::test]
     async fn session_reuse_probe_classifies_same_identity_expired_and_changed() {
         use std::io::{Read, Write};
-        let hello = r#"{"protocol":"3.0.0","previous":"2.0.0","pacer":"0.20.0","ops":[],"events":[],"coreBuild":{"buildId":"a"}}"#;
-        let changed = r#"{"protocol":"3.0.0","previous":"2.0.0","pacer":"0.20.1","ops":[],"events":[],"coreBuild":{"buildId":"b"}}"#;
+        let hello = r#"{"protocol":"3.0.0","pacer":"0.20.0","ops":[],"events":[],"coreBuild":{"buildId":"a"}}"#;
+        let changed = r#"{"protocol":"3.0.0","pacer":"0.20.1","ops":[],"events":[],"coreBuild":{"buildId":"b"}}"#;
         for (status, body, expected) in [
             (200, hello, Ok(crate::logic::SessionReuseProbe::SameIdentity)),
             (401, "", Ok(crate::logic::SessionReuseProbe::SessionExpired)),

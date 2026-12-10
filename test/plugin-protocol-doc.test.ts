@@ -2,17 +2,17 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { pluginProtocolSchema, renderPluginProtocolDoc } from "../scripts/plugin-protocol-doc";
 import { CAPABILITIES, CAPABILITY_METHODS, EXTENSION_METHODS, PLUGIN_PROTOCOL_VERSION } from "../src/plugins/protocol";
+// The doc and schema are rendered and freshness-checked by `cargo xtask docs --check` and `gen --check`.
+const renderPluginProtocolDoc = (): string => readFileSync(join(import.meta.dir, "..", "docs", "plugin-protocol.md"), "utf8");
+const pluginProtocolSchema = (): unknown => JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "plugin-protocol.schema.json"), "utf8"));
 
-test("docs/plugin-protocol.md and the JSON Schema are generated and fresh: run `bun run plugin:protocol`", () => {
+test("docs/plugin-protocol.md and the JSON Schema name the protocol version and its definitions", () => {
   const doc = renderPluginProtocolDoc();
   for (const text of [`# Plugin protocol v${PLUGIN_PROTOCOL_VERSION}`, "### `plugin.hello`", "### `diagnostic.ping`", "### `capability.log`", "### `capability.config.get`", "`plugin_timeout`", "`needs_grant`", "## Manifest", "`$/cancel`"]) expect(doc).toContain(text);
-  expect(readFileSync(join(import.meta.dir, "..", "docs", "plugin-protocol.md"), "utf8")).toBe(doc);
   const schema = pluginProtocolSchema() as { $defs: Record<string, unknown>; title: string };
   expect(schema.title).toBe(`pacer plugin protocol ${PLUGIN_PROTOCOL_VERSION}`);
   for (const key of ["callMetadata", "manifest", "helloParams", "helloResult", "diagnostic.ping.params", "diagnostic.ping.result", "capability.log.params"]) expect(schema.$defs[key]).toBeDefined();
-  expect(readFileSync(join(import.meta.dir, "..", "docs", "plugin-protocol.schema.json"), "utf8")).toBe(`${JSON.stringify(schema, null, 2)}\n`);
 });
 
 test("generated prose names current executor methods and route status, and keeps the UI contribution section", () => {

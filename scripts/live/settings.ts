@@ -1,9 +1,8 @@
 /** Fixed file-only config handler validation; network config.set passes D8 only under CONDITIONAL_OPS. */
 import {existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {callOp} from '../../src/api/ops';
-import {get} from '../../src/core/config';
-import {healthy, liveRoot, record, validId, type Session} from './core';
+import {frontDoorBinary, openOps, OpError} from '../lib/rust-ops';
+import {checkout, healthy, liveRoot, record, validId, type Session} from './core';
 
 export function settingsFixtureRoot(session: Session, base = liveRoot): string {
   const expected = join(base, validId(session.id));
@@ -34,27 +33,32 @@ export function createFixtureHome(home: string): void {
     throw Error('Fixture requires an exclusive private child');
 }
 
-/** Exclusive creation: no existing home, account state or caller-selected settings are accepted. */
-export async function exerciseSettingsHome(home: string) {
+/**
+ * Exclusive creation: no existing home, account state or caller-selected settings are accepted.
+ * The settings are read and written through the Rust build's own `config.get`/`config.set`, in-process
+ * (`pacer api --stdio`, no service), against this temporary home.
+ */
+export async function exerciseSettingsHome(home: string, binary = frontDoorBinary(checkout)) {
   createFixtureHome(home);
   writeFileSync(join(home, 'strategy.yaml'), JSON.stringify({planner: 'codex', pacing: {policy: 'priority'}, accounts: {codex: {kind: 'codex', usage: 'quota'}}, runners: {codex: {}}, routing: [{default: ['codex']}]}) + '\n', {mode: 0o600, flag: 'wx'});
-  const ctx = {home, pacerHome: home, now: Date.now()/1000, env: {HOME: home, PACER_HOME: home}, which: () => null,
-    run: async () => {throw Error('Settings fixture cannot run subprocesses');}};
-  const value = () => get(ctx).keys['pacing.policy'].value;
-  const before = readFileSync(join(home, 'strategy.yaml'), 'utf8');
-  await callOp(ctx, 'config.set', {key: 'pacing.policy', value: 'even'});
-  if (value() !== 'even') throw Error('Saved setting did not persist');
-  const saved = readFileSync(join(home, 'strategy.yaml'), 'utf8');
-  let invalidRejected = false;
-  try { await callOp(ctx, 'config.set', {key: 'pacing.policy', value: 'invalid-fixture-policy'}); }
-  catch (error) {
-    if ((error as {code?: string}).code !== 'invalid_input') throw error;
-    invalidRejected = true;
-  }
-  if (!invalidRejected || readFileSync(join(home, 'strategy.yaml'), 'utf8') !== saved) throw Error('Rejected setting changed persisted config');
-  await callOp(ctx, 'config.set', {key: 'pacing.policy', value: 'priority'});
-  if (value() !== 'priority' || readFileSync(join(home, 'strategy.yaml'), 'utf8') !== before) throw Error('Setting restore did not preserve original config');
-  return {saved: 'even', restored: 'priority', invalidRejected};
+  const ops = await openOps({binary, home});
+  try {
+    const value = async () => ((await ops.call('config.get', {})) as {keys: Record<string, {value: unknown}>}).keys['pacing.policy'].value;
+    const before = readFileSync(join(home, 'strategy.yaml'), 'utf8');
+    await ops.call('config.set', {key: 'pacing.policy', value: 'even'});
+    if (await value() !== 'even') throw Error('Saved setting did not persist');
+    const saved = readFileSync(join(home, 'strategy.yaml'), 'utf8');
+    let invalidRejected = false;
+    try { await ops.call('config.set', {key: 'pacing.policy', value: 'invalid-fixture-policy'}); }
+    catch (error) {
+      if (!(error instanceof OpError) || error.code !== 'invalid_input') throw error;
+      invalidRejected = true;
+    }
+    if (!invalidRejected || readFileSync(join(home, 'strategy.yaml'), 'utf8') !== saved) throw Error('Rejected setting changed persisted config');
+    await ops.call('config.set', {key: 'pacing.policy', value: 'priority'});
+    if (await value() !== 'priority' || readFileSync(join(home, 'strategy.yaml'), 'utf8') !== before) throw Error('Setting restore did not preserve original config');
+    return {saved: 'even', restored: 'priority', invalidRejected};
+  } finally { await ops.close(); }
 }
 
 export async function exerciseSettings(session: Session): Promise<void> {

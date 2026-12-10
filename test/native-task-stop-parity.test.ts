@@ -89,7 +89,7 @@ test.skipIf(!front)("native task.stop of a marked step keeps runStep and leaves 
     const native = await stopExchange(nativeHome, step.id, rev, false);
     expect(native?.result?.state).toBe("stopped");
     const stopped = fakeCtx({ home: nativeHome, pacerHome: join(nativeHome, ".pacer"), now: ctx.now });
-    const event = eventsSince(stopped, 0, 3).events.find(item => item.type === "task" && (item.data as { id?: string }).id === step.id);
+    const event = eventsSince(stopped, 0).events.find(item => item.type === "task" && (item.data as { id?: string }).id === step.id);
     expect((event?.data as { runStep?: boolean; state?: string }).runStep).toBe(true);
     expect((event?.data as { state?: string }).state).toBe("stopped");
     let state = reduceStore(initialState(), { type: "hello", hello: { protocol: "3.0.0", pacer: "0", ops: [], events: ["attention", "task"] } as never });

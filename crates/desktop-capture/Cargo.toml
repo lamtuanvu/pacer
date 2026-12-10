@@ -1,0 +1,17 @@
+[package]
+name = "pacer-desktop-capture"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+serde_json.workspace = true
+pacer-foundation = { path = "../foundation" }
+ring = "0.17"
+hex = "0.4"
+
+[lints]
+workspace = true

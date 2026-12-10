@@ -18,7 +18,7 @@ import * as sessionSend from "../src/session/send";
 import * as msgStore from "../src/messaging/store";
 import { deriveItems, type RuleInput } from "../src/attention/rules";
 import { apiTask } from "../src/api/read-model/tasks";
-import { isWorkflowAttentionItem } from "../src/api/v2-compat";
+import { isWorkflowAttentionItem } from "../src/link/outbox-index";
 import type { WorkflowDef } from "../src/workflow/schema";
 import * as fs from "node:fs";
 

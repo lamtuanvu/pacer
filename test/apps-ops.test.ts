@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callOp, opJsonSchemas, opNames } from "../src/api/ops";
-import { V3_ONLY_OPS } from "../src/api/v2-compat";
 import { ORCA_PANEL_DIR_ENV } from "../src/plugin/orca-panel-cli";
 import type { RunResult } from "../src/types";
 import { fakeCtx } from "./helpers";
@@ -17,10 +16,9 @@ function panelDir(): string {
   return dir;
 }
 
-test("apps.* ops are registered, v3-only, and schema-described", () => {
+test("apps.* ops are registered and schema-described", () => {
   for (const name of ["apps.list", "apps.add", "apps.open", "apps.update", "apps.remove"] as const) {
     expect(opNames()).toContain(name);
-    expect(V3_ONLY_OPS.has(name)).toBe(true);
     expect(opJsonSchemas()[name]?.description.length).toBeGreaterThan(10);
     expect(opJsonSchemas()[name]?.params).toBeTruthy();
   }

@@ -12,7 +12,7 @@ The test script pins `TZ=Asia/Ho_Chi_Minh` because some tests depend on local da
 
 When changing `app/`, also run `bun run app:build` and include its generated assets. Use the exact Bun version pinned in `.github/workflows/ci.yml` (currently 1.4.2) to generate and validate these assets: compiler output can differ between patch releases. A test checks that the embedded app assets are fresh. Re-run tests after rebuilding.
 
-Regenerate client protocol docs with `bun run protocol:doc` and plugin protocol docs with `bun run plugin:protocol`.
+Regenerate the client protocol schema and docs with `cargo xtask gen` and `cargo xtask docs`, and the app's protocol types with `cargo xtask ts-types --out packages/view-model/src/wire/protocol.generated.ts`. CI runs each with `--check`.
 
 For UI-affecting changes, follow the [UI review readiness procedure](.project/rules/ui.md#ui-review-readiness-procedure). `bun run ui:ready --pr <number> --ready` checks current PR evidence metadata using the same validator as CI; `ui:check` alone checks source when no GitHub event is supplied.
 

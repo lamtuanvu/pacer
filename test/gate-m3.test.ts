@@ -38,7 +38,7 @@ function layout(name: string, edit: (text: string) => string = text => text): st
   return root;
 }
 const INLINE_KEYS = [
-  "a_ops::a_stays_forwarded", "b_ops::b_check", "client_ops::FORWARD_TO_CORE", "config_writes::config_set_stays_forwarded",
+  "a_ops::a_stays_forwarded", "b_ops::b_check", "x_ops::FORWARD_TO_CORE", "config_writes::config_set_stays_forwarded",
   "json::NESTING_FALLBACK", "session_ops::Admission::Core", "task_delegation_ops::Admission::Core",
 ];
 

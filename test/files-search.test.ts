@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync
 import { dirname, join } from "node:path";
 import { callOp } from "../src/api/ops";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
-import { V3_ONLY_OPS } from "../src/api/v2-compat";
 import { clearFilesSearchCache, filesSearchCacheSize, matchPath, safeRepoPath, searchFiles, sizeInside, FILES_SEARCH_LIMITS } from "../src/core/files-search";
 import { defaultRun } from "../src/ctx";
 import { fakeCtx, gitRepo, realRun, tmpDir } from "./helpers";
@@ -99,10 +98,6 @@ test("executors are refused by the caller policy and by the core", async () => {
   await expect(searchFiles(executor, { query: "a" })).rejects.toMatchObject({ code: "not_allowed" });
   await expect(searchFiles({ ...ctx, env: { PACER_WORK_GRANT: "pwg_x" } }, { query: "a" })).rejects.toMatchObject({ code: "not_allowed" });
   expect(() => assertCallerCanInvoke(ctx, "files.search", { query: "a" })).not.toThrow();
-});
-
-test("the operation is protocol 3 only", () => {
-  expect(V3_ONLY_OPS.has("files.search")).toBe(true);
 });
 
 test("unsafe paths from git are dropped and the query never reaches a subprocess", async () => {

@@ -1,11 +1,8 @@
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { registerWork } from "../../src/dispatch/work";
-import { recordAttemptUsage } from "../../src/tokens/store";
-import { createTask, updateTask } from "../../src/tasks/store";
-import type { Ctx } from "../../src/types";
-import type { AttemptTokens, TaskRecord } from "../../src/tasks/types";
+import { createTask, updateTask, type SeedCtx as Ctx, type SeedTask as TaskRecord } from "../lib/task-seed";
+import { recordAttemptUsage, registerWork, type SeedAttemptTokens as AttemptTokens } from "../lib/work-seed";
 import { atomicWrite, checkout } from "./core";
 
 export function validateSeed(seed?: string): asserts seed is "ui" | "plugin-remove" | undefined {
@@ -161,13 +158,17 @@ function seedWorkTree(ctx: Ctx, rootId: string, repo: string, repoKey: string): 
     if (state === "running") continue;
     mkdirSync(join(ctx.pacerHome, "logs"), { recursive: true, mode: 0o700 });
     atomicWrite(join(ctx.pacerHome, "logs", `${id}.log`), "Parser added.\n", 0o600);
+    // The usage row is indexed against the record as it stood when the attempt was recorded (still running);
+    // it is written after the task commit because it opens its own connection to the same database.
+    let recorded: TaskRecord | undefined;
     updateTask(ctx, id, record => {
       record.attempts = [{ executor: "codex#personal", model: null, startedAt: now - 400, endedAt: now - 90, exitCode: 0, timedOut: false, limitHit: false, log: join(ctx.pacerHome, "logs", `${id}.log`), tokens }];
-      recordAttemptUsage(ctx, record, 1, tokens, "personal");
+      recorded = structuredClone(record);
       delete record.runnerPid; delete record.progress;
       record.state = "done"; record.settledAt = now - 90;
       record.result = { status: "done", executor: "codex#personal", model: null, backend: "direct", files: "src/usage.ts | 12 ++++", report: "Parser added.", acceptance: { cmd: "bun test", passed: true, tail: "4 passed" } };
       record.review = { accepted: true, kind: "feature", note: "Accepted by the parent task", at: now - 60 };
     });
+    recordAttemptUsage(ctx, recorded!, 1, tokens, "personal");
   }
 }

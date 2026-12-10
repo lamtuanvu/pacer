@@ -1,17 +1,16 @@
 /**
  * B12-1 status-read latency benchmark against a live sandbox.
  *
- * Measures the wall time of the five status read surfaces a user or client hits:
+ * Measures the wall time of the four status read surfaces a user or client hits:
  *   status-line   `pacer status --line --no-color` through the Rust front door
  *   v3-snapshot   GET  /v3/snapshot      (token-protected local API)
- *   v2-snapshot   GET  /v2/snapshot      (legacy v2 surface)
  *   limits.check  POST /v3/ops/limits.check {}
  *   snapshot.get  POST /v3/ops/snapshot.get {}
  *
  * It requires a Rust-front-door live sandbox (`bun run live up --front-door rust ...`)
  * and refuses to run against the maintainer's real pacer install (real-install-guard).
  * Runs come after an optional `--warmup` count so caches and JIT are warm, and the
- * five surfaces are interleaved round-robin so no one path enjoys a cold cache.
+ * four surfaces are interleaved round-robin so no one path enjoys a cold cache.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,14 +63,13 @@ async function fetchMs(url: string, token: string, init?: RequestInit): Promise<
 /** Bunch of one path-weighted round so every surface is measured under the same warm cache. */
 async function round(s: { argv: string[]; env: NodeJS.ProcessEnv; token: string; port: number }): Promise<Record<string, number>> {
   const base = `http://127.0.0.1:${s.port}`;
-  const [status, v3, v2, lc, sg] = await Promise.all([
+  const [status, v3, lc, sg] = await Promise.all([
     Promise.resolve().then(() => statusLine(s.argv, s.env)),
     fetchMs(`${base}/v3/snapshot`, s.token),
-    fetchMs(`${base}/v2/snapshot`, s.token),
     fetchMs(`${base}/v3/ops/limits.check`, s.token, { method: "POST", body: "{}" }),
     fetchMs(`${base}/v3/ops/snapshot.get`, s.token, { method: "POST", body: "{}" }),
   ]);
-  return { "status-line": status, "v3-snapshot": v3, "v2-snapshot": v2, "limits.check": lc, "snapshot.get": sg };
+  return { "status-line": status, "v3-snapshot": v3, "limits.check": lc, "snapshot.get": sg };
 }
 
 async function bench(session: Session, runs: number, warmup: number): Promise<StatusLatencyResult> {
@@ -79,7 +77,7 @@ async function bench(session: Session, runs: number, warmup: number): Promise<St
   const token = readFileSync(join(session.root, "home", "token"), "utf8").trim();
   const s = { argv, env, token, port: session.port };
   for (let i = 0; i < warmup; i++) await round(s);
-  const byPath: Record<string, number[]> = { "status-line": [], "v3-snapshot": [], "v2-snapshot": [], "limits.check": [], "snapshot.get": [] };
+  const byPath: Record<string, number[]> = { "status-line": [], "v3-snapshot": [], "limits.check": [], "snapshot.get": [] };
   for (let i = 0; i < runs; i++) {
     const r = await round(s);
     for (const [path, ms] of Object.entries(r)) byPath[path]!.push(ms);

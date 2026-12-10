@@ -1,5 +1,5 @@
 /** Fixed managed-upgrade user flow; automatic downloading is a separate observation. */
-import type { UpdateStatus } from "../../src/update/desktop/types";
+import type { UpdateStatus } from "@pacer/view-model/wire/update-status";
 interface CandidateDriver {
   mutate(action: "configure" | "check" | "download", extra?: Record<string, unknown>): Promise<void>;
   waitStatus(predicate: (status: UpdateStatus) => boolean, timeout: number): Promise<UpdateStatus>;

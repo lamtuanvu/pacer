@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { httpStatus, rpcError, toApiError } from "../src/api/protocol";
 import { CoreError } from "../src/core/errors";
-import { renderProtocolDoc } from "../scripts/protocol-doc";
+const protocolDoc = (): string => readFileSync(join(import.meta.dir, "..", "docs", "protocol.md"), "utf8");
 
 test("plugin error codes map to HTTP statuses and JSON-RPC -32000", () => {
   expect([
@@ -17,7 +19,7 @@ test("plugin error codes map to HTTP statuses and JSON-RPC -32000", () => {
 });
 
 test("the client protocol doc lists the plugin error codes", () => {
-  const doc = renderProtocolDoc();
+  const doc = protocolDoc();
   for (const code of ["plugin_timeout", "plugin_unavailable", "plugin_refused", "capability_denied", "unknown_plugin"]) {
     expect(doc).toContain(`| \`${code}\` |`);
   }

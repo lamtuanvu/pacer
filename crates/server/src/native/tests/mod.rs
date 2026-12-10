@@ -673,3 +673,32 @@ async fn usage_read_reaches_core_over_http() {
     assert_eq!(reading["windows"][0]["usedPct"], 20.0);
     core.shutdown().await;
 }
+
+#[test]
+fn the_eight_retired_operations_are_native_refusals_and_never_forward() {
+    let ctx = pacer_foundation::Ctx::with(
+        "/nonexistent".into(),
+        "/nonexistent".into(),
+        Default::default(),
+        1.0,
+    );
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap_or_else(|error| unreachable!("{error}"));
+    for name in pacer_install::retired::RETIRED {
+        let op = registry("")
+            .get(name)
+            .map(|op| op.call)
+            .unwrap_or_else(|| unreachable!("{name} is registered"));
+        let message = match runtime.block_on(op(&ctx, serde_json::json!({}))) {
+            Ok(value) => unreachable!("{name} answered {value}"),
+            Err(error) => error.message,
+        };
+        assert_eq!(message, format!("retired in this version: {name}"));
+        assert!(!super::forward::desktop::stays_forwarded(
+            &ctx,
+            name,
+            &serde_json::json!({})
+        ));
+    }
+}

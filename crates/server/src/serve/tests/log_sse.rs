@@ -22,6 +22,10 @@ async fn listener(home: &Path, forwarded: bool) -> (u16, tokio::task::JoinHandle
 async fn compatibility_listener(home: &Path) -> (u16, tokio::task::JoinHandle<()>) {
     listener_with_core(home, false, test_core(home).await).await
 }
+/// The same home behind a listener that forwards log follow to the TypeScript core, the reference.
+async fn reference_listener(home: &Path) -> (u16, tokio::task::JoinHandle<()>) {
+    listener_with_core(home, true, test_core(home).await).await
+}
 async fn listener_with_core(
     home: &Path,
     forwarded: bool,
