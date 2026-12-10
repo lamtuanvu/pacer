@@ -217,6 +217,9 @@ test("a task on another machine is refused for every plugin", async () => {
   updateTask(s.ctx, task.id, t => { t.run = { ...t.run, host: "elsewhere", workdir: "/remote/work" } as never; });
   for (const [plugin, tool] of [[ODD, "caller"], [EXAMPLE, "echo"]] as const)
     expect((await callTool(plugin, tool, { text: "hi" }, bearing(task.grant))).error).toMatchObject({ code: "capability_denied", message: expect.stringMatching(/another machine/) });
+  // Refused before anything else: listing too, and with an input the plugin would reject.
+  expect((await post(s, "plugin.tool.list", {}, bearing(task.grant))).error).toMatchObject({ code: "capability_denied", message: expect.stringMatching(/another machine/) });
+  expect((await post(s, "plugin.command.run", { plugin: ODD, command: "nope", argv: [] }, bearing(task.grant))).error).toMatchObject({ code: "capability_denied" });
 });
 
 test("input is checked for size and shape, not against the plugin's schema, before the plugin is asked", async () => {
