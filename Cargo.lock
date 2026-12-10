@@ -1580,6 +1580,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-cleanup"
+version = "0.0.0"
+dependencies = [
+ "pacer-config",
+ "pacer-foundation",
+ "pacer-messaging-ops",
+ "pacer-repos",
+ "pacer-sessions",
+ "pacer-store",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "pacer-cli"
 version = "0.2.3"
 dependencies = [
@@ -1672,6 +1688,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "pacer-cleanup",
  "pacer-config-ops",
  "pacer-foundation",
  "pacer-install",
@@ -2329,6 +2346,7 @@ dependencies = [
  "pacer-account-ops",
  "pacer-agent-connect",
  "pacer-assistant-ops",
+ "pacer-cleanup",
  "pacer-config",
  "pacer-config-ops",
  "pacer-core-bridge",
@@ -2519,6 +2537,7 @@ version = "0.0.0"
 dependencies = [
  "chrono-tz",
  "nix 0.31.3",
+ "pacer-cleanup",
  "pacer-config",
  "pacer-config-ops",
  "pacer-dispatch-ops",

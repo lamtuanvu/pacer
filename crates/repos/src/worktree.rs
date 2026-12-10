@@ -126,6 +126,7 @@ pub fn remove_task_worktree(top: &str, path: &str, force: bool) -> Result<(), St
     if force {
         argv.push("--force");
     }
+    argv.push("--");
     argv.push(path);
     let r = run(&argv, None, WRITE);
     if r.code == 0 {

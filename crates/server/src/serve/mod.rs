@@ -8,6 +8,7 @@ mod app_pages_tests;
 pub mod attachment_routes;
 pub mod auth;
 pub mod capture_routes;
+mod cleanup_loops;
 pub mod core_child;
 pub mod discovery;
 #[cfg(feature = "test-seams")]
@@ -381,6 +382,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             crate::native::msg_write_sync::trace(op.name, None);
             let mut bridge = crate::native::msg_write_sync::HttpBridge {
                 target: state.core.target().await,
+                ctx: ctx.clone(),
             };
             return match crate::native::msg_writes::call(&ctx, op.name, params, &mut bridge).await {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
@@ -715,18 +717,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             } else {
                 None
             };
-            let task_clean_sync = if crate::native::needs_task_clean_bridge(op.name) {
-                match crate::native::task_dismiss_ops::ids_from_params(&params) {
-                    Ok(ids) => state.core.target().await.map(|target| {
-                        Box::pin(async move {
-                            crate::native::task_clean_sync::http(Some(target), &ids).await
-                        }) as pacer_foundation::api::OpFuture<'_>
-                    }),
-                    Err(error) => return native_error(error),
-                }
-            } else {
-                None
-            };
             let host_read_sync = if crate::native::needs_host_read_injection(op.name) {
                 let alias = if matches!(op.name, "host.get" | "host.set") {
                     params
@@ -862,7 +852,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 session_sync,
                 task_read_sync,
                 snapshot_sync,
-                task_clean_sync,
                 host_read_sync,
                 core_bridge_sync,
                 task_stop_probe_cache,
@@ -1402,6 +1391,10 @@ pub async fn run_serve(
         .iter()
         .map(|r| r.clone() as Arc<dyn pacer_runtime::Loop>)
         .collect();
+    if core_off {
+        // With the TypeScript core running it keeps its own sweep and retention timers.
+        service_loops.extend(cleanup_loops::loops(&ctx));
+    }
     #[cfg(feature = "test-seams")]
     if core_off {
         let (drain, supervise) = drain_loop::loops(&ctx, status_parts.clone());

@@ -564,7 +564,7 @@ pub(crate) fn truthy(value: Option<&Value>) -> bool {
 }
 
 /// `isClosed` from `src/messaging/turns.ts`.
-pub(crate) fn is_closed(t: &Value) -> bool {
+pub fn is_closed(t: &Value) -> bool {
     ["review", "dismissed", "msgClosed"]
         .iter()
         .any(|key| truthy(t.get(*key)))

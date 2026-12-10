@@ -11,6 +11,7 @@ tokio.workspace = true
 serde_json.workspace = true
 pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-js-json = { path = "../js-json" }
+pacer-cleanup = { path = "../cleanup" }
 pacer-config = { path = "../config" }
 pacer-config-ops = { path = "../config-ops" }
 pacer-dispatch-ops = { path = "../dispatch-ops" }
