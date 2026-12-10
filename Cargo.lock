@@ -1455,10 +1455,14 @@ dependencies = [
 name = "pacer-acceptance"
 version = "0.0.0"
 dependencies = [
+ "hex",
  "nix 0.31.3",
  "pacer-foundation",
+ "pacer-install",
  "pacer-store",
+ "rusqlite",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 
@@ -1548,6 +1552,7 @@ dependencies = [
  "flate2",
  "jiff",
  "pacer-foundation",
+ "pacer-install",
  "pacer-server",
  "pacer-session-host",
  "serde_json",

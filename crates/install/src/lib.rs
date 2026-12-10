@@ -8,12 +8,18 @@
 
 pub mod agent_ops;
 pub mod atomic;
+pub mod cli;
+pub mod devbin;
 pub mod guard;
+pub mod handback;
 pub mod install_ops;
+pub mod owner;
 pub mod render;
 pub mod retired;
 pub mod roots;
 pub mod service_manager;
+pub mod uninstall;
+pub mod work;
 
 use pacer_foundation::{
     Ctx,
@@ -23,6 +29,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[cfg(test)]
+mod testkit;
 #[cfg(test)]
 mod tests;
 
