@@ -11,6 +11,9 @@
 //! (device and inode) of their deepest existing ancestor, which covers the macOS data-volume
 //! firmlink, Unicode-normalization differences and hard links.
 //!
+//! The guard fails closed: a sandbox that denies reading the account's home makes it refuse
+//! every call.
+//!
 //! Recorded limits: the check and the later write resolve the path separately (a parent swapped
 //! for a symlink in between is not caught; the threat model is accidental damage). Under `sudo`
 //! or as root the passwd home is `/var/root`, so the invoking user's install is not protected
@@ -215,6 +218,15 @@ impl Guard {
             }
         }
         Ok(())
+    }
+
+    /// Refuse (unless allowed) as if the account's own `~/.pacer` were the target. For a
+    /// service that names no data home: the manager gives it the account's real `HOME`.
+    pub(crate) fn check_account_data_home(&self, purpose: &str) -> Result<(), GuardError> {
+        match self.protected() {
+            Some(real) => self.check_path(&real.pacer_home, purpose),
+            None => Ok(()),
+        }
     }
 
     /// Refuse the real service label (launchd) or unit name (systemd). The label is trimmed,

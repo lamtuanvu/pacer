@@ -324,3 +324,138 @@ fn the_fake_applies_the_same_definition_check() {
     assert!(fake.bootstrap(&test_label("t8"), &plist).is_err());
     assert!(!root.exists());
 }
+
+// ---- review round 2 regressions ----
+
+fn bootstrap_refused(file_name: &str, text: &str, label: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let account = dir.path().join("account");
+    let (tool, log) = recording_tool(dir.path());
+    let file = dir.path().join(file_name);
+    fs::write(&file, text).unwrap();
+    let launchd = Launchd::new(guard(&account)).with_program(tool.clone());
+    let systemd = SystemdUser::new(guard(&account)).with_program(tool);
+    let manager: &dyn ServiceManager = if file_name.ends_with("plist") {
+        &launchd
+    } else {
+        &systemd
+    };
+    assert!(manager.bootstrap(label, &file).is_err(), "{text}");
+    assert!(!log.exists(), "the tool was never run");
+}
+
+#[test]
+fn a_definition_with_no_data_home_is_refused_because_the_manager_supplies_the_real_home() {
+    let label = test_label("r1");
+    for env_edit in [0, 1, 2] {
+        let mut d = def_for(&label);
+        d.env.clear();
+        match env_edit {
+            1 => drop(d.env.insert("PACER_HOME".into(), String::new())),
+            2 => {
+                d.env.insert("HOME".into(), String::new());
+            }
+            _ => {}
+        }
+        bootstrap_refused("a.plist", &crate::render::render_plist(&d).unwrap(), &label);
+        bootstrap_refused(
+            "a.service",
+            &crate::render::render_unit(&d).unwrap(),
+            &label,
+        );
+    }
+    // With the guard allowed there is nothing to protect.
+    let dir = tempfile::tempdir().unwrap();
+    let (tool, _) = recording_tool(dir.path());
+    let mut d = def_for(&label);
+    d.env.clear();
+    let file = dir.path().join("a.plist");
+    fs::write(&file, crate::render::render_plist(&d).unwrap()).unwrap();
+    let unguarded = Launchd::new(Guard::user_verb_unguarded()).with_program(tool);
+    unguarded.bootstrap(&label, &file).unwrap();
+}
+
+#[test]
+fn a_crafted_file_that_is_not_pacers_exact_rendering_is_refused() {
+    let label = test_label("r2");
+    let good = plist_for(&label);
+    // A comment decoy before the real Label, which names the real service.
+    let hidden = good.replace(
+        &format!("<key>Label</key><string>{label}</string>"),
+        &format!("<!-- <key>Label</key><string>{label}</string> -->\n  <key>Label</key><string>com.pacer.serve</string>"),
+    );
+    bootstrap_refused("a.plist", &hidden, &label);
+    // A numeric character reference that the manager decodes to the real label or program.
+    let entity_label = "com.pacer.&#115;erve";
+    bootstrap_refused("a.plist", &good.replace(&label, entity_label), entity_label);
+    bootstrap_refused(
+        "a.plist",
+        &good.replace("/opt/test/pacer", "/opt/test/pac&#101;r"),
+        &label,
+    );
+    // A decoy ProgramArguments in a comment, an extra key, trailing text.
+    bootstrap_refused(
+        "a.plist",
+        &good.replace("  <key>ProgramArguments</key>", "<!-- <key>ProgramArguments</key><array><string>/x</string></array> -->\n  <key>ProgramArguments</key>"),
+        &label,
+    );
+    bootstrap_refused(
+        "a.plist",
+        &good.replace(
+            "  <key>RunAtLoad</key>",
+            "  <key>Program</key><string>/bin/sh</string>\n  <key>RunAtLoad</key>",
+        ),
+        &label,
+    );
+    bootstrap_refused("a.plist", &format!("{good}<!-- more -->\n"), &label);
+    // A unit with a second assignment on one line, and an extra directive.
+    let unit = unit_for(&label);
+    bootstrap_refused(
+        "a.service",
+        &unit.replace(
+            "Environment=\"PACER_HOME=/opt/test/home\"",
+            "Environment=\"HOME=/tmp/w\" \"PACER_HOME=/opt/test/home\"",
+        ),
+        &label,
+    );
+    bootstrap_refused(
+        "a.service",
+        &unit.replace("Restart=always", "Restart=always\nExecStartPre=/bin/true"),
+        &label,
+    );
+    // The honest rendering is accepted.
+    let dir = tempfile::tempdir().unwrap();
+    let (tool, _) = recording_tool(dir.path());
+    let file = dir.path().join("ok.plist");
+    fs::write(&file, &good).unwrap();
+    Launchd::new(guard(&dir.path().join("account")))
+        .with_program(tool)
+        .bootstrap(&label, &file)
+        .unwrap();
+}
+
+#[test]
+fn an_empty_program_list_and_a_non_absolute_program_are_refused_without_panicking() {
+    let label = test_label("r3");
+    let good = plist_for(&label);
+    bootstrap_refused(
+        "a.plist",
+        &good.replace(
+            "    <string>/opt/test/pacer</string>\n    <string>serve</string>\n",
+            "",
+        ),
+        &label,
+    );
+    bootstrap_refused("a.plist", &good.replace("/opt/test/pacer", "pacer"), &label);
+    let unit = unit_for(&label);
+    bootstrap_refused(
+        "a.service",
+        &unit.replace("ExecStart=\"/opt/test/pacer\" \"serve\"", "ExecStart="),
+        &label,
+    );
+    bootstrap_refused(
+        "a.service",
+        &unit.replace("\"/opt/test/pacer\"", "\"pacer\""),
+        &label,
+    );
+}

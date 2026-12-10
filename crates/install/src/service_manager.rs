@@ -63,12 +63,28 @@ pub(crate) fn check_definition(
 ) -> Result<(), ServiceError> {
     guard.check_path(file, "register a service from")?;
     let text = std::fs::read_to_string(file)?;
-    let def = if file.extension().is_some_and(|e| e == "plist") {
+    let is_plist = file.extension().is_some_and(|e| e == "plist");
+    let unreadable = |error: &dyn std::fmt::Display| {
+        ServiceError::Failed(format!("{}: {error}", file.display()))
+    };
+    let def = if is_plist {
         crate::render::parse_plist(&text)
     } else {
         crate::render::parse_unit(&text)
     }
-    .map_err(|error| ServiceError::Failed(format!("{}: {error}", file.display())))?;
+    .map_err(|error| unreadable(&error))?;
+    // Only pacer's exact rendering is accepted: the parsers read the first match of each key, so
+    // a comment, an entity, an extra key or a second assignment could hide what the service
+    // manager would actually load.
+    let again = if is_plist {
+        crate::render::render_plist(&def)
+    } else {
+        crate::render::render_unit(&def)
+    }
+    .map_err(|error| unreadable(&error))?;
+    if again != text {
+        return Err(unreadable(&"not pacer's own rendering of a registration"));
+    }
     guard.check_label(&def.label, "register a service labelled")?;
     let strip = |name: &str| name.trim_end_matches(".service").to_owned();
     if strip(&def.label) != strip(label) {
@@ -78,14 +94,27 @@ pub(crate) fn check_definition(
             def.label
         )));
     }
-    guard.check_path(Path::new(&def.argv[0]), "register a service that runs")?;
+    let program = def.argv.first().ok_or_else(|| unreadable(&"no program"))?;
+    // A bare name is resolved through the manager's PATH, which may include the real install.
+    // Shell and `env` programs that run another path are for S4.1 to refuse.
+    if !Path::new(program).is_absolute() {
+        return Err(unreadable(&"the program path is not absolute"));
+    }
+    guard.check_path(Path::new(program), "register a service that runs")?;
     guard.check_path(Path::new(&def.log), "register a service that logs to")?;
-    let data_home = match (def.env.get("PACER_HOME"), def.env.get("HOME")) {
-        (Some(home), _) if !home.is_empty() => PathBuf::from(home),
-        (_, Some(home)) if !home.is_empty() => Path::new(home).join(".pacer"),
-        _ => return Ok(()),
-    };
-    guard.check_path(&data_home, "register a service whose data home is")?;
+    // The service manager supplies the account's real HOME when the file sets none, so an
+    // absent data home means the account's own `.pacer`.
+    let non_empty = |name: &str| def.env.get(name).filter(|v| !v.is_empty());
+    match (non_empty("PACER_HOME"), non_empty("HOME")) {
+        (Some(home), _) => {
+            guard.check_path(Path::new(home), "register a service whose data home is")?
+        }
+        (None, Some(home)) => guard.check_path(
+            &Path::new(home).join(".pacer"),
+            "register a service whose data home is",
+        )?,
+        (None, None) => guard.check_account_data_home("register a service with no data home")?,
+    }
     Ok(())
 }
 
