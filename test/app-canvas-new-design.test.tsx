@@ -457,6 +457,23 @@ test("on a phone the fit a failed branch's slot causes is not announced as a mov
   expect(said().some(t => /^Board \d/.test(t))).toBe(false);
 });
 
+test("the desktop toolbar is one row as the Canvas board draws it: project, View caption, then zoom, Comment, theme, viewport, and New design last", async () => {
+  const { root } = await open({});
+  const bar = must(all(root).find(n => attr(n, "role") === "group" && attr(n, "aria-label") === "Canvas tools"), "toolbar");
+  const order = all(bar).filter(n => n.tagName === "button").map(n => attr(n, "aria-label") ?? text(n));
+  const at = (re: RegExp) => order.findIndex(l => re.test(l));
+  expect(at(/^Project/)).toBe(0);
+  expect(at(/^Zoom out/)).toBeGreaterThan(0);
+  expect(at(/^Fit all/)).toBeGreaterThan(at(/^Zoom in/));
+  expect(at(/^Light/)).toBeGreaterThan(at(/^Fit all/));
+  expect(at(/^New design/)).toBe(order.length - 1);
+  expect(at(/^Turn off/)).toBeGreaterThan(0);
+  expect(at(/^Turn off/)).toBeLessThan(at(/^Zoom out/));
+  const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
+  expect(css).toMatch(/\.cv-toolbar \{[^}]*flex-wrap: nowrap/);
+  expect(css).toContain(".cv-toolbar__caption { overflow: hidden; text-overflow: ellipsis");
+});
+
 test("the run strip announces a state change in a live region, not its first reading", async () => {
   let steps = [row("system", "running")].map(r => ({ ...r, runId: "run_1" }));
   const project = { ...projectState({ boards: [boardState("sign-in-a")] }), check_kinds: ["design"], run: { runId: "run_1", step: "system", status: "running", openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: {} } };

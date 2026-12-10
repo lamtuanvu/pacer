@@ -16,7 +16,7 @@ import { panBy, ZOOM_STEP, type BoardView } from "../runs/live-board-view";
 import type { BoardState } from "../../../../src/canvas/scan";
 import type { BoardStatus } from "../../../../src/canvas/schema";
 import type { ApiEvent } from "../../../../src/api/protocol";
-import { FIT_ZOOM_MIN, fitToBoards, LABEL_ROOM, LABEL_ROOM_PHONE, phoneFit, phoneSideways, SECTION_LABEL_ROOM, spaceRows, ZOOM_MAX } from "./canvas-layout";
+import { boardsBeyond, clampPan, DESKTOP_FIT_MIN, FIT_PAD, FIT_ZOOM_MIN, fitToBoards, LABEL_ROOM, LABEL_ROOM_PHONE, phoneFit, phoneSideways, SECTION_LABEL_ROOM, spaceRows, ZOOM_MAX } from "./canvas-layout";
 import { boardKeyOf, CanvasStage, layoutBoards, sectionAnchors, type FailedSlot } from "./CanvasStage";
 import { previewOrigin } from "./BoardFrame";
 import { offerReports } from "./report";
@@ -56,6 +56,25 @@ const FALLBACK_STAGE = { width: 1200, height: 800 };
 const THEME_KEY = "pacer.canvas.theme";
 function savedThemes(): Record<string, "light" | "dark"> {
   try { const v = JSON.parse(globalThis.localStorage?.getItem(THEME_KEY) ?? "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+}
+/** The app's current colour scheme: its `data-theme` when set, else the system's; kept current while the screen is open. */
+function appThemeNow(): "light" | "dark" {
+  if (typeof document === "undefined") return "light";
+  const set = document.documentElement?.dataset?.theme;
+  return set === "dark" || (!set && typeof window !== "undefined" && !!window.matchMedia?.("(prefers-color-scheme: dark)")?.matches) ? "dark" : "light";
+}
+function useAppTheme(): "light" | "dark" {
+  const [now, setNow] = useState(appThemeNow);
+  useEffect(() => {
+    const update = () => setNow(appThemeNow());
+    const media = typeof window !== "undefined" ? window.matchMedia?.("(prefers-color-scheme: dark)") : undefined;
+    media?.addEventListener?.("change", update);
+    const observer = typeof MutationObserver === "undefined" || typeof document === "undefined" ? null : new MutationObserver(update);
+    if (observer && document.documentElement?.nodeType) { try { observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] }); } catch { /* no observer: the scheme is read on mount */ } }
+    update();
+    return () => { media?.removeEventListener?.("change", update); observer?.disconnect(); };
+  }, []);
+  return now;
 }
 function saveTheme(project: string, theme: "light" | "dark") {
   try { globalThis.localStorage?.setItem(THEME_KEY, JSON.stringify({ ...savedThemes(), [project]: theme })); } catch { /* storage unavailable: the choice lasts this visit */ }
@@ -102,7 +121,10 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<CanvasPanelTab>("boards");
   const [viewports, setViewports] = useState<Record<string, Viewport>>({});
-  const [theme, setTheme] = useState<"light" | "dark">(() => (projectId && savedThemes()[projectId]) || "light");
+  // The preview theme the person chose for this project wins; without one it is the app's own, which it follows.
+  const [chosenTheme, setChosenTheme] = useState<"light" | "dark" | null>(() => (projectId && savedThemes()[projectId]) || null);
+  const appTheme = useAppTheme();
+  const theme = chosenTheme ?? appTheme;
   const [busy, setBusy] = useState(false);
   const [revisions, setRevisions] = useState<NumberedRevision[] | null>(null);
   const [revisionsError, setRevisionsError] = useState<string | null>(null);
@@ -283,7 +305,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const labelRoom = narrow ? LABEL_ROOM_PHONE + (laidBase.length && sectionTops.has(Math.min(...laidBase.map(b => b.y))) ? SECTION_LABEL_ROOM : 0) : LABEL_ROOM;
   const fit = (s: { width: number; height: number }): BoardView => {
     const room = { w: s.width, h: s.height - labelRoom }, base = [...laidBase, ...slotsFor(laidBase)];
-    if (!narrow) { const c = fitToBoards(base, room); return { x: c.x, y: c.y + labelRoom, k: c.zoom }; }
+    if (!narrow) { const c = fitToBoards(base, room, FIT_PAD, DESKTOP_FIT_MIN); return { x: c.x, y: c.y + labelRoom, k: c.zoom }; }
     // On a phone the widest row fills the stage width (never below 30%); the rest is reached by scrolling down.
     const c = phoneFit(base, { w: s.width });
     return { x: c.x, y: c.y + labelRoom, k: c.zoom };
@@ -296,11 +318,14 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     return { x: round(cx - (cx - v.x) * ratio), y: round(cy - (cy - v.y) * ratio), k: Math.round(k * 10000) / 10000 };
   };
   // A drag that starts on a board pans once it moves; a click without movement still selects the board.
-  const pan = usePanZoom({ viewport: stageRef, fallback: FALLBACK_STAGE, fit, fitMessage: narrow ? "Fitted to the width; scroll down for more rows" : "All boards fitted to the window", zoom, deferDrag: t => !!t?.closest?.("[data-board]"), plainWheel: "pan",
+  // What a pan may not leave behind: the boards (and failed slots) as laid out, and the header room above them. Read when a pan happens.
+  const extent = useRef<{ boards: { x: number; y: number; w: number; h: number }[]; top: number }>({ boards: [], top: 0 });
+  const pan = usePanZoom({ clamp: (next, prev, size) => clampPan(next, prev, extent.current.boards, { w: size.width, h: size.height }, extent.current.top), viewport: stageRef, fallback: FALLBACK_STAGE, fit, fitMessage: narrow ? "Fitted to the width; scroll down for more rows" : "All boards fitted to the window", zoom, deferDrag: t => !!t?.closest?.("[data-board]"), plainWheel: "pan",
     skipDrag: t => !!t?.closest?.("[data-composer]") });
   // On a phone the rows of boards are spaced for their 44 px headers at the current zoom.
   const laidOut = useMemo(() => narrow ? spaceRows(laidBase, pan.view.k, startsSection) : laidBase, [laidBase, narrow, pan.view.k, sectionTops]);
   const slots = slotsFor(laidOut);
+  extent.current = { boards: [...laidOut, ...slots], top: labelRoom };
   const fittedFor = useRef<string | null>(null);
   useEffect(() => {
     // Once per project, and once more when a failed branch's slot arrives (it sits beyond the boards that did).
@@ -441,20 +466,25 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   };
   const openFolder = async (path: string) => { const id = await store.openFolder(path); go(hrefFor(routes.canvas(id), query)); };
   const choose = (id: string) => go(hrefFor(routes.canvas(id), query));
-  const chooseTheme = (t: "light" | "dark") => { setTheme(t); if (projectId) saveTheme(projectId, t); };
+  const chooseTheme = (t: "light" | "dark") => { setChosenTheme(t); if (projectId) saveTheme(projectId, t); };
 
   const pct = Math.round(pan.view.k * 100);
   // On a phone a row too wide for the stage pans sideways: the next board peeks in, the edges fade and a chip says where it is.
   const sideways = narrow && stageShown ? phoneSideways([...laidOut, ...slots], { x: pan.view.x, y: pan.view.y, zoom: pan.view.k }, { w: stageSize.width, h: stageSize.height }) : null;
+  // After a fit that left boards beyond the stage (the desktop floor is DESKTOP_FIT_MIN), fades and a chip say which way more of the canvas is. On a phone the sideways chip says it for rows, so only the vertical fades show.
+  const beyond = stageShown ? boardsBeyond([...laidOut, ...slots], pan.view, { w: stageSize.width, h: stageSize.height }, labelRoom) : null;
+  const beyondWords = beyond ? [beyond.left && "left", beyond.right && "right", beyond.up && "above", beyond.down && "below"].filter(Boolean) as string[] : [];
   // Said when the person pans or changes the board in the middle, never while panning between the same two. When the chip
   // first appears, or after a Fit, nothing is said: the Fit message already speaks, and the chip shows where it is.
   const [boardNote, setBoardNote] = useState("");
-  const lastBoard = useRef<{ key: string; fits: number } | null>(null);
+  const lastBoard = useRef<{ key: string; fits: number; asked: number } | null>(null);
   useEffect(() => {
     if (!sideways) { lastBoard.current = null; setBoardNote(""); return; }
     const key = `${sideways.index}/${sideways.count}`, last = lastBoard.current;
-    lastBoard.current = { key, fits: pan.fits };
-    if (!last || last.fits !== pan.fits) setBoardNote("");
+    // A fit is two steps: asked for (the ref, in this commit), then shown (the state, the next): neither is a pan.
+    const asked = pan.fitCount.current;
+    lastBoard.current = { key, fits: pan.fits, asked };
+    if (!last || last.fits !== pan.fits || last.asked !== asked) setBoardNote("");
     else if (last.key !== key) setBoardNote(`Board ${sideways.index} of ${sideways.count}`);
   }, [sideways?.index, sideways?.count, !!sideways, pan.fits]);
   const incoming = boards.filter(b => b.incoming).length;
@@ -493,14 +523,12 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   </div>;
   const desktopToolbar = <div className="cv-toolbar" role="group" aria-label="Canvas tools">
     <ProjectPicker projects={projects} error={listError} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
-    {state && <code className="cv-mono cv-muted cv-toolbar__where">{state.project.relPath ?? state.project.root}</code>}
+    {state && <code className="cv-mono cv-muted cv-toolbar__where" title={state.project.relPath ?? state.project.root}>{state.project.relPath ?? state.project.root}</code>}
     {state && <><span className="cv-sep" aria-hidden="true" />
       <span className="cv-toolbar__view"><span className="cv-label">View</span><code className="cv-mono cv-strong">{state.branch ?? "base"}</code>
-        {baseView?.state === "missing" ? <Pill tone="bad">Missing</Pill> : <span className="cv-cap">· base checkout{incoming ? `, ${incoming} incoming${incomingFromTasks ? ` from ${incoming === 1 ? "a task" : "tasks"}` : ""}` : ""}</span>}</span></>}
+        {baseView?.state === "missing" ? <Pill tone="bad">Missing</Pill> : <span className="cv-cap cv-toolbar__caption">· base checkout{incoming ? `, ${incoming} incoming${incomingFromTasks ? ` from ${incoming === 1 ? "a task" : "tasks"}` : ""}` : ""}</span>}</span></>}
     {state && offKind && enable !== "cancelled" && <Button ref={turnOn} size="sm" onClick={() => setEnable("open")}>Turn on {offKind.title}</Button>}
     {state && onKind && <Button ref={turnOff} size="sm" variant="quiet" onClick={() => setDisabling(true)}>Turn off {onKind.title}</Button>}
-    {canStart && <Button ref={newButton} variant="primary" size="sm" className="cv-new-design" onClick={openNew} title="New design (a person starts it)">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>New design</Button>}
     <span className="cv-grow" />
     {state && boards.length > 0 && !compare && stageShown && <>
       <div className="cv-toolbar__group" role="group" aria-label="Zoom">
@@ -528,6 +556,8 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
       {showBuilt && <><span className="cv-label">Compare as</span>
         <SegmentedControl checked label="Compare as" value={builtAs} onChange={v => setBuiltAs(v as "side" | "slider")} options={[{ value: "side", label: "Side by side" }, { value: "slider", label: "Slider" }]} /></>}
     </span>}
+    {canStart && <><span className="cv-sep" aria-hidden="true" /><Button ref={newButton} variant="primary" size="sm" className="cv-new-design" onClick={openNew} title="New design (a person starts it)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>New design</Button></>}
   </div>;
   const toolbar = narrow ? phoneToolbar : desktopToolbar;
 
@@ -562,6 +592,13 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
       {sideways.after && <div className="cv-fade cv-fade--right" aria-hidden="true" />}
       <span className="cv-thumb" aria-hidden="true"><span style={{ transform: `translateX(${sideways.thumb.left * 100}%) scaleX(${sideways.thumb.width})` }} /></span>
       <span className="cv-sideways"><Pill tone="neutral">Board {sideways.index} of {sideways.count} · scroll sideways</Pill></span>
+    </>}
+    {beyond && <>
+      {beyond.up && <div className="cv-fade cv-fade--top" aria-hidden="true" />}
+      {beyond.down && <div className="cv-fade cv-fade--bottom" aria-hidden="true" />}
+      {!narrow && beyond.left && <div className="cv-fade cv-fade--left" aria-hidden="true" />}
+      {!narrow && beyond.right && <div className="cv-fade cv-fade--right" aria-hidden="true" />}
+      {!narrow && beyondWords.length > 0 && <span className="cv-more"><Pill tone="neutral">More boards {beyondWords.join(" and ")} · drag or scroll</Pill></span>}
     </>}
     {comments.on && <p className="cv-mode"><strong>Comment mode</strong><span>{narrow ? "Tap an element." : <>Click an element, or press <Kbd size="sm">Enter</Kbd> on a focused board. <Kbd size="sm">Esc</Kbd> leaves.</>}</span></p>}
     {comments.composing && !narrow && <Composer comments={comments} stage={stageSize} narrow={false} />}

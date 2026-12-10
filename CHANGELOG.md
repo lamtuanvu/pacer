@@ -6,6 +6,11 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- Design canvas on a desktop: **Fit** never goes below 25% (the phone's floor is 30%); a canvas wider or taller than the stage starts at its top left, with edge fades and a "More boards right and below" chip, and the rest is reached by panning.
+- Design canvas: panning (keys, drag and wheel, desktop and phone) stops when the boards' extent has 48 px left in the stage, so the canvas can no longer be dragged into empty space. Fit is unchanged.
+- Design canvas: the preview theme starts as the app's own light or dark and follows it; a theme chosen for a project still wins.
+- Design canvas on a desktop: the toolbar is one row as the Canvas board draws it (project, view, Turn off Design, then zoom, Comment, theme, viewport, and **New design** at the far right); the folder path and view caption shorten instead of wrapping onto a second row.
+- Design canvas on a phone: the stage is about 380 px tall, as in the Canvas phone boards, instead of a 240 px strip.
 - Design canvas on a phone: **Fit** zooms so the widest row fills the screen width (12 px gutters), never below 30%, and the rest of the canvas is reached by scrolling down, instead of shrinking every board to a speck. A row too wide at 30% pans sideways, with the next board peeking in, an edge fade, a position bar and a "Board 1 of N · scroll sideways" chip. The View menu shows the zoom percent with a **Fit width** button. Desktop Fit is unchanged.
 - Design canvas on a phone: the toolbar is one row (project, **New design**, **View**), with zoom, comment mode, theme, viewport and **Turn off Design** in the **View** menu; board headers are 44 px touch rows and each row of boards keeps room for them; **Build** and **New design** open as full-height sheets with their actions in a sticky footer; the panel keeps room for **Ask pacer**.
 

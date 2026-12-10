@@ -4,6 +4,10 @@ import type { BoardEntry } from "../../../../src/canvas/schema";
 export const ZOOM_MIN = 0.1, ZOOM_MAX = 4;
 /** Fit may go below ZOOM_MIN so that wide boards on a narrow screen are still all in view (zooming out by hand goes as low as a fit can, so a fitted canvas never jumps in). */
 export const FIT_ZOOM_MIN = 0.02;
+/** Fit on a desktop never goes below this zoom (the phone's floor is PHONE_FIT_MIN): a canvas wider or taller than the stage is reached by panning. */
+export const DESKTOP_FIT_MIN = 0.25;
+/** Panning stops when the boards' extent has this many screen pixels left inside the stage (it may not be dragged out of reach). */
+export const PAN_MARGIN = 48;
 /** Space kept around the boards when fitting, in screen pixels. */
 export const FIT_PAD = 48;
 /** Gap between a base board and an incoming board placed beside it, in board pixels. */
@@ -112,15 +116,15 @@ const round = (n: number): number => Math.round(n * 100) / 100;
 
 /**
  * The camera (screen = board * zoom + offset) that shows every board centred with `pad` around it.
- * Zoom stays within FIT_ZOOM_MIN..ZOOM_MAX, so every board, base or incoming, is fully inside the room at any
+ * Zoom stays within `minZoom` (FIT_ZOOM_MIN)..ZOOM_MAX, so every board, base or incoming, is fully inside the room at any
  * realistic width; when they still do not fit, that axis shows their start.
  */
-export function fitToBoards(boards: Rect[], viewport: { w: number; h: number }, pad = FIT_PAD): Camera {
+export function fitToBoards(boards: Rect[], viewport: { w: number; h: number }, pad = FIT_PAD, minZoom = FIT_ZOOM_MIN): Camera {
   if (!boards.length || viewport.w <= 0 || viewport.h <= 0) return { x: 0, y: 0, zoom: 1 };
   const minX = Math.min(...boards.map(b => b.x)), minY = Math.min(...boards.map(b => b.y));
   const width = Math.max(...boards.map(b => b.x + b.w)) - minX, height = Math.max(...boards.map(b => b.y + b.h)) - minY;
   const room = { w: Math.max(1, viewport.w - 2 * pad), h: Math.max(1, viewport.h - 2 * pad) };
-  const zoom = Math.round(Math.min(ZOOM_MAX, Math.max(FIT_ZOOM_MIN, Math.min(room.w / Math.max(1, width), room.h / Math.max(1, height)))) * 10000) / 10000;
+  const zoom = Math.round(Math.min(ZOOM_MAX, Math.max(minZoom, Math.min(room.w / Math.max(1, width), room.h / Math.max(1, height)))) * 10000) / 10000;
   // Half a pixel of slack keeps a fit that just matches the room centred despite rounding.
   const axis = (size: number, start: number, length: number) => size * zoom > length - 2 * pad + 0.5 ? pad - start * zoom : (length - size * zoom) / 2 - start * zoom;
   return { x: round(axis(width, minX, viewport.w)), y: round(axis(height, minY, viewport.h)), zoom };
@@ -182,4 +186,36 @@ export function headerRoom(available: number, parts: { mark: boolean; incomingPi
   // With both a finding and a build pill the room is shared: each must fit its own words (or count), not the two together.
   const room = (available - used.reduce((a, b) => a + b, 0) - HEADER_GAP * used.length - HEADER_GAP * (pills - 1)) / pills;
   return room >= HEADER_FINDING_FULL ? "full" : room >= HEADER_FINDING_SHORT ? "short" : "none";
+}
+
+/** The extent of the boards, in board pixels; null for none. */
+function extentOf(boards: Rect[]): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  if (!boards.length) return null;
+  return { minX: Math.min(...boards.map(b => b.x)), minY: Math.min(...boards.map(b => b.y)), maxX: Math.max(...boards.map(b => b.x + b.w)), maxY: Math.max(...boards.map(b => b.y + b.h)) };
+}
+
+/**
+ * A panned view held inside the boards: along each axis the extent (the boards, plus `top` screen pixels above them for their
+ * headers) may not be dragged out of the stage; it stops with PAN_MARGIN pixels of it left on the far side. A view that is already
+ * outside (a fit, a zoom) is never pulled back by a pan, only kept from going further. Returns `next` itself when nothing moves.
+ */
+export function clampPan(next: Camera2, prev: Camera2, boards: Rect[], stage: { w: number; h: number }, top = 0, margin = PAN_MARGIN): Camera2 {
+  const e = extentOf(boards);
+  if (!e || stage.w <= 0 || stage.h <= 0) return next;
+  const axis = (t: number, was: number, a: number, b: number, size: number): number => {
+    const x = size - margin - b, y = margin - a;
+    const lo = Math.min(x, y, was), hi = Math.max(x, y, was);
+    return Math.min(hi, Math.max(lo, t));
+  };
+  const x = axis(next.x, prev.x, e.minX * next.k, e.maxX * next.k, stage.w);
+  const y = axis(next.y, prev.y, e.minY * next.k - top, e.maxY * next.k, stage.h);
+  return x === next.x && y === next.y ? next : { ...next, x, y };
+}
+type Camera2 = { x: number; y: number; k: number };
+
+/** Which sides of the stage have boards beyond them: the cue that a fit left more canvas to pan to. `top` is the header room above the boards. */
+export function boardsBeyond(boards: Rect[], view: Camera2, stage: { w: number; h: number }, top = 0): { left: boolean; right: boolean; up: boolean; down: boolean } {
+  const e = extentOf(boards);
+  if (!e || stage.w <= 0) return { left: false, right: false, up: false, down: false };
+  return { left: view.x + e.minX * view.k < -1, right: view.x + e.maxX * view.k > stage.w + 1, up: view.y + e.minY * view.k - top < -1, down: view.y + e.maxY * view.k > stage.h + 1 };
 }

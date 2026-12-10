@@ -1,6 +1,6 @@
 /** Canvas layout math: fitting, culling and placing incoming boards. */
 import { expect, test } from "bun:test";
-import { FIT_ZOOM_MIN, LABEL_ROOM_PHONE, PHONE_FIT_MIN, phoneFit as phoneCamera, phoneSideways, rowsOf as rowGroups, SECTION_LABEL_ROOM, spaceRows, fitToBoards, headerParts, HEADER_GAP, HEADER_INCOMING, HEADER_MARK, HEADER_STATUS, HEADER_TITLE_MIN, placeIncoming, sectionTitle, visibleBoards, ZOOM_MAX, ZOOM_MIN } from "../app/src/screens/canvas/canvas-layout";
+import { boardsBeyond, clampPan, DESKTOP_FIT_MIN, PAN_MARGIN, FIT_ZOOM_MIN, LABEL_ROOM_PHONE, PHONE_FIT_MIN, phoneFit as phoneCamera, phoneSideways, rowsOf as rowGroups, SECTION_LABEL_ROOM, spaceRows, fitToBoards, headerParts, HEADER_GAP, HEADER_INCOMING, HEADER_MARK, HEADER_STATUS, HEADER_TITLE_MIN, placeIncoming, sectionTitle, visibleBoards, ZOOM_MAX, ZOOM_MIN } from "../app/src/screens/canvas/canvas-layout";
 import type { BoardEntry } from "../src/canvas/schema";
 
 const board = (id: string, x: number, y: number, w = 400, h = 300): BoardEntry => ({ id, file: `${id}.html`, title: id, x, y, w, h, status: "draft" });
@@ -260,4 +260,54 @@ test("phone: the sideways state follows the row nearest the vertical middle of t
   expect(phoneSideways(rows, { x: 12, y: 60, zoom: k }, stage)).toMatchObject({ index: 1, count: 4, after: true });
   // Scrolled down to the one-board row: it fits, so there is no sideways state at all.
   expect(phoneSideways(rows, { x: 12, y: 60 - 1000 * k, zoom: k }, stage)).toBeNull();
+});
+
+// --- Desktop fit floor, pan clamp and the beyond cue (maintainer decisions F2, F7) -----------------------------------
+
+test("a desktop fit never goes below 25%: a canvas wider than the stage starts at its left edge and the rest is panned to", () => {
+  const wide = [board("a", 0, 0, 1200, 800), board("b", 14000, 0, 1200, 800)];
+  const low = fitToBoards(wide, { w: 1000, h: 600 });
+  expect(low.zoom).toBeLessThan(0.1);
+  const fit = fitToBoards(wide, { w: 1000, h: 600 }, 48, DESKTOP_FIT_MIN);
+  expect(fit.zoom).toBe(DESKTOP_FIT_MIN);
+  // The first board starts at the padding; the far one is beyond the stage.
+  expect(fit.x).toBe(48);
+  expect(boardsBeyond(wide, { x: fit.x, y: fit.y, k: fit.zoom }, { w: 1000, h: 600 })).toEqual({ left: false, right: true, up: false, down: false });
+  // A canvas that fits the stage keeps fitting above the floor and has nothing beyond.
+  const small = [board("a", 0, 0), board("b", 480, 0)];
+  const ok = fitToBoards(small, { w: 1000, h: 600 }, 48, DESKTOP_FIT_MIN);
+  expect(ok.zoom).toBeCloseTo(904 / 880, 3);
+  expect(boardsBeyond(small, { x: ok.x, y: ok.y, k: ok.zoom }, { w: 1000, h: 600 })).toEqual({ left: false, right: false, up: false, down: false });
+});
+
+test("a tall canvas has boards below the stage after a fit at the floor", () => {
+  const tall = [board("a", 0, 0, 1000, 800), board("b", 0, 5000, 1000, 800)];
+  const fit = fitToBoards(tall, { w: 1000, h: 600 }, 48, DESKTOP_FIT_MIN);
+  expect(fit.zoom).toBe(DESKTOP_FIT_MIN);
+  expect(boardsBeyond(tall, { x: fit.x, y: fit.y, k: fit.zoom }, { w: 1000, h: 600 }).down).toBe(true);
+});
+
+test("clampPan holds a pan inside the boards, with PAN_MARGIN left in the stage, and never pulls a view that started outside", () => {
+  const boards = [board("a", 0, 0, 1000, 800), board("b", 2000, 0, 1000, 800)]; // 0..3000 wide
+  const stage = { w: 600, h: 400 }, k = 0.5;
+  const at = (x: number, y = 0) => ({ x, y, k });
+  // Content (1500 px on screen) is wider than the stage: dragging right stops with its left edge PAN_MARGIN in; left, with its right edge PAN_MARGIN from the far side.
+  expect(clampPan(at(500), at(0), boards, stage).x).toBe(PAN_MARGIN);
+  expect(clampPan(at(-5000), at(0), boards, stage).x).toBe(600 - PAN_MARGIN - 1500);
+  // Inside the range nothing moves, and the very same object comes back.
+  const inside = at(-100);
+  expect(clampPan(inside, at(0), boards, stage)).toBe(inside);
+  // A view that began outside (a fit with its padding) may move back in but not further out.
+  expect(clampPan(at(80), at(80), boards, stage).x).toBe(80);
+  expect(clampPan(at(100), at(80), boards, stage).x).toBe(80);
+  expect(clampPan(at(40), at(80), boards, stage).x).toBe(40);
+  // Content narrower than the stage stays inside it, margins kept, on both axes.
+  const one = [board("a", 0, 0, 200, 200)], start = at(100, 100);
+  expect(clampPan(at(900), start, one, stage).x).toBe(600 - PAN_MARGIN - 100);
+  expect(clampPan(at(100, -900), start, one, stage).y).toBe(PAN_MARGIN);
+  // Header room above the boards counts as part of the extent.
+  expect(clampPan(at(100, -900), start, one, stage, 52).y).toBe(PAN_MARGIN + 52);
+  // No boards, no stage: nothing to hold.
+  const loose = at(9999);
+  expect(clampPan(loose, at(0), [], stage)).toBe(loose);
 });

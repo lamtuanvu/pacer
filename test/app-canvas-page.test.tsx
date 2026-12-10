@@ -67,8 +67,9 @@ afterEach(async () => {
   for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete g[key]; else g[key] = value; }
 });
 
-async function open(handlers: Record<string, Handler>, props: { projectId?: string; board?: string } = { projectId: PROJECT_ID }, state = stateWith(), narrow = false) {
+async function open(handlers: Record<string, Handler>, props: { projectId?: string; board?: string } = { projectId: PROJECT_ID }, state = stateWith(), narrow = false, appDark = false) {
   dom = installDom();
+  if (appDark) (globalThis as unknown as { window: Record<string, unknown> }).window.matchMedia = (q: string) => ({ matches: /dark/.test(q), addEventListener() {}, removeEventListener() {} });
   if (narrow) (globalThis as unknown as { window: Record<string, unknown> }).window.matchMedia = (q: string) => ({ matches: /<=|max-width/.test(q), addEventListener() {}, removeEventListener() {} });
   const fake = fakeClient({ "canvas.project.list": () => ({ projects: [] }), "canvas.board.revisions": () => ({ revisions: [] }), ...handlers });
   const render = (s: StoreState) => <TaskContext.Provider value={{ state: s, api: fake.client as never }}><CanvasPage projectId={props.projectId} board={props.board} query={query} /></TaskContext.Provider>;
@@ -425,8 +426,8 @@ test("a drag that starts on a board pans after 4 px; a click without movement se
     fire(stage(container), "pointermove", { pointerId: 1, clientX: 102, clientY: 101 });
   });
   expect(camera(container)).toEqual(fitted);
-  await act(async () => { fire(stage(container), "pointermove", { pointerId: 1, clientX: 120, clientY: 100 }); });
-  expect(camera(container).x).toBe(fitted.x + 20);
+  await act(async () => { fire(stage(container), "pointermove", { pointerId: 1, clientX: 80, clientY: 100 }); });
+  expect(camera(container).x).toBe(fitted.x - 20);
   await act(async () => { fire(stage(container), "pointerup", { pointerId: 1 }); });
   // The click that ends the pan does not select the board.
   let stopped = false;
@@ -463,6 +464,54 @@ test("a restore names the latest earlier revision with the same content, in any 
   expect(restoredFrom(list[4]!, list)).toBe(3);
   expect(restoredFrom(list[4]!, [...list].reverse())).toBe(3);
   expect(restoredFrom(list[1]!, list)).toBeNull();
+});
+
+const stageTheme = (container: unknown) => attr(stage(container), "data-theme");
+const mediaOf = (dark: boolean) => (q: string) => ({ matches: /dark/.test(q) ? dark : false, addEventListener() {}, removeEventListener() {} });
+
+test("the preview theme starts as the app's own, and what the person chose for the project wins", async () => {
+  const w = () => (globalThis as unknown as { window: Record<string, unknown> }).window;
+  const dark = await open({ "canvas.project.get": () => spread() });
+  expect(stageTheme(dark.container)).toBe("light");
+  await unmount(dom!); dom!.restore(); dom = null;
+  const d2 = await open({ "canvas.project.get": () => spread() }, { projectId: PROJECT_ID }, stateWith(), false, true);
+  expect(stageTheme(d2.container)).toBe("dark");
+  // The person picks Light: it holds although the app is dark.
+  await act(async () => { fire(button(d2.container, "Light"), "click"); await tick(); });
+  expect(stageTheme(d2.container)).toBe("light");
+  expect(w().matchMedia).toBeDefined();
+});
+
+test("a desktop fit stops at 25% and says which way more boards are; panning is held inside the boards by keys", async () => {
+  const { container } = await open({ "canvas.project.get": () => spread() });
+  // spread() has a board a million pixels away: the fit is at the floor, starts at the left edge and says there is more to the right.
+  expect(camera(container).k).toBeCloseTo(0.25, 3);
+  expect(domText(container as never)).toContain("More boards right · drag or scroll");
+  expect(all(container).some(n => /cv-fade--right/.test(attr(n, "class") ?? ""))).toBe(true);
+  await unmount(dom!); dom!.restore(); dom = null;
+  const row = () => projectState({ boards: [0, 1, 2, 3, 4, 5].map(i => boardState(i === 1 ? "pricing" : `b${i}`, { title: `B${i}`, x: i * 1280, w: 1200 })) });
+  const wide = await open({ "canvas.project.get": () => row() });
+  const x0 = camera(wide.container).x;
+  // Left (content moves right) stops with the first board 48 px in; right stops with the last board's edge 48 px from the far side (1200 px fallback stage).
+  for (let i = 0; i < 60; i++) await act(async () => { fire(stage(wide.container), "keydown", { key: "ArrowLeft" }); });
+  expect(camera(wide.container).x).toBeCloseTo(48, 1);
+  for (let i = 0; i < 120; i++) await act(async () => { fire(stage(wide.container), "keydown", { key: "ArrowRight" }); });
+  const end = camera(wide.container).x, k = camera(wide.container).k;
+  expect(end).toBeCloseTo(1200 - 48 - (5 * 1280 + 1200) * k, 1);
+  await act(async () => { fire(stage(wide.container), "keydown", { key: "ArrowRight" }); });
+  expect(camera(wide.container).x).toBe(end);
+  // Fit is unchanged by the clamp.
+  await act(async () => { fire(stage(wide.container), "keydown", { key: "0" }); });
+  expect(camera(wide.container).x).toBeCloseTo(x0, 1);
+  await unmount(dom!); dom!.restore(); dom = null;
+  const small = await open({ "canvas.project.get": () => projectState() });
+  expect(domText(small.container as never)).not.toContain("More boards");
+});
+
+test("on a phone the stage is the Canvas phone board's ~380 px, not a short strip", () => {
+  const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
+  expect(css).toContain(".cv-stage { min-height: calc(var(--size-360) + var(--size-20)); }");
+  expect(css).not.toMatch(/\.cv-stage \{ min-height: var\(--size-240\)/);
 });
 
 test("the stage scopes color-scheme with its theme", () => {
