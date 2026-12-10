@@ -338,4 +338,71 @@ mod snapshot_tests {
         let status = &body.unwrap()["snapshot"]["status"];
         assert!(status["providers"].is_array(), "{status}");
     }
+
+    /// B4/N13: with the build's exclusions installed, the snapshot's status never ranks a runner
+    /// the build refuses (cursor here), and lists it as excluded with the build's reason.
+    #[tokio::test]
+    async fn the_snapshot_status_excludes_runners_the_build_refuses() {
+        crate::native::status_runtime::install_exclusions();
+        let home = tempfile::tempdir().unwrap().keep();
+        let pacer = home.join(".pacer");
+        std::fs::create_dir_all(&pacer).unwrap();
+        std::fs::write(
+            pacer.join("strategy.yaml"),
+            "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\n  cursor: {kind: cursor}\nrunners:\n  codex: {}\n  cursor: {}\nrouting:\n  - default: [codex, cursor]\n",
+        )
+        .unwrap();
+        let env = HashMap::from([
+            ("HOME".to_owned(), home.to_string_lossy().into_owned()),
+            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        ]);
+        let ctx = Ctx::with(home.clone(), pacer, env, 1_800_000_000.0);
+        let door = BuiltinDoor::new();
+        let runtime = Arc::new(StatusRuntime {
+            usage: NativeUsage::new(door.clone()),
+            door,
+            login: LoginPaths::new(),
+            activity: ActivityRebuilds::new(),
+        });
+        let cache = crate::native::status_runtime::status_cache(&runtime, &ctx);
+        let core = Arc::new(super::super::core_child::CoreChild::at(
+            stub_core().await,
+            "t",
+        ));
+        let build = snapshot_build(core, 3, Some(cache));
+        let mut body = None;
+        for _ in 0..40 {
+            body = build().await;
+            if body
+                .as_ref()
+                .is_some_and(|b| b["snapshot"]["status"]["providers"].is_array())
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let status = &body.unwrap()["snapshot"]["status"];
+        let executors = &status["executors"];
+        let listed = |list: &str| -> Vec<String> {
+            executors[list]
+                .as_array()
+                .map(|rows| {
+                    rows.iter()
+                        .map(|r| r["id"].as_str().unwrap_or_default().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        assert!(!listed("ranked").contains(&"cursor".to_owned()), "{status}");
+        assert!(
+            !listed("uncertain").contains(&"cursor".to_owned()),
+            "{status}"
+        );
+        let excluded = executors["excluded"].as_array().unwrap();
+        let cursor = excluded.iter().find(|r| r["id"] == "cursor").unwrap();
+        assert_eq!(
+            cursor["reason"], "cursor ACP not verified in this build",
+            "{status}"
+        );
+    }
 }

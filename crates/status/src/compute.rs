@@ -50,10 +50,23 @@ pub fn set_provider_exclusions(exclusions: ProviderExclusions) {
     let _ = EXCLUSIONS.set(exclusions);
 }
 
-/// Applies the installed exclusions to status provider rows; a no-op before installation.
+/// Whether the build's exclusions have been installed.
+pub fn exclusions_installed() -> bool {
+    EXCLUSIONS.get().is_some()
+}
+
+/// Applies the installed exclusions to status provider rows. Before installation (the status
+/// crate's own tests and probes) the rows are left alone; a serving process that gets here
+/// without them would offer runners the build refuses, so that is logged loudly, once.
 pub fn exclude_unsupported(strategy: &Value, providers: &mut [Value]) {
-    if let Some(exclusions) = EXCLUSIONS.get() {
-        exclusions(strategy, providers);
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    match EXCLUSIONS.get() {
+        Some(exclusions) => exclusions(strategy, providers),
+        None => WARNED.call_once(|| {
+            eprintln!(
+                "pacer: status provider exclusions are not installed; the status may offer runners this build cannot run"
+            );
+        }),
     }
 }
 

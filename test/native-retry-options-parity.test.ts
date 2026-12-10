@@ -225,7 +225,24 @@ async function exchange(home: string, params: unknown, forward: boolean) {
   }
 }
 
-async function compare(ctx: Ctx, params: unknown, expectNative: boolean) {
+/**
+ * The named differences a front-door comparison allows, applied to the TypeScript reply only:
+ * R11, cursor is `down` with "cursor ACP not verified in this build" where TypeScript reports its
+ * CLI identity; R23, a host runner (`codex@devbox`) is `down` with "remote hosts not available".
+ * Everything else stays byte for byte.
+ */
+type Named = { r11?: boolean; r23?: boolean };
+function named(reply: string, how: Named): string {
+  if (!how.r11 && !how.r23) return reply;
+  const value = JSON.parse(reply);
+  for (const option of Array.isArray(value.result) ? value.result : []) {
+    if (how.r11 && option.id === "cursor" && option.state === "down") option.reason = "cursor ACP not verified in this build";
+    if (how.r23 && option.id === "codex@devbox" && option.state === "down") option.reason = "remote hosts not available";
+  }
+  return JSON.stringify(value);
+}
+
+async function compare(ctx: Ctx, params: unknown, expectNative: boolean, how: Named = {}) {
   const homes = ["native", "forward"].map(name => mkdtempSync(join(tmpdir(), `pacer-retry-${name}-`)));
   try {
     for (const home of homes) cpSync(ctx.home, home, { recursive: true });
@@ -233,7 +250,7 @@ async function compare(ctx: Ctx, params: unknown, expectNative: boolean) {
     const forwarded = await exchange(homes[1], params, true);
     expect(forwarded.native).toBe(false);
     expect(native.native).toBe(expectNative);
-    expect(native.reply).toBe(forwarded.reply);
+    expect(native.reply).toBe(named(forwarded.reply!, how));
     return JSON.parse(native.reply);
   } finally {
     for (const home of homes) rmSync(home, { recursive: true, force: true });
@@ -245,16 +262,17 @@ test.skipIf(!front)("front door serves task.retry_options natively and matches f
   try {
     const id = task(ctx, "docs", row => { row.executor = "claude-code"; });
     task(ctx, null, row => { row.state = "running"; row.executor = "codex"; });
-    const reply = await compare(ctx, { id }, true);
+    const reply = await compare(ctx, { id }, true, { r11: true });
     expect(reply.result.map((r: { id: string }) => r.id)).toEqual(["cursor", "codex"]);
-    await compare(ctx, { id: "t-20261010-190000-dead" }, true);
-    for (const params of [{}, { id: 7 }, { id: "" }, { id: "x".repeat(129) }, []]) await compare(ctx, params, true);
+    expect(reply.result[0].reason).toBe("cursor ACP not verified in this build");
+    await compare(ctx, { id: "t-20261010-190000-dead" }, true, { r11: true });
+    for (const params of [{}, { id: 7 }, { id: "" }, { id: "x".repeat(129) }, []]) await compare(ctx, params, true, { r11: true });
   } finally {
     rmSync(ctx.home, { recursive: true, force: true });
   }
 }, 180_000);
 
-test.skipIf(!front)("project policy, remote runners and unloadable strategies stay forwarded", async () => {
+test.skipIf(!front)("a project policy and unloadable strategies stay forwarded; a remote runner is excluded natively (R23)", async () => {
   const policy = ctxFor(PROVIDERS);
   const remote = ctxFor("planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nhosts:\n  devbox: {ssh: devbox, repos: {}}\nrunners:\n  claude-code: {}\n  codex@devbox: {}\n");
   const broken = ctxFor(BROKEN);
@@ -263,7 +281,7 @@ test.skipIf(!front)("project policy, remote runners and unloadable strategies st
     const id = task(policy, null);
     writeFileSync(join(policy.pacerHome, "project-strategies.json"), "{}");
     await compare(policy, { id }, false);
-    await compare(remote, { id: task(remote, null) }, false);
+    await compare(remote, { id: task(remote, null) }, true, { r23: true });
     await compare(broken, { id: task(broken, null) }, false);
     await compare(missing, { id: task(missing, null) }, false);
   } finally {

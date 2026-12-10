@@ -378,7 +378,7 @@ test("Rust previews and explains ladder dispatch like TypeScript", async () => {
 const front = process.env.PACER_TEST_NATIVE_FRONT_DOOR;
 const core = JSON.stringify([process.execPath, join(root, "src/cli.ts")]);
 const OPS = "dispatch.preview,dispatch.explain";
-type Step = { op: string; params: unknown; native: boolean };
+type Step = { op: string; params: unknown; native: boolean; timing?: boolean };
 
 /**
  * Previews read the usage readings Core has cached, which its background refresh fills at a moment of its
@@ -510,7 +510,12 @@ async function mcp(dir: string, steps: Step[], forward: boolean, cwd = dir) {
 
 
 /** `seed` builds the home under `<dir>/.pacer` with executables in `<dir>/bin`; the front door runs in `<dir>/<cwd>`. */
-async function compare(transport: "stdio" | "http" | "mcp", s: Seed, list: Step[], bin = BIN, cwd = "") {
+/**
+ * `r23`: a host runner is excluded natively ("remote hosts not available"), where TypeScript says
+ * "host <alias> unreachable" (and, in an explanation, the uncertified-enforcement reason for it);
+ * applied to the TypeScript reply of the native steps only.
+ */
+async function compare(transport: "stdio" | "http" | "mcp", s: Seed, list: Step[], bin = BIN, cwd = "", r23 = false) {
   const steps = transport === "mcp" ? list : [{ op: WARM[0], params: WARM[1], native: false }, ...list];
   const ctx = seed(s, home => join(home, ".pacer"));
   cpSync(bin, join(ctx.home, "bin"), { recursive: true });
@@ -520,7 +525,18 @@ async function compare(transport: "stdio" | "http" | "mcp", s: Seed, list: Step[
     expect(await cursorCliReason(fakeCtx({home: dir, now: Date.now()/1000}), join(bin, "cursor-agent"), bin + ":/usr/bin:/bin")).toBeUndefined();
   }
   const [native, forwarded] = await Promise.all(twins.map((dir, i) => ({ stdio, http, mcp })[transport](dir, steps, i === 1, join(dir, cwd))));
-  steps.forEach((step, i) => expect(`${step.op} ${JSON.stringify(step.params)}: ${native!.replies[i]}`).toBe(`${step.op} ${JSON.stringify(step.params)}: ${forwarded!.replies[i]}`));
+  steps.forEach((step, i) => {
+    if (step.timing) {
+      // Forwarded in both twins: the TypeScript Core answers from its own status cache, which
+      // fills at its own pace, so only the answer's kind is compared, never its content.
+      for (const reply of [native!.replies[i]!, forwarded!.replies[i]!]) expect(`${step.op}: ${reply.slice(0, 120)}`).toMatch(/"result"/);
+      return;
+    }
+    const want = r23 && step.native ? forwarded!.replies[i]!.replaceAll("host devbox unreachable", "remote hosts not available")
+      .replaceAll('{"code":"enforcement_uncertified","outcome":"fail","subject":"codex@devbox","facts":{},"text":"Its native delegation control is not verified."}',
+        '{"code":"ineligible","outcome":"fail","subject":"codex@devbox","facts":{},"text":"remote hosts not available"}') : forwarded!.replies[i]!;
+    expect(`${step.op} ${JSON.stringify(step.params)}: ${native!.replies[i]}`).toBe(`${step.op} ${JSON.stringify(step.params)}: ${want}`);
+  });
   expect(native!.markers).toEqual(steps.flatMap((step, i) => step.native ? [transport === "stdio" ? `native ${step.op} ${i + 2}` : `native ${step.op}`] : []));
   expect(forwarded!.markers).toEqual([]);
   const [registry, forwardedRegistry] = twins.map(dir => normalize(read(join(dir, ".pacer/state/repos.json")) ?? "none", dir));
@@ -541,7 +557,7 @@ const FRONT: Step[] = [
   { op: E, params: explain({ executor: "codex", delegationEnforcement: "cooperative" }), native: true },
   { op: E, params: explain({ strategyDraft: { from: "default", set: { dispatch: { onNoMatch: "fail" } } } }), native: true },
   { op: E, params: explain({ kind: "nope" }), native: true },
-  { op: E, params: goal({ via: "dispatch" }), native: false },
+  { op: E, params: goal({ via: "dispatch" }), native: false, timing: true },
   { op: P, params: { repo: "app", goal: "g" }, native: false },
   { op: P, params: { repo: APP, goal: "" }, native: false },
 ];
@@ -563,8 +579,8 @@ for (const transport of ["stdio", "http"] as const) {
     expect(replies[2]).toContain("Cannot establish repository identity");
   }, 180_000);
 
-  test.skipIf(!front)(`${transport}: a plugin engine, a host runner and an unloadable strategy stay forwarded`, async () => {
-    for (const strategy of [PLUGIN, REMOTE, "planner: [\n"]) {
+  test.skipIf(!front)(`${transport}: a plugin engine and an unloadable strategy stay forwarded`, async () => {
+    for (const strategy of [PLUGIN, "planner: [\n"]) {
       await compare(transport, { strategy, registered: true, setup: hostSeen(Date.now() / 1000 - 10) }, [
         { op: P, params: goal({ delegationEnforcement: "cooperative" }), native: false },
         { op: E, params: explain(), native: false },
@@ -574,6 +590,15 @@ for (const transport of ["stdio", "http"] as const) {
 }
 
 for (const transport of ["stdio", "http"] as const) {
+  test.skipIf(!front)(`${transport}: a host runner is excluded natively (R23) where TypeScript forwarded it`, async () => {
+    const replies = await compare(transport, { strategy: REMOTE, registered: true, setup: hostSeen(Date.now() / 1000 - 10) }, [
+      { op: P, params: goal({ delegationEnforcement: "cooperative" }), native: true },
+      { op: E, params: explain(), native: true },
+    ], BIN, "", true);
+    expect(replies[0]).toContain('"reason":"remote hosts not available"');
+    expect(replies[0]).not.toContain("unreachable");
+  }, 180_000);
+
   test.skipIf(!front)(`${transport}: a live agent session keeps preview and explain forwarded`, async () => {
     const replies = await compare(transport, { strategy: LADDER_CURSOR, registered: true, setup: agentSession(Date.now() / 1000) }, [
       { op: P, params: goal({ kind: "debug", delegationEnforcement: "cooperative" }), native: false },
@@ -631,7 +656,9 @@ test.skipIf(!front)("http: explain writes no file or database row", async () => 
       expect(await server.post(E, params)).toStartWith("200 ");
     }
     expect(writable(ctx.home)).toBe(before);
-    expect(before).toContain('work_reviews [{"task_id":"codex-0"');
+    // `ORDER BY 1` puts the second runner's rows ("codex#codex2-0") before "codex-0".
+    expect(before).toContain('work_reviews [{"task_id":"codex#codex2-0"');
+    expect(before).toContain('"task_id":"codex-0"');
   } finally {
     expect(await server.markers()).toEqual(["native dispatch.preview", ...Array(4).fill("native dispatch.explain")]);
   }

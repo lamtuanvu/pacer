@@ -100,8 +100,14 @@ fn mark_unsupported_providers(strategy: &serde_json::Value, providers: &mut [ser
     );
 }
 
-fn build(door: Arc<dyn pacer_status::usage::PluginDoor>) -> Arc<StatusRuntime> {
+/// Installs the exclusions every serving status runtime needs.
+pub(crate) fn install_exclusions() {
     pacer_status::compute::set_provider_exclusions(mark_unsupported_providers);
+    debug_assert!(pacer_status::compute::exclusions_installed());
+}
+
+fn build(door: Arc<dyn pacer_status::usage::PluginDoor>) -> Arc<StatusRuntime> {
+    install_exclusions();
     Arc::new(StatusRuntime {
         usage: pacer_status::usage::NativeUsage::new(door.clone()),
         door,
@@ -149,6 +155,7 @@ mod tests {
     #[test]
     fn building_the_runtime_installs_the_build_exclusions() {
         let _rt = build(pacer_status::readers::BuiltinDoor::new());
+        assert!(pacer_status::compute::exclusions_installed());
         let strategy = json!({
             "accounts": {"c": {"name": "c", "kind": "cursor"}, "x": {"name": "x", "kind": "codex"}},
             "runners": {

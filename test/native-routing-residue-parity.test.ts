@@ -23,7 +23,7 @@ import { front, git, serve } from "./native-repo-front-door";
 //     comparison, and `policyEntries` asserts them.
 //   - R23: a host runner is answered natively ("remote hosts not available"), not forwarded.
 //   - R11: cursor is excluded, "cursor ACP not verified in this build", and that replaces any
-//     earlier unavailable reason. The shared strategies use a second codex account, which has a driver, so
+//     earlier unavailable reason. The shared strategies use grok, whose ACP driver exists, so
 //     every other case keeps its byte-for-byte comparison; the cursor cases are `rustOnly`.
 //   - R7a is not involved here: these strategies use the current schema.
 
@@ -35,22 +35,19 @@ const fresh = (prefix: string) => { const dir = realpathSync(mkdtempSync(join(tm
 
 // Checkouts outside every home, so the twins register identical paths.
 const shared = fresh("pacer-residue-repos-");
-const CODEX2 = join(shared, "codex2");
 const APP = join(shared, "app"), PLAIN = join(shared, "plain"), KEY = "github.com/acme/app";
 mkdirSync(APP);
-mkdirSync(CODEX2);
-writeFileSync(join(CODEX2, "auth.json"), "{}");
 mkdirSync(PLAIN);
 git(APP, "init", "-q", "-b", "main");
 git(APP, "commit", "-q", "--allow-empty", "-m", "x");
 git(APP, "remote", "add", "origin", "https://github.com/acme/app.git");
 
-const LOCAL = `planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\n  codex2: {kind: codex, home: ${CODEX2}}\nrunners:\n  claude-code: {}\n  codex: {max_tasks: 2}\n  codex#codex2: {max_tasks: 4}\n`;
+const LOCAL = `planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\n  grok: {kind: grok}\nrunners:\n  claude-code: {}\n  codex: {max_tasks: 2}\n  grok: {max_tasks: 4}\n`;
 const CURSOR = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\n  cursor: {kind: cursor}\nrunners:\n  claude-code: {}\n  codex: {max_tasks: 2}\n  cursor: {max_tasks: 4}\n";
 const LEAST = `${LOCAL}pacing:\n  balance: least-loaded\n`;
 const REMOTE = `${LOCAL}  codex@devbox: {}\nhosts:\n  devbox: {ssh: devbox, repos: {}, paused: true}\n`;
 const policy = (executors: string[] | null) => JSON.stringify({ version: 1, projects: { [KEY]: { rev: 3, executors } } });
-const STRICT = policy(["codex#codex@local", "codex#codex2@local"]);
+const STRICT = policy(["codex#codex@local", "grok#grok@local"]);
 const REGISTRY = JSON.stringify({ [APP]: { key: KEY, path: APP, lastUsed: 1 } });
 
 // Active names Rust and Node resolve to different files; `strategy.use` refuses both. Rust reads the
@@ -97,9 +94,10 @@ async function parts(ctx: Ctx, mutate: (p: Parts) => void = () => {}): Promise<P
   return out;
 }
 const byId = (p: Parts) => Object.fromEntries(p.providers.map(provider => [provider.id, provider]));
-/** Grok is eligible and on pace; codex joins its band. */
+/** Codex and grok are eligible and on pace (the injected reading clears grok's unverified CLI). */
 const eligibleCodex = (p: Parts) => {
-  for (const id of ["codex", "codex#codex2"]) {
+  for (const id of ["codex", "grok"]) {
+    delete (byId(p)[id] as any).brokenReason;
     Object.assign(byId(p)[id]!, { verdict: "OK", eligibility: {
       state: "eligible", reasons: [], evaluatedAt: NOW, validUntil: null, evidenceAgeS: null, availability: "ready", budget: "not_required", spendingRisk: "unknown",
     } });
@@ -152,13 +150,13 @@ async function scenarios(): Promise<Case[]> {
   await add("null kind", strict, "routing.route", { kind: null, other: true });
   await add("excluded policy executor", strict, "routing.route", { repo: KEY }, await parts(strict, p => {
     byId(p).codex!.installed = false;
-    byId(p)["codex#codex2"]!.unavailableReason = "Host offline";
+    byId(p).grok!.unavailableReason = "Host offline";
   }));
   const open = seed({ strategy: LOCAL, policy: policy(null) });
   await add("project inheriting global routing", open, "routing.route", { repo: APP });
   await add("unregistered absolute checkout without a policy", seed({ strategy: LOCAL }), "routing.route", { repo: PLAIN });
 
-  const least = seed({ strategy: LEAST, setup: running("codex#codex2", 3) });
+  const least = seed({ strategy: LEAST, setup: running("grok", 3) });
   await add("least-loaded spreads one band", least, "routing.route", {}, await parts(least, eligibleCodex));
   await add("least-loaded with a kind", least, "routing.route", { kind: "docs" }, await parts(least, eligibleCodex));
   await add("least-loaded keeps near-limit bands apart", least, "routing.route", {}, await parts(least, p => { eligibleCodex(p); byId(p).codex!.verdict = "NEAR_LIMIT"; }));
@@ -202,7 +200,7 @@ async function scenarios(): Promise<Case[]> {
     const ctx = seed({ strategy: LOCAL, policy: STRICT, registered: true });
     const id = task(ctx, "tests", row => { row.executor = "codex"; });
     await add("retry within the project policy", ctx, "task.retry_options", { id });
-    await add("retry with a policy executor down", ctx, "task.retry_options", { id }, await parts(ctx, p => { byId(p)["codex#codex2"]!.unavailableReason = "Host offline"; }));
+    await add("retry with a policy executor down", ctx, "task.retry_options", { id }, await parts(ctx, p => { byId(p).grok!.unavailableReason = "Host offline"; }));
     const stored = task(ctx, null, row => { row.executor = "claude-code"; row.repo = { key: KEY, path: APP, label: "app" }; });
     await add("retry uses the stored repository", ctx, "task.retry_options", { id: stored });
     const unverified = task(ctx, null, row => { row.brief.repo = PLAIN; });
@@ -338,13 +336,66 @@ async function http(dir: string, steps: Step[], forward: boolean) {
   return { replies, markers };
 }
 
+/** The named differences a front-door comparison allows; everything else stays byte for byte. */
+type Named = {
+  /** FIX3: the native reply lists the runners a project policy leaves out, "project policy (<key>)". */
+  fix3?: boolean;
+  /** R23: a host runner is answered natively ("remote hosts not available"), TypeScript says "<alias> paused". */
+  r23?: boolean;
+};
+const PLACEHOLDERS = /<t>|<id>|<week>/g;
+/** Applies `edit` to the JSON object inside a reply (after any `200 ` prefix), keeping the placeholders. */
+function rewrite(reply: string, edit: (value: any) => void): string {
+  const at = reply.indexOf("{");
+  const value = JSON.parse(reply.slice(at).replace(PLACEHOLDERS, m => JSON.stringify(m)));
+  edit(value);
+  return reply.slice(0, at) + JSON.stringify(value).replace(/"(<t>|<id>|<week>)"/g, "$1");
+}
+function everyExcluded(value: any, visit: (list: any[]) => void) {
+  if (Array.isArray(value)) value.forEach(item => everyExcluded(item, visit));
+  else if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      if (key === "excluded" && Array.isArray(item)) visit(item);
+      else everyExcluded(item, visit);
+    }
+  }
+}
+/** Removes exactly the FIX3 entries (reason "project policy (<key>)") and returns them. */
+function withoutFix3(reply: string): { reply: string; removed: any[] } {
+  const removed: any[] = [];
+  if (!reply.includes("project policy (")) return { reply, removed };
+  const text = rewrite(reply, value => everyExcluded(value, list => {
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (String(list[i].reason).startsWith("project policy (")) removed.unshift(...list.splice(i, 1));
+    }
+  }));
+  return { reply: text, removed };
+}
+/** The TypeScript reply with its host reason replaced by the native R23 text. */
+const withR23 = (reply: string) => reply.includes("devbox paused") ? rewrite(reply, value => everyExcluded(value, list => {
+  for (const entry of list) if (entry.id === "codex@devbox" && entry.reason === "devbox paused") entry.reason = "remote hosts not available";
+})) : reply;
+
 /** `seed` builds the home under `<dir>/.pacer`; replies and the held mode must match forced forwarding. */
-async function compare(transport: "stdio" | "http", s: Seed, steps: (ctx: Ctx) => Step[]) {
+async function compare(transport: "stdio" | "http", s: Seed, steps: (ctx: Ctx) => Step[], named: Named = {}) {
   const ctx = seed(s, home => join(home, ".pacer"));
   const list = steps(ctx);
   const twins = ["native", "forward"].map(side => { const dir = fresh(`pacer-residue-${transport}-${side}-`); cpSync(ctx.home, dir, { recursive: true }); return dir; });
   const [native, forwarded] = await Promise.all(twins.map((dir, i) => (transport === "stdio" ? stdio : http)(dir, list, i === 1)));
-  list.forEach((step, i) => expect(`${step.op} ${JSON.stringify(step.params)}: ${native!.replies[i]}`).toBe(`${step.op} ${JSON.stringify(step.params)}: ${forwarded!.replies[i]}`));
+  let fix3 = 0;
+  list.forEach((step, i) => {
+    let got = native!.replies[i]!, want = forwarded!.replies[i]!;
+    if (named.fix3) {
+      const stripped = withoutFix3(got);
+      fix3 += stripped.removed.length;
+      stripped.removed.forEach(entry => expect(`${step.op}: ${entry.id}: ${entry.reason}`).toBe(`${step.op}: ${entry.id}: project policy (${KEY})`));
+      expect(withoutFix3(want).removed, "TypeScript lists no policy entries").toEqual([]);
+      got = stripped.reply;
+    }
+    if (named.r23) want = withR23(want);
+    expect(`${step.op} ${JSON.stringify(step.params)}: ${got}`).toBe(`${step.op} ${JSON.stringify(step.params)}: ${want}`);
+  });
+  if (named.fix3) expect(fix3, "FIX3 entries appear under a project policy").toBeGreaterThan(0);
   expect(native!.markers).toEqual(list.flatMap((step, i) => step.native ? [transport === "stdio" ? `native ${step.op} ${i + 2}` : `native ${step.op}`] : []));
   expect(forwarded!.markers).toEqual([]);
   const [held, forwardedHeld] = twins.map(dir => normalize(read(join(dir, ".pacer/state/mode-hold.json")) ?? "none", dir));
@@ -353,12 +404,13 @@ async function compare(transport: "stdio" | "http", s: Seed, steps: (ctx: Ctx) =
 }
 
 for (const transport of ["stdio", "http"] as const) {
-  test.skipIf(!front)(`${transport}: a host runner keeps routing.route forwarded (F1)`, async () => {
+  test.skipIf(!front)(`${transport}: a host runner is excluded natively (R23) where TypeScript forwarded it`, async () => {
     const replies = await compare(transport, { strategy: REMOTE }, () => [
-      { op: "routing.route", params: {}, native: false },
-      { op: "routing.route", params: { kind: "tests" }, native: false },
-    ]);
-    expect(replies[0]).toContain("devbox paused");
+      { op: "routing.route", params: {}, native: true },
+      { op: "routing.route", params: { kind: "tests" }, native: true },
+    ], { r23: true });
+    expect(replies[0]).toContain('"reason":"remote hosts not available"');
+    expect(replies[0]).not.toContain("devbox paused");
   }, 180_000);
 
   test.skipIf(!front)(`${transport}: an active strategy Rust resolves elsewhere keeps routes and retry options forwarded`, async () => {
@@ -382,7 +434,7 @@ for (const transport of ["stdio", "http"] as const) {
       { op: "routing.route", params: { repo: PLAIN }, native: true },
       { op: "routing.route", params: { repo: "app" }, native: false },
       { op: "routing.route", params: { kind: "nope", repo: "" }, native: true },
-    ]);
+    ], { fix3: true });
     expect(replies[0]).toContain(`"policy":{"source":"project","repoKey":"${KEY}"`);
     expect(replies[2]).toContain("Cannot establish repository identity for project routing");
   }, 180_000);
@@ -398,9 +450,9 @@ for (const transport of ["stdio", "http"] as const) {
         { op: "mode.hold", params: { mode: "x" }, native: true },
         { op: "mode.hold", params: { mode: "strict" }, native: true },
       ];
-    });
+    }, { fix3: true });
     expect(replies[0]).toContain('"ranked":[]');
-    expect(replies[2]).toContain('"id":"codex#codex2"');
+    expect(replies[2]).toContain('"id":"grok"');
     expect(replies[2]).not.toContain('"id":"claude-code"');
     expect(replies[4]).toContain('"until":<week>');
   }, 180_000);
