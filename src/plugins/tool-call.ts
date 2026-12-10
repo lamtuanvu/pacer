@@ -25,6 +25,14 @@ export interface ToolCallOptions { signal?: AbortSignal; deadlineMs?: number }
 
 /** Tool and command calls wait for each other here, so a few that hang cannot fill the pool every plugin call shares. */
 const admission = new CallAdmission(4, 16, "plugin tool call");
+/** At most this many of one plugin's calls hold a slot at once, so one busy or hung plugin leaves slots for the others. */
+const PLUGIN_SLOTS = 2;
+const perPlugin = new Map<string, CallAdmission>();
+const pluginAdmission = (pluginId: string): CallAdmission => {
+  let own = perPlugin.get(pluginId);
+  if (!own) { own = new CallAdmission(PLUGIN_SLOTS, 16, `plugin ${pluginId} tool call`); perPlugin.set(pluginId, own); }
+  return own;
+};
 const ERROR_TEXT_MAX = 2000;
 
 const toolsOf = (manifest: PluginManifest) => (manifest.contributes.mcpTools ?? []) as McpToolContribution[];
@@ -108,8 +116,9 @@ export const projectOfArgv = (argv: readonly string[]): string | undefined => fl
 
 function call<T>(ctx: Ctx, pluginId: string, method: string, params: unknown, caller: PluginCaller, resources: CallResources | undefined, options: ToolCallOptions): Promise<T> {
   const deadlineAt = Date.now() + Math.min(options.deadlineMs ?? TOOL_CALL_DEADLINE_MS, TOOL_CALL_DEADLINE_MS);
-  const run = () => admission.run(deadlineAt, signal => pluginRegistry(ctx).call<T>(ctx, pluginId, method, params,
-    { deadlineMs: Math.max(1, deadlineAt - Date.now()), signal, ...(resources ? { resources } : {}) }), options.signal);
+  // The plugin's own limit first, then the shared pool: a call waiting behind its plugin's busy calls holds no shared slot.
+  const run = () => pluginAdmission(pluginId).run(deadlineAt, own => admission.run(deadlineAt, signal => pluginRegistry(ctx).call<T>(ctx, pluginId, method, params,
+    { deadlineMs: Math.max(1, deadlineAt - Date.now()), signal, ...(resources ? { resources } : {}) }), own), options.signal);
   return caller.kind === "executor" ? asExecutorCall(ctx, pluginId, run) : run();
 }
 

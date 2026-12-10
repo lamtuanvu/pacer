@@ -265,6 +265,16 @@ test("hung tools do not keep other plugin calls from running", async () => {
   expect((await Promise.all(hung)).every(result => result.isError)).toBe(true);
 });
 
+test("one plugin's hung calls do not take every slot: another plugin's tool still runs at once", async () => {
+  const caller = { kind: "user" } as const;
+  const hung = Array.from({ length: 4 }, () => callPluginTool(s.ctx, ODD, "hang", {}, caller, { deadlineMs: 3000 }));
+  const started = Date.now();
+  const echo = await callPluginTool(s.ctx, EXAMPLE, "echo", { text: "hi" }, caller);
+  expect(echo.isError).toBe(false);
+  expect(Date.now() - started).toBeLessThan(1500);
+  expect((await Promise.all(hung)).every(result => result.isError)).toBe(true);
+});
+
 test("a caller that goes away ends its call", async () => {
   const gone = new AbortController();
   const call = callPluginTool(s.ctx, ODD, "hang", {}, { kind: "user" }, { signal: gone.signal });

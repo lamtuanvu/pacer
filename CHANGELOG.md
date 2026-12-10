@@ -18,6 +18,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - Design plugin: `system-init` import keeps a tokens file's size group; a colour the checks can't evaluate is reported on boards with no design system too; restoring a skill file the person deleted says so.
 - Design canvas: the Findings badge counts the same rows as the panel; a board header keeps its build pill next to a findings pill; the live preview shows a focus ring, also when focus moves between the two compare frames; compare scrolls from the left on a phone; the verify address scrolls instead of breaking; the "Not saved" note scrolls into view after each failed write; Escape on a picked difference no longer also closes the Build sheet.
 - Design canvas: an unreadable `canvas.json` no longer claims a last good version that doesn't exist, and says checks can't run and the file needs fixing.
+- Plugin tools: one plugin runs at most two tool or command calls at once, so a plugin whose calls hang no longer holds up every other plugin's tools and `pacer x` until they time out.
 
 
 ## [0.25.0] - 2026-12-10
