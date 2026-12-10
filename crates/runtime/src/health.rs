@@ -62,6 +62,16 @@ pub struct LoopHealth {
     /// Failed or panicked ticks, each followed by a backoff.
     pub restarts: u64,
     pub overruns: u64,
+    /// Set while a tick has been waiting for a blocking thread for more than a second
+    /// (milliseconds since the epoch of when it was queued); cleared when it starts.
+    #[serde(default)]
+    pub queued_since: Option<f64>,
+    /// How long the last tick waited in the queue before it started, in milliseconds.
+    #[serde(default)]
+    pub last_queue_ms: u64,
+    /// The longest any tick has waited in the queue, in milliseconds.
+    #[serde(default)]
+    pub max_queue_ms: u64,
 }
 
 impl LoopHealth {
@@ -75,6 +85,9 @@ impl LoopHealth {
             ticks: 0,
             restarts: 0,
             overruns: 0,
+            queued_since: None,
+            last_queue_ms: 0,
+            max_queue_ms: 0,
         }
     }
 }
@@ -159,13 +172,36 @@ impl Health {
         self.last_error = Some(format!("{name}: {error}"));
     }
 
+    /// A tick has been queued behind the blocking pool since `since` (`None`: it started).
+    pub(crate) fn queued_since(&mut self, name: &str, since: Option<f64>) {
+        self.entry(name).queued_since = since;
+    }
+
+    /// A tick started after waiting `waited` in the queue.
+    pub(crate) fn queue_wait(&mut self, name: &str, waited: std::time::Duration) {
+        let entry = self.entry(name);
+        entry.queued_since = None;
+        entry.last_queue_ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX);
+        entry.max_queue_ms = entry.max_queue_ms.max(entry.last_queue_ms);
+    }
+
     /// What decides whether the file is rewritten. Counters and timestamps are left out, so a
     /// healthy tick does not touch the file.
     pub(crate) fn signature(&self) -> String {
         let loops: Vec<_> = self
             .loops
             .iter()
-            .map(|(name, h)| (name, h.state, h.ok, &h.last_error, h.restarts, h.overruns))
+            .map(|(name, h)| {
+                (
+                    name,
+                    h.state,
+                    h.ok,
+                    &h.last_error,
+                    h.restarts,
+                    h.overruns,
+                    h.queued_since.is_some(),
+                )
+            })
             .collect();
         serde_json::to_string(&(
             self.state,
@@ -220,4 +256,25 @@ pub async fn read_health(pacer_home: &Path, core_off: bool) -> Option<Value> {
         }
     }
     Some(health)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn queue_time_shows_in_health() {
+        let mut health = Health::new();
+        health.add("drain");
+        health.queued_since("drain", Some(5.0));
+        assert_eq!(health.loops["drain"].queued_since, Some(5.0));
+        health.queue_wait("drain", Duration::from_millis(2500));
+        let entry = &health.loops["drain"];
+        assert_eq!(entry.queued_since, None);
+        assert_eq!((entry.last_queue_ms, entry.max_queue_ms), (2500, 2500));
+        health.queue_wait("drain", Duration::from_millis(10));
+        assert_eq!(health.loops["drain"].last_queue_ms, 10);
+        assert_eq!(health.loops["drain"].max_queue_ms, 2500);
+    }
 }
