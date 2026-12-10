@@ -1,6 +1,6 @@
 // Starting a build from approved boards (phase 5, Task 4): person only, the service's approvals decide, the kind's own handoff tool
 // is called, and the run's brief carries repository-relative paths and the check command. The core names no kind.
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { readActivity } from "../src/activity/log";
@@ -281,6 +281,22 @@ test("a design that changes while the handoff runs is refused: the run never get
   } finally { spy.mockRestore(); await shutdownPlugins(ctx); }
 });
 
+test("a file name git would unquote, or a link, never brings in a file from outside the project folder", async () => {
+  const { ctx, id, folder, repo } = await world({ atRoot: true });
+  const outside = join(dirname(repo), "outside.txt");
+  try {
+    writeFileSync(outside, "SECRET outside the repository");
+    // `git hash-object --stdin-paths` would read this name as "../outside.txt".
+    writeFileSync(join(folder, '"..\\057outside.txt"'), "only a strangely named file");
+    symlinkSync(outside, join(folder, "link.txt"));
+    const branch = getRun(ctx, ((await build(ctx, id, {})) as any).run.id)!.branch!;
+    // No blob on the branch holds the outside file's text (git grep exits 1 when nothing matches).
+    expect(Bun.spawnSync(["git", "grep", "-l", "SECRET", branch], { cwd: repo }).exitCode).toBe(1);
+    expect(gitOut(repo, "show", `${branch}:"..\\057outside.txt"`)).toBe("only a strangely named file");
+    expect(gitOut(repo, "ls-tree", branch, "link.txt")).toMatch(/^120000 /);
+  } finally { rmSync(outside, { force: true }); await shutdownPlugins(ctx); }
+});
+
 test("a board file deleted on disk is deleted on the run branch", async () => {
   const { ctx, id, folder, repo } = await world();
   try {
@@ -371,6 +387,10 @@ test("the person or a planner verifies a build in the run's worktree with --run,
     expect(cmd.exitCode, cmd.stderr).toBe(0);
     expect(existsSync(join(folder, "handoff"))).toBe(false);
     expect(gitOut(repo, "status", "--porcelain")).toBe("");
+    // The run's worktree is another agent's: a person's call reads it and never writes there.
+    const wrote = await callPluginTool(ctx, "pacer-design", "handoff", { project: id, boards: ["home"], run }, { kind: "user" });
+    expect(wrote.isError).toBe(true);
+    expect(wrote.content[0]!.text).toMatch(/read.only|denied|not allowed/i);
     // A run that has no worktree with the project yet, or an unknown one, is refused by name.
     await expect(callPluginTool(ctx, "pacer-design", "verify", { ...input, run: "run_aaaaaaaaaa" }, { kind: "user" })).rejects.toThrow(/no run run_aaaaaaaaaa/);
     await expect(callPluginTool(ctx, "pacer-design", "verify", { ...input, run: "../etc" }, { kind: "user" })).rejects.toThrow(/run id/);

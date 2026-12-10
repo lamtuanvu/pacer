@@ -1,3 +1,4 @@
+import { redactEndpointError } from "../endpoints/state";
 import { withLock } from '../core/lock';
 import { materializeAgentReporting } from "../session/agent-reporting";
 import { ensureProviderIntegration } from "../core/integrations";
@@ -394,7 +395,7 @@ export async function finishRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, ru
   if (interactive && !completed && end.kind === "exited" && end.code !== 0) {
     // An agent that dies at start-up (a rejected flag, a broken install) leaves only its terminal output.
     const line = lastErrorLine(`${sessionLimitText(run.dir)}\n${out.stderr}`);
-    if (line) report += `\n${LAST_ERROR_PREFIX}${line}`;
+    if (line) report += `\n${LAST_ERROR_PREFIX}${redactEndpointError(line)}`;
   }
   if (interactive) {
     const transcript = transcriptReport(run.dir);

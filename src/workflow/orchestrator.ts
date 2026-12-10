@@ -1154,6 +1154,14 @@ export async function startTurn(ctx: Ctx, runId: string, opts: OrchestratorDeps 
   }
 
   const pending = openWakeups(ctx, runId);
+  // A retry after a failed turn is the engine's, even when the person's act woke the failed turn: a person pause holds it
+  // until the person acts again (a wake-up of theirs made after that failure) or resumes the run.
+  if (run.pausedReason === "person" && run.orchestratorState === "retrying") {
+    const failedAt = workflowDatabase(ctx).query<{ ended_at: number }, [string]>(
+      "SELECT ended_at FROM workflow_turns WHERE run_id = ? AND status = 'failed' AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1",
+    ).get(runId)?.ended_at;
+    if (failedAt !== undefined && !pending.some(w => w.byPerson && w.createdAt > failedAt)) return null;
+  }
   const mode = opts.pacingMode
     ?? (opts.readPacingMode ? await opts.readPacingMode(ctx) : await readPacingMode(ctx));
   if (!wakeAllowsStart(ctx.now, mode, runPriorityOf(run), pending, run.pausedReason ?? null)) {
@@ -1442,8 +1450,7 @@ export async function settleTurn(ctx: Ctx, turnId: string, outcome: TurnOutcome)
 
   const answeredDeadline = outcome.outcome === "failed" && outcome.reason === "deadline" && !!turn.taskId
     && readTask(ctx, turn.taskId)?.interactive === true && turnWasAnswered(ctx, turn);
-  // A counted failure retries on the engine's schedule, which a person pause holds.
-  releaseWakeups(ctx, turnId, { retry: !endedRun && !answeredDeadline && outcome.countFailure !== false });
+  releaseWakeups(ctx, turnId);
   // Defensive: never count failures / patch / raise attention on an already-ended run.
   if (endedRun) {
     patchRunBestEffort(ctx, turn.runId, {

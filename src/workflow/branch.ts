@@ -144,7 +144,7 @@ export async function ensureRunBranch(ctx: Ctx, of: RunRow): Promise<RunBranchIn
 export interface RunSeed {
   message: string; files: { path: string; text: string }[]; base: { ref: string; sha: string };
   /** A folder whose content on the branch becomes exactly these stored blobs (`prefix` "" is the whole repository), before `files`. */
-  tree?: { prefix: string; files: { path: string; blob: string; mode: "100644" | "100755" }[] };
+  tree?: { prefix: string; files: { path: string; blob: string; mode: "100644" | "100755" | "120000" }[] };
 }
 
 /**
@@ -337,7 +337,7 @@ export function mergeSignoffEnabled(repoTop: string): boolean {
 }
 
 /** Allowlisted child env for engine-owned git (no PACER_*; same as syncBase). */
-function gitQuietEnv(ctx: Ctx): Record<string, string | undefined> {
+export function gitQuietEnv(ctx: Ctx): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {
     PATH: ctx.env.PATH ?? process.env.PATH,
     HOME: ctx.env.HOME ?? process.env.HOME,

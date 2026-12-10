@@ -8,6 +8,7 @@ import type { Ctx } from "../types";
 import type { Result } from "../commands/types";
 import { isTaskId, readTask } from "../tasks/store";
 import { validateTaskId } from "./targets";
+import { redactEndpointError } from "../endpoints/state";
 
 export type ReportStatus = "done" | "failed" | "needs-input" | "running" | "turn-ended";
 export interface SessionReport { status: ReportStatus; summary: string; at: number; source?: "agent" | "user" }
@@ -148,7 +149,8 @@ import { LAST_ERROR_PREFIX } from "@pacer/plugin";
 export function reportErrorLine(report: string | undefined): string | undefined {
   if (!report) return undefined;
   const line = report.split("\n").findLast(l => l.startsWith(LAST_ERROR_PREFIX) || l.startsWith("pacer runner error: "));
-  return line ? (line.startsWith(LAST_ERROR_PREFIX) ? line.slice(LAST_ERROR_PREFIX.length) : line).slice(0, 300) : undefined;
+  // Shown on the run and in its events: an error that echoes a key must not carry it there.
+  return line ? redactEndpointError(line.startsWith(LAST_ERROR_PREFIX) ? line.slice(LAST_ERROR_PREFIX.length) : line).slice(0, 300) || undefined : undefined;
 }
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 /** Hook events `codex -c hooks.<event>=…` accepts (checked against codex-cli 0.175.0 with `codex features list`). */

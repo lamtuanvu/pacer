@@ -6,12 +6,13 @@
  *   4. the run's brief names the handoff files (repository-relative) and the check command the tool returned;
  *   5. the project folder as it is on disk (committed or not) is carried onto the run's branch, so the person never needs git.
  */
-import { lstatSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, posix, relative, sep } from "node:path";
 import { CoreError } from "../core/errors";
 import { callPluginTool } from "../plugins/tool-call";
 import { listDefinitions, liveRuns, type RunRow } from "../workflow/store";
-import { resolveRunBase } from "../workflow/branch";
+import { gitQuietEnv, resolveRunBase } from "../workflow/branch";
 import type { Ctx } from "../types";
 import { projectKind } from "./check";
 import { listKinds } from "./kinds";
@@ -158,31 +159,43 @@ export async function planBuild(ctx: Ctx, project: ProjectRow & { root: string }
 
 /** At most this many files in a project folder are carried onto a build run's branch. */
 export const DESIGN_FILES_MAX = 5000;
-export interface DesignTree { prefix: string; files: { path: string; blob: string; mode: "100644" | "100755" }[] }
+/** At most this many bytes of a project folder are carried onto a build run's branch. */
+export const DESIGN_BYTES_MAX = 100 * 1024 * 1024;
+type DesignMode = "100644" | "100755" | "120000";
+export interface DesignTree { prefix: string; files: { path: string; blob: string; mode: DesignMode }[] }
 
 /**
- * The project folder as it is on disk: every file git tracks or would add there (ignored files left out), each stored as a blob now,
- * so the run branch gets exactly this content even if the folder changes later. Nothing in the person's checkout, index or branch
- * changes: `hash-object -w` only adds objects.
+ * The project folder as it is on disk: what `git add -A` would stage there (ignored files left out, a deleted file gone, a link
+ * stored as a link, never followed), staged into an index of its own so the person's checkout, index and branch never change.
+ * The blobs are stored now, so the run branch gets exactly this content even if the folder changes later.
  */
 async function designOnDisk(ctx: Ctx, repo: string, prefix: string): Promise<DesignTree> {
   const where = prefix || ".";
-  const listed = await ctx.run(["git", "-C", repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", where], 30_000);
-  if (listed.code !== 0) throw new CoreError("unavailable", "git could not list the design's files", plain(listed.stderr, 300));
-  // A tracked file deleted on disk is left out, so it is deleted on the run's branch too; links and folders (submodules) are not design files.
-  const paths = [...new Set(listed.stdout.split("\0").filter(Boolean))].sort().filter(path => {
-    try { return lstatSync(join(repo, path)).isFile(); } catch { return false; }
-  });
-  if (paths.length > DESIGN_FILES_MAX) throw new CoreError("conflict", `the project folder holds ${paths.length} files, more than the ${DESIGN_FILES_MAX} a build carries`, "Move what is not part of the design out of the project folder, or ignore it in .gitignore, then build again.");
-  if (!paths.length) return { prefix, files: [] };
-  const hashed = await ctx.run(["git", "-C", repo, "hash-object", "-w", "--stdin-paths"], 120_000, { stdin: paths.join("\n") + "\n" });
-  const blobs = hashed.stdout.trim().split("\n");
-  if (hashed.code !== 0 || blobs.length !== paths.length) throw new CoreError("unavailable", "git could not store the design's files", plain(hashed.stderr, 300));
-  return { prefix, files: paths.map((path, i) => {
-    let mode: "100644" | "100755" = "100644";
-    try { if (lstatSync(join(repo, path)).mode & 0o111) mode = "100755"; } catch { /* checked above */ }
-    return { path, blob: blobs[i]!, mode };
-  }) };
+  const dir = mkdtempSync(join(tmpdir(), "pacer-build-"));
+  try {
+    const env = { ...gitQuietEnv(ctx), GIT_INDEX_FILE: join(dir, "index") };
+    const git = async (args: string[], what: string, stdin?: string): Promise<string> => {
+      const r = await ctx.run(["git", "-C", repo, ...args], 120_000, { env, ...(stdin !== undefined ? { stdin } : {}) });
+      if (r.code !== 0) throw new CoreError("unavailable", `git could not ${what}`, plain(r.stderr, 300));
+      return r.stdout;
+    };
+    const head = await ctx.run(["git", "-C", repo, "rev-parse", "--verify", "-q", "HEAD^{tree}"], 30_000, { env });
+    await git(head.code === 0 ? ["read-tree", head.stdout.trim()] : ["read-tree", "--empty"], "read the design's files");
+    await git(["add", "-A", "--", where], "store the design's files");
+    // "<mode> <blob> <stage>\t<path>", NUL-separated: no path is quoted or split.
+    const files = (await git(["ls-files", "-s", "-z", "--", where], "list the design's files")).split("\0").filter(Boolean).flatMap(entry => {
+      const tab = entry.indexOf("\t"), [mode, blob] = entry.slice(0, tab).split(" ");
+      // A submodule (160000) is not a design file.
+      return mode === "100644" || mode === "100755" || mode === "120000" ? [{ path: entry.slice(tab + 1), blob: blob!, mode: mode as DesignMode }] : [];
+    });
+    if (files.length > DESIGN_FILES_MAX) throw new CoreError("conflict", `the project folder holds ${files.length} files, more than the ${DESIGN_FILES_MAX} a build carries`, "Move what is not part of the design out of the project folder, or ignore it in .gitignore, then build again.");
+    if (files.length) {
+      const sizes = (await git(["cat-file", "--batch-check=%(objectsize)"], "measure the design's files", files.map(f => f.blob).join("\n") + "\n")).trim().split("\n");
+      const bytes = sizes.reduce((sum, n) => sum + (Number(n) || 0), 0);
+      if (bytes > DESIGN_BYTES_MAX) throw new CoreError("conflict", `the project folder holds ${Math.ceil(bytes / 1048576)} MB, more than the ${DESIGN_BYTES_MAX / 1048576} MB a build carries`, "Move what is not part of the design out of the project folder, or ignore it in .gitignore, then build again.");
+    }
+    return { prefix, files };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 const sameDesign = (a: DesignTree, b: DesignTree): boolean => a.files.length === b.files.length
   && a.files.every((f, i) => f.path === b.files[i]!.path && f.blob === b.files[i]!.blob && f.mode === b.files[i]!.mode);

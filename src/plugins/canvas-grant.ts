@@ -71,7 +71,7 @@ export function linkedSourcePath(project: Pick<ProjectRow, "root" | "repo">): st
 }
 
 /** Where the caller reaches a project: its folder, and the folder its linked source is relative to. */
-interface Place { root: string; repo: string | null }
+interface Place { root: string; repo: string | null; readOnly?: boolean }
 
 /** Which copy of a project a person or planner names: a build run's worktree (`run`) or a view (`view`, as `pacer canvas --view`). */
 export interface ViewChoice { run?: unknown; view?: unknown }
@@ -94,7 +94,7 @@ function chosenPlace(ctx: Ctx, project: ProjectRow, choice: ViewChoice): Place {
     const root = view ? real(view.root) : null;
     if (!view || root === null) return denied(`${project.id} has no view ${choice.view}`);
     const worktree = view.taskId ? readTask(ctx, view.taskId)?.worktree : undefined;
-    return { root, repo: worktree ? real(worktree) : null };
+    return { root, repo: worktree ? real(worktree) : null, readOnly: true };
   }
   if (typeof choice.run !== "string" || !RUN_ID.test(choice.run)) return denied("run is a run id such as run_abcdefghij");
   const run = getRun(ctx, choice.run);
@@ -106,7 +106,8 @@ function chosenPlace(ctx: Ctx, project: ProjectRow, choice: ViewChoice): Place {
   const root = view ? real(view.root) : null;
   if (!view || root === null) return denied(`run ${run.id} has no worktree with project ${project.id} yet: a step of the run must have started`);
   const worktree = readTask(ctx, view.taskId!)?.worktree;
-  return { root, repo: worktree ? real(worktree) : null };
+  // Another agent's live worktree: read, never written, by a person's or planner's call.
+  return { root, repo: worktree ? real(worktree) : null, readOnly: true };
 }
 
 function placeFor(ctx: Ctx, project: ProjectRow, caller: PluginCaller, task: Pick<TaskRecord, "id" | "worktree"> | undefined, choice: ViewChoice = {}): Place | null {
@@ -170,7 +171,7 @@ export function canvasTreeRequests(ctx: Ctx, caller: PluginCaller, task: Pick<Ta
       continue;
     }
     if (reached >= CANVAS_CALL_PROJECTS_MAX) break;
-    const own: TreeRequest[] = [{ name: projectTreeName(project.id), root: place.root, mode: "read-write" }];
+    const own: TreeRequest[] = [{ name: projectTreeName(project.id), root: place.root, mode: place.readOnly ? "read" : "read-write" }];
     let below = place.repo === null ? null : sourceBelow(project.repo ?? place.repo, place.root);
     if (from !== undefined && projectId !== undefined) below = namedSource(place, project, from);
     if (place.repo !== null && below !== null) own.push({ name: sourceTreeName(project.id), root: place.repo, path: below, mode: "read" });
