@@ -289,3 +289,38 @@ fn s3_without_the_seam_nothing_reads_usage_before_the_delay() {
     let list = ok(&sb, &service, "account.list", json!({}));
     assert_eq!(row(&list, "codex")["signedIn"], true, "{list}");
 }
+
+/// A repeated sign-in replaces the pending refresh (one refresh, not two), and a usage check
+/// afterwards is answered by a fresh read rather than a leftover of the refresh.
+#[cfg(feature = "test-seams")]
+#[test]
+fn s3_a_repeated_sign_in_makes_one_refresh_and_leaves_later_checks_fresh() {
+    let mut sb = off("");
+    sb.set_env("PACER_TEST_SIGNIN_REFRESH_MS", "1500");
+    let service = sb.serve();
+    ok(&sb, &service, "account.signin", json!({"name": "codex"}));
+    ok(&sb, &service, "account.signin", json!({"name": "codex"}));
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+        - 60.0;
+    write_login(&sb.home(), at);
+    assert!(sb.wait_until(std::time::Duration::from_secs(20), || refreshes(&sb) > 0));
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_eq!(refreshes(&sb), 1, "{:?}", sb.stderr_lines());
+    let job = ok(
+        &sb,
+        &service,
+        "account.usage.check",
+        json!({"account": "codex"}),
+    );
+    let id = job["id"].as_str().unwrap().to_owned();
+    let mut last = Value::Null;
+    let done = sb.wait_until(std::time::Duration::from_secs(30), || {
+        last = ok(&sb, &service, "job.get", json!({"id": id}));
+        last["state"] != "running"
+    });
+    assert!(done && last["state"] == "passed", "{last}");
+    no_core_reach(&sb);
+}
