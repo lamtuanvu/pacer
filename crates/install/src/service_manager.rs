@@ -1,0 +1,377 @@
+//! The service-manager seam: every launchd or systemd call goes through [`ServiceManager`].
+//!
+//! `Launchd` and `SystemdUser` run the real tools. `Fake` is a file-backed stand-in that exists
+//! only under the cargo feature `test-seams`; a build without it
+//! does not contain it, so `PACER_TEST_SERVICE_ROOT` is ignored there. All three refuse the real
+//! service label through the [`Guard`] before doing anything.
+use crate::guard::Guard;
+use std::{
+    collections::HashMap,
+    fmt, io,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+/// What the manager reports about a job.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct JobState {
+    pub loaded: bool,
+    pub running: bool,
+    pub pid: Option<u32>,
+}
+
+#[derive(Debug)]
+pub enum ServiceError {
+    /// The guard refused (real label or real path).
+    Refused(crate::guard::GuardError),
+    /// The tool failed: what was run and what it said.
+    Failed(String),
+}
+
+impl fmt::Display for ServiceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(error) => error.fmt(f),
+            Self::Failed(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for ServiceError {}
+
+impl From<crate::guard::GuardError> for ServiceError {
+    fn from(error: crate::guard::GuardError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+impl From<io::Error> for ServiceError {
+    fn from(error: io::Error) -> Self {
+        Self::Failed(error.to_string())
+    }
+}
+
+fn non_empty_env<'a>(def: &'a crate::render::ServiceDef, name: &str) -> Option<&'a String> {
+    def.env.get(name).filter(|v| !v.is_empty())
+}
+
+/// Refuse a registration file whose contents would load or run the real install, whatever
+/// `label` says: the manager registers the label *inside* the file. The file must be one
+/// pacer's renderer wrote (a plist for `.plist`, a unit otherwise); its label must equal
+/// `label` and pass the guard; its program and log paths and its data home must not be real
+/// install paths.
+pub(crate) fn check_definition(
+    guard: &Guard,
+    label: &str,
+    file: &Path,
+) -> Result<(), ServiceError> {
+    guard.check_path(file, "register a service from")?;
+    let text = std::fs::read_to_string(file)?;
+    let is_plist = file.extension().is_some_and(|e| e == "plist");
+    let unreadable = |error: &dyn std::fmt::Display| {
+        ServiceError::Failed(format!("{}: {error}", file.display()))
+    };
+    let def = if is_plist {
+        crate::render::parse_plist(&text)
+    } else {
+        crate::render::parse_unit(&text)
+    }
+    .map_err(|error| unreadable(&error))?;
+    // Only pacer's exact rendering is accepted: the parsers read the first match of each key, so
+    // a comment, an entity, an extra key or a second assignment could hide what the service
+    // manager would actually load.
+    let again = if is_plist {
+        crate::render::render_plist(&def)
+    } else {
+        crate::render::render_unit(&def)
+    }
+    .map_err(|error| unreadable(&error))?;
+    if again != text {
+        return Err(unreadable(&"not pacer's own rendering of a registration"));
+    }
+    guard.check_label(&def.label, "register a service labelled")?;
+    let strip = |name: &str| name.trim_end_matches(".service").to_owned();
+    if strip(&def.label) != strip(label) {
+        return Err(ServiceError::Failed(format!(
+            "{} registers {:?}, not {label:?}",
+            file.display(),
+            def.label
+        )));
+    }
+    let program = def.argv.first().ok_or_else(|| unreadable(&"no program"))?;
+    // A bare name is resolved through the manager's PATH, which may include the real install.
+    // Shell and `env` programs that run another path are for S4.1 to refuse.
+    if !Path::new(program).is_absolute() {
+        return Err(unreadable(&"the program path is not absolute"));
+    }
+    guard.check_path(Path::new(program), "register a service that runs")?;
+    // The manager resolves a relative path against the job's directory, not ours: refuse every
+    // path the file names unless it is absolute.
+    let absolute = |what: &str, value: &str| {
+        if Path::new(value).is_absolute() {
+            Ok(())
+        } else {
+            Err(unreadable(&format!("{what} is not an absolute path")))
+        }
+    };
+    absolute("the log path", &def.log)?;
+    for name in ["PACER_HOME", "HOME"] {
+        if let Some(value) = non_empty_env(&def, name) {
+            absolute(name, value)?;
+        }
+    }
+    guard.check_path(Path::new(&def.log), "register a service that logs to")?;
+    // The service manager supplies the account's real HOME when the file sets none, so an
+    // absent data home means the account's own `.pacer`.
+    match (
+        non_empty_env(&def, "PACER_HOME"),
+        non_empty_env(&def, "HOME"),
+    ) {
+        (Some(home), _) => {
+            guard.check_path(Path::new(home), "register a service whose data home is")?
+        }
+        (None, Some(home)) => guard.check_path(
+            &Path::new(home).join(".pacer"),
+            "register a service whose data home is",
+        )?,
+        (None, None) => guard.check_account_data_home("register a service with no data home")?,
+    }
+    Ok(())
+}
+
+/// Load, unload, restart and inspect one login job.
+pub trait ServiceManager: Send + Sync {
+    /// `launchd`, `systemd` or `fake`.
+    fn kind(&self) -> &'static str;
+    /// Register the job described by `definition` (a plist or a unit file) and start it.
+    fn bootstrap(&self, label: &str, definition: &Path) -> Result<(), ServiceError>;
+    /// Stop the job and remove its registration from the manager (the file stays).
+    fn bootout(&self, label: &str) -> Result<(), ServiceError>;
+    /// Restart a loaded job.
+    fn restart(&self, label: &str) -> Result<(), ServiceError>;
+    fn state(&self, label: &str) -> Result<JobState, ServiceError>;
+}
+
+/// A unique label for a test job. Never the real one.
+pub fn test_label(nonce: &str) -> String {
+    format!("com.pacer.test.{nonce}")
+}
+
+/// The gui domain of the current user (`gui/<uid>`).
+fn gui_domain() -> String {
+    format!("gui/{}", nix::unistd::Uid::current().as_raw())
+}
+
+fn run(program: &Path, args: &[String]) -> Result<String, ServiceError> {
+    let output = Command::new(program).args(args).output().map_err(|error| {
+        ServiceError::Failed(format!("{} {}: {error}", program.display(), args.join(" ")))
+    })?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+    }
+    Err(ServiceError::Failed(format!(
+        "{} {} failed ({}): {}",
+        program.display(),
+        args.join(" "),
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    )))
+}
+
+/// macOS launchd, through `launchctl`.
+pub struct Launchd {
+    guard: Guard,
+    program: PathBuf,
+}
+
+impl Launchd {
+    pub fn new(guard: Guard) -> Self {
+        Self {
+            guard,
+            program: PathBuf::from("/bin/launchctl"),
+        }
+    }
+
+    /// Use another `launchctl` (a recording stub in tests).
+    pub fn with_program(mut self, program: PathBuf) -> Self {
+        self.program = program;
+        self
+    }
+
+    pub(crate) fn bootstrap_args(label: &str, plist: &Path) -> Vec<String> {
+        let _ = label;
+        vec![
+            "bootstrap".into(),
+            gui_domain(),
+            plist.display().to_string(),
+        ]
+    }
+
+    pub(crate) fn target(label: &str) -> String {
+        format!("{}/{label}", gui_domain())
+    }
+}
+
+impl ServiceManager for Launchd {
+    fn kind(&self) -> &'static str {
+        "launchd"
+    }
+
+    fn bootstrap(&self, label: &str, plist: &Path) -> Result<(), ServiceError> {
+        self.guard.check_label(label, "bootstrap a launchd job")?;
+        check_definition(&self.guard, label, plist)?;
+        run(&self.program, &Self::bootstrap_args(label, plist)).map(|_| ())
+    }
+
+    fn bootout(&self, label: &str) -> Result<(), ServiceError> {
+        self.guard.check_label(label, "boot out a launchd job")?;
+        run(&self.program, &["bootout".into(), Self::target(label)]).map(|_| ())
+    }
+
+    fn restart(&self, label: &str) -> Result<(), ServiceError> {
+        self.guard.check_label(label, "restart a launchd job")?;
+        run(
+            &self.program,
+            &["kickstart".into(), "-k".into(), Self::target(label)],
+        )
+        .map(|_| ())
+    }
+
+    fn state(&self, label: &str) -> Result<JobState, ServiceError> {
+        let output = Command::new(&self.program)
+            .args(["print", &Self::target(label)])
+            .output()?;
+        if !output.status.success() {
+            return Ok(JobState::default());
+        }
+        Ok(parse_launchctl_print(&String::from_utf8_lossy(
+            &output.stdout,
+        )))
+    }
+}
+
+/// `launchctl print` lists `state = running` and `pid = <n>` for a running job.
+pub(crate) fn parse_launchctl_print(text: &str) -> JobState {
+    let field = |name: &str| {
+        text.lines()
+            .find_map(|l| l.trim().strip_prefix(name)?.strip_prefix(" = "))
+            .map(str::trim)
+    };
+    JobState {
+        loaded: true,
+        running: field("state") == Some("running"),
+        pid: field("pid").and_then(|p| p.parse().ok()),
+    }
+}
+
+/// Linux systemd user units, through `systemctl --user`.
+pub struct SystemdUser {
+    guard: Guard,
+    program: PathBuf,
+}
+
+impl SystemdUser {
+    pub fn new(guard: Guard) -> Self {
+        Self {
+            guard,
+            program: PathBuf::from("systemctl"),
+        }
+    }
+
+    pub fn with_program(mut self, program: PathBuf) -> Self {
+        self.program = program;
+        self
+    }
+
+    fn unit(label: &str) -> String {
+        if label.ends_with(".service") {
+            label.to_owned()
+        } else {
+            format!("{label}.service")
+        }
+    }
+
+    fn systemctl(&self, args: &[&str]) -> Result<String, ServiceError> {
+        let args: Vec<String> = ["--user"]
+            .into_iter()
+            .chain(args.iter().copied())
+            .map(Into::into)
+            .collect();
+        run(&self.program, &args)
+    }
+}
+
+impl ServiceManager for SystemdUser {
+    fn kind(&self) -> &'static str {
+        "systemd"
+    }
+
+    fn bootstrap(&self, label: &str, unit_file: &Path) -> Result<(), ServiceError> {
+        let unit = Self::unit(label);
+        self.guard.check_label(label, "enable a systemd unit")?;
+        self.guard.check_label(&unit, "enable a systemd unit")?;
+        check_definition(&self.guard, label, unit_file)?;
+        self.systemctl(&["daemon-reload"])?;
+        self.systemctl(&["enable", "--now", &unit]).map(|_| ())
+    }
+
+    fn bootout(&self, label: &str) -> Result<(), ServiceError> {
+        let unit = Self::unit(label);
+        self.guard.check_label(label, "disable a systemd unit")?;
+        self.guard.check_label(&unit, "disable a systemd unit")?;
+        self.systemctl(&["disable", "--now", &unit]).map(|_| ())
+    }
+
+    fn restart(&self, label: &str) -> Result<(), ServiceError> {
+        let unit = Self::unit(label);
+        self.guard.check_label(label, "restart a systemd unit")?;
+        self.guard.check_label(&unit, "restart a systemd unit")?;
+        self.systemctl(&["restart", &unit]).map(|_| ())
+    }
+
+    fn state(&self, label: &str) -> Result<JobState, ServiceError> {
+        let unit = Self::unit(label);
+        let shown = self
+            .systemctl(&["show", &unit, "--property=LoadState,ActiveState,MainPID"])
+            .unwrap_or_default();
+        let get = |name: &str| {
+            shown
+                .lines()
+                .find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
+                .unwrap_or("")
+        };
+        let pid: u32 = get("MainPID").parse().unwrap_or(0);
+        Ok(JobState {
+            loaded: get("LoadState") == "loaded",
+            running: get("ActiveState") == "active",
+            pid: (pid != 0).then_some(pid),
+        })
+    }
+}
+
+/// The environment variable that selects the [`Fake`] manager, honoured only with `test-seams`.
+pub const TEST_SERVICE_ROOT_ENV: &str = "PACER_TEST_SERVICE_ROOT";
+
+/// The manager for this process: the platform's, or the Fake when the `test-seams` build has
+/// `PACER_TEST_SERVICE_ROOT` set. A build without the feature never reads the variable.
+pub fn service_manager(guard: Guard, env: &HashMap<String, String>) -> Box<dyn ServiceManager> {
+    #[cfg(feature = "test-seams")]
+    if let Some(root) = env.get(TEST_SERVICE_ROOT_ENV).filter(|v| !v.is_empty()) {
+        return Box::new(fake::Fake::new(guard, PathBuf::from(root)));
+    }
+    let _ = env;
+    if cfg!(target_os = "macos") {
+        Box::new(Launchd::new(guard))
+    } else {
+        Box::new(SystemdUser::new(guard))
+    }
+}
+
+/// True when this build contains the Fake manager.
+pub const FAKE_COMPILED_IN: bool = cfg!(feature = "test-seams");
+
+#[cfg(feature = "test-seams")]
+pub mod fake;
+
+#[cfg(test)]
+mod tests;

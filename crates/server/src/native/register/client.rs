@@ -17,27 +17,27 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "client.control.enroll",
-            call: client_ops::control_stub,
+            call: client_ops::control_enroll,
         },
         NativeOp {
             name: "client.control.targets",
-            call: client_ops::control_stub,
+            call: client_ops::control_targets,
         },
         NativeOp {
             name: "client.control.request",
-            call: client_ops::control_stub,
+            call: client_ops::control_request,
         },
         NativeOp {
             name: "client.control.result",
-            call: client_ops::control_stub,
+            call: client_ops::control_result,
         },
         NativeOp {
             name: "client.control.claim",
-            call: client_ops::control_stub,
+            call: client_ops::control_claim,
         },
         NativeOp {
             name: "client.control.complete",
-            call: client_ops::control_stub,
+            call: client_ops::control_complete,
         },
     ]
 }

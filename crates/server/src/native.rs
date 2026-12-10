@@ -13,7 +13,6 @@ pub(crate) use account_list_ops::needs_account_list_bridge;
 use pacer_account_ops::account_list_ops;
 use pacer_config_ops::config_writes;
 use pacer_config_ops::doctor_ops;
-pub(crate) use pacer_core_bridge::client_control_sync;
 pub(crate) use pacer_core_bridge::config_sync;
 pub(crate) use pacer_core_bridge::core_bridge_sync;
 pub(crate) use pacer_core_bridge::dispatch_parts_sync;
@@ -28,7 +27,6 @@ pub(crate) mod dispatch_enforcement_sync;
 pub use dispatch_enforcement_sync::dispatch_enforcement_stays_forwarded;
 pub(crate) use pacer_dispatch_ops::enforcement_ops;
 pub use pacer_task_ops::session_lifecycle_ops::session_lifecycle_stays_forwarded;
-use pacer_update::desktop_reconcile_ops;
 pub(crate) mod dispatch_lifecycle_sync;
 use pacer_config_ops::engine_ops;
 use pacer_config_ops::host_check_clean_setup_ops;
@@ -41,7 +39,6 @@ pub(crate) mod handover_sync;
 pub(crate) mod install_apply_sync;
 pub(crate) mod onboarding_sync;
 pub(crate) use pacer_machine_ops::client_ops;
-pub use pacer_machine_ops::client_ops::client_stays_forwarded;
 use pacer_machine_ops::machine_identity;
 pub(crate) use pacer_task_ops::session_lifecycle_ops;
 mod meta_ops;
@@ -51,8 +48,6 @@ pub(crate) use pacer_core_bridge::msg_write_sync;
 pub(crate) use pacer_messaging_ops::msg_ops;
 pub(crate) use pacer_messaging_ops::msg_writes;
 pub mod plugins;
-use pacer_config_ops::project_messaging_ops;
-use pacer_config_ops::repo_ops;
 use pacer_config_ops::runner_ops;
 pub(crate) use pacer_core_bridge::setup_effects_sync;
 pub(crate) use pacer_task_ops::session_ops;
@@ -75,7 +70,6 @@ use pacer_task_ops::task_stop_ops;
 
 pub use assistant_ops::assistant_stays_forwarded;
 pub use dependency_writes::dependencies_waive_stays_forwarded;
-pub use desktop_reconcile_ops::desktop_reconcile_stays_forwarded;
 pub use discovery_ops::discovery_stays_forwarded;
 pub(crate) use dispatch_lifecycle_sync::dispatch_lifecycle_stays_forwarded;
 pub(crate) use host_check_clean_setup_ops::{host_stays_forwarded, needs_host_effects};
@@ -92,8 +86,6 @@ use pacer_config_ops::strategy_preview_ops;
 #[doc(hidden)]
 pub use pacer_discovery_ops::network::set_probe_outputs_for_tests;
 pub use planning_ops::planning_stays_forwarded;
-pub(crate) use project_messaging_ops::project_messaging_stays_forwarded;
-pub(crate) use repo_ops::repo_remove_stays_forwarded;
 
 /// Re-exports that preserve the forward names for the per-area modules in [`forward`]
 /// (the M3 gate counts the `*_stays_forwarded` names, and `config_ops_diff`

@@ -75,7 +75,20 @@ fn internal(error: impl std::fmt::Display) -> CoreError {
 /// `removeRepo(ctx, key)`. Writes replace a symlinked registry file with a regular file and
 /// leave its target untouched; a symlinked state directory is written through.
 pub fn remove_repo(ctx: &Ctx, key: &str) -> Result<Value, CoreError> {
+    remove_repo_unless(ctx, key, || None)
+}
+
+/// `remove_repo` with `hold` asked once the `repos` lock is held: a reason it returns refuses
+/// the removal (`conflict`) with the registry untouched.
+pub fn remove_repo_unless(
+    ctx: &Ctx,
+    key: &str,
+    hold: impl FnOnce() -> Option<String>,
+) -> Result<Value, CoreError> {
     with_lock(ctx, "repos", LockOptions::default(), || {
+        if let Some(reason) = hold() {
+            return Err(CoreError::new(Code::Conflict, reason));
+        }
         let (registry, aliases) = plan(&ctx.pacer_home, key).map_err(|NeedsCore| {
             CoreError::new(Code::Conflict, "repository registry changed during removal")
         })?;
