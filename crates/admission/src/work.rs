@@ -67,6 +67,8 @@ pub fn begin_blocker(home: &Path, blocker: Blocker) -> Result<WorkLease, Admissi
     }
     let owner = process_owner();
     let lease = uuid::Uuid::new_v4().to_string();
+    // Recorded at begin, as the TS does, so a holder that dies before claiming expires.
+    let identity = own_process_identity();
     mutate(home, |s, fence_reserved| {
         if s.reservation.is_some() || fence_reserved {
             return Err(AdmissionError::Reserved);
@@ -76,7 +78,7 @@ pub fn begin_blocker(home: &Path, blocker: Blocker) -> Result<WorkLease, Admissi
             id: lease.clone(),
             blocker: state::Blocker { kind, id, label },
             owner: owner.clone(),
-            process: None,
+            process: identity,
             state: state::Phase::Pending,
             run_dir: None,
             remote: None,

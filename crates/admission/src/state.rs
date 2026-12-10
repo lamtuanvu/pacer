@@ -29,8 +29,8 @@ pub(crate) struct Blocker {
     pub label: Units,
 }
 
-/// Process identity (`identity.nullable()`), only ever set by TypeScript.
-#[derive(Clone, Debug)]
+/// Process identity (`identity.nullable()`), recorded when a lease begins or is claimed.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Identity {
     pub pid: u64,
     pub boot_id: Units,

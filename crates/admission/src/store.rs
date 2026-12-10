@@ -12,13 +12,29 @@ use std::{
     time::Duration,
 };
 
+/// SQLite contention is retryable and distinct from unsafe or corrupt evidence.
+fn sql(error: rusqlite::Error) -> AdmissionError {
+    use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+    match &error {
+        rusqlite::Error::SqliteFailure(f, _) if matches!(f.code, DatabaseBusy | DatabaseLocked) => {
+            AdmissionError::Busy
+        }
+        _ => denied(),
+    }
+}
+
+fn io(_: std::io::Error) -> AdmissionError {
+    denied()
+}
+
 /// Validates a file (or directory when `directory`) is private to the current
 /// user: mode has no group/other bits and the owner is us, and it is the real
 /// object (a symlink is rejected via `symlink_metadata` rather than followed).
 pub(crate) fn private(path: &Path, directory: bool) -> Result<fs::Metadata, AdmissionError> {
-    let m = fs::symlink_metadata(path).map_err(|_| denied())?;
+    let m = fs::symlink_metadata(path).map_err(io)?;
     if (if directory { !m.is_dir() } else { !m.is_file() })
         || m.mode() & 0o077 != 0
+        || (!directory && (m.mode() & 0o777 != 0o600 || m.nlink() != 1))
         || m.uid() != nix::unistd::Uid::current().as_raw()
     {
         return Err(denied());
@@ -29,7 +45,7 @@ pub(crate) fn private(path: &Path, directory: bool) -> Result<fs::Metadata, Admi
 fn optional_fence(tx: &rusqlite::Transaction<'_>) -> Result<Option<bool>, AdmissionError> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .map_err(|_| denied())?;
+        .map_err(sql)?;
     let table = tx
         .query_row(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reconciliation_fence'",
@@ -37,7 +53,7 @@ fn optional_fence(tx: &rusqlite::Transaction<'_>) -> Result<Option<bool>, Admiss
             |_| Ok(()),
         )
         .optional()
-        .map_err(|_| denied())?
+        .map_err(sql)?
         .is_some();
     if version == 0 {
         if table {
@@ -85,7 +101,7 @@ fn optional_fence(tx: &rusqlite::Transaction<'_>) -> Result<Option<bool>, Admiss
             },
         )
         .optional()
-        .map_err(|_| denied())?
+        .map_err(sql)?
         .flatten();
     has_tx.map(Some).ok_or_else(denied)
 }
@@ -119,10 +135,27 @@ fn run<T>(
     action: impl FnOnce(&mut AdmissionState, bool) -> Result<T, AdmissionError>,
 ) -> Result<T, AdmissionError> {
     let dir = home.join("desktop-updates");
-    match fs::DirBuilder::new().mode(0o700).create(&dir) {
+    // Like the TS coordinator: create home recursively, then make the new
+    // directories durable by syncing each directory that gained an entry.
+    let mut created = Vec::new();
+    for ancestor in dir.ancestors().take_while(|p| !p.exists()) {
+        created.push(ancestor.to_path_buf());
+    }
+    match fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+    {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(_) => return Err(denied()),
+    }
+    for made in created.iter().rev() {
+        for sync in [Some(made.as_path()), made.parent()].into_iter().flatten() {
+            fs::File::open(sync)
+                .and_then(|f| f.sync_all())
+                .map_err(io)?;
+        }
     }
     private(&dir, true)?;
     let path = dir.join("admission.sqlite");
@@ -133,10 +166,13 @@ fn run<T>(
         .open(&path)
     {
         Ok(file) => {
-            file.sync_all().map_err(|_| denied())?;
+            // Independent of the process umask: the desktop reader requires exactly 0600.
+            file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))
+                .map_err(io)?;
+            file.sync_all().map_err(io)?;
             fs::File::open(&dir)
                 .and_then(|f| f.sync_all())
-                .map_err(|_| denied())?;
+                .map_err(io)?;
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(_) => return Err(denied()),
@@ -155,27 +191,23 @@ fn run<T>(
     // Resolve the already-checked private directory, retaining inode checks on
     // the logical state path around the transaction. SQLite NOFOLLOW also
     // rejects symlinked ancestors such as macOS /var.
-    let database_path = fs::canonicalize(&dir)
-        .map_err(|_| denied())?
-        .join("admission.sqlite");
+    let database_path = fs::canonicalize(&dir).map_err(io)?.join("admission.sqlite");
     let mut db = Connection::open_with_flags(
         &database_path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
             | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
             | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )
-    .map_err(|_| denied())?;
-    db.busy_timeout(Duration::from_secs(5))
-        .map_err(|_| denied())?;
-    db.pragma_update(None, "synchronous", "FULL")
-        .map_err(|_| denied())?;
+    .map_err(sql)?;
+    db.busy_timeout(Duration::from_secs(5)).map_err(sql)?;
+    db.pragma_update(None, "synchronous", "FULL").map_err(sql)?;
     let current = private(&path, false)?;
     if current.dev() != pinned.dev() || current.ino() != pinned.ino() {
         return Err(denied());
     }
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|_| denied())?;
+        .map_err(sql)?;
     let fence = optional_fence(&tx)?;
     let admission_table = tx
         .query_row(
@@ -184,7 +216,7 @@ fn run<T>(
             |_| Ok(()),
         )
         .optional()
-        .map_err(|_| denied())?
+        .map_err(sql)?
         .is_some();
     let mut state = if !admission_table {
         if fence.is_some() {
@@ -194,7 +226,7 @@ fn run<T>(
             tx.execute_batch(
                 "CREATE TABLE admission (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL)",
             )
-            .map_err(|_| denied())?;
+            .map_err(sql)?;
         }
         AdmissionState::empty()
     } else {
@@ -212,7 +244,7 @@ fn run<T>(
                 }
             })
             .optional()
-            .map_err(|_| denied())?;
+            .map_err(sql)?;
         match value {
             Some(Some(text)) => AdmissionState::decode(&text).ok_or_else(denied)?,
             Some(None) | None => return Err(denied()),
@@ -229,12 +261,12 @@ fn run<T>(
         "INSERT INTO admission(id,state) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state",
         [rendered],
     )
-    .map_err(|_| denied())?;
+    .map_err(sql)?;
     let current = private(&path, false)?;
     if current.dev() != pinned.dev() || current.ino() != pinned.ino() {
         return Err(denied());
     }
-    tx.commit().map_err(|_| denied())?;
+    tx.commit().map_err(sql)?;
     Ok(result)
 }
 

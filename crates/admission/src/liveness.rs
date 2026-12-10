@@ -3,7 +3,7 @@
 //! dead and is pruned. Remote and Orca leases need positive completion evidence
 //! and are never pruned here. Mirrors `localLeaseProcessDead` in admission.ts.
 use crate::{
-    identity::{own_process_identity, process_identity, same_process},
+    identity::{Probe, own_process_identity, probe_pid, same_process},
     state::Lease,
 };
 use std::{fs, path::Path};
@@ -19,7 +19,12 @@ pub(crate) fn run_finished(dir: &Path) -> bool {
 }
 
 /// A run directory's `child` or `pid` file names a process alive on `boot_id`.
-fn run_dir_has_live_local_process(dir: &Path, boot_id: &[u16]) -> bool {
+/// An unavailable lookup is ambiguous and counts as alive.
+fn run_dir_has_live_local_process(
+    dir: &Path,
+    boot_id: &[u16],
+    probe: &dyn Fn(u32) -> Probe,
+) -> bool {
     ["child", "pid"].iter().any(|name| {
         let Ok(text) = fs::read_to_string(dir.join(name)) else {
             return false;
@@ -30,15 +35,26 @@ fn run_dir_has_live_local_process(dir: &Path, boot_id: &[u16]) -> bool {
         if pid <= 1 || pid > 9_007_199_254_740_991 {
             return false;
         }
-        u32::try_from(pid)
-            .ok()
-            .and_then(process_identity)
-            .is_some_and(|live| live.boot_id == boot_id)
+        match u32::try_from(pid).map(probe) {
+            Ok(Probe::Found(live)) => live.boot_id == boot_id,
+            Ok(Probe::Unavailable) => true,
+            _ => false,
+        }
     })
 }
 
 /// True when the lease's recorded local process cannot still be that incarnation.
+/// A failed identity lookup is ambiguous: the lease is kept, never pruned.
 pub(crate) fn local_lease_process_dead(lease: &Lease) -> bool {
+    let own_boot = own_process_identity().map(|own| own.boot_id);
+    lease_dead_with(lease, own_boot.as_deref(), &probe_pid)
+}
+
+pub(crate) fn lease_dead_with(
+    lease: &Lease,
+    own_boot: Option<&[u16]>,
+    probe: &dyn Fn(u32) -> Probe,
+) -> bool {
     let Some(process) = &lease.process else {
         return false;
     };
@@ -46,12 +62,14 @@ pub(crate) fn local_lease_process_dead(lease: &Lease) -> bool {
         return false;
     }
     // Local processes, including detached children, never survive a reboot.
-    if let Some(own) = own_process_identity()
-        && own.boot_id != process.boot_id
-    {
+    if own_boot.is_some_and(|boot| boot != process.boot_id.as_slice()) {
         return true;
     }
-    let live = u32::try_from(process.pid).ok().and_then(process_identity);
+    let live = match u32::try_from(process.pid).map(probe) {
+        Ok(Probe::Found(live)) => Some(live),
+        Ok(Probe::Unavailable) => return false,
+        _ => None,
+    };
     if let Some(dir) = lease.run_dir_path() {
         if !dir.exists() {
             return true;
@@ -60,11 +78,83 @@ pub(crate) fn local_lease_process_dead(lease: &Lease) -> bool {
             if live.as_ref().is_some_and(|l| same_process(l, process)) {
                 return false;
             }
-            return !run_dir_has_live_local_process(&dir, &process.boot_id);
+            return !run_dir_has_live_local_process(&dir, &process.boot_id, probe);
         }
     }
     match live {
         None => true,
         Some(live) => live.boot_id != process.boot_id || !same_process(&live, process),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::state::{Blocker, Identity, Phase};
+
+    fn lease(boot: &str) -> Lease {
+        Lease {
+            id: "id".into(),
+            blocker: Blocker {
+                kind: crate::BlockerKind::Task,
+                id: "t".encode_utf16().collect(),
+                label: Vec::new(),
+            },
+            owner: "o".into(),
+            process: Some(Identity {
+                pid: 4242,
+                boot_id: boot.encode_utf16().collect(),
+                birth: "1:1".encode_utf16().collect(),
+            }),
+            state: Phase::Active,
+            run_dir: None,
+            remote: None,
+            launched: None,
+            orca: None,
+            survivor: false,
+            appended: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn failed_identity_lookup_keeps_the_lease() {
+        let boot: Vec<u16> = "boot".encode_utf16().collect();
+        let l = lease("boot");
+        assert!(!lease_dead_with(&l, Some(&boot), &|_| Probe::Unavailable));
+        assert!(lease_dead_with(&l, Some(&boot), &|_| Probe::Gone));
+    }
+
+    #[test]
+    fn failed_lookup_of_run_child_counts_as_alive() {
+        let boot: Vec<u16> = "boot".encode_utf16().collect();
+        let dir = std::env::temp_dir().join(format!("pacer-live-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("child"), "4243").unwrap();
+        let mut l = lease("boot");
+        l.run_dir = Some(dir.to_string_lossy().encode_utf16().collect());
+        let owner_gone_child_unknown = |pid: u32| {
+            if pid == 4242 {
+                Probe::Gone
+            } else {
+                Probe::Unavailable
+            }
+        };
+        assert!(!lease_dead_with(&l, Some(&boot), &owner_gone_child_unknown));
+        assert!(lease_dead_with(&l, Some(&boot), &|_| Probe::Gone));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn failing_boot_lookup_is_unavailable_not_gone() {
+        let own = std::process::id();
+        assert_eq!(
+            crate::identity::probe_with_boot(own, || None),
+            Probe::Unavailable
+        );
+        assert!(matches!(
+            crate::identity::probe_with_boot(own, || Some("boot".into())),
+            Probe::Found(_)
+        ));
     }
 }

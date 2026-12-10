@@ -250,12 +250,60 @@ fn crashed_holder_lease_expires_and_live_holder_blocks() {
 #[test]
 fn pending_lease_without_identity_is_never_reclaimed() {
     let home = Home::new();
-    let lease = begin_blocker(&home.0, task("a")).unwrap();
+    home.ts_fixture(&json!({"schema":1,"reservation":null,"leases":[
+        lease_json(&fixture_id(), Value::Null, "pending", json!({})),
+    ]}));
     assert!(!reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
     assert!(!reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
     assert_eq!(lease_count(&home.0).unwrap(), 1);
-    lease.finish().unwrap();
+}
+
+#[test]
+fn begin_records_owner_identity_so_a_crashed_holder_expires() {
+    let home = Home::new();
+    let lease = begin_blocker(&home.0, task("a")).unwrap();
+    let mut state = home.state();
+    assert_eq!(
+        state["leases"][0]["process"]["pid"],
+        u64::from(std::process::id())
+    );
+    // The live parent keeps its pending lease.
+    assert!(!reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
+    // The holder dies before claiming.
+    state["leases"][0]["process"]["pid"] = json!(dead_pid());
+    home.write_state(&state);
     assert!(reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
+    drop(lease);
+}
+
+#[test]
+fn contention_is_busy_not_denied() {
+    let home = Home::new();
+    begin_blocker(&home.0, task("a")).unwrap();
+    let hold = rusqlite::Connection::open(home.db()).unwrap();
+    hold.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert_eq!(
+        reserve_idle(&home.0, "tx-1", &[]),
+        Err(AdmissionError::Busy)
+    );
+    hold.execute_batch("ROLLBACK").unwrap();
+    assert!(!reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
+}
+
+#[test]
+fn missing_home_is_created_recursively_and_hard_links_are_refused() {
+    let home = Home::new();
+    let nested = home.0.join("a/b/pacer-home");
+    let lease = begin_blocker(&nested, task("a")).unwrap();
+    let db = nested.join("desktop-updates/admission.sqlite");
+    assert_eq!(
+        fs::metadata(&db).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    fs::hard_link(&db, home.0.join("alias")).unwrap();
+    assert!(lease.claim().is_err());
+    fs::remove_file(home.0.join("alias")).unwrap();
+    assert!(lease.claim().is_ok());
 }
 
 #[test]

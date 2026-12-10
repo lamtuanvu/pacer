@@ -9,6 +9,9 @@ pub enum AdmissionError {
     /// An update reservation or reconciliation fence blocks new work.
     #[error("Desktop update maintenance is reserved")]
     Reserved,
+    /// The admission database stayed locked past the busy timeout; retry later.
+    #[error("Desktop coordination is unavailable")]
+    Busy,
     /// A different transaction already holds the reservation.
     #[error("Desktop reservation conflict")]
     Conflict,
