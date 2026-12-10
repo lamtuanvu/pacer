@@ -1,0 +1,220 @@
+#![allow(clippy::unwrap_used)]
+use super::*;
+use crate::guard::RealInstall;
+use std::{fs, os::unix::fs::PermissionsExt};
+
+fn guard(home: &Path) -> Guard {
+    Guard::new(RealInstall::at(home), false)
+}
+
+fn env(root: &Path) -> HashMap<String, String> {
+    HashMap::from([(TEST_SERVICE_ROOT_ENV.to_owned(), root.display().to_string())])
+}
+
+/// A `launchctl` or `systemctl` stand-in that records its arguments.
+fn recording_tool(dir: &Path) -> (PathBuf, PathBuf) {
+    let log = dir.join("calls.log");
+    let tool = dir.join("tool");
+    fs::write(
+        &tool,
+        format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    (tool, log)
+}
+
+#[cfg(not(feature = "test-seams"))]
+#[test]
+fn without_the_test_seams_feature_the_service_root_variable_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = service_manager(guard(dir.path()), &env(dir.path()));
+    assert_ne!(manager.kind(), "fake");
+    assert!(!dir.path().join("jobs").exists());
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn with_the_feature_the_variable_selects_the_fake_and_its_absence_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        service_manager(guard(dir.path()), &env(dir.path())).kind(),
+        "fake"
+    );
+    assert_ne!(
+        service_manager(guard(dir.path()), &HashMap::new()).kind(),
+        "fake"
+    );
+    let empty = HashMap::from([(TEST_SERVICE_ROOT_ENV.to_owned(), String::new())]);
+    assert_ne!(service_manager(guard(dir.path()), &empty).kind(), "fake");
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn the_fake_registers_restarts_and_removes_a_job_and_records_events() {
+    use super::fake::Fake;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("svc");
+    let file = dir.path().join("job.plist");
+    fs::write(&file, "x").unwrap();
+    let fake = Fake::new(guard(&dir.path().join("account")), root.clone());
+    let label = test_label("t1");
+    assert_eq!(fake.state(&label).unwrap(), JobState::default());
+    fake.bootstrap(&label, &file).unwrap();
+    assert!(fake.state(&label).unwrap().running);
+    assert!(fake.bootstrap(&label, &file).is_err(), "double load");
+    fake.stop(&label).unwrap();
+    assert!(!fake.state(&label).unwrap().running);
+    fake.restart(&label).unwrap();
+    assert!(fake.state(&label).unwrap().running);
+    fake.bootout(&label).unwrap();
+    assert_eq!(fake.state(&label).unwrap(), JobState::default());
+    assert!(fake.bootout(&label).is_err());
+    assert_eq!(
+        Fake::events(&root),
+        [
+            format!("bootstrap {label}"),
+            format!("restart {label}"),
+            format!("bootout {label}")
+        ]
+    );
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn an_injected_failure_happens_once_and_changes_nothing() {
+    use super::fake::Fake;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("svc");
+    let file = dir.path().join("job.plist");
+    fs::write(&file, "x").unwrap();
+    let fake = Fake::new(guard(&dir.path().join("account")), root.clone());
+    let label = test_label("t2");
+    Fake::fail_next(&root, "bootstrap").unwrap();
+    assert!(fake.bootstrap(&label, &file).is_err());
+    assert_eq!(fake.state(&label).unwrap(), JobState::default());
+    fake.bootstrap(&label, &file).unwrap();
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn the_fake_refuses_the_real_label_and_a_real_path_and_records_nothing() {
+    use super::fake::Fake;
+    let dir = tempfile::tempdir().unwrap();
+    let account = dir.path().join("account");
+    let real = RealInstall::at(&account);
+    let root = dir.path().join("svc");
+    let fake = Fake::new(guard(&account), root.clone());
+    let file = dir.path().join("job.plist");
+    fs::write(&file, "x").unwrap();
+    for label in ["com.pacer.serve", "pacer-serve.service"] {
+        assert!(matches!(
+            fake.bootstrap(label, &file),
+            Err(ServiceError::Refused(_))
+        ));
+        assert!(matches!(fake.bootout(label), Err(ServiceError::Refused(_))));
+        assert!(matches!(fake.restart(label), Err(ServiceError::Refused(_))));
+    }
+    assert!(matches!(
+        fake.bootstrap(&test_label("t3"), &real.service_plist),
+        Err(ServiceError::Refused(_))
+    ));
+    assert!(!root.exists());
+}
+
+#[test]
+fn launchd_and_systemd_refuse_the_real_label_before_running_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = dir.path().join("account");
+    let real = RealInstall::at(&account);
+    let (tool, log) = recording_tool(dir.path());
+    let file = dir.path().join("job");
+    fs::write(&file, "x").unwrap();
+    let launchd = Launchd::new(guard(&account)).with_program(tool.clone());
+    let systemd = SystemdUser::new(guard(&account)).with_program(tool);
+    let managers: [&dyn ServiceManager; 2] = [&launchd, &systemd];
+    for manager in managers {
+        for label in ["com.pacer.serve", "pacer-serve.service"] {
+            assert!(matches!(
+                manager.bootstrap(label, &file),
+                Err(ServiceError::Refused(_))
+            ));
+            assert!(matches!(
+                manager.bootout(label),
+                Err(ServiceError::Refused(_))
+            ));
+            assert!(matches!(
+                manager.restart(label),
+                Err(ServiceError::Refused(_))
+            ));
+        }
+        assert!(matches!(
+            manager.bootstrap(&test_label("t4"), &real.service_plist),
+            Err(ServiceError::Refused(_))
+        ));
+    }
+    assert!(!log.exists(), "the tool was never run");
+}
+
+#[test]
+fn launchd_runs_launchctl_with_the_gui_domain_for_a_test_label() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tool, log) = recording_tool(dir.path());
+    let file = dir.path().join("job.plist");
+    fs::write(&file, "x").unwrap();
+    let launchd = Launchd::new(guard(&dir.path().join("account"))).with_program(tool);
+    let label = test_label("t5");
+    launchd.bootstrap(&label, &file).unwrap();
+    launchd.restart(&label).unwrap();
+    launchd.bootout(&label).unwrap();
+    let domain = gui_domain();
+    let calls = fs::read_to_string(log).unwrap();
+    assert_eq!(
+        calls.lines().collect::<Vec<_>>(),
+        [
+            format!("bootstrap {domain} {}", file.display()),
+            format!("kickstart -k {domain}/{label}"),
+            format!("bootout {domain}/{label}"),
+        ]
+    );
+}
+
+#[test]
+fn systemd_enables_the_unit_for_a_test_label() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tool, log) = recording_tool(dir.path());
+    let file = dir.path().join("u.service");
+    fs::write(&file, "x").unwrap();
+    let systemd = SystemdUser::new(guard(&dir.path().join("account"))).with_program(tool);
+    systemd.bootstrap("pacer-test-t6", &file).unwrap();
+    let calls = fs::read_to_string(log).unwrap();
+    assert_eq!(
+        calls.lines().collect::<Vec<_>>(),
+        [
+            "--user daemon-reload",
+            "--user enable --now pacer-test-t6.service"
+        ]
+    );
+}
+
+#[test]
+fn launchctl_print_output_is_read_for_state_and_pid() {
+    let running = "gui/501/x = {\n\tstate = running\n\tpid = 4242\n}\n";
+    assert_eq!(
+        parse_launchctl_print(running),
+        JobState {
+            loaded: true,
+            running: true,
+            pid: Some(4242)
+        }
+    );
+    let waiting = "gui/501/x = {\n\tstate = waiting\n}\n";
+    assert_eq!(
+        parse_launchctl_print(waiting),
+        JobState {
+            loaded: true,
+            running: false,
+            pid: None
+        }
+    );
+}

@@ -6,10 +6,16 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = []
+# Compiles the Fake service manager and lets PACER_TEST_SERVICE_ROOT select it. Never in a release build.
+test-seams = []
+
 [dependencies]
 hex = "0.4"
 pacer-foundation = { path = "../foundation" }
 rusqlite = { version = "0.41", features = ["bundled"] }
+nix = { version = "0.31", features = ["user"] }
 serde_json.workspace = true
 sha2 = "0.10"
 
