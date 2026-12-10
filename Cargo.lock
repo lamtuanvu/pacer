@@ -1126,6 +1126,8 @@ checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.1",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -1455,10 +1457,14 @@ dependencies = [
 name = "pacer-acceptance"
 version = "0.0.0"
 dependencies = [
+ "hex",
  "nix 0.31.3",
  "pacer-foundation",
+ "pacer-install",
  "pacer-store",
+ "rusqlite",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 
@@ -1490,6 +1496,22 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "pacer-agent-connect"
+version = "0.0.0"
+dependencies = [
+ "nix 0.31.3",
+ "pacer-foundation",
+ "pacer-install",
+ "pacer-js-json",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "toml",
 ]
 
 [[package]]
@@ -1548,6 +1570,7 @@ dependencies = [
  "flate2",
  "jiff",
  "pacer-foundation",
+ "pacer-install",
  "pacer-server",
  "pacer-session-host",
  "serde_json",
@@ -2182,6 +2205,7 @@ dependencies = [
  "libproc",
  "nix 0.31.3",
  "pacer-account-ops",
+ "pacer-agent-connect",
  "pacer-assistant-ops",
  "pacer-config",
  "pacer-config-ops",
@@ -2208,6 +2232,7 @@ dependencies = [
  "pacer-store",
  "pacer-task-ops",
  "pacer-update",
+ "pacer-workflow",
  "rand 0.9.5",
  "rusqlite",
  "ryu-js",
@@ -2418,6 +2443,25 @@ dependencies = [
  "tokio",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "pacer-workflow"
+version = "0.0.0"
+dependencies = [
+ "indexmap",
+ "pacer-config",
+ "pacer-foundation",
+ "pacer-lifecycle",
+ "pacer-store",
+ "rand 0.9.5",
+ "regex",
+ "rusqlite",
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

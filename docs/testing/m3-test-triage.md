@@ -20,12 +20,12 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 | --- | ---: | ---: | ---: | ---: |
 | `binary-e2e` | 19 | 16 | 3 | 4916 |
 | `src-unit` | 1103 | 1007 | 96 | 183873 |
-| `kept` | 397 | 283 | 114 | 43660 |
+| `kept` | 398 | 284 | 114 | 43682 |
 | `parity` | 162 | 149 | 13 | 33614 |
 | `plugin` | 49 | 42 | 7 | 10237 |
-| **Total** | 1730 | 1497 | 233 | 276300 |
+| **Total** | 1731 | 1498 | 233 | 276322 |
 
-Data files: 306 in 62 groups. 4 groups have no referencing file; 6 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
+Data files: 310 in 62 groups. 4 groups have no referencing file; 6 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
 Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
 
@@ -1677,6 +1677,7 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/workflow-live-answer.test.ts` | test | `src-unit` | src | 483 | 20 | yes | workflow |
 | `test/workflow-messaging-route.test.ts` | test | `src-unit` | src | 300 | 13 | yes | workflow |
 | `test/workflow-ops.test.ts` | test | `src-unit` | src | 518 | 14 | yes | workflow |
+| `test/workflow-oracle.test.ts` | test | `kept` | none | 22 | 0 | no | workflow |
 | `test/workflow-orch-loop.test.ts` | test | `src-unit` | src | 344 | 16 | yes | workflow |
 | `test/workflow-orchestrator-planner-only.test.ts` | test | `src-unit` | src | 263 | 16 | yes | workflow |
 | `test/workflow-orchestrator-scope.test.ts` | test | `src-unit` | src | 213 | 14 | yes | workflow |
@@ -1787,7 +1788,7 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/fixtures/engine` | 1 | `kept`, `parity` |
 | `test/fixtures/gate-m3` | 9 | `binary-e2e` |
 | `test/fixtures/host-broker` | 1 | `src-unit`, `plugin` |
-| `test/fixtures/install` | 5 | `src-unit`, `plugin` |
+| `test/fixtures/install` | 9 | `src-unit`, `plugin` |
 | `test/fixtures/issue-import` | 5 | `src-unit`, `parity` |
 | `test/fixtures/js-trim-parity.json` | 1 | `parity` |
 | `test/fixtures/link` | 2 | unreferenced |
