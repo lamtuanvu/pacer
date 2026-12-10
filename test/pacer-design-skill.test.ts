@@ -140,3 +140,9 @@ test("the after-approval section names the person's build step and does not prom
   expect(section).toMatch(/verify needs the planner or the person/);
   expect(section).not.toMatch(/the building agent (runs|calls) verify/i);
 });
+
+test("a wait loop has an exit when no board is waiting for the person, not only on approval", () => {
+  const step7 = skill.slice(skill.indexOf("## 7."), skill.indexOf("## 8."));
+  expect(step7).toMatch(/none of your boards is (still )?waiting for the person/);
+  expect(step7).toMatch(/stop as in step 9/);
+});
