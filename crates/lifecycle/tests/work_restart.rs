@@ -1,0 +1,111 @@
+//! `restart_work`: the eligibility rules of `dispatch.retry` and `dispatch.answer`.
+#![allow(clippy::unwrap_used)]
+use pacer_foundation::api::Code;
+use pacer_lifecycle::AdmissionState;
+use pacer_lifecycle::work_restart::{Restart, RestartRequest, restart_work};
+use serde_json::{Value, json};
+
+const ID: &str = "t-20261211-000000-aaaa";
+
+fn seed(options: Value, edit: impl FnOnce(&mut Value)) -> (tempfile::TempDir, AdmissionState) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = AdmissionState::open(dir.path()).unwrap();
+    let mut task = json!({
+        "id": ID, "rev": 1, "brief": {"goal": "g", "repo": "/repo"}, "state": "queued",
+        "createdAt": 1.0, "attempts": [], "timeoutS": 60, "requestedExecutor": null,
+    });
+    task["attempts"] = json!([{"executor": "codex", "startedAt": 1.0, "endedAt": 2.0}]);
+    state.create(&task, Some(&options), None, 1.0).unwrap();
+    state
+        .tasks
+        .update_current(ID, 2.0, |t| {
+            t["state"] = json!("running");
+            Ok(())
+        })
+        .unwrap();
+    state
+        .tasks
+        .update_current(ID, 3.0, |t| {
+            t["state"] = json!("failed");
+            edit(t);
+            Ok(())
+        })
+        .unwrap();
+    (dir, state)
+}
+
+fn retry(state: &mut AdmissionState, id: &str, rev: i64, input: &Value) -> Result<Value, pacer_foundation::api::CoreError> {
+    restart_work(
+        &mut state.tasks,
+        ID,
+        &Restart::Retry { feedback: None },
+        &RestartRequest { request_id: id, expect_rev: rev, grant: None, input, now: 10.0 },
+        &|_| false,
+    )
+}
+
+fn rev(state: &mut AdmissionState) -> i64 {
+    state.read(ID).unwrap().unwrap()["rev"].as_i64().unwrap()
+}
+
+#[test]
+fn failed_work_requeues_as_a_waiting_retry() {
+    let (_d, mut state) = seed(json!({"delegationEnforcement": "strict"}), |_| {});
+    let r = rev(&mut state);
+    let task = retry(&mut state, "r1", r, &json!({"id": ID})).unwrap();
+    assert_eq!(task["state"], "queued");
+    assert_eq!(task["queue"]["reason"], "waiting_retry");
+}
+
+#[test]
+fn a_request_id_is_validated_and_a_stale_revision_conflicts() {
+    let (_d, mut state) = seed(json!({"delegationEnforcement": "strict"}), |_| {});
+    let r = rev(&mut state);
+    assert_eq!(retry(&mut state, "bad id!", r, &json!({})).unwrap_err().code, Code::InvalidInput);
+    assert_eq!(retry(&mut state, "r1", r - 1, &json!({})).unwrap_err().code, Code::Conflict);
+}
+
+#[test]
+fn the_attempt_limit_and_accepted_work_are_refused() {
+    let (_d, mut state) = seed(json!({"delegationEnforcement": "strict", "maxAttempts": 1}), |_| {});
+    let r = rev(&mut state);
+    let error = retry(&mut state, "r1", r, &json!({})).unwrap_err();
+    assert_eq!((error.code, error.message.as_str()), (Code::NotAllowed, "Managed work attempt limit reached"));
+    let (_d, mut state) = seed(json!({"delegationEnforcement": "strict"}), |t| {
+        t["state"] = json!("done");
+        t["review"] = json!({"accepted": true});
+    });
+    let r = rev(&mut state);
+    assert_eq!(retry(&mut state, "r1", r, &json!({})).unwrap_err().code, Code::Conflict);
+}
+
+#[test]
+fn an_answer_needs_an_unanswered_question() {
+    let (_d, mut state) = seed(json!({"delegationEnforcement": "strict"}), |t| {
+        t["state"] = json!("needs_input");
+        t["question"] = json!({"text": "which file?"});
+    });
+    let r = rev(&mut state);
+    let answered = restart_work(
+        &mut state.tasks,
+        ID,
+        &Restart::Answer { text: "the readme".into() },
+        &RestartRequest { request_id: "a1", expect_rev: r, grant: None, input: &json!({}), now: 10.0 },
+        &|_| false,
+    )
+    .unwrap();
+    assert_eq!(answered["brief"]["qa"][0]["a"], "the readme");
+    let r = rev(&mut state);
+    let (_d, mut plain) = seed(json!({"delegationEnforcement": "strict"}), |_| {});
+    let pr = rev(&mut plain);
+    let error = restart_work(
+        &mut plain.tasks,
+        ID,
+        &Restart::Answer { text: "x".into() },
+        &RestartRequest { request_id: "a1", expect_rev: pr, grant: None, input: &json!({}), now: 10.0 },
+        &|_| false,
+    )
+    .unwrap_err();
+    assert_eq!(error.message, "Work is not waiting for an answer");
+    let _ = r;
+}
