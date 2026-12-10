@@ -56,6 +56,7 @@ mod session_ws;
 #[path = "tests/session_ws.rs"]
 mod session_ws_tests;
 pub mod sessions;
+mod update_loop;
 
 use crate::native::{call_native, service_registry};
 use axum::{

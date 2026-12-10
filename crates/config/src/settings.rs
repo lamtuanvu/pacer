@@ -55,6 +55,44 @@ pub const CONFIG_KEYS: &[&str] = &[
 /// The `update_channel` values (`UPDATE_CHANNELS` in `src/update/channel.ts`).
 pub const UPDATE_CHANNELS: &[&str] = &["stable", "nightly"];
 pub const UPDATE_CHANNEL_ERROR: &str = "update_channel must be stable or nightly";
+
+/// The update-related strategy values, read from the parsed active strategy (never by pattern).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UpdateSettings {
+    /// `update_check`; false only for a boolean `false`.
+    pub check: bool,
+    /// `update_channel` is `nightly`; anything else is stable.
+    pub nightly: bool,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            check: true,
+            nightly: false,
+        }
+    }
+}
+
+/// `update_check` and `update_channel` of the active strategy, from the typed YAML tree, so block
+/// and flow style, quoting and comments all read alike. An unreadable or unparsable strategy
+/// yields the defaults (checks on, stable). Other validation problems do not matter here.
+pub fn update_settings(home: &Path) -> UpdateSettings {
+    let Ok((path, _)) = crate::strategy::strategy_path(home) else {
+        return UpdateSettings::default();
+    };
+    let Ok(text) = fs::read(&path) else {
+        return UpdateSettings::default();
+    };
+    let Ok(doc) = crate::doc::parse_yaml_value(&String::from_utf8_lossy(&text)) else {
+        return UpdateSettings::default();
+    };
+    UpdateSettings {
+        check: doc.get("update_check") != Some(&crate::yaml_value::Value::Bool(false)),
+        nightly: doc.get("update_channel").and_then(|v| v.as_str()) == Some("nightly"),
+    }
+}
+
 const PRESETS: &[&str] = &[
     "ghostty",
     "iterm",
