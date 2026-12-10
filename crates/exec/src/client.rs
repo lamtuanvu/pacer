@@ -1,0 +1,134 @@
+//! The service's end of the control socket.
+//!
+//! Blocking `std` I/O; the async service calls it from `spawn_blocking`.
+
+use crate::driver::{AdapterError, Channel, Dir};
+use crate::frames::{FromWrapper, MAX_FRAME_BYTES, ToWrapper, write_frame};
+use serde_json::Value;
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// Why a connect failed, in the terms recovery cares about (R45).
+#[derive(Debug)]
+pub enum ConnectError {
+    /// `ENOENT`: no socket file.
+    Absent,
+    /// `ECONNREFUSED`: a socket file nobody listens on.
+    Refused,
+    Other(std::io::Error),
+}
+
+pub struct AttemptClient {
+    stream: UnixStream,
+    buf: Vec<u8>,
+    next_id: u64,
+}
+
+impl AttemptClient {
+    pub fn connect(path: &Path) -> Result<Self, ConnectError> {
+        match UnixStream::connect(path) {
+            Ok(stream) => Ok(Self {
+                stream,
+                buf: Vec::new(),
+                next_id: 0,
+            }),
+            Err(e) => Err(match e.kind() {
+                std::io::ErrorKind::NotFound => ConnectError::Absent,
+                std::io::ErrorKind::ConnectionRefused => ConnectError::Refused,
+                _ => ConnectError::Other(e),
+            }),
+        }
+    }
+
+    pub fn hello(&mut self, from_seq: u64) -> std::io::Result<()> {
+        self.frame(&ToWrapper::Hello { from_seq })
+    }
+
+    pub fn send(&mut self, msg: Value) -> std::io::Result<()> {
+        self.frame(&ToWrapper::Send { msg })
+    }
+
+    pub fn stop(&mut self, grace_ms: u64) -> std::io::Result<()> {
+        self.frame(&ToWrapper::Stop { grace_ms })
+    }
+
+    fn frame(&mut self, frame: &ToWrapper) -> std::io::Result<()> {
+        self.stream
+            .set_write_timeout(Some(Duration::from_secs(5)))?;
+        write_frame(&mut self.stream, frame)
+    }
+
+    /// The next frame, `Ok(None)` on timeout. A closed connection is an
+    /// `UnexpectedEof` error.
+    pub fn next(&mut self, timeout: Duration) -> std::io::Result<Option<FromWrapper>> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(i) = self.buf.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = self.buf.drain(..=i).collect();
+                return serde_json::from_slice(&line[..i])
+                    .map(Some)
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e));
+            }
+            if self.buf.len() > MAX_FRAME_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "frame too large",
+                ));
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(None);
+            }
+            self.stream.set_read_timeout(Some(left))?;
+            let mut chunk = [0u8; 64 * 1024];
+            match self.stream.read(&mut chunk) {
+                Ok(0) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return Ok(None);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+/// Lets a driver's `send_turn`, `answer` and `interrupt` run on the service
+/// side: writes become `send` frames, reads are the agent's lines.
+impl Channel for AttemptClient {
+    fn write(&mut self, msg: &Value) -> Result<(), AdapterError> {
+        Ok(self.send(msg.clone())?)
+    }
+
+    fn read(&mut self, timeout: Duration) -> Result<Option<Value>, AdapterError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.next(left)? {
+                None => return Ok(None),
+                Some(FromWrapper::Line(line)) if line.dir == Dir::Out => return Ok(Some(line.msg)),
+                Some(FromWrapper::Exit { .. }) => return Err(AdapterError::Closed),
+                Some(_) => {}
+            }
+        }
+    }
+
+    fn next_id(&mut self) -> String {
+        self.next_id += 1;
+        format!("s-{}", self.next_id)
+    }
+}
+
+impl Drop for AttemptClient {
+    fn drop(&mut self) {
+        let _ = self.stream.flush();
+    }
+}

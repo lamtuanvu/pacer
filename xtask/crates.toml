@@ -176,6 +176,9 @@ layer = 5
 layer = 5
 heavy = ["portable-pty"]
 
+[crates.pacer-exec]
+layer = 5
+
 [crates.pacer-status]
 layer = 6
 generated = true
