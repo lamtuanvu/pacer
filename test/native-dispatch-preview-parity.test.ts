@@ -30,8 +30,11 @@ const fresh = (prefix: string) => { const dir = realpathSync(mkdtempSync(join(tm
 
 // Checkouts and executables outside every home, so the twins see identical paths.
 const shared = fresh("pacer-preview-repos-");
+const CODEX2 = join(shared, "codex2"), X = "codex#codex2";
 const APP = join(shared, "app"), PLAIN = join(shared, "plain"), KEY = "github.com/acme/app";
 mkdirSync(APP);
+mkdirSync(CODEX2);
+writeFileSync(join(CODEX2, "auth.json"), "{}");
 mkdirSync(PLAIN);
 git(APP, "init", "-q", "-b", "main");
 git(APP, "commit", "-q", "--allow-empty", "-m", "x");
@@ -49,25 +52,33 @@ function executables(dir: string, codexFails = false): string {
 }
 const BIN = executables(join(shared, "bin")), BROKEN = executables(join(shared, "broken"), true);
 
-const LADDER = `planner: claude-code
+// Intended differences from TypeScript, each asserted by name and never by loosening a comparison:
+//   - R11: cursor is excluded, "cursor ACP not verified in this build", so the shared strategy
+//     uses a second codex account (`codex#codex2`) as its third runner and every other case keeps
+//     its byte-for-byte comparison. The cursor cases are `rustOnly`: they assert the exclusion in
+//     a preview, an explanation and a strict preview, and that cursor never ranks or qualifies.
+//   - R23: a host runner is answered natively ("remote hosts not available"), not forwarded.
+//   - The build reason replaces an earlier one (cursor "Host offline" in `DOWN`).
+const ladder = (cursor: boolean) => `planner: claude-code
 accounts:
   claude: {kind: claude}
   work: {kind: claude, source: pacer, home: ~/claude-work}
   codex: {kind: codex}
-  cursor: {kind: cursor}
-  ep: {kind: endpoint, usage: unmetered}
+  codex2: {kind: codex, home: ${CODEX2}}
+${cursor ? "  cursor: {kind: cursor}\n" : ""}  ep: {kind: endpoint, usage: unmetered}
 execution:
   launch_mode: headless
 runners:
   claude-code#work: {models: [{id: opus, tier: frontier}]}
   codex: {models: [{id: gpt-x, tier: medium}], max_tasks: 2}
-  cursor: {models: [{id: mid, tier: medium}]}
-  opencode#ep: {model: vendor/m}
+  ${X}: {models: [{id: mid, tier: medium}]}
+${cursor ? "  cursor: {models: [{id: mid, tier: medium}]}\n" : ""}  opencode#ep: {model: vendor/m}
 `;
+const LADDER = ladder(false), LADDER_CURSOR = ladder(true);
 const LEARNING = `${LADDER}dispatch:\n  learning: {enabled: true, minSamples: 20, maxAgeDays: 90}\n`;
 const PLUGIN = `${LADDER}dispatch:\n  engine: plugin:acme\n  engineFallback: ladder\n`;
 const REMOTE = `${LADDER}  codex@devbox: {}\nhosts:\n  devbox: {ssh: devbox, repos: {}}\n`;
-const POLICY = JSON.stringify({ version: 1, projects: { [KEY]: { rev: 3, executors: ["codex#codex@local", "cursor#cursor@local", "opencode#ep@local"] } } });
+const POLICY = JSON.stringify({ version: 1, projects: { [KEY]: { rev: 3, executors: ["codex#codex@local", "codex#codex2@local", "opencode#ep@local"] } } });
 const REGISTRY = JSON.stringify({ [APP]: { key: KEY, path: APP, lastUsed: 1 } });
 
 type Seed = { strategy: string; policy?: string; registered?: boolean; setup?: (ctx: Ctx) => void };
@@ -90,19 +101,19 @@ const running = (executor: string) => (ctx: Ctx) => {
   const t = createTask(ctx, { brief: { goal: "Goal", repo: APP }, kind: null, requestedExecutor: null, timeoutS: 60 });
   updateTask(ctx, t.id, row => { row.state = "running"; row.executor = executor; });
 };
-/** Twenty human reviews each (codex always accepted, cursor once in three) of the models both runners report. */
+/** Twenty human reviews each (codex always accepted, the second codex runner once in three) of the models both runners report. */
 const reviews = (ctx: Ctx) => {
-  running("cursor")(ctx);
+  running(X)(ctx);
   dispatchDatabase(ctx);
   const strategy = loadStrategy(ctx), db = new Database(join(ctx.pacerHome, "state", "tasks.db"));
-  for (const [runner, model] of [["codex", "gpt-x"], ["cursor", "mid"]]) {
+  for (const [runner, account, model] of [["codex", "codex", "gpt-x"], [X, "codex2", "mid"]]) {
     db.query("INSERT INTO work_observations VALUES (?,?,?)").run(`actual-${runner}`, 1_700_000_000, JSON.stringify({ source: "runner",
-      scope: { runner, account: runner, binding: { kind: "exact", id: model } }, method: "actual-model", state: "known",
+      scope: { runner, account, binding: { kind: "exact", id: model } }, method: "actual-model", state: "known",
       observedAt: 1_700_000_000, expiresAt: 1_900_000_000, value: { model } }));
   }
   const insert = db.query("INSERT INTO work_reviews VALUES (?,?,?,?,?)");
   for (let i = 0; i < 20; i++) {
-    for (const [runner, model, accepted] of [["codex", "gpt-x", true], ["cursor", "mid", i % 3 === 0]] as const) {
+    for (const [runner, model, accepted] of [["codex", "gpt-x", true], [X, "mid", i % 3 === 0]] as const) {
       insert.run(`${runner}-${i}`, 1, NOW - 100 - i, "human", JSON.stringify({ repo: APP, kind: "debug", difficulty: "standard", runner, model,
         settings: dispatchSettingsHash(strategy, runner), accepted, at: NOW - 100 - i, provenance: "human" }));
     }
@@ -129,12 +140,14 @@ const ready = { verdict: "OK", stale: false, eligibility: { state: "eligible", r
 const measured = { stale: false, capturedAt: NOW - 30 };
 const week = (usedPct: number) => [{ name: "weekly", usedPct, resetsAt: NOW + 86400, stale: false, rolled: false }];
 /** Eligible executors; codex and the endpoint have measured capacity. Keys `account:<name>` patch accounts. */
-const EVERYONE = { "claude-code#work": ready, codex: { ...ready, windows: week(40) }, cursor: ready, "opencode#ep": ready, "account:codex": measured, "account:ep": measured };
-const DOWN = { "claude-code#work": { installed: false }, codex: { unavailableReason: "Host offline" }, cursor: { installed: false }, "opencode#ep": { unavailableReason: "Host offline" } };
+const EVERYONE = { "claude-code#work": ready, codex: { ...ready, windows: week(40) }, [X]: ready, cursor: ready, "opencode#ep": ready, "account:codex": measured, "account:ep": measured };
+const DOWN = { "claude-code#work": { installed: false }, codex: { unavailableReason: "Host offline" }, [X]: { installed: false }, cursor: { installed: false }, "opencode#ep": { unavailableReason: "Host offline" } };
 
 type Case = {
   name: string; op: "dispatch.preview" | "dispatch.explain"; params: unknown; ctx: Ctx;
   patch?: Record<string, object>; bin?: string; certify?: string[]; env?: Record<string, string>; forwarded?: boolean;
+  /** An intended difference from TypeScript: the Rust reply is asserted by name, not compared. */
+  rustOnly?: (reply: any) => void;
 };
 
 const goal = (extra: object = {}) => ({ repo: APP, goal: "Fix the flaky login test", ...extra });
@@ -148,7 +161,7 @@ function scenarios(): Case[] {
   const home = seed({ strategy: LADDER, registered: true, setup: running("codex") });
   // Before any preview, no `--version` result is cached in the reference process.
   add("explain before any version check is unverified", home, E, explain(), { patch: EVERYONE });
-  add("strict preview: certified claude, unsupported codex, cursor and opencode", home, P, goal({ kind: "debug" }), { patch: EVERYONE, certify: ["claude-code#work"] });
+  add("strict preview: certified claude, unsupported codex and opencode", home, P, goal({ kind: "debug" }), { patch: EVERYONE, certify: ["claude-code#work"] });
   add("strict preview: uncertified claude", home, P, goal({ kind: "debug" }), { patch: EVERYONE });
   add("strict preview: codex --version fails", home, P, goal({ kind: "review" }), { patch: EVERYONE, bin: BROKEN });
   add("cooperative preview", home, P, goal({ kind: "debug", delegationEnforcement: "cooperative" }), { patch: EVERYONE });
@@ -166,7 +179,7 @@ function scenarios(): Case[] {
   add("explain cooperative", home, E, explain({ delegationEnforcement: "cooperative", difficulty: "complex" }), { patch: EVERYONE });
   add("explain with planner delegation allowed", home, E, explain({ delegationEnforcement: "cooperative", allowDelegation: true }), { patch: EVERYONE });
   add("explain with an executor override", home, E, explain({ executor: "codex", delegationEnforcement: "cooperative" }), { patch: EVERYONE });
-  add("explain with an excluded override", home, E, explain({ executor: "cursor" }), { patch: DOWN });
+  add("explain with an excluded override", home, E, explain({ executor: X }), { patch: DOWN });
   add("explain the delegate route", home, E, goal({ kind: "debug" }), { patch: EVERYONE });
   add("explain the delegate route with an override", home, E, goal({ kind: "debug", executor: "opencode#ep" }), { patch: EVERYONE });
   add("explain a strategy draft", home, E, explain({ strategyDraft: { from: "default", set: { dispatch: { onNoMatch: "fail" } } } }), { patch: DOWN });
@@ -189,16 +202,40 @@ function scenarios(): Case[] {
   const paused = seed({ strategy: LADDER, registered: true, setup: ctx => { pause(ctx, { for: "2h", reason: "maintenance" }); } });
   add("explain while paused", paused, E, explain({ delegationEnforcement: "cooperative" }), { patch: EVERYONE });
 
+  // R11: cursor is excluded in this build. Each case asserts the exclusion and that cursor
+  // neither ranks nor qualifies; the rest of the reply is not compared with TypeScript, which
+  // still ranks cursor.
+  const withCursor = seed({ strategy: LADDER_CURSOR, registered: true, setup: running("codex") });
+  const R11 = "cursor ACP not verified in this build";
+  const noCursor = (reply: any) => {
+    const text = JSON.stringify(reply);
+    expect(text, "the R11 exclusion is stated").toContain(R11);
+    expect(text, "cursor is not a candidate").not.toContain('"runner":"cursor","account":"cursor","executor":"cursor"');
+    expect(text, "cursor is not observed").not.toContain('"scope":{"runner":"cursor"');
+    expect(text, "cursor's enforcement is not examined").not.toContain("Cursor has not proven");
+    expect(text, "cursor is not chosen").not.toContain('"chosen":{"executor":"cursor"');
+    expect(text, "the build reason replaces the earlier one").not.toContain("Host offline");
+  };
+  add("R11: cooperative preview excludes cursor", withCursor, P, goal({ kind: "debug", delegationEnforcement: "cooperative" }), { patch: EVERYONE, rustOnly: noCursor });
+  add("R11: strict preview excludes cursor", withCursor, P, goal({ kind: "debug" }), { patch: EVERYONE, certify: ["claude-code#work"], rustOnly: noCursor });
+  add("R11: explain excludes cursor", withCursor, E, explain({ delegationEnforcement: "cooperative" }), { patch: EVERYONE, rustOnly: noCursor });
+  add("R11: the build reason replaces an earlier one", withCursor, P, goal({ delegationEnforcement: "cooperative" }), { patch: { ...EVERYONE, cursor: { unavailableReason: "Host offline" } }, rustOnly: noCursor });
+
   // Forwarded: TypeScript answers.
   add("plugin engine forwards", seed({ strategy: PLUGIN, registered: true }), P, goal({ delegationEnforcement: "cooperative" }), { forwarded: true });
   add("plugin engine explain forwards", seed({ strategy: PLUGIN, registered: true }), E, explain(), { forwarded: true });
   add("explain without a kind forwards", home, E, goal({ via: "dispatch" }), { forwarded: true });
   add("relative repository forwards", home, P, { repo: "app", goal: "g" }, { forwarded: true });
   add("explain with a relative repository forwards", home, E, explain({ repo: "app" }), { forwarded: true });
-  add("host runner with cached reachability forwards", seed({ strategy: REMOTE, registered: true, setup: hostSeen(NOW - 10) }), P,
-    goal({ delegationEnforcement: "cooperative" }), { forwarded: true });
+  // R23: a host runner is answered natively and excluded, where TypeScript forwarded it.
+  add("host runner with cached reachability is excluded natively (R23)", seed({ strategy: REMOTE, registered: true, setup: hostSeen(NOW - 10) }), P,
+    goal({ delegationEnforcement: "cooperative" }), { rustOnly: reply => {
+      const text = JSON.stringify(reply);
+      expect(text).toContain("remote hosts not available");
+      expect(text).not.toContain('"runner":"codex@devbox","account"');
+    } });
   add("work-grant caller on explain forwards", home, E, explain(), { forwarded: true, env: { PACER_WORK_GRANT: "grant" } });
-  const sessions = seed({ strategy: LADDER, registered: true, setup: agentSession(NOW - 10) });
+  const sessions = seed({ strategy: LADDER_CURSOR, registered: true, setup: agentSession(NOW - 10) });
   add("a live agent session keeps preview forwarded", sessions, P, goal({ kind: "debug", delegationEnforcement: "cooperative" }), { forwarded: true });
   add("a live agent session keeps explain forwarded", sessions, E, explain({ delegationEnforcement: "cooperative" }), { forwarded: true });
   add("unloadable strategy forwards", seed({ strategy: "planner: [\n" }), P, goal(), { forwarded: true });
@@ -314,6 +351,7 @@ test("Rust previews and explains ladder dispatch like TypeScript", async () => {
       return;
     }
     const { bridge, ...reply } = actual[i];
+    if (c.rustOnly) { c.rustOnly(reply); return; }
     expect(`${c.name}: ${JSON.stringify(reply)}`).toBe(`${c.name}: ${JSON.stringify(expected[i].reply)}`);
     expect(`${c.name}: ${read(join(rs, "state/repos.json"))}`).toBe(`${c.name}: ${read(join(ts, "state/repos.json"))}`);
     // Explain writes nothing: no file is created, grown or touched.
@@ -537,7 +575,7 @@ for (const transport of ["stdio", "http"] as const) {
 
 for (const transport of ["stdio", "http"] as const) {
   test.skipIf(!front)(`${transport}: a live agent session keeps preview and explain forwarded`, async () => {
-    const replies = await compare(transport, { strategy: LADDER, registered: true, setup: agentSession(Date.now() / 1000) }, [
+    const replies = await compare(transport, { strategy: LADDER_CURSOR, registered: true, setup: agentSession(Date.now() / 1000) }, [
       { op: P, params: goal({ kind: "debug", delegationEnforcement: "cooperative" }), native: false },
       { op: E, params: explain({ delegationEnforcement: "cooperative" }), native: false },
     ]);
@@ -562,7 +600,7 @@ test.skipIf(!front)("mcp: dispatch_preview through the native front door", async
     { op: P, params: goal({ delegationEnforcement: "cooperative" }), native: true },
     { op: P, params: { repo: "app", goal: "g" }, native: false },
   ]);
-  expect(replies[0]).toContain("Cursor has not proven");
+  expect(replies[0]).toContain("Codex tool-result observation is not implemented");
   expect(replies[2]).toContain('"isError":true');
 }, 180_000);
 

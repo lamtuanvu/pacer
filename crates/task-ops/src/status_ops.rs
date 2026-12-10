@@ -140,6 +140,10 @@ pub async fn routing_status(ctx: &Ctx, params: Value, parts: Value) -> Result<Va
         return Err(invalid("params: Unrecognized key(s) in object"));
     }
     let strategy = parts_strategy(ctx, &parts)?;
+    let mut parts = parts;
+    if let Some(providers) = parts["providers"].as_array_mut() {
+        mark_unsupported(&strategy, providers, &LocalHost);
+    }
     Ok(usage_broker::routing_status(ctx, &strategy, &parts))
 }
 
@@ -375,13 +379,23 @@ pub async fn task_retry_options(
     let task = retry::retry_task(&mut store, id).map_err(read_model_error)?;
     let selection = retry_selection(ctx, &task)?;
     let mut parts = parts.await?;
-    if let Ok(strategy) = parts_strategy(ctx, &parts)
-        && let Some(providers) = parts["providers"].as_array_mut()
-    {
-        mark_unsupported(&strategy, providers, &LocalHost);
-    }
+    apply_build_exclusions(ctx, &mut parts)?;
     retry::retry_options(ctx, &mut store, &task, &parts, selection.as_ref())
         .map_err(read_model_error)
+}
+
+/// Marks the provider rows this build cannot run. Fails closed: when the snapshot strategy does
+/// not parse (a `config.set` race), the strategy on disk decides; with neither, the options are
+/// refused rather than offered unfiltered.
+fn apply_build_exclusions(ctx: &Ctx, parts: &mut Value) -> Result<(), CoreError> {
+    let strategy = parts_strategy(ctx, parts).or_else(|_| {
+        load_strategy(&ctx.pacer_home)
+            .map_err(|error| invalid(format!("retry options need a readable strategy: {error}")))
+    })?;
+    if let Some(providers) = parts["providers"].as_array_mut() {
+        mark_unsupported(&strategy, providers, &LocalHost);
+    }
+    Ok(())
 }
 
 /// `optionsFor`'s project selection: the stored repository, else the registered checkout of
@@ -593,6 +607,30 @@ mod tests {
         std::fs::write(pacer_home.join("strategy.yaml"), strategy).unwrap();
         let ctx = Ctx::with(dir.path().into(), pacer_home, HashMap::new(), 1.0);
         (dir, ctx)
+    }
+
+    #[test]
+    fn retry_options_fail_closed_when_the_snapshot_strategy_does_not_parse() {
+        let strategy = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  c: {kind: cursor}\nrunners:\n  claude-code: {}\n  cursor: {}\n";
+        let (_dir, ctx) = route_ctx(strategy);
+        let broken = json!({
+            "strategy": {"path": "/pacer/strategy.yaml", "name": "default", "text": ": : not a strategy ["},
+            "providers": [{"id": "cursor", "account": "c"}, {"id": "claude-code", "account": "claude"}],
+        });
+        // The disk strategy still decides: cursor is refused, claude-code is untouched.
+        let mut parts = broken.clone();
+        apply_build_exclusions(&ctx, &mut parts).unwrap();
+        assert_eq!(
+            parts["providers"][0]["unavailableReason"],
+            "cursor ACP not verified in this build"
+        );
+        assert!(parts["providers"][1].get("unavailableReason").is_none());
+        // With no readable strategy anywhere, refuse instead of offering everything.
+        std::fs::write(ctx.pacer_home.join("strategy.yaml"), ": : [").unwrap();
+        let mut parts = broken;
+        let error = apply_build_exclusions(&ctx, &mut parts).unwrap_err();
+        assert_eq!(error.code, Code::InvalidInput);
+        assert!(parts["providers"][0].get("unavailableReason").is_none());
     }
 
     /// The parts' strategy snapshot wins over a reload: the passed text decides

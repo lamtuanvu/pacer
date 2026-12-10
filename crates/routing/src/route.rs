@@ -12,10 +12,38 @@ use crate::{
     capacity::{SlotUse, slot_limit},
     project::Selection,
     support::{HostRunner, mark_unsupported},
-    tier_select::target_tier,
 };
 use pacer_engine::{balance::balance_by_load, rank_executors};
 use serde_json::{Map, Value, json};
+
+/// `tierRank`: the order of the named tiers.
+fn tier_rank(tier: &str) -> Option<i8> {
+    match tier {
+        "unknown" => Some(-1),
+        "small" => Some(0),
+        "medium" => Some(1),
+        "frontier" => Some(2),
+        _ => None,
+    }
+}
+
+/// `targetTier(difficulty, targets, minTier)`, as `pacer_dispatch::target_tier` computes it
+/// (that crate shares this one's layer, so the dependency cannot point either way).
+fn target_tier<'a>(
+    difficulty: &str,
+    targets: &'a Value,
+    min_tier: Option<&'a str>,
+) -> Option<&'a str> {
+    let target = targets.get(difficulty).and_then(Value::as_str);
+    match (
+        min_tier,
+        min_tier.and_then(tier_rank),
+        target.and_then(tier_rank),
+    ) {
+        (Some(min), Some(a), Some(b)) if a > b => Some(min),
+        _ => target,
+    }
+}
 
 /// `fallbackTier(difficulty, targets, minTier)`: the planner tier fallback guards only complex
 /// work or an explicit `minTier`.
@@ -85,8 +113,8 @@ pub fn rank(request: &RankRequest<'_>) -> Ranking {
 }
 
 /// FIX3: every configured runner a project selection leaves out is listed as excluded, reason
-/// `project policy (<key>)`, after the ranking's own exclusions. `drop_from` names the lists
-/// whose entries for such runners are removed first (a ranking made without the selection).
+/// `project policy (<key>)`, after the ranking's own exclusions. A runner the ranking already
+/// excluded keeps its own entry and reason.
 pub fn exclude_by_policy(
     strategy: &Value,
     statuses: &Map<String, Value>,

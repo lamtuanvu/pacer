@@ -6,7 +6,7 @@
 //! is headless over a structured protocol (R38), so the interactive-launch refusal of the
 //! PTY era no longer exists. The certificate fingerprint is this build's own: a certificate a
 //! TypeScript release stored reads as changed and is refused until certified again.
-use crate::{ReadOnlyStore, runner::resolve_runner};
+use crate::runner::resolve_runner;
 use pacer_foundation::Ctx;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -312,23 +312,21 @@ pub enum Certificate {
     Refused(&'static str),
 }
 
+/// The stored certificate for a target key as `(fingerprint, expires)`, read from
+/// `enforcement_certificates` by the caller's read-only store; `None` when there is no table
+/// or no row. A function, not the store itself: the store lives in `pacer-dispatch`, which
+/// shares this crate's layer.
+pub type StoredCertificate<'a> = &'a dyn Fn(&str) -> Option<(String, f64)>;
+
 /// `certificateStatus`, read-only.
 pub fn certificate(
     ctx: &Ctx,
     target: &Target,
     version: &str,
-    store: &ReadOnlyStore,
+    stored: StoredCertificate<'_>,
 ) -> Certificate {
     const MISSING: &str = "Native subagent control has not been verified";
-    if !store.has("enforcement_certificates") {
-        return Certificate::Refused(MISSING);
-    }
-    let rows = store.query(
-        "SELECT fingerprint, expires FROM enforcement_certificates WHERE target=?",
-        [certificate_key(target)],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?)),
-    );
-    let Some((stored, expires)) = rows.ok().and_then(|mut r| r.pop()) else {
+    let Some((stored, expires)) = stored(&certificate_key(target)) else {
         return Certificate::Refused(MISSING);
     };
     if expires <= ctx.now {
@@ -346,7 +344,7 @@ pub fn exclusion(
     strategy: &Value,
     runner_id: &str,
     repo: &Path,
-    store: &ReadOnlyStore,
+    stored: StoredCertificate<'_>,
     how: Version,
 ) -> (Option<String>, Option<String>) {
     let id = resolve_runner(strategy, runner_id)
@@ -364,7 +362,7 @@ pub fn exclusion(
     if let Some(reason) = support_reason(&target, repo) {
         return (Some(reason), None);
     }
-    match certificate(ctx, &target, &version, store) {
+    match certificate(ctx, &target, &version, stored) {
         Certificate::Certified => (None, None),
         Certificate::Refused(reason) => (Some(reason.to_owned()), None),
     }
@@ -401,8 +399,22 @@ mod tests {
         Ctx::with(dir.into(), dir.join(".pacer"), env, 100.0)
     }
 
-    fn store(ctx: &Ctx) -> ReadOnlyStore {
-        ReadOnlyStore::open(&ctx.pacer_home, false).expect("store")
+    /// The certificate rows of the sandbox's task database, as a read-only store would give them.
+    fn store(ctx: &Ctx) -> impl Fn(&str) -> Option<(String, f64)> {
+        let path = ctx.pacer_home.join("state").join("tasks.db");
+        move |key| {
+            let db = rusqlite::Connection::open_with_flags(
+                &path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .ok()?;
+            db.query_row(
+                "SELECT fingerprint, expires FROM enforcement_certificates WHERE target=?",
+                [key],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?)),
+            )
+            .ok()
+        }
     }
 
     #[test]

@@ -10,6 +10,11 @@ use pacer_config::{
     strategy::{default_dispatch_config, display_name, load_strategy},
     strategy_write::{DraftPreview, preview_draft},
 };
+use pacer_dispatch::{
+    Explain, LadderPreview, Ranked, ReadOnlyStore, apply_learned_fit, build_candidates,
+    build_explanation, decision_hash, exclusion_reason, explain_ranked, model_inventory, reason,
+    run_ladder, status_observations, stored_observations, target_tier,
+};
 use pacer_engine::{balance::balance_by_load, pause::read_pause, rank_executors, usage_broker};
 use pacer_foundation::{
     Ctx,
@@ -20,11 +25,6 @@ use pacer_lifecycle::{
     resolve_runner, slot_limit, slot_use,
 };
 use pacer_routing::support::{LocalHost, mark_unsupported};
-use pacer_routing::{
-    Explain, LadderPreview, Ranked, ReadOnlyStore, apply_learned_fit, build_candidates,
-    build_explanation, decision_hash, exclusion_reason, explain_ranked, model_inventory, reason,
-    run_ladder, status_observations, stored_observations, target_tier,
-};
 use pacer_store::TaskFilter;
 use serde_json::{Map, Value, json};
 use std::time::Instant;

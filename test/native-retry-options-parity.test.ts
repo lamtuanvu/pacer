@@ -39,7 +39,11 @@ pacing: {policy: priority, order: [claude-code, codex#personal]}
 `;
 const CAPPED = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\n  cursor: {kind: cursor}\nrunners:\n  claude-code: {}\n  codex: {}\n  cursor: {}\nrouting:\n  - kinds: [docs]\n    executors: [codex, claude-code]\nexecution:\n  local_max_tasks: 1\n";
 const BROKEN = "planner: [unterminated\n";
-const PROVIDERS = "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n  cursor: {}\nrouting:\n  - kinds: [docs]\n    executors: [cursor, codex]\n  - default: [codex, cursor, claude-code]\n";
+// The current schema for the providers cases; `LEGACY` is the retired `providers:` form.
+const PROVIDERS = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\n  cursor: {kind: cursor}\nrunners:\n  claude-code: {}\n  codex: {}\n  cursor: {}\nrouting:\n  - kinds: [docs]\n    executors: [cursor, codex]\n  - default: [codex, cursor, claude-code]\n";
+// R7a: Rust refuses the legacy `providers:` schema by design (the strategy does not load, so no
+// options), where TypeScript still reads it. That is the one intended difference in this file.
+const LEGACY = "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n  cursor: {}\nrouting:\n  - kinds: [docs]\n    executors: [cursor, codex]\n  - default: [codex, cursor, claude-code]\n";
 
 function ctxFor(strategy: string | ((home: string) => string) | null): Ctx {
   const ctx = withLoginIndicators(fakeCtx());
@@ -68,6 +72,8 @@ const decision = (state: "ineligible" | "uncertain", now: number) => ({
   evaluatedAt: now - 30, validUntil: now + 600, evidenceAgeS: 30,
   availability: "ready", budget: state === "ineligible" ? "exhausted" : "unknown", spendingRisk: "not_observed",
 });
+
+const R7A = "R7a: the legacy providers schema is refused";
 
 async function scenarios(): Promise<Case[]> {
   const cases: Case[] = [];
@@ -105,6 +111,11 @@ async function scenarios(): Promise<Case[]> {
     await add("providers absent from the reading", ctx, general, Promise.resolve({ accounts: [], providers: [] }));
     await add("unknown task", ctx, "t-20261010-190000-dead", parts(ctx));
     await add("malformed task id", ctx, "nope", parts(ctx));
+  }
+  {
+    const ctx = ctxFor(LEGACY);
+    const docs = task(ctx, "docs", row => { row.executor = "claude-code"; });
+    await add(R7A, ctx, docs, parts(ctx));
   }
   {
     const ctx = ctxFor(CAPPED);
@@ -175,7 +186,15 @@ test("Rust retry options match TypeScript byte for byte with injected broker rea
   const probe = join(resolve(root, target), "debug", "examples", "retry_options_probe");
   const actual = (await run([probe], cases.map(c => JSON.stringify(c) + "\n").join(""))).trim().split("\n");
   expect(actual).toHaveLength(cases.length);
-  cases.forEach((c, i) => expect(`${c.name}: ${actual[i]}`).toBe(`${c.name}: ${JSON.stringify(expected[i])}`));
+  cases.forEach((c, i) => {
+    if (c.name === R7A) {
+      // TypeScript still offers options on the legacy schema; Rust refuses it and offers none.
+      expect(JSON.stringify(expected[i])).toContain('"state":"ready"');
+      expect(`${c.name}: ${actual[i]}`).toBe(`${c.name}: {"result":[]}`);
+      return;
+    }
+    expect(`${c.name}: ${actual[i]}`).toBe(`${c.name}: ${JSON.stringify(expected[i])}`);
+  });
   // The matrix must exercise every state and reason family it claims to.
   const text = JSON.stringify(expected);
   for (const fragment of ['"reason":"busy"', '"state":"disabled"', '"reason":"not configured"', '"reason":"available"', "signed out", "Signed out of Codex", '"state":"blocked"', "Host offline", '"reason":"exit 2"', "not installed", '"reason":"planner"', '"code":"unknown_task"', '"result":[]', '"state":"exhausted"']) {

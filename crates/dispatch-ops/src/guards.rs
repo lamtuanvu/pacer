@@ -6,13 +6,13 @@
 #![allow(clippy::result_large_err)]
 use pacer_config::strategy::load_strategy;
 use pacer_config::strategy_write::{DraftPreview, preview_draft};
+use pacer_dispatch::ReadOnlyStore;
 use pacer_engine::evaluate_eligibility;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
 use pacer_routing::{
-    ReadOnlyStore,
     classify::Config as ClassifierConfig,
     enforcement::{self, Version},
     runner::resolve_runner,
@@ -180,6 +180,19 @@ pub fn native_parts(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
                 Version::Probe
             };
             let store = ReadOnlyStore::open(&ctx.pacer_home, false)?;
+            let stored = |key: &str| {
+                if !store.has("enforcement_certificates") {
+                    return None;
+                }
+                store
+                    .query(
+                        "SELECT fingerprint, expires FROM enforcement_certificates WHERE target=?",
+                        [key],
+                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?)),
+                    )
+                    .ok()
+                    .and_then(|mut rows| rows.pop())
+            };
             let rows: Vec<Value> = runners
                 .iter()
                 .map(|runner| {
@@ -188,7 +201,7 @@ pub fn native_parts(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
                         &strategy,
                         runner,
                         Path::new(repo),
-                        &store,
+                        &stored,
                         how,
                     );
                     json!({"runner": runner, "reason": reason, "unverified": unverified})

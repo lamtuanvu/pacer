@@ -250,6 +250,41 @@ fn r11_unsupported_drivers_are_excluded_with_their_messages() {
     assert_eq!(ids(&route["ranked"]), ["codex"], "{route}");
 }
 
+/// B4: `routing.status` applies the build's exclusions, so
+/// the budget block never offers a runner `routing.route` refuses (agy, cursor, orca-backed).
+#[test]
+fn r11_status_does_not_offer_what_route_excludes() {
+    let sb = setup(UNSUPPORTED);
+    let service = sb.serve();
+    let route = ok(&sb, &service, "routing.route", json!({}));
+    let status = ok(&sb, &service, "routing.status", json!({}));
+    let status = status["executors"].clone();
+    let offered = |doc: &Value| {
+        let mut all = ids(&doc["ranked"]);
+        all.extend(ids(&doc["uncertain"]));
+        all
+    };
+    for id in ["agy", "cursor", "codex#viaorca"] {
+        assert!(!offered(&route).contains(&id.to_owned()), "{route}");
+        assert!(!offered(&status).contains(&id.to_owned()), "{id}: {status}");
+    }
+    assert_eq!(
+        excluded(&status, "agy")["reason"],
+        "agy has no structured agent protocol; not available in this build",
+        "{status}"
+    );
+    assert_eq!(
+        excluded(&status, "cursor")["reason"],
+        "cursor ACP not verified in this build",
+        "{status}"
+    );
+    assert_eq!(
+        excluded(&status, "codex#viaorca")["reason"],
+        "orca backend not available in this build",
+        "{status}"
+    );
+}
+
 /// S4: a project that allows only codex lists the other runners as excluded
 /// "project policy (<key>)" and ranks only codex; the policy block names the key.
 #[test]

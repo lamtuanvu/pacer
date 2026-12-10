@@ -40,6 +40,23 @@ pub type Readings = Mutex<HashMap<String, Value>>;
 /// Endpoint rows the computation probed, reused by `account.list`.
 pub type Endpoints = Mutex<HashMap<String, Value>>;
 
+/// Marks the provider rows this build cannot run. `pacer-routing` owns the rules and sits in
+/// the same layer, so the serving binary installs them once at start-up.
+pub type ProviderExclusions = fn(&Value, &mut [Value]);
+static EXCLUSIONS: std::sync::OnceLock<ProviderExclusions> = std::sync::OnceLock::new();
+
+/// Installs the build's runner exclusions (the first call wins).
+pub fn set_provider_exclusions(exclusions: ProviderExclusions) {
+    let _ = EXCLUSIONS.set(exclusions);
+}
+
+/// Applies the installed exclusions to status provider rows; a no-op before installation.
+pub fn exclude_unsupported(strategy: &Value, providers: &mut [Value]) {
+    if let Some(exclusions) = EXCLUSIONS.get() {
+        exclusions(strategy, providers);
+    }
+}
+
 /// One per door process: what `computeStatus` needs from its process.
 pub struct StatusRuntime {
     pub usage: Arc<NativeUsage>,
@@ -640,6 +657,9 @@ pub async fn compute_status(
     let policy_value = crate::policy::policy_summary(ctx, &fetch_entries(ctx, rt).await?)?;
 
     let accounts = account_records(ctx, &budgets);
+    // The ranking must not offer a runner this build refuses to run (R11, R23, R38).
+    let mut providers = providers;
+    exclude_unsupported(strategy, &mut providers);
     let mut input = json!({
         "now": ctx.now,
         "strategy": strategy,

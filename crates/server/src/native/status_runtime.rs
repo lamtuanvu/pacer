@@ -90,7 +90,18 @@ pub(crate) fn warm_login(rt: &Arc<StatusRuntime>, ctx: &Ctx) {
     tokio::spawn(async move { login.warm(&env, &home).await });
 }
 
+/// The build's runner exclusions (R11, R23, R38) for the status the cache and `snapshot.get`
+/// serve, as `routing.route` applies them.
+fn mark_unsupported_providers(strategy: &serde_json::Value, providers: &mut [serde_json::Value]) {
+    pacer_routing::support::mark_unsupported(
+        strategy,
+        providers,
+        &pacer_routing::support::LocalHost,
+    );
+}
+
 fn build(door: Arc<dyn pacer_status::usage::PluginDoor>) -> Arc<StatusRuntime> {
+    pacer_status::compute::set_provider_exclusions(mark_unsupported_providers);
     Arc::new(StatusRuntime {
         usage: pacer_status::usage::NativeUsage::new(door.clone()),
         door,
@@ -125,4 +136,35 @@ pub(crate) fn stdio_runtime(link: Arc<PluginLink>) -> Arc<StatusRuntime> {
         return build(pacer_status::readers::BuiltinDoor::new());
     }
     build(Arc::new(DoorPlugins::stdio(link)))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use serde_json::json;
+
+    /// B4: once the runtime is built, the status providers carry the build's exclusions, so the
+    /// status cache behind `snapshot.get` never offers a runner `routing.route` refuses.
+    #[test]
+    fn building_the_runtime_installs_the_build_exclusions() {
+        let _rt = build(pacer_status::readers::BuiltinDoor::new());
+        let strategy = json!({
+            "accounts": {"c": {"name": "c", "kind": "cursor"}, "x": {"name": "x", "kind": "codex"}},
+            "runners": {
+                "cursor": {"id": "cursor", "agent": "cursor", "account": "c"},
+                "codex": {"id": "codex", "agent": "codex", "account": "x"}
+            }
+        });
+        let mut providers = vec![
+            json!({"id": "cursor", "unavailableReason": "Host offline"}),
+            json!({"id": "codex"}),
+        ];
+        pacer_status::compute::exclude_unsupported(&strategy, &mut providers);
+        assert_eq!(
+            providers[0]["unavailableReason"],
+            "cursor ACP not verified in this build"
+        );
+        assert!(providers[1].get("unavailableReason").is_none());
+    }
 }

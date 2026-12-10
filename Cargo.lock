@@ -1700,6 +1700,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-dispatch"
+version = "0.0.0"
+dependencies = [
+ "pacer-engine",
+ "pacer-foundation",
+ "pacer-js-json",
+ "pacer-store",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "pacer-dispatch-ops"
 version = "0.0.0"
 dependencies = [
@@ -1707,6 +1721,7 @@ dependencies = [
  "icu_collator",
  "nix 0.31.3",
  "pacer-config",
+ "pacer-dispatch",
  "pacer-engine",
  "pacer-foundation",
  "pacer-js-json",
@@ -2250,6 +2265,7 @@ dependencies = [
  "pacer-plugin-ops",
  "pacer-plugin-runtime",
  "pacer-read-model",
+ "pacer-routing",
  "pacer-runtime",
  "pacer-session-ops",
  "pacer-sessions",
