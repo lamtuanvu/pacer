@@ -96,14 +96,25 @@ fn k1_a_client_past_its_lease_is_absent() {
         json!({"client_id": "nope"}),
     );
     assert_eq!(error["code"], "invalid_input", "{error}");
-    // Capture is not built yet.
-    let error = refused(
+    // A desktop client may enrol a capture worker (S4.14); anything else is refused.
+    let desktop = ok(
         &sb,
         &service,
         "client.register",
         json!({"kind": "desktop", "version": "1", "capture": true}),
     );
-    assert_eq!(error["code"], "unavailable", "{error}");
+    assert_eq!(
+        desktop["capture_worker"].as_str().map(str::len),
+        Some(64),
+        "{desktop}"
+    );
+    let error = refused(
+        &sb,
+        &service,
+        "client.register",
+        json!({"kind": "app", "version": "1", "capture": true}),
+    );
+    assert_eq!(error["code"], "invalid_input", "{error}");
 }
 
 /// 2: a wrong worker token is `not_allowed` and the request stays pending.

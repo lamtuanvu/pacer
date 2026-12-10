@@ -13,31 +13,25 @@ use std::io;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
 
-/// Generated from the TypeScript hello bodies; the parity test catches drift.
+/// Generated from the TypeScript hello body; the parity test catches drift.
 /// Two fields are never in the generated file. `pacer` changes with every
 /// release, so it is package.json's version, which the TypeScript hello reports
-/// too (`pkg.version`), even when the build was given another one. The v3
+/// too (`pkg.version`), even when the build was given another one. The
 /// body's `coreBuild` describes the running core, so it comes from the core
 /// itself, once per connection.
-pub(crate) fn hello_body(version: u8, core_build: Option<&Value>) -> io::Result<Value> {
+pub(crate) fn hello_body(core_build: Option<&Value>) -> io::Result<Value> {
     let bodies: Value = serde_json::from_str(include_str!("../stdio_hello.json"))?;
-    let Value::Object(fields) = &bodies[if version == 3 { "v3" } else { "v2" }] else {
+    let Value::Object(fields) = &bodies["v3"] else {
         return Err(io::Error::other("stdio_hello.json has no hello body"));
     };
     let mut ordered = serde_json::Map::new();
-    if let (3, Some(build)) = (version, core_build) {
+    if let Some(build) = core_build {
         ordered.insert("coreBuild".into(), build.clone());
     }
     for (key, value) in fields {
         ordered.insert(key.clone(), value.clone());
-        // TypeScript sends `pacer` right after the protocol versions.
-        if key
-            == if version == 3 {
-                "previousRemovedIn"
-            } else {
-                "protocol"
-            }
-        {
+        // TypeScript sends `pacer` right after the protocol version.
+        if key == "protocol" {
             ordered.insert("pacer".into(), env!("PACER_PACKAGE_VERSION").into());
         }
     }
@@ -91,6 +85,15 @@ impl CoreBuild<'_> {
     }
 }
 
+/// The one accepted protocol. Protocol 2 was removed (S8.2); the message names v3 so a
+/// client written for the old default learns what to send.
+pub(crate) const REMOVED_PROTOCOL_2: &str =
+    "protocol 2 (v2) was removed; use protocol 3 (v3): send hello with {\"protocol\":3}";
+pub(crate) const NEEDS_PROTOCOL_3: &str = "protocol must be 3 (v3)";
+/// Sent for any request that arrives before a successful hello.
+pub(crate) const NEEDS_HELLO: &str =
+    "send hello with protocol 3 (v3) first; protocol 2 (v2) was removed";
+
 pub(crate) fn hello_version(params: Option<&Value>) -> Result<u8, &'static str> {
     let params = params.filter(|value| !value.is_null());
     let protocol = match params {
@@ -99,10 +102,9 @@ pub(crate) fn hello_version(params: Option<&Value>) -> Result<u8, &'static str> 
         _ => return Err("hello params must be an object"),
     };
     match protocol {
-        None => Ok(2),
-        Some(Value::Number(number)) if number.as_f64() == Some(2.0) => Ok(2),
         Some(Value::Number(number)) if number.as_f64() == Some(3.0) => Ok(3),
-        _ => Err("protocol must be 2 or 3"),
+        Some(Value::Number(number)) if number.as_f64() == Some(2.0) => Err(REMOVED_PROTOCOL_2),
+        _ => Err(NEEDS_PROTOCOL_3),
     }
 }
 
@@ -113,15 +115,12 @@ pub(super) async fn hello_route(
     state: &Listener,
     req: axum::http::Request<axum::body::Body>,
     auth: AuthKind,
-    version: u8,
 ) -> axum::response::Response {
     if let Some(target) = state.core.target().await {
         return proxy::forward(req, target, auth).await;
     }
-    let mut body = hello_body(version, None).unwrap_or_else(|_| json!({}));
-    if version == 3
-        && let Value::Object(fields) = &mut body
-    {
+    let mut body = hello_body(None).unwrap_or_else(|_| json!({}));
+    if let Value::Object(fields) = &mut body {
         fields.entry("coreBuild").or_insert(Value::Null);
     }
     let mut response = (axum::http::StatusCode::OK, axum::Json(body)).into_response();
@@ -141,14 +140,13 @@ pub(super) async fn hello_route(
 /// yet give (still warming up, or its last refresh failed) leaves Core's value.
 pub(crate) fn snapshot_build(
     core: Arc<super::core_child::CoreChild>,
-    version: u8,
     status: Option<Arc<pacer_status::cache::StatusCache>>,
 ) -> SnapshotBuild {
     Box::new(move || {
         let core = core.clone();
         let status = status.clone();
         Box::pin(async move {
-            let mut body = fetch_core_snapshot(&core, version).await?;
+            let mut body = fetch_core_snapshot(&core).await?;
             if let Some(status) = status.as_deref() {
                 super::read_cache::overlay_status(&mut body, status.get().await);
             }
@@ -157,7 +155,7 @@ pub(crate) fn snapshot_build(
     })
 }
 
-async fn fetch_core_snapshot(core: &super::core_child::CoreChild, version: u8) -> Option<Value> {
+async fn fetch_core_snapshot(core: &super::core_child::CoreChild) -> Option<Value> {
     use axum::body::Body;
     use http_body_util::BodyExt;
     use hyper_util::{
@@ -165,18 +163,10 @@ async fn fetch_core_snapshot(core: &super::core_child::CoreChild, version: u8) -
         rt::TokioExecutor,
     };
     let Some((port, token)) = core.target().await else {
-        pacer_foundation::core_off::note_skipped(if version == 3 {
-            "snapshot (core parts)"
-        } else {
-            "snapshot v2 (core parts)"
-        });
+        pacer_foundation::core_off::note_skipped("snapshot (core parts)");
         return None;
     };
-    let path = if version == 3 {
-        "/v3/snapshot"
-    } else {
-        "/v2/snapshot"
-    };
+    let path = "/v3/snapshot";
     let run = async {
         let request = axum::http::Request::builder()
             .method("GET")
@@ -200,9 +190,9 @@ async fn fetch_core_snapshot(core: &super::core_child::CoreChild, version: u8) -
         .flatten()
 }
 
-fn starting_snapshot(version: u8) -> Value {
+fn starting_snapshot() -> Value {
     json!({
-        "protocol": if version == 3 { "3.0.0" } else { "2.8.0" },
+        "protocol": "3.0.0",
         "seq": 0,
         "snapshot": { "service": { "starting": true } }
     })
@@ -210,21 +200,16 @@ fn starting_snapshot(version: u8) -> Value {
 
 /// `GET /v3/snapshot`. Serves the negotiated read model from a shared
 /// stale-while-revalidate cache; a cold core answer reports `starting`.
-pub(super) async fn snapshot_route(
-    state: &Listener,
-    _ctx: &Ctx,
-    version: u8,
-) -> axum::response::Response {
+pub(super) async fn snapshot_route(state: &Listener, _ctx: &Ctx) -> axum::response::Response {
     let build = snapshot_build(
         Arc::clone(&state.core),
-        version,
-        (version == 3).then(|| Arc::clone(&state.status_cache)),
+        Some(Arc::clone(&state.status_cache)),
     );
     let body = state
         .snapshot
         .get(build)
         .await
-        .unwrap_or_else(|| starting_snapshot(version));
+        .unwrap_or_else(starting_snapshot);
     let mut response = (axum::http::StatusCode::OK, axum::Json(body)).into_response();
     response
         .headers_mut()
@@ -323,7 +308,7 @@ mod snapshot_tests {
             stub_core().await,
             "t",
         ));
-        let build = snapshot_build(core, 3, Some(cache));
+        let build = snapshot_build(core, Some(cache));
         let mut body = None;
         for _ in 0..40 {
             body = build().await;
@@ -369,7 +354,7 @@ mod snapshot_tests {
             stub_core().await,
             "t",
         ));
-        let build = snapshot_build(core, 3, Some(cache));
+        let build = snapshot_build(core, Some(cache));
         let mut body = None;
         for _ in 0..40 {
             body = build().await;

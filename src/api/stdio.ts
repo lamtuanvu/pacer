@@ -1,10 +1,9 @@
-import { callV2Op, v2Hello } from "./v2-compat";
 import { CoreError } from "../core/errors";
 import type { Ctx } from "../types";
-import { liveSnapshot, liveV2Snapshot, eventsSince } from "./events";
+import { liveSnapshot, eventsSince } from "./events";
 import { callOp, type OpDeps } from "./ops";
 import { connectClient } from "./client";
-import { helloBody, rpcError } from "./protocol";
+import { helloBody, rpcError, NEEDS_HELLO, NEEDS_PROTOCOL_3, REMOVED_PROTOCOL_2 } from "./protocol";
 
 /** Concurrent, line-delimited JSON-RPC; EOF stops events and drains requests. */
 export async function runStdio(
@@ -16,9 +15,10 @@ export async function runStdio(
   const pending = new Set<Promise<void>>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let last = 0;
-  let protocol:2|3=2;
+  // Nothing is served until `hello` negotiates protocol 3; protocol 2 was removed (S8.2).
+  let protocol:3|undefined;
   const poll = () => {
-    const batch = eventsSince(getCtx(), last,protocol);
+    const batch = eventsSince(getCtx(), last);
     for (const event of batch.events) send({ jsonrpc: "2.0", method: "event", params: event });
     last = batch.last;
   };
@@ -273,15 +273,6 @@ export async function runStdio(
           result = await setupDoctorBridge(getCtx(), r.params);
           break;
         }
-        case "_internal.desktop.capture": {
-          const key = o.nativeConfigKey;
-          if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {
-            throw new CoreError("unknown_op", "unknown operation");
-          }
-          const { captureBridge } = await import("./desktop-capture-bridge");
-          result = await captureBridge(getCtx(), r.params);
-          break;
-        }
         case "_internal.desktop.update": {
           const key = o.nativeConfigKey;
           if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {
@@ -294,18 +285,20 @@ export async function runStdio(
         case "hello": {
           const params=r.params??{};
           if(!params||typeof params!=="object"||Array.isArray(params))throw new CoreError("invalid_input","hello params must be an object");
-          const version=(params as Record<string,unknown>).protocol??2;
-          if(version!==2&&version!==3)throw new CoreError("invalid_input","protocol must be 2 or 3");
-          if(protocol!==version){clearInterval(timer);timer=undefined;last=0;}
-          protocol=version;
-          result = protocol===3?helloBody():v2Hello();
+          const version=(params as Record<string,unknown>).protocol;
+          if(version===2)throw new CoreError("invalid_input",REMOVED_PROTOCOL_2);
+          if(version!==3)throw new CoreError("invalid_input",NEEDS_PROTOCOL_3);
+          protocol=3;
+          result = helloBody();
           break;
         }
         case "snapshot": {
+          if (protocol !== 3) throw new CoreError("invalid_input", NEEDS_HELLO);
           if (getCtx().env.PACER_WORK_GRANT) throw new CoreError("not_allowed", "Work grants cannot read a global snapshot");
-          result = await (protocol===3?liveSnapshot:liveV2Snapshot)(getCtx()); break;
+          result = await liveSnapshot(getCtx()); break;
         }
         case "subscribe": {
+          if (protocol !== 3) throw new CoreError("invalid_input", NEEDS_HELLO);
           if (getCtx().env.PACER_WORK_GRANT) throw new CoreError("not_allowed", "Work grants cannot subscribe to global events");
           const params = r.params ?? {};
           if (typeof params !== "object" || Array.isArray(params)) throw new CoreError("invalid_input", "subscribe params must be an object");
@@ -313,16 +306,16 @@ export async function runStdio(
           if (typeof since !== "number" || !Number.isSafeInteger(since) || since < 0) throw new CoreError("invalid_input", "since must be a non-negative integer");
           clearInterval(timer);
           last = since;
-          result = { subscribed: true, last: eventsSince(getCtx(), last,protocol).last };
+          result = { subscribed: true, last: eventsSince(getCtx(), last).last };
           timer = setInterval(poll, o.pollMs ?? 500);
           break;
         }
         default: {
+          if (protocol !== 3) throw new CoreError("invalid_input", NEEDS_HELLO);
           if (getCtx().env.PACER_WORK_GRANT) {
-            if (protocol !== 3) throw new CoreError("not_allowed", "Work grants require protocol 3");
             const client = await connectClient(getCtx(), { protocol: 3 });
             try { result = await client.call(r.method, r.params ?? {}); } finally { client.close(); }
-          } else result = await (protocol===3?callOp:callV2Op)(getCtx(), r.method, r.params ?? {}, o.opDeps);
+          } else result = await callOp(getCtx(), r.method, r.params ?? {}, o.opDeps);
         }
       }
       if (hasId) send({ jsonrpc: "2.0", id: r.id, result });

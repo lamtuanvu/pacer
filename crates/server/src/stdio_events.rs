@@ -63,12 +63,10 @@ fn model() -> &'static std::sync::Mutex<ReadModel> {
     MODEL.get_or_init(|| std::sync::Mutex::new(ReadModel::new()))
 }
 
-/// Compose a snapshot from the TypeScript-owned probe parts. `wire` selects the
-/// negotiated protocol shape, exactly as `liveSnapshot`/`liveV2Snapshot` do.
+/// Compose a snapshot from the TypeScript-owned probe parts, as `liveSnapshot` does.
 pub async fn snapshot<W: tokio::io::AsyncWrite + Unpin>(
     core: &mut W,
     ctx: &Ctx,
-    protocol: u8,
     sync: (&str, &str, &mut tokio::sync::mpsc::UnboundedReceiver<Value>),
 ) -> Result<Value, CoreError> {
     let parts = crate::native::snapshot_sync::stdio(core, sync.0, sync.1, sync.2).await?;
@@ -81,13 +79,12 @@ pub async fn snapshot<W: tokio::io::AsyncWrite + Unpin>(
         .map_err(|_| internal("read model lock poisoned"))?
         .snapshot(ctx, input, local_zone(ctx), &alive)
         .map_err(|error| internal(error.to_string()))?;
-    Ok(result.wire(protocol))
+    Ok(result.wire())
 }
 
 #[derive(Clone, Copy)]
 struct Cursor {
     last: f64,
-    protocol: u8,
 }
 
 /// One connection's event poller. A `None` cursor means no timer is installed;
@@ -107,12 +104,7 @@ impl StdioEvents {
     /// Validate `since` like `src/api/stdio.ts:345-356`, then arm the poller.
     /// The reply's `last` comes from a replay of `since`; the poller's cursor
     /// stays at `since` until its first tick, as TypeScript's `setInterval` does.
-    pub fn subscribe(
-        &self,
-        ctx: &Ctx,
-        protocol: u8,
-        params: Option<&Value>,
-    ) -> Result<Value, CoreError> {
+    pub fn subscribe(&self, ctx: &Ctx, params: Option<&Value>) -> Result<Value, CoreError> {
         // TypeScript's `r.params ?? {}` accepts a missing or null params member.
         let empty = json!({});
         let params = params.filter(|value| !value.is_null()).unwrap_or(&empty);
@@ -132,7 +124,6 @@ impl StdioEvents {
         let batch = events_since(
             &ctx.at_now(),
             since,
-            protocol,
             &mut store,
             local_zone(ctx),
             &pid_alive,
@@ -140,10 +131,7 @@ impl StdioEvents {
         .map_err(|error| internal(error.to_string()))?;
         let last = batch["last"].clone();
         self.tx
-            .send(Some(Cursor {
-                last: since,
-                protocol,
-            }))
+            .send(Some(Cursor { last: since }))
             .map_err(|_| CoreError::new(Code::Unavailable, "event subscription closed"))?;
         Ok(json!({"subscribed": true, "last": last}))
     }
@@ -196,14 +184,7 @@ async fn poll<W: AsyncWrite + Unpin>(
                 }
             },
         };
-        let batch = match events_since(
-            &now,
-            cursor.last,
-            cursor.protocol,
-            store,
-            local_zone(&now),
-            &pid_alive,
-        ) {
+        let batch = match events_since(&now, cursor.last, store, local_zone(&now), &pid_alive) {
             Ok(batch) => batch,
             Err(_) => {
                 let _ = tx.send(None);
@@ -228,10 +209,7 @@ async fn poll<W: AsyncWrite + Unpin>(
         if let Some(last) = batch["last"].as_f64()
             && last != cursor.last
         {
-            let _ = tx.send(Some(Cursor {
-                last,
-                protocol: cursor.protocol,
-            }));
+            let _ = tx.send(Some(Cursor { last }));
         }
     }
 }

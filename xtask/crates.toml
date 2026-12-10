@@ -99,6 +99,8 @@ layer = 2
 layer = 3
 [crates.pacer-messaging-ops]
 layer = 4
+[crates.pacer-desktop-capture]
+layer = 2
 [crates.pacer-machine-ops]
 layer = 3
 [crates.pacer-discovery-ops]

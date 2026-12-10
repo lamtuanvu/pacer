@@ -1,13 +1,24 @@
-//! Core-bridge param validation for `desktop.capture.*`
-//! (`src/api/ops-desktop.ts`). The capture broker is an in-memory map only the
-//! TypeScript service owns, so Rust validates each param set with Zod-order
-//! issue text, then the sealed bridge runs the real handler for the reply.
-//! Successful PNG bytes stay on the bounded authenticated image route.
+//! Published params of `desktop.capture.*` (`packages/protocol-schema/src/client/op-schemas/desktop.ts`),
+//! validated with Zod-order issue text. `parse` returns the parameters the handlers use: unknown keys
+//! dropped and the `mode` default applied.
 #![allow(clippy::result_large_err)]
-use pacer_foundation::api::CoreError;
+use pacer_foundation::api::{Code, CoreError};
 use serde_json::{Map, Value, json};
 
-use crate::host_read_ops::{invalid, type_name};
+fn invalid(message: impl Into<String>) -> CoreError {
+    CoreError::new(Code::InvalidInput, message)
+}
+
+fn type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
 
 const CREDENTIAL: &str = "^[0-9a-f]{64}$";
 const WINDOW_OPTION: &str = r#"one of "main"|"tray""#;
@@ -23,7 +34,8 @@ const CAPTURE_OPS: [&str; 6] = [
     "desktop.capture.result",
 ];
 
-pub fn needs_capture_bridge(op: &str) -> bool {
+/// Whether `op` is one of the six capture operations.
+pub fn is_capture_op(op: &str) -> bool {
     CAPTURE_OPS.contains(&op)
 }
 
@@ -212,10 +224,10 @@ fn windows_issue(value: Option<&Value>, issues: &mut Vec<String>) -> Option<Vec<
     Some(parsed)
 }
 
-/// Captures the validated params into `parsed` for the bridge body. Like
+/// The validated params of `op`. Like
 /// TypeScript's `params ?? {}` (src/api/ops.ts), an explicit `null` params
 /// object reads as an empty object rather than a type error.
-pub fn bridge_params(op: &str, params: &Value) -> Result<Value, CoreError> {
+pub fn parse(op: &str, params: &Value) -> Result<Map<String, Value>, CoreError> {
     let empty = Map::new();
     let map = if params.is_null() {
         // TypeScript's `params ?? {}` (src/api/ops.ts) reads an explicit
@@ -304,12 +316,12 @@ pub fn bridge_params(op: &str, params: &Value) -> Result<Value, CoreError> {
                 parsed.insert("request_id".into(), map["request_id"].clone());
             }
         }
-        _ => return Err(invalid("unknown desktop capture bridge op")),
+        _ => return Err(invalid("unknown desktop capture op")),
     }
     if !issues.is_empty() {
         return Err(invalid(issues.join("; ")));
     }
-    Ok(json!({ "op": op, "params": parsed }))
+    Ok(parsed)
 }
 
 fn enum_issue(_value: Option<&Value>, option: &str, issues: &mut Vec<String>) {
@@ -322,7 +334,11 @@ mod tests {
     use super::*;
 
     fn message(op: &str, params: Value) -> String {
-        bridge_params(op, &params).unwrap_err().message
+        parse(op, &params).unwrap_err().message
+    }
+
+    fn bridge_params(op: &str, params: &Value) -> Result<Value, CoreError> {
+        parse(op, params).map(|parsed| json!({"op": op, "params": parsed}))
     }
 
     #[test]

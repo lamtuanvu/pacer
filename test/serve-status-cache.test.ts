@@ -5,6 +5,7 @@ import { join } from "node:path";
 import * as engine from "../src/engine/status";
 import { startServer } from "../src/serve/http";
 import { capacityFixture } from "./read-model-helpers";
+import { coreReady } from "./core-ready";
 import { fakeCtx } from "./helpers";
 import { fakeServiceManager } from "./child-env";
 import { closedPort, pinnedEnv, spawnPinned } from "./pinned-port";
@@ -100,7 +101,7 @@ test.skipIf(!front)("native door answers /v3/snapshot from the service status ca
         if ((await fetch(`${base}/health`, { signal: AbortSignal.timeout(300) })).ok) {
           // The snapshot probe parts still come from Core on this stack; wait
           // for it before the first snapshot read.
-          if ((await fetch(`${base}/v2/hello`, { signal: AbortSignal.timeout(300) })).ok) break;
+          if (await coreReady(base, token, 300)) break;
         }
       } catch {}
       await Bun.sleep(10);

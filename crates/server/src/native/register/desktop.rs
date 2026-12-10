@@ -3,27 +3,27 @@ use pacer_foundation::api::NativeOp;
 static OPS: &[NativeOp] = &[
     NativeOp {
         name: "desktop.capture.register",
-        call: crate::native::p8_bridge_ops::bridge_stub,
+        call: pacer_machine_ops::capture_ops::capture_register,
     },
     NativeOp {
         name: "desktop.capture.targets",
-        call: crate::native::p8_bridge_ops::bridge_stub,
+        call: pacer_machine_ops::capture_ops::capture_targets,
     },
     NativeOp {
         name: "desktop.capture.request",
-        call: crate::native::p8_bridge_ops::bridge_stub,
+        call: pacer_machine_ops::capture_ops::capture_request,
     },
     NativeOp {
         name: "desktop.capture.claim",
-        call: crate::native::p8_bridge_ops::bridge_stub,
+        call: pacer_machine_ops::capture_ops::capture_claim,
     },
     NativeOp {
         name: "desktop.capture.complete",
-        call: crate::native::p8_bridge_ops::bridge_stub,
+        call: pacer_machine_ops::capture_ops::capture_complete,
     },
     NativeOp {
         name: "desktop.capture.result",
-        call: crate::native::p8_bridge_ops::bridge_stub,
+        call: pacer_machine_ops::capture_ops::capture_result,
     },
     NativeOp {
         name: "desktop.update.status",

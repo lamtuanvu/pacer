@@ -1,16 +1,15 @@
 //! `cargo xtask docs`: render the protocol documents from templates and neutral data (P1).
 //!
 //! Prose lives in `docs/templates/*.md.tmpl`; the JSON blocks and the operation list come from
-//! `op_catalog.json`, `docs/plugin-protocol.schema.json` and the two data files next to the
+//! `op_catalog.json`, `docs/plugin-protocol.schema.json` and the data file next to the
 //! templates. Nothing reads TypeScript.
 use serde_json::{Map, Value};
 use std::{fs, path::Path};
 
 const DRAFT: &str = "https://json-schema.org/draft/2020-12/schema";
 
-pub const OUTPUTS: [(&str, &str); 3] = [
+pub const OUTPUTS: [(&str, &str); 2] = [
     ("docs/templates/protocol.md.tmpl", "docs/protocol.md"),
-    ("docs/templates/protocol-v2.md.tmpl", "docs/protocol-v2.md"),
     (
         "docs/templates/plugin-protocol.md.tmpl",
         "docs/plugin-protocol.md",
@@ -115,8 +114,6 @@ impl Vars {
     fn apply(&self, line: &str) -> String {
         [
             ("{{protocol_version}}", crate::catalog::PROTOCOL_VERSION),
-            ("{{previous_version}}", crate::catalog::PREVIOUS_VERSION),
-            ("{{v2_removal_release}}", crate::catalog::V2_REMOVAL_RELEASE),
             ("{{plugin_version}}", self.plugin_version.as_str()),
         ]
         .iter()
@@ -177,10 +174,6 @@ fn render_template(
 pub fn render_all(root: &Path) -> Result<Vec<String>, String> {
     let read = |rel: &str| fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"));
     let v3 = crate::catalog::read_catalog(root)?;
-    let v2 = match read_json(root, "docs/templates/protocol-v2.ops.json")? {
-        Value::Object(map) => map,
-        _ => return Err("protocol-v2.ops.json: expected an object".into()),
-    };
     let schema = read_json(root, crate::plugin_schema::SCHEMA)?;
     let defs = schema
         .get("$defs")
@@ -196,8 +189,7 @@ pub fn render_all(root: &Path) -> Result<Vec<String>, String> {
     };
     Ok(vec![
         render_template(&read(OUTPUTS[0].0)?, &vars, Some(&v3), None)?,
-        render_template(&read(OUTPUTS[1].0)?, &vars, Some(&v2), None)?,
-        render_template(&read(OUTPUTS[2].0)?, &vars, None, Some((defs, &ui)))?,
+        render_template(&read(OUTPUTS[1].0)?, &vars, None, Some((defs, &ui)))?,
     ])
 }
 

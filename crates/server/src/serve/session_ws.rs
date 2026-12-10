@@ -1,6 +1,6 @@
 //! Native session WebSocket handler, ported from `src/serve/session-ws.ts`.
 //!
-//! The listener answers the session upstream itself for `/v2|/v3/tasks/{id}/session`,
+//! The listener answers the session upstream itself for `/v3/tasks/{id}/session`,
 //! `/v3/tasks/{task}/agent-sessions/{uuid}/session` and `/v3/terminals/{uuid}/session`
 //! instead of bridging to the core, matching the TS `sessionWebSocket` handler:
 //! status codes, offline replay, remote-viewer admission and the frame wire format.
@@ -63,7 +63,7 @@ pub(super) fn route(path: &str) -> Option<Route<'_>> {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b) || b == b'-')
     };
     match segs.as_slice() {
-        ["v2" | "v3", "tasks", id, "session"] if task_id(id) => Some(Route::Task { id }),
+        ["v3", "tasks", id, "session"] if task_id(id) => Some(Route::Task { id }),
         ["v3", "tasks", task, "agent-sessions", id, "session"] if task_id(task) && uuid_id(id) => {
             Some(Route::Agent { task, id })
         }

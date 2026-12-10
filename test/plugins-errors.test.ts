@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { httpStatus, rpcError, toApiError } from "../src/api/protocol";
 import { CoreError } from "../src/core/errors";
-const protocolDoc = (major: 2 | 3 = 3): string => readFileSync(join(import.meta.dir, "..", "docs", major === 3 ? "protocol.md" : "protocol-v2.md"), "utf8");
+const protocolDoc = (): string => readFileSync(join(import.meta.dir, "..", "docs", "protocol.md"), "utf8");
 
 test("plugin error codes map to HTTP statuses and JSON-RPC -32000", () => {
   expect([
