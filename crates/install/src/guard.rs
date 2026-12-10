@@ -7,7 +7,14 @@
 //! The protected set is derived from the account's home directory (the passwd entry), never
 //! from `$HOME`: a test that points `HOME` at a temp directory gets its own roots, and a path
 //! that reaches the real account's install from there (directly, through a symlink, through
-//! `..`, or in a different case on macOS) is refused.
+//! `..`, or in a different case on macOS) is refused. Paths are also compared by the identity
+//! (device and inode) of their deepest existing ancestor, which covers the macOS data-volume
+//! firmlink, Unicode-normalization differences and hard links.
+//!
+//! Recorded limits: the check and the later write resolve the path separately (a parent swapped
+//! for a symlink in between is not caught; the threat model is accidental damage). Under `sudo`
+//! or as root the passwd home is `/var/root`, so the invoking user's install is not protected
+//! (only `/Applications/pacer.app` is); S4.1 must not run development code as root.
 use std::{
     collections::{HashMap, VecDeque},
     ffi::OsString,
@@ -140,10 +147,12 @@ impl Guard {
         ))
     }
 
-    /// No protection. Only the user-facing verbs (`pacer service install`, `pacer update`, the
-    /// desktop's consented takeover) act on the real install by design; development and test
-    /// code never calls this.
-    pub fn user_command() -> Self {
+    /// No protection at all. Only the user-facing verbs (`pacer service install`, `pacer update`,
+    /// the desktop's consented takeover) act on the real install by design; development and
+    /// test code never calls this. This guard does not refuse a development binary (under
+    /// `target/` or a git worktree) acting as the owner: that check belongs to S4.1, which must
+    /// make it before using this constructor (spec section 5.3, S4.1 scenario 5).
+    pub fn user_verb_unguarded() -> Self {
         Self {
             real: None,
             allow: true,
@@ -166,32 +175,61 @@ impl Guard {
         let Some(real) = self.protected() else {
             return Ok(());
         };
-        let target = canonicalize(path).map_err(|error| {
-            GuardError::hit(
-                purpose,
-                &path.display().to_string(),
-                &format!("(unresolvable, {error})"),
-            )
-        })?;
+        let subject = path.display().to_string();
+        let refuse = |what: &str| GuardError::hit(purpose, &subject, what);
+        let target =
+            canonicalize(path).map_err(|error| refuse(&format!("(unresolvable, {error})")))?;
+        let target_prefixes = existing_prefixes(&target);
+        let target_id = target_prefixes
+            .first()
+            .filter(|(prefix, _)| *prefix == target)
+            .map(|(_, id)| *id);
         for protected in real.paths() {
-            let resolved = canonicalize(protected).unwrap_or_else(|_| protected.to_path_buf());
-            let hit = under_or_equal(&target, &resolved)
-                || (ancestors && under_or_equal(&resolved, &target));
+            let shown = protected.display().to_string();
+            // A protected path that cannot be resolved cannot be compared: fail closed.
+            let resolved = canonicalize(protected)
+                .map_err(|error| refuse(&format!("{shown} (unresolvable, {error})")))?;
+            // The literal and the resolved form, then the identity of the deepest existing
+            // ancestor, which also catches the macOS data-volume firmlink and a Unicode
+            // normalization difference that a path comparison misses, and a hard link.
+            let mut hit = [protected, resolved.as_path()].iter().any(|real| {
+                under_or_equal(&target, real) || (ancestors && under_or_equal(real, &target))
+            });
+            let protected_prefixes = existing_prefixes(&resolved);
+            if let Some((deepest, id)) = protected_prefixes.first() {
+                let suffix = resolved.strip_prefix(deepest).unwrap_or(Path::new(""));
+                hit |= target_prefixes.iter().any(|(prefix, prefix_id)| {
+                    prefix_id == id
+                        && target
+                            .strip_prefix(prefix)
+                            .is_ok_and(|rest| under_or_equal(rest, suffix))
+                });
+            }
+            if ancestors && let Some(id) = target_id {
+                hit |= protected_prefixes
+                    .iter()
+                    .any(|(_, prefix_id)| *prefix_id == id);
+            }
             if hit {
-                return Err(GuardError::hit(
-                    purpose,
-                    &path.display().to_string(),
-                    &protected.display().to_string(),
-                ));
+                return Err(refuse(&shown));
             }
         }
         Ok(())
     }
 
-    /// Refuse the real service label (launchd) or unit name (systemd).
+    /// Refuse the real service label (launchd) or unit name (systemd). The label is trimmed,
+    /// case-folded and stripped of any `<domain>/<uid>/` prefix before the comparison, and a
+    /// label that contains `/` or whitespace is refused outright.
     pub fn check_label(&self, label: &str, purpose: &str) -> Result<(), GuardError> {
-        if self.protected().is_some() && (label == REAL_SERVICE_LABEL || label == REAL_SYSTEMD_UNIT)
-        {
+        if self.protected().is_none() {
+            return Ok(());
+        }
+        let name = label.trim().rsplit('/').next().unwrap_or("").to_lowercase();
+        let real = matches!(
+            name.as_str(),
+            "com.pacer.serve" | "pacer-serve" | "pacer-serve.service"
+        );
+        if real || label.contains('/') || label.chars().any(char::is_whitespace) {
             return Err(GuardError::hit(purpose, label, "the real service label"));
         }
         Ok(())
@@ -200,6 +238,20 @@ impl Guard {
     fn protected(&self) -> Option<&RealInstall> {
         if self.allow { None } else { self.real.as_ref() }
     }
+}
+
+/// The existing ancestors of `path` (the path itself first, then its parents), each with its
+/// (device, inode). The first entry is the deepest one that exists.
+fn existing_prefixes(path: &Path) -> Vec<(PathBuf, (u64, u64))> {
+    use std::os::unix::fs::MetadataExt;
+    let found: Vec<_> = path
+        .ancestors()
+        .filter_map(|prefix| {
+            let meta = fs::symlink_metadata(prefix).ok()?;
+            Some((prefix.to_path_buf(), (meta.dev(), meta.ino())))
+        })
+        .collect();
+    found
 }
 
 /// Resolve `path` like `realpath`, component by component with `lstat` and `readlink`, so a

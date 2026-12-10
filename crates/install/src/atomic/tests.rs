@@ -4,7 +4,7 @@ use crate::guard::RealInstall;
 use std::os::unix::fs::symlink;
 
 fn open() -> Guard {
-    Guard::user_command()
+    Guard::user_verb_unguarded()
 }
 
 fn mode(path: &Path) -> u32 {
@@ -169,4 +169,57 @@ fn a_refused_call_writes_nothing_and_creates_nothing() {
     );
     assert!(!home.join(".pacer").exists());
     assert!(leftovers(&outside).is_empty());
+}
+
+// ---- review round 1 regressions ----
+
+#[test]
+fn ensure_dir_rejects_dot_dot_and_never_creates_a_protected_directory_through_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("account");
+    fs::create_dir_all(&home).unwrap();
+    let guard = Guard::new(RealInstall::at(&home), false);
+    for path in [
+        home.join(".pacer/../work"),
+        home.join(".local/bin/pacer/../x"),
+    ] {
+        let error = ensure_dir(&guard, &path, 0o700).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+    assert!(!home.join(".pacer").exists());
+    assert!(!home.join(".local").exists());
+    assert!(!home.join("work").exists());
+}
+
+#[test]
+fn remove_file_with_a_missing_parent_is_not_an_error() {
+    remove_file(
+        &open(),
+        &tempfile::tempdir().unwrap().path().join("nope/dir/file"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_very_long_target_name_still_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let long = dir.path().join("a".repeat(250));
+    write_atomic(&open(), &long, b"x", 0o600).unwrap();
+    copy_atomic(&open(), &long, &dir.path().join("b".repeat(250)), 0o600).unwrap();
+    assert!(leftovers(dir.path()).is_empty());
+    let unicode = dir.path().join("é".repeat(120));
+    write_atomic(&open(), &unicode, b"x", 0o600).unwrap();
+}
+
+#[test]
+fn a_backup_of_a_protected_file_is_refused_so_no_second_name_for_the_real_inode_appears() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("account");
+    let real = RealInstall::at(&home);
+    fs::create_dir_all(real.cli.parent().unwrap()).unwrap();
+    fs::write(&real.cli, "real").unwrap();
+    let guard = Guard::new(real.clone(), false);
+    let backup = dir.path().join("backup");
+    assert!(link_or_copy(&guard, &real.cli, &backup).is_err());
+    assert!(!backup.exists());
 }

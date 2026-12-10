@@ -117,8 +117,7 @@ impl ServiceManager for Fake {
 
     fn bootstrap(&self, label: &str, definition: &Path) -> Result<(), ServiceError> {
         self.guard.check_label(label, "bootstrap a fake job")?;
-        self.guard
-            .check_path(definition, "bootstrap a fake job from")?;
+        super::check_definition(&self.guard, label, definition)?;
         self.injected_failure("bootstrap", label)?;
         if self.read(label).is_some_and(|(state, _)| state.loaded) {
             return Err(ServiceError::Failed(format!("{label} is already loaded")));

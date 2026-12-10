@@ -11,6 +11,23 @@ fn env(root: &Path) -> HashMap<String, String> {
     HashMap::from([(TEST_SERVICE_ROOT_ENV.to_owned(), root.display().to_string())])
 }
 
+fn def_for(label: &str) -> crate::render::ServiceDef {
+    crate::render::ServiceDef {
+        label: label.to_owned(),
+        argv: vec!["/opt/test/pacer".into(), "serve".into()],
+        env: [("PACER_HOME".to_owned(), "/opt/test/home".to_owned())].into(),
+        log: "/opt/test/serve.log".into(),
+    }
+}
+
+fn plist_for(label: &str) -> String {
+    crate::render::render_plist(&def_for(label)).unwrap()
+}
+
+fn unit_for(label: &str) -> String {
+    crate::render::render_unit(&def_for(label)).unwrap()
+}
+
 /// A `launchctl` or `systemctl` stand-in that records its arguments.
 fn recording_tool(dir: &Path) -> (PathBuf, PathBuf) {
     let log = dir.join("calls.log");
@@ -56,7 +73,7 @@ fn the_fake_registers_restarts_and_removes_a_job_and_records_events() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("svc");
     let file = dir.path().join("job.plist");
-    fs::write(&file, "x").unwrap();
+    fs::write(&file, plist_for(&test_label("t1"))).unwrap();
     let fake = Fake::new(guard(&dir.path().join("account")), root.clone());
     let label = test_label("t1");
     assert_eq!(fake.state(&label).unwrap(), JobState::default());
@@ -87,7 +104,7 @@ fn an_injected_failure_happens_once_and_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("svc");
     let file = dir.path().join("job.plist");
-    fs::write(&file, "x").unwrap();
+    fs::write(&file, plist_for(&test_label("t2"))).unwrap();
     let fake = Fake::new(guard(&dir.path().join("account")), root.clone());
     let label = test_label("t2");
     Fake::fail_next(&root, "bootstrap").unwrap();
@@ -161,7 +178,7 @@ fn launchd_runs_launchctl_with_the_gui_domain_for_a_test_label() {
     let dir = tempfile::tempdir().unwrap();
     let (tool, log) = recording_tool(dir.path());
     let file = dir.path().join("job.plist");
-    fs::write(&file, "x").unwrap();
+    fs::write(&file, plist_for(&test_label("t5"))).unwrap();
     let launchd = Launchd::new(guard(&dir.path().join("account"))).with_program(tool);
     let label = test_label("t5");
     launchd.bootstrap(&label, &file).unwrap();
@@ -184,7 +201,7 @@ fn systemd_enables_the_unit_for_a_test_label() {
     let dir = tempfile::tempdir().unwrap();
     let (tool, log) = recording_tool(dir.path());
     let file = dir.path().join("u.service");
-    fs::write(&file, "x").unwrap();
+    fs::write(&file, unit_for("pacer-test-t6")).unwrap();
     let systemd = SystemdUser::new(guard(&dir.path().join("account"))).with_program(tool);
     systemd.bootstrap("pacer-test-t6", &file).unwrap();
     let calls = fs::read_to_string(log).unwrap();
@@ -217,4 +234,93 @@ fn launchctl_print_output_is_read_for_state_and_pid() {
             pid: None
         }
     );
+}
+
+/// Review finding 4: the manager registers the Label inside the file, not the argument.
+#[test]
+fn a_definition_that_hides_the_real_label_or_real_paths_is_refused_before_any_tool_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = dir.path().join("account");
+    let real = RealInstall::at(&account);
+    let (tool, log) = recording_tool(dir.path());
+    let launchd = Launchd::new(guard(&account)).with_program(tool.clone());
+    let systemd = SystemdUser::new(guard(&account)).with_program(tool);
+    let label = test_label("t7");
+    type Edit = Box<dyn Fn(&mut crate::render::ServiceDef)>;
+    let (cli, data, log_file) = (
+        real.cli.display().to_string(),
+        real.pacer_home.display().to_string(),
+        real.pacer_home.join("logs/serve.log").display().to_string(),
+    );
+    let home = account.display().to_string();
+    let edits: Vec<(&str, Edit)> = vec![
+        (
+            "real label",
+            Box::new(|d| d.label = "com.pacer.serve".into()),
+        ),
+        (
+            "other label",
+            Box::new(|d| d.label = "com.pacer.test.other".into()),
+        ),
+        ("real cli", Box::new(move |d| d.argv[0] = cli.clone())),
+        (
+            "real data home",
+            Box::new(move |d| {
+                d.env.insert("PACER_HOME".into(), data.clone());
+            }),
+        ),
+        (
+            "real default home",
+            Box::new(move |d| {
+                d.env.remove("PACER_HOME");
+                d.env.insert("HOME".into(), home.clone());
+            }),
+        ),
+        ("real log", Box::new(move |d| d.log = log_file.clone())),
+    ];
+    let cases: Vec<_> = edits
+        .into_iter()
+        .map(|(what, edit)| {
+            let mut d = def_for(&label);
+            edit(&mut d);
+            (what, d)
+        })
+        .collect();
+    for (what, d) in cases {
+        let plist = dir.path().join("hidden.plist");
+        fs::write(&plist, crate::render::render_plist(&d).unwrap()).unwrap();
+        assert!(launchd.bootstrap(&label, &plist).is_err(), "launchd {what}");
+        let unit = dir.path().join("hidden.service");
+        fs::write(&unit, crate::render::render_unit(&d).unwrap()).unwrap();
+        assert!(systemd.bootstrap(&label, &unit).is_err(), "systemd {what}");
+    }
+    // The reviewer's probe: a bare plist that is not pacer's rendering.
+    let bare = dir.path().join("innocent.plist");
+    fs::write(
+        &bare,
+        "<plist><dict><key>Label</key><string>com.pacer.serve</string></dict></plist>",
+    )
+    .unwrap();
+    assert!(launchd.bootstrap(&label, &bare).is_err());
+    assert!(!log.exists(), "the tool was never run");
+    // A matching, clean definition is accepted.
+    let good = dir.path().join("good.plist");
+    fs::write(&good, plist_for(&label)).unwrap();
+    launchd.bootstrap(&label, &good).unwrap();
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn the_fake_applies_the_same_definition_check() {
+    use super::fake::Fake;
+    let dir = tempfile::tempdir().unwrap();
+    let account = dir.path().join("account");
+    let root = dir.path().join("svc");
+    let fake = Fake::new(guard(&account), root.clone());
+    let plist = dir.path().join("hidden.plist");
+    fs::write(&plist, plist_for("com.pacer.serve")).unwrap();
+    assert!(fake.bootstrap(&test_label("t8"), &plist).is_err());
+    fs::write(&plist, "x").unwrap();
+    assert!(fake.bootstrap(&test_label("t8"), &plist).is_err());
+    assert!(!root.exists());
 }

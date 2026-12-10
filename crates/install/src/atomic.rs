@@ -5,6 +5,10 @@
 //! the call returns cannot undo the rename. Every call takes the [`Guard`] and checks it before
 //! touching the disk, so a refused call writes nothing. A target that is a symlink is replaced
 //! by the new file (the link is not followed), so the link's destination is never modified.
+//!
+//! Recorded limit: the guard resolves a path once and the write resolves it again by name, so a
+//! parent directory swapped for a symlink in between would redirect the write. The threat model
+//! is accidental damage; pinning the parent by file descriptor would close it.
 use crate::guard::Guard;
 use std::{
     fs,
@@ -35,6 +39,8 @@ pub fn copy_atomic(guard: &Guard, source: &Path, path: &Path, mode: u32) -> io::
 /// `backup` is replaced.
 pub fn link_or_copy(guard: &Guard, source: &Path, backup: &Path) -> io::Result<()> {
     guard.check_path(backup, "back up a file")?;
+    // A hard link to a protected file would give a second name to the real inode.
+    guard.check_path(source, "back up from")?;
     let tmp = temporary(backup);
     match fs::hard_link(source, &tmp) {
         Ok(()) => {
@@ -65,19 +71,32 @@ pub fn symlink_atomic(guard: &Guard, target: &Path, link: &Path) -> io::Result<(
 
 /// Create `path` and any missing parents, each created directory with permission bits `mode`.
 pub fn ensure_dir(guard: &Guard, path: &Path, mode: u32) -> io::Result<()> {
+    if path
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a directory path must not contain `..`",
+        ));
+    }
     guard.check_path(path, "create a directory")?;
     let mut missing = Vec::new();
     let mut cursor = Some(path);
     while let Some(dir) = cursor {
-        if fs::symlink_metadata(dir).is_ok() {
+        if dir.as_os_str().is_empty() || fs::symlink_metadata(dir).is_ok() {
             break;
         }
         missing.push(dir);
         cursor = dir.parent();
     }
     for dir in missing.into_iter().rev() {
+        guard.check_path(dir, "create a directory")?;
         match fs::DirBuilder::new().mode(mode).create(dir) {
-            Ok(()) => fs::set_permissions(dir, fs::Permissions::from_mode(mode))?,
+            Ok(()) => {
+                fs::set_permissions(dir, fs::Permissions::from_mode(mode))?;
+                sync_dir(dir)?;
+            }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
@@ -89,8 +108,9 @@ pub fn ensure_dir(guard: &Guard, path: &Path, mode: u32) -> io::Result<()> {
 pub fn remove_file(guard: &Guard, path: &Path) -> io::Result<()> {
     guard.check_path(path, "remove a file")?;
     match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => sync_dir(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(()) => sync_dir(path),
     }
 }
 
@@ -134,7 +154,13 @@ fn temporary(path: &Path) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    // Keep the temp name well under NAME_MAX whatever the target's name length.
+    let stem = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut cut = stem.len().min(64);
+    while !stem.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let mut name = std::ffi::OsString::from(&stem[..cut]);
     name.push(format!(
         ".{}.{nonce}.{}.tmp",
         std::process::id(),

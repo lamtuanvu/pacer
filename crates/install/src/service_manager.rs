@@ -51,6 +51,44 @@ impl From<io::Error> for ServiceError {
     }
 }
 
+/// Refuse a registration file whose contents would load or run the real install, whatever
+/// `label` says: the manager registers the label *inside* the file. The file must be one
+/// pacer's renderer wrote (a plist for `.plist`, a unit otherwise); its label must equal
+/// `label` and pass the guard; its program and log paths and its data home must not be real
+/// install paths.
+pub(crate) fn check_definition(
+    guard: &Guard,
+    label: &str,
+    file: &Path,
+) -> Result<(), ServiceError> {
+    guard.check_path(file, "register a service from")?;
+    let text = std::fs::read_to_string(file)?;
+    let def = if file.extension().is_some_and(|e| e == "plist") {
+        crate::render::parse_plist(&text)
+    } else {
+        crate::render::parse_unit(&text)
+    }
+    .map_err(|error| ServiceError::Failed(format!("{}: {error}", file.display())))?;
+    guard.check_label(&def.label, "register a service labelled")?;
+    let strip = |name: &str| name.trim_end_matches(".service").to_owned();
+    if strip(&def.label) != strip(label) {
+        return Err(ServiceError::Failed(format!(
+            "{} registers {:?}, not {label:?}",
+            file.display(),
+            def.label
+        )));
+    }
+    guard.check_path(Path::new(&def.argv[0]), "register a service that runs")?;
+    guard.check_path(Path::new(&def.log), "register a service that logs to")?;
+    let data_home = match (def.env.get("PACER_HOME"), def.env.get("HOME")) {
+        (Some(home), _) if !home.is_empty() => PathBuf::from(home),
+        (_, Some(home)) if !home.is_empty() => Path::new(home).join(".pacer"),
+        _ => return Ok(()),
+    };
+    guard.check_path(&data_home, "register a service whose data home is")?;
+    Ok(())
+}
+
 /// Load, unload, restart and inspect one login job.
 pub trait ServiceManager: Send + Sync {
     /// `launchd`, `systemd` or `fake`.
@@ -131,8 +169,7 @@ impl ServiceManager for Launchd {
 
     fn bootstrap(&self, label: &str, plist: &Path) -> Result<(), ServiceError> {
         self.guard.check_label(label, "bootstrap a launchd job")?;
-        self.guard
-            .check_path(plist, "bootstrap a launchd job from")?;
+        check_definition(&self.guard, label, plist)?;
         run(&self.program, &Self::bootstrap_args(label, plist)).map(|_| ())
     }
 
@@ -223,8 +260,7 @@ impl ServiceManager for SystemdUser {
         let unit = Self::unit(label);
         self.guard.check_label(label, "enable a systemd unit")?;
         self.guard.check_label(&unit, "enable a systemd unit")?;
-        self.guard
-            .check_path(unit_file, "enable a systemd unit from")?;
+        check_definition(&self.guard, label, unit_file)?;
         self.systemctl(&["daemon-reload"])?;
         self.systemctl(&["enable", "--now", &unit]).map(|_| ())
     }

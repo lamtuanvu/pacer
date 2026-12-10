@@ -213,12 +213,12 @@ fn the_real_service_label_and_unit_are_refused_and_test_labels_are_not() {
 }
 
 #[test]
-fn the_allow_switch_and_the_user_command_guard_permit_the_real_install() {
+fn the_allow_switch_and_the_user_verb_unguarded_guard_permit_the_real_install() {
     let f = fixture(false);
     let allow = Guard::new(f.real.clone(), true);
     allow.check_path(&f.real.cli, "write").unwrap();
     allow.check_label("com.pacer.serve", "bootstrap").unwrap();
-    Guard::user_command()
+    Guard::user_verb_unguarded()
         .check_path(&f.real.cli, "write")
         .unwrap();
     assert!(f.guard.check_path(&f.real.cli, "write").is_err());
@@ -250,4 +250,81 @@ fn from_env_reads_only_the_exact_allow_value_and_the_account_home() {
             .check_path(&account.cli, "write")
             .is_err()
     );
+}
+
+// ---- review round 1 regressions ----
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_data_volume_firmlink_reaches_the_protected_paths_and_is_refused() {
+    let f = fixture(true);
+    let canon = fs::canonicalize(&f.real.pacer_home).unwrap();
+    let firm = PathBuf::from(format!("/System/Volumes/Data{}", canon.display()));
+    assert!(firm.exists(), "the firmlink reaches the fixture");
+    refused(&f, &firm.join("state.db"));
+    refused(&f, &firm);
+    refused(
+        &f,
+        Path::new("/System/Volumes/Data/Applications/pacer.app/Contents/Resources/pacer"),
+    );
+    allowed(
+        &f,
+        &PathBuf::from(format!(
+            "/System/Volumes/Data{}",
+            f.work.canonicalize().unwrap().display()
+        ))
+        .join("x"),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_unicode_normalization_difference_in_the_home_is_refused_both_ways() {
+    let dir = tempfile::tempdir().unwrap();
+    let nfc = dir.path().join("jos\u{e9}");
+    let nfd = dir.path().join("jose\u{301}");
+    fs::create_dir_all(nfc.join(".pacer")).unwrap();
+    let guard = Guard::new(RealInstall::at(&nfc), false);
+    assert!(nfd.exists(), "the filesystem folds the two spellings");
+    assert!(guard.check_path(&nfd.join(".pacer/x"), "w").is_err());
+    let guard = Guard::new(RealInstall::at(&nfd), false);
+    assert!(guard.check_path(&nfc.join(".pacer/x"), "w").is_err());
+}
+
+#[test]
+fn a_hard_link_to_a_protected_file_is_refused() {
+    let f = fixture(true);
+    let link = f.work.join("core-hardlink");
+    fs::hard_link(&f.real.core, &link).unwrap();
+    refused(&f, &link);
+    let other = f.work.join("unrelated");
+    fs::write(&other, "x").unwrap();
+    allowed(&f, &other);
+}
+
+#[test]
+fn a_protected_path_that_cannot_be_resolved_refuses_everything() {
+    let f = fixture(false);
+    symlink(&f.real.pacer_home, &f.real.pacer_home).unwrap(); // a loop
+    refused(&f, &f.work.join("anything"));
+}
+
+#[test]
+fn labels_are_compared_trimmed_case_folded_and_without_a_domain_prefix() {
+    let f = fixture(false);
+    for label in [
+        "com.pacer.serve",
+        "gui/501/com.pacer.serve",
+        "user/501/com.pacer.serve",
+        "com.pacer.serve ",
+        " com.pacer.serve\n",
+        "COM.PACER.SERVE",
+        "pacer-serve",
+        "Pacer-Serve.service",
+        "a b",
+        "x/y",
+    ] {
+        assert!(f.guard.check_label(label, "x").is_err(), "{label:?}");
+    }
+    f.guard.check_label("com.pacer.test.n1", "x").unwrap();
 }
