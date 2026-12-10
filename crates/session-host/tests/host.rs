@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use pacer_plugin_host::WorkLease;
+use pacer_admission::WorkLease;
 use pacer_session_host::{
     hook::{session_hook, session_hook_with_reader},
     host::{held_open_for_human, launch_task_id, session_host},
