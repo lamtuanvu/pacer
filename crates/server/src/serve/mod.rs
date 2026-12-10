@@ -337,8 +337,12 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 .await;
         }
         if crate::native::task_delegation_ops::is_delegation_op(op.name) {
-            use crate::native::task_delegation_ops::{Admission, admit};
-            let reply = match admit(&ctx, op.name, &params) {
+            use crate::native::task_delegation_ops::Admission;
+            let admitted = {
+                let (c, n, p) = (ctx.clone(), op.name, params.clone());
+                spawn_admit(c, n, p).await
+            };
+            let reply = match admitted {
                 Ok(Admission::Core) => {
                     let Some(target) = state.core.target().await else {
                         return proxy::unavailable(false);
@@ -1000,7 +1004,49 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
     // escape hatches still reach Core. The escape-hatch decisions stay with
     // the native handlers above; this is only their final hop.
     // `client.*` belongs to the person's own front door: a scoped grant is refused here, never forwarded.
-    if (auth == auth::AuthKind::Task || state.scoped_work) && path.starts_with("/v3/ops/client.") {
+    // The refusal comes after the grant is known to be live: a dead or unknown bearer is a 401
+    // (S5.3 finding 5), answered here when no core can, else left to the core.
+    if auth == auth::AuthKind::Task && path.starts_with("/v3/ops/") {
+        let bearer = req
+            .headers()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .unwrap_or("")
+            .to_owned();
+        let at = ctx.at_now();
+        let op = path["/v3/ops/".len()..].to_owned();
+        // Liveness and the `client.*` refusal only (the op-level table over HTTP is S1.14).
+        let verdict = {
+            let (op, bearer) = (op.clone(), bearer.clone());
+            tokio::task::spawn_blocking(move || {
+                let ports = crate::caller_role::StoreCaller {
+                    ctx: &at,
+                    cwd: std::path::PathBuf::new(),
+                };
+                crate::caller_role::http_grant_gate(
+                    &ports,
+                    &pacer_hooks::NoopGrant,
+                    &bearer,
+                    &op,
+                    &Value::Null,
+                )
+            })
+            .await
+            .unwrap_or_else(|_| Some(Err(CoreError::new(Code::Internal, "grant check failed"))))
+        };
+        match verdict {
+            None if pacer_foundation::core_off::is_off() => {
+                return native_json(
+                    StatusCode::UNAUTHORIZED,
+                    CoreError::new(Code::NotAllowed, "Expired or revoked grant").body(),
+                );
+            }
+            Some(Err(error)) if op.starts_with("client.") => return native_error(error),
+            _ => {}
+        }
+    }
+    if state.scoped_work && path.starts_with("/v3/ops/client.") {
         return native_error(CoreError::new(
             Code::NotAllowed,
             "client operations are not available to a scoped grant",
@@ -1437,4 +1483,17 @@ pub fn run_serve_blocking(
             native_host::exit_code(&error)
         }
     }
+}
+
+#[allow(clippy::result_large_err)]
+async fn spawn_admit(
+    ctx: Ctx,
+    op: &'static str,
+    params: Value,
+) -> Result<crate::native::task_delegation_ops::Admission, CoreError> {
+    tokio::task::spawn_blocking(move || {
+        crate::native::task_delegation_ops::admit(&ctx, op, &params)
+    })
+    .await
+    .unwrap_or_else(|e| Err(CoreError::new(Code::Internal, e.to_string())))
 }

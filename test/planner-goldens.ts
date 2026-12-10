@@ -2,7 +2,7 @@
  * Generates `test/fixtures/planners/*.json`: what the TypeScript planners (claude-code, codex, cursor,
  * opencode) do in a throwaway HOME, step by step, for the Rust planners to replay byte for byte (S4.4).
  *
- *   bun run scripts/planner-goldens.ts
+ *   bun run test/planner-goldens.ts
  *
  * Everything runs under one temp root: HOME, PACER_HOME, XDG and the agent config variables point there, and
  * `claude` is a recording stub that never reaches a real CLI. The script refuses to start if the process HOME
@@ -21,7 +21,7 @@ if (!process.env.HOME!.startsWith(tmpdir()) && !process.env.HOME!.startsWith(rea
 
 const { agentConnect, agentDisconnect, agentPreview, agentUndo } = await import("../src/core/setup");
 const { installPlanner } = await import("../src/install");
-const { fakeCtx } = await import("../test/install-plugin-fixtures");
+const { fakeCtx } = await import("./install-plugin-fixtures");
 const { readManifest } = await import("../src/install/manifest");
 const { shutdownPlugins } = await import("../src/plugins");
 
@@ -310,7 +310,7 @@ exit 0
   return outcome;
 }
 
-const outDir = join(import.meta.dir, "../test/fixtures/planners");
+const outDir = join(import.meta.dir, "./fixtures/planners");
 mkdirSync(outDir, { recursive: true });
 const only = process.argv[2];
 for (const scenario of scenarios) {

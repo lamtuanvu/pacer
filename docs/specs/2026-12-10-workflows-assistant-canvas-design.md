@@ -140,9 +140,9 @@ this spec is merged and those three tasks are named in the piece briefs. Size 2;
 - Acceptance:
   1. A registered repo with a GitHub `origin` and a `gh` stub returns capped plain text with control and bidi characters removed.
   2. A non-GitHub origin fails with the existing `reason` and a hint and `gh` is not spawned.
-  3. A `gh` that hangs fails in about 5 s and leaves no process.
+  3. A `gh` that hangs fails at its 20 s deadline (the shipped value, as in the TypeScript original and the 2026-10-28 issue-import spec) and leaves no process.
   4. A body over 64 KiB is cut at the byte cap on a character boundary.
-- Deletes: `src/core/issue-import.ts`, the `issue.*` lines in `src/api/ops.ts`.
+- Deletes: none in this piece. `src/core/issue-import.ts` stays while `src/workflow/publish.ts` imports `ghEnv`, so it goes with S6.W publish. The `issue.*` lines in `src/api/ops.ts` (and the caller-policy line) stay until the op-table sweep, because `test/protocol-schema-ops.test.ts` requires the TypeScript op table to match the protocol schema.
 
 ### Assistant lane
 

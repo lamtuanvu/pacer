@@ -1,5 +1,5 @@
 //! Replays the TypeScript planners' recorded runs (`test/fixtures/planners`, written by
-//! `scripts/planner-goldens.ts`) through the Rust planners in a temp HOME, step by step: the same
+//! `test/planner-goldens.ts`) through the Rust planners in a temp HOME, step by step: the same
 //! previews, notes, touched files, file bytes and modes, install manifests and agent commands.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 use pacer_agent_connect::ops::{self, Registry, run_effect};

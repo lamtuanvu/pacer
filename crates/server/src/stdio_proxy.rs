@@ -267,6 +267,26 @@ async fn forward_input<
             }
             continue;
         }
+        // The caller-role table (R28b, FIX21), once, for every operation this door answers or
+        // forwards. A scoped session with the core on is judged by the core.
+        let judged = protocol == 3 && (pacer_foundation::core_off::is_off() || !scoped_work);
+        if judged
+            && valid
+            && native_id
+            && let Some(request) = request.as_ref()
+            && let Some(name) = method
+            && let Err(error) = door_verdict(
+                ctx,
+                name,
+                request.get("params").cloned().unwrap_or(Value::Null),
+            )
+            .await
+        {
+            if let Some(id) = request.get("id") {
+                write_line(out, &rpc_line(id, Err::<Value, _>(error))?).await?;
+            }
+            continue;
+        }
         // Plugin ops decode with the JavaScript-compatible codec, which also
         // reads lines serde refuses (lone surrogates, nesting past 128).
         if protocol == 3
@@ -274,6 +294,14 @@ async fn forward_input<
                 stdio_plugins::classify(&line, request.as_ref(), registry, natively_answered_id)
         {
             match plugin {
+                // A line serde refused (lone surrogate, deep nesting) is judged all the same.
+                Line::Answer { op, id, params }
+                    if judged && let Err(error) = door_verdict(ctx, op, params.clone()).await =>
+                {
+                    if let Some(id) = id {
+                        write_line(out, &rpc_line(&id, Err::<Value, _>(error))?).await?;
+                    }
+                }
                 Line::Answer { op, id, params } => stdio_plugins::spawn(
                     &mut plugins.tasks,
                     &mut plugins.ids,
@@ -301,8 +329,9 @@ async fn forward_input<
             if !crate::native::forward::stays_forwarded(&ctx.at_now(), op.name, &params) {
                 let request_ctx = ctx.at_now();
                 if crate::native::task_delegation_ops::is_delegation_op(op.name) {
-                    use crate::native::task_delegation_ops::{Admission, admit};
-                    let result = match admit(&request_ctx, op.name, &params) {
+                    use crate::native::task_delegation_ops::Admission;
+                    let admitted = admit_blocking(&request_ctx, op.name, &params).await;
+                    let result = match admitted {
                         Ok(Admission::Core) => {
                             core.write_all(&line).await?;
                             core.flush().await?;
@@ -1286,6 +1315,8 @@ async fn proxy(core: Option<Vec<String>>, env: HashMap<String, String>) -> io::R
         value: tokio::sync::OnceCell::new(),
     };
     let mut ctx = Ctx::from_env();
+    // The caller-role table judges the environment this connection was given.
+    ctx.env = env.clone();
     // Only the HTTP front door may assert how a message caller authenticated.
     ctx.env.remove(crate::native::msg_ops::CALLER_AUTH_ENV);
     ctx.env.remove(core_secrets::ANNOUNCE_ENV);
@@ -1419,6 +1450,33 @@ async fn proxy(core: Option<Vec<String>>, env: HashMap<String, String>) -> io::R
 #[allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 fn pump_failed(error: impl std::fmt::Display) -> Result<Value, CoreError> {
     Err(CoreError::new(Code::Internal, error.to_string()))
+}
+
+/// The caller-role verdict for `op`, off the async workers: it reads the grant store.
+#[allow(clippy::result_large_err)]
+async fn door_verdict(ctx: &Ctx, op: &str, params: Value) -> Result<(), CoreError> {
+    let (ctx, op) = (ctx.at_now(), op.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let env = ctx.env.clone();
+        crate::caller_role::door_check(&ctx, &env, &op, &params)
+    })
+    .await
+    .unwrap_or_else(|e| Err(CoreError::new(Code::Internal, e.to_string())))
+}
+
+/// `admit` off the async workers: it takes locks and reads the stores.
+#[allow(clippy::result_large_err)]
+async fn admit_blocking(
+    ctx: &Ctx,
+    op: &'static str,
+    params: &Value,
+) -> Result<crate::native::task_delegation_ops::Admission, CoreError> {
+    let (ctx, params) = (ctx.clone(), params.clone());
+    tokio::task::spawn_blocking(move || {
+        crate::native::task_delegation_ops::admit(&ctx, op, &params)
+    })
+    .await
+    .unwrap_or_else(|e| Err(CoreError::new(Code::Internal, e.to_string())))
 }
 
 #[cfg(test)]

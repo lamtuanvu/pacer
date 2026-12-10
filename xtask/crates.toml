@@ -148,6 +148,10 @@ layer = 7
 layer = 4
 [crates.pacer-models]
 layer = 4
+[crates.pacer-decisions]
+layer = 5
+[crates.pacer-task-files]
+layer = 5
 [crates.pacer-lifecycle]
 layer = 6
 [crates.pacer-dispatch]
