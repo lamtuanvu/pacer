@@ -16,11 +16,23 @@ use std::{
 pub struct Fake {
     guard: Guard,
     root: PathBuf,
+    kind: &'static str,
 }
 
 impl Fake {
     pub fn new(guard: Guard, root: PathBuf) -> Self {
-        Self { guard, root }
+        Self {
+            guard,
+            root,
+            kind: "fake",
+        }
+    }
+
+    /// Behave as `launchd` (plist registrations) or `systemd` (unit registrations) for the
+    /// code that tells them apart.
+    pub fn with_kind(mut self, kind: &'static str) -> Self {
+        self.kind = kind;
+        self
     }
 
     /// The pid a started job reports: the one in `<root>/pid` when a test names the process
@@ -121,7 +133,7 @@ fn sanitize(label: &str) -> String {
 
 impl ServiceManager for Fake {
     fn kind(&self) -> &'static str {
-        "fake"
+        self.kind
     }
 
     fn bootstrap(&self, label: &str, definition: &Path) -> Result<(), ServiceError> {

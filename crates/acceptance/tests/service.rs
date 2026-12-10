@@ -23,6 +23,8 @@ struct World {
     stable: PathBuf,
     root: PathBuf,
     tool_log: PathBuf,
+    /// The recording manager acts as systemd (unit files), whatever this host is.
+    systemd: bool,
 }
 
 fn script(path: &Path, text: &str) {
@@ -59,6 +61,22 @@ fn world(test: &str) -> World {
         );
     }
     let root = base.join("svc");
+    // The service-manager tools themselves, for builds that honour these: recording stubs, so
+    // the log proves the real ones were never reached.
+    for (env, tool) in [
+        ("PACER_TEST_LAUNCHCTL", "launchctl"),
+        ("PACER_TEST_SYSTEMCTL", "systemctl"),
+    ] {
+        let path = base.join("tools").join(tool);
+        script(
+            &path,
+            &format!(
+                "#!/bin/sh\necho \"{tool} $*\" >> '{}'\nexit 1\n",
+                tool_log.display()
+            ),
+        );
+        sb.set_env(env, &path.display().to_string());
+    }
     sb.set_env("PACER_TEST_SERVICE_LABEL", &label);
     sb.set_env("PACER_TEST_SERVICE_ROOT", &root.display().to_string());
     sb.set_env("PACER_TEST_DESKTOP_IDENTIFIER", "dev.pacer.desktop.fixture");
@@ -71,12 +89,22 @@ fn world(test: &str) -> World {
         stable,
         root,
         tool_log,
+        systemd: false,
     }
 }
 
 impl World {
+    fn plist(&self) -> bool {
+        cfg!(target_os = "macos") && !self.systemd
+    }
+
+    fn systemd_mode(&mut self) {
+        self.systemd = true;
+        self.sb.set_env("PACER_TEST_SERVICE_KIND", "systemd");
+    }
+
     fn registration(&self) -> PathBuf {
-        if cfg!(target_os = "macos") {
+        if self.plist() {
             self.sb
                 .home()
                 .join(format!("Library/LaunchAgents/{}.plist", self.label))
@@ -107,16 +135,41 @@ impl World {
 
     /// An existing registration, as another installation (or an earlier install) left it.
     fn write_registration(&self, def: &ServiceDef) -> String {
-        let text = if cfg!(target_os = "macos") {
+        let text = if self.plist() {
             render_plist(def)
         } else {
             render_unit(def)
         }
         .unwrap();
+        self.write_text(&text)
+    }
+
+    fn write_text(&self, text: &str) -> String {
         let file = self.registration();
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, &text).unwrap();
-        text
+        fs::write(&file, text).unwrap();
+        text.to_owned()
+    }
+
+    /// A registration as the TypeScript pacer wrote it: nothing this renderer would load as it
+    /// is (other keys in a plist; no label line and quoted words in a unit).
+    fn write_typescript_registration(&self, exe: &Path, port: u16) -> String {
+        let home = self.sb.pacer_home().display().to_string();
+        let log = format!("{home}/logs/serve.log");
+        let user = self.sb.home().display().to_string();
+        let exe = exe.display();
+        let marker = pacer_install::render::MARKER;
+        let text = if self.plist() {
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- {marker} -->\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{}</string>\n<key>ProgramArguments</key><array><string>{exe}</string><string>serve</string></array>\n<key>EnvironmentVariables</key><dict><key>HOME</key><string>{user}</string><key>PATH</key><string>/usr/bin</string><key>PACER_HOME</key><string>{home}</string><key>PACER_PORT</key><string>{port}</string></dict>\n<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>\n<key>ThrottleInterval</key><integer>10</integer><key>ProcessType</key><string>Standard</string>\n<key>StandardOutPath</key><string>{log}</string><key>StandardErrorPath</key><string>{log}</string>\n</dict></plist>\n",
+                self.label
+            )
+        } else {
+            format!(
+                "# {marker}\n[Unit]\nDescription=Pacer serve\n[Service]\nExecStart=\"{exe}\" \"serve\"\nEnvironment=\"HOME={user}\"\nEnvironment=\"PATH=/usr/bin\"\nEnvironment=\"PACER_HOME={home}\"\nEnvironment=\"PACER_PORT={port}\"\nRestart=always\nRestartSec=10\nKillMode=process\nStandardOutput=\"append:{log}\"\nStandardError=\"append:{log}\"\n[Install]\nWantedBy=default.target\n"
+            )
+        };
+        self.write_text(&text)
     }
 
     /// The job is loaded in the recording manager, reporting `pid`.
@@ -198,7 +251,7 @@ mod with_the_recording_service_manager {
             out.stdout
         );
         let text = fs::read_to_string(w.registration()).unwrap();
-        let def = if cfg!(target_os = "macos") {
+        let def = if w.plist() {
             pacer_install::render::parse_plist(&text)
         } else {
             pacer_install::render::parse_unit(&text)
@@ -410,7 +463,21 @@ mod with_the_recording_service_manager {
     /// under the new registration and status is healthy afterwards.
     #[test]
     fn s4_1_install_through_the_operation_from_inside_the_service_reloads_it_after_the_reply() {
-        let mut w = world("g");
+        install_from_inside(false);
+    }
+
+    /// The same on a systemd host: its `bootout` is `disable --now`, which would stop the
+    /// service itself, so the detached helper does it here too.
+    #[test]
+    fn s4_1_install_from_inside_a_systemd_unit_is_left_to_the_helper_too() {
+        install_from_inside(true);
+    }
+
+    fn install_from_inside(systemd: bool) {
+        let mut w = world(if systemd { "gs" } else { "g" });
+        if systemd {
+            w.systemd_mode();
+        }
         let service = w.running_service();
         let old = w.write_registration(&w.def(
             &w.sb.home().join("old/pacer"),
@@ -456,6 +523,83 @@ mod with_the_recording_service_manager {
         w.assert_no_tool_ran();
     }
 
+    /// The old registration was written by the TypeScript pacer: this renderer would not load it
+    /// as it is. A failed install puts it back re-rendered, and the old job runs again.
+    fn typescript_registration_comes_back(systemd: bool, unhealthy: bool) {
+        let mut w = world(match (systemd, unhealthy) {
+            (false, false) => "ta",
+            (true, false) => "tb",
+            (false, true) => "tc",
+            (true, true) => "td",
+        });
+        if systemd {
+            w.systemd_mode();
+        }
+        let service = w.running_service();
+        let mut port = service.port;
+        if unhealthy {
+            // Nothing answers on the port.
+            port = 1;
+            w.sb.set_env("PACER_PORT", "1");
+        } else {
+            w.fail_next("bootstrap");
+        }
+        let old_exe = w.sb.home().join("old/pacer");
+        let ts = w.write_typescript_registration(&old_exe, port);
+        w.load(7);
+        let out = w.sb.cli(&["service", "install"]);
+        assert_eq!(out.code, 1, "{out:?}");
+        stderr_has(&out, "the previous service was started again");
+        assert!(w.loaded(), "the old job is running again");
+        let events = w.events();
+        assert_eq!(
+            events.last().unwrap(),
+            &format!("bootstrap {}", w.label),
+            "{events:?}"
+        );
+        let text = fs::read_to_string(w.registration()).unwrap();
+        assert_ne!(text, ts, "restored as this renderer's copy");
+        let again = if w.plist() {
+            pacer_install::render::parse_plist(&text).and_then(|d| render_plist(&d))
+        } else {
+            pacer_install::render::parse_unit(&text).and_then(|d| render_unit(&d))
+        };
+        assert_eq!(again.unwrap(), text);
+        assert!(text.contains(&old_exe.display().to_string()), "{text}");
+        let backups = w.sb.pacer_home().join("backups/service");
+        let kept: Vec<String> = fs::read_dir(backups)
+            .unwrap()
+            .map(|e| fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect();
+        assert_eq!(kept, [ts], "the backup is the original, byte for byte");
+        w.assert_no_tool_ran();
+    }
+
+    #[test]
+    fn s4_1_a_typescript_plist_or_unit_is_restored_when_the_bootstrap_fails() {
+        typescript_registration_comes_back(false, false);
+        typescript_registration_comes_back(true, false);
+    }
+
+    #[test]
+    fn s4_1_a_typescript_plist_or_unit_is_restored_when_the_new_service_is_unhealthy() {
+        typescript_registration_comes_back(false, true);
+        typescript_registration_comes_back(true, true);
+    }
+
+    #[test]
+    fn s4_1_replace_over_a_loaded_job_without_a_file_is_refused_and_touches_nothing() {
+        let mut w = world("o");
+        let _service = w.running_service();
+        w.load(9);
+        let out = w.sb.cli(&["service", "install", "--replace"]);
+        assert_eq!(out.code, 1, "{out:?}");
+        stderr_has(&out, "could not put it back");
+        assert!(w.events().is_empty());
+        assert!(!w.registration().exists());
+        w.assert_no_tool_ran();
+    }
+
     #[test]
     fn s4_1_a_desktop_owner_defers_install_and_uninstall_before_the_manager_is_asked() {
         let mut w = world("h");
@@ -490,6 +634,34 @@ fn s4_1_a_development_binary_without_pacer_bin_is_refused() {
     stderr_has(&out, "PACER_BIN");
     assert!(!w.registration().exists());
     assert!(!w.sb.pacer_home().join("owner.json").exists());
+    w.assert_no_tool_ran();
+}
+
+/// `PACER_BIN` may not name a development build, directly or through a link, nor a link to a
+/// shell, whatever the manager.
+#[test]
+fn s4_1_pacer_bin_naming_a_development_build_or_a_launcher_is_refused() {
+    let mut w = world("p");
+    let base = w.sb.home().parent().unwrap().to_path_buf();
+    let dev = base.join("checkout/target/debug/pacer");
+    script(&dev, "#!/bin/sh\nexit 0\n");
+    fs::create_dir_all(base.join("links")).unwrap();
+    let link = base.join("links/pacer");
+    std::os::unix::fs::symlink(&dev, &link).unwrap();
+    let launcher = base.join("links/pacer-sh");
+    std::os::unix::fs::symlink("/bin/sh", &launcher).unwrap();
+    for (bin, why) in [
+        (&dev, "development build"),
+        (&link, "development build"),
+        (&launcher, "not a pacer executable"),
+    ] {
+        w.sb.set_env("PACER_BIN", &bin.display().to_string());
+        let out = w.sb.cli(&["service", "install"]);
+        assert_eq!(out.code, 1, "{bin:?}: {out:?}");
+        stderr_has(&out, why);
+        assert!(!w.registration().exists(), "{bin:?}");
+        assert!(!w.sb.pacer_home().join("owner.json").exists());
+    }
     w.assert_no_tool_ran();
 }
 

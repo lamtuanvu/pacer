@@ -9,8 +9,7 @@
 use crate::{
     atomic,
     devbin::is_dev_binary,
-    guard::{Guard, account_home},
-    handback::registration_file,
+    guard::{ALLOW_ENV, Guard, account_home},
     render::{self, MARKER, ServiceDef},
     roots::InstallRoots,
     service_manager::{JobState, ServiceError, ServiceManager},
@@ -261,16 +260,42 @@ impl<'a> Service<'a> {
     }
 
     pub fn file(&self) -> PathBuf {
-        registration_file(self.roots, self.label())
+        if self.plist() {
+            self.roots.plist(self.label())
+        } else {
+            self.roots.unit(&format!("{}.service", self.label()))
+        }
     }
 
     pub fn log_path(&self) -> PathBuf {
         self.roots.logs_dir().join("serve.log")
     }
 
-    /// A launchd plist on macOS, a systemd user unit elsewhere (as `registration_file`).
+    /// A launchd plist for launchd, a systemd user unit for systemd; the platform's for the Fake.
     fn plist(&self) -> bool {
-        cfg!(target_os = "macos")
+        match self.manager.kind() {
+            "launchd" => true,
+            "systemd" => false,
+            _ => cfg!(target_os = "macos"),
+        }
+    }
+
+    /// The program is a pacer executable by what it resolves to as well as by its name, so a
+    /// link called `pacer` cannot run a shell or `env`.
+    fn check_program(&self, path: &Path) -> Result<PathBuf, Failure> {
+        let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if resolved
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("pacer"))
+        {
+            return Ok(resolved);
+        }
+        Err(Failure::NotAllowed(format!(
+            "{} resolves to {}, which is not a pacer executable",
+            path.display(),
+            resolved.display()
+        )))
     }
 
     /// The program the registration will run: `PACER_BIN`, else the installed command link when
@@ -285,17 +310,33 @@ impl<'a> Service<'a> {
                     bin.display()
                 )));
             }
+            let resolved = self.check_program(&bin)?;
+            // `PACER_BIN` is inherited by every session a development pacer starts, so it can
+            // name a development build: refused unless the real install was asked for.
+            let allowed = self.env.get(ALLOW_ENV).is_some_and(|v| v == "1");
+            let home = account_home().unwrap_or_else(|_| self.roots.home.clone());
+            if !allowed
+                && (is_dev_binary(&resolved, &home) || is_dev_binary(&resolved, &self.roots.home))
+            {
+                return Err(Failure::NotAllowed(format!(
+                    "Refusing development service command: PACER_BIN {} resolves to a development build ({}).",
+                    bin.display(),
+                    resolved.display()
+                )));
+            }
             return Ok(bin);
         }
         let home = account_home().unwrap_or_else(|_| self.roots.home.clone());
         if is_dev_binary(self.exe, &home) || is_dev_binary(self.exe, &self.roots.home) {
             return Err(Failure::NotAllowed(DEV_REFUSAL.into()));
         }
-        Ok(if same_path(self.exe, &self.roots.cli) {
+        let exe = if same_path(self.exe, &self.roots.cli) {
             self.roots.cli.clone()
         } else {
             self.exe.to_path_buf()
-        })
+        };
+        self.check_program(&exe)?;
+        Ok(exe)
     }
 
     /// `PATH` for the service: this process's absolute entries, the directory of each detected
@@ -362,10 +403,11 @@ impl<'a> Service<'a> {
                 file.display()
             )));
         }
+        // Read leniently: a file TypeScript wrote still names its owner.
         let def = if self.plist() {
             render::parse_plist(&text)
         } else {
-            render::parse_unit(&text)
+            render::parse_unit_lenient(&text, self.label())
         };
         Ok(Some((text, def.ok())))
     }
@@ -398,7 +440,10 @@ impl<'a> Service<'a> {
                     Err(conflict(home.display().to_string(), port))
                 }
             }
-            Some((_, None)) => Ok(()),
+            Some((_, None)) => Err(Failure::Conflict(format!(
+                "{} is a pacer registration this build cannot read, so its owner cannot be told. Rerun with --replace to take it over.",
+                self.file().display()
+            ))),
             None if loaded => Err(Failure::Conflict(format!(
                 "A service named {} is loaded but its registration file is missing, so its owner cannot be told. Rerun with --replace to take it over.",
                 self.label()
@@ -423,14 +468,24 @@ impl<'a> Service<'a> {
             .check_label(self.label(), "register the service")
             .map_err(|e| Failure::NotAllowed(e.to_string()))?;
         let file = self.file();
+        // The lock comes before anything is read, so two installs cannot both decide on the
+        // same state.
+        let _lock = lock::acquire(self.guard, self.roots)?;
         let state = self.manager.state(self.label())?;
         let existing = self.existing()?;
+        if existing.is_none() && state.loaded && replace {
+            // Nothing says how to start the old job again if the new one fails.
+            return Err(Failure::NotAllowed(format!(
+                "A service named {} is loaded but has no registration file at {}, so --replace could not put it back if the new service fails. Stop it yourself (launchctl bootout, or systemctl --user disable --now), then install again.",
+                self.label(),
+                file.display()
+            )));
+        }
         if !replace {
             self.check_owner(existing.as_ref(), state.loaded)?;
         }
         let def = self.definition(&exe);
         let text = self.render(&def)?;
-        let _lock = lock::acquire(self.guard, self.roots)?;
         atomic::ensure_dir(self.guard, &self.roots.logs_dir(), 0o700)?;
         atomic::ensure_dir(self.guard, file.parent().unwrap_or(Path::new("/")), 0o755)?;
         let old = existing.map(|(text, _)| text);
@@ -440,10 +495,10 @@ impl<'a> Service<'a> {
         // The service cannot boot its own job out and back in: its helper does it after the
         // reply. Sessions it started inherit its environment but are not the job, so the
         // manager's pid for the job is what counts.
-        let from_inside = matches!(self.manager.kind(), "launchd" | "fake")
-            && state
-                .pid
-                .is_some_and(|pid| pid == self.me.pid || pid == self.me.ppid);
+        // On systemd too: `disable --now` would stop this very process.
+        let from_inside = state
+            .pid
+            .is_some_and(|pid| pid == self.me.pid || pid == self.me.ppid);
         atomic::write_atomic(self.guard, &file, text.as_bytes(), 0o644)?;
         if from_inside {
             return self.reload_from_inside(&file, old.as_deref());
@@ -491,18 +546,18 @@ impl<'a> Service<'a> {
 
     fn wait_healthy(&self) -> Result<(), String> {
         let deadline = Instant::now() + self.wait;
+        let mut last = None;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
-            let reason = match self.status(remaining.max(Duration::from_millis(1))) {
+            match self.status(remaining.max(Duration::from_millis(1))) {
                 Ok(s) if s.running && s.healthy => return Ok(()),
-                Ok(s) => s.warning,
-                Err(error) => Some(error.to_string()),
-            };
+                Ok(s) => last = s.warning.or(last),
+                Err(error) => last = Some(error.to_string()),
+            }
             if Instant::now() >= deadline {
                 return Err(format!(
                     "{} (waited {} s); see {}",
-                    reason
-                        .unwrap_or_else(|| "the service did not become running and healthy".into()),
+                    last.unwrap_or_else(|| "the service did not become running and healthy".into()),
                     self.wait.as_secs(),
                     self.log_path().display()
                 ));
@@ -527,15 +582,25 @@ impl<'a> Service<'a> {
         if activated {
             let _ = self.manager.bootout(self.label());
         }
+        // The old registration comes back as this renderer's copy of it: a file TypeScript wrote
+        // would not pass the manager's check as it is.
+        let mut readable = true;
         let restored = match old {
-            Some(old) => atomic::write_atomic(self.guard, file, old.as_bytes(), 0o644),
+            Some(old) => {
+                let text = self.reregistered(old).unwrap_or_else(|error| {
+                    readable = false;
+                    notes.push(error.message().to_owned());
+                    old.to_owned()
+                });
+                atomic::write_atomic(self.guard, file, text.as_bytes(), 0o644)
+            }
             None => atomic::remove_file(self.guard, file),
         };
         match restored {
             Ok(()) => notes.push("the previous registration was restored".to_owned()),
             Err(error) => notes.push(format!("restoring the old registration failed: {error}")),
         }
-        if activated && before.loaded && old.is_some() {
+        if activated && before.loaded && old.is_some() && readable {
             match self.manager.bootstrap(self.label(), file) {
                 Ok(()) => notes.push("the previous service was started again".into()),
                 Err(error) => notes.push(format!(
@@ -544,6 +609,28 @@ impl<'a> Service<'a> {
             }
         }
         Failure::Failed(format!("{why}; {}", notes.join("; ")))
+    }
+
+    /// The text that puts a previous registration back: parsed (leniently, for a file
+    /// TypeScript wrote), then rendered again by this build.
+    pub(super) fn reregistered(&self, old: &str) -> Result<String, Failure> {
+        let def = if self.plist() {
+            render::parse_plist(old)
+        } else {
+            render::parse_unit_lenient(old, self.label())
+        }
+        .map_err(|e| {
+            Failure::NotAllowed(format!("the previous registration cannot be read: {e}"))
+        })?;
+        let bare = |n: &str| n.trim_end_matches(".service").to_owned();
+        if bare(&def.label) != bare(self.label()) {
+            return Err(Failure::NotAllowed(format!(
+                "the previous registration is for {:?}, not {:?}",
+                def.label,
+                self.label()
+            )));
+        }
+        self.render(&def)
     }
 
     fn reload_from_inside(&self, file: &Path, old: Option<&str>) -> Result<InstallReport, Failure> {

@@ -13,19 +13,26 @@ fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// `<target>/{debug,release}/...` where `<target>` carries cargo's markers, or is named `target`.
+/// Cargo's own marks: a profile directory (`debug`, `release`, a custom profile, with or
+/// without a target triple in front) holds `.fingerprint`, or `deps` next to `build`; a target
+/// directory holds `.rustc_info.json`. Failing those, `<target>/{debug,release}` where
+/// `<target>` is named `target` or carries `CACHEDIR.TAG`.
 fn in_cargo_target(path: &Path) -> bool {
-    path.ancestors().skip(1).any(|profile| {
+    path.ancestors().skip(1).any(|dir| {
+        if dir.join(".fingerprint").is_dir()
+            || (dir.join("deps").is_dir() && dir.join("build").is_dir())
+            || dir.join(".rustc_info.json").is_file()
+        {
+            return true;
+        }
         let is_profile = matches!(
-            profile.file_name().and_then(|n| n.to_str()),
+            dir.file_name().and_then(|n| n.to_str()),
             Some("debug" | "release")
         );
-        let Some(target) = profile.parent().filter(|_| is_profile) else {
+        let Some(target) = dir.parent().filter(|_| is_profile) else {
             return false;
         };
-        target.file_name().is_some_and(|n| n == "target")
-            || target.join("CACHEDIR.TAG").is_file()
-            || target.join(".rustc_info.json").is_file()
+        target.file_name().is_some_and(|n| n == "target") || target.join("CACHEDIR.TAG").is_file()
     })
 }
 
@@ -78,6 +85,32 @@ mod tests {
         assert!(!is_dev_binary(&debug.join("pacer"), &base));
         fs::write(base.join("pacer-cargo-target/s4/CACHEDIR.TAG"), "x").unwrap();
         assert!(is_dev_binary(&debug.join("pacer"), &base));
+    }
+
+    #[test]
+    fn cargo_marks_find_triple_and_custom_profile_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let home = base.join("home");
+        // A target triple in front of the profile, and a custom profile name.
+        let triple = base.join("out/aarch64-apple-darwin/release");
+        fs::create_dir_all(triple.join(".fingerprint")).unwrap();
+        assert!(is_dev_binary(&triple.join("pacer"), &home));
+        let custom = base.join("out2/dist-profile");
+        fs::create_dir_all(custom.join("deps")).unwrap();
+        fs::create_dir_all(custom.join("build")).unwrap();
+        assert!(is_dev_binary(&custom.join("pacer"), &home));
+        // `.rustc_info.json` at the target root covers whatever is below it.
+        let root = base.join("out3");
+        fs::create_dir_all(root.join("x86_64-unknown-linux-gnu/odd")).unwrap();
+        fs::write(root.join(".rustc_info.json"), "{}").unwrap();
+        assert!(is_dev_binary(
+            &root.join("x86_64-unknown-linux-gnu/odd/pacer"),
+            &home
+        ));
+        // A plain install directory has none of these.
+        fs::create_dir_all(base.join("opt/pacer/release")).unwrap();
+        assert!(!is_dev_binary(&base.join("opt/pacer/release/pacer"), &home));
     }
 
     #[test]

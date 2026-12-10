@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::handback::registration_file;
 use crate::{
     owner,
     testkit::{World, script, world},
@@ -14,6 +15,7 @@ const LABEL: &str = if cfg!(target_os = "macos") {
 
 #[derive(Default)]
 struct Inner {
+    kind: &'static str,
     job: Option<(JobState, PathBuf)>,
     events: Vec<String>,
     fail: Vec<&'static str>,
@@ -26,7 +28,11 @@ struct Scripted(Mutex<Inner>);
 
 impl Scripted {
     fn new(pid: u32) -> Self {
+        Self::of("launchd", pid)
+    }
+    fn of(kind: &'static str, pid: u32) -> Self {
         Self(Mutex::new(Inner {
+            kind,
             pid,
             ..Inner::default()
         }))
@@ -61,7 +67,7 @@ impl Scripted {
 
 impl ServiceManager for Scripted {
     fn kind(&self) -> &'static str {
-        "launchd"
+        self.0.lock().unwrap().kind
     }
     fn bootstrap(&self, _: &str, file: &Path) -> Result<(), ServiceError> {
         let mut inner = self.0.lock().unwrap();
@@ -580,4 +586,243 @@ fn the_verb_parser_keeps_the_typescript_usage() {
     ] {
         assert!(parse(&words(bad)).is_err(), "{bad}");
     }
+}
+
+// ---- review round: B1, B2, B3 and the rest ----
+
+fn ts_registration(r: &Rig, plist: bool) -> String {
+    let home = r.w.roots.pacer_home.display();
+    let exe = r.exe.display();
+    let log = r.w.roots.logs_dir().join("serve.log");
+    if plist {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- {MARKER} -->\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{LABEL}</string>\n<key>ProgramArguments</key><array><string>{exe}</string><string>serve</string></array>\n<key>EnvironmentVariables</key><dict><key>HOME</key><string>{}</string><key>PATH</key><string>/usr/bin</string><key>PACER_HOME</key><string>{home}</string></dict>\n<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>\n<key>ThrottleInterval</key><integer>10</integer><key>ProcessType</key><string>Standard</string>\n<key>StandardOutPath</key><string>{}</string><key>StandardErrorPath</key><string>{}</string>\n</dict></plist>\n",
+            r.w.roots.home.display(),
+            log.display(),
+            log.display()
+        )
+    } else {
+        format!(
+            "# {MARKER}\n[Unit]\nDescription=Pacer serve\n[Service]\nExecStart=\"{exe}\" \"serve\"\nEnvironment=\"HOME={}\"\nEnvironment=\"PATH=/usr/bin\"\nEnvironment=\"PACER_HOME={home}\"\nRestart=always\nRestartSec=10\nKillMode=process\nStandardOutput=\"append:{}\"\nStandardError=\"append:{}\"\n[Install]\nWantedBy=default.target\n",
+            r.w.roots.home.display(),
+            log.display(),
+            log.display()
+        )
+    }
+}
+
+/// B1: the previous registration was written by TypeScript, which this renderer would not
+/// load as it is; it comes back re-rendered, and the old job runs again.
+fn ts_registration_is_restored(kind: &'static str) {
+    let mut r = rig();
+    r.manager = Scripted::of(kind, 4242);
+    let plist = kind == "launchd";
+    let probe = healthy(4242);
+    let file = service(&r, &probe).file();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let ts = ts_registration(&r, plist);
+    fs::write(&file, &ts).unwrap();
+    r.manager.load(&file, 7);
+    r.manager.fail_next("bootstrap");
+    let error = service(&r, &probe).install(false).unwrap_err();
+    assert!(
+        error
+            .message()
+            .contains("the previous service was started again"),
+        "{error}"
+    );
+    let now = fs::read_to_string(&file).unwrap();
+    assert_ne!(now, ts, "the file is this renderer's copy");
+    let again = if plist {
+        render::parse_plist(&now).and_then(|d| render::render_plist(&d))
+    } else {
+        render::parse_unit(&now).and_then(|d| render::render_unit(&d))
+    };
+    assert_eq!(again.unwrap(), now, "strictly this renderer's own text");
+    assert!(now.contains(&r.exe.display().to_string()));
+    let state = r.manager.state(LABEL).unwrap();
+    assert!(state.loaded && state.running, "the old job is back");
+    let backups = fs::read_dir(r.w.roots.pacer_home.join("backups/service")).unwrap();
+    let kept: Vec<String> = backups
+        .map(|e| fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(kept, [ts], "the backup keeps the original bytes");
+}
+
+#[test]
+fn a_typescript_plist_is_restored_re_rendered_when_the_new_service_fails() {
+    ts_registration_is_restored("launchd");
+}
+
+#[test]
+fn a_typescript_unit_is_restored_re_rendered_when_the_new_service_fails() {
+    ts_registration_is_restored("systemd");
+}
+
+#[test]
+fn the_reload_helper_restores_a_typescript_registration_re_rendered() {
+    for kind in ["launchd", "systemd"] {
+        let mut r = rig();
+        r.manager = Scripted::of(kind, 4242);
+        let probe = healthy(4242);
+        let svc = service(&r, &probe);
+        let file = svc.file();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "broken").unwrap();
+        let dir = r.w.roots.pacer_home.join("backups/service");
+        fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join(format!("{LABEL}.reload-1-1"));
+        fs::write(&copy, ts_registration(&r, kind == "launchd")).unwrap();
+        for _ in 0..5 {
+            r.manager.fail_next("bootstrap");
+        }
+        let args = [
+            LABEL.to_owned(),
+            file.display().to_string(),
+            copy.display().to_string(),
+        ];
+        assert_eq!(svc.run_reload(&args, timing()), 1);
+        let now = fs::read_to_string(&file).unwrap();
+        assert!(
+            now.contains(&format!("{}", r.exe.display())),
+            "{kind}: {now}"
+        );
+        assert!(r.manager.state(LABEL).unwrap().running, "{kind}");
+        assert!(!copy.exists());
+    }
+}
+
+/// B2: on systemd the job's MainPID is this process: `disable --now` would stop it, so the
+/// detached helper does the reload, as on launchd.
+#[test]
+fn install_from_inside_a_systemd_unit_leaves_the_stop_to_the_helper() {
+    let mut r = rig();
+    r.manager = Scripted::of("systemd", 1);
+    let home = r.w.roots.pacer_home.display().to_string();
+    let probe = healthy(1);
+    let svc = service(&r, &probe);
+    let file = svc.file();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, ts_registration(&r, false)).unwrap();
+    let _ = home;
+    r.manager.load(&file, 1);
+    let asked: Mutex<Vec<reload::Reload>> = Mutex::default();
+    let spawn = |request: &reload::Reload| {
+        asked.lock().unwrap().push(request.clone());
+        Ok(())
+    };
+    let mut svc = service(&r, &probe);
+    svc.spawn_reload = &spawn;
+    let report = svc.install(false).unwrap();
+    assert!(report.reload_pending);
+    assert!(
+        r.manager.events().is_empty(),
+        "never `disable --now` its own unit: {:?}",
+        r.manager.events()
+    );
+    assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
+/// B3: `PACER_BIN` that is, or resolves to, a development build is refused unless the real
+/// install was asked for; the file name it resolves to must be pacer's.
+#[test]
+fn pacer_bin_naming_a_development_build_or_a_launcher_is_refused() {
+    let mut r = rig();
+    let probe = healthy(4242);
+    let dev = r.w.dir.path().join("x/target/debug/pacer");
+    script(&dev, "#!/bin/sh\n");
+    let stable = r.w.dir.path().join("stable");
+    fs::create_dir_all(&stable).unwrap();
+    let link = stable.join("pacer");
+    std::os::unix::fs::symlink(&dev, &link).unwrap();
+    let sh = stable.join("pacer-sh");
+    std::os::unix::fs::symlink("/bin/sh", &sh).unwrap();
+    for bin in [&dev, &link, &sh] {
+        r.env.insert("PACER_BIN".into(), bin.display().to_string());
+        let error = service(&r, &probe).install(false).unwrap_err();
+        assert!(matches!(error, Failure::NotAllowed(_)), "{bin:?}: {error}");
+        assert!(
+            error.message().contains("development build")
+                || error.message().contains("not a pacer executable"),
+            "{error}"
+        );
+        assert!(!service(&r, &probe).file().exists(), "{bin:?}");
+        assert!(r.manager.events().is_empty(), "no manager call: {bin:?}");
+    }
+    // With the real install asked for, a development build is the caller's decision.
+    r.env.insert("PACER_BIN".into(), link.display().to_string());
+    r.env.insert("PACER_ALLOW_REAL_INSTALL".into(), "1".into());
+    service(&r, &probe).install(false).unwrap();
+}
+
+/// N5: a marked file that does not parse does not skip the owner check.
+#[test]
+fn a_marked_file_that_cannot_be_read_needs_replace() {
+    let r = rig();
+    let probe = healthy(4242);
+    let file = service(&r, &probe).file();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, format!("# {MARKER}\n<!-- {MARKER} -->\nnonsense\n")).unwrap();
+    let error = service(&r, &probe).install(false).unwrap_err();
+    assert!(matches!(error, Failure::Conflict(_)), "{error}");
+    assert!(error.message().contains("--replace"), "{error}");
+    service(&r, &probe).install(true).unwrap();
+}
+
+/// A TypeScript unit has no label line: its owner is still read.
+#[test]
+fn a_typescript_units_owner_is_read_without_a_label_line() {
+    let mut r = rig();
+    r.manager = Scripted::of("systemd", 4242);
+    let probe = healthy(4242);
+    let file = service(&r, &probe).file();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let other = ts_registration(&r, false).replace(
+        &r.w.roots.pacer_home.display().to_string(),
+        "/elsewhere/.pacer",
+    );
+    fs::write(&file, other).unwrap();
+    let error = service(&r, &probe).install(false).unwrap_err();
+    assert!(error.message().contains("/elsewhere/.pacer"), "{error}");
+}
+
+/// N9: `--replace` over a loaded job with no file is refused: it could not be put back.
+#[test]
+fn replace_over_a_loaded_job_without_a_file_is_refused() {
+    let r = rig();
+    let probe = healthy(4242);
+    r.manager.load(Path::new("/nowhere"), 9);
+    let error = service(&r, &probe).install(true).unwrap_err();
+    assert!(matches!(error, Failure::NotAllowed(_)), "{error}");
+    assert!(error.message().contains("could not put it back"), "{error}");
+    assert!(r.manager.events().is_empty());
+    assert!(!service(&r, &probe).file().exists());
+}
+
+/// N4: the lock comes before the state probe, and the reload helper takes it too.
+#[test]
+fn the_install_lock_is_taken_first_and_the_helper_waits_for_it() {
+    let r = rig();
+    let probe = healthy(4242);
+    let held = lock::acquire(&r.w.guard, &r.w.roots).unwrap();
+    let error = service(&r, &probe).install(false).unwrap_err();
+    assert!(matches!(error, Failure::Conflict(_)), "{error}");
+    assert!(r.manager.events().is_empty());
+    assert!(!service(&r, &probe).file().exists());
+    let svc = service(&r, &probe);
+    let args = [LABEL.to_owned(), svc.file().display().to_string()];
+    let started = Instant::now();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        svc.install(false).unwrap_err();
+        fs::create_dir_all(svc.file().parent().unwrap()).unwrap();
+        let ts = ts_registration(&r, cfg!(target_os = "macos"));
+        fs::write(svc.file(), ts).unwrap();
+        assert_eq!(svc.run_reload(&args, timing()), 0);
+    });
+    assert!(started.elapsed() >= Duration::from_millis(250));
+    assert!(r.manager.state(LABEL).unwrap().running);
 }

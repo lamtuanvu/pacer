@@ -3,8 +3,8 @@
 //! `pacer _service-reload <label> <file> [<previous>]` in its own process group, which waits for
 //! the reply to reach the client, boots the job out, loads the new registration, and puts the
 //! previous one back when the new one does not stay running.
-use super::Service;
-use crate::{atomic, handback::registration_file};
+use super::{Service, lock};
+use crate::atomic;
 use std::{
     collections::HashMap,
     fs, io,
@@ -120,7 +120,7 @@ impl Service<'_> {
         // Only this installation's own registration, and a copy from its own backup directory.
         let backups = self.roots.pacer_home.join("backups/service");
         let valid = label == self.label()
-            && Path::new(file) == registration_file(self.roots, self.label())
+            && Path::new(file) == self.file()
             && previous.as_ref().is_none_or(|p| {
                 p.parent() == Some(backups.as_path())
                     && p.file_name()
@@ -139,6 +139,11 @@ impl Service<'_> {
             code
         };
         std::thread::sleep(timing.delay);
+        // One install or reload at a time, whoever started it.
+        let Ok(_lock) = lock::acquire_for(self.guard, self.roots, Duration::from_secs(60)) else {
+            println!("pacer service reload: another service install is running; nothing changed");
+            return finish(1);
+        };
         let _ = self.manager.bootout(self.label());
         if self.load(&file, timing) && self.stays_running(timing) {
             return finish(0);
@@ -149,7 +154,13 @@ impl Service<'_> {
         );
         if let Some(copy) = &previous {
             let _ = self.manager.bootout(self.label());
-            let restored = atomic::copy_atomic(self.guard, copy, &file, 0o644).is_ok()
+            // Put back as this build's copy of it: a file TypeScript wrote would not load.
+            let restored = fs::read_to_string(copy)
+                .ok()
+                .and_then(|old| self.reregistered(&old).ok())
+                .is_some_and(|text| {
+                    atomic::write_atomic(self.guard, &file, text.as_bytes(), 0o644).is_ok()
+                })
                 && self.load(&file, timing);
             if restored {
                 println!("pacer service reload: restored the previous registration");

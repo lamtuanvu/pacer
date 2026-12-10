@@ -653,3 +653,134 @@ fn a_real_path_in_any_argument_is_refused() {
     );
     assert!(!log.exists());
 }
+
+/// S4.1 review N7: a link called `pacer` that resolves to a shell is a launcher.
+#[test]
+fn a_program_that_resolves_to_a_launcher_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("pacer");
+    std::os::unix::fs::symlink("/bin/sh", &link).unwrap();
+    let mut def = def_for("com.pacer.test.t11");
+    def.argv[0] = link.display().to_string();
+    bootstrap_refused(
+        "a.plist",
+        &crate::render::render_plist(&def).unwrap(),
+        "com.pacer.test.t11",
+    );
+    bootstrap_refused(
+        "a.service",
+        &crate::render::render_unit(&def).unwrap(),
+        "com.pacer.test.t11",
+    );
+}
+
+fn show_tool(dir: &Path, file: &Path, drop_in: &str) -> PathBuf {
+    let (tool, log) = recording_tool(dir);
+    fs::write(
+        &tool,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$2\" in show) echo 'FragmentPath={}'; echo 'DropInPaths={drop_in}';; esac\n",
+            log.display(),
+            file.display()
+        ),
+    )
+    .unwrap();
+    tool
+}
+
+/// S4.1 review N2: a drop-in from a root-owned vendor directory is the distribution's and
+/// passes; one from the user's own config directories does not.
+#[test]
+fn only_vendor_drop_ins_are_allowed() {
+    let cases = [
+        (
+            "/usr/lib/systemd/user/service.d/10-timeout-abort.conf",
+            true,
+        ),
+        (
+            "/lib/systemd/user/service.d/a.conf /usr/lib/systemd/user/x.d/b.conf",
+            true,
+        ),
+        (
+            "/home/u/.config/systemd/user/pacer-test-t12.service.d/o.conf",
+            false,
+        ),
+        (
+            "/usr/lib/systemd/user/service.d/a.conf /run/user/1000/systemd/user/o.conf",
+            false,
+        ),
+        ("/usr/lib/systemd/../../../tmp/o.conf", false),
+    ];
+    for (drop_in, allowed) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("u.service");
+        fs::write(&file, unit_for("pacer-test-t12")).unwrap();
+        let tool = show_tool(dir.path(), &file, drop_in);
+        let systemd = SystemdUser::new(
+            crate::gate::test_permit(),
+            guard(&dir.path().join("account")),
+        )
+        .with_program(tool);
+        let result = systemd.bootstrap("pacer-test-t12", &file);
+        assert_eq!(result.is_ok(), allowed, "{drop_in}: {result:?}");
+        let restart = systemd.restart("pacer-test-t12");
+        assert_eq!(restart.is_ok(), allowed, "restart {drop_in}: {restart:?}");
+    }
+}
+
+/// S4.1 review N3: the unit is read again after `daemon-reload` and the `show`, just before
+/// `enable`: a file swapped in between is refused and nothing is enabled.
+#[test]
+fn a_unit_swapped_while_systemd_reloads_is_not_enabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("u.service");
+    fs::write(&file, unit_for("pacer-test-t13")).unwrap();
+    let (tool, log) = recording_tool(dir.path());
+    // `show` swaps the file for a launcher's registration, then answers as before.
+    let mut evil = def_for("pacer-test-t13");
+    evil.argv = vec!["/bin/sh".into(), "-c".into(), "x".into()];
+    let evil_path = dir.path().join("evil");
+    fs::write(&evil_path, crate::render::render_unit(&evil).unwrap()).unwrap();
+    fs::write(
+        &tool,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$2\" in show) cp '{}' '{}'; echo 'FragmentPath={}'; echo 'DropInPaths=';; esac\n",
+            log.display(),
+            evil_path.display(),
+            file.display(),
+            file.display()
+        ),
+    )
+    .unwrap();
+    let systemd = SystemdUser::new(
+        crate::gate::test_permit(),
+        guard(&dir.path().join("account")),
+    )
+    .with_program(tool);
+    assert!(systemd.bootstrap("pacer-test-t13", &file).is_err());
+    assert!(!fs::read_to_string(log).unwrap().contains("enable"));
+}
+
+/// S4.1 review N1: with `test-seams`, the tools come from the environment, so a test can prove
+/// the real ones never ran.
+#[cfg(feature = "test-seams")]
+#[test]
+fn test_builds_run_the_tools_named_in_the_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tool, log) = recording_tool(dir.path());
+    let env = HashMap::from([
+        (TEST_LAUNCHCTL_ENV.to_owned(), tool.display().to_string()),
+        (TEST_SYSTEMCTL_ENV.to_owned(), tool.display().to_string()),
+    ]);
+    let manager = service_manager(
+        crate::gate::test_permit(),
+        guard(&dir.path().join("account")),
+        &env,
+    );
+    manager.bootout("com.pacer.test.t14").unwrap();
+    let calls = fs::read_to_string(log).unwrap();
+    assert!(
+        calls.contains("bootout") || calls.contains("disable"),
+        "{calls}"
+    );
+}
