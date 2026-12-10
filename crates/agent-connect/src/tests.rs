@@ -11,8 +11,8 @@ use crate::jsonc::{get_member, parse_jsonc, remove_member, set_member};
 use crate::managed::managed_content;
 use crate::plan::{Mode, NoCommands, PlanEnv};
 use crate::record::{Manifest, PlannerRecord};
-use crate::reference::ReferencePlanner;
 use pacer_install::guard::Guard;
+use reference::ReferencePlanner;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -20,6 +20,89 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+
+/// A minimal planner for `claude-code` so the engine can be exercised without `pacer-planners`.
+mod reference {
+    use crate::engine::{Planner, PreviewFiles};
+    use crate::fsx::shell_command;
+    use crate::hookjson::{HookFormat, HookSpec, edit_hooks_file};
+    use crate::plan::{Plan, PlanEnv};
+    use crate::undo::UndoOp;
+    use pacer_foundation::api::CoreError;
+    use std::path::Path;
+
+    pub struct ReferencePlanner;
+
+    pub const SKILL_TEXT: &str = "---\nname: pacer\n---\n\nReference skill.\n";
+
+    fn folder(env: &PlanEnv) -> String {
+        env.folder.clone().unwrap_or_default()
+    }
+
+    fn specs(env: &PlanEnv) -> Vec<HookSpec> {
+        let command = |tail: &[&str]| {
+            let mut argv = env.pacer_argv.clone();
+            argv.extend(tail.iter().map(|s| s.to_string()));
+            shell_command(&argv)
+        };
+        vec![
+            HookSpec {
+                event: "SessionStart".into(),
+                command: command(&["status", "--hook", "claude-code"]),
+                timeout: Some(15),
+                status_message: Some("Checking subscription budgets".into()),
+                ..HookSpec::default()
+            },
+            HookSpec {
+                event: "PreToolUse".into(),
+                matcher: Some("Agent|Task|Bash".into()),
+                command: command(&["guard", "--planner", "claude-code"]),
+                timeout: Some(15),
+                ..HookSpec::default()
+            },
+        ]
+    }
+
+    impl Planner for ReferencePlanner {
+        fn agent(&self) -> &str {
+            "claude-code"
+        }
+
+        fn plan(&self, plan: &mut Plan) -> Result<(), CoreError> {
+            let dir = folder(&plan.env);
+            let skill = Path::new(&dir).join("skills/pacer/SKILL.md");
+            plan.create_if_absent(&skill.to_string_lossy(), SKILL_TEXT)?;
+            let specs = specs(&plan.env);
+            let commands = specs.iter().map(|s| s.command.clone()).collect();
+            let settings = Path::new(&dir).join("settings.json");
+            plan.edit(
+                &settings.to_string_lossy(),
+                |old| edit_hooks_file(old, HookFormat::Claude, &specs, "claude-code"),
+                vec![UndoOp::Hooks {
+                    format: HookFormat::Claude,
+                    commands,
+                    restore: vec![],
+                }],
+                None,
+            )?;
+            Ok(())
+        }
+
+        fn preview_files(
+            &self,
+            env: &PlanEnv,
+            _fs: &crate::fsio::Fs,
+        ) -> Result<PreviewFiles, CoreError> {
+            let dir = folder(env);
+            let join = |p: &str| Path::new(&dir).join(p).to_string_lossy().into_owned();
+            Ok(PreviewFiles {
+                files: vec![join("skills/pacer/SKILL.md"), join("settings.json")],
+                kept: vec![join("CLAUDE.md")],
+                ..PreviewFiles::default()
+            })
+        }
+    }
+}
 
 const NOW: i64 = 1_700_000_000;
 
@@ -870,14 +953,20 @@ fn a_typescript_snapshot_with_a_fractional_time_survives_start_and_undoes() {
 }
 
 #[test]
-fn a_snapshot_directory_with_unreadable_metadata_is_kept() {
+fn a_snapshot_directory_with_unreadable_metadata_is_kept_until_it_is_a_week_old() {
     let e = env();
     let dir = e.pacer_home.join("undo/claude-code");
     fs::create_dir_all(&dir).expect("mkdir");
     fs::write(dir.join("meta.json"), "{\"schema\": 2, \"at\": \"later\"}").expect("write");
     fs::write(dir.join("f-0"), "copy").expect("write");
     engine(&e).startup(NOW + 30 * 86_400).expect("startup");
-    assert!(dir.join("f-0").exists());
+    assert!(dir.join("f-0").exists(), "a fresh directory is kept");
+    let old = std::time::SystemTime::now() - Duration::from_secs(8 * 86_400);
+    fs::File::open(&dir)
+        .and_then(|f| f.set_modified(old))
+        .expect("age");
+    engine(&e).startup(NOW + 30 * 86_400).expect("startup");
+    assert!(!dir.exists(), "an old one goes, as staging directories do");
 }
 
 #[test]
@@ -951,8 +1040,12 @@ impl crate::engine::Planner for CmdPlanner {
     fn plan(&self, plan: &mut crate::plan::Plan) -> Result<(), pacer_foundation::api::CoreError> {
         ReferencePlanner.plan(plan)
     }
-    fn preview_files(&self, env: &PlanEnv) -> crate::engine::PreviewFiles {
-        ReferencePlanner.preview_files(env)
+    fn preview_files(
+        &self,
+        env: &PlanEnv,
+        fs: &crate::fsio::Fs,
+    ) -> Result<crate::engine::PreviewFiles, pacer_foundation::api::CoreError> {
+        ReferencePlanner.preview_files(env, fs)
     }
     fn command_binaries(&self) -> Vec<String> {
         vec!["claude".into()]
@@ -983,7 +1076,7 @@ fn cmd_engine(e: &Env) -> (Engine, PathBuf, PathBuf) {
     fs::set_permissions(&stub, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod");
     let guard = Guard::from_env(&HashMap::new()).expect("guard");
     let fs_ = Fs::new(guard, e.pacer_home.clone(), vec![e.folder.clone()]);
-    let mut engine = Engine::new(fs_, Box::new(crate::plan::ProcessRunner));
+    let mut engine = Engine::new(fs_, Box::new(crate::plan::ProcessRunner::default()));
     engine.lock_wait = Duration::from_millis(200);
     engine.search_path = format!("{}:/usr/bin:/bin", bin.display());
     engine.home = e.home.to_string_lossy().into_owned();
@@ -1133,7 +1226,7 @@ fn disconnect_refuses_and_keeps_the_record_when_a_file_cannot_be_reverted() {
 #[test]
 fn a_chatty_command_does_not_block_on_its_pipes() {
     use crate::plan::CommandRunner;
-    let out = crate::plan::ProcessRunner
+    let out = crate::plan::ProcessRunner::default()
         .run(
             &[
                 "/bin/sh".into(),
@@ -1145,4 +1238,258 @@ fn a_chatty_command_does_not_block_on_its_pipes() {
         .expect("run");
     assert_eq!(out.stdout.len(), 300_000);
     assert_eq!(out.stderr.trim(), "done");
+}
+
+// ---- carried from the S4.3 review ------------------------------------------------------------
+
+fn doc_with_awkward_numbers() -> Value {
+    serde_json::from_str(r#"{"b": 1e-6, "10": 1, "2": {"1e21": 1e21, "x": [1e-7, 0.5]}}"#)
+        .expect("json")
+}
+
+const AWKWARD: &str = "{\n  \"2\": {\n    \"1e21\": 1e+21,\n    \"x\": [\n      1e-7,\n      0.5\n    ]\n  },\n  \"10\": 1,\n  \"b\": 0.000001\n}";
+
+#[test]
+fn render_doc_uses_javascript_number_text_and_key_order() {
+    let Value::Object(doc) = doc_with_awkward_numbers() else {
+        panic!("object")
+    };
+    let text = render_doc(&doc).expect("render");
+    assert!(text.ends_with("}\n"), "{text}");
+    // Integer-like keys first in ascending order, then insertion order; 1e-6 prints plain.
+    assert!(text.starts_with("{\n  \"2\": {"), "{text}");
+    assert!(text.contains("\"10\": 1,\n  \"b\": 0.000001\n"), "{text}");
+    assert!(text.contains("1e-7"), "{text}");
+    assert!(text.contains("1e+21"), "{text}");
+}
+
+#[test]
+fn manifest_render_uses_javascript_number_text_and_key_order() {
+    let text = "{\"version\": 1, \"planners\": {\"claude-code\": {\"planner\": \"claude-code\", \"installedAt\": 1e-6, \"10\": 1, \"2\": 2, \"files\": [], \"commands\": [], \"notes\": []}}}";
+    let manifest = Manifest::parse(text).expect("parse");
+    let out = manifest.render();
+    assert!(out.ends_with("}\n"), "{out}");
+    assert!(out.contains("\"installedAt\": 0.000001"), "{out}");
+    let two = out.find("\"2\": 2").expect("2");
+    let ten = out.find("\"10\": 1").expect("10");
+    assert!(two < ten, "integer-like keys ascend first: {out}");
+}
+
+#[test]
+fn the_jsonc_member_renderer_matches_json_stringify_at_depth() {
+    let doc = "{\n  \"a\": {\n    \"old\": 1\n  }\n}\n";
+    let value = doc_with_awkward_numbers();
+    let out = set_member(doc, &["a".into(), "old".into()], &value).expect("set");
+    assert_eq!(
+        out,
+        format!(
+            "{{\n  \"a\": {{\n    \"old\": {}\n  }}\n}}\n",
+            AWKWARD.replace('\n', "\n    ")
+        )
+    );
+}
+
+#[test]
+fn a_file_that_changes_after_preparation_stops_the_disconnect_before_any_command() {
+    use crate::engine::AFTER_PREPARE;
+    let e = env();
+    fs::write(settings(&e), USER_SETTINGS).expect("write");
+    connect(&e, NOW);
+    let (engine, _stub, marker) = cmd_engine(&e);
+    with_commands(
+        &e,
+        json!([{"undo": ["claude", "mcp", "remove", "-s", "user", "pacer"]}]),
+        json!({}),
+    );
+    let path = settings(&e);
+    AFTER_PREPARE.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            let text = fs::read_to_string(&path).expect("read");
+            fs::write(&path, text + "\n").expect("write");
+        }));
+    });
+    let err = engine
+        .disconnect(&CmdPlanner, "claude-code")
+        .expect_err("conflict");
+    AFTER_PREPARE.with(|hook| *hook.borrow_mut() = None);
+    assert_eq!(err.message, "installation before-image or mode changed");
+    assert!(!marker.exists(), "no recorded command ran");
+    let manifest = Manifest::parse(
+        &fs::read_to_string(e.pacer_home.join("install-manifest.json")).expect("read"),
+    )
+    .expect("parse");
+    assert!(manifest.record("claude-code").expect("r").is_some());
+}
+
+#[test]
+fn commands_run_in_the_configured_working_directory() {
+    use crate::plan::{CommandRunner, ProcessRunner};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let work = dir.path().canonicalize().expect("canon");
+    let out = ProcessRunner {
+        cwd: Some(work.clone()),
+    }
+    .run(&["/bin/pwd".into(), "-P".into()], &Default::default())
+    .expect("run");
+    assert_eq!(out.stdout.trim(), work.to_string_lossy());
+}
+
+#[test]
+fn a_readable_snapshot_of_any_schema_is_pruned_by_its_time() {
+    let e = env();
+    let old = e.pacer_home.join("undo/a");
+    let recent = e.pacer_home.join("undo/b");
+    for (dir, at) in [(&old, NOW - 30 * 86_400), (&recent, NOW - 3600)] {
+        fs::create_dir_all(dir).expect("mkdir");
+        fs::write(
+            dir.join("meta.json"),
+            json!({"schema": 2, "at": at, "revision": "r", "files": {}}).to_string(),
+        )
+        .expect("write");
+    }
+    engine(&e).startup(NOW).expect("startup");
+    assert!(
+        !old.exists(),
+        "older than the window goes, as in TypeScript"
+    );
+    assert!(recent.exists());
+}
+
+#[test]
+fn trusted_roots_take_account_folders_and_refuse_dangerous_ones() {
+    use crate::ops::{Registry, Target, Targets, acceptable_root, trusted_roots};
+    use pacer_foundation::{api::CoreError, ctx::Ctx};
+    struct Accounts(Vec<PathBuf>);
+    impl Targets for Accounts {
+        fn target(&self, _: &Ctx, _: &str, _: bool) -> Result<Target, CoreError> {
+            Err(CoreError::new(
+                pacer_foundation::api::Code::Internal,
+                "unused",
+            ))
+        }
+        fn roots(&self, _: &Ctx) -> Vec<PathBuf> {
+            self.0.clone()
+        }
+    }
+    let _ = Registry::new;
+    let home = PathBuf::from("/home/h");
+    let data = PathBuf::from("/home/h/.pacer");
+    assert!(acceptable_root(Path::new("/home/h/work"), &home, &data));
+    for bad in [
+        "/",
+        "/home",
+        "/home/h",
+        "/home/h/.pacer",
+        "rel/dir",
+        "/home/h/../etc",
+        "",
+    ] {
+        assert!(!acceptable_root(Path::new(bad), &home, &data), "{bad}");
+    }
+    // An ancestor of a data home outside the home folder is refused as well.
+    assert!(!acceptable_root(
+        Path::new("/var/data"),
+        &home,
+        Path::new("/var/data/pacer")
+    ));
+    let ctx = Ctx::with(home.clone(), data, HashMap::new(), 0.0);
+    let roots = trusted_roots(
+        &ctx,
+        &Accounts(vec![
+            "/home/h/work-claude".into(),
+            "/".into(),
+            "/home".into(),
+            "/home/h".into(),
+            "/home/h/x/../y".into(),
+        ]),
+    );
+    assert!(roots.contains(&PathBuf::from("/home/h/work-claude")));
+    assert!(roots.contains(&PathBuf::from("/home/h/.claude")));
+    for bad in ["/", "/home", "/home/h", "/home/h/y"] {
+        assert!(!roots.contains(&PathBuf::from(bad)), "{bad}: {roots:?}");
+    }
+}
+
+#[test]
+fn the_engine_guard_refuses_the_real_data_home_so_native_ops_cannot_be_switched_on_by_accident() {
+    use pacer_install::guard::RealInstall;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    let folder = home.join(".claude");
+    fs::create_dir_all(&folder).expect("mkdir");
+    fs::write(folder.join("settings.json"), USER_SETTINGS).expect("write");
+    let real = RealInstall::at(&home);
+    let pacer_home = real.pacer_home.clone();
+    fs::create_dir_all(&pacer_home).expect("mkdir");
+    let fs_ = Fs::new(
+        Guard::new(real, false),
+        pacer_home.clone(),
+        vec![folder.clone()],
+    );
+    let mut eng = Engine::new(fs_, Box::new(NoCommands));
+    eng.lock_wait = Duration::from_millis(100);
+    let env = PlanEnv {
+        now: NOW,
+        pacer_argv: vec!["pacer".into()],
+        mcp: Some(false),
+        folder: Some(folder.to_string_lossy().into_owned()),
+        planner_key: "claude-code".into(),
+        mode: Mode::Connect,
+        ..PlanEnv::default()
+    };
+    let preview = eng.preview(&ReferencePlanner, &env).expect("preview");
+    let err = eng
+        .connect(&ReferencePlanner, env, true, Some(&preview.revision))
+        .expect_err("refused");
+    assert_eq!(
+        err.code,
+        pacer_foundation::api::Code::CapabilityDenied,
+        "{}",
+        err.message
+    );
+    assert!(
+        err.message.contains("real pacer install"),
+        "{}",
+        err.message
+    );
+    assert_eq!(
+        fs::read_to_string(folder.join("settings.json")).expect("read"),
+        USER_SETTINGS
+    );
+    assert!(!pacer_home.join("install-manifest.json").exists());
+    // Recovery cannot write the data home either: S4.5 must decide how the service may.
+    assert!(eng.startup(NOW).is_err() || !pacer_home.join("undo").exists());
+}
+
+#[test]
+fn only_the_installed_command_or_the_app_bundle_may_be_the_hook_command() {
+    use crate::ops::installed_identity;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).expect("mkdir");
+    fs::write(bin.join("pacer"), "x").expect("write");
+    assert!(
+        installed_identity(&bin.join("pacer"), &home),
+        "the installed command"
+    );
+    assert!(installed_identity(
+        Path::new("/Applications/pacer.app/Contents/Resources/pacer"),
+        &home
+    ));
+    for exe in [
+        "cargo-custom/debug/pacer",
+        "project/target/aarch64-apple-darwin/debug/pacer",
+        "project/target/debug/deps/pacer-1234",
+        "copy/pacer",
+    ] {
+        let path = dir.path().join(exe);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(&path, "x").expect("write");
+        assert!(!installed_identity(&path, &home), "{exe}");
+    }
+    // A copy of the installed command elsewhere is a different file.
+    let copy = dir.path().join("copy/pacer-copy");
+    fs::copy(bin.join("pacer"), &copy).expect("copy");
+    assert!(!installed_identity(&copy, &home));
 }

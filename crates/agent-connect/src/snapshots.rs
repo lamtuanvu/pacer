@@ -243,9 +243,9 @@ pub fn read_copy(
     Ok(Some((text, entry.mode)))
 }
 
-/// Remove snapshots older than the retention window. A directory whose metadata cannot be read
-/// is never deleted for that reason alone (it may be a writer's format this code does not know);
-/// only an abandoned `staging-*` directory goes, once it is itself older than the window.
+/// Remove snapshots older than the retention window by their recorded time. A directory whose
+/// metadata cannot be read (a format this code does not know, or an abandoned `staging-*`) goes
+/// once its own modification time is older than the window, so private copies never outlive it.
 pub fn prune(fs: &Fs, keep: &str, now: i64) {
     let Ok(read) = fs::read_dir(root(fs)) else {
         return;
@@ -267,10 +267,12 @@ pub fn prune(fs: &Fs, keep: &str, now: i64) {
                     .ok()
                     .and_then(|t| t.elapsed().ok())
                     .is_some_and(|age| age.as_secs() as i64 > UNDO_RETENTION_S);
-                if name.starts_with("staging-") && stale {
+                if stale {
                     let _ = fs::remove_dir_all(entry.path());
                 } else {
-                    eprintln!("pacer: undo snapshot {name} has unreadable metadata; kept");
+                    eprintln!(
+                        "pacer: undo snapshot {name} has unreadable metadata; kept until it is older than the retention window"
+                    );
                 }
             }
         }

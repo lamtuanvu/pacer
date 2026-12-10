@@ -23,9 +23,6 @@ pub mod render;
 pub mod snapshots;
 pub mod undo;
 
-#[cfg(any(test, feature = "test-seams"))]
-pub mod reference;
-
 #[cfg(test)]
 mod tests;
 

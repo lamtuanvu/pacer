@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 use crate::{
-    handback::{default_label, registration_file},
+    handback::registration_file,
     owner::{Owner, write_owner},
     render::{ServiceDef, render_plist, render_unit},
     service_manager::{JobState, ServiceError},
@@ -87,7 +87,7 @@ fn yes() -> Args {
 
 fn register(w: &World, manager: &Manager) -> PathBuf {
     let def = ServiceDef {
-        label: "com.pacer.test.un".into(),
+        label: w.roots.service_label.clone(),
         argv: vec!["/x/pacer".into(), "serve".into()],
         env: BTreeMap::new(),
         log: w.roots.logs_dir().join("serve.log").display().to_string(),
@@ -166,7 +166,7 @@ fn it_removes_what_was_recorded_restores_agent_files_and_keeps_the_rest() {
     assert!(!i.service.exists(), "the registration is gone");
     assert_eq!(
         *manager.calls.lock().unwrap(),
-        vec!["bootout com.pacer.test.un"]
+        vec!["bootout com.pacer.test.kit"]
     );
     assert_eq!(
         fs::read_to_string(&i.zshrc).unwrap(),
@@ -319,7 +319,7 @@ fn a_non_interactive_run_needs_yes() {
 fn a_service_file_without_the_marker_is_refused_and_kept() {
     let w = world();
     let manager = Manager::default();
-    let file = registration_file(&w.roots, default_label());
+    let file = registration_file(&w.roots, &w.roots.service_label.clone());
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "somebody else's job").unwrap();
     let out = run(&w, &Work(vec![]), &manager, yes(), false);

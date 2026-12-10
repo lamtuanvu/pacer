@@ -7,6 +7,7 @@
  * `HOME` and `PACER_HOME` are both that home, and a home that is the real install is refused first.
  * Requests are sent one at a time because the transport runs concurrent requests concurrently.
  */
+import { transitionalCoreArgv } from "./ts-core";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -133,5 +134,5 @@ export async function callOp(options: OpClientOptions, op: string, params: unkno
  * the TypeScript core.
  */
 export function transitionalCoreEnv(checkout: string): Record<string, string | undefined> {
-  return { PACER_CORE: undefined, PACER_CORE_ARGV: JSON.stringify([process.execPath, join(checkout, "src/cli.ts")]) };
+  return { PACER_CORE: undefined, PACER_CORE_ARGV: JSON.stringify(transitionalCoreArgv(checkout, "This operation")) };
 }

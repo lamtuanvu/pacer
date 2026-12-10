@@ -244,7 +244,7 @@ mod with_the_fake_manager {
 
     fn registration(w: &World, exe: &Path) -> PathBuf {
         let def = ServiceDef {
-            label: "com.pacer.test.hb".into(),
+            label: w.roots.service_label.clone(),
             argv: vec![exe.display().to_string(), "serve".into()],
             env: BTreeMap::from([(
                 "PACER_HOME".into(),
@@ -271,7 +271,7 @@ mod with_the_fake_manager {
         let root = w.dir.path().join("svc");
         let fake = Fake::new(w.guard.clone(), root.clone());
         let file = registration(&w, &w.roots.app_cli());
-        fake.bootstrap("com.pacer.test.hb", &file).unwrap();
+        fake.bootstrap(&w.roots.service_label, &file).unwrap();
         let service = ServiceReregister {
             roots: &w.roots,
             guard: &w.guard,
@@ -291,7 +291,7 @@ mod with_the_fake_manager {
             def.argv,
             vec![w.roots.cli.display().to_string(), "serve".to_owned()]
         );
-        assert_eq!(def.label, "com.pacer.test.hb");
+        assert_eq!(def.label, w.roots.service_label);
         let events = Fake::events(&root);
         assert_eq!(
             events
@@ -305,7 +305,7 @@ mod with_the_fake_manager {
             events.iter().any(|e| e.starts_with("bootout ")),
             "{events:?}"
         );
-        assert!(fake.state("com.pacer.test.hb").unwrap().running);
+        assert!(fake.state(&w.roots.service_label).unwrap().running);
     }
 
     #[test]
@@ -316,7 +316,7 @@ mod with_the_fake_manager {
         let root = w.dir.path().join("svc");
         let fake = Fake::new(w.guard.clone(), root.clone());
         let file = registration(&w, &w.roots.app_cli());
-        fake.bootstrap("com.pacer.test.hb", &file).unwrap();
+        fake.bootstrap(&w.roots.service_label, &file).unwrap();
         let before = fs::read_to_string(&file).unwrap();
         Fake::fail_next(&root, "bootstrap").unwrap();
         let service = ServiceReregister {
@@ -330,7 +330,7 @@ mod with_the_fake_manager {
         assert_eq!(out.code, 1, "{out:?}");
         assert_eq!(fs::read_to_string(&file).unwrap(), before);
         assert!(
-            fake.state("com.pacer.test.hb").unwrap().running,
+            fake.state(&w.roots.service_label).unwrap().running,
             "the old job runs again"
         );
         assert_eq!(fs::read_link(&w.roots.cli).unwrap(), w.roots.app_cli());
@@ -341,7 +341,7 @@ mod with_the_fake_manager {
     #[test]
     fn a_file_without_the_marker_is_never_overwritten() {
         let w = world();
-        let file = registration_file(&w.roots, default_label());
+        let file = registration_file(&w.roots, &w.roots.service_label.clone());
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, "not ours").unwrap();
         let fake = Fake::new(w.guard.clone(), w.dir.path().join("svc"));

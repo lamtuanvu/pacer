@@ -715,6 +715,15 @@ fn view(identity: &Identity) -> Value {
     Value::Object(out)
 }
 
+/// The machine name when an identity exists, without creating one (`cachedIdentity ?? readMeta`).
+pub fn cached_name(ctx: &Ctx) -> Option<String> {
+    read_meta(ctx)
+        .ok()??
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
 pub fn machine_get(ctx: &Ctx, env: &Env<'_>) -> Result<Value, CoreError> {
     Ok(view(&ensure(ctx, env)?))
 }

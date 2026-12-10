@@ -1,3 +1,4 @@
+import { seedDiscoveryOff } from "./discovery-off";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -127,7 +128,7 @@ async function exec(session: Session, argv: string[], cwd: string, env: Record<s
 }
 function fixtureEnv(r: UpgradeRecord, root: string): Record<string, string | undefined> {
   return { HOME: r.policy.home, PACER_HOME: r.policy.home, PACER_PORT: String(r.policy.port), PACER_BIN: binary(root),
-    PACER_RELEASE_BASE: pathToFileURL(join(root, "feed")).href, PACER_NO_UPDATE_CHECK: "1", PACER_BACKEND: "direct", PATH: process.env.PATH, LANG: "C" };
+    PACER_RELEASE_BASE: pathToFileURL(join(root, "feed")).href, PACER_NO_UPDATE_CHECK: "1", PACER_DISCOVERY: "off", PACER_BACKEND: "direct", PATH: process.env.PATH, LANG: "C" };
 }
 function installedBuild(root: string, r: UpgradeRecord): UpgradeBuild {
   const sha = sha256Hex(readFileSync(binary(root)));
@@ -201,6 +202,7 @@ export async function startUpgradeService(session: Session, build: UpgradeBuild)
   const root = upgradeRoot(session), r = readRecord(root);
   if (r.installed) throw Error("A fixture service is already registered; run live upgrade cleanup first");
   stageUpgradeRuntime(upgradeRuntimeDir(root), r.builds[build].path, r.builds[build].shim);
+  seedDiscoveryOff(r.policy.home);
   writeFileSync(join(r.policy.root, "registrations", `${r.policy.serviceLabel}.plist`), fixturePlist(r.policy, binary(root)), { mode: 0o600 });
   await launchctl(session, r, "bootstrap");
   writeRecord(root, { ...r, installed: true });

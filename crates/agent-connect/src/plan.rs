@@ -21,8 +21,29 @@ pub enum Mode {
     Reconcile,
 }
 
+/// A skill an enabled plugin contributes, as the host hands it to the planner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanSkill {
+    pub plugin: String,
+    pub name: String,
+    pub installed_name: String,
+    pub description: String,
+    pub body: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PlanEnv {
+    /// The environment agent commands start with (the context's, not the process's).
+    pub process_env: BTreeMap<String, String>,
+    /// The user's home, for `~` in a status line command and for default folders.
+    pub home: String,
+    /// The agent CLI the planner runs (`claude`), looked up before planning; `None` when absent
+    /// or when the plan may not run commands.
+    pub binary: Option<String>,
+    /// Plugin skills to install; `None` writes and removes nothing.
+    pub skills: Option<Vec<PlanSkill>>,
+    /// Installed names a plugin holds in place: neither written nor retired.
+    pub skills_keep: Vec<String>,
     pub now: i64,
     pub pacer_argv: Vec<String>,
     pub mcp: Option<bool>,
@@ -110,8 +131,9 @@ pub struct Plan<'a> {
     command_undos: Vec<Vec<String>>,
 }
 
+/// A planner failure: the TypeScript host reports these as `plugin_unavailable`.
 fn fail(message: String) -> CoreError {
-    CoreError::new(Code::Conflict, message)
+    CoreError::new(Code::PluginUnavailable, message)
 }
 
 fn unsafe_file(e: &CoreError) -> bool {
@@ -150,6 +172,53 @@ impl<'a> Plan<'a> {
             pending: Pending::default(),
             command_undos: vec![],
         }
+    }
+
+    /// The regular files directly under `dir` whose name matches `glob` (`*` wildcards), as
+    /// `capability.fs.list` returned them. A missing directory lists nothing; a link or a
+    /// directory that is not a regular one is refused.
+    pub fn list(&self, dir: &str, glob: &str) -> Result<Vec<String>, CoreError> {
+        let path = self.fs.confine(Path::new(dir))?;
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) => return Err(fail(format!("cannot list {dir}: {e}"))),
+        };
+        if !meta.is_dir() {
+            return Err(CoreError::new(
+                Code::CapabilityDenied,
+                "planner discovery requires a regular directory",
+            ));
+        }
+        let mut out = Vec::new();
+        for entry in
+            std::fs::read_dir(&path).map_err(|e| fail(format!("cannot list {dir}: {e}")))?
+        {
+            let entry = entry.map_err(|e| fail(format!("cannot list {dir}: {e}")))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_file = entry.file_type().is_ok_and(|t| t.is_file());
+            if is_file && glob_match(glob, &name) {
+                out.push(entry.path().to_string_lossy().into_owned());
+            }
+            if out.len() > 1000 {
+                return Err(CoreError::new(
+                    Code::TooLarge,
+                    "planner source discovery exceeds limit",
+                ));
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    pub fn pacer_home(&self) -> &Path {
+        self.fs.pacer_home()
+    }
+
+    /// Admit one script outside the agent's folder that the planner has vetted (a status line
+    /// script), for reading and editing in this transaction.
+    pub fn allow_source(&self, path: &str) {
+        self.fs.allow_file(Path::new(path));
     }
 
     fn external(&self, path: &str) -> Result<Option<Image>, CoreError> {
@@ -440,9 +509,13 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// The service's environment plus the account's config variable, as the TS host did.
+    /// The request context's environment with its HOME, plus the account's config variable. The
+    /// process environment is never consulted, so a context built over a temp home stays there.
     fn command_env(&self) -> BTreeMap<String, String> {
-        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut env: BTreeMap<String, String> = self.env.process_env.clone();
+        if !self.env.home.is_empty() {
+            env.insert("HOME".into(), self.env.home.clone());
+        }
         env.extend(self.env.config_env.clone().unwrap_or_default());
         env
     }
@@ -503,7 +576,7 @@ impl<'a> Plan<'a> {
         }
         let result = self.runner.run(argv, &self.command_env());
         self.record_undo(undo);
-        result.map_err(|e| fail(format!("`{}` failed: {e}", shell_command(argv))))
+        result.map_err(fail)
     }
 
     /// Undo commands this plan ran, newest first. Failures become notes.
@@ -537,7 +610,24 @@ impl<'a> Plan<'a> {
 
 /// Runs agent CLIs as child processes with exactly the environment given, each bounded to 30
 /// seconds. Both pipes are drained while waiting, so a chatty child cannot block on a full pipe.
-pub struct ProcessRunner;
+/// Children start in `cwd` (the user's home, as the TypeScript host did).
+#[derive(Default)]
+pub struct ProcessRunner {
+    pub cwd: Option<std::path::PathBuf>,
+}
+
+/// A single-segment glob: `*` matches any run of characters, everything else matches itself.
+pub fn glob_match(glob: &str, name: &str) -> bool {
+    fn go(g: &[char], n: &[char]) -> bool {
+        match g.split_first() {
+            None => n.is_empty(),
+            Some(('*', rest)) => (0..=n.len()).any(|i| go(rest, &n[i..])),
+            Some((c, rest)) => n.first() == Some(c) && go(rest, &n[1..]),
+        }
+    }
+    let (g, n): (Vec<char>, Vec<char>) = (glob.chars().collect(), name.chars().collect());
+    go(&g, &n)
+}
 
 impl CommandRunner for ProcessRunner {
     fn run(&self, argv: &[String], env: &BTreeMap<String, String>) -> Result<CmdResult, String> {
@@ -554,7 +644,11 @@ impl CommandRunner for ProcessRunner {
             })
         }
         let (program, args) = argv.split_first().ok_or("empty command")?;
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        if let Some(cwd) = &self.cwd {
+            command.current_dir(cwd);
+        }
+        let mut child = command
             .args(args)
             .env_clear()
             .envs(env)
