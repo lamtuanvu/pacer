@@ -1584,6 +1584,7 @@ version = "0.2.3"
 dependencies = [
  "flate2",
  "jiff",
+ "pacer-agents",
  "pacer-exec",
  "pacer-foundation",
  "pacer-install",
@@ -2264,14 +2265,20 @@ dependencies = [
 name = "pacer-runner"
 version = "0.0.0"
 dependencies = [
+ "nix 0.31.3",
  "pacer-admission",
+ "pacer-agents",
  "pacer-config",
  "pacer-engine",
+ "pacer-exec",
  "pacer-foundation",
+ "pacer-hooks",
  "pacer-lifecycle",
+ "pacer-repos",
  "pacer-routing",
  "pacer-store",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -2328,6 +2335,7 @@ dependencies = [
  "pacer-discovery-ops",
  "pacer-dispatch-ops",
  "pacer-engine",
+ "pacer-exec",
  "pacer-foundation",
  "pacer-hooks",
  "pacer-install",

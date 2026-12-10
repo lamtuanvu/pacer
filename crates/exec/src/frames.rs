@@ -2,7 +2,7 @@
 //!
 //! Service to wrapper: `hello{from_seq}` (first; the wrapper replays the
 //! journal from there, then streams), `send{msg}` (written to the agent and
-//! journaled), `stop{grace_ms}`. Wrapper to service: `line` (a journal line),
+//! journaled), `stop{grace_ms}`, `close` (end the agent's input). Wrapper to service: `line` (a journal line),
 //! `live` (replay done), `exit`, `error`.
 
 use crate::driver::JournalLine;
@@ -20,6 +20,9 @@ pub enum ToWrapper {
     Hello { from_seq: u64 },
     Send { msg: Value },
     Stop { grace_ms: u64 },
+    /// End the agent's input (the done rule, R3-B2): the driver's `close`, then the wrapper
+    /// drops the agent's stdin, so a CLI that waits for end-of-input finishes and exits.
+    Close,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

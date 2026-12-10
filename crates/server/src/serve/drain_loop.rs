@@ -129,6 +129,22 @@ impl Launcher for SeamLauncher {
     }
 }
 
+/// The production launcher: the attempt runner over this service's own executable. A
+/// `test-seams` build with `<pacer home>/.test-launch-record` present records launches instead.
+pub(super) fn launcher_for(ctx: &Ctx, host: Arc<dyn DrainHost>) -> Arc<dyn Launcher> {
+    #[cfg(feature = "test-seams")]
+    if ctx.pacer_home.join(".test-launch-record").exists() {
+        return Arc::new(SeamLauncher);
+    }
+    let exe = std::env::current_exe().unwrap_or_else(|_| "pacer".into());
+    Arc::new(pacer_runner::attempt::AttemptRunner::new(
+        ctx.pacer_home.clone(),
+        pacer_runner::attempt::AttemptConfig { exe },
+        host,
+        pacer_exec::login_env::LoginEnv::new(),
+    ))
+}
+
 /// The loop: one tick is one pass of the drain.
 pub(super) struct DrainLoop {
     drain: Drain,
@@ -136,9 +152,13 @@ pub(super) struct DrainLoop {
 }
 
 impl DrainLoop {
-    pub(super) fn new(parts: StatusParts, launcher: Arc<dyn Launcher>) -> Self {
+    pub(super) fn new(
+        parts: StatusParts,
+        launcher: impl FnOnce(Arc<dyn DrainHost>) -> Arc<dyn Launcher>,
+    ) -> Self {
         let ctx = parts.ctx.clone();
         let host = Arc::new(ServeHost::new(parts));
+        let launcher = launcher(host.clone());
         Self {
             drain: Drain::new(ctx.pacer_home.clone(), host, launcher),
             ctx,

@@ -16,7 +16,17 @@ pacer-config = { path = "../config" }
 pacer-admission = { path = "../admission" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-routing = { path = "../routing" }
+pacer-exec = { path = "../exec" }
+pacer-agents = { path = "../agents" }
+pacer-repos = { path = "../repos" }
+pacer-hooks = { path = "../hooks" }
+serde.workspace = true
+nix = { version = "0.31", features = ["signal", "process"] }
+
 rusqlite = { version = "0.41", features = ["bundled"] }
+
+[features]
+test-seams = ["pacer-exec/test-seams"]
 
 [dev-dependencies]
 tempfile = "3"

@@ -1389,11 +1389,11 @@ pub async fn run_serve(
         .iter()
         .map(|r| r.clone() as Arc<dyn pacer_runtime::Loop>)
         .collect();
-    #[cfg(feature = "test-seams")]
     if core_off {
+        let launch_ctx = ctx.clone();
         service_loops.push(Arc::new(drain_loop::DrainLoop::new(
             status_parts.clone(),
-            Arc::new(drain_loop::SeamLauncher),
+            move |host| drain_loop::launcher_for(&launch_ctx, host),
         )));
     }
     let loops = loops::start(&ctx, core_off, service_loops, Some(status_parts));
