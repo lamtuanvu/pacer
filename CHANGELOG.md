@@ -29,6 +29,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - Plugins: a plugin whose tool `inputSchema` nests deeper than 100 levels is refused when its manifest is read ("inputSchema is nested at most 100 levels deep"), instead of crashing the check or breaking the plugin tool list for every plugin.
 - Plugins: a plugin folder whose manifest can't be checked (one nested too deep for the check, say) is listed as refused with the reason, and the plugin folders after it are still found.
 - Plugin tools: one of the four shared tool-call slots is kept for a plugin with no call running, so two plugins whose calls hang no longer hold up a third plugin's tools until they time out.
+- Plugins: a link in the plugins folder that points nowhere is still skipped, but one that cannot be followed for another reason (no permission, a loop, a disk error) is listed as refused with "plugin folder cannot be read: <code>" instead of disappearing without a reason.
 
 
 ## [0.25.0] - 2026-12-10

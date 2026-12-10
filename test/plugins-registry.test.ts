@@ -1,6 +1,6 @@
 // test/plugins-registry.test.ts
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { installFixture } from "../conformance/install";
@@ -110,6 +110,24 @@ test("a dangling symlink in the plugins folder is skipped and does not hide the 
   const byId = Object.fromEntries(registry().list(ctx).map(p => [p.id, p]));
   expect(byId["fx-aa-dangling"]).toBeUndefined();
   expect(byId["fx-good"]).toMatchObject({ state: "needs_grant" });
+});
+
+test("a plugin folder link that can't be resolved for another reason is listed as refused with the code", () => {
+  const ctx = home(), plugins = join(ctx.pacerHome, "plugins");
+  // A link to itself: stat fails with ELOOP, not ENOENT.
+  symlinkSync(join(plugins, "fx-aa-loop"), join(plugins, "fx-aa-loop"));
+  // A link into a folder nobody may enter: stat fails with EACCES.
+  const locked = join(ctx.pacerHome, "locked");
+  mkdirSync(join(locked, "fx-aa-locked"), { recursive: true });
+  symlinkSync(join(locked, "fx-aa-locked"), join(plugins, "fx-aa-locked"));
+  chmodSync(locked, 0o000);
+  installFixture("good", plugins);
+  try {
+    const byId = Object.fromEntries(registry().list(ctx).map(p => [p.id, p]));
+    expect(byId["fx-aa-loop"]).toMatchObject({ state: "refused", error: "plugin folder cannot be read: ELOOP" });
+    if (process.getuid?.() !== 0) expect(byId["fx-aa-locked"]).toMatchObject({ state: "refused", error: "plugin folder cannot be read: EACCES" });
+    expect(byId["fx-good"]).toMatchObject({ state: "needs_grant" });
+  } finally { chmodSync(locked, 0o700); }
 });
 
 test("discovery lists installed plugins with their static states", async () => {
