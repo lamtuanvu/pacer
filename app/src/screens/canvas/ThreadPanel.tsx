@@ -59,6 +59,7 @@ function OpenThread(props: ThreadProps & { thread: Numbered }) {
   const settle = () => void run("state", () => c.store.setThreadState(t, resolved ? "open" : "resolved"), () => c.say(`Comment ${t.n} ${resolved ? "reopened" : "resolved"}`));
   return <article ref={ref} className="cv-thread" aria-label={`Comment ${t.n}`}>
     {c.changed(t) && <p className="cv-changed"><strong>Element changed.</strong> The element is gone, so the pin sits at its saved position.</p>}
+    {c.retexted(t) && <p className="cv-retexted">{t.addressedRevision || t.state !== "open" ? <><strong>Changed as requested.</strong> The pin stays on the element.</> : <><strong>Its text changed.</strong> The pin stays on the element.</>}</p>}
     {t.comments.map(m => <div key={m.id} className="cv-message">
       <span className="cv-message__by">{m.author !== "human" && <AgentMark agent={agentOf(m.author, c.authorOf)} size={16} labelled={false} />}<strong>{agentName(m.author, c.authorOf)}</strong><span className="cv-cap">{clock(m.at, c.now / 1000)}</span></span>
       <p className="cv-message__text">{m.text}</p>

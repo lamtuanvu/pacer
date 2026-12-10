@@ -15,6 +15,10 @@ export interface AcceptPoint {
   rect?: { x: number; y: number; w: number; h: number };
   /** The element's tag, a second way to find it when its selector no longer matches. */
   tag?: string;
+  /** The element's role when it has one: a control rebuilt with another tag is still found by it. */
+  role?: string;
+  /** What to call the element for a person, such as `button "Sign up"` or `textbox in label "Email"`; never compared. */
+  label?: string;
 }
 export interface AcceptFile { v: 1; board: string; hash: string; viewport: { w: number; h: number }; theme: "light" | "dark"; points: AcceptPoint[] }
 

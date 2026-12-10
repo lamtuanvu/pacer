@@ -159,6 +159,8 @@ export interface PlacedPin { threads: Numbered[]; left: number; top: number; cha
 const lookedFor = (t: Thread): boolean => !!(t.anchor.selector || t.anchor.text);
 /** The element a thread pointed at is gone, and the board was asked. */
 export const elementChanged = (t: Thread, g: FrameGeometry): boolean => lookedFor(t) && g.at[t.id]?.found === "point";
+/** The element is where it was, with other text: what an addressed comment asked for, or a change since. */
+export const textChanged = (t: Thread, g: FrameGeometry): boolean => lookedFor(t) && g.at[t.id]?.found === "retext";
 
 /**
  * Pins of one board, in screen pixels from its box's corner: the pin's tip (its lower left) is the anchor point. Pins

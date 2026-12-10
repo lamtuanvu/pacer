@@ -52,7 +52,7 @@ test('old snapshots show unknown policy instead of implying a failure mode',()=>
 
 for(const mode of ['open','closed'] as const) test(`web setup, Dispatch home and banner expose ${mode} policy metadata with count available`,()=>{
  const policy={mode,plugins:2},words=mode==='open'?'policy: open':'policy: closed (2 plugins)';
- const caption=mode==='open'?'policy: open · 2 enabled plugins · a failing plugin is ignored':'policy: closed (2 plugins) · a failing plugin blocks the action';
+ const caption=mode==='open'?'policy: open · 2 policy plugins · a failing one is ignored':'policy: closed (2 plugins) · a failing plugin blocks the action';
  const checklist={checkedAt:1,complete:true,ready:false,policy,items:[{id:'first',title:'First delegation',status:'pending' as const,required:false}]};
  const api=createApi(),query={repo:null,scope:null};
  const setup=renderToString(<TaskContext.Provider value={{api,state:initialState()}}><SetupView checklist={checklist} query={query}/></TaskContext.Provider>);
@@ -73,7 +73,7 @@ for(const [state,setup] of Object.entries(SETUP_STATES)) for(const mode of ['ope
   const snapshot=label==='working'?{...structuredClone(uiSnapshot),policy} as ClientSnapshot:{...emptySnapshot(),policy};
   const html=renderToString(<SetupContext.Provider value={{checklist,refresh(){},setRunning(){}}}><DispatchView snapshot={snapshot} query={{repo:null,scope:'repo:github.com/acme/api'}} now={100} runner={runner} {...extra}/></SetupContext.Provider>);
   expect(html).not.toContain('<h1>');
-  expect(html).toContain(`<span class="pc-dispatch__policy muted">${mode==='open'?'policy: open · 2 enabled plugins · a failing plugin is ignored':'policy: closed (2 plugins) · a failing plugin blocks the action'}</span>`);
+  expect(html).toContain(`<span class="pc-dispatch__policy muted">${mode==='open'?'policy: open · 2 policy plugins · a failing one is ignored':'policy: closed (2 plugins) · a failing plugin blocks the action'}</span>`);
   expect(html.match(/policy:/g)).toHaveLength(1);
  }
 });

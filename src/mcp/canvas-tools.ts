@@ -74,6 +74,13 @@ export function registerCanvasTools(server: McpServer, run: CanvasRun): void {
       section: z.string().max(128).nullable().optional(), viewport: z.enum(["phone", "tablet", "desktop"]).nullable().optional(),
       status: z.enum(["draft", "ready", "approved"]).optional(), variant_of: z.string().min(1).nullable().optional(),
     }, p => ({ op: "canvas.board.set", params: { ...p } }));
+  tool("canvas_board_add", "Add a board for an HTML file you already wrote in the project folder (file is relative to that folder), instead of editing canvas.json. title is required; status is draft (the default) or ready; viewport, section and variant_of (the board it is a variant of) are optional. Without x, y, w and h the board is sized for its viewport and placed next to the board it is a variant of, else on a new row. expect_rev is the project's rev from canvas_get; a stale revision returns conflict, and so does a board id already in use. ready is refused with conflict while a block finding is open, and the board stays a draft. Returns the project state.",
+    {
+      id, board: z.string().min(1), file: z.string().min(1), expect_rev: z.number().int().min(0), title: z.string().min(1).max(256),
+      status: z.enum(["draft", "ready"]).optional(), viewport: z.enum(["phone", "tablet", "desktop"]).optional(),
+      section: z.string().max(128).optional(), variant_of: z.string().min(1).optional(),
+      x: COORD.optional(), y: COORD.optional(), w: SIZE.optional(), h: SIZE.optional(),
+    }, p => ({ op: "canvas.board.add", params: { ...p } }));
   tool("canvas_board_screenshot", "Look at a board: pacer shows it in a headless Chrome, Chromium, Edge or Brave with no network and returns { path, width, height } of a PNG to read. Give width and height together, in pixels, for another size than the board's own; theme is light unless you say dark. view defaults to your own changed copy, else base. Takes up to 20 seconds and needs a running pacer service. no_renderer means no such browser is installed or it does not start; other failures are timeout and screenshot_failed.",
     { id, board: z.string().min(1), view: z.string().min(1).optional(), width: z.number().int().min(1).max(4096).optional(), height: z.number().int().min(1).max(8192).optional(), theme: z.enum(["light", "dark"]).optional() },
     p => {

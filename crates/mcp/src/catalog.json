@@ -37,6 +37,89 @@
       }
     },
     {
+      "name": "canvas_board_add",
+      "description": "Add a board for an HTML file you already wrote in the project folder (file is relative to that folder), instead of editing canvas.json. title is required; status is draft (the default) or ready; viewport, section and variant_of (the board it is a variant of) are optional. Without x, y, w and h the board is sized for its viewport and placed next to the board it is a variant of, else on a new row. expect_rev is the project's rev from canvas_get; a stale revision returns conflict, and so does a board id already in use. ready is refused with conflict while a block finding is open, and the board stays a draft. Returns the project state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "board": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expect_rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "ready"
+            ]
+          },
+          "viewport": {
+            "type": "string",
+            "enum": [
+              "phone",
+              "tablet",
+              "desktop"
+            ]
+          },
+          "section": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "variant_of": {
+            "type": "string",
+            "minLength": 1
+          },
+          "x": {
+            "type": "number",
+            "minimum": -10000000,
+            "maximum": 10000000
+          },
+          "y": {
+            "type": "number",
+            "minimum": -10000000,
+            "maximum": 10000000
+          },
+          "w": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "h": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 10000000
+          }
+        },
+        "required": [
+          "id",
+          "board",
+          "file",
+          "expect_rev",
+          "title"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "canvas_board_screenshot",
       "description": "Look at a board: pacer shows it in a headless Chrome, Chromium, Edge or Brave with no network and returns { path, width, height } of a PNG to read. Give width and height together, in pixels, for another size than the board's own; theme is light unless you say dark. view defaults to your own changed copy, else base. Takes up to 20 seconds and needs a running pacer service. no_renderer means no such browser is installed or it does not start; other failures are timeout and screenshot_failed.",
       "inputSchema": {
@@ -1692,6 +1775,89 @@
         },
         "required": [
           "id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_board_add",
+      "description": "Add a board for an HTML file you already wrote in the project folder (file is relative to that folder), instead of editing canvas.json. title is required; status is draft (the default) or ready; viewport, section and variant_of (the board it is a variant of) are optional. Without x, y, w and h the board is sized for its viewport and placed next to the board it is a variant of, else on a new row. expect_rev is the project's rev from canvas_get; a stale revision returns conflict, and so does a board id already in use. ready is refused with conflict while a block finding is open, and the board stays a draft. Returns the project state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "board": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expect_rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "ready"
+            ]
+          },
+          "viewport": {
+            "type": "string",
+            "enum": [
+              "phone",
+              "tablet",
+              "desktop"
+            ]
+          },
+          "section": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "variant_of": {
+            "type": "string",
+            "minLength": 1
+          },
+          "x": {
+            "type": "number",
+            "minimum": -10000000,
+            "maximum": 10000000
+          },
+          "y": {
+            "type": "number",
+            "minimum": -10000000,
+            "maximum": 10000000
+          },
+          "w": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "h": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 10000000
+          }
+        },
+        "required": [
+          "id",
+          "board",
+          "file",
+          "expect_rev",
+          "title"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }

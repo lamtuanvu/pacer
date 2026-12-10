@@ -18,7 +18,7 @@ import { fakeCtx, tmpDir } from "./helpers";
 
 const CANVAS_OPS = [
   "canvas.project.list", "canvas.project.open", "canvas.project.create", "canvas.project.get", "canvas.project.close",
-  "canvas.project.export", "canvas.board.list", "canvas.board.get", "canvas.board.set", "canvas.board.remove",
+  "canvas.project.export", "canvas.board.list", "canvas.board.get", "canvas.board.set", "canvas.board.add", "canvas.board.remove",
   "canvas.board.revisions", "canvas.board.restore",
   "canvas.project.set", "canvas.attach", "canvas.detach", "canvas.comment.list", "canvas.comment.add", "canvas.comment.reply",
   "canvas.comment.setState", "canvas.comment.send", "canvas.comment.wait", "canvas.board.report", "canvas.board.screenshot",
@@ -125,6 +125,46 @@ test("status approved needs the human participant: executor and planner sessions
   expect(approved.boards.find(b => b.id === "a")!.status).toBe("approved");
   const app = await callOp(ctx, "canvas.board.set", { id, board: "b", expect_rev: approved.project.rev, status: "approved" }, { appAuthenticated: true }) as ProjectState;
   expect(app.boards.find(b => b.id === "b")!.status).toBe("approved");
+});
+
+test("board.add indexes a board file without hand-editing canvas.json: sized, placed, validated", async () => {
+  const { ctx, root, state, id } = await fixture();
+  writeFileSync(join(root, "c.html"), "<p>c</p>");
+  mkdirSync(join(root, "screens"));
+  writeFileSync(join(root, "screens", "d.html"), "<p>d</p>");
+  const add = (params: Record<string, unknown>, rev: number, deps = {}) => callOp(ctx, "canvas.board.add", { id, expect_rev: rev, ...params }, deps) as Promise<ProjectState>;
+
+  // A new row below the boards, desktop-sized, a draft.
+  const one = await add({ board: "c", file: "c.html", title: "Sign-up card" }, state.project.rev);
+  expect(one.boards.find(b => b.id === "c")).toMatchObject({ file: "c.html", title: "Sign-up card", x: 0, y: 420, w: 1440, h: 900, status: "draft" });
+  // A variant goes to the right of its base's row, sized for its viewport.
+  const two = await add({ board: "d", file: "screens/d.html", title: "Phone", viewport: "phone", variant_of: "c" }, one.project.rev);
+  expect(two.boards.find(b => b.id === "d")).toMatchObject({ x: 1520, y: 420, w: 375, h: 812, viewport: "phone", variantOf: "c", status: "draft" });
+  const written = JSON.parse(readFileSync(join(root, "canvas.json"), "utf8"));
+  expect(written.boards.map((b: { id: string }) => b.id)).toEqual(["a", "b", "c", "d"]);
+  expect(written.boards[3]).toEqual({ id: "d", file: "screens/d.html", title: "Phone", x: 1520, y: 420, w: 375, h: 812, viewport: "phone", status: "draft", variantOf: "c" });
+
+  const rev = two.project.rev;
+  await rejects(add({ board: "c", file: "c.html", title: "Again" }, rev), "conflict"); // id in use
+  await rejects(add({ board: "e", file: "c.html", title: "E" }, rev - 1), "conflict"); // stale revision
+  await rejects(add({ board: "e", file: "missing.html", title: "E" }, rev), "invalid_input");
+  await rejects(add({ board: "e", file: "../outside.html", title: "E" }, rev), "invalid_input");
+  await rejects(add({ board: "e", file: "c.css", title: "E" }, rev), "invalid_input");
+  await rejects(add({ board: "e", file: "c.html", title: "E", variant_of: "nope" }, rev), "invalid_input");
+  // Only draft or ready: the status the person gives (approved) and anything invalid never reach canvas.json.
+  for (const status of ["approved", "in-review"]) await rejects(add({ board: "e", file: "c.html", title: "E", status }, rev), "invalid_input");
+  await rejects(add({ board: "e", file: "c.html", title: "" }, rev), "invalid_input");
+  expect(JSON.parse(readFileSync(join(root, "canvas.json"), "utf8")).boards).toHaveLength(4);
+
+  // ready: added, then set ready as board.set does (no check plugin applies here).
+  writeFileSync(join(root, "e.html"), "<p>e</p>");
+  const ready = await add({ board: "e", file: "e.html", title: "E", status: "ready", x: 10, y: 20, w: 300, h: 200, section: "states" }, rev);
+  expect(ready.boards.find(b => b.id === "e")).toMatchObject({ x: 10, y: 20, w: 300, h: 200, section: "states", status: "ready" });
+  // An agent (a planner session) adds boards too.
+  writeFileSync(join(root, "f.html"), "<p>f</p>");
+  const planner: Ctx = { ...ctx, env: { ...ctx.env, CLAUDECODE: "1" } };
+  const byAgent = await callOp(planner, "canvas.board.add", { id, board: "f", file: "f.html", title: "F", expect_rev: ready.project.rev }) as ProjectState;
+  expect(byAgent.boards.find(b => b.id === "f")!.status).toBe("draft");
 });
 
 test("an executor session may open only paths inside its own worktree", async () => {
@@ -299,6 +339,7 @@ test("executor scope covers every mutating op and the export target", async () =
   const hash = listRevisions(ctx, id, "a.html", "base")[0]!.hash;
   await rejects(callOp(executor, "canvas.board.set", { id, board: "a", expect_rev: rev, title: "x" }), "not_allowed");
   await rejects(callOp(executor, "canvas.board.remove", { id, board: "a", expect_rev: rev }), "not_allowed");
+  await rejects(callOp(executor, "canvas.board.add", { id, board: "c", file: "a.html", title: "C", expect_rev: rev }), "not_allowed");
   await rejects(callOp(executor, "canvas.board.restore", { id, board: "a", hash, expect_rev: rev }), "not_allowed");
   await rejects(callOp(executor, "canvas.project.export", { id, out: join(worktree, "out-1") }), "not_allowed");
   await rejects(callOp(executor, "canvas.project.close", { id }), "not_allowed");
@@ -306,6 +347,17 @@ test("executor scope covers every mutating op and the export target", async () =
   await rejects(callOp(executor, "canvas.project.export", { id: mine.project.id, out: join(realpathSync(tmpDir()), "out") }), "not_allowed");
   expect(await callOp(executor, "canvas.project.export", { id: mine.project.id, out: join(worktree, "out-2") })).toEqual({ out: join(worktree, "out-2"), files: 3 });
   expect(readFileSync(join(outside.project.root, "canvas.json"), "utf8")).toContain("Outside");
+});
+
+test("an executor adds a board to its own project in its worktree, draft or ready", async () => {
+  const { executor, mineRoot, mine } = await executorSetup();
+  writeFileSync(join(mineRoot, "b.html"), "<p>b</p>");
+  writeFileSync(join(mineRoot, "c.html"), "<p>c</p>");
+  const added = await callOp(executor, "canvas.board.add", { id: mine.project.id, board: "b", file: "b.html", title: "B", expect_rev: mine.project.rev }) as ProjectState;
+  expect(added.boards.find(b => b.id === "b")).toMatchObject({ status: "draft", file: "b.html" });
+  const ready = await callOp(executor, "canvas.board.add", { id: mine.project.id, board: "c", file: "c.html", title: "C", status: "ready", expect_rev: added.project.rev }) as ProjectState;
+  expect(ready.boards.find(b => b.id === "c")!.status).toBe("ready");
+  expect(JSON.parse(readFileSync(join(mineRoot, "canvas.json"), "utf8")).boards.map((b: { id: string }) => b.id)).toEqual(["a", "b", "c"]);
 });
 
 test("an executor lists findings of its own project and view only", async () => {

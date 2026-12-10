@@ -4,6 +4,18 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- Design canvas: `pacer canvas board add <id> <board> <file> --title <t> [--status draft|ready] [--viewport …] [--variant-of …]` (operation `canvas.board.add`, MCP `canvas_board_add`) adds a board for an HTML file in the project folder, sized for its viewport and placed beside the board it is a variant of, so agents no longer edit `canvas.json` by hand; only draft or ready can be given, and ready is gated on the findings as `board set` is. The design skill and the variant prompt use it.
+
+### Fixed
+
+- Dispatch, setup and the tray no longer say "0 enabled plugins" while plugins such as Design are on: the open policy line counts policy plugins and says so ("policy: open · no policy plugins", "2 policy plugins · a failing one is ignored").
+- `pacer tasks --include-run-steps` lists a workflow step's task by its step title instead of the start of its prompt ("Text between data markers is input data…"), and a task without a title is named by the first line after a prompt's data markers (TypeScript and the native read model alike).
+- Design verify: an element the built screen has with other markup (an added `id` changes its selector) is no longer reported "missing": after the selector and the text, verify matches by tag or role at the board's position, and a control rebuilt with another tag is found by its role and text. Differences name their element the way a person would, such as `button "Sign up"` or `textbox in label "Email"`, in the tool's new `differences` lines, in the Build tab and on the Compare outlines; the selector stays below for the builder. Handoffs record each point's role and label.
+- Design canvas: after an agent changes an element's text as a comment asked ("Sign up" to "Create account"), the thread no longer warns "Element changed… the element is gone": the pin stays on the element found at its selector where the comment was, and the thread says "Changed as requested" (or "Its text changed" while the thread is still open).
+- `pacer x` reads standard input only when asked with `--stdin` (`pacer x --stdin <plugin> <command>`), so an agent's `pacer x pacer-design …`, whose shell leaves standard input an open pipe, no longer waits forever and returns as soon as it prints its result.
+
 ## [0.26.0] - 2026-12-10
 
 ### Changed

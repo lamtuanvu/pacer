@@ -54,6 +54,8 @@ function DiffRow({ d, picked, onPick }: { d: Diff; picked: boolean; onPick: () =
         <span className="cv-mono">{d.property}</span>
         {picked && <span className="cv-on"><Glyph d={EYE} />Highlighted on the board</span>}
       </span>
+      {/* The element by name (`button "Sign up"`); its selector stays below, for whoever builds it. */}
+      {d.name !== d.selector && <span className="cv-strong cv-diff__name">{d.name}</span>}
       <span className="cv-diff__pair"><span className="cv-label">Expected</span><code className="cv-mono cv-strong">{d.expected}</code></span>
       <span className="cv-diff__pair"><span className="cv-label">Actual</span><code className="cv-mono cv-strong">{d.actual}</code></span>
       <code className="cv-mono cv-finding__selector">{d.selector}</code>

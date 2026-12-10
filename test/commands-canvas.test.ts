@@ -11,7 +11,7 @@ import type { Ctx } from "../src/types";
 import { fakeCtx, tmpDir } from "./helpers";
 import { createTask, updateTask } from "../src/tasks/store";
 
-const USAGE_TEXT = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved [--override-findings]] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | findings <id> [--board <b>] [--view <view>] [--severity block|warn|info] | check <id> [--board <b>] [--view <view>] | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>] | set <id> [--send-mode batch|immediate] [--forget-check-kinds] | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | build <id> <board>... [--workflow <id>] | kinds | enable <kind> [--yes] | disable <kind> | start <kind> --brief <text> [--repo <path>] [--title <t>] [--input key=value]... | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
+const USAGE_TEXT = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board add <id> <board> <file> --title <t> [--status draft|ready] [--viewport phone|tablet|desktop] [--variant-of <board>] [--section <s>] [--x <n> --y <n> --w <n> --h <n>] | board set <id> <board> [--title <t>] [--status draft|ready|approved [--override-findings]] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | findings <id> [--board <b>] [--view <view>] [--severity block|warn|info] | check <id> [--board <b>] [--view <view>] | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>] | set <id> [--send-mode batch|immediate] [--forget-check-kinds] | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | build <id> <board>... [--workflow <id>] | kinds | enable <kind> [--yes] | disable <kind> | start <kind> --brief <text> [--repo <path>] [--title <t>] [--input key=value]... | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
 const HUMAN = { participant: "human" };
 const entry = (id: string, extra: Record<string, unknown> = {}) => ({ id, file: `${id}.html`, title: id.toUpperCase(), x: 0, y: 0, w: 400, h: 300, status: "draft", ...extra });
 
@@ -100,6 +100,33 @@ test("board set reads the current rev first and passes expect_rev", async () => 
   expect(board).toMatchObject({ title: "New", status: "ready", x: 10, y: -20, section: "Intro", viewport: "phone" });
   const idx = JSON.parse(readFileSync(join((await callOp(ctx, "canvas.project.get", { id }) as ProjectState).project.root, "canvas.json"), "utf8"));
   expect(idx.boards[0].title).toBe("New");
+});
+
+test("board add takes the file as a path from here or from the project folder, and only draft or ready", async () => {
+  const { ctx, root, id } = await fixture();
+  writeFileSync(join(root, "c.html"), "<p>c</p>");
+  mkdirSync(join(root, "states"));
+  writeFileSync(join(root, "states", "d.html"), "<p>d</p>");
+  const calls: string[] = [];
+  const r = await canvasCmd(["board", "add", id, "c", "c.html", "--title", "Sign-up", "--viewport", "tablet", "--json"], ctx, { onCall: op => calls.push(op) });
+  expect(r.code).toBe(0);
+  expect(calls).toEqual(["canvas.project.get", "canvas.board.add"]);
+  expect((JSON.parse(r.out) as ProjectState).boards.find(b => b.id === "c")).toMatchObject({ file: "c.html", title: "Sign-up", w: 768, h: 1024, viewport: "tablet", status: "draft" });
+  // An absolute path inside the project is made relative to its folder.
+  const abs = await canvasCmd(["board", "add", id, "d", join(root, "states", "d.html"), "--title", "Error", "--variant-of", "c", "--status", "ready", "--json"], ctx);
+  expect(abs.code).toBe(0);
+  expect((JSON.parse(abs.out) as ProjectState).boards.find(b => b.id === "d")).toMatchObject({ file: "states/d.html", variantOf: "c", status: "ready" });
+  expect(JSON.parse(readFileSync(join(root, "canvas.json"), "utf8")).boards.map((b: { id: string }) => b.id)).toEqual(["a", "b", "c", "d"]);
+  // A board that is in use, approved, a missing title or a bad value never reach canvas.json.
+  for (const args of [["board", "add", id, "e", "c.html"], ["board", "add", id, "e", "c.html", "--title", "E", "--status", "approved"], ["board", "add", id, "e", "--title", "E"], ["board", "add", id, "e", "c.html", "--title", "E", "--viewport", "watch"]]) {
+    const bad = await canvasCmd(args, ctx);
+    expect(bad.code).toBe(2);
+    expect(bad.err).toContain("usage: pacer canvas");
+  }
+  const taken = await canvasCmd(["board", "add", id, "c", "c.html", "--title", "Again"], ctx);
+  expect(taken.code).not.toBe(0);
+  expect(taken.err).toContain("already in the index");
+  expect(JSON.parse(readFileSync(join(root, "canvas.json"), "utf8")).boards).toHaveLength(4);
 });
 
 test("board set rejects a missing change or a bad value with the usage", async () => {
@@ -207,7 +234,7 @@ test("build, approve and override take the person from the same check, so an inh
 
 test("the command registry's summary names every subcommand, board get included", () => {
   const usage = findCommand("canvas")!.usage;
-  for (const sub of ["list", "open", "create", "show", "boards", "board get", "board set", "board remove", "revisions", "restore", "export", "close"]) expect(usage).toContain(sub);
+  for (const sub of ["list", "open", "create", "show", "boards", "board get", "board add", "board set", "board remove", "revisions", "restore", "export", "close"]) expect(usage).toContain(sub);
 });
 
 // Comments, attachments and hand-over. The person acts only from a terminal; an agent runs in its own environment.

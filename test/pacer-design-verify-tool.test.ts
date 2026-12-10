@@ -84,11 +84,29 @@ test("differences are reported and stored; the summary turns stale once the boar
   const { ctx, id, folder } = await setup(board({ background: "rgb(255, 0, 0)" }));
   try {
     const out = await verify(ctx, { project: id, board: "home", url: URL_OK, theme: "light" });
-    const result = JSON.parse(textOf(out)).result;
+    const shown = JSON.parse(textOf(out)), result = shown.result;
     expect(result.mismatches).toEqual([expect.objectContaining({ selector: "#go", kind: "style", property: "background" })]);
+    // Readable names, for the agent and on the canvas: the element by role and text, never only its selector (e2e P2-3).
+    expect(shown.differences).toEqual(['button "Go": background is #ff0000, expected #1d4ed8']);
+    expect(storedVerify(ctx, id, "base", "home")!.labels).toEqual({ [result.mismatches[0].key]: 'button "Go"' });
     expect(projectState(ctx, id).boards[0]!.verify).toMatchObject({ matched: 2, mismatches: 1, stale: false });
     writeFileSync(join(folder, "boards", "home.html"), `${HTML}<p>more</p>`);
     expect(projectState(ctx, id).boards[0]!.verify).toMatchObject({ mismatches: 1, stale: true });
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("the host keeps only short visible labels from the handoff, and only for the listed differences", async () => {
+  const { ctx, id, folder } = await setup(board({ background: "rgb(255, 0, 0)", color: "rgb(1, 2, 3)" }));
+  try {
+    const path = join(folder, "handoff", "home.accept.json"), accept = JSON.parse(readFileSync(path, "utf8"));
+    const go = accept.points.find((p: { selector: string }) => p.selector === "#go"), title = accept.points.find((p: { selector: string }) => p.selector === "#title");
+    for (const [label, kept] of [["button \u202eoG", false], ["button\u200b Go", false], ["x".repeat(200), false], ["a\nb", false], ['button "Go"', true]] as const) {
+      go.label = label; title.label = "heading never listed";
+      writeFileSync(path, JSON.stringify(accept));
+      const out = await verify(ctx, { project: id, board: "home", url: URL_OK, theme: "light" });
+      expect(out.isError).toBeFalsy();
+      expect(storedVerify(ctx, id, "base", "home")!.labels).toEqual(kept ? { [go.key]: label } : undefined);
+    }
   } finally { await shutdownPlugins(ctx); }
 });
 
