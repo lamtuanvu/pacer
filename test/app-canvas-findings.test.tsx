@@ -263,6 +263,13 @@ test("a project no check plugin applies to shows no findings UI and never says '
   expect(text(root)).toContain("Checks don't apply to this project");
 });
 
+test("an unreadable canvas.json says checks can't run, not that they don't apply, and claims no last good version when there is none", async () => {
+  const { root } = await open([], {}, { ...twoBoards([]), project: { ...twoBoards([]).project, indexError: "unsupported canvas index version 3; expected 1" } });
+  expect(text(root)).toContain("Checks can't run");
+  expect(text(root)).not.toContain("Checks don't apply");
+  expect(text(root)).toContain("Showing the last good version");
+});
+
 test("a failed canvas.kind.list says so and offers Retry instead of hiding Design", async () => {
   let n = 0;
   const { root } = await open([CONTRAST], { "canvas.kind.list": () => { if (++n === 1) throw new Error("service busy"); return { kinds: [KIND] }; } });

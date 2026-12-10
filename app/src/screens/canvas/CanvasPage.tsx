@@ -431,7 +431,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const panel = state && <CanvasSidePanel comments={comments} boards={boards} sections={sections} selected={current} onSelect={select} tab={tab} onTab={setTab}
     revisions={revisions} revisionsError={revisionsError} onStatus={s => void setStatus(s)} busy={busy}
     onCompare={(older, newer) => setCompare({ older, newer })} onRestore={r => void restore(r)} compareRef={compareButton}
-    design={design} failed={failedBranches.map(f => ({ branch: f.branch, ...(agentOf(f.taskId) ? { agent: agentOf(f.taskId)! } : {}) }))} findings={currentFindings} findingsError={findingsError} checksNote={noChecks} status={{ human: true, message: statusShown ? statusFail : null, onOverride: () => void override() }}
+    design={design} failed={failedBranches.map(f => ({ branch: f.branch, ...(agentOf(f.taskId) ? { agent: agentOf(f.taskId)! } : {}) }))} findings={currentFindings} findingsError={findingsError} checksNote={noChecks ? (state?.project.indexError ? "unreadable" : "kind") : undefined} status={{ human: true, message: statusShown ? statusFail : null, onOverride: () => void override() }}
     onHighlight={comments.highlight} onRegenerate={regenerate} say={setSaid}
     build={{ projectId: state.project.id, compared, canBuild, workflow: "pacer-dev/feature", onBuild: buildBoard,
       started: current && builds[boardKeyOf(current)] ? { run: builds[boardKeyOf(current)]!, href: runsHref(builds[boardKeyOf(current)]!) } : null,
@@ -511,7 +511,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     {runId && <RunStrip key={runId} runId={runId} query={query} name={state?.project.name} onModel={setRunModel} />}
     {state?.project.indexError && <div className="cv-banner" role="status" data-index-error="">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 16H3zM12 10v4M12 17h.01" /></svg>
-      <span className="cv-banner__text"><span><strong>canvas.json could not be read:</strong> <code className="cv-mono">{state.project.indexError}</code>. Showing the last good version.</span>
+      <span className="cv-banner__text"><span><strong>canvas.json could not be read:</strong> <code className="cv-mono">{state.project.indexError}</code>.{boards.length ? " Showing the last good version." : ""}</span>
         <span className="cv-cap">The canvas updates on its own once the file is valid again. Board files still update live.</span></span>
     </div>}
     {brokenViews.map(v => <div key={v.view} className="cv-banner" role="status" data-view-index-error={v.view}>
