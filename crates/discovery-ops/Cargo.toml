@@ -14,6 +14,11 @@ regex = "1"
 sha2 = "0.10"
 hex = "0.4"
 rand = "0.9"
+nix = { version = "0.31", features = ["net"] }
+
+[features]
+# A fixed network for acceptance scenarios (`PACER_TEST_DISCOVERY_NETWORK`). Never in a release build.
+test-seams = []
 
 [dev-dependencies]
 tempfile = "3"

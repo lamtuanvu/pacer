@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { fixtureRequest, permitsFixtureRequest, retryFixtureRevision } from "../scripts/live/ota-request";
-import { ApiError } from "../src/api/client-types";
+import { ApiError } from "../scripts/lib/api-client";
 import { newExercise } from "../scripts/live/ota-exercise-record";
 const driver = { pid: 42, bootId: "boot", birth: "birth" }, installationId = "a".repeat(64);
 test("restart retries an explicit pre-mutation native-session rejection only when requested", async () => {

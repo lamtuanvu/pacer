@@ -29,6 +29,7 @@ pub(crate) mod status;
 pub(crate) mod strategy;
 pub(crate) mod task;
 pub(crate) mod terminal;
+pub(crate) mod workflow;
 
 use pacer_foundation::api::NativeOp;
 
@@ -70,6 +71,7 @@ pub(crate) fn native_ops() -> &'static [NativeOp] {
         push_all(&mut ops, strategy::ops());
         push_all(&mut ops, task::ops());
         push_all(&mut ops, terminal::ops());
+        push_all(&mut ops, workflow::ops());
         #[cfg(feature = "test-ops")]
         push_all(&mut ops, test_ops());
         ops

@@ -2,7 +2,10 @@ use pacer_foundation::Ctx;
 use serde_json::Value;
 
 /// A workflow review may hold a task these operations dismiss, archive or clean:
-/// only Core knows which, so it takes them when a workflow could be involved.
+/// only Core knows which, so it takes them when a workflow could be involved. The
+/// definition operations are native for the person; a caller carrying a grant, a role or an
+/// executor directory stays with Core until the run grant moves over (S6.W6).
 pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    crate::native::workflow_hold_stays_forwarded(ctx, op, params)
+    pacer_workflow::workflow_defs_stay_forwarded(ctx, op)
+        || crate::native::workflow_hold_stays_forwarded(ctx, op, params)
 }

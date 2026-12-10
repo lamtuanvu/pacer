@@ -1,4 +1,4 @@
-//! Public `/v2/events` and `/v3/events` SSE from the shared outbox read model.
+//! Public `/v3/events` SSE from the shared outbox read model.
 #![allow(clippy::result_large_err)]
 use super::{native_error, native_json};
 use axum::{
@@ -64,13 +64,12 @@ fn store_error(error: StoreError) -> CoreError {
 
 pub async fn stream(
     ctx: Ctx,
-    protocol: u8,
     last_event_id: Option<&str>,
     since: Option<&str>,
     tail_ms: u64,
 ) -> Response {
     let now_ms = ctx.now * 1000.0;
-    let cursor = match SseCursor::new(last_event_id, since, protocol, now_ms) {
+    let cursor = match SseCursor::new(last_event_id, since, now_ms) {
         Ok(cursor) => cursor,
         Err(pacer_read_model::Error::Cursor) => {
             return native_json(StatusCode::BAD_REQUEST, cursor_error().body());

@@ -523,7 +523,7 @@ fn ordering_and_browser_rule_edges() {
         ),
         (
             "POST",
-            "/v2/ops/x",
+            "/v3/ops/x",
             "localhost:4317",
             Some(cookie.as_str()),
             Some("http://localhost:4317"),
@@ -553,7 +553,7 @@ fn ordering_and_browser_rule_edges() {
         ),
         (
             "GET",
-            "/v2/tasks/task_1/session",
+            "/v3/tasks/task_1/session",
             "localhost:4317",
             Some(cookie.as_str()),
             None,
@@ -563,7 +563,7 @@ fn ordering_and_browser_rule_edges() {
         ),
         (
             "GET",
-            "/v2/tasks/task_1/session",
+            "/v3/tasks/task_1/session",
             "localhost:4317",
             Some(cookie.as_str()),
             Some("http://localhost:4317"),
@@ -573,7 +573,7 @@ fn ordering_and_browser_rule_edges() {
         ),
         (
             "POST",
-            "/v2/session/exchange",
+            "/v3/session/exchange",
             "localhost:4317",
             Some(cookie.as_str()),
             Some("http://localhost:4317"),

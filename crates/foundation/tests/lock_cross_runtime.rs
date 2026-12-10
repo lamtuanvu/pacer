@@ -12,20 +12,15 @@ use std::{
 
 #[test]
 fn bun_and_rust_share_one_lock() {
+    // `bun` on PATH unless PACER_TEST_BUN names one (as serve_proxy.rs does).
     let bun = std::env::var_os("PACER_TEST_BUN")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            // The executor's pinned Bun lives in the reference checkout's tools directory.
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default()
-                .join("orca/workspaces/pacer/pinfish/.work/tools/bun-1.4.2/bun")
-        });
+        .unwrap_or_else(|| PathBuf::from("bun"));
     let version = match Command::new(&bun).arg("--version").output() {
         Ok(output) => output,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             eprintln!(
-                "SKIP: Bun not found at {}; set PACER_TEST_BUN to run cross-runtime contention",
+                "SKIP: Bun not found at {}; put bun on PATH or set PACER_TEST_BUN to run cross-runtime contention",
                 bun.display()
             );
             return;
@@ -42,7 +37,8 @@ fn bun_and_rust_share_one_lock() {
     );
     let counter = dir.path().join("counter.json");
     write_json_atomic(&counter, &0_u64).unwrap();
-    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lock-contend.ts");
+    let script =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test/fixtures/lock-contend.ts");
     // Hold the shared lock during spawn, forcing Bun to wait for the Rust writer.
     let mut child = with_lock(&ctx, "contend", LockOptions::default(), || {
         let child = Command::new(bun)

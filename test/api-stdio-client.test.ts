@@ -23,8 +23,8 @@ test("StdioClient speaks the protocol to pacer api --stdio", async () => {
   const { env } = await home();
   const client = new StdioClient(cli.slice(0, 2), env);
   try {
-    expect((await client.hello()).protocol).toBe("2.8.0");
-    expect((await client.snapshot()).protocol).toBe("2.8.0");
+    expect((await client.hello()).protocol).toBe("3.0.0");
+    expect((await client.snapshot()).protocol).toBe("3.0.0");
     const err = await client.call("task.get", { id: "missing" }).catch((e) => e);
     expect(err).toBeInstanceOf(ApiError);
     if (!(err instanceof ApiError)) throw new Error("expected ApiError");
@@ -119,16 +119,17 @@ test("StdioClient bounds stdout lines, logs stderr, and matches fragmented respo
   try {
     const child = fake.children[0]!;
     const first = client.hello(), second = client.snapshot();
-    expect(child.requests.map((r) => r.id)).toEqual([1, 2]);
+    // The client negotiates protocol 3 itself when the child starts (id 1).
+    expect(child.requests.map((r) => r.id)).toEqual([1, 2, 3]);
     child.stdout.write("x".repeat(1024 * 1024));
     child.stdout.write("x".repeat(50));
     child.stdout.write("\n");
     child.stderr.write("diagnos"); child.stderr.write("tic\n");
-    const reply = JSON.stringify({ jsonrpc: "2.0", id: 2, result: { seq: 42 } });
+    const reply = JSON.stringify({ jsonrpc: "2.0", id: 3, result: { seq: 42 } });
     child.stdout.write(reply.slice(0, 20)); child.stdout.write(reply.slice(20) + "\n");
-    child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { protocol: "2.8.0" } }) + "\n");
+    child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { protocol: "3.0.0" } }) + "\n");
     expect(await second).toMatchObject({ seq: 42 });
-    expect(await first).toMatchObject({ protocol: "2.8.0" });
+    expect(await first).toMatchObject({ protocol: "3.0.0" });
     expect(logs).toContain("diagnostic");
     expect(logs.some((m) => /1 MiB/.test(m))).toBe(true);
   } finally { client.close(); }
