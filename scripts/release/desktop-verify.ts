@@ -5,12 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { parsePlistDictionary } from "../lib/plist";
+import { refuseSystemSigningTool } from "../lib/local-signing";
 import { verifyDesktopExecutable, verifyNativeLibrary } from "./desktop";
 import { verifyPairBinding } from "../lib/pair-identity";
 import { validateDesktopTar } from "./desktop-tar";
 import type { DesktopArch, VerifiedDesktopApp } from "./desktop-feed";
 
 export async function command(argv: string[], timeoutMs = 30_000): Promise<string> {
+  refuseSystemSigningTool(argv); // tests must never reach the login keychain or sign code
   const p = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env, COPYFILE_DISABLE: "1", TAURI_SIGNING_PRIVATE_KEY: undefined, PACER_APPLE_CERTIFICATE_BASE64: undefined, PACER_APPLE_CERTIFICATE_PASSWORD: undefined, PACER_NOTARY_KEY: undefined } });
   let timedOut = false;
   const timeout = setTimeout(() => { timedOut = true; p.kill(); }, timeoutMs);

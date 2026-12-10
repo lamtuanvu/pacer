@@ -36,7 +36,8 @@ export function registerWork(ctx: SeedCtx, id: string, input: Record<string, unk
   try {
     db.transaction(() => {
       if (db.query("SELECT 1 FROM work_nodes WHERE task_id=?").get(id)) return;
-      if (!readTask(ctx, id)) throw new Error("Unknown work task");
+      // Same connection: a second one (readTask) would wait on this transaction's write lock and fail with SQLITE_BUSY.
+      if (!db.query("SELECT 1 FROM tasks WHERE id=?").get(id)) throw new Error("Unknown work task");
       const options: Options = workOptionsSchema.parse(input);
       let rootId = id, depth = 0;
       if (parentId) {

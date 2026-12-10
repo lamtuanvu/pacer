@@ -19,11 +19,11 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 | Bucket | Code files | Tests | Support | Code lines |
 | --- | ---: | ---: | ---: | ---: |
 | `binary-e2e` | 19 | 16 | 3 | 4916 |
-| `src-unit` | 1103 | 1007 | 96 | 183871 |
-| `kept` | 397 | 283 | 114 | 43611 |
+| `src-unit` | 1103 | 1007 | 96 | 183873 |
+| `kept` | 397 | 283 | 114 | 43623 |
 | `parity` | 162 | 149 | 13 | 33614 |
 | `plugin` | 49 | 42 | 7 | 10237 |
-| **Total** | 1730 | 1497 | 233 | 276249 |
+| **Total** | 1730 | 1497 | 233 | 276263 |
 
 Data files: 306 in 62 groups. 4 groups have no referencing file; 6 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
@@ -960,14 +960,14 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/live-plugin-remove.test.ts` | test | `src-unit` | src | 106 | 1 | yes | live |
 | `test/live-process-cleanup.test.ts` | test | `src-unit` | src | 278 | 1 | yes | live |
 | `test/live-proxy-trace.test.ts` | test | `kept` | none | 101 | 0 | no | live |
-| `test/live-repair.test.ts` | test | `src-unit` | src | 82 | 3 | yes | live |
+| `test/live-repair.test.ts` | test | `src-unit` | src | 84 | 3 | yes | live |
 | `test/live-session-stream-fault.test.ts` | test | `kept` | none | 82 | 0 | yes | live |
 | `test/live-settings.test.ts` | test | `kept` | none | 62 | 0 | yes | live |
 | `test/live-terminal-guard.test.ts` | test | `kept` | none | 30 | 0 | yes | live |
 | `test/live-tmux-socket.test.ts` | test | `kept` | none | 11 | 0 | no | live |
 | `test/live-updater.test.ts` | test | `kept` | none | 59 | 0 | yes | live |
 | `test/live-upgrade.test.ts` | test | `src-unit` | src | 133 | 3 | yes | live |
-| `test/local-signing-refuses.test.ts` | test | `kept` | none | 33 | 0 | no | local |
+| `test/local-signing-refuses.test.ts` | test | `kept` | none | 46 | 0 | no | local |
 | `test/login-env.test.ts` | test | `src-unit` | src | 265 | 5 | yes | login |
 | `test/m1-gate.test.ts` | test | `src-unit` | src | 79 | 1 | yes | m1 |
 | `test/m3-test-triage.test.ts` | test | `kept` | none | 143 | 0 | no | m3 |
@@ -1334,7 +1334,7 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/read-model-rust-parity.test.ts` | test | `parity` | parity | 195 | 25 | yes | read |
 | `test/read-model-tier.test.ts` | test | `src-unit` | src | 14 | 3 | yes | read |
 | `test/read-model-visible-task.test.ts` | test | `parity` | parity | 92 | 3 | yes | read |
-| `test/real-install-guard.test.ts` | test | `kept` | none | 188 | 0 | yes | real |
+| `test/real-install-guard.test.ts` | test | `kept` | none | 187 | 0 | yes | real |
 | `test/record-review-parity.test.ts` | test | `parity` | parity | 88 | 3 | yes | record |
 | `test/record-stop-parity.test.ts` | test | `parity` | parity | 93 | 2 | yes | record |
 | `test/release-automation.test.ts` | test | `parity` | parity | 224 | 0 | yes | release |

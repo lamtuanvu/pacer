@@ -4,7 +4,7 @@ import {dirname,join,relative,resolve,sep} from 'node:path';
 import {z} from 'zod';
 import {parse as parseYaml} from 'yaml';
 import {processIdentity,sameProcess} from '../lib/process-identity';
-import {callOp,frontDoorBinary} from '../lib/rust-ops';
+import {callOp,frontDoorBinary,transitionalCoreEnv} from '../lib/rust-ops';
 import {checkout,loadSession,pacerArgv,sandboxEnv,type Session} from './core';
 
 /**
@@ -71,7 +71,7 @@ export async function authorizeSeedRepair(session:Session,request:Request):Promi
     if(!undo){
       // The preview is the service's own `agent.preview`, run in-process against the sandbox home (read-only).
       const binary=session.frontDoor==='rust'?pacerArgv(session)[0]:frontDoorBinary(checkout);
-      const preview=await callOp({binary,home,env:{...sandboxEnv(session),PACER_CORE:undefined}},'agent.preview',{agent:'codex'}) as {revision:string;files:string[]};
+      const preview=await callOp({binary,home,env:{...sandboxEnv(session),...transitionalCoreEnv(checkout)}},'agent.preview',{agent:'codex'}) as {revision:string;files:string[]};
       if(preview.revision!==params.preview_revision)return false;
       const expected=[join(folder,'AGENTS.md'),join(folder,'hooks.json'),join(folder,'skills/pacer/SKILL.md')].sort();
       if(JSON.stringify([...preview.files].sort())!==JSON.stringify(expected))return false;

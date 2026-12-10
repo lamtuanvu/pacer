@@ -3,10 +3,12 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, writeFileS
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Session } from "./core";
+import { refuseSystemSigningTool } from "../lib/local-signing";
 
 /** Runs one command with a deadline; the result of a command that times out is a nonzero code. */
 export type RunFn = (argv: string[], timeoutMs: number) => Promise<{ code: number; stdout: string; stderr: string }>;
 const defaultRun: RunFn = async (argv, timeoutMs) => {
+  refuseSystemSigningTool(argv); // tests must never reach the login keychain
   const child = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: timeoutMs });
   const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code, stdout, stderr };

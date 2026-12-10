@@ -17,21 +17,24 @@ export interface SigningOptions {
   /** Cross-compiled release outputs still get verified by codesign; native outputs also smoke-run. */
   smoke?: boolean;
 }
-/** Absolute system tools this module drives. Tests must never reach them. */
-const SYSTEM_SIGNING_TOOLS = new Set(["/usr/bin/security", "/usr/bin/codesign"]);
+/** System tools that touch the login keychain or sign code. Tests must never reach them. */
+const SYSTEM_SIGNING_TOOLS = new Set(["/usr/bin/security", "/usr/bin/codesign", "security", "codesign"]);
 /**
- * The default runner refuses the system keychain and signing tools under `bun test` (NODE_ENV=test) and whenever
- * `PACER_REFUSE_REAL_SIGNING=1` (the test preload sets it for child processes too). A test that forgets to inject
- * `run` or mock this module therefore fails instead of touching the login keychain. `PACER_TEST_REAL_SIGNING=1`
- * is the explicit opt-in for a deliberate real-signing test.
+ * True under `bun test` (NODE_ENV=test) and whenever `PACER_REFUSE_REAL_SIGNING=1` (the test preload sets it, and
+ * children inherit it). There is no environment opt-out: a test that needs a real tool passes
+ * `run: unguardedSigningRun` to the function under test.
  */
 export function signingToolsRefused(env: Record<string, string | undefined> = process.env): boolean {
-  return (env.NODE_ENV === "test" || env.PACER_REFUSE_REAL_SIGNING === "1") && env.PACER_TEST_REAL_SIGNING !== "1";
+  return env.NODE_ENV === "test" || env.PACER_REFUSE_REAL_SIGNING === "1";
 }
-export const signingRun: RunFn = async (argv, timeoutMs) => {
+/** Throws when `argv` starts a system keychain or signing tool and tools are refused. Other runners call this too. */
+export function refuseSystemSigningTool(argv: readonly string[]): void {
   if (SYSTEM_SIGNING_TOOLS.has(argv[0] ?? "") && signingToolsRefused()) {
     throw Error(`refusing to run ${argv[0]} ${argv[1] ?? ""} from a test: inject \`run\` or mock scripts/lib/local-signing`);
   }
+}
+/** The real runner, with no refusal. Only an explicit caller argument (a deliberate real-signing test) may use it. */
+export const unguardedSigningRun: RunFn = async (argv, timeoutMs) => {
   let timedOut = false;
   const child = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe", stdin: "ignore", cwd: process.cwd(), env: process.env });
   const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs);
@@ -40,6 +43,8 @@ export const signingRun: RunFn = async (argv, timeoutMs) => {
     return { code, stdout, stderr, ...(timedOut ? { timedOut: true } : {}) };
   } finally { clearTimeout(timer); }
 };
+/** The default runner: refuses the system tools in tests (see `signingToolsRefused`). */
+export const signingRun: RunFn = async (argv, timeoutMs) => { refuseSystemSigningTool(argv); return unguardedSigningRun(argv, timeoutMs); };
 
 export function parseIdentity(output: string): string | null {
   for (const line of output.split("\n")) {
@@ -55,6 +60,8 @@ export function signArgs(binary: string, hash: string): string[] {
     "-r", `=designated => identifier "${SIGNING_IDENTIFIER}" and certificate leaf = H"${hash}"`, binary];
 }
 export async function findIdentity(run: RunFn = signingRun): Promise<string | null> {
+  // A refused default runner means "no identity": builds made inside tests come out unsigned.
+  if (run === signingRun && signingToolsRefused()) return null;
   const result = await run(["/usr/bin/security", "find-identity", "-v", "-p", "codesigning"], 3000);
   if (result.timedOut || result.code !== 0) throw Error("Cannot inspect code-signing identities; unlock the login keychain and retry.");
   return parseIdentity(result.stdout);

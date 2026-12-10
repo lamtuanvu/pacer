@@ -49,12 +49,17 @@ export async function exerciseIntegrationSelection(
   // The connect runs through the front door in-process (`pacer api --stdio`); it hands the file plan to the
   // sibling core next to `front`, which is the pair under test, so the core is left on.
   const ops = await openOps({ binary: front, home, env: { ...env, PACER_CORE: undefined } });
+  let failed = false;
   try {
     const preview = await ops.call("agent.preview", { agent: "codex" }) as { revision: string };
     await ops.call("agent.connect", { agent: "codex", consent: true, preview_revision: preview.revision });
     // Recording stubs shadow claude, codex, cursor and opencode on the op child's PATH; none may have started.
     must(ops.spawnedAgents().length === 0, `agent.connect started an agent CLI: ${ops.spawnedAgents().join("; ")}`);
-  } finally { await ops.close(); }
+  } catch (error) { failed = true; throw error; }
+  finally {
+    // Keep the first error: a close() failure (for example a recorded agent start) only surfaces when nothing else failed.
+    try { await ops.close(); } catch (error) { if (!failed) throw error; }
+  }
   const hooks = JSON.parse(readFileSync(join(codex, "hooks.json"), "utf8"));
   const actual = hooks.hooks.SessionStart[0].hooks[0].command;
   must(actual === shellCommand([front, "status", "--hook", "codex"]), "Generated planner hook did not select installed Rust front");
