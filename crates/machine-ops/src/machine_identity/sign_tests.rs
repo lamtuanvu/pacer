@@ -237,3 +237,31 @@ fn no_secret_value_appears_in_any_security_argv() {
         "no -X on argv"
     );
 }
+
+#[test]
+fn a_copied_home_cannot_sign_until_it_rotates() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx_at(dir.path());
+    machine_get(&ctx, &file_env()).unwrap();
+    let mut meta = read_meta(&ctx).unwrap().unwrap();
+    meta.insert("cloneDetected".into(), Value::Bool(true));
+    write_meta(&ctx, &meta).unwrap();
+    clear_cache();
+    assert_eq!(
+        machine_get(&ctx, &file_env()).unwrap()["cloneSuspected"],
+        true
+    );
+    let e = sign(&ctx, &file_env(), "p", "check-it", b"m").unwrap_err();
+    assert_eq!(e.code, Code::InvalidInput);
+    assert!(e.message.contains("copied") && e.message.contains("machine.rotate"));
+    let lines = audit_lines(&ctx);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["outcome"], "refused");
+    assert_eq!(lines[0]["reason"], "copied home");
+    rotate(&ctx, &file_env()).unwrap();
+    assert_eq!(
+        machine_get(&ctx, &file_env()).unwrap()["cloneSuspected"],
+        false
+    );
+    assert!(sign(&ctx, &file_env(), "p", "check-it", b"m").is_ok());
+}

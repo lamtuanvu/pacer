@@ -134,7 +134,18 @@ pub fn sign(
 ) -> Result<Signed, CoreError> {
     check_request(ctx, plugin_id, purpose, payload)?;
     with_identity_lock(ctx, || {
-        let (_, key) = load_locked(ctx, env)?;
+        let (identity, key) = load_locked(ctx, env)?;
+        if identity.clone_suspected {
+            // Deliberate change from TS: a copied home must not sign as the original machine.
+            return Err(refuse(
+                ctx,
+                plugin_id,
+                purpose,
+                payload,
+                "copied home",
+                "This home looks copied from another machine, so it cannot sign. Run machine.rotate (pacer machine rotate --yes) to give it its own identity.",
+            ));
+        }
         sign_with_key(ctx, &key, plugin_id, purpose, payload)
     })
 }
