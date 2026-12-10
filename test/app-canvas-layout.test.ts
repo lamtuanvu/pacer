@@ -413,3 +413,17 @@ test("a board below and to the right does not pull a down-only pan past the boar
     expect(boards.some(b => visible(v, b)), `${name} limit at ${v.x},${v.y}`).toBe(true);
   }
 });
+
+test("a fit at the 25% floor starts at the top-most board, and in its row the left-most, even with an outlier far left and below", () => {
+  const boards = [board("a", 0, 0, 1200, 800), board("b", 1300, 0, 1200, 800), board("c", 2600, 0, 1200, 800), board("out", -5000, 4000, 1200, 800)];
+  const stage = { w: 1076, h: 790 };
+  const fit = fitToBoards(boards, stage, 48, DESKTOP_FIT_MIN);
+  expect(fit.zoom).toBe(DESKTOP_FIT_MIN);
+  // Board a starts at the padding; the outlier is off to the left and below the stage.
+  expect(fit.x).toBe(48);
+  expect(fit.y).toBe(48);
+  const seen = (b: BoardEntry) => fit.x + (b.x + b.w) * fit.zoom > 0 && fit.x + b.x * fit.zoom < stage.w && fit.y + (b.y + b.h) * fit.zoom > 0 && fit.y + b.y * fit.zoom < stage.h;
+  expect(boards.filter(seen).map(b => b.id)).toEqual(["a", "b", "c"]);
+  // Without an outlier the fit is what it was.
+  expect(fitToBoards(boards.slice(0, 3), stage, 48, DESKTOP_FIT_MIN).x).toBeCloseTo(48, 1);
+});

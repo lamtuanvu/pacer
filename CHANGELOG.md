@@ -6,6 +6,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- Design canvas: a Fit at the 25% floor starts at the top-most board (and in its row the left-most), so a board is always in view even when one sits far to the left and below; on a phone the top edge fade is thin, so a row header is not washed out.
 - Design canvas: a pan along one axis is judged along that axis only (a board reached along its own row or column), so a board below and to the right no longer pulls a down-only pan past the boards that are in view and leaves an empty stage at the limit.
 - Design canvas: a pan that gets closer to any board is always allowed, so a gap between boards can be crossed in small steps with the keys or a drag; a clamped stage keeps at least a quarter of the stage (up to 160 px) of a board in view, and a view outside every board (zoomed into empty space) never jumps on the next pan.
 - Design canvas: the project picker shows its full name as a tooltip when cut off, and a View menu left open when the toolbar widens closes and returns focus to Turn off Design.

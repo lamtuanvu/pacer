@@ -123,11 +123,13 @@ export function fitToBoards(boards: Rect[], viewport: { w: number; h: number }, 
   if (!boards.length || viewport.w <= 0 || viewport.h <= 0) return { x: 0, y: 0, zoom: 1 };
   const minX = Math.min(...boards.map(b => b.x)), minY = Math.min(...boards.map(b => b.y));
   const width = Math.max(...boards.map(b => b.x + b.w)) - minX, height = Math.max(...boards.map(b => b.y + b.h)) - minY;
+  // Where a fit that is too big for an axis starts: the top-most board, and in its row the left-most one, so a board is always in view (an outlier far to the left or below does not decide it).
+  const topRow = boards.filter(b => b.y - minY <= ROW_TOLERANCE), startX = Math.min(...topRow.map(b => b.x));
   const room = { w: Math.max(1, viewport.w - 2 * pad), h: Math.max(1, viewport.h - 2 * pad) };
   const zoom = Math.round(Math.min(ZOOM_MAX, Math.max(minZoom, Math.min(room.w / Math.max(1, width), room.h / Math.max(1, height)))) * 10000) / 10000;
   // Half a pixel of slack keeps a fit that just matches the room centred despite rounding.
-  const axis = (size: number, start: number, length: number) => size * zoom > length - 2 * pad + 0.5 ? pad - start * zoom : (length - size * zoom) / 2 - start * zoom;
-  return { x: round(axis(width, minX, viewport.w)), y: round(axis(height, minY, viewport.h)), zoom };
+  const axis = (size: number, start: number, length: number, anchor = start) => size * zoom > length - 2 * pad + 0.5 ? pad - anchor * zoom : (length - size * zoom) / 2 - start * zoom;
+  return { x: round(axis(width, minX, viewport.w, startX)), y: round(axis(height, minY, viewport.h)), zoom };
 }
 
 /** Boards whose rectangle, on screen, touches the viewport grown by `margin` on every side. */

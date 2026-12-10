@@ -437,6 +437,7 @@
 /* On a desktop a fit that left boards beyond the stage says which way, above the pan hint. */
 .cv-more > .pc-pill { box-shadow: var(--shadow-popover); }
 .cv-more { position: absolute; z-index: var(--layer-sticky); left: 50%; top: var(--space-2); transform: translateX(-50%); max-width: calc(100% - var(--space-6)); pointer-events: none; }
+@media (width <= 767px) { .cv-fade--top { height: var(--size-6); } } /* a thin top fade: a row header sits just below it */
 .cv-thumb { position: absolute; z-index: var(--layer-sticky); left: var(--space-3); right: var(--space-3); bottom: var(--size-6); height: var(--size-4); pointer-events: none; }
 .cv-thumb > span { position: absolute; top: 0; left: 0; width: 100%; transform-origin: 0 0; height: var(--size-4); border-radius: var(--radius-xs); background: var(--ink-muted); opacity: 0.7; }
 .cv-sideways > .pc-pill { box-shadow: var(--shadow-popover); }
