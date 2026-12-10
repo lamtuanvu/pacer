@@ -7,7 +7,7 @@ use crate::{
     run_dir::WRAPPER_SH,
     socket,
 };
-use pacer_plugin_host::WorkLease;
+use pacer_admission::WorkLease;
 use pacer_sessions::{
     control::DeliveryTiming,
     env::native_terminal_env,

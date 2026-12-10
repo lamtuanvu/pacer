@@ -29,6 +29,10 @@ pub struct CratePolicy {
     pub binary: bool,
     #[serde(default)]
     pub heavy: Vec<String>,
+    /// Workspace crates this crate may never depend on, whatever their layer (for example the
+    /// S1 crates and `pacer-core-bridge`, design §3.1).
+    #[serde(default)]
+    pub forbid: Vec<String>,
 }
 #[derive(Debug, Deserialize)]
 pub struct Limits {
@@ -102,6 +106,12 @@ pub fn check(policy: &Policy, edges: &[Edge]) -> Vec<String> {
             {
                 errors.push(format!(
                     "CRATE-4: {} depends on composition crate {}",
+                    edge.from, edge.to
+                ));
+            }
+            if !edge.dev && from.forbid.contains(&edge.to) {
+                errors.push(format!(
+                    "CRATE-4: {} may not depend on {} (forbidden in xtask/crates.toml)",
                     edge.from, edge.to
                 ));
             }

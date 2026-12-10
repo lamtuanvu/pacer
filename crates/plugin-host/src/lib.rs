@@ -21,7 +21,6 @@ mod process;
 mod registry;
 mod registry_policy;
 mod spawn_spec;
-mod work_lease;
 
 pub use admission::{AdmissionError, CallAdmission};
 pub use authority::{
@@ -52,4 +51,3 @@ pub use policy::{
 pub use process::{MAX_LINE_BYTES, ProcessError, ProcessFrame, SpawnSpec, frame, parse_frame};
 pub use registry::{HostMode, PluginState, Registry, RegistryError};
 pub use spawn_spec::{CODEX_REQUEST, SpawnCapture, SpawnMode};
-pub use work_lease::{Blocker, BlockerKind, WorkLease, begin_blocker};

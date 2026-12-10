@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use pacer_plugin_host::{Blocker, BlockerKind, WorkLease, begin_blocker};
+use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_blocker};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -318,13 +318,17 @@ fn reconciliation_fence_blocks_begin_and_claim_like_ts() {
         .err()
         .unwrap();
     assert!(
-        format!("{begin_err:?}").contains("Desktop update maintenance is reserved"),
+        begin_err
+            .to_string()
+            .contains("Desktop update maintenance is reserved"),
         "unexpected begin error: {begin_err:?}"
     );
     let pending = WorkLease::resume(&home.0, pending_id);
     let claim_err = pending.claim().unwrap_err();
     assert!(
-        format!("{claim_err:?}").contains("Desktop update maintenance is reserved"),
+        claim_err
+            .to_string()
+            .contains("Desktop update maintenance is reserved"),
         "unexpected claim error: {claim_err:?}"
     );
     assert_eq!(home.state()["leases"][0]["state"], "pending");

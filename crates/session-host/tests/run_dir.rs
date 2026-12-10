@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use pacer_plugin_host::{Blocker, BlockerKind, WorkLease, begin_blocker};
+use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_blocker};
 use pacer_session_host::{
     pipe::pipe_streams,
     run_dir::{RunSpec, SessionMode, StopOptions, start_run, stop_run, stop_run_with, with_umask},
