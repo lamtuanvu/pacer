@@ -5,7 +5,7 @@
 import { variantAcceptRefusal } from "../canvas/run-link";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, join } from "node:path";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
@@ -175,6 +175,37 @@ export async function createSeededBranch(ctx: Ctx, repo: string, branch: string,
 /** Removes a seeded branch whose run was never stored. */
 export async function dropSeededBranch(ctx: Ctx, repo: string, branch: string): Promise<void> {
   try { const top = await resolveRepoTop(ctx, repo); await ctx.run(["git", "-C", top, "update-ref", "-d", `refs/heads/${branch}`], 10_000, { env: gitQuietEnv(ctx) }); } catch { /* nothing to remove */ }
+}
+
+/**
+ * A seeded branch is made before its run's row. So a crash in between cannot leave a branch no run owns, the start first leaves
+ * a note in pacer's home (`run-seeds/<run id>.json`) and removes it once the row is written or the branch is taken back.
+ */
+const seedNotes = (ctx: Ctx) => join(ctx.pacerHome, "run-seeds");
+const seeding = new Set<string>();
+export function noteSeeding(ctx: Ctx, runId: string, repo: string): void {
+  seeding.add(runId);
+  mkdirSync(seedNotes(ctx), { recursive: true, mode: 0o700 });
+  writeFileSync(join(seedNotes(ctx), `${runId}.json`), JSON.stringify({ repo, pid: process.pid }), { mode: 0o600 });
+}
+export function seedingDone(ctx: Ctx, runId: string): void {
+  seeding.delete(runId);
+  rmSync(join(seedNotes(ctx), `${runId}.json`), { force: true });
+}
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code !== "ESRCH"; } };
+/** Takes back the seeded branches of starts that died before their run was stored; `stored` says whether a run row exists. */
+export async function dropOrphanSeededBranches(ctx: Ctx, stored: (runId: string) => boolean): Promise<void> {
+  let names: string[];
+  try { names = readdirSync(seedNotes(ctx)); } catch { return; }
+  for (const name of names) {
+    const runId = name.endsWith(".json") ? name.slice(0, -5) : "";
+    if (!/^run_[a-z2-7]{10}$/.test(runId) || seeding.has(runId)) continue;
+    let note: { repo?: unknown; pid?: unknown };
+    try { note = JSON.parse(readFileSync(join(seedNotes(ctx), name), "utf8")); } catch { continue; }
+    if (typeof note.pid === "number" && note.pid !== process.pid && alive(note.pid)) continue;
+    if (!stored(runId) && typeof note.repo === "string") await dropSeededBranch(ctx, note.repo, runBranchName(runId));
+    seedingDone(ctx, runId);
+  }
 }
 
 function integrationPath(ctx: Ctx, top: string, runId: string): string {

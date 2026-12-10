@@ -12,6 +12,7 @@ import { createTask, readTask } from "../src/tasks/store";
 import type { DelegateInput } from "../src/tasks/api";
 import { getRun } from "../src/workflow/store";
 import { startRun } from "../src/workflow/engine";
+import { createSeededBranch, runBranchName } from "../src/workflow/branch";
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import { reportKey, reportPath } from "../src/canvas/report";
@@ -333,5 +334,24 @@ test("a seed that cannot be committed leaves no run and no branch behind (N5)", 
     await expect(startRun(ctx, { workflow: "pacer-dev/feature", repo, brief: "b", seed }, undefined, undefined)).rejects.toThrow();
     expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length).toBe(0);
     expect(gitOut(repo, "branch", "--list", "pacer/*")).toBe("");
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("C6: a branch seeded by a start that died before its run was stored is taken back by the next seeded start", async () => {
+  const { ctx, id, repo } = await world();
+  try {
+    const sha = gitOut(repo, "rev-parse", "HEAD");
+    const seed = { message: "x", files: [{ path: "design/handoff/a.md", text: "a" }], base: { ref: "main", sha } };
+    // The crashed start: its note names a process that is gone, and its branch exists with no run row.
+    const orphan = "run_abcdefghij";
+    await createSeededBranch(ctx, repo, runBranchName(orphan), seed);
+    mkdirSync(join(ctx.pacerHome, "run-seeds"), { recursive: true });
+    writeFileSync(join(ctx.pacerHome, "run-seeds", `${orphan}.json`), JSON.stringify({ repo, pid: Bun.spawnSync(["true"]).pid }));
+    expect(gitOut(repo, "branch", "--list", "pacer/*")).toContain(runBranchName(orphan));
+    const { run } = await build(ctx, id, {}) as any;
+    const branches = gitOut(repo, "branch", "--list", "pacer/*");
+    expect(branches).not.toContain(runBranchName(orphan));
+    expect(branches).toContain(runBranchName(run.id));
+    expect(readdirSync(join(ctx.pacerHome, "run-seeds"))).toEqual([]);
   } finally { await shutdownPlugins(ctx); }
 });
