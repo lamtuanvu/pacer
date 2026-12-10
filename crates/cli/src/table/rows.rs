@@ -310,6 +310,10 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["_session-hook"], Meta, "interactive session hook", P).text("<run-dir>").hidden().answered_elsewhere(),
     Verb::new(&["_attempt"], Meta, "attempt wrapper", P).hidden().answered_elsewhere(),
     Verb::new(&["_attempt-exec"], Meta, "attempt wrapper exec", P).hidden().answered_elsewhere(),
+    Verb::new(&["_service-reload"], Meta, "service reload helper", P)
+        .text("<label> <file> [<previous>]")
+        .hidden()
+        .answered_elsewhere(),
     Verb::new(&["--version"], Meta, "same as version", P).hidden().answered_elsewhere(),
     Verb::new(&["--pacer-component-descriptor"], Meta, "machine-readable build identity", P).hidden().answered_elsewhere(),
     Verb::new(&["_run"], Meta, "runner process", P).text("<task>").hidden(),
