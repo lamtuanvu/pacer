@@ -424,6 +424,15 @@ impl Sandbox {
     /// `pacer serve --port 0`, started and announced.
     pub fn serve(&self) -> Service {
         let mut command = self.command(&["serve", "--port", "0"]);
+        // A grant belongs to the caller, not the service: the CLI refuses `serve` under a work,
+        // run or assistant grant, and a real service never inherits its callers' scope.
+        for grant in [
+            "PACER_WORK_GRANT",
+            "PACER_RUN_GRANT",
+            "PACER_ASSISTANT_GRANT",
+        ] {
+            command.env_remove(grant);
+        }
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
