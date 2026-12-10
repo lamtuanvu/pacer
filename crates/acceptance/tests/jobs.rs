@@ -1,5 +1,6 @@
 //! S1.J scenarios: the generic job engine and `doctor.fix.delegate`, answered natively with the
 //! core off. Nothing here reaches a core.
+#![allow(clippy::unwrap_used)]
 use pacer_acceptance::{Opts, Recipe, Sandbox, Service};
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
@@ -12,6 +13,19 @@ fn setup() -> Sandbox {
     fs::write(sb.pacer_home().join("strategy.yaml"), STRATEGY).unwrap();
     sb.stub("codex", Recipe::Ok);
     sb
+}
+
+fn rollout(sb: &Sandbox) {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+        - 60.0;
+    let line = json!({"timestamp": at.to_string(), "payload": {"rate_limits": {
+        "primary": {"used_percent": 50.0, "window_minutes": 10080, "resets_at": at + 3.0 * 86400.0}}}});
+    let file = sb.home().join(".codex/sessions/2026/01/01/rollout-a.jsonl");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, format!("{line}\n")).unwrap();
 }
 
 fn call(sb: &Sandbox, service: &Service, op: &str, params: Value) -> (u16, Value) {
@@ -40,8 +54,14 @@ fn settled(sb: &Sandbox, service: &Service, id: &str) -> Value {
 #[test]
 fn j1_a_usage_check_is_a_job_that_settles() {
     let sb = setup();
+    rollout(&sb);
     let service = sb.serve();
-    let job = result(&sb, &service, "account.usage.check", json!({"account": "codex"}));
+    let job = result(
+        &sb,
+        &service,
+        "account.usage.check",
+        json!({"account": "codex"}),
+    );
     assert_eq!(job["kind"], "account.usage.check");
     assert_eq!(job["target"], "codex");
     assert_eq!(job["cancellable"], false);
@@ -59,16 +79,48 @@ fn j1_a_usage_check_is_a_job_that_settles() {
     assert_eq!(listed[0]["id"], id);
 }
 
+/// J1b: with nothing to read the job fails with the reader's reason, as the plugin path did.
+#[test]
+fn j1b_a_usage_check_with_no_logs_fails_with_the_reason() {
+    let sb = setup();
+    let service = sb.serve();
+    let job = result(
+        &sb,
+        &service,
+        "account.usage.check",
+        json!({"account": "codex"}),
+    );
+    let done = settled(&sb, &service, job["id"].as_str().unwrap());
+    assert_eq!(done["state"], "failed", "{done}");
+    assert_eq!(done["error"]["message"], "no Codex session logs");
+    assert_eq!(done["steps"][0]["state"], "failed");
+}
+
 /// J2: refusals come before any job exists; a probe waits for consent and then reports that the
 /// Claude probe is not native yet.
 #[test]
 fn j2_refusals_precede_jobs_and_the_probe_is_not_native_yet() {
     let sb = setup();
     let service = sb.serve();
-    let (status, body) = call(&sb, &service, "account.usage.check", json!({"account": "claude"}));
+    let (status, body) = call(
+        &sb,
+        &service,
+        "account.usage.check",
+        json!({"account": "claude"}),
+    );
     assert_eq!(status, 403, "{body}");
-    assert!(body["error"]["message"].as_str().unwrap().contains("consumes account quota"));
-    let (status, _) = call(&sb, &service, "account.usage.check", json!({"account": "nope"}));
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("consumes account quota")
+    );
+    let (status, _) = call(
+        &sb,
+        &service,
+        "account.usage.check",
+        json!({"account": "nope"}),
+    );
     assert_eq!(status, 400);
     assert_eq!(result(&sb, &service, "job.list", json!({})), json!([]));
     let job = result(
@@ -88,7 +140,12 @@ fn j2_refusals_precede_jobs_and_the_probe_is_not_native_yet() {
 fn j3_cancel_refuses_a_job_that_cannot_stop_and_unknown_ids_are_invalid() {
     let sb = setup();
     let service = sb.serve();
-    let job = result(&sb, &service, "account.usage.check", json!({"account": "codex"}));
+    let job = result(
+        &sb,
+        &service,
+        "account.usage.check",
+        json!({"account": "codex"}),
+    );
     let (status, body) = call(&sb, &service, "job.cancel", json!({"id": job["id"]}));
     assert_eq!(status, 403, "{body}");
     assert_eq!(body["error"]["message"], "job is not cancellable");
@@ -106,9 +163,17 @@ fn j4_a_job_left_by_a_dead_process_is_failed_on_start() {
           "pid": pid, "cancellable": false})
     };
     let jobs = sb.pacer_home().join("state/jobs");
-    fs::write(jobs.join("dead.json"), job("dead", 2_000_000_000).to_string()).unwrap();
+    fs::write(
+        jobs.join("dead.json"),
+        job("dead", 2_000_000_000).to_string(),
+    )
+    .unwrap();
     // The test process itself is a live owner.
-    fs::write(jobs.join("live.json"), job("live", u64::from(std::process::id())).to_string()).unwrap();
+    fs::write(
+        jobs.join("live.json"),
+        job("live", u64::from(std::process::id())).to_string(),
+    )
+    .unwrap();
     let service = sb.serve();
     let mut dead = Value::Null;
     assert!(sb.wait_until(Duration::from_secs(20), || {
@@ -118,7 +183,10 @@ fn j4_a_job_left_by_a_dead_process_is_failed_on_start() {
     assert_eq!(dead["state"], "failed", "{dead}");
     assert_eq!(dead["error"]["code"], "interrupted");
     assert_eq!(dead["steps"][0]["state"], "failed");
-    assert_eq!(result(&sb, &service, "job.get", json!({"id": "live"}))["state"], "running");
+    assert_eq!(
+        result(&sb, &service, "job.get", json!({"id": "live"}))["state"],
+        "running"
+    );
 }
 
 /// J5: twenty concurrent checks of one account never corrupt the store: every reply is a job,
@@ -126,12 +194,18 @@ fn j4_a_job_left_by_a_dead_process_is_failed_on_start() {
 #[test]
 fn j5_concurrent_checks_leave_a_consistent_store() {
     let sb = setup();
+    rollout(&sb);
     let service = sb.serve();
     let ids: Vec<String> = std::thread::scope(|scope| {
         let calls: Vec<_> = (0..20)
             .map(|_| {
                 scope.spawn(|| {
-                    result(&sb, &service, "account.usage.check", json!({"account": "codex"}))["id"]
+                    result(
+                        &sb,
+                        &service,
+                        "account.usage.check",
+                        json!({"account": "codex"}),
+                    )["id"]
                         .as_str()
                         .unwrap()
                         .to_owned()
@@ -174,17 +248,46 @@ fn j7_doctor_fix_delegate_refusals_and_the_delegation_boundary() {
         {"name": "CLI codex", "level": "fail", "detail": "codex --help exited 1"},
         {"name": "Strategy", "level": "ok", "detail": "fine"}]});
     fs::create_dir_all(sb.pacer_home().join("diagnostics")).unwrap();
-    fs::write(sb.pacer_home().join("diagnostics/doctor-latest.json"), report.to_string()).unwrap();
+    fs::write(
+        sb.pacer_home().join("diagnostics/doctor-latest.json"),
+        report.to_string(),
+    )
+    .unwrap();
     let service = sb.serve();
-    let (status, body) = call(&sb, &service, "doctor.fix.delegate", json!({"check": "Nope", "scope": "fix"}));
+    let (status, body) = call(
+        &sb,
+        &service,
+        "doctor.fix.delegate",
+        json!({"check": "Nope", "scope": "fix"}),
+    );
     assert_eq!(status, 404, "{body}");
-    let (status, body) = call(&sb, &service, "doctor.fix.delegate", json!({"check": "Strategy", "scope": "fix"}));
+    let (status, body) = call(
+        &sb,
+        &service,
+        "doctor.fix.delegate",
+        json!({"check": "Strategy", "scope": "fix"}),
+    );
     assert_eq!(status, 409, "{body}");
-    let (status, body) = call(&sb, &service, "doctor.fix.delegate", json!({"check": "", "scope": "fix"}));
+    let (status, body) = call(
+        &sb,
+        &service,
+        "doctor.fix.delegate",
+        json!({"check": "", "scope": "fix"}),
+    );
     assert_eq!(status, 400, "{body}");
-    let (status, body) = call(&sb, &service, "doctor.fix.delegate", json!({"check": "CLI codex", "scope": "fix"}));
+    let (status, body) = call(
+        &sb,
+        &service,
+        "doctor.fix.delegate",
+        json!({"check": "CLI codex", "scope": "fix"}),
+    );
     assert_eq!(status, 503, "{body}");
-    assert!(body["error"]["message"].as_str().unwrap().contains("task.delegate"));
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("task.delegate")
+    );
     let scratch = sb.pacer_home().join("diagnostics/fix");
     assert!(!scratch.exists() || fs::read_dir(scratch).unwrap().count() == 0);
 }
