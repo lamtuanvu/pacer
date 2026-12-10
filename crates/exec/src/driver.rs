@@ -225,6 +225,14 @@ pub enum AgentEvent {
         status: TurnStatus,
         final_text: Option<String>,
     },
+    /// Something to show the operator that is neither progress nor a request
+    /// for the human: an `anomaly` (a request the profile says cannot arrive,
+    /// such as a Codex approval under `never`) or `drift` (a request type the
+    /// driver does not know). The journal keeps the request and its answer.
+    Warning {
+        category: String,
+        text: String,
+    },
 }
 
 pub trait AgentDriver: Send + Sync {
