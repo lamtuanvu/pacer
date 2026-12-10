@@ -72,7 +72,7 @@ mod shells {
 
     fn ps(pid: i32, field: &str) -> String {
         std::process::Command::new("/bin/ps")
-            .args(["-p", &pid.to_string(), "-o", &format!("{field}=")])
+            .args(["-ww", "-p", &pid.to_string(), "-o", &format!("{field}=")])
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
             .unwrap_or_default()
@@ -97,7 +97,8 @@ mod shells {
             let Some(host) = read("pid") else {
                 return;
             };
-            if !pid_alive(host) || !ps(host, "command").contains("_session") {
+            let own = format!("_session {}", self.0.display());
+            if !pid_alive(host) || !ps(host, "command").contains(&own) {
                 return;
             }
             if let Some(child) = read("child")
@@ -452,12 +453,8 @@ mod shells {
         let listed = list(&sb, &restarted);
         let row = listed.iter().find(|t| t["id"] == id.as_str()).cloned();
         // Clean up before asserting: the host is ours, signalled by its recorded pid only.
-        let command = std::process::Command::new("/bin/ps")
-            .args(["-p", &host.to_string(), "-o", "command="])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default();
-        if pid_alive(host) && command.contains("_session") {
+        let own = format!("_session {}", dir.display());
+        if pid_alive(host) && ps(host, "command").contains(&own) {
             use nix::{
                 sys::signal::{Signal, kill},
                 unistd::Pid,
@@ -488,7 +485,7 @@ mod shells {
             .as_str()
             .unwrap()
             .to_owned();
-        let _host = HostGuard(terminal_dir(&sb, &id));
+        let host_guard = HostGuard(terminal_dir(&sb, &id));
         let dir = terminal_dir(&sb, &id);
         assert!(sb.wait_until(Duration::from_secs(15), || socket(&dir).exists()));
         let mut a = Viewer::join(&dir, "alpha-view", false);
@@ -533,7 +530,22 @@ mod shells {
             "{control:?}"
         );
         assert_eq!(control[0]["versions"], json!([2, 2]));
-        close(&sb, &service, &id);
+        // The guard alone stops the host and its shell (the path a failed assertion takes).
+        let read = |name: &str| -> i32 {
+            fs::read_to_string(dir.join(name))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap()
+        };
+        let (host, child) = (read("pid"), read("child"));
+        assert!(pid_alive(host) && pid_alive(child));
+        drop(host_guard);
+        assert!(
+            sb.wait_until(Duration::from_secs(5), || !pid_alive(host)
+                && !pid_alive(child)),
+            "the guard left the host or its shell running"
+        );
     }
 }
 

@@ -333,3 +333,16 @@ fn interactive_run_writes_private_metadata_and_failed_prespawn_releases_lease() 
     .unwrap();
     check.finish().unwrap();
 }
+
+/// The provisional `session.version` names a real build version, never the crate's `0.0.0`.
+#[test]
+fn the_provisional_host_version_is_the_build_version() {
+    let package = concat!(env!("CARGO_MANIFEST_DIR"), "/../../package.json");
+    let package: Value = serde_json::from_str(&fs::read_to_string(package).unwrap()).unwrap();
+    let expected = std::env::var("PACER_BUILD_VERSION")
+        .ok()
+        .or_else(|| package["version"].as_str().map(str::to_owned))
+        .unwrap();
+    assert_ne!(pacer_session_host::run_dir::HOST_VERSION, "0.0.0");
+    assert_eq!(pacer_session_host::run_dir::HOST_VERSION, expected);
+}

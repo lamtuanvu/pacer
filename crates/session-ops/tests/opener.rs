@@ -321,6 +321,10 @@ async fn launches_withhold_keys_credentials_and_the_host_socket() {
     let service = BTreeMap::from(
         [
             ("PATH", "/usr/bin:/bin"),
+            ("HOME", "/home/someone"),
+            ("TERM", "xterm-256color"),
+            ("DISPLAY", ":99"),
+            ("TMUX", "/tmp/tmux-1/default,1,0"),
             ("PACER_KEY_X", "key-value-x"),
             ("PACER_AUTH_TOKEN", "auth"),
             ("PACER_INTERNAL_TOKEN", "internal"),
@@ -355,7 +359,12 @@ async fn launches_withhold_keys_credentials_and_the_host_socket() {
     let opened = open_in_terminal(&c, asked, &deps).await.unwrap();
     assert!(opened.opened);
     let env = seen_env.lock().unwrap().pop().unwrap();
-    assert_eq!(env.keys().collect::<Vec<_>>(), ["PATH"], "{env:?}");
+    // What a terminal needs survives the scrub.
+    assert_eq!(
+        env.keys().collect::<Vec<_>>(),
+        ["DISPLAY", "HOME", "PATH", "TERM", "TMUX"],
+        "{env:?}"
+    );
     assert!(opened.command.contains("FOO=kept"), "{}", opened.command);
     assert!(
         !opened.command.contains("key-value-y"),
@@ -377,4 +386,41 @@ async fn launches_withhold_keys_credentials_and_the_host_socket() {
             0o700
         );
     }
+}
+
+/// Launch scripts older than an hour are pruned on the next open; fresh scripts and files that
+/// are not `<uuid>.sh` launch scripts stay.
+#[tokio::test]
+async fn an_open_prunes_launch_scripts_older_than_an_hour() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    std::fs::write(
+        c.pacer_home.join("strategy.yaml"),
+        "planner: claude-code\naccounts:\n  claude: {kind: claude}\nterminal:\n  open: \"myterm {cmd}\"\n",
+    )
+    .unwrap();
+    let scripts = c.pacer_home.join("terminal");
+    std::fs::create_dir_all(&scripts).unwrap();
+    let old_at = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+    let make = |name: &str, aged: bool| {
+        let path = scripts.join(name);
+        let file = std::fs::File::create(&path).unwrap();
+        if aged {
+            file.set_modified(old_at).unwrap();
+        }
+        path
+    };
+    let stale = make("11111111-1111-4111-8111-111111111111.sh", true);
+    let fresh = make("22222222-2222-4222-8222-222222222222.sh", false);
+    let foreign = make("notes.txt", true);
+    let (deps, _seen) = recording_deps("darwin", BTreeMap::new());
+    assert!(
+        open_in_terminal(&c, request(OpenTarget::Terminal), &deps)
+            .await
+            .unwrap()
+            .opened
+    );
+    assert!(!stale.exists(), "an old launch script survived");
+    assert!(fresh.exists());
+    assert!(foreign.exists());
 }

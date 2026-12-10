@@ -661,7 +661,11 @@ fn prune_old_scripts(dir: &Path) -> Result<(), CoreError> {
     for entry in read.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || !name.ends_with(".sh") {
+        // Only our own `<uuid>.sh` launch scripts.
+        let Some(stem) = name.strip_suffix(".sh") else {
+            continue;
+        };
+        if stem.is_empty() || !stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             continue;
         }
         let Ok(meta) = entry.metadata() else { continue };

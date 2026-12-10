@@ -250,9 +250,7 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
                     // `session.version` (that reads as an older, unsupported host). The host
                     // rewrites the file with its process identity once it starts. A custom host
                     // command (tests only) writes its own.
-                    let own =
-                        option_env!("PACER_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
-                    pacer_sessions::version::write_session_version(&spec.dir, own, None)
+                    pacer_sessions::version::write_session_version(&spec.dir, HOST_VERSION, None)
                         .map_err(|e| e.to_string())?;
                     vec![exe.to_string_lossy().into_owned()]
                 }
@@ -313,6 +311,13 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
     }
     result
 }
+
+/// The version this binary's session host reports (`build.rs`: `PACER_BUILD_VERSION`, else the
+/// workspace `package.json`), written as the provisional `session.version`.
+pub const HOST_VERSION: &str = match option_env!("PACER_BUILD_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 pub async fn stop_run(dir: &Path, grace_ms: u64) -> io::Result<StopResult> {
     stop_run_with(
