@@ -7,6 +7,7 @@
 //! adds store-only `record_review_verdict` for accept/reject fields; P6d adds
 //! `record_task_stop` and `task_wait_settled` without registering `task.stop` /
 //! `task.wait`.
+pub mod admit;
 mod brief;
 mod capacity;
 mod dependencies;
@@ -85,6 +86,7 @@ mod strategy;
 pub use strategy::{project_selection, resolve_runner, validate_current, validate_strategy_input};
 
 mod mutation;
+pub mod policy;
 pub use mutation::MutationError;
 mod projects;
 pub use dismiss::{DismissError, dismiss_task, dismiss_tasks};
