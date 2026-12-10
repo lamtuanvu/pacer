@@ -1,10 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use crate::{
     Code, apply,
-    check::{
-        compare_versions, is_nightly_version, is_version, update_channel_nightly,
-        update_check_false,
-    },
+    check::{compare_versions, is_nightly_version, is_version},
     feed::{Channel, latest, latest_for, normalize_base, parse_cli_nightly, parse_latest},
     service::{js_number, launchd_number, systemd_fields},
     update_check,
@@ -27,26 +24,6 @@ fn run(ctx: &Ctx, params: Value) -> Result<Value, pacer_foundation::api::CoreErr
         .build()
         .unwrap()
         .block_on(update_check(ctx, params))
-}
-
-#[test]
-fn update_check_opt_out_matches_the_multiline_pattern() {
-    for text in [
-        "update_check: false",
-        "a: 1\nupdate_check:false # off\n",
-        "update_check:\n  false\nx: 1",
-        "update_check: false\t\r\n",
-    ] {
-        assert!(update_check_false(text), "{text:?}");
-    }
-    for text in [
-        "update_check: falsey",
-        " update_check: false",
-        "update_check: false x",
-        "update_check: true",
-    ] {
-        assert!(!update_check_false(text), "{text:?}");
-    }
 }
 
 #[test]
@@ -172,24 +149,6 @@ fn nightly_versions_and_the_channel_setting_follow_the_reference_patterns() {
     ] {
         assert!(!is_nightly_version(v), "{v}");
     }
-    for text in [
-        "update_channel: nightly",
-        "a: 1\nupdate_channel:\t\"nightly\"  # on\r\n",
-        "update_channel: 'nightly'",
-        "update_channel:nightly#x",
-    ] {
-        assert!(update_channel_nightly(text), "{text:?}");
-    }
-    for text in [
-        "update_channel: stable",
-        " update_channel: nightly",
-        "update_channel: nightly x",
-        "update_channel: \"nightly'",
-        "x:\n  update_channel: nightly",
-        "update_channel:\n  nightly",
-    ] {
-        assert!(!update_channel_nightly(text), "{text:?}");
-    }
     assert_eq!(
         parse_cli_nightly(&json!({"version": "v0.16.0-nightly.202611171700"})).unwrap(),
         "0.16.0-nightly.202611171700"
@@ -228,7 +187,7 @@ fn latest_for_takes_the_newest_of_both_feeds_and_falls_back_to_the_other() {
         latest_for(Some(&base), Channel::Nightly).unwrap(),
         (
             "0.16.0".into(),
-            Some("JSON Parse error: Unrecognized token '<'".into())
+            Some("nightly feed failed: JSON Parse error: Unrecognized token '<'".into())
         )
     );
     write(
@@ -238,7 +197,9 @@ fn latest_for_takes_the_newest_of_both_feeds_and_falls_back_to_the_other() {
     std::fs::remove_file(dir.path().join("latest.json")).unwrap();
     let (version, error) = latest_for(Some(&base), Channel::Nightly).unwrap();
     assert_eq!(version, "0.16.0-nightly.202611170000");
-    assert!(error.unwrap().contains("latest.json (ENOENT"));
+    let error = error.unwrap();
+    assert!(error.starts_with("stable feed failed: "), "{error}");
+    assert!(error.contains("latest.json (ENOENT"));
     write("cli-nightly.json", "");
     assert_eq!(
         latest_for(Some(&base), Channel::Nightly).unwrap_err(),
@@ -390,45 +351,50 @@ fn update_apply_refusals_and_schema_issues_never_reach_core() {
 }
 
 #[test]
-fn update_check_forwards_installations_managed_elsewhere() {
+fn managers_follow_the_install_method_and_the_desktop_owner() {
     let dir = tempfile::tempdir().unwrap();
-    let plain = ctx(dir.path(), &[]);
-    assert!(!crate::service_update_stays_forwarded(
-        &plain,
-        "update.check"
-    ));
-    for env in [
-        ("PACER_INSTALL_METHOD", "npm"),
-        ("HOMEBREW_PREFIX", "/opt/homebrew"),
-        (
-            "PACER_BIN",
-            "/Applications/pacer.app/Contents/Resources/pacer",
-        ),
-        ("PACER_BIN", "/Applications/Pacer.APP/contents/MacOS/pacer"),
-    ] {
-        assert!(
-            crate::service_update_stays_forwarded(&ctx(dir.path(), &[env]), "update.check"),
-            "{env:?}"
-        );
-    }
+    let exe = |rel: &str| {
+        let path = dir.path().join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "x").unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let by = |env: &[(&str, &str)]| crate::update_manager(&ctx(dir.path(), env)).map(|m| m.by);
+    let brew = exe("Cellar/pacer/1.0.0/bin/pacer");
+    assert_eq!(by(&[("PACER_BIN", &brew)]), Some("homebrew"));
+    let bundled = exe("pacer.app/Contents/Resources/pacer");
+    assert_eq!(by(&[("PACER_BIN", &bundled)]), Some("desktop"));
+    let plain = exe("bin/pacer");
+    assert_eq!(by(&[("PACER_BIN", &plain)]), None);
+    assert_eq!(
+        by(&[("PACER_BIN", &plain), ("PACER_INSTALL_METHOD", "npm")]),
+        Some("npm")
+    );
+    let prefix = dir.path().join("bin").to_string_lossy().into_owned();
+    assert_eq!(
+        by(&[("PACER_BIN", &plain), ("HOMEBREW_PREFIX", &prefix)]),
+        Some("homebrew")
+    );
     std::fs::create_dir_all(dir.path().join(".pacer")).unwrap();
-    let owner = dir.path().join(".pacer/owner.json");
     std::fs::write(
-        &owner,
-        r#"{"schema":1,"owner":"cli","executable":"/x","at":1}"#,
+        dir.path().join(".pacer/owner.json"),
+        r#"{"schema":1,"owner":"desktop","executable":"/Applications/pacer.app/Contents/Resources/pacer","at":1}"#,
     )
     .unwrap();
-    assert!(!crate::service_update_stays_forwarded(
-        &plain,
-        "update.check"
-    ));
-    std::fs::write(
-        &owner,
-        r#"{"schema":1,"owner":"desktop","executable":"/x","at":1}"#,
-    )
-    .unwrap();
-    assert!(crate::service_update_stays_forwarded(
-        &plain,
-        "update.check"
-    ));
+    assert_eq!(by(&[("PACER_BIN", &plain)]), Some("desktop"));
+}
+
+#[test]
+fn a_managed_running_executable_counts_even_when_pacer_bin_is_not() {
+    // The test binary itself lives outside any bundle, so only PACER_BIN can make it managed;
+    // the reverse (PACER_BIN plain, current exe managed) is covered by install_manager directly.
+    let dir = tempfile::tempdir().unwrap();
+    let managed = dir.path().join("Cellar/pacer/1.0.0/bin/pacer");
+    std::fs::create_dir_all(managed.parent().unwrap()).unwrap();
+    std::fs::write(&managed, "x").unwrap();
+    let c = ctx(dir.path(), &[]);
+    assert_eq!(
+        crate::install_manager(&c, &managed, false).map(|m| m.by),
+        Some("homebrew")
+    );
 }

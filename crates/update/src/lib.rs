@@ -12,6 +12,7 @@ mod check;
 mod feed;
 pub mod handover;
 mod js;
+mod manager;
 pub mod onboarding;
 mod service;
 #[cfg(test)]
@@ -19,6 +20,7 @@ mod tests;
 
 pub use check::update_check;
 pub use handover::{service_handover, service_work};
+pub use manager::{Manager, install_manager, update_manager};
 pub use service::service_status;
 
 use pacer_foundation::{
@@ -27,7 +29,7 @@ use pacer_foundation::{
 };
 use serde_json::{Map, Value};
 
-/// `update.check` and `service.status` inputs that only the TypeScript core reproduces.
+/// `service.status` inputs that only the TypeScript core reproduces. `update.check` is native.
 pub fn service_update_stays_forwarded(ctx: &Ctx, op: &str) -> bool {
     if ctx
         .env
@@ -36,11 +38,7 @@ pub fn service_update_stays_forwarded(ctx: &Ctx, op: &str) -> bool {
     {
         return false;
     }
-    match op {
-        "service.status" => service::stays_forwarded(ctx),
-        "update.check" => check::stays_forwarded(ctx),
-        _ => false,
-    }
+    op == "service.status" && service::stays_forwarded(ctx)
 }
 
 /// `authorizeWorkOperation`: an enforcement identity may only report a native child denial.
