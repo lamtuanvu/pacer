@@ -9,7 +9,7 @@ import { pokeCanvas } from "../canvas/watch";
 import { builtReport, discardPictures, fileHash, recordComparison, resultView, type RunPictures } from "../canvas/verify";
 import { recordAttempt } from "../canvas/shots";
 import { URL_REPORT_TIMEOUT_MS } from "../canvas/url-report";
-import { VERIFY_MISMATCHES_MAX, type VerifyResult } from "../canvas/verify-schema";
+import { LABEL_MAX, VERIFY_MISMATCHES_MAX, type VerifyResult } from "../canvas/verify-schema";
 import type { CallAuthority } from "./authority";
 import { BUILT_REPORT_FILE, CANVAS_METHODS } from "./canvas-protocol";
 
@@ -27,18 +27,23 @@ function writeBuilt(dir: string, text: string): void {
 }
 
 /** What the host saw when it made a report in this call: what a recorded result must fit. */
-interface Seen { url: string; boardHash: string; acceptHash: string; points: Set<string>; elements: number; truncated: boolean; pictures: RunPictures }
+interface Seen { url: string; boardHash: string; acceptHash: string; points: Set<string>; labels: Map<string, string>; elements: number; truncated: boolean; pictures: RunPictures }
 const reported = new WeakMap<CallAuthority, Map<string, Seen>>();
 
 /** The handoff's acceptance file as the host reads it from the call's view folder: its hash, the board hash it says it was written for, and its point keys. */
-function readAccept(root: string, board: string, project: string): { hash: string; for: string; points: Set<string> } {
+function readAccept(root: string, board: string, project: string): { hash: string; for: string; points: Set<string>; labels: Map<string, string> } {
   let read;
   try { read = readBoardFile(root, `handoff/${board}.accept.json`); } catch { read = null; }
   if (!read || !("hash" in read)) throw new CoreError("not_found", `board ${board} has no handoff in this folder (handoff/${board}.accept.json); a build run's handoff is on the run's branch`, `Write one here with pacer x pacer-design handoff --project ${project} --boards ${board}, then run verify again.`);
   let raw: { board?: unknown; hash?: unknown; points?: unknown };
   try { raw = JSON.parse(new TextDecoder().decode(read.bytes)); } catch { throw new CoreError("invalid_input", "the handoff's acceptance file is not valid JSON"); }
   if (raw.board !== board || typeof raw.hash !== "string" || !Array.isArray(raw.points)) throw new CoreError("invalid_input", "the handoff's acceptance file is not one for this board");
-  return { hash: read.hash, for: raw.hash, points: new Set(raw.points.map(p => (p as { key?: unknown })?.key).filter((k): k is string => typeof k === "string")) };
+  const labels = new Map<string, string>();
+  for (const p of raw.points as { key?: unknown; label?: unknown }[]) {
+    // A label is only shown, as text: one that is not a short single line is left out, and the selector names the element instead.
+    if (typeof p?.key === "string" && typeof p.label === "string" && p.label.length <= LABEL_MAX && !/[\u0000-\u001f\u007f-\u009f]/.test(p.label)) labels.set(p.key, p.label);
+  }
+  return { hash: read.hash, for: raw.hash, points: new Set(raw.points.map(p => (p as { key?: unknown })?.key).filter((k): k is string => typeof k === "string")), labels };
 }
 
 /** The board file's current hash in the call's view, read by the host. */
@@ -86,7 +91,7 @@ async function urlReport(authority: CallAuthority, ctx: CallAuthority["ctx"], ca
   if (built.report.hash !== now) { discardPictures(built.screenshot); throw new CoreError("conflict", "the board changed while it was reported", "Run verify again."); }
   writeBuilt(canvas.built, JSON.stringify(built.report));
   const memory = reported.get(authority) ?? new Map<string, Seen>();
-  memory.set(input.board, { url: input.url, boardHash: now, acceptHash: accept.hash, points: accept.points, elements: built.report.elements.length, truncated: built.report.truncated, pictures });
+  memory.set(input.board, { url: input.url, boardHash: now, acceptHash: accept.hash, points: accept.points, labels: accept.labels, elements: built.report.elements.length, truncated: built.report.truncated, pictures });
   reported.set(authority, memory);
   return { report: BUILT_REPORT_FILE, elements: built.report.elements.length, truncated: built.report.truncated, hash: now, screenshot: built.screenshot, boardScreenshot: built.boardScreenshot, boardScreenshotWhy: built.boardScreenshotWhy };
 }
@@ -110,7 +115,8 @@ async function verifyRecord(authority: CallAuthority, ctx: CallAuthority["ctx"],
   if (result.hash !== seen.boardHash) throw new CoreError("not_allowed", "the result's hash is not the board's content that was reported");
   if (!fitsReport(result, seen)) throw new CoreError("not_allowed", "the result does not fit the report and the handoff's points");
   const place = resultView(ctx, canvas.project, canvas.view, board);
-  const stored = { ...(result as VerifyResult), hash: seen.boardHash, ...(place.from ? { from: place.from } : {}) };
+  const labels = Object.fromEntries(result.mismatches.flatMap(m => { const label = seen.labels.get(m.key); return label === undefined ? [] : [[m.key, label]]; }));
+  const stored = { ...(result as VerifyResult), hash: seen.boardHash, ...(place.from ? { from: place.from } : {}), ...(Object.keys(labels).length ? { labels } : {}) };
   await recordComparison(ctx, canvas.project, place.view, board, stored, seen.pictures);
   return { ok: true };
 }

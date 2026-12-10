@@ -343,6 +343,7 @@
 .cv-buildrun { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: 0 var(--space-3\.5); padding: var(--space-2) 0; }
 .cv-cmd { display: block; white-space: normal; overflow-wrap: anywhere; padding: var(--space-1) var(--space-1\.5); border-radius: var(--radius-xs); background: var(--surface-lane); color: var(--ink); }
 .cv-last { display: flex; flex-direction: column; gap: var(--space-half); margin: 0 var(--space-3\.5); padding: var(--space-2) var(--space-2\.5); border-radius: var(--radius-sm); background: var(--surface-lane); }
+.cv-diff__name { overflow-wrap: anywhere; }
 .cv-diff__pair { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
 .cv-diff__pair .cv-label { min-width: var(--size-56); }
 .cv-built { padding: var(--space-3); gap: var(--space-3); overflow: auto; }

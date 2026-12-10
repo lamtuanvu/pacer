@@ -117,3 +117,49 @@ test("a long list of differences is cut to the host's limit, keeping every missi
   expect(cut.mismatches[0]).toEqual(style(0));
   expect(capMismatches(list.slice(0, 20), 500)).toEqual({ mismatches: list.slice(0, 20), omitted: 0 });
 });
+
+// The canvas end-to-end case (v0.26.0): the built page gave the password hint an id, so its selector changed, and the hint's text has a
+// digit ("At least 8 characters."), so its point is dynamic and has no text to fall back on. It was reported missing though it is there.
+const FORM = "html > body > main > section > form";
+const e2eBoard = [
+  el({ selector: `${FORM} > label:nth-of-type(1)`, tag: "label", text: "Email", rect: { x: 577, y: 380, w: 286, h: 64 } }),
+  el({ selector: `${FORM} > label:nth-of-type(1) > input`, tag: "input", text: "", role: "textbox", focusable: true, rect: { x: 577, y: 402, w: 286, h: 40 } }),
+  el({ selector: `${FORM} > label:nth-of-type(2)`, tag: "label", text: "Password At least 8 characters.", rect: { x: 577, y: 456, w: 286, h: 84 } }),
+  el({ selector: `${FORM} > label:nth-of-type(2) > input`, tag: "input", text: "", role: "textbox", focusable: true, rect: { x: 577, y: 478, w: 286, h: 40 } }),
+  el({ selector: `${FORM} > label:nth-of-type(2) > span`, tag: "span", text: "At least 8 characters.", rect: { x: 577, y: 522.75, w: 286, h: 20 } }),
+  el({ selector: `${FORM} > button`, tag: "button", text: "Create account", role: "button", focusable: true, rect: { x: 577, y: 560, w: 286, h: 44 } }),
+];
+const e2eAccept = acceptFile({ board: "signup-card", hash: "h", viewport: { w: 1440, h: 800 }, theme: "light", points: selectPoints(report(e2eBoard), tokens) });
+const e2eKey = (selector: string) => e2eAccept.points.find(p => p.selector === selector)!.key;
+
+test("e2e: an element present with other markup (an id, so another selector) is matched by tag and place, not reported missing", () => {
+  const hint = e2eBoard[4]!;
+  const built = report([...e2eBoard.slice(0, 4), el({ ...hint, selector: "#password-hint", rect: { ...hint.rect, y: 523 } }), e2eBoard[5]!]);
+  const r = diffPoints(e2eAccept, built);
+  expect(r.mismatches.filter(m => m.kind === "missing")).toEqual([]);
+  expect(r.matched).toBe(e2eAccept.points.length);
+  expect(matchPoints(e2eAccept, built).get(e2eKey(hint.selector))?.selector).toBe("#password-hint");
+  // Far from where the board has it, another span is not the hint.
+  const elsewhere = report([...e2eBoard.slice(0, 4), el({ ...hint, selector: "#password-hint", rect: { ...hint.rect, y: 700 } }), e2eBoard[5]!]);
+  expect(diffPoints(e2eAccept, elsewhere).mismatches).toMatchObject([{ key: e2eKey(hint.selector), kind: "missing" }]);
+});
+
+test("a control rebuilt with another tag but the same role and text is found by its role", () => {
+  const button = e2eBoard[5]!;
+  const built = report([...e2eBoard.slice(0, 5), el({ ...button, selector: "#go", tag: "a", rect: { ...button.rect, y: 900 } })]);
+  expect(matchPoints(e2eAccept, built).get(e2eKey(button.selector))?.selector).toBe("#go");
+});
+
+test("every point has a readable label: role or tag and its text (or accessible name), else the labelled element it sits in", () => {
+  const label = (selector: string) => e2eAccept.points.find(p => p.selector === selector)!.label;
+  expect(label(`${FORM} > button`)).toBe('button "Create account"');
+  expect(label(`${FORM} > label:nth-of-type(1)`)).toBe('label "Email"');
+  expect(label(`${FORM} > label:nth-of-type(2) > span`)).toBe('span "At least 8 characters."');
+  expect(label(`${FORM} > label:nth-of-type(1) > input`)).toBe('textbox in label "Email"');
+  const named = selectPoints(report([el({ selector: "#q", tag: "input", role: "searchbox", name: "Search tasks", focusable: true })]), tokens)[0]!;
+  expect(named.label).toBe('searchbox "Search tasks"');
+  // Long text is cut, and the role is kept on the point for matching.
+  const long = selectPoints(report([el({ selector: "#p", tag: "p", text: "x".repeat(200) })]), tokens)[0]!;
+  expect(long.label!.length).toBeLessThanOrEqual(60);
+  expect(e2eAccept.points.find(p => p.tag === "button")!.role).toBe("button");
+});

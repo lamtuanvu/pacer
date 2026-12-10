@@ -43,7 +43,7 @@ const COMPARED = (over: Partial<Compared> = {}): Compared => ({
   result: { board: "sign-in-a", hash: HASH, url: "http://127.0.0.1:5173/", matched: 5, extraElements: 14, at: Date.UTC(2026, 11, 8, 3, 41), mismatches: [
     { key: "k1", selector: "button.btn-primary", kind: "style", property: "background", expected: "#1d4ed8", actual: "#18181b", rects: { board: { x: 100, y: 200, w: 300, h: 40 }, built: { x: 120, y: 210, w: 300, h: 40 } } },
     { key: "k2", selector: "h1.title", kind: "text", expected: "Welcome back", actual: "Welcome Back" },
-    { key: "k3", selector: "input.field-email", kind: "missing" }] },
+    { key: "k3", selector: "input.field-email", kind: "missing" }], labels: { k1: 'button "Sign in"', k3: 'textbox in label "Email"' } },
   stale: false, shots: { built: "shot_aaaaaaaaaaaa", board: "shot_bbbbbbbbbbbb", viewport: { w: 1200, h: 800 }, theme: "light", at: 1 }, ...over });
 const approved = (over: Record<string, unknown> = {}) => boardState("sign-in-a", { title: "Sign in · A", status: "approved", ...over } as never);
 const project = (a = approved()) => ({ ...projectState({ boards: [a, boardState("sign-in-b", { title: "Sign in · B", x: 1280 })] }), check_kinds: ["design"] });
@@ -106,11 +106,11 @@ test("a board's build state reads as text: handed off, N differences, matches, o
   expect(buildView({ status: "approved", incoming: false, handoff: { ...HANDOFF, stale: true } })).toEqual({ kind: "stale" });
 });
 
-test("each difference lists its property, expected and actual; a missing element says so", () => {
+test("each difference lists its element by name (the selector when the handoff has no label), property, expected and actual; a missing element says so", () => {
   expect(diffRows(COMPARED().result)).toEqual([
-    { key: "k1", selector: "button.btn-primary", kind: "style", property: "background", expected: "#1d4ed8", actual: "#18181b", rects: { board: { x: 100, y: 200, w: 300, h: 40 }, built: { x: 120, y: 210, w: 300, h: 40 } } },
-    { key: "k2", selector: "h1.title", kind: "text", property: "text", expected: "Welcome back", actual: "Welcome Back" },
-    { key: "k3", selector: "input.field-email", kind: "missing", property: "element", expected: "present", actual: "not found on the built screen" }]);
+    { key: "k1", selector: "button.btn-primary", name: 'button "Sign in"', kind: "style", property: "background", expected: "#1d4ed8", actual: "#18181b", rects: { board: { x: 100, y: 200, w: 300, h: 40 }, built: { x: 120, y: 210, w: 300, h: 40 } } },
+    { key: "k2", selector: "h1.title", name: "h1.title", kind: "text", property: "text", expected: "Welcome back", actual: "Welcome Back" },
+    { key: "k3", selector: "input.field-email", name: 'textbox in label "Email"', kind: "missing", property: "element", expected: "present", actual: "not found on the built screen" }]);
 });
 
 test("the slider's words and keys: arrows move 5%, Home shows only the board, End only the built screen", () => {
@@ -194,7 +194,7 @@ test("3 mismatches read '3 differences' in text, each with property, expected an
   expect(text(root)).toContain("3 differences on Sign in · A");
   expect(text(root)).toContain("8 acceptance points were compared. 14 other elements on the built screen were not compared. Lengths match within 1 px.");
   expect(text(root)).toContain("http://127.0.0.1:5173/");
-  for (const row of ["background", "#1d4ed8", "#18181b", "button.btn-primary", "Welcome back", "Welcome Back", "h1.title", "not found on the built screen", "input.field-email"]) expect(text(root)).toContain(row);
+  for (const row of ["background", "#1d4ed8", "#18181b", 'button "Sign in"', "button.btn-primary", "Welcome back", "Welcome Back", "h1.title", "not found on the built screen", 'textbox in label "Email"', "input.field-email"]) expect(text(root)).toContain(row);
   expect(text(root)).toContain("Differs"); expect(text(root)).toContain("Missing");
 });
 
@@ -225,12 +225,12 @@ test("selecting a difference highlights its element on the board through the bri
   const { root } = await open(project(WITH()), { compared: COMPARED() });
   const board = await load(root, "Sign in · A");
   await build(root);
-  const row = button(root, /Differs: background of button\.btn-primary/);
+  const row = button(root, /Differs: background of button "Sign in"/);
   expect(attr(row, "aria-pressed")).toBe("false");
   await fire(row, "click");
   expect(board.heard.filter(m => m.t === "highlight")).toEqual([{ t: "highlight", selector: "button.btn-primary" }]);
   expect(text(root)).toContain("Highlighted on the board");
-  await fire(button(root, /Differs: background of button\.btn-primary/), "click");
+  await fire(button(root, /Differs: background of button "Sign in"/), "click");
   expect(board.heard.filter(m => m.t === "highlight").at(-1)).toEqual({ t: "highlight", selector: null });
 });
 
@@ -290,11 +290,12 @@ test("the slider's pictures cannot be dragged natively, which would cancel the p
 test("the selected difference is outlined in both pictures, from the report's rectangles, and named (I-2)", async () => {
   const { root } = await open(project(WITH()), { compared: COMPARED() });
   await build(root);
-  await fire(button(root, /Differs: background of button\.btn-primary/), "click");
+  await fire(button(root, /Differs: background of button "Sign in"/), "click");
   await fire(button(root, /^Compare$/), "click");
   const boxes = all(root).filter(n => attr(n, "data-outline") !== null);
   expect(boxes).toHaveLength(2);
-  expect(boxes.map(b => text(b))).toEqual(["button.btn-primary", "button.btn-primary"]);
+  // Named for a person, not by a raw selector (e2e P2-3).
+  expect(boxes.map(b => text(b))).toEqual(['button "Sign in"', 'button "Sign in"']);
   // Placed as a share of the picture: 100 / 1200 across, 200 / 800 down on the board; 120 and 210 on the built screen.
   const anchors = boxes.map(b => must(all(b).find(n => String(n.style.transform ?? "").startsWith("translate(")), "label anchor"));
   expect(anchors.map(a => a.style.transform)).toEqual(["translate(8.33%, 25%)", "translate(10%, 26.25%)"]);
@@ -450,7 +451,7 @@ test("phone: Escape closes the Build sheet and returns to the Boards tab", async
 test("phone: Escape on a picked difference unpicks it and does not close the Build sheet", async () => {
   const { root } = await open(compared(), { narrow: true, compared: COMPARED() });
   await build(root);
-  const row = () => must(all(root).find(n => n.tagName === "button" && /button\.btn-primary/.test(attr(n, "aria-label") ?? "") ), "difference row");
+  const row = () => must(all(root).find(n => n.tagName === "button" && /button "Sign in"/.test(attr(n, "aria-label") ?? "") ), "difference row");
   await fire(row(), "click");
   expect(attr(row(), "aria-pressed")).toBe("true");
   // Escape on the row: it handles the key (preventDefault), so the sheet's own Escape handler, which skips a handled key, stays out.
@@ -472,7 +473,7 @@ test("phone: tab order through the Build sheet is the close button, the result, 
   expect(stops[0]).toBe("Close Build");
   expect(stops.at(-1)).toBe("Copy verify command");
   // The differences (the result) come between the close button and the footer.
-  const diff = stops.findIndex(x => /button\.btn-primary/.test(x));
+  const diff = stops.findIndex(x => /button "Sign in"/.test(x));
   expect(diff).toBeGreaterThan(0);
   expect(diff).toBeLessThan(stops.length - 1);
 });

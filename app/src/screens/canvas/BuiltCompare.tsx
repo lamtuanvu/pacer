@@ -59,9 +59,9 @@ function Slider({ built, boardSrc, w, hh, name, picked, onShape, onMissing }: { 
   const handle = useRef<HTMLButtonElement>(null);
   return <div className="cv-slider" ref={box} style={{ aspectRatio: `${w} / ${hh}` }} onPointerDown={e => { e.preventDefault(); e.currentTarget.setPointerCapture?.(e.pointerId); move(e.clientX); handle.current?.focus(); }} onPointerMove={e => { if (e.buttons) move(e.clientX); }}>
     <img className="cv-shot cv-slider__img" draggable={"false" as unknown as boolean} src={built} alt={name.built} onError={onMissing} onLoad={e => { const i = e.currentTarget; if (i.naturalWidth > 0) onShape(w * (i.naturalHeight / i.naturalWidth)); }} />
-    <div className="cv-slider__clip" style={{ clipPath: `inset(0 0 0 ${at}%)` }}>{picked && <Outline rect={picked.rects?.built} name={picked.selector} w={w} hh={hh} />}</div>
+    <div className="cv-slider__clip" style={{ clipPath: `inset(0 0 0 ${at}%)` }}>{picked && <Outline rect={picked.rects?.built} name={picked.name} w={w} hh={hh} />}</div>
     <img className="cv-shot cv-slider__img" draggable={"false" as unknown as boolean} src={boardSrc} alt={name.board} style={{ clipPath: `inset(0 ${100 - at}% 0 0)` }} onError={onMissing} />
-    <div className="cv-slider__clip" style={{ clipPath: `inset(0 ${100 - at}% 0 0)` }}>{picked && <Outline rect={picked.rects?.board} name={picked.selector} w={w} hh={hh} />}</div>
+    <div className="cv-slider__clip" style={{ clipPath: `inset(0 ${100 - at}% 0 0)` }}>{picked && <Outline rect={picked.rects?.board} name={picked.name} w={w} hh={hh} />}</div>
     <span className="cv-slider__tag cv-slider__tag--l">Board</span><span className="cv-slider__tag cv-slider__tag--r">Built</span>
     {/* A layer as wide as the picture, shifted by the divider's share of it: the line and the 44 px handle sit at its left edge. */}
     <div className="cv-slider__divider" style={{ transform: `translateX(${at}%)` }}>
@@ -86,7 +86,7 @@ export function BuiltCompare({ board, compared, mode, pictures, picked }: Props)
   const banner = stale && <div className="cv-notice cv-notice--warn cv-compare__note" role="status"><Glyph d={SEVERITY_WORDS.warn.glyph} />
     <span className="cv-notice__text"><strong>Out of date</strong><span>These pictures were made {clock(compared.result.at)}, before the board changed. They show the old handoff.</span></span></div>;
   const hint = picked
-    ? <p className="cv-cap cv-compare__hint">The outline and its label name <code className="cv-mono">{picked.selector}</code>, the selected difference, in both pictures.{picked.rects?.board && picked.rects?.built ? "" : ` ${picked.rects?.built ? "The board has no position for it." : picked.rects?.board ? "It was not found on the built screen." : "Its position was not recorded."}`}</p>
+    ? <p className="cv-cap cv-compare__hint">The outline and its label name <strong>{picked.name}</strong>, the selected difference, in both pictures.{picked.rects?.board && picked.rects?.built ? "" : ` ${picked.rects?.built ? "The board has no position for it." : picked.rects?.board ? "It was not found on the built screen." : "Its position was not recorded."}`}</p>
     : <p className="cv-cap cv-compare__hint">Select a difference in the Build tab to outline its element in both pictures.</p>;
   let body;
   if (pictures.state === "loading") body = <p className="cv-cap cv-pad" role="status">Loading the pictures…</p>;
@@ -95,9 +95,9 @@ export function BuiltCompare({ board, compared, mode, pictures, picked }: Props)
   else if (mode === "side") {
     body = <div className="cv-compare__sides">
       <figure className="cv-compare__side"><figcaption><strong>Board</strong><span className="cv-cap">{title} as designed · {size({ w, h })}</span></figcaption>
-        <Picture src={pictures.board} name={nameBoard} w={w} onShape={setHh} onMissing={() => setMissing(true)}>{picked && <Outline rect={picked.rects?.board} name={picked.selector} w={w} hh={tall} />}</Picture></figure>
+        <Picture src={pictures.board} name={nameBoard} w={w} onShape={setHh} onMissing={() => setMissing(true)}>{picked && <Outline rect={picked.rects?.board} name={picked.name} w={w} hh={tall} />}</Picture></figure>
       <figure className="cv-compare__side"><figcaption><strong>Built screen</strong><span className="cv-cap">{compared.result.url} · {size({ w, h })}</span></figcaption>
-        <Picture src={pictures.built} name={nameBuilt} w={w} onShape={setHh} onMissing={() => setMissing(true)}>{picked && <Outline rect={picked.rects?.built} name={picked.selector} w={w} hh={tall} />}</Picture></figure>
+        <Picture src={pictures.built} name={nameBuilt} w={w} onShape={setHh} onMissing={() => setMissing(true)}>{picked && <Outline rect={picked.rects?.built} name={picked.name} w={w} hh={tall} />}</Picture></figure>
     </div>;
   } else {
     body = <div className="cv-compare__one"><Slider built={pictures.built} boardSrc={pictures.board} w={w} hh={tall} name={{ board: nameBoard, built: nameBuilt }} picked={picked} onShape={setHh} onMissing={() => setMissing(true)} />

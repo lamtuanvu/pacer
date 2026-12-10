@@ -84,8 +84,11 @@ test("differences are reported and stored; the summary turns stale once the boar
   const { ctx, id, folder } = await setup(board({ background: "rgb(255, 0, 0)" }));
   try {
     const out = await verify(ctx, { project: id, board: "home", url: URL_OK, theme: "light" });
-    const result = JSON.parse(textOf(out)).result;
+    const shown = JSON.parse(textOf(out)), result = shown.result;
     expect(result.mismatches).toEqual([expect.objectContaining({ selector: "#go", kind: "style", property: "background" })]);
+    // Readable names, for the agent and on the canvas: the element by role and text, never only its selector (e2e P2-3).
+    expect(shown.differences).toEqual(['button "Go": background is #ff0000, expected #1d4ed8']);
+    expect(storedVerify(ctx, id, "base", "home")!.labels).toEqual({ [result.mismatches[0].key]: 'button "Go"' });
     expect(projectState(ctx, id).boards[0]!.verify).toMatchObject({ matched: 2, mismatches: 1, stale: false });
     writeFileSync(join(folder, "boards", "home.html"), `${HTML}<p>more</p>`);
     expect(projectState(ctx, id).boards[0]!.verify).toMatchObject({ mismatches: 1, stale: true });
