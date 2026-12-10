@@ -14,7 +14,7 @@ pub const PROBE: Duration = Duration::from_secs(10);
 /// The old bridge's bound for a dismiss or `msg close` clean.
 pub const REQUEST: Duration = Duration::from_secs(120);
 
-pub const TIMED_OUT: &str = "cleanup timed out; worktree kept";
+pub const TIMED_OUT: &str = "cleanup timed out; worktree may be kept";
 
 thread_local! {
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -34,17 +34,47 @@ pub fn expired() -> bool {
     DEADLINE.with(|d| d.get().is_some_and(|d| Instant::now() >= d))
 }
 
+/// Paths whose probe thread has not returned yet: at most one probe per path is in flight, so a
+/// mount that stays hung costs one thread, not one per sweep.
+static IN_FLIGHT: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
+    std::sync::Mutex::new(None);
+
+/// Test seam: how many probe threads were started.
+#[cfg(feature = "test-seams")]
+pub static PROBES_STARTED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn in_flight() -> std::sync::MutexGuard<'static, Option<std::collections::HashSet<String>>> {
+    IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub fn canonicalize(path: &str, limit: Duration) -> io::Result<PathBuf> {
     let owned = path.to_owned();
+    if !in_flight().get_or_insert_default().insert(owned.clone()) {
+        pacer_repos::mark_unreachable(path);
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "path probe still hung",
+        ));
+    }
+    #[cfg(feature = "test-seams")]
+    PROBES_STARTED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(path.to_owned());
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         #[cfg(feature = "test-seams")]
         std::thread::sleep(Duration::from_millis(
             SLOW_RESOLVE_MS.load(std::sync::atomic::Ordering::SeqCst),
         ));
-        let _ = tx.send(std::fs::canonicalize(owned));
+        let real = std::fs::canonicalize(&owned);
+        if let Some(set) = in_flight().as_mut() {
+            set.remove(&owned);
+        }
+        let _ = tx.send(real);
     });
     rx.recv_timeout(limit).unwrap_or_else(|_| {
+        pacer_repos::mark_unreachable(path);
         Err(io::Error::new(
             io::ErrorKind::TimedOut,
             "path probe timed out",

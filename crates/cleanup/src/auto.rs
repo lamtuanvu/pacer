@@ -125,6 +125,10 @@ fn clean_one(ctx: &Ctx, key: &str) {
     match clean_task_locked(ctx, key, CleanOpts::default()) {
         Ok(result) => {
             for kept in result.kept {
+                // The caller of a bounded clean writes the timeout line, once.
+                if kept.reason == crate::bounded::TIMED_OUT {
+                    continue;
+                }
                 if let Ok(Some(current)) = store.read(key) {
                     task_activity(ctx, &current, format!("Kept worktree: {}", kept.reason));
                 }

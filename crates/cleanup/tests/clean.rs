@@ -325,10 +325,39 @@ fn a_clean_past_its_deadline_keeps_the_worktree() {
     .map(|e| e["text"].as_str().unwrap().to_owned())
     .collect();
     assert!(
-        texts.contains(&"Kept worktree: cleanup timed out; worktree kept".to_owned()),
+        texts.contains(&"Kept worktree: cleanup timed out; worktree may be kept".to_owned()),
         "{texts:?}"
     );
+    let once = texts.iter().filter(|t| t.contains("timed out")).count();
+    assert_eq!(once, 1, "{texts:?}");
     // With time to spare it cleans as before.
     let late = auto_clean_bounded(&fx.ctx, &[tid], std::time::Duration::from_secs(30));
     assert!(late.is_empty() && !wt.exists());
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn a_still_hung_path_is_probed_by_one_thread_only() {
+    use pacer_cleanup::bounded::{PROBES_STARTED, canonicalize, slow_resolve};
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hung-mount").to_string_lossy().into_owned();
+    slow_resolve(1500);
+    let started = || {
+        PROBES_STARTED
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| **p == path)
+            .count()
+    };
+    assert!(canonicalize(&path, Duration::from_millis(50)).is_err());
+    let second = canonicalize(&path, Duration::from_millis(50)).unwrap_err();
+    assert!(second.to_string().contains("still hung"), "{second}");
+    assert_eq!(started(), 1);
+    std::thread::sleep(Duration::from_millis(2000));
+    slow_resolve(0);
+    // The probe returned, so the path may be probed again.
+    let _ = canonicalize(&path, Duration::from_secs(5));
+    assert_eq!(started(), 2);
 }
