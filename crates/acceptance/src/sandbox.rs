@@ -378,6 +378,13 @@ impl Sandbox {
             env.push(("PACER_CORE".into(), "off".into()));
         }
         env.extend(self.extra_env.iter().cloned());
+        // The stub directory stays first even when a scenario sets its own PATH.
+        let stubs = stubs.display().to_string();
+        for (key, value) in &mut env {
+            if key == "PATH" && !value.starts_with(&format!("{stubs}:")) {
+                *value = format!("{stubs}:{value}");
+            }
+        }
         env
     }
 

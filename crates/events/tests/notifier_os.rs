@@ -201,7 +201,7 @@ fn a_command_that_hangs_is_killed_at_the_bound() {
         "notify-send",
         &log,
         0,
-        &format!("echo $$ > '{}'\nexec sleep 30", pid.display()),
+        &format!("echo $$ > '{}'\nexec /bin/sleep 30", pid.display()),
     );
     let notifier = OsNotifier::with_platform(Platform::Linux)
         .with_search_path(bin.as_os_str())
@@ -211,13 +211,17 @@ fn a_command_that_hangs_is_killed_at_the_bound() {
         notifier.deliver(&ctx(dir.path()), &message("t", "b")),
         Ok(false)
     );
-    assert!(start.elapsed() < Duration::from_secs(5));
+    let took = start.elapsed();
+    eprintln!("hang test took {took:?}");
+    // It really ran into the bound (not an early exit 127) and was cut off there.
+    assert!(took >= Duration::from_millis(2400), "{took:?}");
+    assert!(took < Duration::from_secs(5), "{took:?}");
     let pid: i32 = std::fs::read_to_string(&pid)
         .unwrap()
         .trim()
         .parse()
         .unwrap();
-    // The child was reaped: signalling its pid finds no such process.
+    // Reaped, not left as a zombie: a zombie would still accept signal 0.
     let gone = rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap());
     assert!(gone.is_err(), "child {pid} still alive");
 }
