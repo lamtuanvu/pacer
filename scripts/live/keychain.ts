@@ -50,6 +50,7 @@ function service(a) {
     else return null;
   }
   if (seen["-a"] !== forward.user || !services.has(seen["-s"])) return null;
+  if (seen["-X"] !== undefined && !/^[0-9a-fA-F]*$/.test(seen["-X"])) return null;
   if (a[0] === "add-generic-password" && (seen["-X"] === undefined) === (typeof seen["-w"] !== "string")) return null;
   return seen["-s"];
 }
@@ -88,7 +89,8 @@ if (args[0] === "-i") {
   const input = readFileSync(0, "utf8"), lines = input.split("\\n").filter(Boolean), parsed = lines.map(words);
   if (parsed.some(claude)) {
     // Claude's own batch goes to the real Keychain whole; a batch that mixes in anything else is refused.
-    const bad = parsed.find(a => service(a) === null);
+    // Escapes or single quotes could make the real security -i read the line differently from this tokenizer.
+    const bad = parsed.find((a, i) => service(a) === null || /[\\\\']/.test(lines[i]));
     process.exit(bad ? refuse(bad) : real(["-i"], parsed, input));
   }
   for (const line of lines) { const code = one(line.split(" ")); if (code) process.exit(code); }

@@ -195,10 +195,13 @@ describe("--real-agents Keychain forwarding", () => {
     ];
     for (const args of crafted) expect(sh(args).code).not.toBe(0);
     expect(sh(["-i"], `add-generic-password -U -a "person" -s "Claude Code-credentials" -s "Other" -X "00"\n`).code).toBe(1);
+    expect(sh(["-i"], `add-generic-password -U -a "person" -s "Claude Code-credentials" -X "a\\" -s \\"Other"\n`).code).toBe(1);
+    expect(sh(["-i"], `add-generic-password -U -a 'person' -s "Claude Code-credentials" -X "00"\n`).code).toBe(1);
+    expect(sh(["add-generic-password", "-U", "-a", "person", "-s", "Claude Code-credentials", "-X", "zz"]).code).toBe(1);
     expect(real()).toEqual([]);
     // Refusals are evidence too; no value appears.
     const evidence = readFileSync(join(store, "forwarded.log"), "utf8").split("\n").filter(Boolean);
-    expect(evidence.length).toBe(crafted.length + 1);
+    expect(evidence.length).toBe(crafted.length + 4);
     expect(evidence.every(line => line.startsWith("refused "))).toBe(true);
     expect(evidence.join("\n")).not.toContain("Other");
     // The login Keychain path Claude Code passes on writes is accepted.
