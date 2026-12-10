@@ -117,11 +117,17 @@ pub fn registry(forward: &str) -> Registry<'static> {
 }
 
 /// The `pacer` executable that runs the plugin start gate (`pacer _attempt-exec`): this
-/// process when it is the pacer binary, none under a test harness (children then start
-/// directly, which only library tests do).
+/// process when it is the pacer binary, none otherwise. The service then refuses to start
+/// plugins (fail closed) and says so.
 pub(crate) fn plugin_gate_exe() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    (exe.file_stem()? == "pacer").then_some(exe)
+    let stem = exe.file_stem()?.to_str()?;
+    // The acceptance harness runs a private copy of the seam build named `pacer-test-seams`.
+    #[cfg(feature = "test-seams")]
+    let named = stem == "pacer" || stem == "pacer-test-seams";
+    #[cfg(not(feature = "test-seams"))]
+    let named = stem == "pacer";
+    named.then_some(exe)
 }
 
 /// What both front doors answer: [`registry`] plus the plugin operations, which

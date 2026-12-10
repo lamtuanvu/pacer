@@ -1245,11 +1245,16 @@ pub async fn run_serve(
     // the same owner. Default (flags unset) is a no-op.
     let native_host = native_host::maybe_start(&ctx.pacer_home, &mut env).await?;
     let plugin_registry = core_off.then(|| {
-        pacer_plugin_registry::Host::serving(pacer_plugin_registry::HostConfig::from_ctx(
-            &ctx,
-            crate::native::plugin_gate_exe(),
-            true,
-        ))
+        let gate = crate::native::plugin_gate_exe();
+        if gate.is_none() {
+            // Fail closed: without the S1.4 start gate no plugin is started.
+            eprintln!(
+                "pacer: plugins will not start: this binary is not named pacer, so the start gate (_attempt-exec) is unavailable"
+            );
+        }
+        let mut cfg = pacer_plugin_registry::HostConfig::from_ctx(&ctx, gate, true);
+        cfg.require_gate = true;
+        pacer_plugin_registry::Host::serving(cfg)
     });
     let plugins = match (&plugin_registry, &native_host) {
         (Some(registry), _) => crate::native::plugins::Service::with_registry(registry.clone()),

@@ -37,6 +37,8 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 
 /// How long a plugin has to answer `plugin.hello`.
 pub const HELLO_DEADLINE: Duration = Duration::from_secs(10);
+/// The `plugin.hello` features this host serves.
+pub const HELLO_FEATURES: [&str; 0] = [];
 /// A call with no deadline of its own.
 pub const DEFAULT_CALL: Duration = Duration::from_secs(30);
 
@@ -50,6 +52,9 @@ pub struct HostConfig {
     /// the entry directly (library tests); the service always sets it.
     pub gate_exe: Option<PathBuf>,
     pub pacer_version: String,
+    /// Refuse to start a plugin when there is no `gate_exe` (fail closed). The service sets
+    /// it; library tests leave it off and run entries directly.
+    pub require_gate: bool,
     /// False when no service owns processes: operations read disk and edit config only.
     pub serving: bool,
 }
@@ -62,6 +67,7 @@ impl HostConfig {
             path: ctx.env.get("PATH").cloned().unwrap_or_default(),
             gate_exe,
             pacer_version: env!("CARGO_PKG_VERSION").to_owned(),
+            require_gate: false,
             serving,
         }
     }
@@ -196,11 +202,13 @@ impl Host {
             return ("needs_grant", None);
         }
         let live = self.live();
-        if let Some(reason) = live.hello_refused.get(id) {
-            return ("failing", Some(reason.clone()));
-        }
         if self.crashes.is_failing(id) {
-            return ("failing", live.last_error.get(id).cloned());
+            let why = live
+                .hello_refused
+                .get(id)
+                .or_else(|| live.last_error.get(id))
+                .cloned();
+            return ("failing", why);
         }
         if let Some(lane) = live.lanes.get(id)
             && lane.process().is_alive()
@@ -253,6 +261,7 @@ impl Host {
             );
         }
         // Lanes of plugins that were removed, disabled or lost their grant.
+        let gone_ids: Vec<String>;
         let stale: Vec<Arc<PluginLane>> = {
             let mut live = self.live();
             let gone: Vec<String> = live
@@ -261,10 +270,21 @@ impl Host {
                 .filter(|id| !runnable.contains(*id))
                 .cloned()
                 .collect();
+            gone_ids = gone.clone();
             gone.iter().filter_map(|id| live.lanes.remove(id)).collect()
         };
         for lane in stale {
-            lane.process().term();
+            // An intended stop: SIGTERM, SIGKILL after the grace, and never a crash.
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move {
+                    let _ = lane.process().terminate().await;
+                });
+            } else {
+                lane.process().term();
+            }
+        }
+        for id in gone_ids {
+            crate::sweep::forget(&self.cfg.pacer_home, &id);
         }
         Ok(entries)
     }
@@ -358,6 +378,11 @@ impl Host {
         loaded: &Loaded,
         until: Instant,
     ) -> Result<Arc<PluginLane>, CallError> {
+        if self.cfg.require_gate && self.cfg.gate_exe.is_none() {
+            return Err(CallError::Unavailable(format!(
+                "plugin {id} was not started: the start gate (pacer _attempt-exec) is unavailable"
+            )));
+        }
         let spec = self.spawn_spec(id, loaded, dir);
         loop {
             let wait = {
@@ -370,17 +395,19 @@ impl Host {
                             CallError::Unavailable(format!("plugin {id} is not tracked"))
                         })?;
                         if started {
-                            if self.cfg.gate_exe.is_some() {
-                                lane.process().release_gate().await.map_err(|e| {
-                                    CallError::Unavailable(format!("plugin {id}: {e}"))
-                                })?;
-                            }
+                            // Recorded before the gate opens: a service killed between the
+                            // two leaves a record, never an unrecorded child.
                             crate::sweep::record(
                                 &self.cfg.pacer_home,
                                 id,
                                 lane.process().pid(),
                                 &loaded.entry,
                             );
+                            if self.cfg.gate_exe.is_some() {
+                                lane.process().release_gate().await.map_err(|e| {
+                                    CallError::Unavailable(format!("plugin {id}: {e}"))
+                                })?;
+                            }
                             {
                                 let mut live = self.live();
                                 live.lanes.insert(id.to_owned(), lane.clone());
@@ -465,7 +492,11 @@ impl Host {
                 }
                 let message = format!("plugin {id} did not answer plugin.hello: {error}");
                 self.refuse_handshake(id, &message).await;
-                return Err(CallError::Refused(message));
+                return Err(if matches!(error, ProcessError::Timeout) {
+                    CallError::Timeout(message)
+                } else {
+                    CallError::Refused(message)
+                });
             }
         };
         match check_hello(&reply, id, loaded) {
@@ -483,6 +514,7 @@ impl Host {
                     }
                 }
                 info["served"] = Value::Array(served);
+                self.live().hello_refused.remove(id);
                 lane.mark_ready(Some(info));
                 self.live().starting.remove(id);
                 self.observer.event(id, &Lifecycle::Ready);
@@ -496,9 +528,11 @@ impl Host {
         }
     }
 
-    /// Stop the child and remember why, so it is not left running and not restarted.
+    /// Stop the child and remember why. A refused or timed-out hello counts as a crash, so
+    /// the backoff and the failing window apply and a later call does not respawn at once.
     async fn refuse_handshake(&self, id: &str, message: &str) {
         self.note(id, message);
+        self.crashes.record(id);
         self.live()
             .hello_refused
             .insert(id.to_owned(), message.to_owned());
@@ -520,8 +554,9 @@ impl Host {
             .map_err(|e| CallError::Unavailable(e.message))?;
         Ok(json!({
             "protocol": VERSION,
-            "features": ["chunkedResults", "httpBodyChunks", "fileWriteChunks",
-                "plannerInstallTransactions", "policyObservations", "policyRedactionMetadata"],
+            // Only what this host serves: nothing yet. Chunked results and the policy
+            // features arrive with S2.12 and S2.13; a planner never installs (ADR 0037).
+            "features": HELLO_FEATURES,
             "pacer": self.cfg.pacer_version,
             "manifest": serde_json::to_value(&loaded.manifest.wire).unwrap_or(Value::Null),
             "config": config,
@@ -543,25 +578,52 @@ impl Host {
     ) -> Result<Value, CallError> {
         let until = Instant::now() + deadline;
         let (dir, loaded) = self.runnable(ctx, id)?;
+        // A dropped call never leaves `starting` behind.
+        let _starting = StartingGuard(self, id);
         let lane = self.start(id, &dir, &loaded, until).await?;
         self.handshake(ctx, id, &lane, &loaded, until).await?;
         let left = until.saturating_duration_since(Instant::now());
         let broker = self.broker.clone();
         let plugin = id.to_owned();
-        // One call at a time per child (the lane's exclusive turn), waiting within the deadline.
-        let _turn = lane.exclusive(until).await.map_err(|_| {
-            CallError::Timeout(format!(
-                "plugin {id} was busy past the deadline of {method}"
-            ))
-        })?;
-        let reply = lane
-            .process()
-            .request_with_handler(method, params, left, None, move |cap, body, _| {
-                let broker = broker.clone();
-                let plugin = plugin.clone();
-                async move { broker.answer(&plugin, &cap, body).await }
-            })
-            .await;
+        let name = method.to_owned();
+        let (stop, cancel) = tokio::sync::watch::channel(false);
+        // The request runs in its own task so that a dropped caller still sends `$/cancel`.
+        let task = tokio::spawn({
+            let lane = lane.clone();
+            async move {
+                // One call at a time per child (the lane's exclusive turn), within the deadline.
+                let Ok(_turn) = lane.exclusive(until).await else {
+                    return None;
+                };
+                Some(
+                    lane.process()
+                        .request_with_handler(
+                            &name,
+                            params,
+                            left,
+                            Some(&cancel),
+                            move |cap, body, _| {
+                                let broker = broker.clone();
+                                let plugin = plugin.clone();
+                                async move { broker.answer(&plugin, &cap, body).await }
+                            },
+                        )
+                        .await,
+                )
+            }
+        });
+        let _cancel_on_drop = CancelOnDrop(stop);
+        let reply = match task.await {
+            Ok(Some(reply)) => reply,
+            Ok(None) => {
+                return Err(CallError::Timeout(format!(
+                    "plugin {id} was busy past the deadline of {method}"
+                )));
+            }
+            Err(error) => {
+                return Err(CallError::Unavailable(format!("plugin {id}: {error}")));
+            }
+        };
         match reply {
             Ok(value) => Ok(value),
             Err(ProcessError::Timeout) => Err(CallError::Timeout(format!(
@@ -634,4 +696,22 @@ fn check_hello(reply: &Value, id: &str, loaded: &Loaded) -> Result<(), String> {
         return Err("handshake identity does not match the manifest".into());
     }
     Ok(())
+}
+
+/// Removes the `starting` mark when the call that set it ends, however it ends.
+struct StartingGuard<'a>(&'a Host, &'a str);
+
+impl Drop for StartingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.live().starting.remove(self.1);
+    }
+}
+
+/// Tells the request task to send `$/cancel` when the caller goes away.
+struct CancelOnDrop(tokio::sync::watch::Sender<bool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.send(true);
+    }
 }

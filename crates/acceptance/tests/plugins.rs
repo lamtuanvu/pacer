@@ -125,7 +125,9 @@ fn p1_enabled_plugin_is_ready_after_a_call_with_a_sealed_environment() {
     assert_eq!(row(&sb, &service, "fx-one")["state"], "ready");
     let env = fs::read_to_string(dir.join("env.txt")).unwrap();
     let mut names: Vec<&str> = env.lines().filter_map(|l| l.split('=').next()).collect();
-    for shell in ["PWD", "SHLVL", "_", "OLDPWD"] {
+    // The shell adds the first four; macOS adds the last to any process that links
+    // CoreFoundation, which the gate (`pacer _attempt-exec`) does. None is a pacer secret.
+    for shell in ["PWD", "SHLVL", "_", "OLDPWD", "__CF_USER_TEXT_ENCODING"] {
         names.retain(|n| *n != shell);
     }
     names.sort_unstable();

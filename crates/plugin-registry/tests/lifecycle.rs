@@ -125,13 +125,130 @@ async fn a_handshake_with_another_id_or_major_is_refused_and_not_left_running() 
         );
         let entry = host.snapshot(&fx.ctx).unwrap().remove(0);
         assert!(entry.pid.is_none(), "{mode}: child left running");
-        assert_eq!(entry.state, "failing", "{mode}");
-        assert!(entry.error.unwrap().contains("handshake refused"));
-        // Enabling clears it and the next call starts and refuses afresh.
-        host.reset("fx-hello");
-        assert_eq!(fx.state(&host, "fx-hello"), "idle");
+        assert_eq!(entry.restarts, 1, "{mode}: the refusal counts as a crash");
         host.shutdown().await;
     }
+}
+
+#[tokio::test]
+async fn a_refusal_backs_off_fails_after_three_and_a_good_hello_clears_it() {
+    let fx = Fx::new();
+    fx.install("fx-hello");
+    fx.set_mode("fx-hello", "wrongid");
+    fx.grant("fx-hello");
+    let host = fx.host();
+    let short = Duration::from_millis(300);
+    let ask = |d: Duration| host.call(&fx.ctx, "fx-hello", "fx.echo", json!({}), d);
+    assert!(matches!(ask(T).await, Err(CallError::Refused(_))));
+    // The next call does not respawn at once: it is inside the backoff.
+    let env = fx.dir("fx-hello").join("env.txt");
+    fs::remove_file(&env).unwrap();
+    let err = ask(short).await.unwrap_err();
+    assert!(
+        matches!(&err, CallError::Unavailable(m) if m.contains("restarting")),
+        "{err}"
+    );
+    assert!(!env.exists(), "a child was spawned inside the backoff");
+    // Refused again after the backoff, then a third time: failing.
+    assert!(matches!(ask(T).await, Err(CallError::Refused(_))));
+    assert!(matches!(ask(T).await, Err(CallError::Refused(_))));
+    assert_eq!(fx.state(&host, "fx-hello"), "failing");
+    fs::remove_file(&env).unwrap();
+    let err = ask(T).await.unwrap_err();
+    assert!(
+        matches!(&err, CallError::Unavailable(m) if m.contains("is failing") && m.contains("handshake refused")),
+        "{err}"
+    );
+    assert!(!env.exists(), "a failing plugin was started");
+    // Fixed and enabled again: the hello succeeds and the refusal is forgotten.
+    fx.set_mode("fx-hello", "");
+    host.reset("fx-hello");
+    assert_eq!(ask(T).await.unwrap(), json!({"ok": true}));
+    assert_eq!(fx.state(&host, "fx-hello"), "ready");
+    // Three crashes now fail with their own reason, not the old refusal.
+    fx.set_mode("fx-hello", "");
+    for _ in 0..3 {
+        let _ = host.call(&fx.ctx, "fx-hello", "fx.die", json!({}), T).await;
+    }
+    let err = ask(T).await.unwrap_err();
+    assert!(
+        matches!(&err, CallError::Unavailable(m) if m.contains("is failing") && !m.contains("handshake refused")),
+        "{err}"
+    );
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hello_that_misses_its_deadline_is_a_timeout_and_counts_as_a_crash() {
+    let fx = Fx::new();
+    fx.install("fx-hang");
+    fx.set_mode("fx-hang", "hang");
+    fx.grant("fx-hang");
+    let host = fx.host();
+    let err = host
+        .call(
+            &fx.ctx,
+            "fx-hang",
+            "fx.echo",
+            json!({}),
+            Duration::from_millis(1500),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, CallError::Timeout(_)), "{err}");
+    let entry = host.snapshot(&fx.ctx).unwrap().remove(0);
+    assert_eq!(entry.restarts, 1);
+    assert!(entry.pid.is_none(), "the silent child was left running");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_hello_offers_only_what_this_host_serves() {
+    let fx = Fx::new();
+    fx.install("fx-feat");
+    fx.grant("fx-feat");
+    let host = fx.host();
+    call(&fx, &host, "fx-feat", "fx.echo").await.unwrap();
+    let line = fs::read_to_string(fx.dir("fx-feat").join("hello.txt")).unwrap();
+    let hello: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(hello["params"]["features"], json!([]));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_dropped_call_sends_cancel_and_leaves_no_starting_state() {
+    let fx = Fx::new();
+    fx.install("fx-drop");
+    fx.grant("fx-drop");
+    let host = fx.host();
+    call(&fx, &host, "fx-drop", "fx.echo").await.unwrap();
+    let slow = host.call(&fx.ctx, "fx-drop", "fx.slow", json!({}), T);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), slow)
+            .await
+            .is_err()
+    );
+    assert!(
+        wait_for(&fx.dir("fx-drop").join("cancel.txt")).await,
+        "no $/cancel after the caller went away"
+    );
+    assert_eq!(fx.state(&host, "fx-drop"), "ready");
+    host.shutdown().await;
+    // A call dropped while the child is still starting does not leave `starting`.
+    let fx = Fx::new();
+    fx.install("fx-hold");
+    fx.set_mode("fx-hold", "hang");
+    fx.grant("fx-hold");
+    let host = fx.host();
+    let held = host.call(&fx.ctx, "fx-hold", "fx.echo", json!({}), T);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), held)
+            .await
+            .is_err()
+    );
+    host.stop("fx-hold").await.unwrap();
+    assert_eq!(fx.state(&host, "fx-hold"), "idle");
+    host.shutdown().await;
 }
 
 #[tokio::test]
@@ -336,4 +453,26 @@ async fn the_entry_starts_only_after_the_gate_is_released() {
     );
     host.shutdown().await;
     assert!(Arc::strong_count(&host) >= 1);
+}
+
+#[tokio::test]
+async fn a_child_that_ignores_sigterm_is_killed_after_the_grace_and_it_is_no_crash() {
+    let fx = Fx::new();
+    fx.install("fx-deaf");
+    fx.set_mode("fx-deaf", "deaf");
+    fx.grant("fx-deaf");
+    let host = fx.host();
+    call(&fx, &host, "fx-deaf", "fx.echo").await.unwrap();
+    let pid = host.snapshot(&fx.ctx).unwrap()[0].pid.unwrap();
+    pacer_plugin_ops::config::edit_config(&fx.ctx, "fx-deaf", Some(true), None).unwrap();
+    host.snapshot(&fx.ctx).unwrap();
+    for _ in 0..100 {
+        if !pid_alive(pid) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!pid_alive(pid), "a deaf child survived its disable");
+    assert_eq!(host.snapshot(&fx.ctx).unwrap()[0].restarts, 0);
+    host.shutdown().await;
 }

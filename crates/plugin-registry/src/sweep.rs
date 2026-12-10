@@ -3,12 +3,16 @@
 //! A plugin that reads its stdin ends when the service dies (stdin EOF) and the start gate
 //! (S1.4) never starts one whose host is already gone. A plugin that ignores EOF would
 //! survive a SIGKILL of the service, so each started child is recorded under
-//! `run/plugins/<id>.json` (mode 0600, folder 0700) and the next service start kills any
-//! recorded process that is still running the recorded entry. The recorded entry must
-//! appear on the process's command line, so a reused pid is never signalled.
+//! `run/plugins/<id>.json` (mode 0600, folder 0700) with its pid, its start time and its
+//! entry. The next service start kills a recorded process only when the pid still has the
+//! recorded start time and its command line still ends in the recorded entry, so a reused
+//! pid is never signalled. Only the pid is signalled, never a process group.
 
 use crate::guard;
-use nix::sys::signal::Signal;
+use nix::{
+    sys::signal::{Signal, kill},
+    unistd::Pid,
+};
 use pacer_exec::procs;
 use serde_json::{Value, json};
 use std::{
@@ -30,7 +34,13 @@ pub fn record(pacer_home: &Path, id: &str, pid: Option<u32>, entry: &Path) {
         .recursive(true)
         .mode(0o700)
         .create(&dir);
-    let body = json!({"pid": pid, "entry": entry.display().to_string()}).to_string();
+    // Without a start time the record can never be matched, so the sweep will not act on it.
+    let birth = i32::try_from(pid)
+        .ok()
+        .and_then(procs::lookup)
+        .and_then(|p| p.birth());
+    let body =
+        json!({"pid": pid, "birth": birth, "entry": entry.display().to_string()}).to_string();
     if let Ok(mut file) = fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -76,11 +86,21 @@ pub fn sweep(pacer_home: &Path) -> Vec<String> {
         let Ok(pid) = i32::try_from(pid) else {
             continue;
         };
-        if procs::lookup(pid).is_some_and(|p| !p.is_dead() && p.command.contains(entry))
-            && procs::kill_tree(pid, Signal::SIGKILL)
+        let Some(birth) = record["birth"].as_i64() else {
+            continue;
+        };
+        if procs::lookup(pid).is_some_and(|p| {
+            !p.is_dead() && p.birth() == Some(birth) && runs_entry(&p.command, entry)
+        }) && kill(Pid::from_raw(pid), Signal::SIGKILL).is_ok()
         {
             killed.push(id.to_owned());
         }
     }
     killed
+}
+
+/// The command line is the entry itself, or ends in it as its own word (an interpreter
+/// then the script, or the gate's last argument).
+fn runs_entry(command: &str, entry: &str) -> bool {
+    command == entry || command.ends_with(&format!(" {entry}"))
 }

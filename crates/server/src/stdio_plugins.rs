@@ -215,6 +215,7 @@ impl Ownership {
                         path: env.get("PATH").cloned().unwrap_or_default(),
                         gate_exe: None,
                         pacer_version: env!("CARGO_PKG_VERSION").to_owned(),
+                        require_gate: true,
                         serving: false,
                     },
                 ))

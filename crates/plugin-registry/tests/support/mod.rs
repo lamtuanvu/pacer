@@ -19,11 +19,14 @@ pub const SCRIPT: &str = r#"#!/bin/sh
 mode=$(cat mode 2>/dev/null)
 reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"; }
 env > env.txt
+[ "$mode" = deaf ] && trap '' TERM
 while IFS= read -r line; do
   case "$line" in *'"method":"$/cancel"'*) echo cancel >> cancel.txt; continue;; esac
   id=$(printf '%s' "$line" | grep -o '"id":[0-9][0-9]*' | head -1 | cut -d: -f2)
   case "$line" in
     *'"method":"plugin.hello"'*)
+      printf '%s\n' "$line" > hello.txt
+      [ "$mode" = hang ] && continue
       pid=$PACER_PLUGIN_ID; proto=$PACER_PLUGIN_PROTOCOL
       [ "$mode" = wrongid ] && pid=somebody-else
       [ "$mode" = major ] && proto=2.0.0
