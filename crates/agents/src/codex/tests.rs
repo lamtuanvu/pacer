@@ -908,3 +908,93 @@ fn the_final_text_heuristic_finds_a_trailing_question() {
     assert_eq!(final_text_question(""), None);
     assert_eq!(final_text_question("\n  \n"), None);
 }
+
+/// A resumed thread's journal up to the first turn's start.
+fn resumed() -> Journal {
+    let mut j = Journal::default();
+    j.push(Dir::In, initialize("w-1", true));
+    j.push(Dir::Out, edges()["initialize_response"].clone());
+    j.push(Dir::In, json!({"method": "initialized"}));
+    j.push(
+        Dir::In,
+        open_thread("w-2", &SessionSpec::Resume { id: THREAD.into() }, None),
+    );
+    j.push(
+        Dir::Out,
+        json!({"id": "w-2", "result": edges()["thread_start_autonomous"].clone()}),
+    );
+    j.push(Dir::In, turn_start("s-1", THREAD, "the brief"));
+    j.push(Dir::Out, edges()["turn_start_response"].clone());
+    j
+}
+
+fn thread_usage(input: u64, output: u64) -> Value {
+    json!({"method": "thread/tokenUsage/updated", "params": {"threadId": THREAD,
+        "tokenUsage": {"total": {"inputTokens": input, "outputTokens": output}}}})
+}
+
+// F2 (S1.20 review): on a resumed thread, totals seen with no base before
+// the turn may include earlier attempts: Partial, never Measured.
+#[test]
+fn a_resumed_thread_without_a_base_reports_partial_usage() {
+    let mut j = resumed();
+    j.out([
+        thread_usage(5100, 910),
+        json!({"method": "turn/completed", "params": {"threadId": THREAD,
+            "turn": {"id": TURN, "status": "completed"}}}),
+    ]);
+    let (_, events) = j.fold();
+    let (tokens, coverage) = usage(&events).unwrap();
+    assert_eq!(coverage, Coverage::Partial);
+    assert_eq!(tokens["input"], 5100);
+
+    // A total seen before the turn is a base: the delta is measured.
+    let mut j = Journal::default();
+    let mut base = resumed();
+    let start = base.0.split_off(base.0.len() - 2);
+    for line in base.0 {
+        j.push(line.dir, line.msg);
+    }
+    j.out([thread_usage(5000, 900)]);
+    for line in start {
+        j.push(line.dir, line.msg);
+    }
+    j.out([
+        thread_usage(5100, 910),
+        json!({"method": "turn/completed", "params": {"threadId": THREAD,
+            "turn": {"id": TURN, "status": "completed"}}}),
+    ]);
+    let (_, events) = j.fold();
+    let (tokens, coverage) = usage(&events).unwrap();
+    assert_eq!(coverage, Coverage::Measured);
+    assert_eq!((tokens["input"], tokens["output"]), (100, 10));
+
+    // turn.tokenUsage is per turn: measured even on a resume.
+    let mut j = resumed();
+    j.out([
+        json!({"method": "turn/completed", "params": {"threadId": THREAD,
+        "turn": {"id": TURN, "status": "completed",
+                 "tokenUsage": {"inputTokens": 100, "outputTokens": 10}}}}),
+    ]);
+    let (_, events) = j.fold();
+    assert_eq!(usage(&events).unwrap().1, Coverage::Measured);
+}
+
+// F6 (S1.20 review): a drift method's control characters never reach the
+// operator-visible text.
+#[test]
+fn drift_text_carries_no_control_characters() {
+    let mut j = Journal::autonomous();
+    j.out([json!({"id": "srv-1", "method": "evil\n\u{1b}[31mred\u{7}", "params": {}})]);
+    let (_, events) = j.fold();
+    for e in &events {
+        let text = match e {
+            AgentEvent::Warning { text, .. } => text,
+            AgentEvent::Request { summary, .. } => summary,
+            _ => continue,
+        };
+        assert!(!text.chars().any(char::is_control), "{text:?}");
+        assert!(text.contains("evil"), "{text}");
+    }
+    assert_eq!(warnings(&events).len(), 1);
+}

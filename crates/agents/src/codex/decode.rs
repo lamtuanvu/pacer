@@ -87,6 +87,10 @@ pub struct Fold {
     /// The report (R43b): the last turn's final message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
+    /// The thread was resumed: its token totals may include earlier
+    /// attempts until a first total is seen before a turn (F2).
+    #[serde(default)]
+    pub resumed: bool,
     /// Approval requests that arrived under `never`.
     #[serde(default)]
     pub anomalies: u64,
@@ -178,6 +182,7 @@ fn decode_in(msg: &Value, fold: &mut Fold) -> Vec<AgentEvent> {
                     fold.base = fold.total.clone();
                 }
                 "turn/interrupt" => fold.interrupted = true,
+                "thread/resume" => fold.resumed = true,
                 _ => {}
             }
             if fold.out.len() < OUT_MAX {
@@ -326,7 +331,11 @@ fn request(method: &str, id: &Value, params: &Value, fold: &mut Fold) -> Vec<Age
             ]
         }
         ServerRequest::Unknown => {
-            let method = cut(method, 200);
+            // Operator-visible text: no control characters (F6).
+            let method: String = cut(method, 200)
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
             fold.open.insert(key, "drift".into());
             vec![
                 AgentEvent::Request {
@@ -520,7 +529,11 @@ fn turn_completed(params: &Value, fold: &mut Fold) -> Vec<AgentEvent> {
         });
     }
     let own = tokens(turn.get("tokenUsage").unwrap_or(&Value::Null));
-    let used = if own.contains_key("input") && own.contains_key("output") {
+    let from_turn = own.contains_key("input") && own.contains_key("output");
+    // On a resumed thread with no total seen before this turn, the thread's
+    // totals may include earlier attempts: not a measurement of this one.
+    let unknown_base = !from_turn && fold.resumed && fold.base.is_empty();
+    let used = if from_turn {
         own
     } else {
         fold.total
@@ -529,7 +542,7 @@ fn turn_completed(params: &Value, fold: &mut Fold) -> Vec<AgentEvent> {
             .collect()
     };
     if !used.is_empty() {
-        let measured = used.contains_key("input") && used.contains_key("output");
+        let measured = !unknown_base && used.contains_key("input") && used.contains_key("output");
         events.push(AgentEvent::Usage {
             tokens: used,
             cost: None,

@@ -476,12 +476,31 @@ fn e13_every_approval_under_never_is_declined_and_journaled_as_an_anomaly() {
     // Every approval: declined with the method's decline value only.
     let decisions = w.decisions();
     assert_eq!(decisions.len(), n, "{decisions:?}");
-    for d in &decisions {
-        let result = &d["answer"]["result"];
-        let declined = result == &json!({"decision": "decline"})
-            || result == &json!({"decision": "denied"})
-            || result == &json!({"action": "decline", "content": null});
-        assert!(declined, "{d}");
+    let expected = [
+        (
+            "item/commandExecution/requestApproval",
+            json!({"decision": "decline"}),
+        ),
+        (
+            "item/fileChange/requestApproval",
+            json!({"decision": "decline"}),
+        ),
+        (
+            "item/permissions/requestApproval",
+            json!({"decision": "decline"}),
+        ),
+        ("execCommandApproval", json!({"decision": "denied"})),
+        ("applyPatchApproval", json!({"decision": "denied"})),
+        (
+            "mcpServer/elicitation/request",
+            json!({"action": "decline", "content": null}),
+        ),
+    ];
+    assert_eq!(expected.len(), n);
+    for (d, (method, value)) in decisions.iter().zip(&expected) {
+        assert_eq!(d["method"], *method, "{d}");
+        assert_eq!(d["answer"]["result"], *value, "{method}: {d}");
+        assert!(d["answer"].get("error").is_none(), "{d}");
     }
     let stdin = w
         .stub_log()
@@ -577,6 +596,14 @@ fn e13_a_widened_thread_response_refuses_the_attempt() {
             ..Scenario::ok("never runs")
         });
         w.start(None, SessionSpec::New { id: None });
+        // Fail fast: a `started` file means the gate let the thread through.
+        wait_until("exit or started", || {
+            w.dir.join("exit").exists() || w.dir.join("started").exists()
+        });
+        assert!(
+            !w.dir.join("started").exists(),
+            "the attempt started on {policy:?} {sandbox:?}"
+        );
         let code = w.exit_code();
         assert_ne!(code, 0, "{policy:?} {sandbox:?}");
         assert!(!w.dir.join("started").exists());
@@ -783,10 +810,12 @@ fn resume_uses_thread_resume_and_keeps_the_thread() {
     assert_eq!(resume["sandbox"], "danger-full-access");
     assert_eq!(w.harness_session().as_deref(), Some(thread));
     assert_eq!(w.sent("turn/start")[0]["params"]["threadId"], thread);
-    // Usage from thread/tokenUsage/updated: measured.
+    // Usage from thread/tokenUsage/updated with no total before the turn:
+    // the resumed thread's totals may include earlier attempts, so partial
+    // (F2).
     assert!(events.iter().any(|e| matches!(
         e,
-        AgentEvent::Usage { tokens, coverage: Coverage::Measured, .. }
+        AgentEvent::Usage { tokens, coverage: Coverage::Partial, .. }
             if tokens["input"] == 1000 && tokens["output"] == 300 && tokens["cache_read"] == 400
     )));
     w.assert_clean();
