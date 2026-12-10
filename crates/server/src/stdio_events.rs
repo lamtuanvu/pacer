@@ -28,7 +28,7 @@ fn internal(message: impl Into<String>) -> CoreError {
     CoreError::new(Code::Internal, message)
 }
 
-fn local_zone(ctx: &Ctx) -> chrono_tz::Tz {
+pub(crate) fn local_zone(ctx: &Ctx) -> chrono_tz::Tz {
     if let Some(name) = ctx.env.get("TZ")
         && let Ok(zone) = name.parse()
     {
@@ -41,7 +41,7 @@ fn local_zone(ctx: &Ctx) -> chrono_tz::Tz {
 }
 
 #[cfg(unix)]
-fn pid_alive(pid: i64) -> bool {
+pub(crate) fn pid_alive(pid: i64) -> bool {
     if pid <= 0 {
         return false;
     }
@@ -54,7 +54,7 @@ fn pid_alive(pid: i64) -> bool {
 }
 
 #[cfg(not(unix))]
-fn pid_alive(_pid: i64) -> bool {
+pub(crate) fn pid_alive(_pid: i64) -> bool {
     false
 }
 

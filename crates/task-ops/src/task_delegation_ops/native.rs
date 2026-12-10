@@ -17,7 +17,7 @@ use pacer_foundation::{
 use pacer_lifecycle::{
     AdmissionError, AdmissionState,
     admit::{AdmitError, AdmitHost, Admitted, DelegateRequest, admit, difficulty_warning},
-    policy::{PolicyGate, PolicyMode, PolicySnapshot},
+    policy::{PolicyGate, PolicyMode, PolicyRole, PolicySnapshot},
     read_project_strategies,
 };
 use pacer_store::TaskStore;
@@ -74,27 +74,55 @@ impl AdmitHost for Host<'_> {
             .flatten()
             .filter_map(Value::as_str)
             .collect();
+        let provider = pacer_lifecycle::policy::provider(&self.ctx.pacer_home);
         let mut installed: Vec<String> = plugins["installed"]
             .as_object()
             .into_iter()
             .flatten()
             // `policy` is absent on legacy grants: only an explicit `false` opts out (TS
-            // `policyUnavailable`), so a grant without the key is a policy this build cannot run.
-            .filter(|(id, grant)| grant["policy"] != false && !disabled.contains(&id.as_str()))
+            // `policyUnavailable`), so a grant without the key is a policy this build cannot
+            // run. With the plugin owner present the manifest decides, not a flag in a file a
+            // person can edit: every enabled grant is asked.
+            .filter(|(id, grant)| {
+                (provider.is_some() || grant["policy"] != false) && !disabled.contains(&id.as_str())
+            })
             .map(|(id, _)| id.clone())
             .collect();
         installed.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+        // Inside `pacer serve` the plugin owner answers for each granted plugin (S2.13). With
+        // no owner nothing can run a policy: every grant stays an unavailable policy, which
+        // closed mode refuses and open mode notes.
+        let mut hooks = Vec::new();
+        if let Some(provider) = provider {
+            let mut consulted = Vec::new();
+            let mut unverified = Vec::new();
+            for id in installed {
+                match provider.resolve(self.ctx, &id) {
+                    PolicyRole::Hook(hook) => {
+                        hooks.push(hook);
+                        consulted.push(id);
+                    }
+                    PolicyRole::NotPolicy => {}
+                    PolicyRole::Unavailable(why) => unverified.push((id, why)),
+                }
+            }
+            installed = consulted;
+            return PolicyGate::new(
+                PolicySnapshot {
+                    mode: Some(mode(closed)),
+                    installed,
+                    unavailable: unverified,
+                },
+                hooks,
+            );
+        }
         PolicyGate::new(
             PolicySnapshot {
-                mode: Some(if closed {
-                    PolicyMode::Closed
-                } else {
-                    PolicyMode::Open
-                }),
+                mode: Some(mode(closed)),
                 installed,
                 unavailable: vec![],
             },
-            vec![],
+            hooks,
         )
     }
     fn new_task_id(&self, now: f64) -> String {
@@ -117,6 +145,14 @@ impl AdmitHost for Host<'_> {
     }
     fn default_title(&self, goal: &str) -> String {
         pacer_read_model::tasks::goal_title(goal, true)
+    }
+}
+
+fn mode(closed: bool) -> PolicyMode {
+    if closed {
+        PolicyMode::Closed
+    } else {
+        PolicyMode::Open
     }
 }
 
@@ -206,6 +242,8 @@ fn result(admitted: Admitted) -> Value {
     if warnings.is_empty() && admitted.task["difficultySource"] == "unspecified" {
         warnings.push(difficulty_warning());
     }
+    // Open mode names a policy plugin that could not be consulted.
+    warnings.extend(admitted.policy_warnings.into_iter().map(Value::String));
     if !warnings.is_empty() {
         out["warnings"] = Value::Array(warnings);
     }

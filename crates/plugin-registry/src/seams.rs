@@ -1,9 +1,9 @@
 //! The seams of the pieces that build on this registry. Each is a trait with a safe
 //! default so the registry runs, and is testable, before they land.
 //!
-//! - [`LifecycleObserver`] is for S2.13 (policy plugins: a granted policy plugin that is
-//!   gone vetoes in closed mode) and S2.14 (tool and UI epochs): it hears starts, stops and
+//! - [`LifecycleObserver`] is for S2.14 (tool and UI epochs): it hears starts, stops and
 //!   crashes. The default hears nothing.
+//! - [`Observations`] is for policy plugins (S2.13): task reads and the event feed.
 //!
 //! The capability brokers (S2.12) are not a seam: they live in [`crate::session`], and the
 //! caller of a call decides what the call may reach through its [`crate::CallSeal`].
@@ -29,4 +29,29 @@ pub struct Silent;
 
 impl LifecycleObserver for Silent {
     fn event(&self, _plugin: &str, _event: &Lifecycle) {}
+}
+
+/// Task reads and the event feed for policy plugins (S2.13): the service answers them from
+/// the same projections as the public operations. With none installed, `tasks.read` and
+/// `events.subscribe` are denied.
+pub trait Observations: Send + Sync {
+    /// `{task}`: the task detail, or `{task: null}`; engine-owned kinds are hidden.
+    fn task<'a>(
+        &'a self,
+        ctx: &'a pacer_foundation::Ctx,
+        id: &'a str,
+    ) -> BoxFuture<'a, Result<serde_json::Value, String>>;
+    /// `{tasks}`: at most `limit` tasks in `states`, engine-owned kinds hidden.
+    fn tasks<'a>(
+        &'a self,
+        ctx: &'a pacer_foundation::Ctx,
+        states: Option<Vec<String>>,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<serde_json::Value, String>>;
+    /// Events after `cursor`, as the public event feed gives them.
+    fn events(
+        &self,
+        ctx: &pacer_foundation::Ctx,
+        cursor: u64,
+    ) -> Result<pacer_plugin_host::EventBatch, String>;
 }

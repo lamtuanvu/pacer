@@ -21,6 +21,8 @@ pub mod discover;
 mod error;
 pub mod guard;
 mod host;
+mod observe;
+pub mod policy;
 mod runtime;
 pub mod seal;
 pub mod seams;
@@ -34,5 +36,5 @@ pub use runtime::NativeRuntime;
 #[cfg(feature = "test-seams")]
 pub use seal::FileSealer;
 pub use seal::{CallSeal, Caller, NoSeal, Sealer, denied_env};
-pub use seams::{Lifecycle, LifecycleObserver, Silent};
+pub use seams::{Lifecycle, LifecycleObserver, Observations, Silent};
 pub use session::BROKERED;

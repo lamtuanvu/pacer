@@ -13,8 +13,9 @@ use crate::{
     discover::{self, Found, Loaded},
     error::CallError,
     guard,
+    observe::Feeds,
     seal::{CallSeal, NoSeal, Sealer},
-    seams::{Lifecycle, LifecycleObserver, Silent},
+    seams::{Lifecycle, LifecycleObserver, Observations, Silent},
     session::{Opening, Session},
 };
 use pacer_foundation::{
@@ -40,9 +41,16 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 /// How long a plugin has to answer `plugin.hello`.
 pub const HELLO_DEADLINE: Duration = Duration::from_secs(10);
 /// The `plugin.hello` features this host serves: chunked results (staged in memory, see
-/// [`crate::staging`]) and the two brokered transfers. The policy features arrive with S2.13;
-/// a planner never installs (ADR 0037).
-pub const HELLO_FEATURES: [&str; 3] = ["chunkedResults", "httpBodyChunks", "fileWriteChunks"];
+/// [`crate::staging`]), the two brokered transfers, and the two policy features (task reads
+/// and events for policy plugins; the redaction metadata a plugin without `tasks.read`
+/// gets in place of the goal). A planner never installs (ADR 0037).
+pub const HELLO_FEATURES: [&str; 5] = [
+    "chunkedResults",
+    "httpBodyChunks",
+    "fileWriteChunks",
+    "policyObservations",
+    "policyRedactionMetadata",
+];
 /// A call with no deadline of its own.
 pub const DEFAULT_CALL: Duration = Duration::from_secs(30);
 
@@ -94,6 +102,11 @@ pub struct Host {
     live: Mutex<Live>,
     sealer: Arc<dyn Sealer>,
     observer: Arc<dyn LifecycleObserver>,
+    /// Task reads and the event feed for policy plugins (S2.13).
+    pub(crate) observations: std::sync::OnceLock<Arc<dyn Observations>>,
+    pub(crate) feeds: Feeds,
+    pub(crate) pumping: std::sync::atomic::AtomicBool,
+    pub(crate) me: std::sync::Weak<Host>,
 }
 
 fn core_error(code: Code, message: impl Into<String>) -> CoreError {
@@ -131,13 +144,17 @@ impl Host {
             // A child a killed service left behind is killed before anything starts.
             crate::sweep::sweep(&cfg.pacer_home);
         }
-        Arc::new(Self {
+        Arc::new_cyclic(|me| Self {
             cfg,
             owner: Arc::new(tokio::sync::Mutex::new(owner)),
             crashes,
             live: Mutex::new(Live::default()),
             sealer,
             observer,
+            observations: std::sync::OnceLock::new(),
+            feeds: Feeds::default(),
+            pumping: std::sync::atomic::AtomicBool::new(false),
+            me: me.clone(),
         })
     }
 
@@ -242,11 +259,17 @@ impl Host {
             let live = self.live();
             let lane = live.lanes.get(&f.id).filter(|l| l.process().is_alive());
             let hello = lane.and_then(|l| l.ready_hello());
-            let manifest = f
-                .outcome
-                .as_ref()
-                .ok()
-                .and_then(|l| serde_json::to_value(&l.manifest.wire).ok());
+            // An empty contribution (`"policy": {}`) is dropped by the wire type; the
+            // declared points are what the person's grant is built from, so they come back.
+            let manifest = f.outcome.as_ref().ok().and_then(|l| {
+                let mut value = serde_json::to_value(&l.manifest.wire).ok()?;
+                for point in &l.manifest.declared_points {
+                    if value["contributes"].get(point).is_none() {
+                        value["contributes"][point] = json!({});
+                    }
+                }
+                Some(value)
+            });
             let value = json!({
                 "id": f.id,
                 "manifest": manifest,
@@ -329,7 +352,7 @@ impl Host {
         let _ = append_plugin_log(&guard::log_dir(&self.cfg.pacer_home), id, "host", line);
     }
 
-    fn remember(&self, id: &str, error: &str) {
+    pub(crate) fn remember(&self, id: &str, error: &str) {
         self.live()
             .last_error
             .insert(id.to_owned(), error.to_owned());
@@ -351,7 +374,7 @@ impl Host {
 
     /// The runnable plugin `id`: found, valid, enabled and granted. Anything else is the
     /// reason it cannot answer.
-    fn runnable(&self, ctx: &Ctx, id: &str) -> Result<(PathBuf, Loaded), CallError> {
+    pub(crate) fn runnable(&self, ctx: &Ctx, id: &str) -> Result<(PathBuf, Loaded), CallError> {
         if !self.cfg.serving {
             return Err(CallError::Unavailable(format!(
                 "plugin {id} is not running: the pacer service is not running, and plugins run only inside it"
@@ -671,19 +694,41 @@ impl Host {
         }
     }
 
+    /// Start plugin `id` if needed (gated, backoff honoured), run the handshake once and say
+    /// which features were negotiated. A policy call shapes its input by them (S2.13).
+    pub async fn ready_features(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        deadline: Duration,
+    ) -> Result<Vec<String>, CallError> {
+        let until = Instant::now() + deadline;
+        let (dir, loaded) = self.runnable(ctx, id)?;
+        let _starting = StartingGuard(self, id);
+        let lane = self.start(id, &dir, &loaded, until).await?;
+        self.handshake(ctx, id, &lane, &loaded, until).await?;
+        Ok(lane
+            .ready_hello()
+            .and_then(|h| h["features"].as_array().cloned())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect())
+    }
+
     /// The broker of one call, from the plugin's manifest, the person's grant and the seal.
     fn open_session(
         &self,
         ctx: &Ctx,
         (id, method): (&str, &str),
-        lane: &PluginLane,
+        lane: &Arc<PluginLane>,
         loaded: &Loaded,
         seal: CallSeal,
         left: Duration,
     ) -> Result<Session, CallError> {
         let unavailable = |m: String| CallError::Unavailable(m);
         let (raw, _) = self.grants(ctx).map_err(|e| unavailable(e.message))?;
-        let granted = raw["installed"][id]["capabilities"]
+        let granted: Vec<String> = raw["installed"][id]["capabilities"]
             .as_array()
             .into_iter()
             .flatten()
@@ -698,12 +743,14 @@ impl Host {
             .collect();
         let config = pacer_plugin_ops::settings::effective_config(ctx, id)
             .map_err(|e| unavailable(e.message))?;
+        let observe = self.observe_for(ctx, id, lane, &loaded.manifest, &granted);
         Session::open(Opening {
             ctx,
             cfg: &self.cfg,
             plugin: id,
             method,
             manifest: loaded.manifest.clone(),
+            observe,
             granted,
             features,
             config,
@@ -717,6 +764,7 @@ impl Host {
     pub async fn stop(&self, id: &str) -> Result<(), CoreError> {
         let lane = self.live().lanes.remove(id);
         self.live().starting.remove(id);
+        self.drop_feed(id);
         let mut owner = self.owner.lock().await;
         if owner.find_plugin(id).is_some() {
             owner
@@ -743,6 +791,7 @@ impl Host {
     pub async fn shutdown(&self) {
         let lanes = self.owner.lock().await.close();
         self.live().lanes.clear();
+        self.feeds.lock().clear();
         terminate_lanes(lanes).await;
         crate::sweep::forget_all(&self.cfg.pacer_home);
     }

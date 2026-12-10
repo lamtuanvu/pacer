@@ -213,14 +213,17 @@ async fn the_hello_offers_only_what_this_host_serves() {
     let hello: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
     assert_eq!(
         hello["params"]["features"],
-        json!(["chunkedResults", "httpBodyChunks", "fileWriteChunks"])
+        json!([
+            "chunkedResults",
+            "httpBodyChunks",
+            "fileWriteChunks",
+            "policyObservations",
+            "policyRedactionMetadata"
+        ])
     );
-    // Never offered: policy features (S2.13), planner install (ADR 0037).
+    // Never offered: planner install (ADR 0037).
     let text = hello["params"]["features"].to_string();
-    assert!(
-        !text.contains("policy") && !text.contains("planner"),
-        "{text}"
-    );
+    assert!(!text.contains("planner"), "{text}");
     host.shutdown().await;
 }
 

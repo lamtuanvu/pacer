@@ -1309,8 +1309,15 @@ pub async fn run_serve(
         );
         #[cfg(not(feature = "test-seams"))]
         let host = pacer_plugin_registry::Host::serving(cfg);
+        host.set_observations(std::sync::Arc::new(
+            crate::plugin_observations::ServiceObservations,
+        ));
         host
     });
+    // Policy plugins answer the admission gate while this service runs (S2.13).
+    let _policy_provider = plugin_registry
+        .as_ref()
+        .map(pacer_plugin_registry::policy::register);
     let plugins = match (&plugin_registry, &native_host) {
         (Some(registry), _) => crate::native::plugins::Service::with_registry(registry.clone()),
         (None, Some(host)) => crate::native::plugins::Service::with_native_owner(host.owner()),

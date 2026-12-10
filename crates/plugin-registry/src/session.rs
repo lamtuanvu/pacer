@@ -16,6 +16,7 @@
 use crate::{
     error::CallError,
     host::HostConfig,
+    observe::{self, Observe},
     seal::{CallSeal, Caller},
     staging::ResultStaging,
 };
@@ -101,6 +102,8 @@ pub struct Opening<'a> {
     /// The method the call runs (chunked results are allowed for `usage.read` only).
     pub method: &'a str,
     pub manifest: ParsedManifest,
+    /// Task reads and events for policy plugins, when the service has a source.
+    pub(crate) observe: Option<Observe>,
     /// Capability names the person granted.
     pub granted: Vec<String>,
     /// Features negotiated in the hello (offered by the host and answered by the plugin).
@@ -119,6 +122,15 @@ pub struct Session {
     chunked: bool,
     staging: ResultStaging,
     recorded: usize,
+    observation: Option<Admission>,
+}
+
+/// What lets this call observe: the source and the checks made once, at opening.
+struct Admission {
+    observe: Observe,
+    /// `tasks.read` and `events.subscribe`: declared, granted, negotiated, admitted call.
+    tasks: bool,
+    events: bool,
 }
 
 fn rpc(code: &str, message: impl Into<String>) -> Value {
@@ -162,6 +174,7 @@ impl Session {
             plugin,
             method,
             manifest,
+            observe,
             granted,
             features,
             config,
@@ -169,6 +182,25 @@ impl Session {
             deadline,
         } = input;
         seal.validate()?;
+        // Observations: a negotiated feature, a declared and granted capability, and a call
+        // the gate or the doctor made for the person or the service (never for a task).
+        let admitted = features.iter().any(|f| f == "policyObservations")
+            && matches!(method, "policy.before" | "diagnostic.ping")
+            && seal.caller != Caller::Task
+            && ctx.env.get("PACER_WORK_GRANT").is_none_or(String::is_empty);
+        let allowed = |name: &str| {
+            admitted
+                && granted.iter().any(|g| g == name)
+                && manifest
+                    .capabilities
+                    .iter()
+                    .any(|c| c.name.to_string() == name)
+        };
+        let observation = observe.map(|observe| Admission {
+            observe,
+            tasks: allowed("tasks.read"),
+            events: allowed("events.subscribe"),
+        });
         let mut resources = seal.resources.clone();
         // The seal pins executables by absolute path; the plugin names them bare.
         let mut selected = HashMap::new();
@@ -234,6 +266,7 @@ impl Session {
             chunked,
             staging: ResultStaging::default(),
             recorded: 0,
+            observation,
         })
     }
 
@@ -260,6 +293,49 @@ impl Session {
         .await;
     }
 
+    /// `tasks.read`, `tasks.list` and `events.subscribe`: refused unless admitted at opening.
+    async fn observe(&mut self, method: &str, params: Value) -> Result<Value, Value> {
+        let events = method == "capability.events.subscribe";
+        let Some(admission) = self
+            .observation
+            .as_ref()
+            .filter(|a| if events { a.events } else { a.tasks })
+        else {
+            self.record(method, "observation is not granted for this call")
+                .await;
+            return Err(rpc(
+                "capability_denied",
+                format!("capability is not granted: {}", printable(method)),
+            ));
+        };
+        let invalid = || rpc("invalid_input", "invalid observation parameters");
+        if events {
+            let types = observe::event_types(&params).ok_or_else(invalid)?;
+            let subscribe = admission.observe.subscribe.clone();
+            return match subscribe(types) {
+                Ok(token) => Ok(observe::acknowledgement(&token)),
+                Err(why) => {
+                    self.record(method, &why).await;
+                    Err(rpc("capability_denied", "the subscription was refused"))
+                }
+            };
+        }
+        let (id, states, limit) = observe::task_params(method, &params).ok_or_else(invalid)?;
+        let source = admission.observe.source.clone();
+        let read = match id {
+            Some(id) => source.task(&self.ctx, &id).await,
+            None => source.tasks(&self.ctx, states, limit).await,
+        };
+        match read {
+            Ok(value) if value.to_string().len() <= observe::MAX_RESULT => Ok(value),
+            Ok(_) => Err(rpc("too_large", "task result exceeds transport envelope")),
+            Err(why) => {
+                self.record(method, &why).await;
+                Err(rpc("plugin_unavailable", "tasks cannot be read now"))
+            }
+        }
+    }
+
     /// Answer one request the plugin made during its call. `Err` is the error object sent
     /// back; a refusal never says more than which rule refused.
     pub async fn answer(&mut self, method: &str, params: Value) -> Result<Value, Value> {
@@ -276,6 +352,12 @@ impl Session {
                 .staging
                 .stage_params(&params)
                 .map_err(|e| rpc("invalid_input", e.message()));
+        }
+        if matches!(
+            method,
+            "capability.tasks.read" | "capability.tasks.list" | "capability.events.subscribe"
+        ) {
+            return self.observe(method, params).await;
         }
         if !BROKERED.contains(&method) {
             self.record(method, "not available to outside plugins")
