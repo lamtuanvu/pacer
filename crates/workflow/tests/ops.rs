@@ -195,7 +195,12 @@ fn an_older_partial_schema_is_upgraded_in_place() {
         db.execute_batch(
             "CREATE TABLE workflow_defs(id TEXT NOT NULL, version INTEGER NOT NULL, source TEXT NOT NULL, def TEXT NOT NULL, added_at REAL NOT NULL, PRIMARY KEY(id, version));
              CREATE TABLE workflow_runs(id TEXT PRIMARY KEY, workflow TEXT NOT NULL, version INTEGER NOT NULL, status TEXT NOT NULL, created_at REAL NOT NULL);
-             INSERT INTO workflow_runs VALUES('r1','w',1,'done',1.0);",
+             INSERT INTO workflow_runs VALUES('r1','w',1,'done',1.0);
+             CREATE TABLE workflow_steps(run_id TEXT, step_id TEXT, attempt INTEGER, branch TEXT, task_id TEXT UNIQUE, status TEXT, result TEXT, error TEXT, started_at REAL, ended_at REAL, PRIMARY KEY(run_id, step_id, attempt, branch));
+             INSERT INTO workflow_steps VALUES('r1','a',1,'','t1','done',NULL,NULL,5.0,9.0);
+             INSERT INTO workflow_steps VALUES('r1','b',1,'','t2','running',NULL,NULL,7.0,NULL);
+             ALTER TABLE workflow_runs ADD COLUMN conflict TEXT;
+             UPDATE workflow_runs SET conflict = '{\"branch\":\"x\"}';",
         )
         .unwrap_or_else(|e| panic!("{e}"));
     }
@@ -215,6 +220,18 @@ fn an_older_partial_schema_is_upgraded_in_place() {
         .query_row("SELECT COUNT(*) FROM workflow_runs", [], |r| r.get(0))
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(kept, 1);
+    let advanced: Vec<(String, Option<f64>)> = db
+        .prepare("SELECT step_id, advanced_at FROM workflow_steps ORDER BY step_id")
+        .and_then(|mut q| q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        advanced,
+        vec![("a".to_owned(), Some(9.0)), ("b".to_owned(), None)]
+    );
+    let conflict: String = db
+        .query_row("SELECT conflict FROM workflow_runs", [], |r| r.get(0))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(conflict, "[{\"branch\":\"x\"}]");
 }
 
 #[test]

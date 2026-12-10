@@ -120,11 +120,27 @@ pub fn ensure_schema(db: &Connection) -> Result<(), CoreError> {
     }
     db.execute_batch("BEGIN IMMEDIATE").map_err(internal)?;
     let run = || -> Result<(), CoreError> {
+        let mut advanced_added = false;
         for (table, column) in missing_columns(db)? {
             db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column}"))
                 .map_err(internal)?;
+            advanced_added |= table == "workflow_steps" && column.starts_with("advanced_at ");
         }
-        db.execute_batch(SCHEMA_PIN).map_err(internal)
+        db.execute_batch(SCHEMA_PIN).map_err(internal)?;
+        // The TypeScript store's own data steps, in the same transaction: a database that
+        // predates `advanced_at` has its finished steps marked already advanced (so an
+        // upgrade does not replay every historical step's edges), and a legacy single
+        // `conflict` object becomes a one-entry list. Both are idempotent.
+        if advanced_added {
+            db.execute_batch(
+                "UPDATE workflow_steps SET advanced_at = COALESCE(ended_at, started_at) WHERE status NOT IN ('running', 'waiting')",
+            )
+            .map_err(internal)?;
+        }
+        db.execute_batch(
+            "UPDATE workflow_runs SET conflict = json_array(json(conflict)) WHERE conflict IS NOT NULL AND json_valid(conflict) AND json_type(conflict) = 'object'",
+        )
+        .map_err(internal)
     };
     match run() {
         Ok(()) => db.execute_batch("COMMIT").map_err(internal),
