@@ -7,6 +7,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { basename, join } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { writeJsonAtomic } from "../fsutil";
+import { appendActivity } from "../activity/log";
 import { tmpdir } from "node:os";
 import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
@@ -213,7 +214,7 @@ export async function dropOrphanSeededBranches(ctx: Ctx, stored: (runId: string)
     try { note = JSON.parse(readFileSync(join(seedNotes(ctx), name), "utf8")); } catch { /* malformed below */ }
     if (!note || typeof note !== "object" || typeof note.repo !== "string" || typeof note.pid !== "number") {
       // Not a note this code wrote: it names no branch to take back, so it goes (said once, as it is removed).
-      console.error(`pacer: removed a malformed run seed note ${name}`);
+      try { appendActivity(ctx, { kind: "config", level: "warn", text: `removed a malformed run seed note ${name}` }); } catch { /* the log must not block the cleanup */ }
       seedingDone(ctx, runId);
       continue;
     }

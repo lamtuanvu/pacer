@@ -6,6 +6,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- Design canvas on a phone: **Fit** zooms so the widest row fills the screen width (12 px gutters), never below 30%, and the rest of the canvas is reached by scrolling down, instead of shrinking every board to a speck. A row too wide at 30% pans sideways, with the next board peeking in, an edge fade, a position bar and a "Board 1 of N · scroll sideways" chip. The View menu shows the zoom percent with a **Fit width** button. Desktop Fit is unchanged.
 - Design canvas on a phone: the toolbar is one row (project, **New design**, **View**), with zoom, comment mode, theme, viewport and **Turn off Design** in the **View** menu; board headers are 44 px touch rows and each row of boards keeps room for them; **Build** and **New design** open as full-height sheets with their actions in a sticky footer; the panel keeps room for **Ask pacer**.
 
 ### Fixed
@@ -18,6 +19,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - Plugins: a capability-tree write refuses a file nobody may write (mode 0444) instead of replacing it, reports a full or read-only disk as such, and keeps its own error when cleanup also fails. The host refuses an absolute source path before it grants a tree for it.
 - Design plugin: `system-init` import keeps a tokens file's size group; a colour the checks can't evaluate is reported on boards with no design system too; restoring a skill file the person deleted says so.
 - Design canvas: the Findings badge counts the same rows as the panel; a board header keeps its build pill next to a findings pill; the live preview shows a focus ring, also when focus moves between the two compare frames; compare scrolls from the left on a phone; the verify address scrolls instead of breaking; the "Not saved" note scrolls into view after each failed write; Escape on a picked difference no longer also closes the Build sheet.
+- Design canvas on a phone: the extra room for a section label above the first row is kept only when that row starts a section. A malformed run seed note is reported in the activity log when it is removed, and the check scheduler forgets projects nobody has opened for a while.
 - Design canvas: an unreadable `canvas.json` no longer claims a last good version that doesn't exist, and says checks can't run and the file needs fixing.
 - Plugin tools: one plugin runs at most two tool or command calls at once, so a plugin whose calls hang no longer holds up every other plugin's tools and `pacer x` until they time out.
 - Plugin tools: a tool's description reaches agents as one marked line, without line breaks, control characters or direction marks, the titles and descriptions inside its input schema are cleaned the same way, and `pacer x` names the plugin in an error the plugin returned instead of printing it as pacer's.
