@@ -3,11 +3,11 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { expect, test } from "bun:test";
 import { callOp } from "../src/api/ops";
 import { executor } from "./fixtures/plugin-tools";
-import { privateFolder } from "../src/canvas/private-copy";
+import { privateFolder, sweepPrivateFolders } from "../src/canvas/private-copy";
 import { reportKey, reportPath } from "../src/canvas/report";
 import { recordApproval } from "../src/canvas/store";
 import { shutdownPlugins } from "../src/plugins";
@@ -129,6 +129,17 @@ test("a source that vanishes during the copy is skipped, not fatal", () => {
   try { expect(readdirSync(join(made.dir, "reports"))).toEqual(["1.json"]); } finally { made.dispose(); }
   expect(() => privateFolder("pacer-grant-", [{ name: "a.json", from: "/nonexistent/x.json" }])).toThrow();
   expect(leftovers()).toEqual([]);
+});
+
+test("C6: a private folder left by a process that was killed is removed; a live process's folder and other names stay", () => {
+  const root = tmpDir();
+  const dead = Bun.spawnSync(["true"]).pid;
+  for (const name of [`pacer-grant-${dead}-aaaaaa`, `pacer-grant-${process.pid}-bbbbbb`, `pacer-grant-${process.ppid}-cccccc`, "pacer-grant-dddddd", `other-${dead}-x`])
+    mkdirSync(join(root, name, "reports"), { recursive: true });
+  sweepPrivateFolders(root, "pacer-grant-");
+  expect(readdirSync(root).sort()).toEqual([`other-${dead}-x`, `pacer-grant-${process.pid}-bbbbbb`, `pacer-grant-${process.ppid}-cccccc`, "pacer-grant-dddddd"].sort());
+  const made = privateFolder("pacer-grant-", []);
+  try { expect(basename(made.dir).startsWith(`pacer-grant-${process.pid}-`)).toBe(true); } finally { made.dispose(); }
 });
 
 test("the reports are capped in total size", async () => {

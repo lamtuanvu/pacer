@@ -1,6 +1,7 @@
 // A private folder that holds copies of files for one plugin call: 0700 folders and 0600 files, because the originals live in
-// pacer's own data, which is never granted. The caller removes it with `dispose` when the call ends, however it ends.
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+// pacer's own data, which is never granted. The caller removes it with `dispose` when the call ends, however it ends. A
+// folder is named after the process that made it, so one left by a process that was killed is removed by the next.
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -14,8 +15,27 @@ export interface PrivateFile {
   optional?: boolean;
 }
 
+const swept = new Set<string>();
+
+/** Removes this user's folders of `prefix` in `root` whose process is gone; once per prefix and process. */
+export function sweepPrivateFolders(root: string, prefix: string): void {
+  let names: string[];
+  try { names = readdirSync(root); } catch { return; }
+  for (const name of names) {
+    const pid = name.startsWith(prefix) && Number(/^([1-9]\d*)-/.exec(name.slice(prefix.length))?.[1]);
+    if (!pid || pid === process.pid) continue;
+    const path = join(root, name), st = lstatSync(path, { throwIfNoEntry: false });
+    if (!st?.isDirectory() || st.uid !== process.getuid?.()) continue;
+    try { process.kill(pid, 0); } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ESRCH") try { rmSync(path, { recursive: true, force: true }); } catch { /* the next process tries again */ }
+    }
+  }
+}
+
 export function privateFolder(prefix: string, files: readonly PrivateFile[], dirs: readonly string[] = []): { dir: string; dispose: () => void } {
-  const dir = mkdtempSync(join(realpathSync(tmpdir()), prefix));
+  const root = realpathSync(tmpdir());
+  if (!swept.has(prefix)) { swept.add(prefix); sweepPrivateFolders(root, prefix); }
+  const dir = mkdtempSync(join(root, `${prefix}${process.pid}-`));
   const dispose = () => rmSync(dir, { recursive: true, force: true });
   try {
     chmodSync(dir, 0o700);
