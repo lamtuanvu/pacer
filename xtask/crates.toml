@@ -97,6 +97,8 @@ layer = 2
 layer = 2
 [crates.pacer-config]
 layer = 3
+[crates.pacer-endpoints]
+layer = 4
 [crates.pacer-messaging-ops]
 layer = 4
 [crates.pacer-desktop-capture]

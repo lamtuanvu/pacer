@@ -1,0 +1,30 @@
+[package]
+name = "pacer-endpoints"
+version = "0.0.0"
+description = "Endpoint store: keys (Keychain, file, env), endpoint state, the OpenCode config render and the launch environment."
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# The in-memory Keychain fake for other crates' tests. Never part of a release build.
+test-seams = []
+
+[dependencies]
+pacer-foundation = { path = "../foundation" }
+pacer-config = { path = "../config" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+regex = "1"
+hex = "0.4"
+nix = { version = "0.31", features = ["user", "fs"] }
+
+[dev-dependencies]
+tempfile = "3"
+pacer-endpoints = { path = ".", features = ["test-seams"] }
+
+[lints]
+workspace = true

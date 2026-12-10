@@ -13,6 +13,7 @@ futures = "0.3"
 hex = "0.4"
 nix = { version = "0.31", features = ["signal", "process", "fs"] }
 pacer-config = { path = "../config" }
+pacer-endpoints = { path = "../endpoints" }
 pacer-engine = { path = "../engine" }
 pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-js-json = { path = "../js-json" }

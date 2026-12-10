@@ -6,7 +6,6 @@ use serde_json::{Map, Value, json};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 fn text(v: &Value) -> &str {
@@ -150,36 +149,16 @@ pub(crate) const KEYCHAIN_FAILED: &str = "endpoint keychain operation failed";
 
 /// `hasKey`: whether the endpoint key exists, without reading it.
 pub(crate) async fn has_key(ctx: &Ctx, name: &str, source: &str) -> Result<bool, String> {
-    if source == "none" {
-        return Ok(true);
-    }
-    if let Some(var) = source.strip_prefix("env:") {
-        return Ok(ctx.env.get(var).is_some_and(|v| !v.is_empty()));
-    }
-    if source == "file" {
-        return Ok(ctx
-            .pacer_home
-            .join("secrets")
-            .join(format!("{name}.key"))
-            .exists());
-    }
-    let mut command = tokio::process::Command::new("security");
-    command
-        .args(["find-generic-password", "-s", "pacer", "-a"])
-        .arg(format!("endpoint/{name}"))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
-    let status = tokio::time::timeout(Duration::from_secs(10), command.status())
-        .await
-        .map_err(|_| KEYCHAIN_FAILED.to_owned())?
-        .map_err(|_| KEYCHAIN_FAILED.to_owned())?;
-    match status.code() {
-        Some(0) => Ok(true),
-        Some(44) => Ok(false),
-        _ => Err(KEYCHAIN_FAILED.into()),
-    }
+    let ctx = ctx.clone();
+    let (name, source) = (name.to_owned(), source.to_owned());
+    // One Keychain door: `pacer-endpoints`.
+    tokio::task::spawn_blocking(move || {
+        pacer_endpoints::KeyStore::from_ctx(&ctx)
+            .has(&name, &source)
+            .map_err(|_| KEYCHAIN_FAILED.to_owned())
+    })
+    .await
+    .map_err(|_| KEYCHAIN_FAILED.to_owned())?
 }
 
 pub(crate) const STATE_READ_FAILED: &str = "endpoint state read failed";

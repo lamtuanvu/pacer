@@ -117,23 +117,30 @@ pub fn syncs_endpoints(op: &str) -> bool {
     )
 }
 
-/// Whether `op` must reach the endpoint plugin bridge to complete. The S1 config ops have
-/// nothing to sync only when the core is switched off (there is no endpoint plugin to inform;
-/// the next core start reads the strategy). With a core expected and unreachable they still fail
-/// as `unavailable`, so no write leaves an endpoint out of sync unannounced.
+/// Whether `op` must reach the endpoint plugin bridge to complete. With the core switched off
+/// nothing does: the Rust endpoint store renders `opencode.json` itself ([`sync_endpoints_native`]).
+/// With a core expected and unreachable the write still fails as `unavailable`, so no write
+/// leaves an endpoint out of sync unannounced.
 pub fn endpoint_sync_required(op: &str) -> bool {
-    syncs_endpoints(op)
-        && !(pacer_foundation::core_off::is_off()
-            && matches!(
-                op,
-                "runner.set"
-                    | "runner.reorder"
-                    | "runner.remove"
-                    | "routing.set"
-                    | "runner.models.set"
-                    | "runner.models.set_many"
-                    | "dispatch.tierTargets.set"
-            ))
+    syncs_endpoints(op) && !pacer_foundation::core_off::is_off()
+}
+
+/// The direct call that replaces the endpoint plugin sync when the core is off: re-render
+/// `opencode/opencode.json` from the strategy just written. A home with no loadable strategy has no
+/// endpoints to render. The message holds no path or key.
+#[allow(clippy::result_large_err)]
+pub fn sync_endpoints_native(ctx: &Ctx) -> Result<(), CoreError> {
+    // No loadable strategy means no endpoints to render; a write that already committed (a host
+    // edit with a broken strategy beside it) must not report failure for that.
+    if pacer_config::strategy::load_strategy(&ctx.pacer_home).is_err() {
+        return Ok(());
+    }
+    pacer_endpoints::sync_config(ctx).map(|_| ()).map_err(|_| {
+        CoreError::new(
+            Code::Internal,
+            "endpoint configuration could not be written",
+        )
+    })
 }
 
 /// A model check that needs model discovery from the core process, which arrives with the

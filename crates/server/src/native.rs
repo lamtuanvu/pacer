@@ -340,6 +340,9 @@ pub async fn call_native(
     };
     // The post-write sync is skipped exactly when the pre-check waived it (core off), so a door
     // that always supplies the sink cannot report failure for a write that already happened.
+    if config_writes::syncs_endpoints(op.name) && pacer_foundation::core_off::is_off() {
+        config_writes::sync_endpoints_native(ctx)?;
+    }
     if config_writes::endpoint_sync_required(op.name)
         && let Some(sync) = endpoint_sync
     {

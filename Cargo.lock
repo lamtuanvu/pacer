@@ -1474,6 +1474,7 @@ name = "pacer-account-ops"
 version = "0.0.0"
 dependencies = [
  "pacer-config",
+ "pacer-endpoints",
  "pacer-engine",
  "pacer-foundation",
  "regex",
@@ -1632,6 +1633,7 @@ dependencies = [
  "icu_collator",
  "pacer-account-ops",
  "pacer-config",
+ "pacer-endpoints",
  "pacer-engine",
  "pacer-foundation",
  "pacer-js-json",
@@ -1753,6 +1755,22 @@ version = "0.0.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pacer-endpoints"
+version = "0.0.0"
+dependencies = [
+ "hex",
+ "nix 0.31.3",
+ "pacer-config",
+ "pacer-endpoints",
+ "pacer-foundation",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2388,6 +2406,7 @@ dependencies = [
  "hex",
  "nix 0.31.3",
  "pacer-config",
+ "pacer-endpoints",
  "pacer-engine",
  "pacer-foundation",
  "pacer-js-json",

@@ -15,6 +15,7 @@ pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-config = { path = "../config" }
 pacer-engine = { path = "../engine" }
 pacer-account-ops = { path = "../account-ops" }
+pacer-endpoints = { path = "../endpoints" }
 pacer-store = { path = "../store" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-repos = { path = "../repos" }

@@ -27,34 +27,16 @@ pub fn read_endpoint_state(ctx: &Ctx, name: &str) -> Value {
 /// `pacerHome/secrets/{name}.key` file; `keychain` probes the macOS
 /// keychain (`security` on PATH, running with `ctx.env` so tests can fake it).
 pub async fn has_key(ctx: &Ctx, name: &str, source: &str) -> bool {
-    if source == "none" {
-        return true;
-    }
-    if let Some(var) = source.strip_prefix("env:") {
-        return ctx.env.get(var).is_some_and(|v| !v.is_empty());
-    }
-    if source == "file" {
-        return ctx
-            .pacer_home
-            .join("secrets")
-            .join(format!("{name}.key"))
-            .exists();
-    }
-    let mut command = tokio::process::Command::new("security");
-    command
-        .args(["find-generic-password", "-s", "pacer", "-a"])
-        .arg(format!("endpoint/{name}"))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .envs(ctx.env.iter());
-    let status =
-        match tokio::time::timeout(std::time::Duration::from_secs(10), command.status()).await {
-            Ok(Ok(status)) => status,
-            _ => return false,
-        };
-    status.code() == Some(0)
+    let ctx = ctx.clone();
+    let (name, source) = (name.to_owned(), source.to_owned());
+    // One Keychain door: `pacer-endpoints` (timeout, argv and stdin rules live there).
+    tokio::task::spawn_blocking(move || {
+        pacer_endpoints::KeyStore::from_ctx(&ctx)
+            .has(&name, &source)
+            .unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// `url_host` (row.ts:15): `new URL(base_url).host`; empty on parse failure
