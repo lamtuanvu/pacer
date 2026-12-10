@@ -333,6 +333,13 @@ test("the preview focus ring follows focus from one frame to the next (compare v
   // Focus moves straight into B: the window gets no new blur, only a focusin.
   focus("B"); await send("focusin");
   expect([held("A"), held("B")]).toEqual([false, true]);
+  // Focus moves into A again and then straight into B with no event at all (frame to frame in a browser): the frame holding
+  // the ring notices on its own and tells the others.
+  focus("A"); await send("blur");
+  expect(held("A")).toBe(true);
+  focus("B");
+  await act(async () => { await new Promise(r => setTimeout(r, 400)); });
+  expect([held("A"), held("B")]).toEqual([false, true]);
   // Back in the page itself: the window regains focus.
   await send("focus");
   expect([held("A"), held("B")]).toEqual([false, false]);

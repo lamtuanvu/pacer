@@ -73,6 +73,9 @@ export function BoardProblem({ board }: { board: BoardState }) {
   </div>;
 }
 
+/** Every mounted preview frame's "am I the active element" check, so the frame that holds the ring can wake the others. */
+const frames = new Set<() => void>();
+
 /** The sandboxed preview frame. Never add allow-same-origin: the board is untrusted HTML. */
 export function PreviewFrame({ src, title, width, height, scale, interactive = true, inert, onFrame }: { src: string; title: string; width: number; height: number; scale: number; interactive?: boolean;
   /** Nothing in the frame can take focus. */
@@ -89,10 +92,18 @@ export function PreviewFrame({ src, title, width, height, scale, interactive = t
     // page (focus went to another frame, or out to the page): a move from one frame to the next gives the window no new blur.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const check = () => setHeld(document.activeElement === ref.current);
+    frames.add(check);
     const into = () => { clearTimeout(timer); timer = setTimeout(check, 0); }, out = () => setHeld(false);
     window.addEventListener("blur", into); window.addEventListener("focus", out); document.addEventListener("focusin", into);
-    return () => { clearTimeout(timer); window.removeEventListener("blur", into); window.removeEventListener("focus", out); document.removeEventListener("focusin", into); };
+    return () => { frames.delete(check); clearTimeout(timer); window.removeEventListener("blur", into); window.removeEventListener("focus", out); document.removeEventListener("focusin", into); };
   }, []);
+  // Focus moving from one frame straight into another fires nothing in the page (no blur, no focusin), so while a frame holds the
+  // ring it keeps asking which element is active.
+  useEffect(() => {
+    if (!held) return;
+    const poll = setInterval(() => frames.forEach(recheck => recheck()), 150);
+    return () => clearInterval(poll);
+  }, [held]);
   return <iframe ref={ref} inert={inert || undefined} className={held ? "cv-frame is-held" : "cv-frame"} src={src} title={title} sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy"
     width={width} height={height} tabIndex={interactive ? 0 : -1} style={{ transform: `scale(${scale})` }} />;
 }
