@@ -45,7 +45,11 @@ export type CanvasProjectState = ProjectState & {
   check_kinds?: string[];
   /** The workflow run the project belongs to, for the person: its review context. Null or absent when none. */
   run?: ({ runId: string; step: string; status: string } & ReviewContext) | null;
+  /** The latest build run of each board, for the person; absent from an older service. */
+  builds?: BuildRun[];
 };
+/** A board's latest build run (`builds` in canvas.project.get): the board content it was started for, and how the run stands. */
+export interface BuildRun { board: string; runId: string; hash: string; at: number; workflow: string; status: string }
 /** An attached agent, and when this page last heard of it (ms): the service renews a waiting one every 30 s. */
 export type SeenAttachment = PublicAttachment & { seenMs: number };
 /** How a comment write went; `message` says why it did not. */
@@ -140,14 +144,17 @@ export function canvasStore(client: CanvasClient) {
     attachments.value = (next.attachments ?? []).map(a => ({ ...a, seenMs: known.find(k => k.projectId === a.projectId && k.view === a.view && k.attachedAt === a.attachedAt && k.lastSeenAt === a.lastSeenAt)?.seenMs ?? Date.now() }));
     state.value = next;
   }
-  /** Reads the open project's run again (`run` in canvas.project.get), keeping the rest of the state. A failure keeps what was shown. */
+  /** Reads the open project's run and build runs again (`run`, `builds` in canvas.project.get), keeping the rest of the state. A failure keeps what was shown. */
   async function refreshRun(): Promise<void> {
     const id = state.value?.project.id;
     if (!id) return;
     try {
       const next = await client.call<CanvasProjectState>("canvas.project.get", { id });
       const current = state.value;
-      if (current?.project.id === id && JSON.stringify(current.run ?? null) !== JSON.stringify(next.run ?? null)) state.value = { ...current, run: next.run ?? null };
+      if (current?.project.id !== id) return;
+      // The build runs too: the Build tab shows how a board's build run stands.
+      const same = JSON.stringify(current.run ?? null) === JSON.stringify(next.run ?? null) && JSON.stringify(current.builds ?? []) === JSON.stringify(next.builds ?? []);
+      if (!same) state.value = { ...current, run: next.run ?? null, builds: next.builds ?? [] };
     } catch { /* the next run event reads it again */ }
   }
   /** Adopt a state a write returned (settled, without preview_base). */

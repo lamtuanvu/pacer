@@ -37,9 +37,9 @@ import type { StripModel } from "./run-strip-model";
 import { CHECKING, countsOf, isUnverified, isCheckingNote, findingsOf, headerCount, NOT_CHECKED, SEVERITY_WORDS } from "./findings-model";
 import { Glyph } from "./Glyph";
 import { BuiltCompare, type PicturesState } from "./BuiltCompare";
-import type { Compared } from "../../data/canvas";
+import type { BuildRun, Compared } from "../../data/canvas";
 import { buildHeader, diffRows } from "./verify-model";
-import { VerifyPanel, type ComparedState } from "./VerifyPanel";
+import { VerifyPanel, type ComparedState, type VerifyPanelProps } from "./VerifyPanel";
 import { runsHref } from "./build-links";
 
 export { VIEWPORT_WIDTHS };
@@ -111,6 +111,15 @@ function EmptyCanvas({ projects, listError, onChoose, onOpenFolder }: { projects
       <span className="cv-cap">A folder that already has a canvas.json</span>
     </section>
   </div>;
+}
+
+/** The board's build run: the one the service lists (it outlives a reload), else the one this page just started. */
+function buildRunOf(board: BoardState | null | undefined, startedHere: Record<string, string>, listed: BuildRun[] | undefined): VerifyPanelProps["started"] {
+  if (!board) return null;
+  const here = startedHere[boardKeyOf(board)];
+  const known = board.view === "base" ? listed?.find(b => b.board === board.id) : undefined;
+  if (known && (!here || known.runId === here)) return { run: known.runId, href: runsHref(known.runId), status: known.status, hash: known.hash, workflow: known.workflow };
+  return here ? { run: here, href: runsHref(here), status: "started" } : null;
 }
 
 export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?: string; board?: string; query: RouteQuery }) {
@@ -292,6 +301,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     if (!current) return;
     const started = await store.buildBoards([current.id]);
     setBuilds(b => ({ ...b, [boardKeyOf(current)]: started.run.id }));
+    void store.refreshRun();
   };
 
   // Camera: fit once per project when its boards arrive; the person's view is kept after that.
@@ -502,7 +512,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const viewportChoice: Viewport | "" = current ? viewports[boardKeyOf(current)] ?? current.viewport ?? "" : "";
 
   const buildProps = state ? { projectId: state.project.id, compared, canBuild, workflow: "pacer-dev/feature", onBuild: buildBoard,
-      started: current && builds[boardKeyOf(current)] ? { run: builds[boardKeyOf(current)]!, href: runsHref(builds[boardKeyOf(current)]!) } : null,
+      started: buildRunOf(current, builds, state.builds),
       picked: pickedDiff, onPick: setPickedDiff,
       verifyCommand: current && onKind ? `pacer x ${onKind.plugin} verify --project ${state.project.id} --board ${current.id} --url http://127.0.0.1:<port>/` : "" } : undefined;
   const panel = state && <CanvasSidePanel comments={comments} boards={boards} sections={sections} selected={current} onSelect={select} tab={tab} onTab={setTab}

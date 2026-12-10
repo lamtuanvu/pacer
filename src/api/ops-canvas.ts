@@ -30,7 +30,7 @@ import { ASSET_FILE_LIMIT, BOARD_FILE_LIMIT, readBoardFile, readIndexFile, resol
 import { BOARD_STATUSES, canvasIndexSchema, type BoardEntry, type CanvasIndex } from "../canvas/schema";
 import { boardKey, forgetProjectState, projectState, scanProject, writeProjectIndex, type BoardState, type ProjectState } from "../canvas/scan";
 import {
-  bumpProject, clearApproval, closeProject, getProject, linkRunProject, listProjects, listRevisions, openProject, readBlob, recordApproval, recordRevision,
+  bumpProject, clearApproval, closeProject, getProject, linkRunProject, listBuilds, listProjects, listRevisions, openProject, readBlob, recordApproval, recordBuild, recordRevision,
   SEND_MODES, setSendMode,
   type ProjectRow,
 } from "../canvas/store";
@@ -699,7 +699,7 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.project.get": op({
-    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note. The person also gets run, the design run started for the project: runId, step, status, openQuestion, revisionPending, failedBranches and boardsByBranch.",
+    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note. The person also gets run, the design run started for the project: runId, step, status, openQuestion, revisionPending, failedBranches and boardsByBranch; and builds, the latest build run of each board (board, runId, workflow, status, the board content it was started for as hash, and at).",
     params: z.object({ id: projectId }),
     handler: (ctx, p, deps) => {
       const access = requireProject(ctx, p.id);
@@ -712,7 +712,12 @@ export const canvasOps: Record<string, OpDef> = {
         const link = callerParticipant(ctx, deps).id === "human" ? runOfProject(ctx, p.id) : null;
         run = link ? { ...link, status: getRun(ctx, link.runId)?.status ?? "unknown", ...reviewContext(ctx, p.id) } : null;
       } catch (error) { console.warn(`pacer: canvas ${p.id}: the run of this project could not be read: ${error instanceof Error ? error.message : String(error)}`); }
-      return { ...state, attachments, preview_base: previewBase(state.project), check_kinds: projectKinds(ctx, state.project), run };
+      // The build runs started for its boards, for the person: the Build tab shows a running one instead of offering another.
+      const builds = callerParticipant(ctx, deps).id === "human" ? listBuilds(ctx, p.id).flatMap(b => {
+        const r = getRun(ctx, b.runId);
+        return r ? [{ board: b.board, runId: b.runId, hash: b.hash, at: b.at, workflow: r.workflow, status: r.status }] : [];
+      }) : [];
+      return { ...state, attachments, preview_base: previewBase(state.project), check_kinds: projectKinds(ctx, state.project), run, builds };
     },
   }),
   "canvas.project.set": op({
@@ -960,7 +965,7 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.kind.build": op({
-    description: "Start a build run from approved boards, as the person: the project's kind names a handoff tool, which is called as the person's own tool call and returns the build brief and acceptance points without writing them; a workflow run (default pacer-dev/feature) starts, and its run branch gets one commit with those files before its first step, so every step's worktree has them. The person's checkout, index and branch are not changed. Refused (conflict, 'commit the design first: <paths>') while the project folder has uncommitted changes outside its handoff folder, because the run builds from the committed boards. The run's brief names the files by repository-relative path and the command that checks each built screen against its board. Only boards the service holds an approval of for their current content are accepted (never canvas.json's word). An unknown workflow is refused with the installed ones. Needs the running service. Only for the person.",
+    description: "Start a build run from approved boards, as the person: the project's kind names a handoff tool, which is called as the person's own tool call and returns the build brief and acceptance points without writing them; a workflow run (default pacer-dev/feature) starts, and its run branch gets one commit with those files before its first step, so every step's worktree has them. The person's checkout, index and branch are not changed. The run branch also gets the project folder as it is on disk, committed or not, so the person never commits the design; a design that changes while the build starts is refused (conflict). Each board's build run is kept and canvas.project.get lists it (builds). The run's brief names the files by repository-relative path and the command that checks each built screen against its board. Only boards the service holds an approval of for their current content are accepted (never canvas.json's word). An unknown workflow is refused with the installed ones. Needs the running service. Only for the person.",
     params: z.object({ id: projectId, boards: z.array(boardId).min(1).max(BUILD_BOARDS_MAX), workflow: z.string().min(1).max(256).optional() }).strict(),
     handler: async (ctx, p, deps) => {
       assertCanvasCall(ctx, "canvas.kind.build", p, deps);
@@ -971,9 +976,12 @@ export const canvasOps: Record<string, OpDef> = {
         const plan = await planBuild(ctx, { ...access.project, root: access.root }, { boards: p.boards, ...(p.workflow !== undefined ? { workflow: p.workflow } : {}) });
         const first = existingBuildRun(ctx, plan);
         if (first) return { run: first, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
+        // The canvas shows each board's build run, also after a reload, so Build this is not offered twice for one content.
+        const remember = (runId: string) => { for (const board of plan.boards) recordBuild(ctx, p.id, board, runId, plan.hashes[board]!); };
         const { deps: engine, spawn } = engineDeps(deps);
         const seed = { message: `design: hand off ${plan.boards.join(", ")} for the build run`, files: plan.files, base: plan.base, tree: plan.design };
         const run = await startRun(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, title: plan.title, origin: "human", seed }, spawn, engine);
+        remember(run.id);
         return { run, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
       });
     },

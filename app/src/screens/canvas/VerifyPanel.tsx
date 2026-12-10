@@ -21,6 +21,13 @@ const COPY = "M9 9h11v11H9zM5 15V4h11";
 /** What a refused verify says when the board changed after its handoff (the plugin's own words). */
 export const STALE_REFUSAL = "conflict: Handoff is out of date; run handoff again";
 
+/** Run statuses of a build that is still going. */
+const LIVE_RUN = new Set(["started", "running", "waiting"]);
+const RUN_WORDS: Record<string, { label: string; tone: "info" | "good" | "bad" | "neutral" }> = {
+  started: { label: "Started", tone: "info" }, running: { label: "Running", tone: "info" }, waiting: { label: "Running", tone: "info" },
+  done: { label: "Done", tone: "good" }, failed: { label: "Failed", tone: "bad" }, stopped: { label: "Stopped", tone: "neutral" },
+};
+
 export type ComparedState = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; data: Compared | null; attempt?: Attempt | null };
 
 export interface VerifyPanelProps {
@@ -31,8 +38,8 @@ export interface VerifyPanelProps {
   /** The caller is the person: only they start a build. */
   human: boolean; busy: boolean;
   workflow: string;
-  /** The run this page started for the board, and where to open it. */
-  started: { run: string; href: string } | null;
+  /** The board's build run and where to open it: how it stands (a run status, or "started" just now) and the content it builds. */
+  started: { run: string; href: string; status: string; hash?: string; workflow?: string } | null;
   /** Hands the board off and starts the run; throws with the reason. */
   onBuild: () => Promise<void>;
   picked: string | null; onPick: (key: string | null) => void;
@@ -113,10 +120,13 @@ export function VerifyPanel(p: VerifyPanelProps) {
   const copy = async () => {
     try { await navigator.clipboard.writeText(p.verifyCommand); setCopied("Command copied"); } catch { setCopied("Copy failed; select the command and copy it"); }
   };
-  const offer = board.status === "approved" && !board.incoming && !board.problem && p.human && p.canBuild && (view.kind === "none" || view.kind === "stale");
+  // A build run still going for this content is shown instead of a second Build this.
+  const live = !!p.started && LIVE_RUN.has(p.started.status) && (p.started.hash === undefined || p.started.hash === board.hash);
+  const offer = board.status === "approved" && !board.incoming && !board.problem && p.human && p.canBuild && (view.kind === "none" || view.kind === "stale") && !live;
   const again = view.kind === "stale";
   const command = `pacer canvas build ${p.projectId} ${board.id}`;
-  const runLine = p.started && <div className="cv-buildrun"><span className="cv-label">Build run</span><code className="cv-mono">{p.workflow}</code><Pill tone="info">Started</Pill><ButtonLink href={p.started.href} size="sm">Open run</ButtonLink></div>;
+  const runState = p.started ? RUN_WORDS[p.started.status] ?? { label: p.started.status, tone: "neutral" as const } : null;
+  const runLine = p.started && runState && <div className="cv-buildrun"><span className="cv-label">Build run</span><code className="cv-mono">{p.started.workflow ?? p.workflow}</code><Pill tone={runState.tone}>{live && <Glyph d={PLAY} />}{runState.label}</Pill><ButtonLink href={p.started.href} size="sm">Open run</ButtonLink></div>;
 
   let body;
   if (p.compared.state === "error") body = <p className="cv-error" role="alert">{p.compared.message}</p>;
@@ -131,7 +141,7 @@ export function VerifyPanel(p: VerifyPanelProps) {
       {runLine}
       {view.why === "approved" && !p.canBuild && <div className="cv-notice cv-notice--info cv-notice--wide" role="status"><Glyph d={SEVERITY_WORDS.info.glyph} /><span className="cv-notice__text"><span>Building from a board needs a design plugin that is turned on and offers a handoff.</span></span></div>}
       {view.why === "approved" && p.canBuild && p.human && <ol className="cv-steps">
-        {[["Hands the board off", <>Writes the build brief and the acceptance points, <code className="cv-mono">handoff/{board.id}.md</code> and <code className="cv-mono">handoff/{board.id}.accept.json</code>, on the build run's own branch. Your checkout is not changed. The boards must be committed.</>],
+        {[["Hands the board off", <>Writes the build brief and the acceptance points, <code className="cv-mono">handoff/{board.id}.md</code> and <code className="cv-mono">handoff/{board.id}.accept.json</code>, on the build run's own branch. Your checkout is not changed. The design goes as it is, committed or not.</>],
           ["Starts a build run", <>Workflow <code className="cv-mono">{p.workflow}</code>, in the repository that holds this project. Its brief names both files.</>],
           ["The run checks its work", <>Before it says done, it runs verify against the screen it built. The result shows on this tab.</>]].map(([head, text], i) =>
           <li key={i} className="cv-effect"><span className="cv-effect__n" aria-hidden="true">{i + 1}</span><span className="cv-effect__body"><strong>{head}</strong><span className="cv-cap">{text}</span></span></li>)}

@@ -39,6 +39,8 @@ export interface BuildPlan {
   base: { ref: string; sha: string };
   /** The project folder as the person has it on disk, which replaces that folder on the run's branch. */
   design: DesignTree;
+  /** Each board's content the handoff was made for. */
+  hashes: Record<string, string>;
   boards: string[];
 }
 
@@ -151,7 +153,7 @@ export async function planBuild(ctx: Ctx, project: ProjectRow & { root: string }
     "",
     `A delegated agent may not hold the plugin tools. If you cannot run the check, do not skip it silently and do not claim the screen matches: report in your result that the check needs the planner or the person, with the board and the address the screen runs on. The handoff is on this run's branch only: whoever runs the check from outside the run's worktree (the planner or the person) adds \`--run <this run's id>\`, so it reads the run's worktree and never their own checkout.`,
   ].join("\n");
-  return { workflow, repo, title: plain(`Build ${boards.join(", ")} from the handoff`, 120), brief, handoff, files, base, design, boards };
+  return { workflow, repo, title: plain(`Build ${boards.join(", ")} from the handoff`, 120), brief, handoff, files, base, design, boards, hashes: Object.fromEntries(done.boards.map(b => [b.board, b.hash])) };
 }
 
 /** At most this many files in a project folder are carried onto a build run's branch. */

@@ -148,6 +148,18 @@ test("an approved board is handed off and a run starts with repository-relative 
 });
 const dirOf = (folder: string) => folder.replace(/\/design$/, "");
 
+test("a started build is listed on the project for the person, so the canvas shows it instead of offering Build this again", async () => {
+  const { ctx, id } = await world();
+  try {
+    expect((await callOp(ctx, "canvas.project.get", { id }, HUMAN) as any).builds).toEqual([]);
+    const out = await build(ctx, id, {}) as any;
+    const got = await callOp(ctx, "canvas.project.get", { id }, HUMAN) as any;
+    expect(got.builds).toEqual([{ board: "home", runId: out.run.id, hash: sha(HTML), at: expect.any(Number), workflow: "pacer-dev/feature", status: getRun(ctx, out.run.id)!.status }]);
+    // An agent reads runs through the run operations.
+    expect((await callOp(ctx, "canvas.project.get", { id }, { participant: "claude-code" }) as any).builds).toEqual([]);
+  } finally { await shutdownPlugins(ctx); }
+});
+
 test("the core names no kind: the handoff tool comes from the contribution", () => {
   for (const file of ["src/canvas/build.ts", "src/canvas/kinds.ts"]) expect(readFileSync(file, "utf8").replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "")).not.toMatch(/pacer-design|"handoff"|"design"/);
 });
