@@ -361,3 +361,48 @@
 .cv-facts.cv-facts--bare { margin: 0; padding: 0; background: none; border-radius: 0; gap: var(--space-half); }
 .cv-attempt__copy { margin: 0 var(--space-2\.5) var(--space-2); }
 .cv-attempt__copy .pc-btn { width: 100%; justify-content: center; }
+
+/* Canvas on a phone (board CanvasPhone): a one-row toolbar with a View menu, 44 px board headers, space kept for Ask pacer. */
+.cv-viewmenu { position: relative; margin-left: auto; }
+.cv-viewmenu__button svg:not(.cv-sizer) { width: var(--size-16); height: var(--size-16); fill: none; stroke: currentColor; stroke-width: var(--stroke-icon); stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.cv-viewmenu__menu { position: absolute; z-index: var(--layer-overlay); top: 100%; right: 0; margin-top: var(--space-1); width: min(var(--size-340), calc(100vw - var(--space-4))); box-sizing: border-box; padding: var(--space-1); display: flex; flex-direction: column; gap: var(--space-1); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-card); box-shadow: var(--shadow-popover); }
+.cv-viewmenu__row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); min-height: var(--size-48); box-sizing: border-box; padding: var(--space-1) var(--space-2); }
+.cv-viewmenu__row > .cv-label { width: var(--size-80); flex-shrink: 0; }
+.cv-viewmenu__switch { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--size-44); }
+.cv-viewmenu__switch .pc-switch, .cv-viewmenu__switch .pc-checkbox__input { margin-left: auto; }
+.cv-viewmenu__rule { height: var(--size-1); background: var(--line); margin: var(--space-1) 0; }
+.cv-viewmenu__row--kind { justify-content: space-between; }
+@media (width <= 767px) {
+  .cv-toolbar--phone { flex-wrap: nowrap; min-height: var(--size-56); padding: 0 var(--space-3); gap: var(--space-2); }
+  .cv-toolbar--phone .cv-picker { min-width: 0; flex-shrink: 1; }
+  .cv-toolbar--phone .cv-pick { max-width: 100%; }
+  .cv-toolbar--phone .cv-pick__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .cv-toolbar--phone .cv-new-design, .cv-toolbar--phone .cv-viewmenu__button { flex-shrink: 0; }
+  /* The panel keeps 72 px free at its end: the 44 px Ask pacer pill and its margins sit there and cover nothing. */
+  .cv-inline-panel { padding-bottom: var(--size-72); box-sizing: border-box; }
+  /* The Build sheet has its own actions at the bottom: Ask pacer gives way, as it does for comments. */
+  .pc-work-wrap:has(.cv-sheet) .pc-aurora-launcher[aria-expanded="false"] { display: none; }
+  /* Board headers are drawn at screen size outside the scaled board, with a 44 px hit area. */
+  .cv-board__head { height: var(--size-44); margin-bottom: var(--space-half); }
+  .cv-board .cv-board__head > button.pc-btn { min-height: var(--size-44); min-width: var(--size-44); }
+}
+/* The Build sheet (a phone): the result and a failed notice come first; the actions stay in view in a sticky footer. */
+.cv-verify--sheet { height: 100%; }
+.cv-verify__scroll { display: flex; flex-direction: column; gap: var(--space-2); flex-grow: 1; min-height: 0; overflow: auto; padding: var(--space-3); }
+.cv-verify--sheet .cv-verify__main { flex-grow: 0; }
+.cv-verify--sheet .cv-notice--attempt { order: -1; }
+.cv-verify--sheet .cv-attempt__copy { display: none; }
+.cv-verify__foot--sheet { position: static; margin-top: 0; padding: var(--space-3) var(--space-4) var(--space-4); box-shadow: var(--shadow-popover); flex-shrink: 0; }
+.cv-verify__btns { display: flex; gap: var(--space-2); }
+.cv-verify__btns .pc-btn { flex: 1 1 0; min-height: var(--size-44); justify-content: center; }
+.cv-sheet { display: flex; flex-direction: column; flex-grow: 1; min-height: 0; min-width: 0; background: var(--surface-card); }
+.cv-sheet__head { display: flex; align-items: center; gap: var(--space-2); min-height: var(--size-56); flex-shrink: 0; box-sizing: border-box; padding: 0 var(--space-1) 0 var(--space-4); border-bottom: 1px solid var(--line); }
+.cv-sheet__head h2 { margin: 0; flex-grow: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-headline-size); line-height: var(--type-headline-line); font-weight: var(--type-headline-weight); }
+/* New design (a phone): a full-height sheet; only the form scrolls, the hint, Cancel and Start stay in view (board CanvasPhone). */
+.cv-new__body { display: flex; flex-direction: column; gap: var(--space-3); }
+@media (width <= 767px) {
+  .pc-dialog--fill .cv-new__body { flex-grow: 1; min-height: 0; overflow: auto; padding: var(--space-3) var(--space-4); }
+  .pc-dialog--fill .cv-enable__actions { flex-direction: row; flex-wrap: wrap; align-items: center; flex-shrink: 0; padding: var(--space-3) var(--space-4) var(--space-4); border-top: 1px solid var(--line); box-shadow: var(--shadow-popover); background: var(--surface-card); }
+  .pc-dialog--fill .cv-new__status { flex-basis: 100%; }
+  .pc-dialog--fill .cv-enable__actions .pc-btn { flex: 1 1 0; width: auto; }
+}

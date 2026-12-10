@@ -216,8 +216,9 @@ afterEach(async () => {
   for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete g[key]; else g[key] = value; }
 });
 
-async function open(handlers: Record<string, Handler> = {}, opts: { enabled?: boolean; project?: ReturnType<typeof projectState> & { run?: unknown }; ops?: string[] } = {}) {
+async function open(handlers: Record<string, Handler> = {}, opts: { narrow?: boolean; enabled?: boolean; project?: ReturnType<typeof projectState> & { run?: unknown }; ops?: string[] } = {}) {
   dom = installDom();
+  if (opts.narrow) (g.window as Record<string, unknown>).matchMedia = (q: string) => ({ matches: /<=|max-width/.test(q), addEventListener() {}, removeEventListener() {} });
   const project = opts.project ?? { ...projectState({ boards: [boardState("sign-in-a", { title: "Sign in · A" })] }), check_kinds: ["design"] };
   const fake = fakeClient({
     "canvas.project.list": () => ({ projects: [] }), "canvas.board.revisions": () => ({ revisions: [] }), "canvas.project.get": () => project,
@@ -504,4 +505,75 @@ test("after a start the strip stays on the run's project until the project read 
     for (let i = 0; i < 3; i++) await act(async () => { await tick(); });
     expect(all(root).some(n => attr(n, "data-run") === "run_1")).toBe(true);
   }
+});
+
+// --- On a phone (board CanvasPhone) ---------------------------------------------------
+
+const cls = (n: Node) => attr(n, "class") ?? "";
+const toolbar = (root: unknown) => must(all(root).find(n => attr(n, "aria-label") === "Canvas tools"), "toolbar");
+
+test("phone: the toolbar is one row (project, New design, View); the rest is in the View menu", async () => {
+  const { root } = await open({}, { narrow: true });
+  const bar = toolbar(root);
+  expect(cls(bar)).toContain("cv-toolbar--phone");
+  const names = all(bar).filter(n => n.tagName === "button").map(n => attr(n, "aria-label") ?? text(n).trim());
+  expect(names.map(n => n.replace(/^Project: .*/, "Project"))).toEqual(["Project", "New design", "View"]);
+  // Nothing of zoom, theme, viewport or Turn off Design is in the row until the menu opens.
+  expect(hasButton(root, /Zoom out/)).toBe(false);
+  expect(hasButton(root, /^Turn off Design$/)).toBe(false);
+});
+
+test("phone: the View menu holds zoom, theme, viewport and Turn off Design last; Escape closes it and focus returns to View", async () => {
+  const { root } = await open({}, { narrow: true });
+  const view = button(root, /^View$/);
+  let focused = 0;
+  (view as unknown as { focus: () => void }).focus = () => { focused++; };
+  expect(attr(view, "aria-expanded")).toBe("false");
+  await fire(view, "click");
+  expect(attr(button(root, /^View$/), "aria-expanded")).toBe("true");
+  const menu = must(all(root).find(n => attr(n, "id") === "cv-view-menu"), "menu");
+  const groups = all(menu).filter(n => attr(n, "role") === "group" || attr(n, "role") === "radiogroup").map(n => attr(n, "aria-label"));
+  expect(groups).toEqual(expect.arrayContaining(["Zoom", "Theme"]));
+  expect(groups.some(g => /^Viewport of /.test(g ?? ""))).toBe(true);
+  const buttons = all(menu).filter(n => n.tagName === "button").map(n => attr(n, "aria-label") ?? text(n).trim());
+  expect(buttons.at(-1)).toBe("Turn off Design");
+  expect(text(menu)).toContain("Hides New design and Build");
+  await fire(must(all(root).find(n => (cls(n)).includes("cv-viewmenu")), "wrapper"), "keydown", { key: "Escape" });
+  expect(all(root).some(n => attr(n, "id") === "cv-view-menu")).toBe(false);
+  expect(focused).toBeGreaterThan(0);
+});
+
+test("phone: Turn off Design from the View menu opens its dialog", async () => {
+  const { root } = await open({}, { narrow: true });
+  await fire(button(root, /^View$/), "click");
+  await fire(button(root, /^Turn off Design$/), "click");
+  expect(text(root)).toContain("Turn off Design");
+  expect(all(root).some(n => n.tagName === "dialog")).toBe(true);
+});
+
+test("desktop: the toolbar keeps its controls and has no View menu", async () => {
+  const { root } = await open();
+  expect(hasButton(root, /Zoom out/)).toBe(true);
+  expect(hasButton(root, /^Turn off Design$/)).toBe(true);
+  expect(hasButton(root, /^View$/)).toBe(false);
+});
+
+test("phone: New design is a full-height sheet: only the form scrolls, the hint, Cancel and Start are a footer", async () => {
+  const { root } = await open({}, { narrow: true });
+  await fire(button(root, /^New design$/), "click");
+  const dialog = must(all(root).find(n => n.tagName === "dialog"), "dialog");
+  expect(cls(dialog)).toContain("pc-dialog--fill");
+  const body = must(all(dialog).find(n => cls(n).includes("cv-new__body")), "scrolling body");
+  const actions = must(all(dialog).find(n => cls(n).includes("cv-new__actions")), "footer");
+  expect(all(body).includes(actions)).toBe(false);
+  expect(all(body).some(n => n.tagName === "textarea")).toBe(true);
+  expect(text(actions)).toContain("Write a brief to start.");
+  expect(all(actions).some(n => n.tagName === "button" && /^Cancel$/.test(text(n).trim()))).toBe(true);
+  expect(all(actions).some(n => n.tagName === "button" && /^Start design run$/.test(text(n).trim()))).toBe(true);
+});
+
+test("desktop: New design is a centred dialog, not a full-height sheet", async () => {
+  const { root } = await open();
+  await fire(button(root, /^New design$/), "click");
+  expect(cls(must(all(root).find(n => n.tagName === "dialog"), "dialog"))).not.toContain("pc-dialog--fill");
 });

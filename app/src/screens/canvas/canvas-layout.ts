@@ -10,6 +10,8 @@ export const FIT_PAD = 48;
 export const INCOMING_GAP = 80;
 /** Screen room kept above the top boards for their section label, which sits above the board heading. */
 export const LABEL_ROOM = 32;
+/** On a phone the board header is a 44 px touch row (board CanvasPhone), so a fit leaves room for it. */
+export const LABEL_ROOM_PHONE = 52;
 
 type Rect = { x: number; y: number; w: number; h: number };
 export interface Camera { x: number; y: number; zoom: number }

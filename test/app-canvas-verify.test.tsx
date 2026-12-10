@@ -64,8 +64,9 @@ const realCreate = URL.createObjectURL, realRevoke = URL.revokeObjectURL;
 beforeEach(() => { made.length = 0; revoked.length = 0; URL.createObjectURL = (b: Blob | MediaSource) => { const u = `blob:test/${made.length}-${(b as Blob).size}`; made.push(u); return u; }; URL.revokeObjectURL = (u: string) => { revoked.push(u); }; });
 afterEach(() => { URL.createObjectURL = realCreate; URL.revokeObjectURL = realRevoke; });
 
-async function open(p: ReturnType<typeof project>, o: { compared?: Compared | null; handlers?: Record<string, Handler>; ops?: string[]; kind?: Record<string, unknown>; attempt?: Attempt } = {}) {
+async function open(p: ReturnType<typeof project>, o: { narrow?: boolean; compared?: Compared | null; handlers?: Record<string, Handler>; ops?: string[]; kind?: Record<string, unknown>; attempt?: Attempt } = {}) {
   dom = installDom();
+  if (o.narrow) (g.window as Ev).matchMedia = (q: string) => ({ matches: /<=|max-width/.test(q), addEventListener() {}, removeEventListener() {} });
   const fake = fakeClient({
     "canvas.project.list": () => ({ projects: [] }), "canvas.board.revisions": () => ({ revisions: [] }), "canvas.project.get": () => p,
     "canvas.finding.list": () => ({ findings: [] }), "canvas.kind.list": () => ({ kinds: [{ ...KIND, ...o.kind }] }),
@@ -408,4 +409,43 @@ test("times carry the date when they are not today (UI-17)", () => {
   expect(clock(Date.UTC(2026, 11, 3, 3, 24), now)).toMatch(/^[A-Z][a-z]{2} \d\d:\d\d$/);
   expect(clock(Date.UTC(2026, 10, 1, 3, 24), now)).toMatch(/\d\d:\d\d$/);
   expect(clock(Date.UTC(2026, 10, 1, 3, 24), now)).not.toMatch(/^\d\d:\d\d$/);
+});
+
+// --- On a phone (board CanvasPhone) ---------------------------------------------------
+
+const sheet = (root: unknown) => all(root).find(n => n.tagName === "section" && /^Build · /.test(attr(n, "aria-label") ?? ""));
+const compared = () => project(approved({ handoff: HANDOFF, verify: { matched: 5, mismatches: 3, at: 1, stale: false } }));
+
+test("phone: the Build tab is a full-height sheet with the result first and the actions in a footer", async () => {
+  const attempt = { at: Date.UTC(2026, 11, 8, 3, 50), url: "http://127.0.0.1:5173/", code: "no_page" } as Attempt;
+  const { root } = await open(compared(), { narrow: true, compared: COMPARED(), attempt });
+  expect(sheet(root)).toBeUndefined();
+  await build(root);
+  const s = must(sheet(root), "Build sheet");
+  expect(text(s)).toContain("Build · Sign in · A");
+  // The stage and the panel tabs are gone: the sheet is the whole body.
+  expect(all(root).some(n => attr(n, "data-stage") !== null)).toBe(false);
+  // The failed notice comes before the summary (CSS order), and the footer holds the two actions, outside the scrolling part.
+  const foot = must(all(s).find(n => (attr(n, "class") ?? "").includes("cv-verify__foot--sheet")), "footer");
+  const scroll = must(all(s).find(n => (attr(n, "class") ?? "").includes("cv-verify__scroll")), "scroll part");
+  expect(all(scroll).includes(foot)).toBe(false);
+  expect(text(foot)).toContain("Copy verify command");
+  expect(text(foot)).toContain("Verify again after starting the dev server.");
+  // Closing returns to the Boards tab.
+  await fire(button(root, /^Close Build$/), "click");
+  expect(sheet(root)).toBeUndefined();
+  expect(all(root).some(n => attr(n, "data-stage") !== null)).toBe(true);
+});
+
+test("phone: Build this again sits in the sheet footer for an approved board with an outdated handoff", async () => {
+  const { root } = await open(project(approved({ handoff: { ...HANDOFF, stale: true } })), { narrow: true });
+  await build(root);
+  const foot = must(all(must(sheet(root), "sheet")).find(n => (attr(n, "class") ?? "").includes("cv-verify__foot--sheet")), "footer");
+  expect(text(foot)).toContain("Build this again");
+});
+
+test("desktop: Build stays a panel tab, no sheet", async () => {
+  const { root } = await open(compared(), { compared: COMPARED() });
+  await build(root);
+  expect(sheet(root)).toBeUndefined();
 });
