@@ -230,6 +230,7 @@ pub fn machine_guard(limits: &Limits, signals: &Signals) -> Option<Guard> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     struct Fixed(Option<i64>, Option<(f64, usize)>);

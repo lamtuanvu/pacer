@@ -488,8 +488,7 @@ mod tests {
 
     #[tokio::test]
     async fn route_classifies_goals_excludes_hosts_and_reports_difficulty_issues() {
-        let strategy = format!("{LOCAL_HOSTED}");
-        let (_dir, ctx) = route_ctx(&strategy);
+        let (_dir, ctx) = route_ctx(LOCAL_HOSTED);
         let row = |id: &str, account: &str| {
             json!({"id": id, "account": account, "usage": "quota", "windows": [], "binding": null,
                 "verdict": "AHEAD", "installed": true, "stale": false,

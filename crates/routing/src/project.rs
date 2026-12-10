@@ -126,6 +126,7 @@ pub fn require_project_executor(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     fn strategy() -> Value {

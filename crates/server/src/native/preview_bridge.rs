@@ -21,6 +21,7 @@ pub fn dispatch_preview_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> 
         || crate::native::preview_ops::stays_forwarded(ctx, op, params)
 }
 
+#[allow(clippy::result_large_err)]
 /// The dispatch parts, read on a blocking thread: the enforcement probe runs `--version`.
 fn parts(ctx: Ctx, params: Value) -> OpFuture<'static> {
     Box::pin(async move {

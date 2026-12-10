@@ -709,6 +709,7 @@ pub fn classify_task_kind(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use std::collections::HashMap as Map;
 
