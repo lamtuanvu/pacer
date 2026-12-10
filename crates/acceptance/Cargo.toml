@@ -43,6 +43,10 @@ path = "src/bin/stub_claude.rs"
 name = "pacer-stub-acp"
 path = "src/bin/stub_acp.rs"
 
+[[bin]]
+name = "pacer-stub-codex"
+path = "src/bin/stub_codex.rs"
+
 # `pacer _attempt` / `_attempt-exec` with the protocol drivers registered, so
 # driver scenarios run the real wrapper without the whole CLI.
 [[bin]]
