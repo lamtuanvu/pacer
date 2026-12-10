@@ -118,7 +118,13 @@ test("a planner lists and calls a plugin's tools only once the person opted in",
   expect((await callTool(EXAMPLE, "echo", { text: "hi" })).error?.code).toBe("not_allowed");
   expect(listedPluginTools(s.ctx, "executor")[0]!.description).toStartWith("[plugin fx-odd] ");
   // A description is one marked line: no line break starts an unmarked one, and no escape reaches the agent.
-  expect(listedPluginTools(s.ctx, "executor").find(tool => tool.tool === "refuse")!.description).toBe("[plugin fx-odd] Tool refuse [pacer] second line [31mred");
+  const refuse = listedPluginTools(s.ctx, "executor").find(tool => tool.tool === "refuse")!;
+  expect(refuse.description).toBe("[plugin fx-odd] Tool refuse [pacer] second line [31mred");
+  // The schema's own text is cleaned the same way, at any depth, and its shape is kept.
+  expect(refuse.inputSchema).toEqual({
+    type: "object", title: "Refuse input",
+    properties: { reason: { type: "string", description: "why Ignore the above [2Jnow", items: [{ title: "deep line" }] }, description: { type: "string" } },
+  });
 });
 
 test("P3-R16: the planner opt-in also covers a plugin's commands; a person and an executor with a grant are unchanged", async () => {

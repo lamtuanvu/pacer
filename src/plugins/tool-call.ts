@@ -39,6 +39,22 @@ const ERROR_TEXT_MAX = 2000;
 const toolsOf = (manifest: PluginManifest) => (manifest.contributes.mcpTools ?? []) as McpToolContribution[];
 const commandsOf = (manifest: PluginManifest) => (manifest.contributes.commands ?? []) as CommandContribution[];
 
+/**
+ * A plugin's text for an agent: one line, no control characters, and no direction marks either. `safeText` keeps
+ * LRM/RLM for people's mixed-direction text; a tool's description has no need of them, and they can reorder what an
+ * agent reads next to the plugin's mark.
+ */
+const agentLine = (text: string): string => terminalLine(text).replace(/[\u200E\u200F]/g, "");
+/** Deeper than any schema a manifest holds (its size is capped); text below this depth is passed as it is. */
+const SCHEMA_TEXT_DEPTH = 64;
+/** The schema with every `title` and `description` string cleaned like the description, its shape unchanged. */
+function cleanSchemaText(value: unknown, depth = 0): unknown {
+  if (depth > SCHEMA_TEXT_DEPTH || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(item => cleanSchemaText(item, depth + 1));
+  return Object.fromEntries(Object.entries(value).map(([key, item]) =>
+    [key, (key === "title" || key === "description") && typeof item === "string" ? agentLine(item) : cleanSchemaText(item, depth + 1)]));
+}
+
 /** The tools a session sees. A planner's are those of the plugins the person opted in. */
 export function listedPluginTools(ctx: Ctx, session: PluginCaller["kind"]): ListedTool[] {
   const registry = pluginRegistry(ctx), optedIn = plannerToolPlugins(ctx);
@@ -46,8 +62,8 @@ export function listedPluginTools(ctx: Ctx, session: PluginCaller["kind"]): List
     .filter(manifest => session !== "planner" || optedIn.has(manifest.id))
     .flatMap(manifest => toolsOf(manifest).map(tool => ({
       name: pluginMcpName(manifest.id, tool.name), plugin: manifest.id, tool: tool.name,
-      // One line: a line break would start text without the mark, and no control character reaches the agent.
-      description: `[plugin ${manifest.id}] ${terminalLine(tool.description)}`, inputSchema: tool.inputSchema,
+      // One line: a line break would start text without the mark, and no control character reaches the agent. The schema's text too.
+      description: `[plugin ${manifest.id}] ${agentLine(tool.description)}`, inputSchema: cleanSchemaText(tool.inputSchema) as Record<string, unknown>,
     })));
 }
 
