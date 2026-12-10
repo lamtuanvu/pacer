@@ -94,10 +94,12 @@ fn items<'a>(
 /// How deep objects and arrays nest in a tool's inputSchema, the root object being level 1 (TS `TOOL_SCHEMA_DEPTH_MAX`).
 const SCHEMA_DEPTH_MAX: usize = 100;
 
-/// What is wrong with a schema's shape, in one pass with its own stack (as TS `schemaShapeProblem`): an `$async`
-/// key in any object, which makes Core's validator asynchronous, or nesting past `SCHEMA_DEPTH_MAX`.
+/// What is wrong with a schema's shape, in one pass with its own stack (as TS `schemaShapeProblem`): nesting past
+/// `SCHEMA_DEPTH_MAX` first, otherwise an `$async` key in any object, which makes Core's validator asynchronous.
 fn schema_shape_problem(schema: &Value) -> Option<String> {
     let mut pending = vec![(schema, 1usize)];
+    // The depth wins whatever the walk meets first, as in TypeScript: an `$async` key is noted and the walk goes on.
+    let mut has_async = false;
     while let Some((value, depth)) = pending.pop() {
         if !(value.is_object() || value.is_array()) {
             continue;
@@ -108,15 +110,15 @@ fn schema_shape_problem(schema: &Value) -> Option<String> {
             ));
         }
         match value {
-            Value::Object(map) if map.contains_key("$async") => {
-                return Some("inputSchema has no $async key".into());
+            Value::Object(map) => {
+                has_async |= map.contains_key("$async");
+                pending.extend(map.values().map(|child| (child, depth + 1)));
             }
-            Value::Object(map) => pending.extend(map.values().map(|child| (child, depth + 1))),
             Value::Array(list) => pending.extend(list.iter().map(|child| (child, depth + 1))),
             _ => {}
         }
     }
-    None
+    has_async.then(|| "inputSchema has no $async key".into())
 }
 
 fn tools<'a>(id: &str, value: &'a Value) -> Result<HashSet<&'a str>, String> {
