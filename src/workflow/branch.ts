@@ -223,7 +223,7 @@ export async function dropOrphanSeededBranches(ctx: Ctx, stored: (runId: string)
       let age = 0;
       try { age = Date.now() - statSync(join(seedNotes(ctx), name)).mtimeMs; } catch { /* gone meanwhile */ }
       if (age < SEED_NOTE_MAX_AGE_MS) continue;
-      console.error(`pacer: dropped run seed note ${name}: its repository has not been reachable for 7 days, so branch ${runBranchName(runId)} is left there`);
+      console.error(`pacer: dropped run seed note ${name}: the note is over 7 days old and its repository is not reachable now, so branch ${runBranchName(runId)} is left there`);
     }
     seedingDone(ctx, runId);
   }
