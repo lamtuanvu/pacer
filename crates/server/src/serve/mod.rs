@@ -7,9 +7,11 @@ pub mod app_pages;
 mod app_pages_tests;
 pub mod attachment_routes;
 pub mod auth;
+pub mod capture_routes;
 pub mod core_child;
-pub mod deprecation;
 pub mod discovery;
+#[cfg(feature = "test-seams")]
+mod discovery_link;
 #[cfg(test)]
 #[path = "tests/discovery.rs"]
 mod discovery_tests;
@@ -129,16 +131,19 @@ async fn forward_plugin_read(
     proxy::forward(Request::from_parts(parts, Body::from(bytes)), target, auth).await
 }
 
+/// Whether this service has a LAN radio loop: not under `PACER_DISCOVERY=off`. The loop opens
+/// nothing until the home's state says discovery is on; a home with no state file is on (ADR 0013),
+/// so test sandboxes set `PACER_DISCOVERY=off`.
+fn discovery_wanted(ctx: &Ctx) -> bool {
+    ctx.env.get("PACER_DISCOVERY").map(String::as_str) != Some("off")
+}
+
 async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Response {
-    let v2 = deprecation::is_v2_path(req.uri().path());
     let path = req.uri().path().to_owned();
     let core_off = state.core_off;
     let mut response = route_request(State(state), req).await;
     if core_off {
         response = core_off_answer(&path, response).await;
-    }
-    if v2 {
-        deprecation::mark(&mut response);
     }
     response
 }
@@ -146,9 +151,7 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
 /// Core-off: a response that stands for an unreachable core becomes the typed
 /// `unavailable` error naming the operation and the slice that will own it.
 async fn core_off_answer(path: &str, response: Response) -> Response {
-    let op = path
-        .strip_prefix("/v3/ops/")
-        .or_else(|| path.strip_prefix("/v2/ops/"));
+    let op = path.strip_prefix("/v3/ops/");
     if response
         .extensions()
         .get::<proxy::CoreUnavailable>()
@@ -261,6 +264,16 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         return attachment_routes::handle(req, &ctx).await;
     }
+    // Desktop capture images are answered here too; a task or scoped grant never reaches them.
+    if capture_routes::is_capture_path(req.uri().path()) {
+        if auth == auth::AuthKind::Task || state.scoped_work {
+            return native_error(CoreError::new(
+                Code::NotAllowed,
+                "desktop capture is not available to a scoped grant",
+            ));
+        }
+        return capture_routes::handle(req, &ctx).await;
+    }
     // The core remains authoritative for task grants and scoped work sessions.
     if !state.scoped_work
         && auth != auth::AuthKind::Task
@@ -351,25 +364,9 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             return reply;
         }
         if crate::native::client_ops::is_client_op(op.name) {
-            use crate::native::{client_control_sync::HttpBridge, client_ops};
             crate::native::msg_write_sync::trace(op.name, None);
-            let target = state.core.target().await;
-            if target.is_none() && client_ops::needs_core(op.name, &params) {
-                return proxy::unavailable(false);
-            }
-            let mut bridge = HttpBridge {
-                target: target.clone(),
-            };
-            let request_ctx = ctx.at_now();
-            return match client_ops::call(&request_ctx, op.name, params, &mut bridge).await {
+            return match crate::native::client_ops::call(&ctx.at_now(), op.name, params) {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
-                Err(error) if error.message == client_ops::FORWARD_TO_CORE => {
-                    let Some(target) = target else {
-                        return proxy::unavailable(false);
-                    };
-                    proxy::forward(Request::from_parts(parts, Body::from(bytes)), target, auth)
-                        .await
-                }
                 Err(error) => native_error(error),
             };
         }
@@ -540,11 +537,18 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         if crate::native::agent_apply_sync::uses_effects(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
-            let mut effects = crate::native::agent_apply_sync::HttpEffects {
-                target: state.core.target().await,
+            let result = match crate::native::agent_apply_sync::native_effects(&ctx, &params) {
+                Some(mut effects) => {
+                    crate::native::agent_apply_sync::call(&ctx, op.name, params, &mut effects).await
+                }
+                None => {
+                    let mut effects = crate::native::agent_apply_sync::HttpEffects {
+                        target: state.core.target().await,
+                    };
+                    crate::native::agent_apply_sync::call(&ctx, op.name, params, &mut effects).await
+                }
             };
-            let result = crate::native::agent_apply_sync::call(&ctx, op.name, params, &mut effects);
-            return match result.await {
+            return match result {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                 Err(error) => native_error(error),
             };
@@ -909,7 +913,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
     if !state.scoped_work
         && !state.forward_events
         && auth != auth::AuthKind::Task
-        && (path == "/v3/events" || path == "/v2/events")
+        && path == "/v3/events"
     {
         if req.method() != axum::http::Method::GET {
             return native_json(
@@ -917,7 +921,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 CoreError::new(Code::InvalidInput, "method not allowed").body(),
             );
         }
-        let protocol = if path == "/v3/events" { 3 } else { 2 };
         let last_event_id = header_value(req.headers(), "last-event-id");
         let since = req.uri().query().and_then(|query| {
             form_urlencoded::parse(query.as_bytes())
@@ -927,17 +930,10 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
             eprintln!("native http.events");
         }
-        return events_sse::stream(
-            ctx,
-            protocol,
-            last_event_id.as_deref(),
-            since.as_deref(),
-            250,
-        )
-        .await;
+        return events_sse::stream(ctx, last_event_id.as_deref(), since.as_deref(), 250).await;
     }
     match path {
-        "/v2/hello" | "/v3/hello"
+        "/v3/hello"
             if !state.scoped_work && !state.forward_hello && auth != auth::AuthKind::Task =>
         {
             if req.method() != axum::http::Method::GET {
@@ -946,15 +942,11 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                     CoreError::new(Code::InvalidInput, "method not allowed").body(),
                 );
             }
-            let version = if path == "/v2/hello" { 2 } else { 3 };
             if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
                 eprintln!("native http.hello");
             }
-            return meta_routes::hello_route(&state, req, auth, version).await;
+            return meta_routes::hello_route(&state, req, auth).await;
         }
-        // Only v3 is cached natively. TypeScript derives the v2 body from its
-        // v3 cache, so `/v2/snapshot` keeps the /v2 forward path rather than
-        // sharing (and mixing) one cache between the two shapes.
         "/v3/snapshot"
             if !state.scoped_work && !state.forward_snapshot && auth != auth::AuthKind::Task =>
         {
@@ -967,11 +959,11 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
                 eprintln!("native http.snapshot");
             }
-            return meta_routes::snapshot_route(&state, &ctx, 3).await;
+            return meta_routes::snapshot_route(&state, &ctx).await;
         }
         // A work-grant scoped serve refuses everything but ops in Core
         // (src/api/http.ts handleV2), so these native routes stand down.
-        "/v2/session/exchange" | "/v3/session/exchange"
+        "/v3/session/exchange"
             if !state.scoped_work
                 && !state.forward_session_exchange
                 && auth != auth::AuthKind::Task =>
@@ -989,6 +981,17 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         _ => {}
     }
+    // Protocol 2 was removed (S8.2): every method and path under /v2 is a 404 naming v3.
+    if path == "/v2" || path.starts_with("/v2/") {
+        let mut response = native_json(
+            StatusCode::NOT_FOUND,
+            serde_json::json!({"error":{"code":"unknown_op","message":"protocol 2 was removed; use /v3"}}),
+        );
+        response
+            .headers_mut()
+            .insert("x-pacer", axum::http::HeaderValue::from_static("1"));
+        return response;
+    }
     if let Some(response) = app_assets::route(&req) {
         return response;
     }
@@ -996,13 +999,26 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
     if let Some(route) = session_ws::route(&route_path) {
         return session_ws::upgrade(ctx, req, auth, route).await;
     }
-    // The front door answers every remaining path natively. The /v2
-    // compatibility family, the routes Core still owns (`still_core_route`),
+    // The front door answers every remaining path natively. The routes Core still owns (`still_core_route`),
     // Core-owned task/scoped grants and the documented PACER_FORWARD_OPS
     // escape hatches still reach Core. The escape-hatch decisions stay with
     // the native handlers above; this is only their final hop.
-    if path.starts_with("/v2/")
-        || still_core_route(path)
+    // `client.*` belongs to the person's own front door: a scoped grant is refused here, never forwarded.
+    if (auth == auth::AuthKind::Task || state.scoped_work) && path.starts_with("/v3/ops/client.") {
+        return native_error(CoreError::new(
+            Code::NotAllowed,
+            "client operations are not available to a scoped grant",
+        ));
+    }
+    if (auth == auth::AuthKind::Task || state.scoped_work)
+        && path.starts_with("/v3/ops/desktop.capture.")
+    {
+        return native_error(CoreError::new(
+            Code::NotAllowed,
+            "desktop capture is not available to a scoped grant",
+        ));
+    }
+    if still_core_route(path)
         || auth == auth::AuthKind::Task
         || state.scoped_work
         || forward_escape(&state, &req, path)
@@ -1050,24 +1066,19 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
 /// its requests keep the forwarding hop, so answering "not found" here would
 /// break them: operations the registry does not answer (not native, or named in
 /// PACER_FORWARD_OPS), the assistant stream, run artifacts
-/// (src/serve/artifact-routes.ts), desktop capture images
-/// (src/serve/desktop-capture.ts) and canvas layout reports
+/// (src/serve/artifact-routes.ts) and canvas layout reports
 /// (src/serve/canvas-report.ts). A prefix is enough: Core answers a path that
 /// matches none of its routes with the same `unknown_op` 404.
 fn still_core_route(path: &str) -> bool {
     is_assistant_stream(path)
         || path.starts_with("/v3/ops/")
         || path.starts_with("/v3/runs/")
-        || path.starts_with("/v3/desktop/capture/")
         || path.starts_with("/v3/canvas/report/")
 }
-/// `/v2/assistant/turns/<id>/stream` (and its /v3 spelling) reaches Core until
-/// B4 ports the in-memory turn stream. This mirrors the TS regex after its
-/// `/v3/` → `/v2/` rewrite: `[A-Za-z0-9_-]{1,128}` for the turn id.
+/// `/v3/assistant/turns/<id>/stream` reaches Core until B4 ports the in-memory
+/// turn stream: `[A-Za-z0-9_-]{1,128}` for the turn id.
 fn is_assistant_stream(path: &str) -> bool {
-    let rest = path
-        .strip_prefix("/v3/assistant/turns/")
-        .or_else(|| path.strip_prefix("/v2/assistant/turns/"));
+    let rest = path.strip_prefix("/v3/assistant/turns/");
     rest.is_some_and(|rest| {
         let Some((id, suffix)) = rest.split_once("/stream") else {
             return false;
@@ -1082,7 +1093,7 @@ fn is_assistant_stream(path: &str) -> bool {
 /// The `PACER_FORWARD_OPS=http.events` and `http.task_log_follow` escapes skip
 /// their native handlers above; keep their final hop to Core intact.
 fn forward_escape(state: &Listener, req: &Request<Body>, path: &str) -> bool {
-    if state.forward_events && (path == "/v3/events" || path == "/v2/events") {
+    if state.forward_events && path == "/v3/events" {
         return true;
     }
     if (state.forward_hello && path == "/v3/hello")
@@ -1092,7 +1103,7 @@ fn forward_escape(state: &Listener, req: &Request<Body>, path: &str) -> bool {
         return true;
     }
     state.forward_log_follow
-        && (path.starts_with("/v3/tasks/") || path.starts_with("/v2/tasks/"))
+        && path.starts_with("/v3/tasks/")
         && path.ends_with("/log")
         && req.uri().query().is_some_and(|query| {
             form_urlencoded::parse(query.as_bytes())
@@ -1112,7 +1123,6 @@ async fn refresh_after_mode(State(state): State<Arc<Listener>>, req: Request<Bod
     if post && response.status().is_success() {
         let build = meta_routes::snapshot_build(
             Arc::clone(&state.core),
-            3,
             Some(Arc::clone(&state.status_cache)),
         );
         let _ = state.snapshot.refresh_after_pending(build).await;
@@ -1209,6 +1219,26 @@ pub async fn run_serve(
     } else {
         None
     };
+    // An interrupted agent-connect transaction rolls back and expired undo snapshots go, before
+    // any request. Best effort: a busy lock means a connect is in flight and does the same.
+    // Only where Rust owns the agent ops (core off, or a seam build); until S4.5 the core-on
+    // service leaves the install state to the TypeScript core.
+    if crate::native::agent_apply_sync::native_allowed(core_off, cfg!(feature = "test-seams")) {
+        let ctx = ctx.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let registry = pacer_planners::registry();
+            if let Ok(engine) = pacer_agent_connect::ops::engine(&ctx, &registry)
+                && let Err(error) = engine.startup(ctx.now.floor() as i64)
+                && !error.message.contains("lock is busy")
+            {
+                eprintln!(
+                    "pacer: agent-connect startup recovery skipped: {}",
+                    error.message
+                );
+            }
+        })
+        .await;
+    }
     // The internal HTTP listener binds independently. Its desktop integration
     // still needs the actual public port, including explicit/ephemeral binds.
     env.insert("PACER_PORT".into(), port.to_string());
@@ -1283,11 +1313,30 @@ pub async fn run_serve(
     // and the snapshot read cache takes status from it rather than from Core.
     let status_cache = crate::native::status_runtime::status_cache(&status, &ctx);
     let beats = Arc::new(heartbeat::Heartbeat::new());
+    // Pair is handed to the plugins the core's registry holds, until the plugin owner is native.
+    if let Some(handler) = crate::native::pairing::installed(core_off, || {
+        crate::native::pairing::CorePairing::new(ctx.clone(), core.clone())
+    }) {
+        pacer_discovery_ops::handover::set_pairing_handler(Some(handler));
+    }
+    // The LAN radio is a loop on that scheduler.
+    let radio = discovery_wanted(&ctx).then(|| {
+        discovery::Radio::new(
+            ctx.clone(),
+            _version,
+            discovery::system_opener(),
+            tokio::runtime::Handle::current(),
+        )
+    });
     // The one scheduler for background loops (pacer-runtime): it takes run/runtime.lock, so a
     // second serve on this home runs none. Health shows in /health and service.status.
     let loops = loops::start(
         &ctx,
         core_off,
+        radio
+            .iter()
+            .map(|r| r.clone() as Arc<dyn pacer_runtime::Loop>)
+            .collect(),
         Some(status_loops::StatusParts {
             runtime: status.clone(),
             cache: status_cache.clone(),
@@ -1302,13 +1351,6 @@ pub async fn run_serve(
     } else {
         tokio::spawn(heartbeat::run(core.clone(), beats.clone()))
     };
-    let radio = discovery::Radio::spawn(
-        core.clone(),
-        discovery::RadioOptions {
-            poll: std::time::Duration::from_secs(5),
-            disabled: core_off || std::env::var("PACER_DISCOVERY").as_deref() == Ok("off"),
-        },
-    );
     let state = Arc::new(Listener {
         core,
         status,
@@ -1331,8 +1373,6 @@ pub async fn run_serve(
     let app = Router::new()
         .route("/v3/ops/mode.hold", any(refresh_after_mode))
         .route("/v3/ops/mode.release", any(refresh_after_mode))
-        .route("/v2/ops/mode.hold", any(refresh_after_mode))
-        .route("/v2/ops/mode.release", any(refresh_after_mode))
         .fallback(any(handle))
         .with_state(state.clone());
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -1365,7 +1405,10 @@ pub async fn run_serve(
     loops.shutdown().await;
     probe.abort();
     // Withdraw the advert with goodbye packets before the core stops.
-    radio.stop().await;
+    pacer_discovery_ops::handover::set_pairing_handler(None);
+    if let Some(radio) = &radio {
+        radio.stop().await;
+    }
     state.core.shutdown().await;
     if let Some(native_host) = native_host {
         native_host.shutdown().await;

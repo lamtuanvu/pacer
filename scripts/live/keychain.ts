@@ -1,10 +1,34 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { homeTag } from "../../src/identity/key-store";
-import { defaultRun } from "../../src/ctx";
-import type { RunFn } from "../../src/types";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Session } from "./core";
+import { refuseSystemSigningTool } from "../lib/local-signing";
+
+/** Runs one command with a deadline; the result of a command that times out is a nonzero code. */
+export type RunFn = (argv: string[], timeoutMs: number) => Promise<{ code: number; stdout: string; stderr: string }>;
+const defaultRun: RunFn = async (argv, timeoutMs) => {
+  refuseSystemSigningTool(argv); // tests must never reach the login keychain
+  const child = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: timeoutMs });
+  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  return { code, stdout, stderr };
+};
+
+/** The real path of `path`, resolving the nearest existing ancestor so the answer is the same before and after it is created. */
+function canonicalPath(path: string): string {
+  const abs = resolve(path);
+  if (existsSync(abs)) return realpathSync(abs);
+  const parent = dirname(abs);
+  return parent === abs ? abs : join(canonicalPath(parent), basename(abs));
+}
+
+/**
+ * The per-home suffix of the machine-wide secrets (Keychain accounts, install salt): same tag as the service's
+ * `homeTag` (crates/machine-ops/src/machine_identity.rs), so a sandbox never names the real home's items.
+ */
+function homeTag(ctx: { pacerHome: string }): string {
+  return createHash("sha256").update(`pacer-home/v1\0${canonicalPath(ctx.pacerHome)}`).digest("hex").slice(0, 16);
+}
 
 /**
  * A `security` stand-in that keeps generic passwords as files under `store`, so a sandbox never writes the login

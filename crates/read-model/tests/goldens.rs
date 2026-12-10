@@ -122,25 +122,21 @@ fn complete_typescript_snapshots_from_sqlite_and_old_release_homes() {
                 &|pid| pid == 0,
             )
             .unwrap();
-        let wire = result.wire(input["protocol"].as_u64().unwrap() as u8);
-        assert_eq!(
-            result.json(input["protocol"].as_u64().unwrap() as u8),
-            stringify(&wire)
-        );
+        let wire = result.wire();
+        assert_eq!(result.json(), stringify(&wire));
         assert_eq!(
             normalized(&wire, home),
             stringify(&case["expected"]),
-            "case group={}, now={}, protocol={}",
+            "case group={}, now={}",
             case["group"],
-            input["now"],
-            input["protocol"]
+            input["now"]
         );
     }
     // These stored cases complement the unchanged #570 golden, whose fixture driver
     // also compares each TS and Rust snapshot byte for byte before asserting it.
     // Count is owned by the real TS-owner export (EXPORT_RUST_READ_MODEL=1): the
-    // 11 original golden cases (groups 0-1) plus 14 session cases (S1-S7 at both
-    // protocols 2 and 3, groups 2-8), regenerated via `bun test
+    // protocol 3 golden cases (groups 0-8; the protocol 2 cases were dropped with /v2),
+    // regenerated via `bun test
     // test/read-model-parity.test.ts`. Never hand-patch this count; regenerate.
-    assert_eq!(array(&cases).len(), 25);
+    assert_eq!(array(&cases).len(), 13);
 }

@@ -199,9 +199,10 @@ async fn unloadable_strategies_are_invalid_input() {
     let error = project_strategy_get(&ctx, json!({"repo": "github.com/a/b"}))
         .await
         .unwrap_err();
-    assert_eq!(
-        error.message,
-        "repo must be an absolute path or a registered repo key"
+    assert!(
+        error.message.contains("top level must be a mapping"),
+        "{}",
+        error.message
     );
     fs::write(
         dir.path().join(FILE),

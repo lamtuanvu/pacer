@@ -74,8 +74,8 @@ fn service_snapshot(ctx: &Ctx) -> Option<Value> {
         return None;
     }
     let body: Value = serde_json::from_str(&response.body_mut().read_to_string().ok()?).ok()?;
-    // The line keeps the v2 view it has always shown (⚑ count without v3-only items).
-    let snapshot = pacer_server::v2_compat::snapshot(body.get("snapshot")?, None);
+    // The line keeps its own narrower attention view (⚑ count without run and discovery items).
+    let snapshot = super::view::line_view(body.get("snapshot")?);
     (fields(Some(&snapshot))["online"] == true).then_some(snapshot)
 }
 fn link_snapshot(ctx: &Ctx) -> Option<Value> {

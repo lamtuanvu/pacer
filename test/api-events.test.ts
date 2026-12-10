@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { apiSnapshot, eventsSince } from "../src/api/events";
+import { apiSnapshot, eventsSince, V3_CURSOR_BASE } from "../src/api/events";
 import { publish } from "../src/link/publish";
 import { appendOutbox } from "../src/link/store";
 import { fakeCtx } from "./helpers";
@@ -10,26 +10,26 @@ test("events after a seq, in order, with their envelope type and data", async ()
   const ctx = fakeCtx();
   await publish(ctx, [alert("a", ctx.now), alert("b", ctx.now)]);
   const all = eventsSince(ctx, 0);
-  expect(all.events.map((e) => [e.type, (e.data as { key: string }).key])).toEqual([["alert", "a"], ["alert", "b"]]);
+  expect(all.events.map((e) => [e.type, (e.data as { key: string }).key])).toEqual([["notify", `a:${ctx.now}`], ["notify", `b:${ctx.now}`]]);
   expect(all.reset).toBe(false);
   const later = eventsSince(ctx, all.events[0].seq);
-  expect(later.events.map((e) => (e.data as { key: string }).key)).toEqual(["b"]);
+  expect(later.events.map((e) => (e.data as { key: string }).key)).toEqual([`b:${ctx.now}`]);
   expect(later.last).toBe(all.last);
 });
 
 test("a since older than the retained outbox yields reset", () => {
   const ctx = fakeCtx();
   appendOutbox(ctx, [{ seq: 50, envelope: alert("x", ctx.now) }, { seq: 51, envelope: alert("y", ctx.now) }]);
-  const r = eventsSince(ctx, 10);
+  const r = eventsSince(ctx, V3_CURSOR_BASE + 10);
   expect(r.reset).toBe(true);
-  expect(r.events[0]).toMatchObject({ type: "reset", seq: 49 });
-  expect(r.events.slice(1).map((e) => e.seq)).toEqual([50, 51]);
+  expect(r.events[0]).toMatchObject({ type: "reset", seq: V3_CURSOR_BASE + 49 });
+  expect(r.events.slice(1).map((e) => e.seq)).toEqual([V3_CURSOR_BASE + 50, V3_CURSOR_BASE + 51]);
 });
 
 test("the snapshot carries the protocol version and its seq", async () => {
   const ctx = fakeCtx();
   await publish(ctx, [alert("a", ctx.now)]);
-  expect(await apiSnapshot(ctx)).toMatchObject({ protocol: "3.0.0", seq: eventsSince(ctx, 0, 3).last });
+  expect(await apiSnapshot(ctx)).toMatchObject({ protocol: "3.0.0", seq: eventsSince(ctx, 0).last });
 });
 
 test("events retain publication time and map internal entities", async () => {
@@ -71,9 +71,9 @@ test("task events keep the diagnostics link so a client upsert does not forget t
  expect((await import("../src/link/store")).readOutboxSince(ctx,0)[0]?.envelope.data).toMatchObject({diagnosticCheck:"CLI codex",diagnosticRecheck:recheck});
 });
 
-test("hello advertises additive 2.1 events for clients that skip unknown event types",async()=>{
- const {v2Hello:helloBody}=await import("../src/api/v2-compat");
- expect(helloBody()).toMatchObject({protocol:"2.8.0",events:expect.arrayContaining(["budget","task","mode","alert","config","reset","executor","account","host","repo","counts"])});
+test("hello advertises the event types a client resumes on",async()=>{
+ const {helloBody}=await import("../src/api/protocol");
+ expect(helloBody()).toMatchObject({protocol:"3.0.0",events:expect.arrayContaining(["task","planner","config","reset","executor","account","host","repo","counts"])});
 });
 
 async function queuedTaskWithRemovedExecutor() {
@@ -115,9 +115,9 @@ test("task events expose clean derived titles and complete explicit titles, incl
  expect(eventsSince(ctx,0).events[0]?.data).toMatchObject({title:"Fix queue",fullTitle:"Fix queue"});
  const record=updateTask(ctx,t.id,t=>{t.title="Queue fix (keep src/core/tasks.ts and `bun run test`). Verify all workers " + "without clipping ".repeat(10);});
  await publish(ctx,[{type:"task",data:taskData(record)}]);
- expect(eventsSince(ctx,1).events[0]?.data).toMatchObject({fullTitle:record.title!.trim()});
+ expect(eventsSince(ctx,V3_CURSOR_BASE+1).events[0]?.data).toMatchObject({fullTitle:record.title!.trim()});
  appendOutbox(ctx,[{seq:3,envelope:{type:"task",data:{...taskData(t),id:"deleted",title:undefined}}}]);
- expect(eventsSince(ctx,2).events[0]?.data).toMatchObject({title:"Fix queue",fullTitle:"Fix queue"});
+ expect(eventsSince(ctx,V3_CURSOR_BASE+2).events[0]?.data).toMatchObject({title:"Fix queue",fullTitle:"Fix queue"});
 });
 
 test("empty and non-task replay skip task enrichment while advancing filtered cursors", async () => {
@@ -126,12 +126,11 @@ test("empty and non-task replay skip task enrichment while advancing filtered cu
   const ctx = fakeCtx();
   const enrich = spyOn(tasks, "apiTasks");
   try {
-    expect(eventsSince(ctx, 0, 2).events).toEqual([]);
+    expect(eventsSince(ctx, 0).events).toEqual([]);
     appendOutbox(ctx, [{ seq: 1, envelope: alert("non-task", ctx.now) },
       { seq: 2, envelope: { type: "config", data: { area: "discovery", at: ctx.now } } }]);
-    expect(eventsSince(ctx, 0, 2).events).toHaveLength(1);
-    expect(eventsSince(ctx, 1, 2)).toMatchObject({ events: [], last: 2 });
-    expect(eventsSince(ctx, 0, 3).events).toHaveLength(2);
+    expect(eventsSince(ctx, 0).events).toHaveLength(2);
+    expect(eventsSince(ctx, V3_CURSOR_BASE + 1)).toMatchObject({ last: V3_CURSOR_BASE + 2 });
     expect(enrich).not.toHaveBeenCalled();
   } finally { enrich.mockRestore(); }
 });

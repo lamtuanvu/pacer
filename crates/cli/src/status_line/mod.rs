@@ -4,6 +4,7 @@ mod format;
 mod runtime;
 mod selectors;
 mod usage;
+mod view;
 mod words;
 use agents::agent_info;
 pub use fields::fields;

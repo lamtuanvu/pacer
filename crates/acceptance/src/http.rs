@@ -12,6 +12,8 @@ pub struct HttpReply {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: String,
+    /// The body exactly as received.
+    pub bytes: Vec<u8>,
 }
 
 impl HttpReply {
@@ -28,21 +30,26 @@ impl HttpReply {
     }
 }
 
-fn request_bytes(method: &str, path: &str, port: u16, token: &str, body: Option<&str>) -> Vec<u8> {
+fn request_bytes(
+    (method, path, port, token): (&str, &str, u16, &str),
+    extra: &[(&str, &str)],
+    body: Option<&[u8]>,
+) -> Vec<u8> {
     let mut head = format!(
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\nAccept: */*\r\n"
     );
+    for (name, value) in extra {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
     if let Some(body) = body {
-        head.push_str(&format!(
-            "Content-Type: application/json\r\nContent-Length: {}\r\n",
-            body.len()
-        ));
+        head.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     head.push_str("\r\n");
+    let mut out = head.into_bytes();
     if let Some(body) = body {
-        head.push_str(body);
+        out.extend_from_slice(body);
     }
-    head.into_bytes()
+    out
 }
 
 fn read_head(reader: &mut BufReader<TcpStream>) -> (u16, Vec<(String, String)>) {
@@ -88,9 +95,20 @@ pub(crate) fn send(
     token: &str,
     body: Option<&str>,
 ) -> HttpReply {
-    let mut stream = connect(port, Duration::from_secs(30));
+    let json = [("Content-Type", "application/json")];
+    let extra: &[(&str, &str)] = if body.is_some() { &json } else { &[] };
+    send_with((method, path, port, token), extra, body.map(str::as_bytes))
+}
+
+/// One request with extra headers and a binary body.
+pub(crate) fn send_with(
+    target: (&str, &str, u16, &str),
+    extra: &[(&str, &str)],
+    body: Option<&[u8]>,
+) -> HttpReply {
+    let mut stream = connect(target.2, Duration::from_secs(30));
     stream
-        .write_all(&request_bytes(method, path, port, token, body))
+        .write_all(&request_bytes(target, extra, body))
         .unwrap_or_else(|error| panic!("cannot send the request: {error}"));
     let mut reader = BufReader::new(stream);
     let (status, headers) = read_head(&mut reader);
@@ -106,6 +124,7 @@ pub(crate) fn send(
         status,
         headers,
         body: String::from_utf8_lossy(&raw).into_owned(),
+        bytes: raw,
     }
 }
 
@@ -147,7 +166,7 @@ impl SseReader {
     pub(crate) fn open(port: u16, token: &str, path: &str) -> Self {
         let mut stream = connect(port, Duration::from_secs(5));
         stream
-            .write_all(&request_bytes("GET", path, port, token, None))
+            .write_all(&request_bytes(("GET", path, port, token), &[], None))
             .unwrap_or_else(|error| panic!("cannot open the event stream: {error}"));
         let mut reader = BufReader::new(stream);
         let (status, headers) = read_head(&mut reader);

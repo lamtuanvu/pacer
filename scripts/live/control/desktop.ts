@@ -1,4 +1,4 @@
-import { captureMetadataSchema } from "../../../src/desktop/capture-contract";
+import { captureMetadataSchema } from "../../lib/capture-contract";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";

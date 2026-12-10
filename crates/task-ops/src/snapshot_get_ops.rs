@@ -218,7 +218,7 @@ pub async fn snapshot_get(ctx: &Ctx, params: Value, parts: Value) -> Result<Valu
         .map_err(|_| CoreError::new(Code::Internal, "read model lock poisoned"))?
         .snapshot(ctx, input, local_zone(ctx), &alive)
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
-    Ok(result.wire(3))
+    Ok(result.wire())
 }
 
 #[cfg(test)]

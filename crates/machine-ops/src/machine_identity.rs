@@ -26,8 +26,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod audit;
 mod rotate;
+mod sign;
+pub use audit::{AUDIT_MAX_BYTES, AUDIT_REFUSALS_PER_MINUTE, audit_path};
 pub use rotate::rotate;
+pub use sign::{
+    SIG_DOMAIN, Signed, current_transport_key, sign, signed_message, transport_key_payload,
+    verify_from,
+};
 
 type Meta = Map<String, Value>;
 
@@ -708,6 +715,15 @@ fn view(identity: &Identity) -> Value {
     Value::Object(out)
 }
 
+/// The machine name when an identity exists, without creating one (`cachedIdentity ?? readMeta`).
+pub fn cached_name(ctx: &Ctx) -> Option<String> {
+    read_meta(ctx)
+        .ok()??
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
 pub fn machine_get(ctx: &Ctx, env: &Env<'_>) -> Result<Value, CoreError> {
     Ok(view(&ensure(ctx, env)?))
 }
@@ -762,5 +778,7 @@ pub fn machine_set(
     machine_get(ctx, env)
 }
 
+#[cfg(test)]
+mod sign_tests;
 #[cfg(test)]
 mod tests;

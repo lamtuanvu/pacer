@@ -2,9 +2,9 @@
 import { createHash } from "node:crypto";
 import { verifyDesktopExecutable } from "../release/desktop";
 import { join } from "node:path";
-import type { NativeProcess } from "../../src/update/desktop/native-os";
-import { sameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
-import { FIXTURE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
+import type { NativeProcess } from "../lib/native-os";
+import { sameProcess, type ProcessIdentity } from "../lib/process-identity";
+import { FIXTURE_IDENTIFIERS } from "../lib/desktop-identifiers";
 export interface PairedAdoptionInput {
   appPath: string; ownerUid: number; arch: "aarch64" | "x86_64";
   branch: "managed" | "original"; service: ProcessIdentity; metadata: unknown;
