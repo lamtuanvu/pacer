@@ -1,7 +1,7 @@
 //! P5c/P5d status ops that compose from usage-broker injections. Project policy reads
-//! `project-strategies.json` and the repository registry; the classifier (`goal`), remote
-//! eligibility (any runner on a host, until #889) and inputs only TypeScript reads stay
-//! forwarded.
+//! `project-strategies.json` and the repository registry; ranking, the rules classifier
+//! (`goal`), the planner tier fallback (`difficulty`) and the host and driver exclusions run in
+//! `pacer-routing`. Inputs only TypeScript reads stay forwarded.
 #![allow(clippy::result_large_err)]
 use pacer_config::strategy::load_strategy;
 use pacer_config_ops::strategy_load::native_load;
@@ -9,13 +9,20 @@ use pacer_dispatch_ops::policy::{
     agent_sessions_may_hold_slots, policy_error, policy_needs_core, policy_repo, repo_needs_core,
     require_policy_identity,
 };
-use pacer_engine::{balance::balance_by_load, usage_broker};
+use pacer_engine::usage_broker;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
 };
-use pacer_lifecycle::{project_selection, read_project_strategies};
+use pacer_lifecycle::read_project_strategies;
 use pacer_read_model::retry;
+use pacer_routing::{
+    capacity::SlotUse,
+    classify::{Adapters, Config as ClassifierConfig, classify_task_kind},
+    project::project_selection,
+    route::{RouteRequest, route},
+    support::{LocalHost, mark_unsupported},
+};
 use pacer_store::{TaskFilter, TaskStore};
 use serde_json::{Map, Value, json};
 
@@ -48,13 +55,6 @@ pub fn needs_usage_broker(op: &str) -> bool {
     )
 }
 
-/// TypeScript's remote eligibility (`remoteExclusion`) applies to runners on a host.
-fn has_host_runner(strategy: &Value) -> bool {
-    strategy["runners"]
-        .as_object()
-        .is_some_and(|runners| runners.values().any(|r| r["host"].is_string()))
-}
-
 /// The active strategy when Rust and Bun load the same file alike. Rust resolves an absolute
 /// or dotted active name to another file than Node's `path.join`, so `load_strategy` alone
 /// may read a strategy without TypeScript's host runners.
@@ -62,34 +62,24 @@ fn native_strategy(ctx: &Ctx) -> Option<Value> {
     native_load(&ctx.pacer_home).and_then(Result::ok)
 }
 
-/// `task.retry_options` forwards for a strategy Rust does not load as Bun does, any runner on a
-/// host (remote eligibility) and a project policy only TypeScript reads.
+/// `task.retry_options` forwards for a strategy Rust does not load as Bun does and a project
+/// policy only TypeScript reads.
 pub fn task_retry_options_stays_forwarded(ctx: &Ctx) -> bool {
-    native_strategy(ctx).is_none_or(|strategy| has_host_runner(&strategy)) || policy_needs_core(ctx)
+    native_strategy(ctx).is_none() || policy_needs_core(ctx)
 }
 
-/// `routing.route` forwards for a `goal` (the classifier), a `difficulty` (planner tier fallback), a strategy Rust does not load as Bun
-/// does, any runner on a host (remote eligibility), a relative `repo` that names no registered
-/// repository (Core's working directory), a policy or registry only TypeScript reads, and a
-/// least-loaded balance that live agent sessions may affect.
+/// `routing.route` forwards for a strategy Rust does not load as Bun does, a relative `repo`
+/// that names no registered repository (Core's working directory), a policy or registry only
+/// TypeScript reads, and a least-loaded balance that live agent sessions may affect.
 pub fn routing_route_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
-    let text = |key: &str| {
-        params
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-    };
-    // The classifier and the planner tier fallback (`difficulty`) run in TypeScript.
-    if text("goal").is_some() || params.get("difficulty").is_some() {
-        return true;
-    }
+    let repo = params
+        .get("repo")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
     let Some(strategy) = native_strategy(ctx) else {
         return true;
     };
-    if has_host_runner(&strategy) {
-        return true;
-    }
-    if text("repo").is_some_and(|repo| repo_needs_core(ctx, repo, true)) {
+    if repo.is_some_and(|repo| repo_needs_core(ctx, repo, true)) {
         return true;
     }
     strategy["pacing"]["balance"] == "least-loaded" && agent_sessions_may_hold_slots(ctx)
@@ -173,27 +163,37 @@ fn parts_strategy(ctx: &Ctx, parts: &Value) -> Result<Value, CoreError> {
     }
 }
 
-/// `{kind: z.enum(KINDS).optional(), goal, repo: z.string().min(1).optional()}`: unknown keys
-/// are stripped, and every issue is reported in schema order.
-fn parse_route_params(params: &Value) -> Result<(Value, Option<String>), CoreError> {
+/// The parsed `routing.route` params.
+struct RouteParams {
+    kind: Option<String>,
+    goal: Option<String>,
+    repo: Option<String>,
+    difficulty: Option<String>,
+}
+
+/// `{kind: z.enum(KINDS).optional(), goal, repo: z.string().min(1).optional(), difficulty:
+/// z.enum(["simple","standard","complex"]).optional()}`: unknown keys are stripped, and every
+/// issue is reported in schema order.
+fn parse_route_params(params: &Value) -> Result<RouteParams, CoreError> {
     let empty = Map::new();
     let map = match params {
         Value::Null => &empty,
         other => object(other)?,
     };
     let mut issues = Vec::new();
-    let kind = match map.get("kind") {
-        None => Value::Null,
-        Some(Value::String(kind)) if TASK_KINDS.contains(&kind.as_str()) => json!(kind),
+    let mut choice = |key: &str, options: &[&str]| match map.get(key) {
+        None => None,
+        Some(Value::String(value)) if options.contains(&value.as_str()) => Some(value.clone()),
         Some(_) => {
-            let kinds: Vec<_> = TASK_KINDS.iter().map(|k| format!("\"{k}\"")).collect();
+            let list: Vec<_> = options.iter().map(|k| format!("\"{k}\"")).collect();
             issues.push(format!(
-                "kind: Invalid option: expected one of {}",
-                kinds.join("|")
+                "{key}: Invalid option: expected one of {}",
+                list.join("|")
             ));
-            Value::Null
+            None
         }
     };
+    let kind = choice("kind", TASK_KINDS);
     let mut text = |key: &str| match map.get(key) {
         None => None,
         Some(Value::String(value)) if value.is_empty() => {
@@ -211,28 +211,55 @@ fn parse_route_params(params: &Value) -> Result<(Value, Option<String>), CoreErr
             None
         }
     };
-    text("goal");
+    let goal = text("goal");
     let repo = text("repo");
+    let difficulty = {
+        let mut choice = |key: &str, options: &[&str]| match map.get(key) {
+            None => None,
+            Some(Value::String(value)) if options.contains(&value.as_str()) => Some(value.clone()),
+            Some(_) => {
+                let list: Vec<_> = options.iter().map(|k| format!("\"{k}\"")).collect();
+                issues.push(format!(
+                    "{key}: Invalid option: expected one of {}",
+                    list.join("|")
+                ));
+                None
+            }
+        };
+        choice("difficulty", &["simple", "standard", "complex"])
+    };
     if !issues.is_empty() {
         return Err(invalid(issues.join("; ")));
     }
-    Ok((kind, repo))
+    Ok(RouteParams {
+        kind,
+        goal,
+        repo,
+        difficulty,
+    })
 }
 
 fn internal(error: impl ToString) -> CoreError {
     CoreError::new(Code::Internal, error.to_string())
 }
 
-/// `routing.route` without a `goal`: project policy for `repo`, and `balanceByLoad` over the
-/// slot-holding tasks when `pacing.balance` is least-loaded. Policy refusals precede the
-/// status read, as in TypeScript, and rows and runners stay in one strategy: the snapshot
-/// the parts were computed against wins over a reload (see `parts_strategy`).
+/// `routing.route`: project policy for `repo` (FIX3 lists what it leaves out), the rules
+/// classifier for a `goal` (FIX5), the planner tier fallback for `difficulty`, host and driver
+/// exclusions, and `balanceByLoad` over the slot-holding tasks when `pacing.balance` is
+/// least-loaded. Policy refusals precede the status read, as in TypeScript, and rows and
+/// runners stay in one strategy: the snapshot the parts were computed against wins over a
+/// reload (see `parts_strategy`).
 pub async fn routing_route(
     ctx: &Ctx,
     params: Value,
     parts: OpFuture<'_>,
 ) -> Result<Value, CoreError> {
-    let (kind, repo) = parse_route_params(&params)?;
+    let RouteParams {
+        mut kind,
+        goal,
+        repo,
+        difficulty,
+    } = parse_route_params(&params)?;
     // Policy refusals still precede the status read, as in TypeScript.
     let policy = match &repo {
         None => None,
@@ -246,36 +273,42 @@ pub async fn routing_route(
         }
     };
     let parts = parts.await?;
-    // Rows and runners stay in one strategy: the snapshot the parts were
-    // computed against wins over a reload (see `parts_strategy`).
     let strategy = parts_strategy(ctx, &parts)?;
+    if let (None, Some(goal)) = (&kind, &goal) {
+        let state = json!({"goal": goal, "planner_kind": null});
+        kind = classify_task_kind(
+            ctx,
+            &ClassifierConfig::from_strategy(&strategy),
+            &Adapters::new(),
+            &state,
+            None,
+            false,
+        )
+        .map(|(kind, _)| kind);
+    }
     let selection = policy
         .as_ref()
         .and_then(|(key, projects)| project_selection(&strategy, key, projects));
-    let mut route = usage_broker::routing_route(&strategy, &parts, &kind, selection.as_ref());
-    if strategy["pacing"]["balance"] == "least-loaded" {
+    let slots = if strategy["pacing"]["balance"] == "least-loaded" {
         let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
         let filter = TaskFilter {
             states: Some(SLOT_STATES),
             ..TaskFilter::default()
         };
-        let tasks = store.list(&filter).map_err(internal)?;
-        let statuses: Map<String, Value> = parts["providers"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|p| Some((p["id"].as_str()?.to_owned(), p.clone())))
-            .collect();
-        let ranked = route["ranked"].as_array().cloned().unwrap_or_default();
-        route["ranked"] = json!(balance_by_load(
-            &ranked,
-            &strategy,
-            &pacer_lifecycle::slot_use(&tasks),
-            &Value::Object(statuses),
-            |id| pacer_lifecycle::slot_limit(&strategy, id).executor,
-        ));
-    }
-    Ok(route)
+        SlotUse::from_tasks(&store.list(&filter).map_err(internal)?)
+    } else {
+        SlotUse::default()
+    };
+    let providers = parts["providers"].as_array().cloned().unwrap_or_default();
+    Ok(route(&RouteRequest {
+        strategy: &strategy,
+        providers: &providers,
+        kind: kind.as_deref(),
+        selection: selection.as_ref(),
+        difficulty: difficulty.as_deref(),
+        slots: &slots,
+        hosts: &LocalHost,
+    }))
 }
 
 pub fn task_retry_options_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
@@ -341,7 +374,12 @@ pub async fn task_retry_options(
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
     let task = retry::retry_task(&mut store, id).map_err(read_model_error)?;
     let selection = retry_selection(ctx, &task)?;
-    let parts = parts.await?;
+    let mut parts = parts.await?;
+    if let Ok(strategy) = parts_strategy(ctx, &parts)
+        && let Some(providers) = parts["providers"].as_array_mut()
+    {
+        mark_unsupported(&strategy, providers, &LocalHost);
+    }
     retry::retry_options(ctx, &mut store, &task, &parts, selection.as_ref())
         .map_err(read_model_error)
 }
@@ -365,7 +403,7 @@ fn retry_selection(ctx: &Ctx, task: &Value) -> Result<Option<Value>, CoreError> 
     };
     require_policy_identity(&repo, &projects)?;
     let key = repo["key"].as_str().unwrap_or_default();
-    Ok(project_selection(&strategy, key, &projects))
+    Ok(project_selection(&strategy, key, &projects).map(|s| s.to_json()))
 }
 
 /// Native registry entries for status operations using injected broker data.
@@ -448,6 +486,43 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn route_classifies_goals_excludes_hosts_and_reports_difficulty_issues() {
+        let strategy = format!("{LOCAL_HOSTED}");
+        let (_dir, ctx) = route_ctx(&strategy);
+        let row = |id: &str, account: &str| {
+            json!({"id": id, "account": account, "usage": "quota", "windows": [], "binding": null,
+                "verdict": "AHEAD", "installed": true, "stale": false,
+                "eligibility": {"state": "eligible", "reasons": [], "evaluatedAt": 1, "validUntil": null,
+                    "evidenceAgeS": null, "availability": "ready", "budget": "permitted", "spendingRisk": "unknown"}})
+        };
+        let parts = || -> OpFuture<'static> {
+            let parts = json!({"providers": [row("claude-code", "claude"), row("codex", "codex"),
+                row("codex@devbox", "codex")]});
+            Box::pin(async move { Ok(parts) })
+        };
+        let route = routing_route(&ctx, json!({"goal": "fix the flaky parser"}), parts())
+            .await
+            .unwrap();
+        assert_eq!(route["kind"], "debug");
+        let route = routing_route(&ctx, json!({"goal": "ponder"}), parts())
+            .await
+            .unwrap();
+        assert_eq!(route["kind"], Value::Null);
+        let excluded = route["excluded"].as_array().unwrap();
+        let remote = excluded.iter().find(|e| e["id"] == "codex@devbox").unwrap();
+        assert_eq!(remote["reason"], "remote hosts not available");
+        let error = routing_route(&ctx, json!({"difficulty": "hard"}), parts())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.message,
+            "difficulty: Invalid option: expected one of \"simple\"|\"standard\"|\"complex\""
+        );
+    }
+
+    const LOCAL_HOSTED: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nhosts:\n  devbox: {ssh: devbox, repos: {}}\nrunners:\n  claude-code: {}\n  codex: {}\n  codex@devbox: {}\n";
+
     #[test]
     fn retry_id_errors_match_the_zod_schema() {
         let message = |params: Value| parse_retry_id(&params).unwrap_err().message;
@@ -477,7 +552,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retry_options_forward_for_policy_remote_or_unloadable_strategy() {
+    async fn retry_options_forward_for_policy_or_unloadable_strategy() {
         let dir = tempdir().unwrap();
         let pacer_home = dir.path().join(".pacer");
         std::fs::create_dir_all(&pacer_home).unwrap();
@@ -501,7 +576,8 @@ mod tests {
         let remote = format!("{accounts}  codex@devbox: {{}}\n");
         std::fs::write(pacer_home.join("strategy.yaml"), remote).unwrap();
         assert!(load_strategy(&pacer_home).is_ok());
-        assert!(task_retry_options_stays_forwarded(&ctx));
+        // A host runner is excluded natively ("remote hosts not available").
+        assert!(!task_retry_options_stays_forwarded(&ctx));
         let missing = task_retry_options(&ctx, json!({"id": "t-20990101-000000-abcd"}), {
             Box::pin(async { Ok(json!({})) })
         })
@@ -549,11 +625,11 @@ mod tests {
     const LOCAL: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  claude-code: {}\n  codex: {}\n";
 
     #[test]
-    fn routing_route_forwards_goals_relative_repos_and_host_runners() {
+    fn routing_route_forwards_relative_repos_only_and_answers_goals_hosts_and_difficulty() {
         let (_dir, ctx) = route_ctx(LOCAL);
-        assert!(routing_route_stays_forwarded(
+        assert!(!routing_route_stays_forwarded(
             &ctx,
-            &json!({"goal": "add tests"})
+            &json!({"goal": "add tests", "difficulty": "complex"})
         ));
         assert!(routing_route_stays_forwarded(
             &ctx,
@@ -589,7 +665,7 @@ mod tests {
         let remote = format!("{LOCAL}  codex@devbox: {{}}\n{hosts}");
         std::fs::write(ctx.pacer_home.join("strategy.yaml"), remote).unwrap();
         assert!(load_strategy(&ctx.pacer_home).is_ok());
-        assert!(routing_route_stays_forwarded(&ctx, &json!({})));
+        assert!(!routing_route_stays_forwarded(&ctx, &json!({})));
     }
 
     #[test]

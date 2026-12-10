@@ -2409,6 +2409,7 @@ dependencies = [
  "pacer-lifecycle",
  "pacer-read-model",
  "pacer-repos",
+ "pacer-routing",
  "pacer-session-ops",
  "pacer-sessions",
  "pacer-store",
