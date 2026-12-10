@@ -157,7 +157,11 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
                     .unwrap_or_default();
                 let limit = last["limitHit"] == true;
                 let report = if limit {
-                    format!("every executor tried hit a limit ({})", tried.join(", "))
+                    let base = format!("every executor tried hit a limit ({})", tried.join(", "));
+                    match last["limitReport"].as_str().filter(|r| !r.is_empty()) {
+                        Some(report) => format!("{base}\n\n{report}"),
+                        None => base,
+                    }
                 } else {
                     format!(
                         "executor not working: {}",

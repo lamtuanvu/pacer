@@ -2,10 +2,10 @@
 //! itself, its routing and its reservation are `pacer_runner::drain`; this file is the host it
 //! asks for configuration, status and local guards.
 //!
-//! Registered only with the core off (the TypeScript worker drains while the core runs) and only
-//! where an attempt launcher exists. The production launcher is the attempt runner (S1.9b); a
-//! `test-seams` build launches through [`SeamLauncher`], which records the launch and starts
-//! nothing, so the drain can be exercised black-box.
+//! Registered only in `test-seams` builds with the core off (the TypeScript worker drains while
+//! the core runs), until S1.10 lands recovery, stop and answer. A `test-seams` build launches
+//! through [`SeamLauncher`], which records the launch and starts nothing, unless the home has
+//! `.test-launch-real`, which selects the attempt runner (S1.9b).
 use super::status_loops::StatusParts;
 use pacer_config::strategy::load_strategy;
 use pacer_foundation::{Ctx, api::CoreError, lock::LockOptions};
@@ -69,7 +69,6 @@ impl DrainHost for ServeHost {
         pacer_dispatch_ops::guards::executor_guard(ctx, strategy, id).map(str::to_owned)
     }
     fn machine_signals(&self) -> Signals {
-        #[cfg(feature = "test-seams")]
         if let Some(signals) = seam_signals(&self.parts.ctx) {
             return signals;
         }
@@ -83,7 +82,6 @@ impl DrainHost for ServeHost {
 /// A `test-seams` build reads `<pacer home>/.test-machine.json` on every call:
 /// `{"pressure": 1|2|4, "load_per_core": 3.5}`, either key optional. The harness writes it, so
 /// a running service sees the machine become busy and idle again.
-#[cfg(feature = "test-seams")]
 fn seam_signals(ctx: &Ctx) -> Option<Signals> {
     use pacer_routing::machine::Pressure;
     let text = std::fs::read_to_string(ctx.pacer_home.join(".test-machine.json")).ok()?;
@@ -97,10 +95,8 @@ fn seam_signals(ctx: &Ctx) -> Option<Signals> {
 /// The `test-seams` launcher: appends `{id, executor, lease, dir}` to
 /// `<pacer home>/.test-launches.jsonl` and starts nothing. `PACER_TEST_LAUNCH=fail` makes it
 /// refuse, so the requeue path can be seen.
-#[cfg(feature = "test-seams")]
 pub(super) struct SeamLauncher;
 
-#[cfg(feature = "test-seams")]
 impl Launcher for SeamLauncher {
     fn launch(
         &self,
@@ -129,11 +125,11 @@ impl Launcher for SeamLauncher {
     }
 }
 
-/// The production launcher: the attempt runner over this service's own executable. A
-/// `test-seams` build with `<pacer home>/.test-launch-record` present records launches instead.
+/// A `test-seams` build records launches (`SeamLauncher`) unless `<pacer home>/.test-launch-real`
+/// exists, which selects the attempt runner over this service's own executable. The default
+/// fails closed: a scenario that forgets the marker never starts an agent.
 pub(super) fn launcher_for(ctx: &Ctx, host: Arc<dyn DrainHost>) -> Arc<dyn Launcher> {
-    #[cfg(feature = "test-seams")]
-    if ctx.pacer_home.join(".test-launch-record").exists() {
+    if !ctx.pacer_home.join(".test-launch-real").exists() {
         return Arc::new(SeamLauncher);
     }
     let exe = std::env::current_exe().unwrap_or_else(|_| "pacer".into());

@@ -34,6 +34,8 @@ mod log_sse_tests;
 // The production launcher is the attempt runner (S1.9b); until it joins, only a `test-seams`
 // build registers the loop.
 #[cfg_attr(not(feature = "test-seams"), allow(dead_code))]
+// The drain runs only in test-seams builds until S1.10 lands recovery, stop and answer (R45).
+#[cfg(feature = "test-seams")]
 mod drain_loop;
 mod loops;
 pub(crate) mod meta_routes;
@@ -1389,6 +1391,7 @@ pub async fn run_serve(
         .iter()
         .map(|r| r.clone() as Arc<dyn pacer_runtime::Loop>)
         .collect();
+    #[cfg(feature = "test-seams")]
     if core_off {
         let launch_ctx = ctx.clone();
         service_loops.push(Arc::new(drain_loop::DrainLoop::new(

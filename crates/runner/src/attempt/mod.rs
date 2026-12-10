@@ -40,41 +40,52 @@ impl AttemptRunner {
         host: Arc<dyn DrainHost>,
         login: LoginEnv,
     ) -> Self {
-        Self {
-            inner: Arc::new(Inner {
-                home,
-                cfg,
-                host,
-                login,
-                reaper: Reaper::default(),
-            }),
-        }
+        let inner = Arc::new(Inner {
+            home,
+            cfg,
+            host,
+            login,
+            reaper: Reaper::default(),
+        });
+        // Wrappers are our children: reap them so they never linger as zombies.
+        let weak = Arc::downgrade(&inner);
+        let _ = std::thread::Builder::new()
+            .name("attempt-reaper".into())
+            .spawn(move || {
+                while let Some(inner) = weak.upgrade() {
+                    let _ = inner.reaper.poll();
+                    drop(inner);
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+            });
+        Self { inner }
     }
 }
 
 impl Launcher for AttemptRunner {
     fn launch(&self, ctx: &Ctx, task: &Value, lease: &str) -> Result<Option<u32>, LaunchError> {
+        // The launched lease belongs to this process from before the agent exists (N6).
+        let held = WorkLease::resume(&self.inner.home, lease);
+        held.claim()
+            .map_err(|e| LaunchError(format!("claiming the work lease failed: {e:?}")))?;
         match prepare::prepare(&self.inner, ctx, task) {
             Ok(ready) => {
-                // The launched lease belongs to this process until the attempt settles.
-                let held = WorkLease::resume(&self.inner.home, lease);
-                let _ = held.claim();
                 let _ = held.attach_run_evidence(&ready.dir);
                 let (inner, ctx, task) = (self.inner.clone(), ctx.clone(), task.clone());
                 std::thread::Builder::new()
                     .name(format!("attempt-{}", ready.id))
                     .spawn(move || {
-                        track::run(inner.clone(), ctx, task, ready);
-                        let _ = held.finish();
+                        // The lease and the slot are freed only once the outcome is committed.
+                        if track::run(inner, ctx, task, ready) {
+                            let _ = held.finish();
+                        }
                     })
                     .map_err(|e| LaunchError(e.to_string()))?;
                 // DROP7: the wrapper's pid stays in `run.pid`, not `runnerPid`.
                 Ok(None)
             }
             Err(refusal) => {
-                settle::refuse(&self.inner, ctx, task, &refusal);
-                let held = WorkLease::resume(&self.inner.home, lease);
-                let _ = held.claim();
+                settle::refuse(&self.inner, task, &refusal).map_err(LaunchError)?;
                 let _ = held.finish();
                 Ok(None)
             }

@@ -14,9 +14,17 @@ const CLAUDE: &str = "planner: codex\naccounts:\n  claude: {kind: claude, usage:
 const WAIT: Duration = Duration::from_secs(90);
 
 fn setup(strategy: &str) -> Sandbox {
+    setup_with(strategy, &[])
+}
+
+fn setup_with(strategy: &str, env: &[(&str, &str)]) -> Sandbox {
     let mut sb = Sandbox::new(Opts::core_off());
-    sb.set_env("PACER_LOGIN_ENV", "off");
+    for (k, v) in env {
+        sb.set_env(k, v);
+    }
     fs::create_dir_all(sb.pacer_home()).unwrap();
+    // Select the attempt runner; the default under test-seams only records launches.
+    fs::write(sb.pacer_home().join(".test-launch-real"), "").unwrap();
     fs::write(sb.pacer_home().join("strategy.yaml"), strategy).unwrap();
     let log = sb.scratch("service-manager-calls").join("calls.log");
     for tool in ["launchctl", "systemctl"] {
@@ -208,4 +216,143 @@ fn e10_when_every_executor_hit_a_limit_the_task_settles_limit() {
     );
     drop(service);
     quiet(&sb);
+}
+
+fn codex_only() -> String {
+    CLAUDE
+        .replace("planner: codex", "planner: claude-code")
+        .replace("claude-code: {}", "codex: {}")
+        .replace("[claude-code]", "[codex]")
+}
+
+#[test]
+fn a_final_text_that_asks_stores_needs_input_and_frees_the_lease() {
+    let sb = setup(&codex_only());
+    codex(
+        &sb,
+        &pacer_acceptance::stubs::codex::Scenario {
+            turns: vec![vec![pacer_acceptance::stubs::codex::Act::text(
+                "Should I also update the docs?",
+            )]],
+            ..Default::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    assert!(
+        sb.wait_until(WAIT, || task(&sb, &service, &id)["state"] == "needs_input"),
+        "{}",
+        task(&sb, &service, &id)
+    );
+    let t = task(&sb, &service, &id);
+    assert!(
+        t["question"]["text"]
+            .as_str()
+            .is_some_and(|q| q.contains("update the docs")),
+        "{t}"
+    );
+    assert!(sb.wait_until(
+        WAIT,
+        || pacer_admission::lease_count(&sb.pacer_home()).unwrap() == 0
+    ));
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn e7_edits_with_a_failed_turn_settle_partial() {
+    use pacer_acceptance::stubs::codex::{Act as C, Scenario as S};
+    let sb = setup(&codex_only());
+    codex(
+        &sb,
+        &S {
+            turns: vec![vec![
+                C::WriteFile {
+                    path: "out.txt".into(),
+                    text: "half\n".into(),
+                },
+                C::Complete {
+                    status: "failed".into(),
+                    error: json!({"message": "boom"}),
+                },
+            ]],
+            ..Default::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "partial", "{t}");
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn the_work_lease_is_held_while_the_agent_runs_and_released_at_settle() {
+    let sb = setup(CLAUDE);
+    claude(
+        &sb,
+        &Scenario {
+            turns: vec![vec![Act::Sleep(3000), Act::text("late"), Act::ok("late")]],
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    assert!(
+        sb.wait_until(WAIT, || pacer_admission::lease_count(&sb.pacer_home())
+            .unwrap()
+            == 1),
+        "no lease while running"
+    );
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "done", "{t}");
+    assert!(sb.wait_until(
+        WAIT,
+        || pacer_admission::lease_count(&sb.pacer_home()).unwrap() == 0
+    ));
+    drop(service);
+    quiet(&sb);
+}
+
+/// The wrapper's pid is `run.pid` while it runs; after the tracker loses contact it must be
+/// gone before the task settles, and no second agent may start in its worktree.
+fn lost_contact(fault: &str) {
+    let sb = setup_with(BOTH, &[("PACER_TEST_TRACK_FAULT", fault)]);
+    claude(
+        &sb,
+        &Scenario {
+            turns: vec![vec![Act::Sleep(20000), Act::text("late"), Act::ok("late")]],
+            ..Scenario::default()
+        },
+    );
+    codex(&sb, &pacer_acceptance::stubs::codex::Scenario::default());
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let t = settled(&sb, &service, &id);
+    let first = &t["attempts"][0];
+    assert_eq!(first["executor"], "claude-code", "{t}");
+    // The first wrapper is gone: its run dir has an exit record or no live process.
+    let dir = sb.pacer_home().join("runs").join(&id).join("1");
+    let pid: i32 = fs::read_to_string(dir.join("pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        dir.join("exit").exists() || sb.group_processes(pid as u32).is_empty(),
+        "the first wrapper outlived its attempt"
+    );
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn an_error_frame_stops_the_wrapper_before_the_attempt_settles() {
+    lost_contact("error");
+}
+
+#[test]
+fn a_connect_timeout_stops_the_wrapper_before_the_attempt_settles() {
+    lost_contact("connect");
 }

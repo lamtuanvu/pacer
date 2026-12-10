@@ -1,9 +1,11 @@
 //! The tracker: one thread per attempt. It folds the agent's protocol, drives the done rule,
 //! stop and the deadline, then settles the attempt (outcome, usage, fallback).
-use super::{Inner, prepare::Ready, store, usage};
+use super::{Inner, prepare::Ready, store};
 use pacer_exec::{
     client::AttemptClient,
-    driver::{AgentDriver, AgentEvent, Coverage, DriverState, SessionRef, TurnInput, TurnStatus},
+    driver::{
+        AgentDriver, AgentEvent, DriverState, RequestKind, SessionRef, TurnInput, TurnStatus,
+    },
     frames::FromWrapper,
 };
 use pacer_foundation::Ctx;
@@ -16,7 +18,8 @@ use std::{
 
 const POLL: Duration = Duration::from_millis(250);
 const DONE_GRACE: Duration = Duration::from_secs(600);
-const STOP_GRACE_MS: u64 = 10_000;
+/// DROP9 and R43: the interrupt gets this long before the signals.
+const STOP_GRACE_MS: u64 = 5_000;
 
 /// What the fold of one attempt found.
 #[derive(Default)]
@@ -56,21 +59,38 @@ fn connect(dir: &Path) -> Option<AttemptClient> {
     }
 }
 
-pub(super) fn run(inner: Arc<Inner>, ctx: Ctx, task: Value, ready: Ready) {
+/// Runs the attempt to its settle. Returns true when the outcome is committed and the slot and
+/// lease may be released; false when the wrapper could not be confirmed gone or the settle write
+/// failed (the task stays as it is).
+pub(super) fn run(inner: Arc<Inner>, ctx: Ctx, task: Value, ready: Ready) -> bool {
     let driver = pacer_agents::registry().get(&ready.driver);
     let mut seen = Seen::default();
     let mut exit: Option<i32> = None;
     let mut failure: Option<String> = None;
-    if let (Some(driver), Some(mut client)) = (driver, connect(&ready.dir)) {
+    let fault = fault(&ctx);
+    let client = if fault.as_deref() == Some("connect") {
+        None
+    } else {
+        connect(&ready.dir)
+    };
+    if let (Some(driver), Some(mut client)) = (driver, client) {
         let _ = client.hello(0);
         (exit, failure) = fold(
             &inner,
             &ready,
-            &task,
             driver.as_ref(),
             &mut client,
             &mut seen,
+            fault.as_deref() == Some("error"),
         );
+    }
+    if exit.is_none() && !ensure_stopped(&ready) {
+        let _ = pacer_store::append_activity(
+            &ctx,
+            json!({"type": "attempt_wrapper_stuck", "task": ready.id,
+                "text": "the attempt wrapper would not stop; the task keeps its slot"}),
+        );
+        return false;
     }
     let code = exit
         .or_else(|| read(&ready.dir, "exit").trim().parse().ok())
@@ -79,16 +99,65 @@ pub(super) fn run(inner: Arc<Inner>, ctx: Ctx, task: Value, ready: Ready) {
         let f = read(&ready.dir, "failure");
         (!f.is_empty()).then_some(f)
     });
-    super::settle::settle(&inner, &ctx, &task, &ready, seen, code, failure.as_deref());
+    super::settle::settle(&inner, &ctx, &task, &ready, seen, code, failure.as_deref())
+}
+
+#[cfg(feature = "test-seams")]
+fn fault(ctx: &Ctx) -> Option<String> {
+    ctx.env.get("PACER_TEST_TRACK_FAULT").cloned()
+}
+#[cfg(not(feature = "test-seams"))]
+fn fault(_: &Ctx) -> Option<String> {
+    None
+}
+
+/// The wrapper is gone, its exit recorded or its process dead.
+fn gone(r: &Ready) -> bool {
+    r.dir.join("exit").exists() || !pacer_exec::procs::wrapper_alive(r.pid, &r.dir)
+}
+
+fn wait_gone(r: &Ready, secs: u64) -> bool {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < end {
+        if gone(r) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    gone(r)
+}
+
+/// Stops a wrapper the tracker lost contact with, interrupt first (DROP9): the stop frame, then
+/// SIGTERM to the tree, then SIGKILL. True once the wrapper is confirmed gone.
+fn ensure_stopped(r: &Ready) -> bool {
+    use nix::sys::signal::Signal;
+    if gone(r) {
+        return true;
+    }
+    if let Ok(socket) = pacer_exec::runtime::socket_path(&r.dir)
+        && let Ok(mut client) = AttemptClient::connect(&socket)
+    {
+        let _ = client.hello(0);
+        let _ = client.stop(STOP_GRACE_MS);
+        if wait_gone(r, 12) {
+            return true;
+        }
+    }
+    pacer_exec::procs::kill_tree(r.pid, Signal::SIGTERM);
+    if wait_gone(r, 5) {
+        return true;
+    }
+    pacer_exec::procs::kill_tree(r.pid, Signal::SIGKILL);
+    wait_gone(r, 5)
 }
 
 fn fold(
     inner: &Inner,
     r: &Ready,
-    task: &Value,
     driver: &dyn AgentDriver,
     client: &mut AttemptClient,
     seen: &mut Seen,
+    inject_error: bool,
 ) -> (Option<i32>, Option<String>) {
     let mut state = DriverState(Value::Null);
     let mut sent = false;
@@ -108,6 +177,12 @@ fn fold(
                 return (
                     None,
                     Some(json!({"code": code, "message": message}).to_string()),
+                );
+            }
+            Some(FromWrapper::Live { .. }) if inject_error => {
+                return (
+                    None,
+                    Some(json!({"code": "too_large", "message": "injected"}).to_string()),
                 );
             }
             Some(FromWrapper::Live { .. }) if !sent => {
@@ -151,7 +226,6 @@ fn fold(
             let _ = client.stop(STOP_GRACE_MS);
             stop_sent = true;
         }
-        let _ = task;
     }
 }
 
@@ -190,8 +264,10 @@ fn handle(
         }
         AgentEvent::Request { id, kind, summary } => {
             seen.open.push(id.0.to_string());
+            if !matches!(kind, RequestKind::Question) {
+                return;
+            }
             *question_since = Some(Instant::now());
-            let _ = kind;
             store::update(&inner.home, &r.id, now, |t| {
                 t["question"] = json!({"text": summary, "at": now});
             });
@@ -238,6 +314,4 @@ fn handle(
         }
         AgentEvent::Progress { .. } | AgentEvent::Usage { .. } => {}
     }
-    let _ = Coverage::Unknown;
-    let _ = usage::extractor_of;
 }

@@ -21,7 +21,6 @@ fn setup(strategy: &str) -> Sandbox {
     let sb = Sandbox::new(Opts::core_off());
     fs::create_dir_all(sb.pacer_home()).unwrap();
     fs::write(sb.pacer_home().join("strategy.yaml"), strategy).unwrap();
-    fs::write(sb.pacer_home().join(".test-launch-record"), "").unwrap();
     let log = sb.scratch("service-manager-calls").join("calls.log");
     for tool in ["launchctl", "systemctl"] {
         sb.stub_script(

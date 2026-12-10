@@ -151,7 +151,7 @@ pub fn upsert(
             record["endedAt"].as_f64().unwrap_or(now),
             task["kind"].as_str(),
             task["repo"]["key"].as_str(),
-            task["state"].as_str(),
+            record["outcome"].as_str().or(task["state"].as_str()),
             record["routing"]["rule"].as_str(),
             t.coverage,
             n(t.input),

@@ -39,6 +39,7 @@ pub(super) struct Ready {
     pub workdir: PathBuf,
     pub mode: Mode,
     pub started_at: f64,
+    pub pid: i32,
     pub timeout_s: f64,
 }
 
@@ -143,12 +144,7 @@ pub(super) struct Account {
 }
 
 /// The account's environment (`runnerEnv`): its folder, and nothing for default accounts.
-fn account_env(
-    inner: &Inner,
-    ctx: &Ctx,
-    strategy: &Value,
-    runner: &Value,
-) -> Result<Account, String> {
+fn account_env(ctx: &Ctx, strategy: &Value, runner: &Value) -> Result<Account, String> {
     let name = runner["account"].as_str().unwrap_or("").to_owned();
     let account = &strategy["accounts"][name.as_str()];
     let mut env = Env::new();
@@ -181,7 +177,6 @@ fn account_env(
             home,
         );
     }
-    let _ = inner;
     Ok(Account { name, env })
 }
 
@@ -287,13 +282,14 @@ fn place(inner: &Inner, ctx: &Ctx, task: &Value, strategy: &Value) -> Result<Pla
             )?;
             // The intent is on disk before git changes anything (`worktreeIntent`).
             let target = task_worktree_path(&inner.home, &info.top, id);
-            store::update(&inner.home, id, ctx.now, |t| {
+            store::try_update(&inner.home, id, ctx.now, |t| {
                 t["worktreeIntent"] = json!({"attempt": t["run"]["attempt"], "providerId": "pacer-exec-direct",
                     "repoTop": info.top, "repoMain": info.top, "path": text(&target),
                     "workdir": text(&target), "branch": format!("pacer/{id}"), "baseSha": base.sha});
                 t["baseBranch"] = json!(base.base);
                 t["baseSha"] = json!(base.sha);
-            });
+            })
+            .map_err(|e| format!("recording the worktree intent failed: {e}"))?;
             let w = create_task_worktree(&inner.home, info, id, &base.sha)?;
             workdir = w.workdir;
             if dirty {
@@ -340,13 +336,12 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
             model.clone(),
         )
     })?;
-    let account =
-        account_env(inner, ctx, &strategy, &runner).map_err(|e| refuse(e, 1, model.clone()))?;
+    let account = account_env(ctx, &strategy, &runner).map_err(|e| refuse(e, 1, model.clone()))?;
     let placed = place(inner, ctx, task, &strategy).map_err(|e| refuse(e, 1, model.clone()))?;
     let dir = PathBuf::from(task["run"]["dir"].as_str().unwrap_or(""));
     let id_ref = id.as_str();
     // Placement is on the record before the wrapper exists.
-    store::update(&inner.home, id_ref, ctx.now, |t| {
+    store::try_update(&inner.home, id_ref, ctx.now, |t| {
         let requested = t["placement"]["requested"].clone();
         let requested = if requested.is_null() {
             json!("auto")
@@ -364,7 +359,14 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
                 "at": ctx.now, "stale": true}});
         t["startIntent"] =
             json!({"attempt": attempt, "providerId": "pacer-exec-direct", "dir": text(&dir)});
-    });
+    })
+    .map_err(|e| {
+        refuse(
+            format!("recording the attempt failed: {e}"),
+            1,
+            model.clone(),
+        )
+    })?;
     let repo = task["brief"]["repo"].as_str().unwrap_or("");
     let shown = if placed.mode == Mode::New {
         if task["worktree"].is_string() {
@@ -460,7 +462,7 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
     );
     let started = start_attempt(&inner.cfg.exe, &dir, &env, None, Some(&inner.reaper))
         .map_err(|e| refuse(e.to_string(), 1, model.clone()))?;
-    store::update(&inner.home, id_ref, ctx.now, |t| {
+    let recorded = store::try_update(&inner.home, id_ref, ctx.now, |t| {
         t["run"]["state"] = json!("spawned");
         t["run"]["pid"] = json!(started.pid);
         t["run"]["startedAt"] = json!(started_at);
@@ -470,6 +472,18 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
             t["runNote"] = json!(placed.note);
         }
     });
+    if let Err(e) = recorded {
+        // Never leave an agent running that the record does not know about.
+        use nix::sys::signal::Signal;
+        pacer_exec::procs::kill_tree(started.pid, Signal::SIGTERM);
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        pacer_exec::procs::kill_tree(started.pid, Signal::SIGKILL);
+        return Err(refuse(
+            format!("recording the started attempt failed: {e}"),
+            1,
+            model.clone(),
+        ));
+    }
     Ok(Ready {
         id,
         attempt,
@@ -482,6 +496,7 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         workdir: placed.workdir,
         mode: placed.mode,
         started_at,
+        pid: started.pid,
         timeout_s: task["timeoutS"].as_f64().unwrap_or(1800.0),
     })
 }

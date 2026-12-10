@@ -25,6 +25,7 @@ pacer-agents = { path = "../agents", optional = true }
 pacer-store = { path = "../store" }
 # S1.7: worktree and verification scenarios run on the sandbox repository and its bare origin.
 pacer-repos = { path = "../repos" }
+pacer-admission = { path = "../admission" }
 pacer-exec = { path = "../exec" }
 # Builds and reads the mDNS packets the discovery scenarios put on the file link.
 pacer-mdns = { path = "../mdns" }
