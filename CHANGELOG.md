@@ -4,13 +4,6 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
-### Changed
-
-- **Use the app's service** no longer runs a separate replacement step with its own recovery. Confirming makes the desktop app the owner of the installation and, if you choose, points the terminal command at the app (the previous command is kept as `~/.local/bin/pacer.pre-app-<time>`). The app then pauses running work and registers the service to its own CLI, and the new service resumes that work. A service too old to pause stops its work, which resumes as after a crash; the confirmation says so.
-- If the desktop app can't move the service to its own copy, it keeps using the current service, even an older one, resumes any paused work and tries again on its own (after 20 seconds, then every 5 minutes). A notification says so the first time, and **Settings → Updates** shows the reason with **Try again**. If the app's own command-line tool is missing, it does not retry and says to reinstall pacer.
-- When the desktop app owns the installation, it also moves a service that runs another executable than its own CLI, such as a Homebrew or terminal install, or the terminal command link, to the app. This replaces the separate repair of a service registered through the terminal command.
-- Releases publish only `stable-2.json` and `nightly-2.json`. `stable.json` and `nightly.json` stay on the last 0.23.x release, so the desktop app from 0.22.x or earlier first updates to that release and then to the current one.
-
 ### Fixed
 
 - Design canvas: when no page can render a board, its checks retry after 1, 2, 4 … up to 15 minutes instead of every minute, and start over at once when a canvas page opens.
@@ -19,6 +12,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - Workflows: the run's orchestrator can no longer stop or skip a `review: person` branch, with or without naming the branch; only the person resolves it.
 - Plugins: a capability-tree write refuses a file nobody may write (mode 0444) instead of replacing it, reports a full or read-only disk as such, and keeps its own error when cleanup also fails. The host refuses an absolute source path before it grants a tree for it.
 - Design plugin: `system-init` import keeps a tokens file's size group; a colour the checks can't evaluate is reported on boards with no design system too; restoring a skill file the person deleted says so.
+
+## [0.25.0] - 2026-12-10
+
+### Changed
+
+- **Use the app's service** no longer runs a separate replacement step with its own recovery. Confirming makes the desktop app the owner of the installation and, if you choose, points the terminal command at the app (the previous command is kept as `~/.local/bin/pacer.pre-app-<time>`). The app then pauses running work and registers the service to its own CLI, and the new service resumes that work. A service too old to pause stops its work, which resumes as after a crash; the confirmation says so.
+- If the desktop app can't move the service to its own copy, it keeps using the current service, even an older one, resumes any paused work and tries again on its own (after 20 seconds, then every 5 minutes). A notification says so the first time, and **Settings → Updates** shows the reason with **Try again**. If the app's own command-line tool is missing, it does not retry and says to reinstall pacer.
+- When the desktop app owns the installation, it also moves a service that runs another executable than its own CLI, such as a Homebrew or terminal install, or the terminal command link, to the app. This replaces the separate repair of a service registered through the terminal command.
+- Releases publish only `stable-2.json` and `nightly-2.json`. `stable.json` and `nightly.json` stay on the last 0.23.x release, so the desktop app from 0.22.x or earlier first updates to that release and then to the current one.
 
 ### Removed
 
