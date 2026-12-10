@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { processIdentity, signalSameProcess } from "../src/update/desktop/process-identity";
+import { processIdentity, signalSameProcess } from "../src/tasks/process-identity";
 
 async function sleeper() {
   const child = Bun.spawn(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });

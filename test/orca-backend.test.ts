@@ -20,7 +20,7 @@ const makeOrcaBackend = (deps: Partial<OrcaBackendDeps> = {}, provider: Paramete
 import {createTask, readTask, updateTask} from "../src/tasks/store";
 import { progressBase } from "../src/tasks/types";
 import {fakeCtx} from "./helpers";
-import {bindOrcaWorkSync, beginWorkSync, finishOrcaWorkSync, finishWorkSync, reserveIdle, releaseReservation} from "../src/update/desktop/admission";
+import {bindOrcaWorkSync, beginWorkSync, finishOrcaWorkSync, finishWorkSync, reserveIdle, releaseReservation} from "../src/tasks/admission";
 import {loadOrcaState, updateOrcaState} from "../src/exec/orca/state";
 import {reconcileHostWork, cleanHostWorktree} from "../src/exec/cleanup";
 import {randomUUID} from "node:crypto";

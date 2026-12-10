@@ -2,7 +2,7 @@
 
 Date: 2026-12-08
 
-Status: Proposed. Accepted when the maintainer merges it. The maintainer decided the principle on 2026-12-08: nothing may stop the app from reaching the latest version.
+Status: Proposed. Accepted when the maintainer merges it. The maintainer decided the principle on 2026-12-08: nothing may stop the app from reaching the latest version. The bridge (decision 9) ended with the 0.23.x line: the old machinery was removed and the first-generation feeds stay on the last 0.23.x release; takeover and adoption followed in [ADR 0036](0036-service-ownership-without-helper.md).
 
 Supersedes: the transaction, recovery, admission and native-identity decisions of [ADR 0001 (desktop OTA)](0001-desktop-ota.md), and [desktop update with running work](2026-11-25-desktop-update-with-running-work.md). [ADR 0021 (single installation owner)](0021-single-installation-owner.md) is unchanged.
 

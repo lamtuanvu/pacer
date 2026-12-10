@@ -10,7 +10,7 @@ import { captureOwnedProcessGroup, stopOwnedProcessGroup, validOwnedProcessGroup
 import { sourceFingerprint, type SourceFingerprint } from "./control/fingerprint";
 import { seedPluginRemove, seedUi, validateSeed } from "./seed";
 import { deleteSandboxKeychainItems, prepareKeychain } from "./keychain";
-import { processIdentity, signalSameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
+import { processIdentity, signalSameProcess, type ProcessIdentity } from "../../src/tasks/process-identity";
 import { controlDirPath } from "../../src/remote/ssh";
 import { assertNotRealInstall } from "../lib/real-install-guard";
 
@@ -497,7 +497,7 @@ export function stopProcess(pid: number): void {
 }
 export async function down(session: Session, keep = false): Promise<void> {
   if (session.stopped && !existsSync(session.root)) return;
-  // OTA owns its own resource ledger; never remove it through generic sandbox teardown.
+  // The desktop fixture lease owns its resources; never remove them through generic sandbox teardown.
   if (existsSync(join(session.root, "ota"))) {
     const { cleanupOta } = await import("./ota");
     await cleanupOta(session.id, { base: dirname(session.root) });

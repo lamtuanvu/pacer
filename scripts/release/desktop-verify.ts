@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
-import { signerRequirement, type SignerPins } from "../../src/update/desktop/signer-requirement";
+import { signerRequirement, type SignerPins } from "../../src/update/signer-requirement";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { parsePlistDictionary } from "../../src/service";
-import { verifyDesktopExecutable, verifyNativeLibrary } from "./desktop";
-import { verifyPairBinding } from "../../src/update/desktop/build-identity";
+import { verifyDesktopExecutable } from "./desktop";
+import { verifyPairBinding } from "../../src/update/build-identity";
 import { validateDesktopTar } from "./desktop-tar";
 import type { DesktopArch, VerifiedDesktopApp } from "./desktop-feed";
 
@@ -84,7 +84,7 @@ export async function inspectDesktopDiskImage<T>(bytes: Uint8Array, inspect: (ap
     else rmSync(directory, { recursive: true, force: true });
   }
 }
-const SIGNED_COMPONENTS = [["Contents/MacOS/pacer", "dev.pacer.desktop"], ["Contents/Resources/pacer", "dev.pacer.cli"], ["Contents/Resources/pacer-update-helper", "dev.pacer.desktop.update-helper"], ["Contents/Frameworks/libpacer-native.dylib", "dev.pacer.desktop.native-shim"]] as const;
+const SIGNED_COMPONENTS = [["Contents/MacOS/pacer", "dev.pacer.desktop"], ["Contents/Resources/pacer", "dev.pacer.cli"]] as const;
 /**
  * Signature checks for one extracted app. Any compiled certificate pin means the
  * archive is an interim (or bridge) release: each component must satisfy the
@@ -110,7 +110,7 @@ export function verifyAppPairBinding(app: string, metadata: { cliLayout?: string
   } else if (metadata.cliLayout !== undefined || metadata.pairManifestVersion !== undefined || existsSync(pairPath) || existsSync(core)) throw Error("Invalid legacy desktop pair");
 }
 async function verifyApp(app: string, arch: DesktopArch, pins: SignerPins): Promise<VerifiedDesktopApp> {
-  for (const [file] of SIGNED_COMPONENTS) (file.endsWith(".dylib") ? verifyNativeLibrary : verifyDesktopExecutable)(readFileSync(join(app, file)), arch);
+  for (const [file] of SIGNED_COMPONENTS) verifyDesktopExecutable(readFileSync(join(app, file)), arch);
   for (const check of signedAppChecks(app, pins)) await command(check);
   if (!pins.signingCertSha1) {
     for (const [file, identifier] of SIGNED_COMPONENTS) {
@@ -119,7 +119,6 @@ async function verifyApp(app: string, arch: DesktopArch, pins: SignerPins): Prom
     }
   }
   const metadata = JSON.parse(readFileSync(join(app, "Contents/Resources/pacer-release.json"), "utf8")) as VerifiedDesktopApp & { cliLayout?: string };
-  if (metadata.nativeTransportAbi !== 1) throw Error("Signed native transport ABI mismatch");
   if (metadata.cliLayout === "paired") {
     const core = join(app, "Contents/Resources/pacer-core");
     verifyDesktopExecutable(readFileSync(core), arch);

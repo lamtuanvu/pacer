@@ -1,4 +1,4 @@
-import type { UpdateStatus } from "../update/desktop/types";
+import type { UpdateStatus } from "../update/desktop-status";
 import type { Status } from "./words";
 
 export type DesktopAction = Exclude<UpdateStatus["actions"][number], "retry">;
@@ -206,8 +206,8 @@ export function desktopConnectionView(connection: { state: string; reason: strin
   const notes = {
     terminalNote: connection?.terminalCommandDifferent ? "The terminal command and the service run different builds." : null,
     /** Opens the desktop's own confirmation page; the service page never confirms. */
-    takeoverAction: takeover ? "Review service replacement" : null,
-    takeoverError: "The service replacement page couldn't be opened. The service may have changed; check again in a moment.",
+    takeoverAction: takeover ? "Use the app's service" : null,
+    takeoverError: "The page for using the app's service couldn't be opened. The service may have changed; check again in a moment.",
   };
   if (connection?.state === "connecting" || connection?.state === "available") return {
     label: "Connecting automatic desktop updates",
@@ -217,7 +217,7 @@ export function desktopConnectionView(connection: { state: string; reason: strin
   return {
     label: "Automatic desktop updates are unavailable",
     detail: takeover
-      ? "The pacer service was replaced by another build. Automatic updates are paused."
+      ? "The pacer service runs another copy of pacer, not this app's."
       : connection?.reason === "service-identity"
       ? "pacer could not verify the connected service for desktop updates. Your service continues running; no update has been installed."
       : connection?.reason === "handshake"

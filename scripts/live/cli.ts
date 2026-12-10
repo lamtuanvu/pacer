@@ -5,8 +5,6 @@ import { exerciseIntegrations } from "./integrations";
 import { copyFileSync, chmodSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { atomicWrite, down, environmentScript, healthy, loadSession, readEvidence, record, renderReport, run, sandboxEnv, sessions, up } from "./core";
-import { cleanupOta, exerciseOta, prepareOta } from "./ota";
-import { buildOtaFixtures } from "./ota-build";
 import { desktop, tui } from "./surfaces";
 import { executorRefusal } from "./guard";
 import { exerciseStrictGuard } from "./strict-guard";
@@ -27,13 +25,6 @@ const usage = `usage: bun run live <command> [--id <id>]
                                   --real-keychain uses the login Keychain instead of a security stub;
                                   fixture options need --native-test-ops;
                                   --native-plugin-host starts the service with PACER_NATIVE_PLUGIN_HOST=1
-  ota prepare --from-app <path> --to-app <path>
-                                  copy disposable OTA bundles (requires --id)
-  ota build [--signer cert] [--initial-layout bridge|paired] [--fixture-continue-old-service] [--baseline-process-type Background|Standard] [--baseline-request-stages] [--cargo-target-dir <dir>] [--baseline-tag v0.22.0|v0.22.1]
-                                  compile isolated signed native fixtures (requires --id);
-                                  cert signs with a disposable pinned certificate
-  ota exercise --scenario <name>  run a fixed native fixture scenario (requires --id)
-  ota cleanup                    remove recorded OTA copies (requires --id)
   targets|inspect|act|wait|assert|capture|doctor --surface web|tray|tui|desktop --json
                                   inspect and control sandbox UI
   doctor --surface desktop --request-accessibility
@@ -69,7 +60,7 @@ const usage = `usage: bun run live <command> [--id <id>]
   attach <file>                   copy evidence into sandbox
   report                          render evidence/report.md
   status                          list sandboxes (or select --id)
-  app-update build|handoff|serve|launch|observe|stop|reset  desktop app's own updater fixtures (ADR 0034)
+  app-update build|handoff|serve|launch|launch-unseeded|foreign|observe|stop|reset  desktop app's own updater fixtures (ADR 0034)
   down [--keep]                   stop processes; --keep preserves evidence`;
 
 export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.env): Promise<number> {
@@ -89,15 +80,12 @@ export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.en
     if (valueOptions.has(arg)) {
       if (!before[i + 1] || before[i + 1].startsWith("--")) throw Error(`${arg} requires a value`);
       options.set(arg, before[++i]);
-    } else if (["--keep", "--print", "--fixture-continue-old-service", "--baseline-request-stages", "--real-keychain", "--native-test-ops", "--native-forward-echo", "--native-plugin-host", "--stop-service", "--waiting-session-fixture"].includes(arg)) flags.add(arg);
+    } else if (["--keep", "--print", "--real-keychain", "--native-test-ops", "--native-forward-echo", "--native-plugin-host", "--stop-service", "--waiting-session-fixture"].includes(arg)) flags.add(arg);
     else if (arg.startsWith("--")) throw Error(`Unknown option: ${arg}`);
     else positionals.push(arg);
   }
   const id = options.get("--id");
-  if (command !== "ota" && ["--from-app", "--to-app", "--scenario", "--signer", "--initial-layout", "--baseline-process-type"].some(key => options.has(key))) throw Error("OTA options require the ota command");
-  if (!["ota", "app-update"].includes(command) && options.has("--cargo-target-dir")) throw Error("OTA options require the ota command");
-  if (flags.has("--fixture-continue-old-service") && command !== "ota") throw Error("Fixture old-service choice requires OTA build");
-  if (flags.has("--baseline-request-stages") && command !== "ota") throw Error("Baseline request stages require OTA build");
+  if (command !== "app-update" && options.has("--cargo-target-dir")) throw Error("--cargo-target-dir is only valid for app-update build");
   if (options.has("--seed") && command !== "up") throw Error("--seed is only valid for up");
   if (options.has("--front-door") && command !== "up") throw Error("--front-door is only valid for up");
   if (flags.has("--real-keychain") && command !== "up") throw Error("--real-keychain is only valid for up");
@@ -133,39 +121,10 @@ export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.en
     console.log(JSON.stringify(armed));
     return 0;
   }
-  if (command === "ota") {
-    if (!id || positionals.length !== 1 || forwarded.length || [...flags].some(flag => !["--fixture-continue-old-service", "--baseline-request-stages"].includes(flag))) throw Error("usage: live ota build|prepare|exercise|cleanup --id <id>");
-    const action = positionals[0];
-    if (flags.has("--fixture-continue-old-service") && action !== "build") throw Error("Fixture old-service choice requires OTA build");
-    if (flags.has("--baseline-request-stages") && action !== "build") throw Error("Baseline request stages require OTA build");
-    const allowed = action === "prepare" ? ["--id", "--from-app", "--to-app"] : action === "exercise" ? ["--id", "--scenario"] : action === "build" ? ["--id", "--signer", "--initial-layout", "--baseline-process-type", "--cargo-target-dir", "--baseline-tag"] : ["--id"];
-    if ([...options.keys()].some(key => !allowed.includes(key))) throw Error("Unsupported OTA option");
-    if (action === "prepare") {
-      if (!options.has("--from-app") || !options.has("--to-app")) throw Error("OTA prepare requires --from-app and --to-app");
-      await prepareOta(id, options.get("--from-app")!, options.get("--to-app")!);
-    } else if (action === "exercise") {
-      if (!options.has("--scenario")) throw Error("OTA exercise requires --scenario");
-      await exerciseOta(id, options.get("--scenario")!);
-    } else if (action === "build") {
-      const signer = options.get("--signer") ?? "adhoc";
-      if (signer !== "adhoc" && signer !== "cert") throw Error("OTA build --signer must be adhoc or cert");
-      const layout = options.get("--initial-layout") ?? "bridge";
-      if (layout !== "bridge" && layout !== "paired") throw Error("OTA build --initial-layout must be bridge or paired");
-      if (flags.has("--fixture-continue-old-service") && layout !== "paired") throw Error("Fixture old-service choice requires paired layout");
-      const priority = options.get("--baseline-process-type") ?? "Background";
-      if (priority !== "Background" && priority !== "Standard") throw Error("--baseline-process-type must be Background or Standard");
-      if (priority === "Standard" && layout !== "paired") throw Error("Standard baseline requires paired layout");
-      if (flags.has("--fixture-continue-old-service") && priority === "Standard" && !flags.has("--baseline-request-stages")) throw Error("Fixture Standard old-service choice requires paired Standard request stages");
-      await buildOtaFixtures(id, signer, layout, flags.has("--fixture-continue-old-service"), priority, flags.has("--baseline-request-stages"), options.get("--cargo-target-dir"), options.get("--baseline-tag"));
-    }
-    else if (action === "cleanup") await cleanupOta(id);
-    else throw Error("Unsupported OTA action");
-    return 0;
-  }
   if (command === "app-update") {
     // ADR 0034: the desktop app's own updater. See docs/testing/live-validation.md.
     const action = positionals[0];
-    if (!id || positionals.length < 1 || positionals.length > (positionals[0] === "observe" ? 2 : 1) || forwarded.length || flags.size) throw Error("usage: live app-update build|handoff|serve|launch|observe|stop|reset --id <id> [--cargo-target-dir <dir>]");
+    if (!id || positionals.length < 1 || positionals.length > (["observe", "foreign"].includes(positionals[0]!) ? 2 : 1) || forwarded.length || flags.size) throw Error("usage: live app-update build|handoff|serve|launch|launch-unseeded|foreign|observe|stop|reset --id <id> [--cargo-target-dir <dir>]");
     if ([...options.keys()].some(key => !["--id", ...(action === "build" ? ["--cargo-target-dir"] : [])].includes(key))) throw Error("Unsupported app-update option");
     const appUpdate = await import("./app-update");
     if (action === "build") await appUpdate.buildAppUpdateFixtures(id, options.get("--cargo-target-dir"));
@@ -185,6 +144,13 @@ export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.en
     }
     else if (action === "serve") console.log(appUpdate.serveFeed(id));
     else if (action === "launch") { appUpdate.seedOwnedInstall(id); console.log(appUpdate.launchApp(id)); }
+    // ADR 0036 takeover and fresh-consent drivers; both launch without PACER_BIN, as Finder does.
+    else if (action === "foreign") {
+      const mode = positionals[1] ?? "none";
+      if (!["none", "cli", "keep"].includes(mode)) throw Error("usage: live app-update foreign none|cli|keep --id <id>");
+      console.log(await appUpdate.plantForeignService(id, mode === "none" ? "none" : "cli", mode === "keep"));
+    }
+    else if (action === "launch-unseeded") { appUpdate.seedSandboxEnvironment(id); console.log(appUpdate.launchApp(id, undefined, { pacerBin: false })); }
     else if (action === "stop") console.log(JSON.stringify(appUpdate.stopOwned(id)));
     else if (action === "reset") appUpdate.resetInstalledApp(id);
     else if (action === "observe") console.log(await appUpdate.observe(id, positionals[1] ?? "observation"));
@@ -327,7 +293,5 @@ export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.en
 if (import.meta.main) {
   try { process.exitCode = await main(process.argv.slice(2)); }
   catch (error) { console.error(`live: ${(error as Error).message}`); process.exitCode = 1; }
-  // An OTA driver's event subscription and Desktop reference must not keep a finished
-  // (or failed) exercise alive; the lease, not the driver, retires native participants.
-  if (process.argv[2] === "ota" || process.argv[2] === "publication") process.exit(process.exitCode);
+  if (process.argv[2] === "publication") process.exit(process.exitCode);
 }

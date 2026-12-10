@@ -4,28 +4,31 @@ import { join } from "node:path";
 import { z } from "zod";
 import { compareVersions } from "../../src/update/version";
 import { verifyProductionArchive, verifyProductionDiskImage } from "./desktop-verify";
-import { validSignerPins, type SignerPins } from "../../src/update/desktop/signer-requirement";
-import { FIXTURE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
+import { validSignerPins, type SignerPins } from "../../src/update/signer-requirement";
+import { FIXTURE_IDENTIFIERS } from "../../src/install/bundle-identity";
 import { isNightlyVersion } from "./nightly";
 
 /** The desktop update channels. Each has one feed file on the `desktop-updates` branch and one compiled feed URL. */
 export type DesktopChannel = "stable" | "nightly";
-export const DESKTOP_FEED_FILE: Record<DesktopChannel, string> = { stable: "stable.json", nightly: "nightly.json" };
+/**
+ * The feed the app's own updater reads (ADR 0034), in the Tauri static format with extra
+ * fields. Releases compare-and-swap only these files.
+ */
+export const DESKTOP_FEED_FILE: Record<DesktopChannel, string> = { stable: "stable-2.json", nightly: "nightly-2.json" };
 export const DESKTOP_FEED_URLS: Record<DesktopChannel, string> = {
-  stable: "https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/stable.json",
-  nightly: "https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/nightly.json",
+  stable: "https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/stable-2.json",
+  nightly: "https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/nightly-2.json",
 };
 export const DESKTOP_FEED_URL = DESKTOP_FEED_URLS.stable;
 /**
- * The feed the app's own updater reads (ADR 0034). It carries the same document as the
- * first-generation feed, which is the Tauri static format with extra fields. The two are
- * separate files so the first-generation feed can stop advancing when the old updater's
- * machinery is deleted, without stranding versions that still read it.
+ * The first-generation feeds, read by the old updater in versions up to 0.22.x. They stay on
+ * the last 0.23.x bridge release, which carries the app's own updater, so an old version
+ * still reaches the current one through it. No release writes them any more.
  */
-export const DESKTOP_FEED_FILE_2: Record<DesktopChannel, string> = { stable: "stable-2.json", nightly: "nightly-2.json" };
+export const FROZEN_DESKTOP_FEED_FILE: Record<DesktopChannel, string> = { stable: "stable.json", nightly: "nightly.json" };
 export const DESKTOP_ARCHES = ["aarch64", "x86_64"] as const;
 export type DesktopArch = typeof DESKTOP_ARCHES[number];
-export type BundleMetadata = { schema: number; version: string; arch: string; bundleId: string; protocolMajors: number[]; admissionProtocol: number; nativeTransportAbi: number; rollbackCompatible: boolean; fixture: boolean };
+export type BundleMetadata = { schema: number; version: string; arch: string; bundleId: string; protocolMajors: number[]; admissionProtocol: number; rollbackCompatible: boolean; fixture: boolean };
 /** Verified app metadata plus the content digest that binds the disk image to the update archive. */
 export type VerifiedDesktopApp = BundleMetadata & { appTree: string };
 export interface DesktopReleaseOptions {
@@ -43,8 +46,6 @@ export interface DesktopPublisher {
   createAsset(name: string, bytes: Uint8Array): Promise<void>;
   readFeed(): Promise<{ head: string | null; feed: string | null }>;
   compareAndSwap(expected: string | null, feed: string): Promise<void>;
-  /** Make the second-generation feed file equal `feed`. Idempotent. */
-  mirrorFeed(feed: string): Promise<void>;
 }
 export function desktopAssetName(version: string, arch: DesktopArch, channel: DesktopChannel = "stable"): string { channelVersion(channel, version); return `desktop-pacer-${version}-darwin-${arch}.app.tar.gz`; }
 /** First-install download only; the updater feed never references it. */
@@ -103,7 +104,7 @@ async function validate(releaseDir: string, version: string, options: DesktopRel
     verifyUpdateSignature(bytes, signature, options.publicKey, version, channel);
     const metadata = options.mode === "fixture" ? await options.verifyArchive?.(bytes, arch) : await verifyProductionArchive(bytes, arch, options.pins);
     if (!metadata || metadata.schema !== 1 || metadata.version !== version || metadata.arch !== arch || metadata.bundleId !== (options.mode === "fixture" ? FIXTURE_IDENTIFIERS.desktop : "dev.pacer.desktop") ||
-        metadata.protocolMajors.length !== 1 || metadata.protocolMajors[0] !== 3 || metadata.admissionProtocol !== 1 || metadata.nativeTransportAbi !== 1 || !metadata.rollbackCompatible || metadata.fixture !== (options.mode === "fixture")) throw Error("Signed desktop metadata/identity mismatch");
+        metadata.protocolMajors.length !== 1 || metadata.protocolMajors[0] !== 3 || metadata.admissionProtocol !== 1 || !metadata.rollbackCompatible || metadata.fixture !== (options.mode === "fixture")) throw Error("Signed desktop metadata/identity mismatch");
     platforms[`darwin-${arch}`] = { url: `https://github.com/lamtuanvu/pacer/releases/download/v${version}/${name}`, signature, sha256: digest(bytes), bundleId: metadata.bundleId, protocolMajors: metadata.protocolMajors, admissionProtocol: 1, rollbackCompatible: true };
     const imageName = desktopDiskImageName(version, arch, channel), image = input(join(releaseDir, imageName));
     const mounted = options.mode === "fixture" ? await options.verifyDiskImage?.(image, arch) : await verifyProductionDiskImage(image, arch, options.pins);
@@ -136,6 +137,4 @@ export async function publishDesktopRelease(releaseDir: string, version: string,
     try { await publisher.compareAndSwap(previous.head, validated.feed); }
     catch (error) { if ((await publisher.readFeed()).feed !== validated.feed) throw error; }
   }
-  // After the first-generation feed, so a rerun that finds it already promoted still completes the mirror.
-  await publisher.mirrorFeed(validated.feed);
 }

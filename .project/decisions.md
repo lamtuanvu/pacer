@@ -320,6 +320,19 @@ Scope: PR #1519 only. It covers UI-2, UI-24 and CT-11 for these items, which sta
 CI, the desktop Rust tests, typecheck, the UI source check, live validation of the other scenarios and independent project reviews 1 to 6 passed; review 6's should-fix findings are fixed. The ARCH-1/ARCH-2 question about app-only update commands and the REL-9 feed-list amendment stay open. The exception expires when the next release is published.
 
 
+### UI24-1530 — old desktop updater removed, merge before the remaining UI and live checks
+
+Granted by @lamtuanvu on 2026-12-10 in chat ("merge"), after the planner listed the open checks below.
+
+Scope: PR #1530 only. It covers UI-2, UI-24 and CT-11 for these items, which stay open at merge:
+- A release-signed service starting from the app's bundled CLI end to end; only the `serve_start.rs` unit test covers it.
+- The "can't move the service" notification, which the fixture build compiles out.
+- VoiceOver on Settings → Updates and the takeover confirmation.
+- The text of the opened **Technical details** on the service failure notice.
+- Signed and notarised release builds.
+
+CI tests, Rust, typecheck, live validation of fresh consent, second launch, takeover, Keep mine, failed install with retry, missing CLI and app update with running work, and independent project reviews 1 to 6 passed; the last review had no blocking or should-fix findings. The exception expires when the next release is published.
+
 ## Open decisions
 
 Each item awaits a decision from @lamtuanvu. Established rules stay in force in the meantime.

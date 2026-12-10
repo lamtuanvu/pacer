@@ -60,7 +60,6 @@ fn validate_bundle(contents: &Path) -> Result<PathBuf, String> {
     for file in [
         "MacOS/pacer",
         "Resources/pacer",
-        "Resources/pacer-update-helper",
         "Info.plist",
         "Resources/pacer-release.json",
     ] {
@@ -79,7 +78,7 @@ fn validate_bundle(contents: &Path) -> Result<PathBuf, String> {
     )
     .map_err(|_| error())?;
     if metadata.schema != 1
-        || metadata.bundle_id != crate::ota::trust::APP_ID
+        || metadata.bundle_id != crate::build_config::APP_ID
         || metadata.version != env!("CARGO_PKG_VERSION")
         || metadata.arch != std::env::consts::ARCH
         || !metadata.protocol_majors.contains(&3)
@@ -101,7 +100,7 @@ fn validate_bundle(contents: &Path) -> Result<PathBuf, String> {
     let info = plist::Value::from_file(contents.join("Info.plist")).map_err(|_| error())?;
     let info = info.as_dictionary().ok_or_else(error)?;
     for (key, expected) in [
-        ("CFBundleIdentifier", crate::ota::trust::APP_ID),
+        ("CFBundleIdentifier", crate::build_config::APP_ID),
         ("CFBundleExecutable", "pacer"),
         ("CFBundleVersion", env!("CARGO_PKG_VERSION")),
         ("CFBundleShortVersionString", env!("CARGO_PKG_VERSION")),
@@ -116,7 +115,7 @@ fn validate_bundle(contents: &Path) -> Result<PathBuf, String> {
         .map_err(|_| error())
 }
 
-/// Embedded in the desktop executable only, never in the CLI or the update helper.
+/// Embedded in the desktop executable only, never in the CLI.
 /// A desktop executable copied onto PATH boots the GUI for every `pacer <command>`.
 /// A `const` needle is lowered to immediates in optimized builds, so the bytes live
 /// in a static that the scan reads through `black_box`. It is not `#[used]` here:
@@ -190,8 +189,7 @@ mod tests {
         for path in [
             "MacOS/pacer",
             "Resources/pacer",
-            "Resources/pacer-update-helper",
-        ] {
+            ] {
             std::fs::write(app.join(path), b"fixture").unwrap();
             std::fs::set_permissions(app.join(path), std::fs::Permissions::from_mode(0o755))
                 .unwrap();
@@ -295,7 +293,7 @@ mod tests {
     #[cfg(not(feature = "ota-fixture"))]
     #[test]
     fn release_bundle_refuses_fixture_identifiers() {
-        let fixture_app = crate::ota::trust::FIXTURE_IDENTIFIERS.app;
+        let fixture_app = crate::build_config::FIXTURE_IDENTIFIERS.app;
         let f = fixture();
         let binary = f.0.join("pacer.app/Contents/MacOS/pacer");
         let metadata = f.0.join("pacer.app/Contents/Resources/pacer-release.json");

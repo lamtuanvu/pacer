@@ -6,7 +6,7 @@ import { createTask, readTask, updateTask } from "../src/tasks/store";
 import { runningWork, workCounts } from "../src/service/running-work";
 import { readRun } from "../src/supervisor/run";
 import { writeReport, writeHeldReport } from "../src/session/reports";
-import { storedBlockers } from "../src/update/desktop/blockers";
+import { storedBlockers } from "../src/tasks/admission-blockers";
 import { fakeCtx, tmpDir } from "./helpers";
 
 /** Exact stuck shape seen after UI stop: attempt already recorded, run cleared, stopPending left. */

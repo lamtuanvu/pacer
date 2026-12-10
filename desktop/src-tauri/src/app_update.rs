@@ -42,13 +42,6 @@ pub struct Timing {
     pub stall: Duration,
     /// No download runs longer than this.
     pub download_cap: Duration,
-    /// How often an install waiting for an old helper's launch looks again.
-    pub maintenance_poll: Duration,
-    /// An install and its relaunch wait for maintenance at most this long together, whatever
-    /// started it, once the old transaction that set it is gone; then they go on.
-    pub maintenance_limit: Duration,
-    /// While that transaction still looks alive the wait goes on, but never past this.
-    pub maintenance_hard_limit: Duration,
     /// With automatic installs on, a failed update is tried again at least this long after each
     /// failure, once per entry; then the regular check takes over. The wait is counted in
     /// `auto_retry` ticks from the first tick that sees the failure, so a retry can come up to
@@ -63,9 +56,6 @@ impl Default for Timing {
             auto_retry: Duration::from_secs(5 * 60),
             stall: Duration::from_secs(60),
             download_cap: Duration::from_secs(30 * 60),
-            maintenance_poll: Duration::from_secs(1),
-            maintenance_limit: crate::logic::LAUNCH_MAINTENANCE_LIMIT,
-            maintenance_hard_limit: crate::logic::MAINTENANCE_HARD_LIMIT,
             failure_retry: [Duration::from_secs(5 * 60), Duration::from_secs(30 * 60)],
         }
     }
@@ -349,9 +339,6 @@ pub struct AppUpdate {
     /// The user asked for an install while another check or install ran: the running
     /// flow installs what it finds, or runs again for it. A user's request is never dropped.
     install_requested: AtomicBool,
-    /// When this run's install step began: the install and the relaunch share one maintenance
-    /// deadline counted from here.
-    installing_since: Mutex<Option<std::time::Instant>>,
     prefs_path: Option<PathBuf>,
     timing: Timing,
     /// When the last check after a failed service install ran.
@@ -378,7 +365,6 @@ impl AppUpdate {
             }),
             busy: AtomicBool::new(false),
             install_requested: AtomicBool::new(false),
-            installing_since: Mutex::new(None),
             prefs_path,
             timing: Timing::default(),
             failure_check: Mutex::new(None),
@@ -500,13 +486,6 @@ pub trait Host: Send + Sync + 'static {
     /// Restarts into the replaced bundle.
     fn relaunch(&self);
     fn window_in_use(&self) -> bool;
-    /// An old version's update helper launched this process and is still verifying it.
-    fn maintenance(&self) -> bool;
-    /// Whatever set maintenance (the old helper, or the connection of the old service's
-    /// transaction) is still there.
-    fn maintenance_owner_alive(&self) -> bool;
-    /// The maintenance wait timed out: end maintenance, so the update's relaunch runs.
-    fn abandon_maintenance(&self);
 }
 
 /// What started a run.
@@ -630,20 +609,6 @@ async fn install<H: Host>(host: &H, offer: H::Offer) {
         }
     };
     emit_change(host, |state| state.phase = Phase::Installing);
-    let started = std::time::Instant::now();
-    *updates.installing_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(started);
-    // An old version's helper is still verifying this launch, or the service asked for
-    // maintenance: do not swap the bundle under it. The wait is bounded whatever set
-    // maintenance, so a helper or adoption that never says `resume` cannot hold the update.
-    // At the deadline the app takes its process back: maintenance ends here, so the relaunch
-    // neither waits again nor is dropped at exit.
-    if host.maintenance() {
-        desktop_log!("pacer update: waiting for the previous version's update to finish");
-        if !wait_out_maintenance(host, started).await {
-            desktop_log!("pacer update: maintenance did not end in time; installing {version} anyway");
-            host.abandon_maintenance();
-        }
-    }
     host.pause_work().await;
     match host.install(offer, bytes).await {
         Ok(()) => {
@@ -656,30 +621,6 @@ async fn install<H: Host>(host: &H, offer: H::Offer) {
             host.resume_work().await;
         }
     }
-}
-
-/// Waits while `maintenance()` holds, counted from `started`: past `maintenance_limit` once
-/// whatever set it is gone, and never past `maintenance_hard_limit`. Returns whether
-/// maintenance ended by itself; `false` means the deadline passed and the caller goes on.
-pub async fn wait_out_maintenance<H: Host>(host: &H, started: std::time::Instant) -> bool {
-    let timing = host.updates().timing;
-    while host.maintenance() {
-        if crate::logic::maintenance_wait_over_within(
-            started.elapsed(),
-            host.maintenance_owner_alive(),
-            timing.maintenance_limit,
-            timing.maintenance_hard_limit,
-        ) {
-            return false;
-        }
-        tokio::time::sleep(timing.maintenance_poll).await;
-    }
-    true
-}
-
-/// When the current run's install step began, if it did.
-pub fn installing_since(updates: &AppUpdate) -> Option<std::time::Instant> {
-    *updates.installing_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Holds `busy` for one run. However the run ends, including a panic or a cancelled task,
@@ -755,7 +696,7 @@ pub fn start<H: Host>(host: &Arc<H>, want: Want) {
 }
 
 fn automatic<H: Host>(host: &H) -> bool {
-    host.updates().state().auto && !host.window_in_use() && !host.maintenance()
+    host.updates().state().auto && !host.window_in_use()
 }
 
 /// Checks shortly after launch and then every six hours. While an update is on offer it
@@ -871,10 +812,10 @@ impl Host for TauriHost {
         })
     }
     fn pause_work(&self) -> Task<'_, ()> {
-        Box::pin(crate::client::pause_work_for_update())
+        Box::pin(crate::client::pause_running_work())
     }
     fn resume_work(&self) -> Task<'_, ()> {
-        Box::pin(crate::client::resume_work_after_failed_update())
+        Box::pin(crate::client::resume_paused_work())
     }
     fn relaunch(&self) {
         crate::relaunch_replaced_bundle(&self.0);
@@ -883,15 +824,6 @@ impl Host for TauriHost {
         self.0.get_webview_window("main").is_some_and(|window| {
             window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false)
         })
-    }
-    fn maintenance(&self) -> bool {
-        crate::maintenance_launch(&self.0)
-    }
-    fn maintenance_owner_alive(&self) -> bool {
-        crate::maintenance_owner_alive(&self.0)
-    }
-    fn abandon_maintenance(&self) {
-        crate::abandon_maintenance(&self.0);
     }
 }
 
@@ -1210,11 +1142,6 @@ mod tests {
         pauses: std::sync::atomic::AtomicUsize,
         resumes: std::sync::atomic::AtomicUsize,
         window: AtomicBool,
-        maintenance: AtomicBool,
-        owner_alive: AtomicBool,
-        /// Relaunches the exit path would run (`logic::relaunch_on_exit`) even without the
-        /// committed-relaunch rule: maintenance itself must have ended.
-        honoured: std::sync::atomic::AtomicUsize,
         late_click: AtomicBool,
     }
 
@@ -1231,9 +1158,6 @@ mod tests {
             pauses: Default::default(),
             resumes: Default::default(),
             window: AtomicBool::new(false),
-            maintenance: AtomicBool::new(false),
-            owner_alive: AtomicBool::new(false),
-            honoured: Default::default(),
             late_click: AtomicBool::new(false),
         })
     }
@@ -1245,9 +1169,6 @@ mod tests {
             auto_retry: Duration::from_millis(20),
             stall: Duration::from_secs(5),
             download_cap: Duration::from_secs(10),
-            maintenance_poll: Duration::from_millis(5),
-            maintenance_limit: Duration::from_secs(5),
-            maintenance_hard_limit: Duration::from_secs(10),
             failure_retry: [Duration::from_secs(3600); 2],
         }
     }
@@ -1310,24 +1231,12 @@ mod tests {
         }
         fn relaunch(&self) {
             self.relaunches.fetch_add(1, Ordering::SeqCst);
-            if crate::logic::relaunch_on_exit(self.maintenance.load(Ordering::SeqCst), true, false) {
-                self.honoured.fetch_add(1, Ordering::SeqCst);
-            }
         }
         fn window_in_use(&self) -> bool {
             if self.late_click.swap(false, Ordering::SeqCst) {
                 self.updates.install_requested.store(true, Ordering::SeqCst);
             }
             self.window.load(Ordering::SeqCst)
-        }
-        fn maintenance(&self) -> bool {
-            self.maintenance.load(Ordering::SeqCst)
-        }
-        fn maintenance_owner_alive(&self) -> bool {
-            self.owner_alive.load(Ordering::SeqCst)
-        }
-        fn abandon_maintenance(&self) {
-            self.maintenance.store(false, Ordering::SeqCst);
         }
     }
 
@@ -1437,70 +1346,6 @@ mod tests {
         drop(Busy { host: host.clone(), finished: true });
         assert!(idle(&host));
         assert_eq!(host.updates.state().phase, Phase::Installing);
-    }
-
-    #[tokio::test]
-    async fn an_install_waits_for_an_old_helpers_launch_to_end() {
-        let host = fake(quick());
-        host.maintenance.store(true, Ordering::SeqCst);
-        start(&host, Want::Install);
-        until("the download", || host.updates.state().phase == Phase::Installing).await;
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        assert_eq!(host.installs.load(Ordering::SeqCst), 0, "the bundle is not swapped under the helper");
-        assert_eq!(host.pauses.load(Ordering::SeqCst), 0);
-        host.maintenance.store(false, Ordering::SeqCst);
-        until("the relaunch", || host.relaunches.load(Ordering::SeqCst) == 1).await;
-        assert_eq!(host.installs.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn maintenance_that_never_ends_does_not_hold_the_install() {
-        let host = fake(Timing { maintenance_limit: Duration::from_millis(80), ..quick() });
-        // Set by the connection (a `maintenance` message) and never followed by `resume`.
-        host.maintenance.store(true, Ordering::SeqCst);
-        start(&host, Want::Install);
-        until("the relaunch", || host.relaunches.load(Ordering::SeqCst) == 1).await;
-        assert_eq!(host.installs.load(Ordering::SeqCst), 1);
-        assert_eq!(host.pauses.load(Ordering::SeqCst), 1);
-        // The exit path really relaunches: the timed-out wait ended maintenance first.
-        assert!(!host.maintenance.load(Ordering::SeqCst));
-        assert_eq!(host.honoured.load(Ordering::SeqCst), 1, "the relaunch is not dropped at exit");
-        assert!(installing_since(&host.updates).is_some(), "the relaunch shares this deadline");
-        until("the run to end", || idle(&host)).await;
-    }
-
-    #[tokio::test]
-    async fn a_live_old_transaction_is_waited_for_up_to_the_hard_limit() {
-        let host = fake(Timing {
-            maintenance_limit: Duration::from_millis(40),
-            maintenance_hard_limit: Duration::from_millis(300),
-            ..quick()
-        });
-        host.maintenance.store(true, Ordering::SeqCst);
-        host.owner_alive.store(true, Ordering::SeqCst);
-        let started = std::time::Instant::now();
-        start(&host, Want::Install);
-        tokio::time::sleep(Duration::from_millis(150)).await;
-        assert_eq!(host.installs.load(Ordering::SeqCst), 0, "past the limit, but the old transaction is alive");
-        until("the relaunch", || host.relaunches.load(Ordering::SeqCst) == 1).await;
-        assert!(started.elapsed() >= Duration::from_millis(300));
-        assert_eq!(host.honoured.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn the_maintenance_wait_is_bounded() {
-        let host = fake(Timing { maintenance_limit: Duration::from_millis(40), ..quick() });
-        host.maintenance.store(true, Ordering::SeqCst);
-        let started = std::time::Instant::now();
-        assert!(!wait_out_maintenance(&*host, started).await);
-        assert!(started.elapsed() >= Duration::from_millis(40));
-        host.maintenance.store(false, Ordering::SeqCst);
-        assert!(wait_out_maintenance(&*host, std::time::Instant::now()).await);
-        // The deadline is shared: a wait that starts from an expired install step ends at once.
-        host.maintenance.store(true, Ordering::SeqCst);
-        let late = std::time::Instant::now();
-        assert!(!wait_out_maintenance(&*host, started).await);
-        assert!(late.elapsed() < Duration::from_millis(20));
     }
 
     #[tokio::test]

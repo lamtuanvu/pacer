@@ -4,7 +4,7 @@ import { realpathSafe } from "../core/git";
 import type { Progress } from "../supervisor/progress";
 import type { WorktreeMode } from "../config/execution";
 import type { ResultCheck } from "../classify/hooks";
-import type { ProcessIdentity } from "../update/desktop/process-identity";
+import type { ProcessIdentity } from "./process-identity";
 import type { CallerReach } from "../messaging/caller-reach";
 
 export type InteractionMode = "delegated" | "conversation";

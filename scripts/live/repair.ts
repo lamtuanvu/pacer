@@ -4,7 +4,7 @@ import {dirname,join,relative,resolve,sep} from 'node:path';
 import {z} from 'zod';
 import {agentPreview} from '../../src/core/setup';
 import {loadStrategy} from '../../src/config/strategy';
-import {processIdentity,sameProcess} from '../../src/update/desktop/process-identity';
+import {processIdentity,sameProcess} from '../../src/tasks/process-identity';
 import {loadSession,sandboxEnv,type Session} from './core';
 
 const repair = z.object({agent:z.literal('codex'),consent:z.literal(true),preview_revision:z.string().regex(/^[a-f0-9]{64}$/)}).strict();

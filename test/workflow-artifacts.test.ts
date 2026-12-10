@@ -10,7 +10,7 @@ import type { DelegateInput } from "../src/tasks/api";
 import type { TaskRecord } from "../src/tasks/types";
 import { workflowDatabase, type RunRow } from "../src/workflow/store";
 import { getArtifact, listArtifacts, storeArtifact } from "../src/workflow/artifacts";
-import { storedBlockers } from "../src/update/desktop/blockers";
+import { storedBlockers } from "../src/tasks/admission-blockers";
 import { artifactRoute } from "../src/serve/artifact-routes";
 import { buildPrompt, gitContractRule } from "../src/exec/prompt";
 

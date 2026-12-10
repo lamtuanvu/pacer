@@ -381,7 +381,7 @@ Previews never run commands. The shell CSS embeds the shared design tokens;
 
 ## Complete macOS package staging
 
-A macOS package includes its CLI/service, UI assets and `pacer-update-helper`.
+A macOS package includes its CLI/service and UI assets.
 The desktop uses only `Contents/Resources/pacer` when launched from an app
 bundle. Missing or incompatible bundled metadata is an installation error;
 `PACER_BIN` and PATH are development discovery options only. Linux keeps its
@@ -393,15 +393,13 @@ building the native app:
 
 ```sh
 bun run release --host
-cargo build --offline --locked --release --manifest-path desktop/src-tauri/Cargo.toml --bin pacer-update-helper
 # Replace VERSION with the package version and ARCH with aarch64 or x86_64.
 cp -R desktop/src-tauri/target/release/bundle/macos/pacer.app dist/release/VERSION/pacer.app
-cp desktop/src-tauri/target/release/pacer-update-helper dist/release/VERSION/pacer-update-helper
 bun scripts/release/desktop.ts dist/release/VERSION ARCH
 ```
 
 The last command prints a fresh staging directory containing `pacer.app`.
-It checks the CLI manifest/checksums, all three native executable architectures
+It checks the CLI manifest/checksums, the native executable architectures
 and version smoke tests, and app identity. It adds the resources and release
 metadata before signing. Use this complete copy for validation; the intermediate
 Tauri bundle has no bundled CLI and cannot discover one elsewhere. Staging
@@ -422,12 +420,11 @@ for required credentials, native architecture jobs, immutable assets and atomic
 feed promotion. Publishing stays disabled until explicitly configured after the
 signed native validation matrix is accepted.
 
-A production bundle compiles fixed trust with `ota-production`; its shell and
-helper must report `fixture:false`. The bundled CLI compiles the same Apple Team
-ID through the desktop-only build option. Complete staging builds `Contents/Frameworks/libpacer-native.dylib` for the target
-architecture with Xcode clang and records native transport ABI1. The library is
-signed with the same Team before the CLI, helper and app; library validation
-remains enabled. Complete staging precedes all signing;
+A production bundle compiles fixed trust with `ota-production`; its shell must
+report `fixture:false`. The bundled CLI compiles the same Apple Team ID through the
+desktop-only build option. The package has no update helper or nested library; the
+CLI is signed before the app, and library validation remains enabled. Complete
+staging precedes all signing;
 Apple notarization and stapling precede the final updater archive/signature.
 Unsigned development builds and explicit `ota-fixture` builds cannot qualify for
 the production feed. `ota-fixture` builds use the bundle identifier

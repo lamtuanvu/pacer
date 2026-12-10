@@ -3,7 +3,7 @@ import { connectClient } from "../api/client";
 import type { ApiClient } from "../api/client-types";
 import { desktopAdoptionConfirmation, desktopUpdateView } from "../view-model/updates";
 import { isVersion } from "../update/version";
-import type { UpdateStatus } from "../update/desktop/types";
+import type { UpdateStatus } from "../update/desktop-status";
 import type { Ctx } from "../types";
 import type { Command, Result } from "./types";
 export const DESKTOP_UPDATE_USAGE = "desktop-update status|check|download|restart|cancel|configure|adopt|adopt-cancel --installation <id> [--json] [--revision <n>] [--request-id <id>] [--version <v>] [--auto-download on|off] [--from-service <path> --to-service <path>]";

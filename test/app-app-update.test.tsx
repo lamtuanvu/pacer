@@ -29,13 +29,13 @@ test("the channel shown is pacer's update_channel setting, not the last check's"
 
 test("the service replacement offer stays reachable, without the old updater's diagnostics", () => {
   const offered = render(base, "1.0.0", { initialConnection: { state: "unavailable", reason: "service-takeover" } });
-  expect(offered).toContain("The pacer service was replaced by another build.");
-  expect(offered).toContain("Review service replacement");
+  expect(offered).toContain("The pacer service runs another copy of pacer, not this app's.");
+  expect(offered).toContain("Use the app's service");
   expect(offered).not.toContain("Automatic desktop updates are unavailable");
   expect(offered).not.toContain("Automatic updates are paused");
   for (const reason of ["service-identity", "handshake", "connection"] as const) {
     const html = render(base, "1.0.0", { initialConnection: { state: "unavailable", reason } });
-    expect(html).not.toContain("Review service replacement");
+    expect(html).not.toContain("Use the app's service");
     expect(html).not.toContain("Automatic desktop updates are unavailable");
     expect(html).not.toContain("desktop update");
   }
@@ -84,6 +84,10 @@ test("the service line says when the service will follow the app", () => {
   expect(render(base)).toContain("Service 1.0.0");
   expect(render(base)).not.toContain("updates to match");
   expect(render(base, "0.9.0")).toContain("Service 0.9.0 · updates to match the app when the app restarts");
+  // While moving the service to the app is failing, the version line says so instead of promising a restart.
+  const failing = render(base, "0.9.0", { initialConnection: { state: "unsupported", reason: null, serviceMove: { title: "pacer couldn't move the service to this app's copy", reason: "r", detail: "d", reinstall: false } } });
+  expect(failing).toContain("Service 0.9.0 · moving it to this app's copy failed; see below");
+  expect(failing).not.toContain("when the app restarts");
 });
 
 test("a build that cannot update hides the settings it cannot honor", () => {

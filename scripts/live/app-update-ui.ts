@@ -5,7 +5,7 @@
  */
 import { join } from "node:path";
 import { lease } from "./app-update";
-import { desktopControls } from "./ota-takeover";
+import { desktopControls } from "./desktop-controls";
 
 const [id, action, ...rest] = process.argv.slice(2);
 if (!id || !action) throw Error("usage: app-update-ui <id> texts|click <name>|capture <png> [light|dark]");

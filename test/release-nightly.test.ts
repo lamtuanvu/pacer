@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CLI_NIGHTLY_FEED_FILE } from "../scripts/release/cli-feed";
-import { DESKTOP_FEED_FILE } from "../scripts/release/desktop-feed";
+import { DESKTOP_FEED_FILE, FROZEN_DESKTOP_FEED_FILE } from "../scripts/release/desktop-feed";
 import { NIGHTLY_FEED_FILES, NIGHTLY_STAMP_FILES, isNightlyVersion, nightlyNotes, nightlyVersion, prunable, pruneNightlies, releaseChannel, stampNightly, type NightlyPruneClient } from "../scripts/release/nightly";
 import { compareVersions } from "../src/update/version";
 import { tmpDir } from "./helpers";
@@ -180,17 +180,18 @@ test("prune never selects a stable or other prerelease tag", () => {
   expect(prunable(tags, new Set(), NOW, 14, 0)).toEqual([]);
 });
 
-test("prune reads both nightly feeds and deletes only unreferenced old nightlies", async () => {
-  expect([...NIGHTLY_FEED_FILES]).toEqual([DESKTOP_FEED_FILE.nightly, CLI_NIGHTLY_FEED_FILE]);
+test("prune reads every nightly feed, the frozen first-generation one too, and deletes only unreferenced old nightlies", async () => {
+  expect([...NIGHTLY_FEED_FILES]).toEqual([DESKTOP_FEED_FILE.nightly, FROZEN_DESKTOP_FEED_FILE.nightly, CLI_NIGHTLY_FEED_FILE]);
   const releases = [60, 50, 40, 30, 20, 10].map(nightlyAt);
   const deleted: string[] = [];
   const client: NightlyPruneClient = {
     releases: async () => releases,
-    feedVersion: async file => file === "nightly.json" ? releases[0]!.tag.slice(1) : file === "cli-nightly.json" ? null : "unexpected",
+    // The frozen nightly.json still names an older nightly, which old nightly apps update through.
+    feedVersion: async file => file === "nightly-2.json" ? releases[0]!.tag.slice(1) : file === "nightly.json" ? releases[1]!.tag.slice(1) : file === "cli-nightly.json" ? null : "unexpected",
     deleteRelease: async tag => { deleted.push(tag); },
   };
-  expect(await pruneNightlies(client, NOW, 14, 3, () => {})).toEqual([releases[2]!.tag, releases[1]!.tag]);
-  expect(deleted).toEqual([releases[2]!.tag, releases[1]!.tag]);
+  expect(await pruneNightlies(client, NOW, 14, 3, () => {})).toEqual([releases[2]!.tag]);
+  expect(deleted).toEqual([releases[2]!.tag]);
   // A feed that cannot be read stops the prune before anything is deleted.
   deleted.length = 0;
   client.feedVersion = async () => { throw new Error("HTTP 500"); };

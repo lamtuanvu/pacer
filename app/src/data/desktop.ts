@@ -7,6 +7,7 @@ export const readNativeTitlebarSupport = (host?: DesktopHost) => adapter(host).r
 export const readDesktopVersion = (host?: DesktopHost) => adapter(host).readDesktopVersion();
 export const readDesktopUpdateConnection = (host?: DesktopHost) => adapter(host).readDesktopUpdateConnection();
 export const openDesktopTakeover = (host?: DesktopHost) => adapter(host).openDesktopTakeover();
+export const retryServiceMove = (host?: DesktopHost) => adapter(host).retryServiceMove();
 export type { AppUpdateState, AppUpdateCommand } from '../platform/native';
 export const readAppUpdate = (host?: DesktopHost) => adapter(host).readAppUpdate();
 export const runAppUpdate = (command: import('../platform/native').AppUpdateCommand, host?: DesktopHost) => adapter(host).runAppUpdate(command);

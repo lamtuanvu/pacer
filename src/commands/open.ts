@@ -2,7 +2,7 @@ import type { Ctx } from "../types";
 import type { Command, Result } from "./types";
 import { clearSessions, createCode } from "../serve/app-auth";
 import { DEFAULT_PORT } from "../serve/constants";
-import { DESKTOP_IDENTIFIERS } from "../update/desktop/bundle-identity";
+import { DESKTOP_IDENTIFIERS } from "../install/bundle-identity";
 
 export const OPEN_USAGE = "open [--print] [--logout] [--browser] [<screen>]  open the pacer app (requires pacer serve)";
 export type OpenDeps = { opener: (url: string) => Promise<void> };

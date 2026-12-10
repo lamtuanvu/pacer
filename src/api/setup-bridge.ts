@@ -19,7 +19,7 @@ export async function setupEffectsBridge(ctx: Ctx, request: unknown, deps: OpDep
   if (r.kind === "strategy_terminal" && typeof r.agent === "string" && (PLANNERS as readonly string[]).includes(r.agent)
     && typeof r.id === "string" && ID.test(r.id) && (r.worktree === undefined || typeof r.worktree === "string")
     && (r.requestId === undefined || typeof r.requestId === "string" && ID.test(r.requestId))) {
-    const [{ strategyArgv }, { withWork }, { openInTerminal }] = await Promise.all([import("../strategy/launcher"), import("../update/desktop/admission"), import("../terminal/open")]);
+    const [{ strategyArgv }, { withWork }, { openInTerminal }] = await Promise.all([import("../strategy/launcher"), import("../tasks/admission"), import("../terminal/open")]);
     const requestId = r.requestId as string | undefined;
     const file = join(ctx.pacerHome, "link", "sessions", `${r.id}.md`);
     const options = { argv: await strategyArgv(ctx, r.agent, readFileSync(file, "utf8"), file),
