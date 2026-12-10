@@ -29,6 +29,7 @@ mod log_sse;
 #[cfg(test)]
 #[path = "tests/log_sse.rs"]
 mod log_sse_tests;
+mod loops;
 pub(crate) mod meta_routes;
 #[cfg(test)]
 #[path = "tests/meta_routes.rs"]
@@ -1275,6 +1276,10 @@ pub async fn run_serve(
         move || base.at_now()
     };
     let beats = Arc::new(heartbeat::Heartbeat::new());
+    // The one scheduler for background loops (pacer-runtime): it takes run/runtime.lock, so a
+    // second serve on this home runs none. Health shows in /health and service.status.
+    let loops = loops::start(&ctx, core_off);
+    beats.attach_runtime(loops.clone());
     let probe = if core_off {
         // No core to probe: the service itself is the only thing health can speak for.
         tokio::spawn(heartbeat::run_off(beats.clone()))
@@ -1340,6 +1345,8 @@ pub async fn run_serve(
     // Stop long-lived SSE/WebSocket connections as well as accepting new ones.
     server.abort();
     let _ = server.await;
+    // Loops stop phase by phase within 5 s; agents they launched keep running.
+    loops.shutdown().await;
     status_timer.abort();
     probe.abort();
     // Withdraw the advert with goodbye packets before the core stops.
@@ -1357,10 +1364,17 @@ pub fn run_serve_blocking(
     version: &str,
     argv: Vec<String>,
 ) -> i32 {
+    // Loop ticks run on the blocking pool, capped so a stuck loop cannot grow it without bound.
+    // A tick abandoned at shutdown must not hold the process: the pool gets a short grace.
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
+        .max_blocking_threads(32)
         .build()
-        .and_then(|runtime| runtime.block_on(run_serve(core, env, port, version, argv)));
+        .and_then(|runtime| {
+            let result = runtime.block_on(run_serve(core, env, port, version, argv));
+            runtime.shutdown_timeout(std::time::Duration::from_millis(500));
+            result
+        });
     match result {
         Ok(()) => 0,
         Err(error) => {

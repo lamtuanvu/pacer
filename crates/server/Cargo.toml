@@ -12,6 +12,8 @@ default = ["core"]
 # Off, the door never spawns it; S8 deletes the feature.
 core = []
 test-ops = ["pacer-config-ops/test-ops", "pacer-core-bridge/test-ops"]
+# Fault-injection loops for the acceptance harness (`PACER_TEST_SEAM_*`). Never in a release build.
+test-seams = ["pacer-runtime/test-seams"]
 
 [dependencies]
 tokio.workspace = true
@@ -40,6 +42,7 @@ pacer-dispatch-ops = { path = "../dispatch-ops" }
 pacer-issues = { path = "../issues" }
 pacer-install = { path = "../install" }
 pacer-update = { path = "../update" }
+pacer-runtime = { path = "../runtime" }
 pacer-assistant-ops = { path = "../assistant-ops" }
 pacer-machine-ops = { path = "../machine-ops" }
 pacer-discovery-ops = { path = "../discovery-ops" }

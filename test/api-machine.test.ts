@@ -1,13 +1,14 @@
 import { beforeEach, expect, test } from "bun:test";
-import { cpSync } from "node:fs";
+import { cpSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fakeCtx } from "./helpers";
 import { fakeKeychain } from "./fake-keychain";
 import { OPS } from "../src/api/ops";
 import { toV2Event, v2Hello, V3_ONLY_OPS } from "../src/api/v2-compat";
-import { renderProtocolDoc } from "../scripts/protocol-doc";
 import { verifyFrom } from "../src/identity/sign";
 import { clearIdentityCache, readMeta, setIdentityPlatformForTests } from "../src/identity/store";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
+const protocolDoc = (major: 2 | 3 = 3): string => readFileSync(join(import.meta.dir, "..", "docs", major === 3 ? "protocol.md" : "protocol-v2.md"), "utf8");
 
 beforeEach(() => { clearIdentityCache(); setIdentityPlatformForTests("linux"); });
 const call = (ctx: any, name: string, params: object) => (OPS as any)[name].handler(ctx, (OPS as any)[name].params.parse(params), {});
@@ -47,7 +48,7 @@ test("machine events and machine config events are v3 only", () => {
   expect(toV2Event({ seq: 6, at: 1, type: "config", data: { area: "machine", at: 1 } })).toBeNull();
   expect(toV2Event({ seq: 7, at: 1, type: "config", data: { area: "plugins", at: 1 } })).toMatchObject({ type: "config" });
   expect(v2Hello().events).not.toContain("machine");
-  const v2 = renderProtocolDoc(2), v3 = renderProtocolDoc(3);
+  const v2 = protocolDoc(2), v3 = protocolDoc(3);
   expect(v2).not.toMatch(/event types are [^.]*`machine`/);
   expect(v2).not.toContain("`rotated`");
   expect(v3).toMatch(/event types are [^.]*`machine`/);

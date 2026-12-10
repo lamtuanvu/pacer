@@ -9,6 +9,7 @@ rust-version.workspace = true
 [features]
 default = ["core"]
 core = ["pacer-cli/core"]
+test-seams = ["pacer-cli/test-seams"]
 test-ops = ["pacer-cli/test-ops"]
 
 [dependencies]

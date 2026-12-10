@@ -84,3 +84,52 @@ fn sdk_plugin_tool_and_dev_dependency_boundaries() {
     edge.dev = true;
     assert!(!check(&policy, &[edge]).is_empty());
 }
+
+#[test]
+fn s1_crates_never_depend_on_the_core_bridge_or_the_plugin_runtime() {
+    let policy = Policy::from_toml(include_str!("../crates.toml")).unwrap();
+    for from in [
+        "pacer-runtime",
+        "pacer-exec",
+        "pacer-agents",
+        "pacer-routing",
+        "pacer-runner",
+        "pacer-cleanup",
+        "pacer-events",
+    ] {
+        assert!(policy.crates.contains_key(from), "{from} is not listed");
+        for to in ["pacer-core-bridge", "pacer-plugin-runtime"] {
+            let errors = check(&policy, &[Edge::internal(from, to)]);
+            assert!(
+                errors.iter().any(|e| e.contains("forbidden")),
+                "{from} -> {to}: {errors:?}"
+            );
+        }
+    }
+    // The layers the S1 plan relies on.
+    for (from, to) in [
+        ("pacer-agents", "pacer-exec"),
+        ("pacer-runner", "pacer-routing"),
+        ("pacer-runner", "pacer-agents"),
+        ("pacer-runner", "pacer-lifecycle"),
+        ("pacer-events", "pacer-status"),
+        ("pacer-runtime", "pacer-runner"),
+        ("pacer-runtime", "pacer-cleanup"),
+        ("pacer-runtime", "pacer-events"),
+        ("pacer-server", "pacer-runtime"),
+    ] {
+        assert!(
+            check(&policy, &[Edge::internal(from, to)]).is_empty(),
+            "{from} -> {to}"
+        );
+    }
+    // Layers 2-7 never depend on the runtime.
+    for from in [
+        "pacer-runner",
+        "pacer-cleanup",
+        "pacer-events",
+        "pacer-store",
+    ] {
+        assert!(!check(&policy, &[Edge::internal(from, "pacer-runtime")]).is_empty());
+    }
+}

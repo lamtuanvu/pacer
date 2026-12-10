@@ -18,16 +18,16 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 
 | Bucket | Code files | Tests | Support | Code lines |
 | --- | ---: | ---: | ---: | ---: |
-| `binary-e2e` | 19 | 16 | 3 | 4854 |
-| `src-unit` | 1104 | 1009 | 95 | 184051 |
+| `binary-e2e` | 19 | 16 | 3 | 4914 |
+| `src-unit` | 1104 | 1009 | 95 | 184039 |
 | `kept` | 398 | 284 | 114 | 43567 |
-| `parity` | 173 | 160 | 13 | 35005 |
+| `parity` | 172 | 159 | 13 | 34997 |
 | `plugin` | 49 | 42 | 7 | 10237 |
-| **Total** | 1743 | 1511 | 232 | 277714 |
+| **Total** | 1742 | 1510 | 232 | 277754 |
 
 Data files: 306 in 62 groups. 4 groups have no referencing file; 5 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
-Code files that reach `src/` transitively: 1423, of which 108 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
+Code files that reach `src/` transitively: 1422, of which 108 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
 
 ## Code files
 
@@ -54,8 +54,8 @@ Code files that reach `src/` transitively: 1423, of which 108 are `kept` (direct
 | `test/api-error-contract.test.ts` | test | `src-unit` | src | 27 | 3 | yes | api |
 | `test/api-events.test.ts` | test | `src-unit` | src | 137 | 20 | yes | api |
 | `test/api-http.test.ts` | test | `src-unit` | src | 361 | 13 | yes | api |
-| `test/api-log-follow.test.ts` | test | `src-unit` | src | 63 | 2 | yes | api |
-| `test/api-machine.test.ts` | test | `src-unit` | src | 119 | 5 | yes | api |
+| `test/api-log-follow.test.ts` | test | `src-unit` | src | 64 | 2 | yes | api |
+| `test/api-machine.test.ts` | test | `src-unit` | src | 120 | 5 | yes | api |
 | `test/api-ops-accounts.test.ts` | test | `src-unit` | src | 133 | 8 | yes | api |
 | `test/api-ops-canvas-abs-path.test.ts` | test | `src-unit` | src | 51 | 1 | yes | api |
 | `test/api-ops-canvas-comments.test.ts` | test | `src-unit` | src | 744 | 16 | yes | api |
@@ -818,7 +818,7 @@ Code files that reach `src/` transitively: 1423, of which 108 are `kept` (direct
 | `test/fixtures/workspace-browser.tsx` | support | `kept` | none | 77 | 0 | no | workspace |
 | `test/fixtures/workspace-organize-browser.tsx` | support | `kept` | none | 121 | 0 | no | workspace |
 | `test/fixtures/worktree-numeric.ts` | support | `src-unit` | src | 34 | 5 | yes | worktree |
-| `test/gate-m3.test.ts` | test | `binary-e2e` | e2e | 630 | 2 | yes | gate |
+| `test/gate-m3.test.ts` | test | `binary-e2e` | e2e | 690 | 2 | yes | gate |
 | `test/golden-surfaces.test.tsx` | test | `src-unit` | src | 220 | 6 | yes | golden |
 | `test/grant-planner-hooks.test.ts` | test | `src-unit` | src | 122 | 4 | yes | grant |
 | `test/grok-routing.test.ts` | test | `src-unit` | src | 63 | 6 | yes | grok |
@@ -1097,7 +1097,6 @@ Code files that reach `src/` transitively: 1423, of which 108 are `kept` (direct
 | `test/notify-level.test.ts` | test | `src-unit` | src | 11 | 3 | yes | notify |
 | `test/onboarding-try.test.ts` | test | `src-unit` | src | 120 | 15 | yes | onboarding |
 | `test/onboarding-wave1.test.ts` | test | `src-unit` | src | 109 | 11 | yes | onboarding |
-| `test/op-catalog-parity.test.ts` | test | `parity` | parity | 11 | 1 | yes | op |
 | `test/opencode-spend-status.test.ts` | test | `src-unit` | src | 133 | 9 | yes | opencode |
 | `test/orca-backend.test.ts` | test | `src-unit` | src | 1816 | 44 | yes | orca |
 | `test/orca-caller-ping.test.ts` | test | `src-unit` | src | 121 | 1 | yes | orca |
@@ -1192,7 +1191,7 @@ Code files that reach `src/` transitively: 1423, of which 108 are `kept` (direct
 | `test/plugins-endpoint-test-registry.test.ts` | test | `src-unit` | src | 22 | 3 | yes | plugins |
 | `test/plugins-endpoint-test-task.test.ts` | test | `plugin` | plugin | 6 | 0 | no | plugins |
 | `test/plugins-error-reason.test.ts` | test | `src-unit` | src | 38 | 4 | yes | plugins |
-| `test/plugins-errors.test.ts` | test | `src-unit` | src | 24 | 2 | yes | plugins |
+| `test/plugins-errors.test.ts` | test | `src-unit` | src | 26 | 2 | yes | plugins |
 | `test/plugins-events.test.ts` | test | `src-unit` | src | 67 | 5 | yes | plugins |
 | `test/plugins-executor-attempt.test.ts` | test | `src-unit` | src | 202 | 4 | yes | plugins |
 | `test/plugins-executor-available-protocol.test.ts` | test | `src-unit` | src | 77 | 2 | yes | plugins |
@@ -1280,7 +1279,7 @@ Code files that reach `src/` transitively: 1423, of which 108 are `kept` (direct
 | `test/plugins-policy-admission-races.test.ts` | test | `src-unit` | src | 71 | 6 | yes | plugins |
 | `test/plugins-policy-budget-example.test.ts` | test | `plugin` | plugin | 117 | 5 | yes | plugins |
 | `test/plugins-policy-child-gates.test.ts` | test | `src-unit` | src | 55 | 7 | yes | plugins |
-| `test/plugins-policy-contracts.test.ts` | test | `src-unit` | src | 325 | 8 | yes | plugins |
+| `test/plugins-policy-contracts.test.ts` | test | `src-unit` | src | 327 | 8 | yes | plugins |
 | `test/plugins-policy-displays.test.tsx` | test | `src-unit` | src | 163 | 9 | yes | plugins |
 | `test/plugins-policy-evaluator.test.ts` | test | `src-unit` | src | 178 | 2 | yes | plugins |
 | `test/plugins-policy-gates.test.ts` | test | `src-unit` | src | 77 | 5 | yes | plugins |
@@ -1329,9 +1328,9 @@ Code files that reach `src/` transitively: 1423, of which 108 are `kept` (direct
 | `test/project-strategy-cli.test.ts` | test | `src-unit` | src | 73 | 3 | yes | project |
 | `test/project-task-policy.test.ts` | test | `src-unit` | src | 173 | 10 | yes | project |
 | `test/prompt.test.ts` | test | `src-unit` | src | 70 | 1 | yes | prompt |
-| `test/protocol-schema-ops.test.ts` | test | `src-unit` | src | 34 | 1 | yes | protocol |
+| `test/protocol-schema-ops.test.ts` | test | `src-unit` | src | 26 | 1 | yes | protocol |
 | `test/protocol-schema-package.test.ts` | test | `src-unit` | src | 86 | 4 | yes | protocol |
-| `test/protocol-schema.test.ts` | test | `src-unit` | src | 31 | 1 | yes | protocol |
+| `test/protocol-schema.test.ts` | test | `src-unit` | src | 21 | 1 | yes | protocol |
 | `test/queue-helpers.ts` | support | `src-unit` | src | 13 | 4 | yes | queue |
 | `test/rank.test.ts` | test | `src-unit` | src | 195 | 3 | yes | rank |
 | `test/read-model-helpers.ts` | support | `src-unit` | src | 12 | 3 | yes | read |
@@ -1556,7 +1555,7 @@ Code files that reach `src/` transitively: 1423, of which 108 are `kept` (direct
 | `test/tasks-preparation-lock.test.ts` | test | `src-unit` | src | 64 | 4 | yes | tasks |
 | `test/tasks-retention.test.ts` | test | `src-unit` | src | 188 | 11 | yes | tasks |
 | `test/tasks-runner-lock.test.ts` | test | `src-unit` | src | 80 | 4 | yes | tasks |
-| `test/tasks-rust-admission-parity.test.ts` | test | `parity` | parity | 50 | 3 | yes | tasks |
+| `test/tasks-rust-admission-parity.test.ts` | test | `parity` | parity | 53 | 3 | yes | tasks |
 | `test/tasks-rust-store-parity.test.ts` | test | `parity` | parity | 416 | 3 | yes | tasks |
 | `test/tasks-sqlite.test.ts` | test | `src-unit` | src | 161 | 1 | yes | tasks |
 | `test/tasks-stop-pending-supervision.test.ts` | test | `src-unit` | src | 327 | 7 | yes | tasks |

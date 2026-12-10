@@ -2,12 +2,12 @@
 #![allow(clippy::result_large_err)]
 
 use crate::opener::{RunOutcome, TerminalDeps};
+use pacer_admission::{Blocker, BlockerKind, begin_blocker};
 use pacer_config::strategy::load_strategy;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
-use pacer_plugin_host::{Blocker, BlockerKind, begin_blocker};
 use pacer_session_host::run_dir::stop_run;
 use pacer_sessions::{
     env::native_terminal_env,

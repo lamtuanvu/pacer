@@ -365,6 +365,12 @@ fn rustfmt(code: &str) -> Result<String, String> {
 }
 
 pub fn run(check: bool) -> Result<(), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap_or(Path::new("."));
+    // P1: the client schema bundle is derived from the op catalog, before any Rust is generated.
+    crate::catalog::run(root, check)?;
+    crate::plugin_schema::check(root)?;
     let mut stale = Vec::new();
     for (schema, out) in targets() {
         emit(
@@ -386,9 +392,6 @@ pub fn run(check: bool) -> Result<(), String> {
     )?;
     // B12-1: the layer-5/6 copies are all-f64 (see gen_freshness.rs). `pacer-engine`
     // (layer 5) can't read `pacer-status`, so the same module is generated into both.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap_or(Path::new("."));
     for (constants, out) in freshness::f64_targets(root) {
         emit(
             &out,
