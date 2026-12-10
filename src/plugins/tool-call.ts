@@ -24,8 +24,11 @@ export interface CommandResult { stdout: string; stderr: string; exitCode: numbe
 /** `deadlineMs` shortens the protocol's deadline; it never extends it. */
 export interface ToolCallOptions { signal?: AbortSignal; deadlineMs?: number }
 
-/** Tool and command calls wait for each other here, so a few that hang cannot fill the pool every plugin call shares. */
-const admission = new CallAdmission(4, 16, "plugin tool call");
+/**
+ * Tool and command calls wait for each other here, so a few that hang cannot fill the pool every plugin call shares.
+ * One slot is kept for a plugin with no call running, so two plugins whose calls hang cannot take every slot.
+ */
+const admission = new CallAdmission(4, 16, "plugin tool call", 1);
 /** At most this many of one plugin's calls hold a slot at once, so one busy or hung plugin leaves slots for the others. */
 const PLUGIN_SLOTS = 2;
 const perPlugin = new Map<string, CallAdmission>();
@@ -148,7 +151,7 @@ function call<T>(ctx: Ctx, pluginId: string, method: string, params: unknown, ca
   const deadlineAt = Date.now() + Math.min(options.deadlineMs ?? TOOL_CALL_DEADLINE_MS, TOOL_CALL_DEADLINE_MS);
   // The plugin's own limit first, then the shared pool: a call waiting behind its plugin's busy calls holds no shared slot.
   const run = () => pluginAdmission(pluginId).run(deadlineAt, own => admission.run(deadlineAt, signal => pluginRegistry(ctx).call<T>(ctx, pluginId, method, params,
-    { deadlineMs: Math.max(1, deadlineAt - Date.now()), signal, ...(resources ? { resources } : {}) }), own), options.signal);
+    { deadlineMs: Math.max(1, deadlineAt - Date.now()), signal, ...(resources ? { resources } : {}) }), own, pluginId), options.signal);
   return caller.kind === "executor" ? asExecutorCall(ctx, pluginId, run) : run();
 }
 

@@ -14,7 +14,7 @@ import { callPluginTool, cleanSchemaText, listedPluginTools, runPluginCommand } 
 import { plannerToolPlugins, setPlannerTools } from "../src/plugins/tool-consent";
 import { createSession } from "../src/serve/app-auth";
 import { updateTask } from "../src/tasks/store";
-import { bearing, EXAMPLE, executor, ODD, ODD_TOOLS, post, service, type Service } from "./fixtures/plugin-tools";
+import { bearing, EXAMPLE, executor, ODD, ODD_TOOLS, oddManifest, oddSource, post, service, type Service } from "./fixtures/plugin-tools";
 import { fakeCtx, tmpDir } from "./helpers";
 
 let s: Service;
@@ -287,6 +287,22 @@ test("one plugin's hung calls do not take every slot: another plugin's tool stil
   expect(echo.isError).toBe(false);
   expect(Date.now() - started).toBeLessThan(1500);
   expect((await Promise.all(hung)).every(result => result.isError)).toBe(true);
+});
+
+test("two plugins' hung calls (two each) leave a slot: a third plugin's tool still runs at once", async () => {
+  const caller = { kind: "user" } as const, other = "fx-odd-two", dir = join(s.ctx.pacerHome, "plugins", other);
+  mkdirSync(dir);
+  writeFileSync(join(dir, "pacer-plugin.json"), JSON.stringify({ ...oddManifest, id: other }));
+  writeFileSync(join(dir, "main.ts"), oddSource.replace('id: "fx-odd"', `id: "${other}"`), { mode: 0o755 });
+  await pluginRegistry(s.ctx).enable(s.ctx, other, true);
+  const hung = [ODD, ODD, other, other].map(id => callPluginTool(s.ctx, id, "hang", {}, caller, { deadlineMs: 3000 }));
+  await Bun.sleep(300);
+  const started = Date.now();
+  const echo = await callPluginTool(s.ctx, EXAMPLE, "echo", { text: "hi" }, caller);
+  expect(echo.isError).toBe(false);
+  expect(Date.now() - started).toBeLessThan(1500);
+  expect((await Promise.all(hung)).every(result => result.isError)).toBe(true);
+  await pluginRegistry(s.ctx).disable(s.ctx, other);
 });
 
 test("a caller that goes away ends its call", async () => {
