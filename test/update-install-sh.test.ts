@@ -77,10 +77,10 @@ exec ${real} "$@"
 
 const REAL_HOME = userInfo().homedir;
 
-async function runInstall(env: Record<string, string>, bin: string | null = fakeBin("Darwin", "arm64"), args: string[] = []) {
+async function runInstall(env: Record<string, string>, bin: string | null = fakeBin("Darwin", "arm64"), args: string[] = [], cwd?: string) {
   const PATH = bin ? `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` : (process.env.PATH ?? "/usr/bin:/bin");
   const e = { HOME: tmpDir(), PACER_HOME: join(tmpDir(), ".pacer"), TMPDIR: tmpDir(), PATH, REAL_HOME, LREAL_HOME: REAL_HOME.toLowerCase(), ...env, PACER_PORT: String(closedPort()) };
-  const p = Bun.spawn([SHELL, INSTALL_SH, ...args], { env: e, stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawn([SHELL, INSTALL_SH, ...args], { env: e, cwd, timeout: 60000, killSignal: "SIGKILL", stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { code, out, err };
 }
@@ -700,4 +700,18 @@ test("a dangling symlink in the missing part of the install path is refused", as
   const viaHome = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: join(tmpDir(), "bin"), PACER_HOME: join(link, ".pacer") });
   expect(viaHome.code).toBe(1);
   expect(viaHome.err).toContain("symlink");
+});
+
+test("a relative install dir or PACER_HOME that does not exist yet neither hangs nor escapes the cwd", async () => {
+  const root = tmpDir();
+  release(root, "0.2.0");
+  for (const dir of ["bin", "newrel/sub"]) {
+    const cwd = tmpDir();
+    const r = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir }, undefined, [], cwd);
+    expect(r.code).toBe(0);
+    expect(readFileSync(join(cwd, dir, "pacer"), "utf8")).toBe(body("0.2.0", MAC));
+  }
+  const cwd = tmpDir();
+  const ph = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: join(tmpDir(), "bin"), PACER_HOME: "newph" }, undefined, [], cwd);
+  expect(ph.code).toBe(0);
 });

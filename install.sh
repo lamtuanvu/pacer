@@ -256,6 +256,7 @@ canon() {
 # directory yet (dangling, or pointing at a file) could be re-pointed into the real install.
 no_dangling() {
   nd=${1%/}
+  case $nd in /*) ;; *) nd=$(pwd)/$nd ;; esac
   while [ -n "$nd" ] && [ ! -d "$nd" ]; do
     if [ -L "$nd" ]; then die "$2 passes through the symlink $nd, which does not lead to a directory. Nothing was installed"; fi
     nd=${nd%/*}
