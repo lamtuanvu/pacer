@@ -85,6 +85,11 @@ impl Drain {
         if self.read_only || read_pause(ctx).is_some() {
             return Ok(report);
         }
+        // An empty queue costs nothing: no lease, no boot-id probe, no admission writes.
+        let mut state = AdmissionState::open(&self.home)?;
+        if order::queued(&mut state)?.is_empty() {
+            return Ok(report);
+        }
         let operation = match begin_blocker(
             &self.home,
             Blocker {
@@ -97,7 +102,6 @@ impl Drain {
             // Queued work keeps its retry intent.
             Err(_) => return Ok(report),
         };
-        let mut state = AdmissionState::open(&self.home)?;
         let mut leases: Vec<(String, WorkLease)> = Vec::new();
         let outcome = (|| -> Result<(), DrainError> {
             for entry in order::queued(&mut state)? {

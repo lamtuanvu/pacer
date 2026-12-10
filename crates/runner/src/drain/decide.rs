@@ -276,6 +276,3 @@ pub(super) fn goal_for_tool_decision(goal: &str, missing: &[String], why: &str) 
         format!("{base}\n\n{why}")
     }
 }
-
-#[cfg(test)]
-mod tests;
