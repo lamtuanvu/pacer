@@ -95,11 +95,13 @@ fn items<'a>(
 const SCHEMA_DEPTH_MAX: usize = 100;
 
 /// What is wrong with a schema's shape, in one pass with its own stack (as TS `schemaShapeProblem`): nesting past
-/// `SCHEMA_DEPTH_MAX` first, otherwise an `$async` key in any object, which makes Core's validator asynchronous.
+/// `SCHEMA_DEPTH_MAX` first; otherwise a key (a property name, say) with a control character, which would reach
+/// agents as written; otherwise an `$async` key in any object, which makes Core's validator asynchronous.
 fn schema_shape_problem(schema: &Value) -> Option<String> {
     let mut pending = vec![(schema, 1usize)];
-    // The depth wins whatever the walk meets first, as in TypeScript: an `$async` key is noted and the walk goes on.
+    // The depth wins whatever the walk meets first, as in TypeScript: the other problems are noted and the walk goes on.
     let mut has_async = false;
+    let mut has_control = false;
     while let Some((value, depth)) = pending.pop() {
         if !(value.is_object() || value.is_array()) {
             continue;
@@ -112,11 +114,16 @@ fn schema_shape_problem(schema: &Value) -> Option<String> {
         match value {
             Value::Object(map) => {
                 has_async |= map.contains_key("$async");
+                // `char::is_control` is C0, DEL and C1, the TS `CONTROL` class.
+                has_control |= map.keys().any(|key| key.chars().any(char::is_control));
                 pending.extend(map.values().map(|child| (child, depth + 1)));
             }
             Value::Array(list) => pending.extend(list.iter().map(|child| (child, depth + 1))),
             _ => {}
         }
+    }
+    if has_control {
+        return Some("inputSchema property names have no control characters".into());
     }
     has_async.then(|| "inputSchema has no $async key".into())
 }

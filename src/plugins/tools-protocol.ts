@@ -46,24 +46,30 @@ const schemaObject = z.record(z.string(), z.json()).refine(value => jsonBytes(va
 export const TOOL_SCHEMA_DEPTH_MAX = 100;
 export const SCHEMA_ASYNC_REASON = "inputSchema has no $async key";
 export const SCHEMA_DEPTH_REASON = `inputSchema is nested at most ${TOOL_SCHEMA_DEPTH_MAX} levels deep`;
+export const SCHEMA_KEY_REASON = "inputSchema property names have no control characters";
+/** C0, DEL and C1: the characters Rust's `char::is_control` names. */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 /**
  * What is wrong with a schema's shape, found in one pass with its own stack (no recursion, so no depth can overflow it):
  * nesting past `TOOL_SCHEMA_DEPTH_MAX`, which every later recursive step (validation, serializing the tool list) would
- * choke on, and otherwise an `$async` key in any object, which makes a validator answer later with a promise.
+ * choke on; otherwise a key (a property name, say) with a control character, which would reach agents as the plugin
+ * wrote it, since keys are not rewritten; otherwise an `$async` key in any object, which makes a validator answer
+ * later with a promise.
  */
 export function schemaShapeProblem(schema: unknown): string | undefined {
   const pending: [unknown, number][] = [[schema, 1]];
-  // The depth wins whatever the walk meets first: an `$async` key is noted and the walk goes on, because a caller that
-  // passes an `$async` schema to a recursive validator must not get one too deep for it.
-  let async = false;
+  // The depth wins whatever the walk meets first: the other problems are noted and the walk goes on, because a caller
+  // that passes such a schema to a recursive validator must not get one too deep for it.
+  let async = false, control = false;
   while (pending.length) {
     const [value, depth] = pending.pop()!;
     if (value === null || typeof value !== "object") continue;
     if (depth > TOOL_SCHEMA_DEPTH_MAX) return SCHEMA_DEPTH_REASON;
     if (Object.hasOwn(value, "$async")) async = true;
+    if (!Array.isArray(value) && Object.keys(value).some(key => CONTROL.test(key))) control = true;
     for (const child of Object.values(value)) pending.push([child, depth + 1]);
   }
-  return async ? SCHEMA_ASYNC_REASON : undefined;
+  return control ? SCHEMA_KEY_REASON : async ? SCHEMA_ASYNC_REASON : undefined;
 }
 /** Whether any object inside a schema has an `$async` key (within the depth a manifest allows). */
 export const hasAsyncKey = (schema: unknown): boolean => schemaShapeProblem(schema) === SCHEMA_ASYNC_REASON;

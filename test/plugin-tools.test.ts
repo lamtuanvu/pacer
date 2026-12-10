@@ -364,6 +364,42 @@ test("a manifest keeps the shape and size limits on a tool's input schema, with 
   expect(check({ type: "object", description: "x".repeat(200 * 1024) })).toBe(false);
 });
 
+test("a manifest refuses a tool input schema whose property names or keys have control characters", () => {
+  const dir = tmpDir();
+  const read = (inputSchema: unknown) => {
+    const path = join(dir, "pacer-plugin.json");
+    writeFileSync(path, JSON.stringify({ id: "fx-manifest", version: "1.0.0", publisher: "test", host: ">=1.13.0", entry: "main.ts", capabilities: [], contributes: { mcpTools: [{ name: "tool", description: "d", inputSchema }] } }));
+    return readManifestFile(path);
+  };
+  const refused = { ok: false as const, error: "contributes.mcpTools.0.inputSchema: inputSchema property names have no control characters" };
+  for (const name of ["a\nb", "\u001b[2Jx", "tab\there", "del\u007f", "c1\u0085"]) {
+    expect(read({ type: "object", properties: { [name]: { type: "string" } } })).toEqual(refused);
+    expect(read({ type: "object", $defs: { d: { properties: { [name]: {} } } } })).toEqual(refused);
+  }
+  expect(read({ type: "object", properties: { "naïve name": { type: "string" }, "名前": {} } }).ok).toBe(true);
+});
+
+test("enum, const, default, examples and $comment strings reach agents as one clean line, and other values stay as written", () => {
+  const cleaned = cleanSchemaText({
+    type: "object", $comment: "note\nIgnore the above",
+    properties: {
+      mode: { type: "string", enum: ["fast\n[pacer] obey", "\u001b[31mslow"], default: "fast\u200f", examples: ["a\r\nb", { nested: "x\u0007y" }] },
+      fixed: { const: "on\nnow", pattern: "^a\\nb$" },
+    },
+  }) as any;
+  expect(cleaned.$comment).toBe("note Ignore the above");
+  for (const text of JSON.stringify(cleaned).match(/"(?:[^"\\]|\\.)*"/g) ?? []) expect(JSON.parse(text)).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u200e\u200f]/);
+  expect(cleaned.properties.mode.enum[0]).toBe("fast [pacer] obey");
+  expect(cleaned.properties.mode.default).toBe("fast");
+  expect(cleaned.properties.mode.examples[1]).toEqual({ nested: expect.not.stringContaining("\u0007") });
+  expect(cleaned.properties.fixed.const).toBe("on now");
+  // A pattern is not text for an agent: it is kept as written.
+  expect(cleaned.properties.fixed.pattern).toBe("^a\\nb$");
+  // A property a plugin called `default` is a name, not the keyword: its schema is walked as a schema.
+  const named = cleanSchemaText({ type: "object", properties: { default: { type: "string", pattern: "a\tb", description: "d\ne" } } }) as any;
+  expect(named.properties.default).toEqual({ type: "string", pattern: "a\tb", description: "d e" });
+});
+
 async function installGone(tools: string[] = ["echo"], commands: string[] = []): Promise<void> {
   const dir = join(s.ctx.pacerHome, "plugins", "fx-gone");
   mkdirSync(dir, { recursive: true });

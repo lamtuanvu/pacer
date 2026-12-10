@@ -50,21 +50,31 @@ const commandsOf = (manifest: PluginManifest) => (manifest.contributes.commands 
 const agentLine = (text: string): string => terminalLine(text).replace(/[\u200E\u200F]/g, "");
 /** How deep `title` and `description` text is cleaned and kept; deeper text is dropped, as no honest schema has it. */
 const SCHEMA_TEXT_DEPTH = 64;
+/** Keywords whose values (at any depth inside them) are example or literal data an agent reads. */
+const SCHEMA_VALUE_KEYS = new Set(["enum", "const", "default", "examples", "$comment"]);
+/** Keywords whose object's keys are names a plugin chose (a property called `default`, say), not keywords. */
+const SCHEMA_NAME_MAPS = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
 /**
  * A copy of the schema with every `title` and `description` string cleaned like the description, or dropped below
- * `SCHEMA_TEXT_DEPTH`; nothing else changes. The walk uses its own stack, so no depth of schema can overflow it.
+ * `SCHEMA_TEXT_DEPTH`, and every string inside an `enum`, `const`, `default`, `examples` or `$comment` value cleaned the
+ * same way; nothing else changes. Property names are not rewritten: a manifest whose keys have control characters is
+ * refused (`SCHEMA_KEY_REASON`). The walk uses its own stack, so no depth of schema can overflow it.
  */
 export function cleanSchemaText(schema: unknown): unknown {
   if (schema === null || typeof schema !== "object") return schema;
   const root = structuredClone(schema) as Record<string, unknown>;
-  const stack: [Record<string, unknown> | unknown[], number][] = [[root, 0]];
+  // `value`: inside a value keyword, where every string is data an agent reads. `names`: the node's keys are names.
+  const stack: [Record<string, unknown> | unknown[], number, boolean, boolean][] = [[root, 0, false, false]];
   while (stack.length) {
-    const [node, depth] = stack.pop()!;
+    const [node, depth, value, names] = stack.pop()!;
     for (const key of Object.keys(node)) {
       const item = (node as Record<string, unknown>)[key];
-      if (!Array.isArray(node) && (key === "title" || key === "description") && typeof item === "string") {
+      const keyword = !value && !names && !Array.isArray(node);
+      const inValue = value || (keyword && SCHEMA_VALUE_KEYS.has(key));
+      if (typeof item === "string" && inValue) (node as Record<string, unknown>)[key] = agentLine(item);
+      else if (keyword && (key === "title" || key === "description") && typeof item === "string") {
         if (depth <= SCHEMA_TEXT_DEPTH) node[key] = agentLine(item); else delete node[key];
-      } else if (item !== null && typeof item === "object") stack.push([item as Record<string, unknown>, depth + 1]);
+      } else if (item !== null && typeof item === "object") stack.push([item as Record<string, unknown>, depth + 1, inValue, keyword && SCHEMA_NAME_MAPS.has(key)]);
     }
   }
   return root;

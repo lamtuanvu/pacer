@@ -188,3 +188,25 @@ fn tool_input_schema_depth_is_capped_at_100_levels() {
         );
     }
 }
+
+/// As in TypeScript: a key in a tool's inputSchema (a property name, say) with a control character refuses the manifest.
+#[test]
+fn tool_input_schema_keys_have_no_control_characters() {
+    let manifest = |schema: Value| serde_json::json!({"id":"fx-keys","version":"1.0.0","publisher":"fixture","host":">=1.13.0","contributes":{"mcpTools":[{"name":"keys","description":"d","inputSchema":schema}]}});
+    for name in ["a\nb", "\u{1b}[2Jx", "tab\there", "del\u{7f}", "c1\u{85}"] {
+        for schema in [
+            serde_json::json!({"type":"object","properties":{name:{"type":"string"}}}),
+            serde_json::json!({"type":"object","$defs":{"d":{"properties":{name:{}}}}}),
+        ] {
+            let error = parse_manifest(manifest(schema)).unwrap_err().to_string();
+            assert!(
+                error.contains("inputSchema property names have no control characters"),
+                "{name:?}: {error}"
+            );
+        }
+    }
+    assert!(parse_manifest(manifest(
+        serde_json::json!({"type":"object","properties":{"naïve name":{"type":"string"},"名前":{}}})
+    ))
+    .is_ok());
+}
