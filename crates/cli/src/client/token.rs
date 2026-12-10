@@ -27,7 +27,7 @@ fn trim(text: &str) -> &str {
 
 pub fn unsafe_file(path: &Path) -> CliError {
     let mut error = CliError::new(Code::NotAllowed, "token file is not safe to use").hint(format!(
-        "{} must be owned by you and not writable by others; run chmod 600 on it or pacer service restart",
+        "{} must be owned by you and not writable by others; run pacer service restart to replace it with a fresh private file, or run chmod 600 on it if only its mode is wrong",
         path.display()
     ));
     error.exit = Some(2);

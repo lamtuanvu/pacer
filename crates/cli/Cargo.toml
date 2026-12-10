@@ -26,6 +26,8 @@ jiff = "0.2.38"
 pacer-server = { path = "../server", default-features = false }
 pacer-session-host = { path = "../session-host" }
 pacer-exec = { path = "../exec" }
+pacer-lifecycle = { path = "../lifecycle" }
+pacer-config = { path = "../config" }
 
 [build-dependencies]
 serde_json.workspace = true

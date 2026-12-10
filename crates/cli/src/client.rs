@@ -61,7 +61,7 @@ pub fn needs_service(op: &str) -> bool {
 }
 
 /// Read-only run and workflow operations a strict executor may read in-process.
-const RUN_READ_OPS: [&str; 4] = ["run.get", "run.list", "workflow.list", "workflow.validate"];
+pub const RUN_READ_OPS: [&str; 4] = ["run.get", "run.list", "workflow.list", "workflow.validate"];
 
 #[derive(Debug, Clone)]
 pub struct Hello {
@@ -129,6 +129,10 @@ pub fn connect(env: &CliEnv, op: &str, options: Options) -> Result<Client, CliEr
         ));
     }
     // 4: strict-step enforcement reads stay in-process and read-only.
+    // S1.8: this branch does not check `PACER_ENFORCEMENT_MODE=strict`, and does not resolve the
+    // participant as the TypeScript `enforcementParticipantRead` does. It is harmless while none
+    // of the four read operations is native (the in-process call answers `unknown_op`); whoever
+    // makes one native must add both checks here.
     if env.enforcement_token.is_some() && env.executor() && RUN_READ_OPS.contains(&op) {
         return Ok(with(
             Via::Local {

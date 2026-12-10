@@ -12,6 +12,9 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 - The command line checks the token file before it sends the token: a file owned by another user, or writable by group or others, is refused (`pacer: token file is not safe to use`, exit 2) with no request and no fall back to local mode; a file readable by group or others is used with one warning. `pacer serve` now repairs the file to mode 0600 at start. Run `chmod 600 ~/.pacer/token` or `pacer service restart` if the check refuses yours.
 - `pacer help` is generated from one table of commands. Exit codes do not change.
+- `pacer pause` and `pacer resume` now go through the service when one is running, as other commands do, instead of always running in-process. They are refused with `PACER_ROLE=executor` (they were not), fail with `The selected service is unavailable` when `PACER_PORT` names a port with no service, and exit 2 on an unsafe token file.
+- `pacer api call` applies the caller policy before it connects, as before: a shell inside a task worktree counts as an executor even without `PACER_ROLE`, and a run grant reaches only the run-grant operations. `pacer api list` without a service and without the core shows only the operations `pacer api call` can serve there.
+- `pacer serve` replaces a token file that is a symlink, not a regular file or owned by another user with a fresh private file, and logs it, instead of failing to start.
 - `pacer status --line` and the bundled desktop, dashboard, setup and doctor checks read `/v3/snapshot`. The status line output does not change.
 
 ### Fixed

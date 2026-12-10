@@ -1,5 +1,6 @@
 //! Native CLI entry and compatibility handoff to the core.
 pub mod args;
+pub mod caller_policy;
 pub mod client;
 pub mod core_exec;
 mod dispatch;

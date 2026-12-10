@@ -8,7 +8,7 @@ use pacer_cli::{
     error::CliError,
     roles::RoleSet,
     router::{Invocation, Outcome, Unknown, route},
-    table::{Group, HookKind, Verb},
+    table::{Arg, Group, HookKind, Verb},
 };
 use serde_json::json;
 use std::{
@@ -40,7 +40,31 @@ fn guard_denies(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     Ok(2)
 }
 
+fn hook_exits_3(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
+    inv.io.line("a hook that wants to block");
+    Ok(3)
+}
+fn nothing(_: &mut Invocation<'_>) -> Result<i32, CliError> {
+    Ok(0)
+}
+
 static TABLE: &[Verb] = &[
+    Verb::new(&["hook-exit3"], Group::Meta, "t", RoleSet::PERSON)
+        .hook(HookKind::Worker)
+        .native(hook_exits_3),
+    Verb::new(&["hook-arg"], Group::Meta, "t", RoleSet::PERSON)
+        .hook(HookKind::Worker)
+        .args(&[Arg::required("x", "an argument")])
+        .native(nothing),
+    Verb::new(
+        &["guard-arg"],
+        Group::Meta,
+        "t",
+        RoleSet::PERSON.or(RoleSet::EXECUTOR_STRICT),
+    )
+    .hook(HookKind::Guard)
+    .args(&[Arg::required("x", "an argument")])
+    .native(nothing),
     Verb::new(&["hook-call"], Group::Meta, "t", RoleSet::PERSON)
         .hook(HookKind::UserPlanner)
         .native(hook_call),
@@ -218,11 +242,78 @@ fn under_a_grant_a_user_hook_is_silent_and_dispatches_nothing() {
         ("PACER_ROLE", "orchestrator"),
     ] {
         // The table's hook is a user-planner hook only for the exact installed forms; this row is not
-        // one, so it takes the refusal path. The silent path is covered by the roles tests.
+        // one, so it takes the refusal path, which fails open for a hook: exit 0, nothing printed.
         let out = run(&["hook-call"], port, dir.path(), &[env]);
-        assert_eq!(out.code, 2, "{env:?}: {}", out.stderr);
+        assert_eq!(
+            (out.code, out.stdout.as_str(), out.stderr.as_str()),
+            (0, "", ""),
+            "{env:?}"
+        );
     }
     assert_eq!(count.load(Ordering::SeqCst), 0, "the service was called");
+    let log = std::fs::read_to_string(dir.path().join("logs/hooks.log")).unwrap();
+    assert!(log.contains("hook-call"), "the refusal is logged: {log}");
+}
+
+#[test]
+fn a_hook_that_exits_nonzero_a_usage_error_or_a_refusal_all_exit_0_and_are_logged() {
+    let (port, _) = service("ok");
+    let dir = home();
+    for args in [&["hook-exit3"][..], &["hook-arg"], &["hook-arg", "a", "b"]] {
+        let out = run(args, port, dir.path(), &[]);
+        assert_eq!(
+            (out.code, out.stdout.as_str(), out.stderr.as_str()),
+            (0, "", ""),
+            "{args:?}"
+        );
+    }
+    let log = std::fs::read_to_string(dir.path().join("logs/hooks.log")).unwrap();
+    assert!(log.contains("hook-exit3"), "{log}");
+    assert!(log.matches("hook-arg").count() >= 2, "{log}");
+}
+
+#[test]
+fn strict_mode_keeps_a_guard_failing_closed_for_usage_errors_and_refusals() {
+    let (port, _) = service("ok");
+    let dir = home();
+    let strict = [
+        ("PACER_ENFORCEMENT_MODE", "strict"),
+        ("PACER_ENFORCEMENT_TOKEN", "t"),
+    ];
+    let usage = run(&["guard-arg"], port, dir.path(), &strict);
+    assert_eq!(
+        (usage.code, usage.stdout.as_str()),
+        (2, ""),
+        "{}",
+        usage.stderr
+    );
+    // A refusal: an orchestrator may not run this guard row.
+    let mut refused_env = strict.to_vec();
+    refused_env.push(("PACER_ROLE", "orchestrator"));
+    let refused = run(&["guard-fail"], port, dir.path(), &refused_env);
+    assert_eq!(
+        (refused.code, refused.stdout.as_str()),
+        (2, ""),
+        "{}",
+        refused.stderr
+    );
+    // Not strict: the same usage error lets the planner on.
+    let open = run(&["guard-arg"], port, dir.path(), &[]);
+    assert_eq!((open.code, open.stdout.as_str()), (0, ""));
+}
+
+#[test]
+fn the_hook_log_is_not_written_through_a_symlink() {
+    let (port, _) = service("500");
+    let dir = home();
+    let logs = dir.path().join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let target = dir.path().join("target.txt");
+    std::fs::write(&target, "keep\n").unwrap();
+    std::os::unix::fs::symlink(&target, logs.join("hooks.log")).unwrap();
+    let out = run(&["hook-call"], port, dir.path(), &[]);
+    assert_eq!(out.code, 0);
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep\n");
 }
 
 #[test]

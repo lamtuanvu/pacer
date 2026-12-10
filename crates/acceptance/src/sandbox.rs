@@ -516,8 +516,14 @@ impl Sandbox {
 
     /// Runs one CLI invocation to completion.
     pub fn cli(&self, args: &[&str]) -> Output {
+        self.cli_in(&self.repo(), args)
+    }
+
+    /// Runs one CLI invocation to completion from `cwd`.
+    pub fn cli_in(&self, cwd: &Path, args: &[&str]) -> Output {
         let output = self
             .command(args)
+            .current_dir(cwd)
             .stdin(Stdio::null())
             .output()
             .unwrap_or_else(|e| panic!("cannot run pacer {args:?}: {e}"));

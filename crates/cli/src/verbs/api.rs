@@ -1,6 +1,7 @@
 //! `pacer api list|describe <op>|call <op>`: discover and invoke protocol v3 operations.
 use crate::{
-    client::PROTOCOL,
+    caller_policy::{self, Policy},
+    client::{Kind, PROTOCOL},
     error::CliError,
     output,
     router::Invocation,
@@ -79,18 +80,20 @@ fn name_of(inv: &Invocation<'_>) -> Result<String, CliError> {
     Ok(name.to_owned())
 }
 
-fn parameters(inv: &mut Invocation<'_>) -> Result<Map<String, Value>, CliError> {
+/// The parameters, and whether they were read from standard input (which cannot be read twice).
+fn parameters(inv: &mut Invocation<'_>) -> Result<(Map<String, Value>, bool), CliError> {
     let inline = inv.args.flag("params").map(str::to_owned);
     let file = inv.args.flag("params-file").map(str::to_owned);
     if inline.is_some() && file.is_some() {
         return Err(CliError::invalid("Use only one parameter source"));
     }
+    let from_stdin = file.as_deref() == Some("-");
     let Some(text) = (match (inline, file) {
         (Some(text), _) => Some(text),
         (None, Some(path)) => Some(read_params_file(&path)?),
         (None, None) => None,
     }) else {
-        return Ok(Map::new());
+        return Ok((Map::new(), false));
     };
     if text.len() > MAX_PARAMS_BYTES {
         return Err(CliError::new(Code::TooLarge, "Parameters exceed 256 KiB"));
@@ -101,7 +104,7 @@ fn parameters(inv: &mut Invocation<'_>) -> Result<Map<String, Value>, CliError> 
         return Err(CliError::invalid("Parameters must be a JSON object"));
     };
     inv.secrets = output::secrets(&Value::Object(map.clone()));
-    Ok(map)
+    Ok((map, from_stdin))
 }
 
 fn run(inv: &mut Invocation<'_>, action: &str) -> Result<i32, CliError> {
@@ -111,15 +114,36 @@ fn run(inv: &mut Invocation<'_>, action: &str) -> Result<i32, CliError> {
     } else {
         Some(name_of(inv)?)
     };
-    let params = if action == "call" {
+    let (params, from_stdin) = if action == "call" {
         parameters(inv)?
     } else {
-        Map::new()
+        (Map::new(), false)
     };
     let op = match (&name, action) {
         (Some(name), "call") => name.clone(),
         _ => format!("api.{action}"),
     };
+    if action == "call" {
+        // The caller policy runs before any connection or token read.
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let policy = caller_policy::check(inv.env, &op, &params, &cwd)?;
+        // An operation only the core answers: with the core on, it answers `api call` as it
+        // always did, when it is the core's to decide or when no service is running.
+        let core_only = inv.env.core
+            && pacer_server::native::registry("").get(&op).is_none()
+            && (policy == Policy::Core || inv.client_for(&op)?.kind() == Kind::InProcess);
+        if core_only {
+            if from_stdin {
+                return Err(CliError::invalid(
+                    "--params-file - cannot be handed to the core; pass --params or a file",
+                ));
+            }
+            return Err(CliError::pass_to_core());
+        }
+        if policy == Policy::Core {
+            return Err(CliError::pass_to_core());
+        }
+    }
     let args: Value = match action {
         "describe" => json!({"name": name}),
         "list" => {
@@ -133,7 +157,9 @@ fn run(inv: &mut Invocation<'_>, action: &str) -> Result<i32, CliError> {
         }
         _ => Value::Object(params),
     };
+    let core = inv.env.core;
     let client = inv.client_for(&op)?;
+    let in_process = client.kind() == Kind::InProcess;
     let hello = client.hello()?;
     if !hello.protocol.starts_with(PROTOCOL) || !hello.ops.contains(&op) {
         return Err(CliError::new(
@@ -142,7 +168,19 @@ fn run(inv: &mut Invocation<'_>, action: &str) -> Result<i32, CliError> {
         )
         .hint("Use pacer api list --json; upgrade the service if discovery is unavailable."));
     }
-    let result = client.call(&op, args)?;
+    let mut result = client.call(&op, args)?;
+    // In-process without the core, `api list` shows only what `api call` can serve here.
+    if action == "list"
+        && in_process
+        && !core
+        && let Some(ops) = result.get_mut("ops").and_then(Value::as_array_mut)
+    {
+        ops.retain(|op| {
+            op.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| hello.ops.iter().any(|served| served == name))
+        });
+    }
     let out = if json_out {
         json!({ "result": result }).to_string()
     } else if action == "list" {

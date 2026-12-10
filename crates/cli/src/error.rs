@@ -9,6 +9,8 @@ pub struct CliError {
     pub hint: Option<String>,
     /// An exit code that overrides the verb's map, for errors the client itself raises.
     pub exit: Option<i32>,
+    /// Not an error: the command is for the core, which answers it. Set before any output.
+    pub pass_to_core: bool,
 }
 
 impl CliError {
@@ -18,11 +20,17 @@ impl CliError {
             message: message.into(),
             hint: None,
             exit: None,
+            pass_to_core: false,
         }
     }
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
         self
+    }
+    pub fn pass_to_core() -> Self {
+        let mut error = Self::new(Code::Internal, "handed to the core");
+        error.pass_to_core = true;
+        error
     }
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(Code::InvalidInput, message)
@@ -36,6 +44,7 @@ impl From<CoreError> for CliError {
             message: error.message,
             hint: error.hint,
             exit: None,
+            pass_to_core: false,
         }
     }
 }

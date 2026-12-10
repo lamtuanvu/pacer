@@ -10,7 +10,7 @@ use crate::{
     router::execute,
     table::{HookKind, Verb},
 };
-use std::{io::Write, time::Duration};
+use std::{io::Write, os::unix::fs::OpenOptionsExt, time::Duration};
 
 /// The longest a hook command may take in total.
 pub const BUDGET: Duration = Duration::from_millis(1500);
@@ -25,15 +25,18 @@ fn log(env: &CliEnv, verb: &Verb, what: &str) {
         return;
     }
     let path = dir.join("hooks.log");
+    // A link planted at the log path is not followed.
     let too_big = std::fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT);
     let mut options = std::fs::OpenOptions::new();
-    options.create(true).write(true);
+    options
+        .create(true)
+        .write(true)
+        .custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
     if too_big {
         options.truncate(true);
     } else {
         options.append(true);
     }
-    use std::os::unix::fs::OpenOptionsExt;
     options.mode(0o600);
     if let Ok(mut file) = options.open(path) {
         let _ = writeln!(
@@ -42,6 +45,17 @@ fn log(env: &CliEnv, verb: &Verb, what: &str) {
             verb.name(),
             env.vars.get("PACER_ROLE").map_or("", String::as_str)
         );
+    }
+}
+
+/// A hook command that could not do its job (a refusal, a usage error, a fault): logged, and it
+/// exits 0 so the planner is not blocked. A guard in strict mode fails closed (2).
+pub fn fault(verb: &Verb, env: &CliEnv, what: &str) -> i32 {
+    log(env, verb, what);
+    if verb.hook == Some(HookKind::Guard) && env.strict_executor() {
+        2
+    } else {
+        exit::OK
     }
 }
 
@@ -72,10 +86,16 @@ pub fn run_fail_open(verb: &'static Verb, parsed: Parsed, env: &CliEnv) -> i32 {
         return faulted("could not start");
     }
     match rx.recv_timeout(BUDGET) {
-        Ok((mut io, Ok(code), _)) => match io.flush() {
-            0 => code,
-            _ => code,
-        },
+        // Only a guard's own verdict is a code; any other hook that fails still lets the planner on.
+        Ok((mut io, Ok(code), _)) => {
+            if verb.hook == Some(HookKind::Guard) || code == exit::OK {
+                let _ = io.flush();
+                code
+            } else {
+                // Nothing a failing hook half-said reaches the planner.
+                faulted(&format!("exited {code}"))
+            }
+        }
         Ok((_, Err(error), _)) => faulted(&error.message),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => faulted("timed out"),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => faulted("panicked"),

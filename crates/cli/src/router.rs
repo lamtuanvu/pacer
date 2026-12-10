@@ -89,18 +89,21 @@ pub fn find<'t>(table: &'t [Verb], args: &[String]) -> Option<(&'t Verb, Vec<Str
         {
             return Some((row, rest[1..].to_vec()));
         }
-        let strict = subs.iter().any(|v| !v.flags_before_sub);
-        let index = if strict {
-            (!rest.is_empty()).then_some(0)
-        } else {
-            first_plain(rest)
-        };
-        if let Some(i) = index
-            && let Some(row) = subs.iter().find(|v| v.path[1] == rest[i])
-        {
-            let mut after = rest.to_vec();
-            after.remove(i);
-            return Some((row, after));
+        // A row that takes its subcommand first (`run decide`, as the TypeScript role gate reads
+        // it) matches only the first word; the others let flags come before it.
+        for row in &subs {
+            let index = if row.flags_before_sub {
+                first_plain(rest)
+            } else {
+                (!rest.is_empty()).then_some(0)
+            };
+            if let Some(i) = index
+                && rest[i] == row.path[1]
+            {
+                let mut after = rest.to_vec();
+                after.remove(i);
+                return Some((row, after));
+            }
         }
     }
     rows.iter()
@@ -167,14 +170,16 @@ pub(crate) fn execute(
     (io, result, secrets)
 }
 
-fn run_native(verb: &'static Verb, parsed: Parsed, env: &CliEnv) -> i32 {
+fn run_native(verb: &'static Verb, parsed: Parsed, env: &CliEnv) -> Outcome {
     let json = parsed.has("json");
     if verb.hook.is_some() {
-        return hooks::run_fail_open(verb, parsed, env);
+        return Outcome::Done(hooks::run_fail_open(verb, parsed, env));
     }
     let (mut io, result, secrets) = execute(verb, parsed, env, client::Options::default());
     let code = match result {
         Ok(code) => code,
+        // The handler found the command is the core's: nothing was printed, nothing is flushed.
+        Err(error) if error.pass_to_core => return Outcome::Pass,
         Err(error) => {
             print_error(&mut io, verb, &error, &secrets, json);
             error
@@ -182,10 +187,10 @@ fn run_native(verb: &'static Verb, parsed: Parsed, env: &CliEnv) -> i32 {
                 .unwrap_or_else(|| exit::for_error(verb, error.code))
         }
     };
-    match io.flush() {
+    Outcome::Done(match io.flush() {
         0 => code,
         failed => failed,
-    }
+    })
 }
 
 /// Handles one command line. `args` excludes the program name.
@@ -217,6 +222,9 @@ pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unk
     }
     match roles::gate(env, verb, &rest) {
         Gate::Silent => return Outcome::Done(exit::OK),
+        Gate::Refuse(message) if verb.hook.is_some() => {
+            return Outcome::Done(hooks::fault(verb, env, message));
+        }
         Gate::Refuse(message) => {
             io.error_line(message);
             io.flush();
@@ -233,11 +241,14 @@ pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unk
             io.line(help::verb_help(verb).trim_end_matches('\n'));
             Outcome::Done(io.flush())
         }
+        Parse::Usage(error) if verb.hook.is_some() => {
+            Outcome::Done(hooks::fault(verb, env, &error.problem))
+        }
         Parse::Usage(error) => {
             usage_error(&mut io, verb, &error, json);
             io.flush();
             Outcome::Done(exit::FAILURE)
         }
-        Parse::Ok(parsed) => Outcome::Done(run_native(verb, parsed, env)),
+        Parse::Ok(parsed) => run_native(verb, parsed, env),
     }
 }

@@ -164,11 +164,11 @@ pub static VERBS: &[Verb] = &[
     // Workflow and canvas.
     Verb::new(&["run", "show"], Workflow, "show a run", P.or(RUN).or(PA)).text("<id> [--json]"),
     Verb::new(&["run", "list"], Workflow, "list runs", P.or(RUN).or(PA)).text("[--status <s>] [--json]"),
-    Verb::new(&["run", "decide"], Workflow, "record a run decision", P.or(RUN)).text("<id> ..."),
-    Verb::new(&["run", "choose"], Workflow, "choose among a run's options", P.or(RUN)).text("<id> ..."),
-    Verb::new(&["run", "submit-graph"], Workflow, "submit a run graph", P.or(RUN)).text("--file <path> --id <run> ..."),
-    Verb::new(&["run", "sync"], Workflow, "sync a run's base", P.or(RUN)).text("<id> ...").exit(&[exit("sync conflict", 1)]),
-    Verb::new(&["run", "publish"], Workflow, "publish a run", P.or(RUN)).text("<id> ..."),
+    Verb::new(&["run", "decide"], Workflow, "record a run decision", P.or(RUN)).text("<id> ...").strict_sub(),
+    Verb::new(&["run", "choose"], Workflow, "choose among a run's options", P.or(RUN)).text("<id> ...").strict_sub(),
+    Verb::new(&["run", "submit-graph"], Workflow, "submit a run graph", P.or(RUN)).text("--file <path> --id <run> ...").strict_sub(),
+    Verb::new(&["run", "sync"], Workflow, "sync a run's base", P.or(RUN)).text("<id> ...").exit(&[exit("sync conflict", 1)]).strict_sub(),
+    Verb::new(&["run", "publish"], Workflow, "publish a run", P.or(RUN)).text("<id> ...").strict_sub(),
     Verb::new(&["run"], Workflow, "start and follow runs", P)
         .text("start|graph|answer|stop|retry-orchestrator|cleanup|auto|planner|budget|priority|pause|resume|seen ..."),
     Verb::new(&["step", "result"], Workflow, "report a step's result", P.or(RUN).or(S)).text("--json '<JSON object>' | --file <path>").strict_sub(),

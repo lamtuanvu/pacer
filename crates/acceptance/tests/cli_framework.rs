@@ -101,7 +101,7 @@ fn handle(mut stream: TcpStream, outcome: &Mutex<String>, seen: &Mutex<Vec<Seen>
         return reply(&mut stream, 200, "x-pacer: 1\r\n", "{}");
     }
     if path == "/v3/hello" {
-        let hello = json!({"protocol": "3.0.0", "pacer": "0", "ops": ["task.list", "api.list", "api.describe", "delegation.pause", "version.get"], "events": []});
+        let hello = json!({"protocol": "3.0.0", "pacer": "0", "ops": ["task.list", "api.list", "api.describe", "delegation.pause", "version.get", "plugin.enable"], "events": []});
         return reply(&mut stream, 200, "", &hello.to_string());
     }
     match outcome.as_str() {
@@ -422,6 +422,28 @@ fn service_start_repairs_a_loose_token_file() {
     assert_eq!(service.token, "existing-token");
 }
 
+#[test]
+fn service_start_replaces_a_symlinked_token_file_instead_of_failing() {
+    let sb = Sandbox::new(Opts::core_off());
+    std::fs::create_dir_all(sb.pacer_home()).unwrap();
+    let target = sb.pacer_home().join("elsewhere");
+    std::fs::write(&target, "outside\n").unwrap();
+    let link = sb.pacer_home().join("token");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let service = sb.serve();
+    let meta = std::fs::symlink_metadata(&link).unwrap();
+    assert!(meta.is_file(), "the link is replaced by a regular file");
+    assert_eq!(meta.permissions().mode() & 0o7777, 0o600);
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "outside\n");
+    assert_ne!(service.token, "outside");
+    // The CLI now accepts the token file.
+    let mut client = Sandbox::new(Opts::core_off());
+    client.set_env("PACER_HOME", &sb.pacer_home().to_string_lossy());
+    client.set_env("PACER_PORT", &service.port.to_string());
+    let out = client.cli(&["api", "call", "version.get", "--json"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
 // 8. PACER_PORT validation.
 #[test]
 fn an_invalid_port_exits_2() {
@@ -568,8 +590,19 @@ fn exit_codes_match_the_typescript_fixture() {
             out.stderr
         );
     }
-    // `tasks` as an executor without a grant exits 0 in the TypeScript fixture; it is not ported yet.
+    // TypeScript lets an executor without a grant run `tasks` (fixture: 0). Here the role gate
+    // lets it through to the core row too: with the core off that is "unavailable" (69), and the
+    // role refusal (2) is never printed.
     assert_eq!(roles["executor without grant: tasks"], 0);
+    let mut executor = Sandbox::new(Opts::core_off());
+    executor.set_env("PACER_ROLE", "executor");
+    let tasks = executor.cli(&["tasks"]);
+    assert_eq!(tasks.code, 69, "{}", tasks.stderr);
+    assert!(
+        !tasks.stderr.contains("PACER_ROLE") && !tasks.stderr.contains("work grants"),
+        "{}",
+        tasks.stderr
+    );
     assert_eq!(stub.requests().len(), before, "a refusal made a request");
 }
 
@@ -637,4 +670,134 @@ fn a_stalled_service_ends_the_call_within_its_timeout_and_params_files_work() {
         "{}",
         too_large.stderr
     );
+}
+
+fn task_worktree(sb: &Sandbox) -> std::path::PathBuf {
+    let dir = sb
+        .pacer_home()
+        .join("worktrees")
+        .join("repo")
+        .join("t-20261210-120000-abcd");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+// A shell inside a task worktree is an executor with no PACER_ROLE: the caller policy refuses
+// what only the person does before it reads the token or makes any request (TS assertCallerCanInvoke).
+#[test]
+fn a_task_worktree_shell_is_refused_person_only_operations_before_any_request() {
+    let stub = Stub::start();
+    let sb = sandbox_for(stub.port);
+    let cwd = task_worktree(&sb);
+    for (op, text) in [
+        ("plugin.enable", "enabling a plugin"),
+        ("task.hand_back", "handing a taken-over task back"),
+        ("step.skip", "retrying or skipping steps"),
+        ("machine.rotate", "renaming or rotating this machine"),
+        ("task.delegate", "cannot delegate onward"),
+        ("run.list", "workflow and run operations"),
+        ("canvas.project.list", "canvas operations"),
+        ("task.review", "cannot review their own task"),
+    ] {
+        let out = sb.cli_in(&cwd, &["api", "call", op, "--params", "{}"]);
+        assert_eq!(out.code, 1, "{op}: {}", out.stderr);
+        assert!(out.stderr.contains(text), "{op}: {}", out.stderr);
+    }
+    let send_back = sb.cli_in(
+        &cwd,
+        &[
+            "api",
+            "call",
+            "task.review",
+            "--params",
+            "{\"verdict\":\"retry\"}",
+        ],
+    );
+    assert_eq!(send_back.code, 1);
+    assert!(
+        send_back.stderr.contains("send_back and retry"),
+        "{}",
+        send_back.stderr
+    );
+    assert!(
+        stub.requests().is_empty(),
+        "a refused call reached the service: {:?}",
+        stub.requests()
+    );
+    // The same shell may call what an executor may, and then the token is used.
+    let allowed = sb.cli_in(&cwd, &["api", "call", "task.list", "--params", "{}"]);
+    assert_eq!(allowed.code, 0, "{}", allowed.stderr);
+    assert!(!stub.requests().is_empty());
+    // Outside the worktree the same call is the person's own.
+    let before = stub.requests().len();
+    let person = sb.cli(&["api", "call", "plugin.enable", "--params", "{}"]);
+    assert_eq!(person.code, 0, "{}", person.stderr);
+    assert!(stub.requests().len() > before);
+}
+
+// The client-side run-grant refusal: a run grant reaches only its own operations.
+#[test]
+fn a_run_grant_is_refused_operations_outside_its_list_before_any_request() {
+    let stub = Stub::start();
+    let mut sb = sandbox_for(stub.port);
+    sb.set_env("PACER_RUN_GRANT", "prg_scoped");
+    let refused = sb.cli(&["api", "call", "task.list", "--params", "{}"]);
+    assert_eq!(refused.code, 1, "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains("only run-grant operations"),
+        "{}",
+        refused.stderr
+    );
+    assert!(stub.requests().is_empty(), "{:?}", stub.requests());
+    let mut orchestrator = sandbox_for(stub.port);
+    orchestrator.set_env("PACER_ROLE", "orchestrator");
+    let out = orchestrator.cli(&["api", "call", "task.list", "--params", "{}"]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("only run-grant operations"),
+        "{}",
+        out.stderr
+    );
+    assert!(stub.requests().is_empty(), "{:?}", stub.requests());
+}
+
+// Without a service and with the core on, `api call` of an operation only the core answers goes
+// to the core, as it always did. With the core off it is refused, and `api list` shows only what
+// `api call` can serve.
+#[test]
+fn in_process_mode_hands_core_operations_to_the_core_only_when_the_core_is_on() {
+    let mut on = Sandbox::new(Opts::core_on());
+    let script = on.pacer_home().join("core.sh");
+    std::fs::write(&script, "#!/bin/sh\necho core-ran \"$@\"\nexit 7\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    on.set_env("PACER_CORE_ARGV", &json!([script]).to_string());
+    let handed = on.cli(&["api", "call", "run.list", "--params", "{}"]);
+    assert_eq!(handed.code, 7, "{}", handed.stderr);
+    assert!(
+        handed.stdout.contains("core-ran api call run.list"),
+        "{}",
+        handed.stdout
+    );
+    // A native operation still runs here.
+    let native = on.cli(&["api", "call", "version.get", "--json"]);
+    assert_eq!(native.code, 0, "{}", native.stderr);
+
+    let off = Sandbox::new(Opts::core_off());
+    let refused = off.cli(&["api", "call", "run.list", "--params", "{}"]);
+    assert_eq!(refused.code, 2, "{}", refused.stderr);
+    let listed = off.cli(&["api", "list", "--json"]);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    let body: Value = serde_json::from_str(listed.stdout.trim()).unwrap();
+    let names: Vec<&str> = body["result"]["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|op| op["name"].as_str())
+        .collect();
+    assert!(names.contains(&"version.get"));
+    assert!(
+        !names.contains(&"run.list"),
+        "api list shows an op api call refuses"
+    );
+    assert!(!off.marker_present());
 }

@@ -8,7 +8,7 @@ use pacer_foundation::Ctx;
 use std::{
     fs,
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
 };
 use subtle::ConstantTimeEq;
 
@@ -45,6 +45,21 @@ pub fn js_trim(value: &str) -> &str {
     super::js_trim::js_trim(value)
 }
 
+/// Why a token file cannot be trusted, judged from its own metadata (not through a link).
+fn untrusted_token_file(meta: &fs::Metadata, euid: u32) -> Option<&'static str> {
+    if meta.file_type().is_symlink() {
+        Some("a symlink")
+    } else if meta.is_dir() {
+        None
+    } else if !meta.is_file() {
+        Some("not a regular file")
+    } else if meta.uid() != euid {
+        Some("owned by another user")
+    } else {
+        None
+    }
+}
+
 pub fn ensure_token(ctx: &Ctx) -> io::Result<String> {
     fs::DirBuilder::new()
         .recursive(true)
@@ -61,18 +76,31 @@ pub fn ensure_token(ctx: &Ctx) -> io::Result<String> {
         .open(ctx.pacer_home.join(".token.lock"))?;
     lock.lock()?;
     let path = ctx.pacer_home.join("token");
-    match fs::read_to_string(&path) {
-        Ok(token) if !js_trim(&token).is_empty() => {
-            // SEC-7: a token file left with another mode (an older release, a restore from backup)
-            // is repaired here, so a client that refuses an unsafe file works after a restart.
-            if fs::metadata(&path)?.permissions().mode() & 0o7777 != 0o600 {
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-            }
-            return Ok(js_trim(&token).to_owned());
-        }
-        Ok(_) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+    // A token file we cannot trust (a symlink, not a regular file, owned by another user, for
+    // example left by an earlier `sudo pacer serve`) is replaced, not read or chmodded: the
+    // service must still start, and the client refuses such a file.
+    let untrusted = match fs::symlink_metadata(&path) {
+        Ok(meta) => untrusted_token_file(&meta, nix::unistd::geteuid().as_raw()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
+    };
+    if let Some(why) = untrusted {
+        eprintln!("pacer: the token file was {why}; replacing it with a fresh private file");
+    } else {
+        match fs::read_to_string(&path) {
+            Ok(token) if !js_trim(&token).is_empty() => {
+                // SEC-7: a token file left with another mode (an older release, a restore from
+                // backup) is repaired here, so a client that refuses an unsafe file works after a
+                // restart.
+                if fs::metadata(&path)?.permissions().mode() & 0o7777 != 0o600 {
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+                }
+                return Ok(js_trim(&token).to_owned());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
     }
     let token = hex::encode(rand::random::<[u8; 24]>());
     let temp = ctx.pacer_home.join(format!(
@@ -287,6 +315,53 @@ mod tests {
             fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
             0o600
         );
+    }
+
+    #[test]
+    fn ensure_token_replaces_a_symlinked_token_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("ph");
+        std::fs::create_dir_all(&home).unwrap();
+        let target = dir.path().join("elsewhere");
+        std::fs::write(&target, "outside\n").unwrap();
+        std::fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+        let path = home.join("token");
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let ctx = Ctx::with(dir.path().to_owned(), home, HashMap::new(), 0.0);
+        let token = ensure_token(&ctx).unwrap();
+        assert_ne!(token, "outside");
+        let meta = fs::symlink_metadata(&path).unwrap();
+        assert!(meta.is_file() && !meta.file_type().is_symlink());
+        assert_eq!(meta.permissions().mode() & 0o7777, 0o600);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "outside\n");
+        assert_eq!(fs::read_to_string(&path).unwrap().trim(), token);
+    }
+
+    #[test]
+    fn a_token_file_owned_by_another_user_is_untrusted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("token");
+        std::fs::write(&path, "abc\n").unwrap();
+        let meta = fs::symlink_metadata(&path).unwrap();
+        let mine = nix::unistd::geteuid().as_raw();
+        assert_eq!(untrusted_token_file(&meta, mine), None);
+        assert_eq!(
+            untrusted_token_file(&meta, mine.wrapping_add(1)),
+            Some("owned by another user")
+        );
+    }
+
+    #[test]
+    fn ensure_token_replaces_a_token_file_that_is_not_a_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("ph");
+        std::fs::create_dir_all(&home).unwrap();
+        let path = home.join("token");
+        nix::unistd::mkfifo(&path, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+        let ctx = Ctx::with(dir.path().to_owned(), home, HashMap::new(), 0.0);
+        let token = ensure_token(&ctx).unwrap();
+        assert!(fs::symlink_metadata(&path).unwrap().is_file());
+        assert_eq!(fs::read_to_string(&path).unwrap().trim(), token);
     }
 
     const PORT: u16 = 4317;

@@ -78,7 +78,8 @@ pub fn main(argv: Vec<String>) -> i32 {
         } else {
             Unknown::Pass
         };
-        let cli_env = CliEnv::from_vars(env.clone());
+        let mut cli_env = CliEnv::from_vars(env.clone());
+        cli_env.core = mode != CoreMode::Off;
         if let Outcome::Done(code) = route(VERBS, args, &cli_env, unknown) {
             return code;
         }

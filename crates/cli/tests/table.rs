@@ -4,7 +4,7 @@ use pacer_cli::{
     env::CliEnv,
     roles::{Gate, RoleSet, gate},
     router::find,
-    table::{Op, VERBS},
+    table::{Op, Stage, VERBS},
 };
 use std::collections::{BTreeSet, HashMap};
 
@@ -322,4 +322,45 @@ fn report_plumbing_is_exempt_only_with_its_proof() {
     assert_eq!(gate_of(&with, &["report"]), Gate::Allow);
     let without = env(&[("PACER_WORK_GRANT", "g"), ("PACER_RUN_DIR", "/r")]);
     assert!(matches!(gate_of(&without, &["report"]), Gate::Refuse(_)));
+}
+
+// The work-grant gate admits STEP_WORKER and PARTICIPANT rows without verifying the caller (the
+// TypeScript gate checks the step worker and the run participant). Until a native row has such a
+// check, none may carry the marks: the core gates them again today.
+#[test]
+fn no_native_row_carries_the_step_worker_or_participant_marks() {
+    for verb in VERBS {
+        if matches!(verb.stage, Stage::Native) {
+            assert!(
+                !verb.roles.has(RoleSet::STEP_WORKER) && !verb.roles.has(RoleSet::PARTICIPANT),
+                "{:?} is native and claims a role that nothing verifies",
+                verb.path
+            );
+        }
+    }
+}
+
+// TypeScript reads the orchestrator's write subcommands from the first word (`run decide`), and
+// only the reads from the first word that is not a flag.
+#[test]
+fn an_orchestrator_write_subcommand_must_come_first() {
+    let e = env(&[("PACER_ROLE", "orchestrator")]);
+    for write in ["decide", "choose", "submit-graph", "sync", "publish"] {
+        assert_eq!(gate_of(&e, &["run", write, "r1"]), Gate::Allow, "{write}");
+        assert!(
+            matches!(
+                gate_of(&e, &["run", "--json", write, "r1"]),
+                Gate::Refuse(_)
+            ),
+            "run --json {write} must be refused"
+        );
+    }
+    for read in ["show", "list"] {
+        assert_eq!(gate_of(&e, &["run", "--json", read]), Gate::Allow, "{read}");
+    }
+    let person = env(&[]);
+    assert_eq!(
+        gate_of(&person, &["run", "--json", "decide", "r1"]),
+        Gate::Allow
+    );
 }

@@ -30,6 +30,8 @@ pub struct CliEnv {
     pub enforcement_strict: bool,
     pub run_dir: Option<String>,
     pub report_token: Option<String>,
+    /// The TypeScript core is part of this run (`PACER_CORE` is not off).
+    pub core: bool,
     pub no_color: bool,
     pub columns: Option<usize>,
     /// Every variable, for the in-process registry's context.
@@ -78,6 +80,7 @@ impl CliEnv {
                 .is_some_and(|v| v == "strict"),
             run_dir: non_empty(&vars, "PACER_RUN_DIR"),
             report_token: non_empty(&vars, "PACER_REPORT_TOKEN"),
+            core: false,
             no_color: vars.contains_key("NO_COLOR"),
             columns: vars.get("COLUMNS").and_then(|v| v.parse().ok()),
             vars,
