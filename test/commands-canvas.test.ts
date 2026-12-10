@@ -1,3 +1,4 @@
+import { recordApproval } from "../src/canvas/store";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -317,6 +318,18 @@ test("wait prints the threads as JSON with a hand_over, and --confirm settles th
   expect(idle.code).toBe(0);
   expect(idle.out).toContain("no comments");
   for (const args of [["wait", id], ["wait", id, "--lease", lease, "--timeout", "0"], ["wait", id, "--lease", lease, "--timeout", "abc"]]) expect((await canvasCmd(args, bot)).code).toBe(2);
+});
+
+test("wait says when the person approved a board, so the agent stops", async () => {
+  const { ctx, id } = await fixture();
+  const bot = agent(ctx);
+  const lease = parse(await canvasCmd(["attach", id, "--json"], bot)).attachment.lease as string;
+  const waiting = canvasCmd(["wait", id, "--lease", lease, "--timeout", "20"], bot);
+  await Bun.sleep(200);
+  recordApproval(ctx, id, "a", "1".repeat(64));
+  const got = await waiting;
+  expect(got.code).toBe(0);
+  expect(got.out).toContain("approved: a (the person approved this board; stop waiting)");
 });
 
 test("an executor's comment commands run in its own environment and reach only its view", async () => {

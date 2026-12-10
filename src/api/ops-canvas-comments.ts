@@ -25,7 +25,7 @@ import {
 import { confirmComments, deliverDeps, handOverId, sendBatch, sendThreads, sendToNewAgent, takeComments, type Batch, type DeliverDeps } from "../canvas/deliver";
 import { commentChanges, publishAttachment, publishThreads } from "../canvas/publish";
 import { projectState } from "../canvas/scan";
-import { canvasDatabase, getProject, listRevisions } from "../canvas/store";
+import { canvasDatabase, getProject, listApprovals, listRevisions } from "../canvas/store";
 
 const threadId = z.string().regex(/^cth_[a-z2-7]{10}$/);
 const lease = z.string().regex(/^cat_[a-z2-7]{10}$/);
@@ -299,7 +299,7 @@ export const canvasCommentOps: Record<string, OpDef> = {
     },
   }),
   "canvas.comment.wait": op({
-    description: "Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as there are comments, with hand_over naming them, or after timeout_s seconds (default 600, max 3000) with timedOut true. Pass hand_over back as confirm on the next wait to say they arrived (they become read); until they are confirmed, every wait returns them again at once. The canvas shows the agent as waiting meanwhile, and the lease is renewed. A task's wait returns the comments of every view it holds. A lease takes 4 waits at once; one more is a conflict.",
+    description: "Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as there are comments, with hand_over naming them, as soon as the person approves a board of the held views (approved lists them; stop then), or after timeout_s seconds (default 600, max 3000) with timedOut true. Pass hand_over back as confirm on the next wait to say they arrived (they become read); until they are confirmed, every wait returns them again at once. The canvas shows the agent as waiting meanwhile, and the lease is renewed. A task's wait returns the comments of every view it holds. A lease takes 4 waits at once; one more is a conflict.",
     params: z.object({ id: projectId, lease, view: view.optional(), confirm: handOver.nullish(), timeout_s: z.number().int().min(1).max(3000).optional() }),
     handler: async (ctx, p, deps) => {
       const timeoutS = p.timeout_s ?? 600;
@@ -317,6 +317,10 @@ export const canvasCommentOps: Record<string, OpDef> = {
       // A task started for the comments of another view holds that view too.
       const views = (c: Ctx) => held.taskId === null ? [held] : heldByTask(c, p.id, held.taskId);
       let renewed = Date.now();
+      // The boards of the held views, and their approvals now: a board the person approves during the wait ends it, so the agent stops.
+      const mine = new Set(projectState(start, p.id).boards.filter(b => views(start).some(a => a.view === b.view)).map(b => b.id));
+      const approvedBefore = listApprovals(start, p.id);
+      const newlyApproved = (c: Ctx) => [...listApprovals(c, p.id)].filter(([board, hash]) => mine.has(board) && approvedBefore.get(board) !== hash).map(([board]) => board).sort();
       try {
         markWaiting(start, p.id, held.view, p.lease, waits.last());
         await publishAttachment(start, p.id, held.view);
@@ -331,6 +335,8 @@ export const canvasCommentOps: Record<string, OpDef> = {
           const result = { participant: held.participant, threads: taken.flatMap(t => agentThread(t) ?? []), hand_over: handOverId(c, taken) };
           await changes.done();
           if (taken.length) return { ...result, timedOut: false };
+          const approved = newlyApproved(c);
+          if (approved.length) return { ...result, approved, timedOut: false };
           if (Date.now() >= until) return { ...result, timedOut: true };
           if (Date.now() - renewed >= WAIT_RENEW_MS) {
             renewed = Date.now();

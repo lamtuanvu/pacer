@@ -445,11 +445,11 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
         id: pos[0], lease: flags.lease, ...(typeof flags.view === "string" ? { view: flags.view } : {}),
         // An absent confirm is left out, never sent empty.
         ...(typeof flags.confirm === "string" ? { confirm: flags.confirm } : {}), ...(timeout !== undefined ? { timeout_s: timeout } : {}),
-      }, deps) as { threads: Thread[]; hand_over: string | null; timedOut: boolean };
-      const shown = { threads: got.threads, hand_over: got.hand_over, timedOut: got.timedOut };
+      }, deps) as { threads: Thread[]; hand_over: string | null; approved?: string[]; timedOut: boolean };
+      const shown = { threads: got.threads, hand_over: got.hand_over, ...(got.approved?.length ? { approved: got.approved } : {}), timedOut: got.timedOut };
       return ok(shown, got.threads.length
         ? [renderThreads(got.threads), terminalLine(`hand_over ${got.hand_over}  (confirm before editing: pacer canvas wait ${pos[0]} --lease <lease> --confirm <hand_over>, or list or reply with --lease)`)].join("\n")
-        : "no comments");
+        : got.approved?.length ? terminalLine(`approved: ${got.approved.join(", ")} (the person approved ${got.approved.length === 1 ? "this board" : "these boards"}; stop waiting)`) : "no comments");
     }
     throw Error(USAGE);
   } catch (e) { return { code: 2, out: "", err: terminalText(`pacer: ${e instanceof Error ? e.message : String(e)}`) }; }

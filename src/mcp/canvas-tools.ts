@@ -95,7 +95,7 @@ export function registerCanvasTools(server: McpServer, run: CanvasRun): void {
       lease: lease.optional(), after: z.string().min(1).optional(), limit: z.number().int().min(1).max(500).optional(),
     }, p => ({ op: "canvas.comment.list", params: { ...p } }));
   tool("canvas_comments_wait",
-    `Wait for the person's comments; needs the lease from canvas_attach. Returns { threads, hand_over, timedOut }: as soon as there are comments, or after timeout_s seconds (default ${WAIT_DEFAULT_S}, maximum ${WAIT_MAX_S}) with timedOut true. `
+    `Wait for the person's comments; needs the lease from canvas_attach. Returns { threads, hand_over, timedOut }: as soon as there are comments; as soon as the person approves one of your boards, with approved naming them (stop then); or after timeout_s seconds (default ${WAIT_DEFAULT_S}, maximum ${WAIT_MAX_S}) with timedOut true. `
     + "Confirm on receipt, BEFORE editing, without blocking: call canvas_comments_list or canvas_comment_reply with the lease. Passing hand_over as confirm to canvas_comments_wait also confirms, but that call then waits for new comments up to timeout_s (default 600): give it a small timeout_s (1 is the minimum), or make it the wait that ends the round. Omit confirm when hand_over was null. Marking a thread addressed does not confirm it: confirm first, or the same comments are sent again. "
     + "Comments you do not confirm come back on the next wait. The canvas shows you as waiting meanwhile, and the lease is renewed. "
     + "End every round of work by calling canvas_comments_wait, and when timedOut is true and you have nothing else to do, call it again: the person's comments reach you only while you wait.",
