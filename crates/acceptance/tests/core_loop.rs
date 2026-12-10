@@ -45,6 +45,102 @@ fn core_off_native_op_answers_over_http_and_stdio() {
     assert!(!sb.marker_present());
 }
 
+/// S8.2: protocol 2 is gone. Over HTTP every method and path under `/v2` is a 404 naming `/v3`.
+fn assert_v2_is_gone(sb: &Sandbox, service: &pacer_acceptance::Service) {
+    for (method, path) in [
+        ("GET", "/v2/hello"),
+        ("GET", "/v2/snapshot"),
+        ("POST", "/v2/ops/version.get"),
+        ("GET", "/v2/events"),
+    ] {
+        let reply = sb.http_raw(service, method, path);
+        assert_eq!(reply.status, 404, "{method} {path}: {}", reply.body);
+        assert_eq!(reply.json()["error"]["code"], "unknown_op", "{path}");
+        assert!(
+            reply.json()["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("/v3")),
+            "{path}: {}",
+            reply.body
+        );
+        assert_eq!(reply.header("deprecation"), None, "{path}");
+        assert_eq!(reply.header("sunset"), None, "{path}");
+    }
+    // `/v3/hello` still answers and no longer carries the overlap fields.
+    let hello = sb.http_raw(service, "GET", "/v3/hello");
+    assert_eq!(hello.status, 200, "{}", hello.body);
+    assert_eq!(hello.header("deprecation"), None);
+    for field in ["previous", "previousRemovedIn", "removedIn"] {
+        assert!(hello.json().get(field).is_none(), "{field}: {}", hello.body);
+    }
+}
+
+/// S8.2: stdio negotiates protocol 3 only. Protocol 2 and every request before a successful
+/// `hello` are `invalid_input` errors that name v3.
+fn assert_stdio_is_v3_only(sb: &Sandbox) {
+    let mut rpc = sb.stdio();
+    let before = rpc.call("version.get", json!({}));
+    assert_eq!(before["error"]["data"]["code"], "invalid_input", "{before}");
+    assert!(
+        before["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("v3")),
+        "{before}"
+    );
+    for params in [json!({"protocol": 2}), json!({}), json!({"protocol": 4})] {
+        let reply = rpc.call("hello", params.clone());
+        assert_eq!(reply["error"]["data"]["code"], "invalid_input", "{reply}");
+        assert!(
+            reply["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("v3")),
+            "{params}: {reply}"
+        );
+    }
+    let still_refused = rpc.call("version.get", json!({}));
+    assert_eq!(
+        still_refused["error"]["data"]["code"], "invalid_input",
+        "{still_refused}"
+    );
+    let hello = rpc.call("hello", json!({"protocol": 3}));
+    assert_eq!(hello["result"]["protocol"], "3.0.0", "{hello}");
+    for field in ["previous", "previousRemovedIn", "removedIn"] {
+        assert!(hello["result"].get(field).is_none(), "{field}: {hello}");
+    }
+    // A later protocol 2 hello is refused and leaves the negotiated session working.
+    let refused = rpc.call("hello", json!({"protocol": 2}));
+    assert_eq!(
+        refused["error"]["data"]["code"], "invalid_input",
+        "{refused}"
+    );
+    let version = rpc.call("version.get", json!({}));
+    assert!(version["result"]["pacer"].is_string(), "{version}");
+}
+
+#[test]
+fn core_off_v2_is_gone_over_http() {
+    let sb = off();
+    let service = sb.serve();
+    assert_v2_is_gone(&sb, &service);
+    assert!(!sb.marker_present(), "the tripwire ran");
+}
+
+#[test]
+fn core_off_stdio_serves_protocol_3_only() {
+    let sb = off();
+    assert_stdio_is_v3_only(&sb);
+    assert!(!sb.marker_present(), "the tripwire ran");
+}
+
+#[test]
+fn core_on_v2_is_gone_and_stdio_serves_protocol_3_only() {
+    let sb = Sandbox::new(Opts::core_on());
+    let service = sb.serve();
+    // The 404 is the front door's own answer: it never reaches the fake core.
+    assert_v2_is_gone(&sb, &service);
+    assert_stdio_is_v3_only(&sb);
+}
+
 #[test]
 fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
     let mut sb = off();

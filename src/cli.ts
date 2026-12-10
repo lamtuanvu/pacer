@@ -66,7 +66,7 @@ import { markServeRegistry, shutdownPlugins } from "./plugins";
 import { holdOwnerKey } from "./plugins/host-bridge";
 import { CORE_SECRETS_ENV, CORE_SECRETS_STDIN, LEGACY_CORE_SECRETS, legacyCoreSecrets, readCoreSecrets, scrubCoreSecrets, type CoreSecrets } from "./core-secrets";
 import { runStdio } from "./api/stdio";
-import { toV2Snapshot } from "./api/v2-compat";
+import { toLineSnapshot } from "./api/line-view";
 import { StringDecoder } from "node:string_decoder";
 import { renderHook } from "./render/hook";
 import { lineFields, renderLine } from "./render/line";
@@ -126,7 +126,7 @@ const USAGE = `usage: pacer <command>
   limits check [--json] | refresh [account] [--json]  inspect or refresh account usage
   mcp [--assistant]                               run the MCP server on stdio; --assistant serves only the assistant's tools for one turn
   api list|describe <op>|call <op> [--json]       discover and invoke protocol v3 operations
-  api --stdio                                    JSON-RPC (v2 default, v3 negotiation)
+  api --stdio                                    JSON-RPC (send hello with protocol 3 first)
   serve [--port <n>] [--internal]                local HTTP status endpoint (default ${DEFAULT_PORT})
   use <strategy>                                 switch to ~/.pacer/strategies/<strategy>.yaml ("default" = strategy.yaml)
   account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]
@@ -222,9 +222,9 @@ async function status(args: string[], ctx: Ctx): Promise<Result> {
         if (!token) throw Error("token missing");
         const response = await fetch(`http://127.0.0.1:${ctx.env.PACER_PORT ?? DEFAULT_PORT}/v3/snapshot`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(300), redirect: "error" });
         if (!response.ok) { await response.body?.cancel(); throw Error("service unavailable"); }
-        const body = await response.json() as { snapshot?: Parameters<typeof toV2Snapshot>[0] };
-        // The line keeps the v2 view it has always shown (⚑ count without v3-only items); see toV2Snapshot.
-        const snapshot = body.snapshot ? toV2Snapshot(body.snapshot) as unknown as ClientSnapshot : undefined;
+        const body = await response.json() as { snapshot?: Parameters<typeof toLineSnapshot>[0] };
+        // The line keeps its own narrower attention view (⚑ count without run and discovery items); see toLineSnapshot.
+        const snapshot = body.snapshot ? toLineSnapshot(body.snapshot) as unknown as ClientSnapshot : undefined;
         if (snapshot && lineFields(snapshot).online) return lineResult(snapshot);
       } catch { /* The local link is also available while the service restarts. */ }
       try {

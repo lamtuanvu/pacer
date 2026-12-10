@@ -32,7 +32,8 @@ fn raw(id: &str) -> serde_json::Value {
 
 #[tokio::test]
 async fn connected_stream_resets_stderr_when_run_disappears_and_returns() {
-    for major in [2, 3] {
+    {
+        let major = 3;
         let home = tempfile::tempdir().unwrap();
         let run = home.path().join("run");
         task(home.path(), &run, "running");
@@ -242,6 +243,7 @@ async fn malformed_run_and_dir_have_typescript_prestream_errors() {
     let run = home.path().join("run");
     std::fs::create_dir(&run).unwrap();
     let (port, server) = compatibility_listener(home.path()).await;
+    let (reference_port, reference_server) = reference_listener(home.path()).await;
     for (n, value) in [
         None,
         Some(json!(null)),
@@ -278,12 +280,7 @@ async fn malformed_run_and_dir_have_typescript_prestream_errors() {
                 .await
                 .unwrap();
             let reference = client()
-                .request(request(
-                    port,
-                    &path.replace("/v3/", "/v2/"),
-                    Method::GET,
-                    true,
-                ))
+                .request(request(reference_port, &path, Method::GET, true))
                 .await
                 .unwrap();
             assert_eq!(
@@ -308,6 +305,7 @@ async fn malformed_run_and_dir_have_typescript_prestream_errors() {
         }
     }
     server.abort();
+    reference_server.abort();
 }
 
 #[tokio::test]
@@ -338,11 +336,13 @@ async fn old_sqlite_schema_migrates_before_native_follow() {
                 .success()
         );
         let (port, server) = compatibility_listener(home.path()).await;
+        let (reference_port, reference_server) = reference_listener(home.path()).await;
         let native = body(port, ID, 3).await;
-        let reference = body(port, ID, 2).await;
+        let reference = body(reference_port, ID, 3).await;
         assert_eq!(native, reference);
         assert_eq!(native.0, StatusCode::OK);
         server.abort();
+        reference_server.abort();
     }
 }
 
@@ -412,10 +412,12 @@ async fn a_non_numeric_legacy_json_mtime_column_reads_like_typescript() {
             );
         }
         let (port, server) = compatibility_listener(home.path()).await;
+        let (reference_port, reference_server) = reference_listener(home.path()).await;
         let native = body(port, ID, 3).await;
-        let reference = body(port, ID, 2).await;
+        let reference = body(reference_port, ID, 3).await;
         assert_eq!(native, reference);
         assert_eq!(native.0, StatusCode::OK);
+        reference_server.abort();
         server.abort();
     }
 }

@@ -1959,7 +1959,6 @@ export type ApiError = {
 
 export type Hello = {
   protocol: string;
-  previous?: string;
   pacer?: string;
   [key: string]: unknown;
 };

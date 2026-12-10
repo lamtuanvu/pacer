@@ -1668,6 +1668,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-desktop-capture"
+version = "0.0.0"
+dependencies = [
+ "flate2",
+ "hex",
+ "pacer-foundation",
+ "ring",
+ "serde_json",
+]
+
+[[package]]
 name = "pacer-desktop-protocol"
 version = "0.0.0"
 dependencies = [
@@ -1880,6 +1891,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "hex",
+ "pacer-desktop-capture",
  "pacer-foundation",
  "pacer-js-json",
  "pacer-store",
@@ -2172,7 +2184,6 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "chrono-tz",
- "icu_collator",
  "pacer-config",
  "pacer-discovery-ops",
  "pacer-engine",
@@ -2266,6 +2277,7 @@ dependencies = [
  "pacer-config",
  "pacer-config-ops",
  "pacer-core-bridge",
+ "pacer-desktop-capture",
  "pacer-discovery-ops",
  "pacer-dispatch-ops",
  "pacer-engine",
