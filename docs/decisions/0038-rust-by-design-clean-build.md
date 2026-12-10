@@ -1,4 +1,4 @@
-# ADR 0036 — Rust by design: a clean build with one cutover
+# ADR 0038 — Rust by design: a clean build with one cutover
 
 Date: 2026-12-09
 
@@ -73,7 +73,7 @@ First-party usage readers, agent drivers (executor launch), the classifier and t
 
 ### Agent harnesses are driven over structured protocols
 
-The maintainer decided on 2026-12-08: "use claude sdk, codex server, ACP for interacting with agent harness". Delegated attempts run through an `AgentDriver` over the Claude Code stream-json control protocol (what the Claude Agent SDK wraps), the Codex app-server, or the Agent Client Protocol (ACP). There is no terminal on the task path. Human attach and takeover become protocol client views (slice S5). A harness with none of the three protocols is excluded by default; the `agy` executor is the open case (undecided, recorded in decisions.md).
+The maintainer decided on 2026-12-08: "use claude sdk, codex server, ACP for interacting with agent harness". Delegated attempts run through an `AgentDriver` over the Claude Code stream-json control protocol (what the Claude Agent SDK wraps), the Codex app-server, or the Agent Client Protocol (ACP). There is no terminal on the task path. Human attach and takeover become protocol client views (slice S5). A harness with none of the three protocols is excluded by default; the `agy` executor is excluded (decided 2026-12-08, OD-18 resolved).
 
 ### Amendments
 

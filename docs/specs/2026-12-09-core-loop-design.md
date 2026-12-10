@@ -2,7 +2,7 @@
 
 Date: 2026-12-09. Status: proposed. The maintainer accepted the direction on 2026-12-08 and made the decisions recorded in [decisions.md](../../.project/decisions.md). The amendments this spec relies on (section 9) take effect only when the maintainer merges the governance PR that proposes them.
 
-Decision record: [ADR 0036](../decisions/0036-rust-by-design-clean-build.md). Governance: constitution amendment 0.30.0 (RUST-7 replaced, P13 and ARCH-12, RUST-3, SEC-5, the SQLite task-store ADR, ADR 2026-10-28) and the rules P4, P13, ARCH-12, API-5, SEC-1 to SEC-8, CT-11, CRATE-1 to CRATE-11.
+Decision record: [ADR 0038](../decisions/0038-rust-by-design-clean-build.md). Governance: constitution amendment 0.30.0 (RUST-7 replaced, P13 and ARCH-12, RUST-3, SEC-5, the SQLite task-store ADR, ADR 2026-10-28) and the rules P4, P13, ARCH-12, API-5, SEC-1 to SEC-8, CT-11, CRATE-1 to CRATE-11.
 
 Applies to: the Rust product on the `rust/build` branch, its first capability slice (S1). Reads: `src/` (the TypeScript core, "TS" below) and `crates/` at the commit where this spec was written. File and line citations are into those trees; a `~` before a line number means the line may be off by a few.
 
@@ -11,7 +11,7 @@ Applies to: the Rust product on the `rust/build` branch, its first capability sl
 - **Labels.** R = keep the TS behaviour. FIX = a deliberate change that fixes a defect. DROP = a TS behaviour that is not carried over. Every FIX and DROP names its user-visible effect.
 - **Operations.** Sources are `src/api/ops.ts` ("OPS") and `docs/testing/m2-ledger.md` ("LED"); the numbers in parentheses are line numbers. N = native only; S = selective (native for some inputs, forwarded to the TypeScript core for the rest); `+b` = a native handler that still calls the TypeScript core through `crates/core-bridge`. When S1 exits every listed operation is N with no bridge, in core-off mode.
 - **Core-off** means the service runs with no TypeScript core process at all (section 4).
-- **Slices.** S0 is the foundations slice, S1 this one, S2 first-party adapters, S3 the CLI, S4 install and update, S5 sessions, messaging, remote hosts and MCP, S6 workflows, assistant and canvas, S7 the terminal dashboard, S8 removal of `src/`. See ADR 0036.
+- **Slices.** S0 is the foundations slice, S1 this one, S2 first-party adapters, S3 the CLI, S4 install and update, S5 sessions, messaging, remote hosts and MCP, S6 workflows, assistant and canvas, S7 the terminal dashboard, S8 removal of `src/`. See ADR 0038.
 
 ## 0. Summary
 
@@ -781,7 +781,7 @@ The `agy` agent CLI has none of the three structured protocols. The maintainer d
 
 ## 9. Governance
 
-This spec is the written intent that amendment A1 requires of every slice. It depends on six proposed changes, proposed together as constitution amendment 0.30.0 and recorded in ADR 0036. None takes effect before the maintainer merges them.
+This spec is the written intent that amendment A1 requires of every slice. It depends on six proposed changes, proposed together as constitution amendment 0.30.0 and recorded in ADR 0038. None takes effect before the maintainer merges them.
 
 | ID | Change | Used by |
 |---|---|---|

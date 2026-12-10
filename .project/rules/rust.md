@@ -35,4 +35,4 @@ Why these rules exist: the Cargo workspace is the host-side port of the TypeScri
 - Generated files only come from `cargo xtask gen` (RUST-5); crate structure follows rust-crates.md (RUST-6); behavior matches TypeScript (RUST-7).
 
 Relevant reviewers: [architecture](../reviewers/architecture.md), [security](../reviewers/security.md)
-Exceptions and open decisions: the RUST-7 replacement and the RUST-3 exception are proposed by amendment 0.30.0 ([ADR 0036](../../docs/decisions/0036-rust-by-design-clean-build.md), [decisions.md](../decisions.md)); until the maintainer merges them, RUST-7 and RUST-3 stand as written. No other exception.
+Exceptions and open decisions: the RUST-7 replacement and the RUST-3 exception are proposed by amendment 0.30.0 ([ADR 0038](../../docs/decisions/0038-rust-by-design-clean-build.md), [decisions.md](../decisions.md)); until the maintainer merges them, RUST-7 and RUST-3 stand as written. No other exception.
