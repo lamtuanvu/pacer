@@ -149,7 +149,7 @@ export async function planBuild(ctx: Ctx, project: ProjectRow & { root: string }
     "When a screen runs on this machine, check it against its board (replace <port> with the port you serve it on, on 127.0.0.1, [::1] or localhost):",
     ...checks,
     "",
-    `A delegated agent may not hold the plugin tools. If you cannot run the check, do not skip it silently and do not claim the screen matches: report in your result that the check needs the planner or the person, with the board and the address the screen runs on. The handoff is on this run's branch only, so whoever runs the check from the person's checkout first writes it there (\`pacer x ${kind.plugin} ${kind.handoffTool} --project ${project.id} --boards ${boards.join(",")}\`), then runs the check.`,
+    `A delegated agent may not hold the plugin tools. If you cannot run the check, do not skip it silently and do not claim the screen matches: report in your result that the check needs the planner or the person, with the board and the address the screen runs on. The handoff is on this run's branch only: whoever runs the check from outside the run's worktree (the planner or the person) adds \`--run <this run's id>\`, so it reads the run's worktree and never their own checkout.`,
   ].join("\n");
   return { workflow, repo, title: plain(`Build ${boards.join(", ")} from the handoff`, 120), brief, handoff, files, base, design, boards };
 }

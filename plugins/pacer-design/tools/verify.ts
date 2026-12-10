@@ -15,10 +15,10 @@ export interface VerifyOutput { result: VerifyResult; screenshots: { built: stri
 
 /**
  * No handoff in the folder verify reads. After `pacer canvas build` this is expected in the person's checkout: the build commits its
- * handoff on the run's branch only. Handoff is deterministic, so writing one here for the same board content gives the same points.
+ * handoff on the run's branch only, so verify reads the run's worktree when given `--run`.
  */
 export const noHandoff = (project: string, board: string): string =>
-  `board ${board} has no handoff in this folder (handoff/${board}.accept.json). A build run's handoff is on the run's branch, not in your checkout. Write one here with pacer x pacer-design handoff --project ${project} --boards ${board}, then run verify again.`;
+  `board ${board} has no handoff in this folder (handoff/${board}.accept.json). A build run's handoff is on the run's branch, not in your checkout: add --run <run id> to verify in the run's worktree (pacer x pacer-design verify --project ${project} --board ${board} --url <url> --run <run id>). To check a screen built from this checkout instead, write a handoff here with pacer x pacer-design handoff --project ${project} --boards ${board}, then run verify again.`;
 
 /** What the host said when it refused or failed a request, in the tool's own words: its code first, as the other tools do. */
 function hostFailure(error: unknown): ToolError {

@@ -26,7 +26,7 @@ import { gitInfo } from "../src/core/git";
 import { createTaskWorktree, resolveWorktreeBase } from "../src/supervisor/worktree";
 import { listTasks, updateTask } from "../src/tasks/store";
 import { registerWork } from "../src/dispatch/work";
-import { callPluginTool } from "../src/plugins/tool-call";
+import { callPluginTool, runPluginCommand } from "../src/plugins/tool-call";
 import { storedVerify } from "../src/canvas/findings";
 import { projectState } from "../src/canvas/scan";
 import { fakeBrowser } from "./fixtures/fake-browser";
@@ -139,7 +139,7 @@ test("an approved board is handed off and a run starts with repository-relative 
     expect(run.brief).toContain("design/handoff/home.accept.json");
     expect(run.brief).toContain(`pacer x pacer-design verify --project ${id} --board home --url http://127.0.0.1:<port>/`);
     expect(run.brief).toContain("needs the planner or the person");
-    expect(run.brief).toContain(`writes it there (\`pacer x pacer-design handoff --project ${id} --boards home\`), then runs the check.`);
+    expect(run.brief).toContain("adds `--run <this run's id>`, so it reads the run's worktree and never their own checkout.");
     expect(run.brief).not.toContain(folder);
     expect(run.brief).not.toContain(ctx.home);
     expect(run.brief.length).toBeLessThanOrEqual(8000);
@@ -324,6 +324,55 @@ test("approve, build: the step's real worktree holds the handoff, and verify the
     expect(done.isError, done.content[0]!.text).toBe(false);
     expect(storedVerify(ctx, id, "base", "home")).toMatchObject({ hash: sha(HTML), from: `task:${step.id}` });
     expect(gitOut(repo, "status", "--porcelain")).toBe("");
+  } finally { await shutdownPlugins(ctx); }
+});
+
+/** A build whose first step has its real worktree, as a delegated step gets it. */
+async function builtStep(ctx: any, id: string, repo: string) {
+  const out = await build(ctx, id, {}) as any;
+  const step = listTasks(ctx).find(t => t.brief.repo === repo && t.brief.goal.includes("This step is build"))!;
+  const info = await gitInfo(ctx.run, repo);
+  if ("error" in info) throw Error(info.error);
+  const base = await resolveWorktreeBase(ctx, info.top, step.brief);
+  if ("error" in base) throw Error(base.error);
+  const wt = await createTaskWorktree(ctx, info, step.id, base.sha);
+  if ("error" in wt) throw Error(wt.error);
+  updateTask(ctx, step.id, t => { t.state = "running"; t.worktree = realpathSync(wt.path); });
+  return { run: out.run.id as string, step, workdir: realpathSync(wt.workdir) };
+}
+
+test("the person or a planner verifies a build in the run's worktree with --run, without touching their checkout", async () => {
+  const fake = fakeBrowser("ok", shown, { w: 1440, h: 900 });
+  const { ctx, id, folder, repo } = await world({ browser: fake.path });
+  try {
+    const { run, step } = await builtStep(ctx, id, repo);
+    const input = { project: id, board: "home", url: "http://127.0.0.1:5173/" };
+    // The person's checkout has no handoff: without --run, verify says so.
+    const plain = await callPluginTool(ctx, "pacer-design", "verify", input, { kind: "user" });
+    expect(plain.isError).toBe(true);
+    expect(plain.content[0]!.text).toContain("--run");
+    const done = await callPluginTool(ctx, "pacer-design", "verify", { ...input, run }, { kind: "user" });
+    expect(done.isError, done.content[0]!.text).toBe(false);
+    expect(storedVerify(ctx, id, "base", "home")).toMatchObject({ hash: sha(HTML), from: `task:${step.id}` });
+    // The command form takes the same flag.
+    const cmd = await runPluginCommand(ctx, "pacer-design", "verify", ["--project", id, "--board", "home", "--url", "http://127.0.0.1:5173/", "--run", run], undefined, { kind: "user" });
+    expect(cmd.exitCode, cmd.stderr).toBe(0);
+    expect(existsSync(join(folder, "handoff"))).toBe(false);
+    expect(gitOut(repo, "status", "--porcelain")).toBe("");
+    // A run that has no worktree with the project yet, or an unknown one, is refused by name.
+    await expect(callPluginTool(ctx, "pacer-design", "verify", { ...input, run: "run_aaaaaaaaaa" }, { kind: "user" })).rejects.toThrow(/no run run_aaaaaaaaaa/);
+    await expect(callPluginTool(ctx, "pacer-design", "verify", { ...input, run: "../etc" }, { kind: "user" })).rejects.toThrow(/run id/);
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("an executor verifies in its own worktree: --run is refused for it", async () => {
+  const fake = fakeBrowser("ok", shown, { w: 1440, h: 900 });
+  const { ctx, id, repo } = await world({ browser: fake.path });
+  try {
+    const { run, step, workdir } = await builtStep(ctx, id, repo);
+    registerWork(ctx, step.id, { allowDelegation: true });
+    const caller = { kind: "executor" as const, taskId: step.id, workdir };
+    await expect(callPluginTool(ctx, "pacer-design", "verify", { project: id, board: "home", url: "http://127.0.0.1:5173/", run }, caller)).rejects.toThrow(/own worktree/);
   } finally { await shutdownPlugins(ctx); }
 });
 

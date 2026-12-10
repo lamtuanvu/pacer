@@ -11,7 +11,10 @@ import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, posix, relative, sep } from "node:path";
 import { CoreError } from "../core/errors";
 import { readIndexFile } from "../canvas/files";
-import { getProject, listProjects, listViews, type ProjectRow } from "../canvas/store";
+import { getProject, listProjects, listViews, type ProjectRow, type ViewRow } from "../canvas/store";
+import { projectState } from "../canvas/scan";
+import { readTask } from "../tasks/store";
+import { getRun, stepsOfRun } from "../workflow/store";
 import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
 import type { PluginCaller } from "./tools-protocol";
@@ -70,13 +73,51 @@ export function linkedSourcePath(project: Pick<ProjectRow, "root" | "repo">): st
 /** Where the caller reaches a project: its folder, and the folder its linked source is relative to. */
 interface Place { root: string; repo: string | null }
 
-function placeFor(ctx: Ctx, project: ProjectRow, caller: PluginCaller, task: Pick<TaskRecord, "id" | "worktree"> | undefined): Place | null {
+/** Which copy of a project a person or planner names: a build run's worktree (`run`) or a view (`view`, as `pacer canvas --view`). */
+export interface ViewChoice { run?: unknown; view?: unknown }
+const RUN_ID = /^run_[a-z2-7]{10}$/, VIEW_ID = /^(task|checkout):[A-Za-z0-9_-]{1,128}$/;
+
+/** The views of a project, scanned again once when the one asked for is not known yet (a step's worktree made a moment ago). */
+function viewsFinding(ctx: Ctx, projectId: string, wanted: (v: ViewRow) => boolean): ViewRow[] {
+  const ok = () => listViews(ctx, projectId).filter(v => v.state === "ok" && wanted(v));
+  const found = ok();
+  if (found.length) return found;
+  try { projectState(ctx, projectId); } catch { return []; }
+  return ok();
+}
+
+/** The copy of the project a person or planner chose: the newest step worktree of a run that holds it, or a named view. */
+function chosenPlace(ctx: Ctx, project: ProjectRow, choice: ViewChoice): Place {
+  if (choice.view !== undefined) {
+    if (typeof choice.view !== "string" || !VIEW_ID.test(choice.view)) return denied("view is task:<task id> or checkout:<id>, as pacer canvas show lists them");
+    const view = viewsFinding(ctx, project.id, v => v.view === choice.view)[0];
+    const root = view ? real(view.root) : null;
+    if (!view || root === null) return denied(`${project.id} has no view ${choice.view}`);
+    const worktree = view.taskId ? readTask(ctx, view.taskId)?.worktree : undefined;
+    return { root, repo: worktree ? real(worktree) : null };
+  }
+  if (typeof choice.run !== "string" || !RUN_ID.test(choice.run)) return denied("run is a run id such as run_abcdefghij");
+  const run = getRun(ctx, choice.run);
+  if (!run) return denied(`there is no run ${choice.run}`);
+  const steps = stepsOfRun(ctx, run.id).filter(step => step.taskId).sort((a, b) => b.startedAt - a.startedAt);
+  const order = steps.map(step => step.taskId!);
+  const views = viewsFinding(ctx, project.id, v => v.taskId !== null && order.includes(v.taskId));
+  const view = order.map(id => views.find(v => v.taskId === id)).find(Boolean);
+  const root = view ? real(view.root) : null;
+  if (!view || root === null) return denied(`run ${run.id} has no worktree with project ${project.id} yet: a step of the run must have started`);
+  const worktree = readTask(ctx, view.taskId!)?.worktree;
+  return { root, repo: worktree ? real(worktree) : null };
+}
+
+function placeFor(ctx: Ctx, project: ProjectRow, caller: PluginCaller, task: Pick<TaskRecord, "id" | "worktree"> | undefined, choice: ViewChoice = {}): Place | null {
   const projectRoot = real(project.root), repo = project.repo === null ? null : real(project.repo);
-  if (caller.kind !== "executor") return projectRoot === null ? null : { root: projectRoot, repo };
+  const chosen = choice.run !== undefined || choice.view !== undefined;
+  if (caller.kind === "executor" && chosen) return denied("an executor reads the project in its own worktree; leave out run and view");
+  if (caller.kind !== "executor") return chosen ? chosenPlace(ctx, project, choice) : projectRoot === null ? null : { root: projectRoot, repo };
   const worktree = task?.worktree ? real(task.worktree) : null;
   if (!worktree || task?.id !== caller.taskId) return null;
   // The task's own copy of the project, else the project itself when it lives in the worktree.
-  const view = listViews(ctx, project.id).find(v => v.taskId === caller.taskId && v.state === "ok");
+  const view = viewsFinding(ctx, project.id, v => v.taskId === caller.taskId)[0];
   const viewRoot = view ? real(view.root) : null;
   const root = viewRoot !== null && inside(worktree, viewRoot) ? viewRoot : projectRoot !== null && inside(worktree, projectRoot) ? projectRoot : null;
   return root === null ? null : { root, repo: worktree };
@@ -109,9 +150,10 @@ function namedSource(place: Place, project: ProjectRow, from: unknown): string {
  * sees anything. Without one, the most recently opened projects the caller reaches, as many as fit in one call.
  * A source that is missing or may not be granted is left out; the project still is.
  */
-export function canvasTreeRequests(ctx: Ctx, caller: PluginCaller, task: Pick<TaskRecord, "id" | "worktree"> | undefined, projectId?: unknown, notes: string[] = [], from?: unknown): TreeRequest[] {
+export function canvasTreeRequests(ctx: Ctx, caller: PluginCaller, task: Pick<TaskRecord, "id" | "worktree"> | undefined, projectId?: unknown, notes: string[] = [], from?: unknown, choice: ViewChoice = {}): TreeRequest[] {
   let projects: ProjectRow[];
   if (from !== undefined && projectId === undefined) return denied("a source to read needs the project it belongs to");
+  if ((choice.run !== undefined || choice.view !== undefined) && projectId === undefined) return denied("a run or view to read needs the project it belongs to");
   if (projectId !== undefined) {
     const project = typeof projectId === "string" && PROJECT_ID.test(projectId) ? getProject(ctx, projectId) : null;
     if (!project?.token) return denied("that project is not registered");
@@ -122,7 +164,7 @@ export function canvasTreeRequests(ctx: Ctx, caller: PluginCaller, task: Pick<Ta
   const requests: TreeRequest[] = [];
   let reached = 0;
   for (const project of projects) {
-    const place = placeFor(ctx, project, caller, task);
+    const place = placeFor(ctx, project, caller, task, choice);
     if (place === null) {
       if (projectId !== undefined) return denied(caller.kind === "executor" ? "that project is not inside this task's worktree" : "that project's folder is not available");
       continue;
@@ -153,6 +195,6 @@ export function canvasTreeRequests(ctx: Ctx, caller: PluginCaller, task: Pick<Ta
 }
 
 /** The directory trees of one call, or undefined when it has none. */
-export function canvasResources(ctx: Ctx, caller: PluginCaller, task: Pick<TaskRecord, "id" | "worktree"> | undefined, projectId?: unknown, notes: string[] = [], from?: unknown) {
-  return withTrees(ctx, canvasTreeRequests(ctx, caller, task, projectId, notes, from));
+export function canvasResources(ctx: Ctx, caller: PluginCaller, task: Pick<TaskRecord, "id" | "worktree"> | undefined, projectId?: unknown, notes: string[] = [], from?: unknown, choice: ViewChoice = {}) {
+  return withTrees(ctx, canvasTreeRequests(ctx, caller, task, projectId, notes, from, choice));
 }

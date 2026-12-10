@@ -119,6 +119,7 @@ test("an address that is not loopback is refused before a browser starts; so is 
     // After a build the handoff is on the run's branch only: the message says exactly what to run here (N4).
     expect(textOf(none)).toContain(`board home has no handoff in this folder (handoff/home.accept.json)`);
     expect(textOf(none)).toContain(`pacer x pacer-design handoff --project ${id} --boards home`);
+    expect(textOf(none)).toContain("--run <run id>");
     expect(textOf(none)).toContain("then run verify again");
     expect(storedVerify(ctx, id, "base", "home")).toBeNull();
   } finally { await shutdownPlugins(ctx); }
