@@ -42,20 +42,31 @@ const jsonBytes = (value: unknown) => utf8Bytes(JSON.stringify(value));
 const boundedText = (maxBytes: number) => z.string().max(maxBytes).refine(text => jsonBytes(text) <= maxBytes, `at most ${maxBytes} bytes serialized`);
 const pathText = z.string().min(1).max(4096);
 const schemaObject = z.record(z.string(), z.json()).refine(value => jsonBytes(value) <= TOOL_SCHEMA_MAX_BYTES, `at most ${TOOL_SCHEMA_MAX_BYTES} bytes serialized`);
-/** Whether any object inside a schema has an `$async` key: it makes the validator answer later, with a promise. */
-export function hasAsyncKey(schema: unknown): boolean {
-  const pending = [schema];
+/** How deep objects and arrays may nest in a tool's `inputSchema`, the root object counting as level 1. */
+export const TOOL_SCHEMA_DEPTH_MAX = 256;
+export const SCHEMA_ASYNC_REASON = "inputSchema has no $async key";
+export const SCHEMA_DEPTH_REASON = `inputSchema is nested at most ${TOOL_SCHEMA_DEPTH_MAX} levels deep`;
+/**
+ * What is wrong with a schema's shape, found in one pass with its own stack (no recursion, so no depth can overflow it):
+ * an `$async` key in any object, which makes a validator answer later with a promise, or nesting past
+ * `TOOL_SCHEMA_DEPTH_MAX`, which every later recursive step (validation, serializing the tool list) would choke on.
+ */
+export function schemaShapeProblem(schema: unknown): string | undefined {
+  const pending: [unknown, number][] = [[schema, 1]];
   while (pending.length) {
-    const value = pending.pop();
+    const [value, depth] = pending.pop()!;
     if (value === null || typeof value !== "object") continue;
-    if (Object.hasOwn(value, "$async")) return true;
-    for (const child of Object.values(value)) pending.push(child);
+    if (depth > TOOL_SCHEMA_DEPTH_MAX) return SCHEMA_DEPTH_REASON;
+    if (Object.hasOwn(value, "$async")) return SCHEMA_ASYNC_REASON;
+    for (const child of Object.values(value)) pending.push([child, depth + 1]);
   }
-  return false;
+  return undefined;
 }
+/** Whether any object inside a schema has an `$async` key (within the depth a manifest allows). */
+export const hasAsyncKey = (schema: unknown): boolean => schemaShapeProblem(schema) === SCHEMA_ASYNC_REASON;
 const objectRootSchema = schemaObject
   .refine(value => value.type === "object", { error: "inputSchema is a JSON Schema whose root is type \"object\"" })
-  .refine(value => !hasAsyncKey(value), { error: "inputSchema has no $async key" });
+  .superRefine((value, ctx) => { const problem = schemaShapeProblem(value); if (problem) ctx.addIssue({ code: "custom", message: problem }); });
 
 export const mcpToolContribution = z.object({
   name: pluginName,

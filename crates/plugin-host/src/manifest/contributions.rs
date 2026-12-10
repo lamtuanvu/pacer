@@ -91,18 +91,32 @@ fn items<'a>(
         .collect()
 }
 
-/// Whether any object inside a schema has an `$async` key, which makes Core's validator asynchronous.
-fn has_async_key(schema: &Value) -> bool {
-    let mut pending = vec![schema];
-    while let Some(value) = pending.pop() {
+/// How deep objects and arrays nest in a tool's inputSchema, the root object being level 1 (TS `TOOL_SCHEMA_DEPTH_MAX`).
+const SCHEMA_DEPTH_MAX: usize = 256;
+
+/// What is wrong with a schema's shape, in one pass with its own stack (as TS `schemaShapeProblem`): an `$async`
+/// key in any object, which makes Core's validator asynchronous, or nesting past `SCHEMA_DEPTH_MAX`.
+fn schema_shape_problem(schema: &Value) -> Option<String> {
+    let mut pending = vec![(schema, 1usize)];
+    while let Some((value, depth)) = pending.pop() {
+        if !(value.is_object() || value.is_array()) {
+            continue;
+        }
+        if depth > SCHEMA_DEPTH_MAX {
+            return Some(format!(
+                "inputSchema is nested at most {SCHEMA_DEPTH_MAX} levels deep"
+            ));
+        }
         match value {
-            Value::Object(map) if map.contains_key("$async") => return true,
-            Value::Object(map) => pending.extend(map.values()),
-            Value::Array(list) => pending.extend(list),
+            Value::Object(map) if map.contains_key("$async") => {
+                return Some("inputSchema has no $async key".into());
+            }
+            Value::Object(map) => pending.extend(map.values().map(|child| (child, depth + 1))),
+            Value::Array(list) => pending.extend(list.iter().map(|child| (child, depth + 1))),
             _ => {}
         }
     }
-    false
+    None
 }
 
 fn tools<'a>(id: &str, value: &'a Value) -> Result<HashSet<&'a str>, String> {
@@ -124,8 +138,8 @@ fn tools<'a>(id: &str, value: &'a Value) -> Result<HashSet<&'a str>, String> {
         if item["inputSchema"].get("type").and_then(Value::as_str) != Some("object") {
             return Err("inputSchema is a JSON Schema whose root is type \"object\"".into());
         }
-        if has_async_key(&item["inputSchema"]) {
-            return Err("inputSchema has no $async key".into());
+        if let Some(problem) = schema_shape_problem(&item["inputSchema"]) {
+            return Err(problem);
         }
         if !seen.insert(name) {
             return Err(format!("duplicate tool name {name}"));

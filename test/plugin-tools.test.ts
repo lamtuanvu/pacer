@@ -335,6 +335,26 @@ async function installGone(tools: string[] = ["echo"], commands: string[] = []):
   writeFileSync(join(dir, "main.ts"), "", { mode: 0o755 });
 }
 
+test("a manifest refuses an input schema nested deeper than 256 levels, however deep, without throwing", () => {
+  const dir = tmpDir();
+  // Written as text: a 60 000-level object cannot go through JSON.stringify. The root object counts as level 1.
+  const deep = (levels: number) => `{"type":"object","p":${'{"a":'.repeat(levels - 2)}{}${"}".repeat(levels - 2)}}`;
+  const read = (levels: number) => {
+    const path = join(dir, "pacer-plugin.json");
+    writeFileSync(path, `{"id":"fx-manifest","version":"1.0.0","publisher":"test","host":">=1.13.0","entry":"main.ts","capabilities":[],"contributes":{"mcpTools":[{"name":"tool","description":"d","inputSchema":${deep(levels)}}]}}`);
+    return readManifestFile(path);
+  };
+  expect(read(256).ok).toBe(true);
+  for (const levels of [257, 60_000]) {
+    const started = performance.now();
+    const result = read(levels);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(result).toEqual({ ok: false, error: "contributes.mcpTools.0.inputSchema: inputSchema is nested at most 256 levels deep" });
+  }
+  // Arrays count as levels too.
+  expect(readManifestFile((writeFileSync(join(dir, "pacer-plugin.json"), `{"id":"fx-manifest","version":"1.0.0","publisher":"test","host":">=1.13.0","entry":"main.ts","capabilities":[],"contributes":{"mcpTools":[{"name":"tool","description":"d","inputSchema":{"type":"object","enum":${"[".repeat(256)}${"]".repeat(256)}}}]}}`), join(dir, "pacer-plugin.json"))).ok).toBe(false);
+});
+
 test("removing a plugin forgets its opt-in", async () => {
   const registry = pluginRegistry(s.ctx);
   await installGone();
