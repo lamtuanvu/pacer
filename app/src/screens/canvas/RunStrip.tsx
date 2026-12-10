@@ -23,7 +23,7 @@ const GLYPHS: Record<StripChip["glyph"], string> = {
 /** What the strip says changed: the step the run is at and its state, said once when it differs from before. */
 const announcement = (name: string, model: StripModel): string => model.now ? `${name}: ${model.now.label} ${model.now.word}${model.now.detail ? ` ${model.now.detail}` : ""}. Run ${model.status.label.toLowerCase()}.` : "";
 
-export function RunStrip({ runId, query, name, onModel, showOpenRun = true }: {
+export function RunStrip({ runId, query, name, onModel, showOpenRun = true, hidden = false }: {
   runId: string; query: RouteQuery;
   /** A name for the run until the service answers with its title. */
   name?: string;
@@ -31,6 +31,8 @@ export function RunStrip({ runId, query, name, onModel, showOpenRun = true }: {
   onModel?: (model: StripModel | null) => void;
   /** The run view is the run: its own strip has no link to it. */
   showOpenRun?: boolean;
+  /** Read the run, tell onModel, show nothing: the canvas's status line speaks while the variants are drawn. */
+  hidden?: boolean;
 }) {
   useCanvasStyles();
   const { detail } = useRunDetail(runId);
@@ -52,6 +54,7 @@ export function RunStrip({ runId, query, name, onModel, showOpenRun = true }: {
     if (words !== last.current) { last.current = words; setSaid(words); }
   }, [model, title]);
   const href = withQuery(`#/runs/${encodeURIComponent(runId)}`, query);
+  if (hidden) return null;
   return <section className="cv-run" aria-label="Design run" data-run={runId}>
     <div className="cv-run__top">
       <span className="cv-label">Design run</span>

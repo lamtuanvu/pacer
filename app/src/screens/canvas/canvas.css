@@ -442,3 +442,45 @@
 .cv-thumb > span { position: absolute; top: 0; left: 0; width: 100%; transform-origin: 0 0; height: var(--size-4); border-radius: var(--radius-xs); background: var(--ink-muted); opacity: 0.7; }
 .cv-sideways > .pc-pill { box-shadow: var(--shadow-popover); }
 .cv-sideways { position: absolute; z-index: var(--layer-sticky); left: var(--space-3); bottom: var(--size-20); pointer-events: none; }
+
+/* First run (board CanvasStart): the empty canvas, the folder picker and consent of New design, the drawing placeholders and the status line. */
+.cv-welcome { gap: var(--space-4); }
+.cv-welcome__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); }
+.cv-welcome__projects { align-self: stretch; display: flex; flex-direction: column; gap: var(--space-1); text-align: left; }
+.cv-welcome__list { display: flex; flex-direction: column; gap: var(--space-1); }
+.cv-welcome__list .pc-selectable-row { display: flex; align-items: center; gap: var(--space-2); text-align: left; border: 1px solid var(--line); }
+.cv-folder { display: flex; flex-direction: column; }
+.cv-folder__trigger { display: flex; align-items: center; gap: var(--space-2); width: 100%; justify-content: flex-start; text-align: left; }
+.cv-folder__trigger[aria-invalid="true"] { border-color: var(--bad-fill); }
+.cv-folder__chosen { display: inline-flex; align-items: baseline; gap: var(--space-2); min-width: 0; overflow: hidden; }
+.cv-folder__chosen code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-folder__menu { position: static; width: auto; margin-top: var(--space-1); }
+.cv-folder__menu .pc-selectable-row { display: flex; align-items: center; gap: var(--space-2); text-align: left; }
+.cv-new__repo .pc-field__error, .cv-consent .pc-field__error { display: flex; align-items: flex-start; gap: var(--space-1); }
+.cv-new__variants-label { display: inline-flex; align-items: baseline; gap: var(--space-1); }
+.cv-consent { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2\.5) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-card); }
+.cv-consent--error { border-color: var(--bad-line); }
+.cv-drawing .cv-board__box { border-style: dashed; border-color: var(--ink-muted); }
+.cv-drawing__body { align-items: stretch; justify-content: flex-start; gap: var(--space-2); padding: var(--space-4); background: var(--surface-card); }
+.cv-sk--title { width: 55%; height: var(--size-14); }
+.cv-sk--wide { width: 90%; }
+.cv-sk--mid { width: 75%; }
+.cv-sk--block { width: 100%; height: 30%; }
+.cv-sk--short { width: 40%; }
+.cv-drawing__caption { position: absolute; left: var(--space-3); right: var(--space-3); bottom: var(--space-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-start { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); background: var(--surface-card); flex-shrink: 0; }
+.cv-start__line { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); min-width: 0; }
+.cv-start__dot { width: var(--size-8); height: var(--size-8); border-radius: var(--radius-full); background: var(--info-fg); }
+.cv-start__who { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); }
+.cv-start__time { font-variant-numeric: tabular-nums; }
+.cv-start__sep { width: var(--size-1); height: var(--size-14); background: var(--line); }
+.cv-start__next { color: var(--ink-secondary); }
+.cv-start__confirm { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.cv-export .cv-effect__body .cv-cap { color: var(--ink-secondary); }
+@media (prefers-reduced-motion: reduce) { .cv-drawing .pc-skeleton__block { animation: none; } }
+@media (max-width: 767px) {
+  .cv-welcome__actions { flex-direction: column; align-self: stretch; }
+  .cv-welcome__actions .pc-btn { width: 100%; justify-content: center; min-height: var(--size-44); }
+  .cv-start__sep { display: none; }
+  .cv-start .pc-btn { min-height: var(--size-44); }
+}

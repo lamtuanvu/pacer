@@ -90,6 +90,8 @@ export function lastChangeWords(r: Pick<RevisionRow, "author" | "at">, now = now
 /** What the Findings and status controls need about the selected board. */
 export interface StatusProps {
   human: boolean; message: string | null; onOverride: () => void;
+  /** A Claude Design export opened read-only: no status can be written. */
+  readOnly?: boolean;
 }
 
 function SelectedBoard({ board, revisions, findings, onStatus, onShowRevisions, busy, status: st }: {
@@ -104,7 +106,8 @@ function SelectedBoard({ board, revisions, findings, onStatus, onShowRevisions, 
       {latest && <span className="cv-cap">{lastChangeWords(latest)}</span>}
       {board.incoming && <span className="cv-cap">Incoming from {originWords(board)}. It reaches the base view when {board.view.startsWith("task:") ? "its task's" : "that checkout's"} changes are merged.</span>}
     </div>
-    {!board.incoming && <BoardStatusBlock board={board} title={false} blocking={countsOf(findings).open} unverified={isUnverified(findings)} human={st.human} busy={busy}
+    {!board.incoming && st.readOnly && <span className="cv-cap" data-read-only="">Read-only: import a copy to change its status.</span>}
+    {!board.incoming && !st.readOnly && <BoardStatusBlock board={board} title={false} blocking={countsOf(findings).open} unverified={isUnverified(findings)} human={st.human} busy={busy}
       message={st.message} onStatus={onStatus} onOverride={st.onOverride} />}
     <div><Button size="sm" onClick={onShowRevisions}>Show revisions</Button></div>
   </section>;

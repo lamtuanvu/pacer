@@ -140,6 +140,7 @@ export function stripModel(input: StripInput): StripModel {
 
   const hasNeed = chips.some(c => c.state === "needs-you");
   const status: StripModel["status"] = input.paused ? { label: "Paused", tone: "neutral" } : input.runStatus === "done" ? { label: "Done", tone: "good" }
+    : input.runStatus === "stopped" ? { label: "Stopped", tone: "neutral" }
     : stuck || input.runStatus === "failed" ? { label: "Needs you", tone: "bad" } : hasNeed ? { label: "Needs you", tone: "warn" } : { label: "Running", tone: chips.some(c => c.tone === "bad") ? "warn" : "info" };
   return { chips, now, status, failedBranches, sentence: sentence({ chips, now, index, total, input, failedBranches, survivors, status }) };
 }
@@ -155,6 +156,7 @@ const terminalRun = (input: StripInput): boolean => ["done", "failed", "stopped"
 function sentence(c: { chips: StripChip[]; now: StripChip | null; index: number; total: number; input: StripInput; failedBranches: StripModel["failedBranches"]; survivors: Map<string, string[]>; status: StripModel["status"] }): string {
   const { chips, now, index, total, input } = c;
   if (input.paused) return "Paused: steps already running finish; nothing new starts until the run resumes. Open the run to resume it.";
+  if (input.runStatus === "stopped") return "The run was stopped. Work its agents finished stays in Runs; start a new design to try again.";
   if (!now) return "The run has not started a step yet.";
   const names = c.failedBranches.map(b => b.branch);
   if (now.id === "variants" && now.state === "failed") return "Every branch failed, so there is nothing to critique. Open the run to retry the step or stop the run.";

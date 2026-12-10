@@ -4,6 +4,19 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- Design canvas first run (board CanvasStart): the empty canvas says what Canvas is in one sentence and offers **New design**, **Open a design folder…** and your projects with their board counts and what waits for you (to review, approved, read-only), with no terminal command anywhere.
+- New design: the repository is a folder picker with recent folders (repositories pacer knows and folders you started a design in) and **Paste a folder path**; a folder pacer does not know yet is checked as a git repository and registered as a task's repository is, so no task has to be started first. There is no Browse: the desktop app gives its page no file dialog.
+- New design: while Design is off the dialog asks for consent inline (**Turn on Design**, ticked, with what it changes); **Start** turns Design on and starts the run in one call. A refused folder or consent is said next to its field, and the brief is always kept.
+- After **Start** the canvas opens the run's project at once with a placeholder board per variant ("Agent drawing variant A…") and a status line from the run's own state: how many agents are drawing and on which executors, the elapsed time, what happens next, and **Stop**. Each placeholder gives way to the variant's board when it arrives.
+- Claude Design exports (canvas.json version 3): opening one asks whether to **Open read-only** (boards and comments; agents cannot change it) or **Import a copy** (an editable pacer project in a sibling `<name>-pacer` folder; the original is not changed). The CLI says the same: `pacer canvas open <path> --read-only` or `--import`.
+- API (additive): `canvas.kind.start` takes `enable` and returns `project_id`, and refuses a folder that is missing, a file or outside git with `invalid_input` and `data.field: "repo"`; `canvas.project.open` takes `mode: read_only | import` and answers an export without one with `conflict` and `data.choice: "claude_design_export"`; project states and list rows carry `read_only` and `export` for an export, and list rows carry `ready` and `approved` counts.
+
+### Changed
+
+- The sidebar's **Canvas** opens the canvas before setup is finished instead of sending a first-time person to the setup checklist.
+
 ## [0.26.0] - 2026-12-10
 
 ### Changed

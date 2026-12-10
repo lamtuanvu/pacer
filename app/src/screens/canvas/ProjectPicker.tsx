@@ -6,8 +6,6 @@ import { Pill } from "../../ds/Pill";
 import { SearchInput, TextInput } from "../../ds/Controls";
 import type { ProjectSummary } from "../../data/canvas";
 
-export const CREATE_COMMAND = "pacer canvas create <path> --name <name>";
-
 /** Open a folder that already has a canvas.json, by its absolute path. */
 export function OpenFolderForm({ onOpen, autoFocus = false }: { onOpen: (path: string) => Promise<void>; autoFocus?: boolean }) {
   const [path, setPath] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
@@ -72,8 +70,7 @@ export function ProjectPicker({ projects, error, current, onChoose, onOpenFolder
       </div>
       <span className="cv-menu__rule" aria-hidden="true" />
       {folder ? <OpenFolderForm autoFocus onOpen={async path => { await onOpenFolder(path); close(); }} />
-        : <SelectableRow layout="list" onClick={() => setFolder(true)}>Open folder…</SelectableRow>}
-      <span className="cv-cap cv-menu__note">New project: <code className="cv-mono">{CREATE_COMMAND}</code></span>
+        : <SelectableRow layout="list" onClick={() => setFolder(true)}>Open a design folder…</SelectableRow>}
     </div>}
   </div>;
 }

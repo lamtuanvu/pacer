@@ -74,7 +74,7 @@ async function open(handlers: Record<string, Handler>, props: { projectId?: stri
   const fake = fakeClient({ "canvas.project.list": () => ({ projects: [] }), "canvas.board.revisions": () => ({ revisions: [] }), ...handlers });
   const render = (s: StoreState) => <TaskContext.Provider value={{ state: s, api: fake.client as never }}><CanvasPage projectId={props.projectId} board={props.board} query={query} /></TaskContext.Provider>;
   await mount(dom, render(state));
-  await until(() => /Boards|No canvas project open|could not/i.test(domText(dom!.container as never)), 3000);
+  await until(() => /Boards|Agents draw screen designs here|could not/i.test(domText(dom!.container as never)), 3000);
   await act(async () => { await tick(); });
   return { ...fake, container: dom.container as unknown, rerender: (s: StoreState) => mount(dom!, render(s)) };
 }
@@ -157,11 +157,14 @@ test("a missing view says so and offers to open the folder again", async () => {
   expect(domText(container as never)).toContain("This view's folder is missing");
 });
 
-test("the empty state names pacer canvas create", async () => {
+test("the empty state names no terminal command, and neither does the project picker", async () => {
   const { container } = await open({}, {});
   const t = domText(container as never);
-  expect(t).toContain("No canvas project open");
-  expect(t).toContain("pacer canvas create");
+  expect(t).toContain("Agents draw screen designs here");
+  expect(t).not.toMatch(/pacer canvas|canvas\.json/);
+  await act(async () => { fire(button(container, /^Project: none open/), "click"); await tick(); });
+  expect(domText(container as never)).not.toContain("pacer canvas create");
+  expect(domText(container as never)).toContain("Open a design folder…");
 });
 
 test("every control has an accessible name", async () => {
@@ -255,7 +258,7 @@ test("canvas_project events update the empty screen's project list live", async 
   expect(domText(container as never)).not.toContain("Pricing pages");
   const opened: ApiEvent = { seq: 4, at: 1, type: "canvas_project", data: { kind: "canvas_project", id: "cnv_pricingpage", value: { id: "cnv_pricingpage", name: "Pricing pages", root: "/tmp/p", rev: 1, index_error: null, boards: 2, views: [] } } };
   await act(async () => { await rerender(stateWith({ canvas: [opened] })); await tick(); });
-  expect(domText(container as never)).toContain("Pricing pages · 2 boards");
+  expect(domText(container as never)).toContain("Pricing pages2 boards");
   const closed: ApiEvent = { seq: 5, at: 1, type: "canvas_project", data: { kind: "canvas_project", id: "cnv_pricingpage", removed: true } };
   await act(async () => { await rerender(stateWith({ canvas: [opened, closed] })); await tick(); });
   expect(domText(container as never)).not.toContain("Pricing pages");
@@ -263,7 +266,9 @@ test("canvas_project events update the empty screen's project list live", async 
 
 test("a failed project list says so instead of claiming no projects are open", async () => {
   const { container } = await open({ "canvas.project.list": () => { throw new Error("service is restarting"); } }, {});
-  expect(domText(container as never)).toContain("Open projects could not be listed");
+  expect(domText(container as never)).toContain("Your projects could not be listed");
+  // A list that failed does not claim there are none.
+  expect(domText(container as never)).not.toContain("Projects you start will be listed here.");
   await act(async () => { fire(button(container, /^Project: none open/), "click"); await tick(); });
   const t = domText(container as never);
   expect(t).toContain("Projects could not be listed: service is restarting");

@@ -35,3 +35,12 @@ test("the canvas route lights the Canvas rail entry and titles the page", () => 
   expect(primaryFor(route("#/canvas/cnv_abcdefghij"))).toBe("canvas");
   expect(titleFor(route("#/canvas"))).toBe("Canvas");
 });
+
+test("a first-time person reaches the canvas before setup is finished: Canvas is not sent to the setup checklist", () => {
+  // Setup not finished: other screens still go to the checklist, the canvas opens.
+  expect(resolveRoute("#/canvas", false)).toEqual({ name: "canvas", query: q });
+  expect(resolveRoute("#/canvas/cnv_abcdefghij", false)).toEqual({ name: "canvas", id: "cnv_abcdefghij", query: q });
+  expect(resolveRoute("#/tasks", false)).toEqual({ redirect: "#/setup" });
+  // While the first setup check is in flight the canvas does not wait for it either.
+  expect(resolveRoute("#/canvas", null)).toEqual({ name: "canvas", query: q });
+});
