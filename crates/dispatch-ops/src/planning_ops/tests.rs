@@ -147,3 +147,45 @@ async fn consent_rewrites_the_schedule_with_javascript_bytes() {
         &json!({})
     ));
 }
+
+#[test]
+fn the_observations_loop_writes_known_rows_and_backs_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(dir.path(), &[]);
+    seed(
+        &ctx,
+        "planner: codex\naccounts: {codex: {kind: codex}}\n",
+        &[],
+    );
+    let status = json!({
+        "generatedAt": 1_700_000_000.0,
+        "providers": [{"id": "codex", "account": "codex", "installed": true, "stale": false, "windows": []}],
+        "accounts": [{"name": "codex", "capturedAt": 1_700_000_000.0}],
+    });
+    let out = refresh_observations(&ctx, &status, None, false).unwrap();
+    assert_eq!(out["state"], "ok");
+    assert!(out["known"].as_u64().unwrap() >= 1, "{out}");
+    let mut state = open(&ctx).unwrap();
+    let rows: i64 = state
+        .tasks
+        .connection()
+        .unwrap()
+        .query_row("SELECT count(*) FROM work_observations", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows as u64, out["known"].as_u64().unwrap());
+    // The backoff row holds the next call off until it passes; `force` ignores it.
+    assert_eq!(
+        refresh_observations(&ctx, &status, None, false).unwrap()["state"],
+        "backoff"
+    );
+    assert_eq!(
+        refresh_observations(&ctx, &status, None, true).unwrap()["state"],
+        "ok"
+    );
+    assert_eq!(
+        refresh_observations(&ctx, &status, Some("nope"), true)
+            .unwrap_err()
+            .message,
+        "Unknown runner"
+    );
+}

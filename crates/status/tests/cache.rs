@@ -255,3 +255,13 @@ async fn start_refreshes_at_zero_and_every_60_seconds() {
     }
     handle.abort();
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_cold_get_starts_its_own_refresh_when_a_lazy_source_is_set() {
+    let h = Harness::new(Duration::from_millis(100));
+    let cache = StatusCache::new(h.rt());
+    let ctx = h.ctx();
+    cache.lazy_refresh_with(move || ctx.clone());
+    assert!(cache.get().await.is_ok());
+    assert_eq!(cache.compute_count().await, 1);
+}

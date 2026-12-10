@@ -10,22 +10,11 @@ fn off() -> Sandbox {
     Sandbox::new(Opts::core_off())
 }
 
-/// Starts the service. The status timer's first refresh reads the usage plugins through a core
-/// link that core-off has none of, and notes it once the timer fires (S1.5 gives the status
-/// path built-in readers; the status sub-slice (S1.5) removes this allowance and the wait).
-/// Every other attempt fails the scenario.
+/// Starts the service. Status reads its usage through the built-in readers (S1.5), so there is
+/// no core link to reach and nothing to allow.
 fn serve(sb: &mut Sandbox) -> Service {
-    let service = sb.serve();
-    assert!(
-        sb.wait_until(Duration::from_secs(90), || !sb.core_skips().is_empty()),
-        "the status timer's first refresh did not run"
-    );
-    sb.allow_core_reach("plugin core link");
-    service
+    sb.serve()
 }
-
-// C3 and C8 start with no loadable strategy, so the status timer has no usage readers to
-// call and never notes the skip: they use `sb.serve()` directly, with no allowance.
 
 fn strategy_path(sb: &Sandbox) -> PathBuf {
     sb.pacer_home().join("strategy.yaml")
@@ -557,44 +546,35 @@ fn c9_every_mutating_s1_2_op_answers_ok_and_writes_on_both_doors() {
 
 const OPENCODE: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\n  oc: {kind: endpoint, source: opencode, provider: acme, usage: metered}\nrunners:\n  claude-code: {}\n  codex: {}\n  \"opencode#oc\": {model: acme/one}\nrouting:\n  - default: [claude-code, codex]\n";
 
-/// The `unavailable` answer both doors give, naming the owning slice.
-fn assert_unavailable(name: &str, op: &str, error: &Value, slice: &str) {
-    assert_eq!(error["code"], "unavailable", "[{name}] {op}: {error}");
-    assert_eq!(error["data"]["slice"], slice, "[{name}] {op}: {error}");
-}
-
-/// C10: `strategy.preview` and `runner.list` need usage readings (S1.5); core-off they answer
-/// `unavailable` with `data.slice` at once on both doors: no 500, no wait.
+/// C10: `runner.list` and `strategy.preview` read usage through the built-in readers (S1.5), so
+/// core-off they answer natively at once on both doors: no `unavailable`, no wait, no write.
 #[test]
-fn c10_preview_and_runner_list_answer_unavailable_promptly_on_both_doors() {
+fn c10_preview_and_runner_list_answer_natively_on_both_doors() {
     for name in ["http", "stdio"] {
         let mut sb = off();
         write_strategy(&sb, TWO_RUNNERS);
         let before = file(&sb);
         let mut door = door(&mut sb, name);
-        for (op, params) in [
-            ("runner.list", json!({})),
-            ("strategy.preview", json!({"draft": {"routing": []}})),
-            ("strategy.preview", json!({})),
-        ] {
-            let started = std::time::Instant::now();
-            let error = refusal(
-                door.call(&sb, op, params),
-                "needs usage readings from the status slice",
-            );
-            assert!(
-                started.elapsed() < Duration::from_secs(5),
-                "[{name}] {op} took {:?}",
-                started.elapsed()
-            );
-            assert_unavailable(name, op, &error, "S1");
-            assert!(
-                error["message"]
-                    .as_str()
-                    .is_some_and(|m| m.contains("usage readings")),
-                "[{name}] {op}: {error}"
-            );
-        }
+        let started = std::time::Instant::now();
+        let runners = door
+            .call(&sb, "runner.list", json!({}))
+            .unwrap_or_else(|e| panic!("[{name}] runner.list: {e}"));
+        assert!(runners.is_array(), "[{name}] {runners}");
+        assert!(
+            !runners.as_array().unwrap_or(&vec![]).is_empty(),
+            "[{name}] {runners}"
+        );
+        // A malformed draft is a plain invalid_input, not `unavailable`.
+        let error = refusal(
+            door.call(&sb, "strategy.preview", json!({})),
+            "an empty draft must be refused",
+        );
+        assert_eq!(error["code"], "invalid_input", "[{name}] {error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "[{name}] took {:?}",
+            started.elapsed()
+        );
         assert_eq!(file(&sb), before, "[{name}] nothing may be written");
     }
 }

@@ -24,6 +24,7 @@ enum Reply {
     Value(Value),
     Delayed(Value, Duration),
     Hang,
+    Fail(pacer_foundation::api::CoreError),
 }
 
 struct Inner {
@@ -80,6 +81,7 @@ impl pacer_plugin_ops::extension::ExtensionCalls for FakeCalls {
                     Ok(value)
                 }
                 Reply::Hang => std::future::pending().await,
+                Reply::Fail(error) => Err(error),
             }
         })
     }
@@ -673,4 +675,46 @@ async fn two_concurrent_refreshes_share_one_job() {
     let first = first.await.unwrap().unwrap();
     assert_eq!(first, second);
     assert_eq!(inner.lock().unwrap().calls.len(), 1);
+}
+
+#[tokio::test]
+async fn a_missing_core_link_is_not_memoized_or_saved() {
+    use pacer_foundation::api::CoreError;
+    let dir = tempfile::tempdir().unwrap();
+    let (usage, inner) = harness(
+        vec![
+            Reply::Fail(CoreError::new(
+                Code::Unavailable,
+                "core plugin channel is not ready",
+            )),
+            reply(reading(1000.0, 20.0)),
+        ],
+        vec![usage_plugin()],
+    );
+    let a = account("claude", "claude");
+    let first = usage
+        .read_account_usage(
+            &ctx(dir.path(), 1000.0),
+            &a,
+            &[],
+            &json!({}),
+            ReadMode::default(),
+        )
+        .await
+        .unwrap();
+    assert!(first["error"].as_str().unwrap().contains("not ready"));
+    assert!(!dir.path().join(".pacer/state/usage").exists(), "saved");
+    // Ten seconds later, well inside the 60 s memo: it asks again and gets the reading.
+    let second = usage
+        .read_account_usage(
+            &ctx(dir.path(), 1010.0),
+            &a,
+            &[],
+            &json!({}),
+            ReadMode::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(second["windows"][0]["usedPct"], 20.0);
+    assert_eq!(inner.lock().unwrap().calls.len(), 2);
 }

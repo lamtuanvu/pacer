@@ -63,6 +63,11 @@ impl DoorCalls {
     }
 }
 
+/// A missing link is transient (B1): status memoizes and saves nothing for it.
+fn not_ready() -> CoreError {
+    CoreError::new(Code::Unavailable, "core plugin channel is not ready")
+}
+
 fn internal(e: impl std::fmt::Display) -> CoreError {
     CoreError::new(Code::Internal, e.to_string())
 }
@@ -70,10 +75,7 @@ fn internal(e: impl std::fmt::Display) -> CoreError {
 impl ExtensionCalls for DoorCalls {
     fn entries<'a>(&'a mut self, _: &'a Ctx) -> EntriesFuture<'a> {
         Box::pin(async move {
-            let link = self
-                .core_link()
-                .await
-                .ok_or_else(|| internal("core plugin channel is not ready"))?;
+            let link = self.core_link().await.ok_or_else(not_ready)?;
             let mut entries = vec![];
             let _value = pacer_plugin_ops::ipc::request(
                 &*link.0,
@@ -98,10 +100,7 @@ impl ExtensionCalls for DoorCalls {
         params: Value,
     ) -> OpFuture<'a> {
         Box::pin(async move {
-            let link = self
-                .core_link()
-                .await
-                .ok_or_else(|| internal("core plugin channel is not ready"))?;
+            let link = self.core_link().await.ok_or_else(not_ready)?;
             let mut entries = vec![];
             let value = pacer_plugin_ops::ipc::request(
                 &*link.0,
