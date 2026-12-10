@@ -158,7 +158,8 @@ fn k2_a_wrong_token_is_not_allowed_and_the_request_stays_pending() {
     assert_eq!(done["result"], json!({"ok": true}), "{done}");
 }
 
-/// 3: a claimed request never completed fails `client_timeout` after its deadline.
+/// 3: a claimed request never completed fails `client_timeout` after its deadline (clock seam).
+#[cfg(feature = "test-seams")]
 #[test]
 fn k3_a_claimed_request_never_completed_times_out() {
     let sb = off();
@@ -177,8 +178,8 @@ fn k3_a_claimed_request_never_completed_times_out() {
         "client.control.claim",
         json!({"client_id": id, "worker_token": token}),
     );
-    // The deadline is 30 s; the worker lease (60 s) outlives it. No clock seam exists yet.
-    std::thread::sleep(Duration::from_secs(31));
+    // The deadline is 30 s; the worker lease (60 s) outlives it.
+    sb.advance_clock(31.0);
     let seen = ok(
         &sb,
         &service,
@@ -187,6 +188,42 @@ fn k3_a_claimed_request_never_completed_times_out() {
     );
     assert_eq!(seen["status"], "failed", "{seen}");
     assert_eq!(seen["error"], "client_timeout", "{seen}");
+}
+
+/// 1b: wall-clock expiry through the clock seam: a client that stops beating drops out of the list.
+#[cfg(feature = "test-seams")]
+#[test]
+fn k1b_a_client_expires_with_the_clock() {
+    let sb = off();
+    let service = sb.serve();
+    let quiet = ok(
+        &sb,
+        &service,
+        "client.register",
+        json!({"kind": "cli", "version": "1"}),
+    );
+    sb.advance_clock(30.0);
+    let live = ok(
+        &sb,
+        &service,
+        "client.register",
+        json!({"kind": "tui", "version": "1"}),
+    );
+    sb.advance_clock(20.0);
+    ok(
+        &sb,
+        &service,
+        "client.heartbeat",
+        json!({"client_id": live["client_id"]}),
+    );
+    let list = ok(&sb, &service, "client.list", json!({}));
+    let ids: Vec<&Value> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| &c["client_id"])
+        .collect();
+    assert_eq!(ids, vec![&live["client_id"]], "{list} vs {quiet}");
 }
 
 /// 4: with the worker cap reached the next enrol is `conflict`.
@@ -278,4 +315,50 @@ fn k6_a_work_grant_is_refused_never_forwarded() {
         assert!(text.contains("not_allowed"), "{op}: {text}");
     }
     assert!(!sb.marker_present());
+}
+
+/// 7: with the core on, a canvas report worker is the core's (S6.C6): its enrol, and the claim
+/// and complete of a worker the Rust broker does not hold, are forwarded; the rest stays native.
+#[test]
+fn k7_canvas_report_workers_are_forwarded_to_the_core() {
+    let sb = Sandbox::new(Opts::core_on());
+    let service = sb.serve();
+    // The fake core is announced asynchronously; the door answers 502 until it is.
+    assert!(
+        sb.wait_until(Duration::from_secs(30), || {
+            sb.http(&service, "workflow.list", json!({})).status == 200
+        }),
+        "the fake core never came up"
+    );
+    let enrol = ok(
+        &sb,
+        &service,
+        "client.control.enroll",
+        json!({"kind": "app", "window": "main", "features": ["canvas.report:cnv_abcdefghij"]}),
+    );
+    assert_eq!(enrol["forwarded"], true, "{enrol}");
+    let claim = ok(
+        &sb,
+        &service,
+        "client.control.claim",
+        json!({"client_id": "11111111-1111-4111-8111-111111111111", "worker_token": "a".repeat(64)}),
+    );
+    assert_eq!(claim["forwarded"], true, "{claim}");
+    let complete = ok(
+        &sb,
+        &service,
+        "client.control.complete",
+        json!({"request_id": "11111111-1111-4111-8111-111111111111", "worker_token": "a".repeat(64)}),
+    );
+    assert_eq!(complete["forwarded"], true, "{complete}");
+    // A page worker, and the registry, never leave Rust.
+    let page = ok(
+        &sb,
+        &service,
+        "client.control.enroll",
+        json!({"kind": "app", "window": "main"}),
+    );
+    assert!(page["worker_token"].is_string(), "{page}");
+    let listed = ok(&sb, &service, "client.list", json!({}));
+    assert!(listed.is_array(), "{listed}");
 }

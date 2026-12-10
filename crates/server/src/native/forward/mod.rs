@@ -13,6 +13,7 @@
 
 pub(crate) mod account;
 pub(crate) mod assistant;
+pub(crate) mod client;
 pub(crate) mod desktop;
 pub(crate) mod discovery;
 pub(crate) mod dispatch;
@@ -53,6 +54,7 @@ static AREAS: &[(&str, AreaFn)] = &[
     ("host", host::stays_forwarded),
     ("strategy", strategy::stays_forwarded),
     ("session", session::stays_forwarded),
+    ("client", client::stays_forwarded),
 ];
 
 /// Whether `op` with `params` stays forwarded to the TypeScript core. Both the

@@ -5,7 +5,7 @@
 //! in-memory control broker (`client_control`). Nothing is forwarded to the TypeScript core.
 //! `client.register capture:true` answers `unavailable` until the canvas area adds capture.
 #![allow(clippy::result_large_err)]
-use crate::client_control::{normalize_action, with_broker};
+use crate::client_control::{knows_request, knows_worker, normalize_action, with_broker};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
@@ -73,6 +73,34 @@ fn scoped_caller(ctx: &Ctx) -> bool {
     ]
     .iter()
     .any(|name| ctx.env.get(*name).is_some_and(|value| !value.is_empty()))
+}
+
+/// Canvas report workers, and the claims and completions of workers the Rust broker does not
+/// hold, stay with the TypeScript core's canvas report broker until the canvas area takes
+/// report requests (S6.C6). Never forwarded with the core off or for a scoped caller.
+pub fn client_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
+    if pacer_foundation::core_off::is_off() || scoped_caller(ctx) {
+        return false;
+    }
+    let home = ctx.pacer_home.as_path();
+    let text = |key: &str| params.get(key).and_then(Value::as_str);
+    match op {
+        "client.control.enroll" => params
+            .get("features")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|f| f.as_str().is_some_and(|f| f.starts_with("canvas.report:")))
+            }),
+        "client.control.claim" => {
+            text("client_id").is_some_and(|id| !knows_worker(home, ctx.now, id))
+        }
+        "client.control.complete" => {
+            text("request_id").is_some_and(|id| !knows_request(home, ctx.now, id))
+        }
+        _ => false,
+    }
 }
 
 pub fn client_register(ctx: &Ctx, params: Value) -> OpFuture<'_> {
@@ -579,21 +607,6 @@ fn write_entries(ctx: &Ctx, entries: Vec<Map<String, Value>>) -> Result<(), Core
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))
 }
 
-fn client_uuid() -> String {
-    let mut bytes: [u8; 16] = rand::random();
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex = hex::encode(bytes);
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    )
-}
-
 fn now_value(ctx: &Ctx) -> Result<Value, CoreError> {
     js_number(ctx.now).ok_or_else(|| CoreError::new(Code::Internal, "clock is not finite"))
 }
@@ -602,7 +615,7 @@ fn register(ctx: &Ctx, p: &Map<String, Value>) -> Result<Value, CoreError> {
     let _guard = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
     let mut entries = read_entries(ctx);
     entries.retain(|entry| ctx.now - number(entry, "heartbeatAt") <= KEEP_S);
-    let client_id = client_uuid();
+    let client_id = crate::client_control::new_id()?;
     let now = now_value(ctx)?;
     // `{...options, notifier, client_id, ...}`: an omitted notifier lands after the options.
     let mut entry = Map::new();
