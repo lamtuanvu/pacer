@@ -4,6 +4,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-10
+
 ### Changed
 
 - Design canvas: a Fit at the 25% floor starts at the top-most board (and in its row the left-most), so a board is always in view even when one sits far to the left and below; on a phone the top edge fade is thin, so a row header is not washed out.
