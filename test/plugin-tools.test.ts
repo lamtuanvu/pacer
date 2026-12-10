@@ -250,6 +250,9 @@ test("an oversized, malformed or failed result is an error result at once, and t
   }
   expect(Date.now() - started).toBeLessThan(15_000);
   expect((await post(s, "plugin.command.run", { plugin: ODD, command: "malformed", argv: [] }, human())).error).toMatchObject({ code: "plugin_refused", message: expect.stringMatching(/exitCode/) });
+  // Only an error the plugin itself sent is labelled as the plugin's; pacer's own (here, its check of the result) is not.
+  expect((await post(s, "plugin.command.run", { plugin: ODD, command: "malformed", argv: [] }, human())).error!.message).not.toStartWith(`plugin ${ODD}:`);
+  expect((await post(s, "plugin.command.run", { plugin: ODD, command: "broken", argv: [] }, human())).error!.message).toStartWith(`plugin ${ODD}: `);
   expect(JSON.parse(toolText(await callTool(ODD, "caller", {}, human())))).toEqual({ kind: "user" });
 });
 

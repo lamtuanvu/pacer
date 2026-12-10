@@ -1,5 +1,5 @@
 /** How the service runs a plugin's MCP tools and commands for a caller it has identified (`src/api/ops-plugin-tools.ts`). */
-import { CoreError } from "../core/errors";
+import { CoreError, PluginReportedError } from "../core/errors";
 import { readTask } from "../tasks/store";
 import type { Ctx } from "../types";
 import { CallAdmission } from "./admission";
@@ -162,8 +162,9 @@ export async function runPluginCommand(ctx: Ctx, pluginId: string, name: string,
   const granted = await callResources(ctx, manifest, caller, projectOfArgv(argv), flagOfArgv(argv, "from"), listed?.split(",").map(b => b.trim()).filter(Boolean));
   try { return await call<CommandResult>(ctx, pluginId, "command.run", params, caller, granted.resources, options); }
   catch (error) {
-    // The message may be the plugin's own text: say whose, so `pacer x` does not print it as pacer's.
-    if (error instanceof CoreError && !options.signal?.aborted) throw new CoreError(error.code, `plugin ${pluginId}: ${error.message}`, error.hint, error.data);
+    // An error the plugin sent is its own text: say whose, so `pacer x` does not print it as pacer's. pacer's own
+    // (a deadline, the pool, a result it refused) already says what failed and stays as it is.
+    if (error instanceof PluginReportedError && !options.signal?.aborted) throw new PluginReportedError(error.code, `plugin ${pluginId}: ${error.message}`, error.hint, error.data);
     throw error;
   } finally { granted.dispose(); }
 }
