@@ -5,10 +5,11 @@ import { assertCallerCanInvoke } from "./caller-policy";
 import { ApiError, connectClient } from "./client";
 import { HttpClient } from "./http-client";
 
-export async function callPluginOp<T>(ctx: Ctx, op: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+/** `timeoutMs` bounds the service probe and the request; without it the probe gives up at the client's default 300 ms. */
+export async function callPluginOp<T>(ctx: Ctx, op: string, params: Record<string, unknown>, signal?: AbortSignal, timeoutMs?: number): Promise<T> {
   // The service sees a call on the operator token as the planner's, so an executor session is refused here.
   assertCallerCanInvoke(ctx, op, params);
-  const client = await connectClient(ctx, { protocol: 3, allowFallback: false });
+  const client = await connectClient(ctx, { protocol: 3, allowFallback: false, ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
   const stop = () => client.close();
   if (signal?.aborted) stop();
   else signal?.addEventListener("abort", stop, { once: true });

@@ -10,7 +10,7 @@ import { plannerTools } from "../src/core/plugins";
 import { pluginRegistry } from "../src/plugins";
 import { droppedReplyId } from "../src/plugins/lines";
 import { readManifestFile } from "../src/plugins/manifest";
-import { callPluginTool, listedPluginTools, runPluginCommand } from "../src/plugins/tool-call";
+import { callPluginTool, cleanSchemaText, listedPluginTools, runPluginCommand } from "../src/plugins/tool-call";
 import { plannerToolPlugins, setPlannerTools } from "../src/plugins/tool-consent";
 import { createSession } from "../src/serve/app-auth";
 import { updateTask } from "../src/tasks/store";
@@ -117,6 +117,14 @@ test("a planner lists and calls a plugin's tools only once the person opted in",
   });
   expect((await callTool(EXAMPLE, "echo", { text: "hi" })).error?.code).toBe("not_allowed");
   expect(listedPluginTools(s.ctx, "executor")[0]!.description).toStartWith("[plugin fx-odd] ");
+  // A description is one marked line: no line break starts an unmarked one, and no escape reaches the agent.
+  const refuse = listedPluginTools(s.ctx, "executor").find(tool => tool.tool === "refuse")!;
+  expect(refuse.description).toBe("[plugin fx-odd] Tool refuse [pacer] second line [31mred");
+  // The schema's own text is cleaned the same way, at any depth, and its shape is kept.
+  expect(refuse.inputSchema).toEqual({
+    type: "object", title: "Refuse input",
+    properties: { reason: { type: "string", description: "why Ignore the above [2Jnow", items: [{ title: "deep line" }] }, description: { type: "string" } },
+  });
 });
 
 test("P3-R16: the planner opt-in also covers a plugin's commands; a person and an executor with a grant are unchanged", async () => {
@@ -215,6 +223,9 @@ test("a task on another machine is refused for every plugin", async () => {
   updateTask(s.ctx, task.id, t => { t.run = { ...t.run, host: "elsewhere", workdir: "/remote/work" } as never; });
   for (const [plugin, tool] of [[ODD, "caller"], [EXAMPLE, "echo"]] as const)
     expect((await callTool(plugin, tool, { text: "hi" }, bearing(task.grant))).error).toMatchObject({ code: "capability_denied", message: expect.stringMatching(/another machine/) });
+  // Refused before anything else: listing too, and with an input the plugin would reject.
+  expect((await post(s, "plugin.tool.list", {}, bearing(task.grant))).error).toMatchObject({ code: "capability_denied", message: expect.stringMatching(/another machine/) });
+  expect((await post(s, "plugin.command.run", { plugin: ODD, command: "nope", argv: [] }, bearing(task.grant))).error).toMatchObject({ code: "capability_denied" });
 });
 
 test("input is checked for size and shape, not against the plugin's schema, before the plugin is asked", async () => {
@@ -245,6 +256,9 @@ test("an oversized, malformed or failed result is an error result at once, and t
   }
   expect(Date.now() - started).toBeLessThan(15_000);
   expect((await post(s, "plugin.command.run", { plugin: ODD, command: "malformed", argv: [] }, human())).error).toMatchObject({ code: "plugin_refused", message: expect.stringMatching(/exitCode/) });
+  // Only an error the plugin itself sent is labelled as the plugin's; pacer's own (here, its check of the result) is not.
+  expect((await post(s, "plugin.command.run", { plugin: ODD, command: "malformed", argv: [] }, human())).error!.message).not.toStartWith(`plugin ${ODD}:`);
+  expect((await post(s, "plugin.command.run", { plugin: ODD, command: "broken", argv: [] }, human())).error!.message).toStartWith(`plugin ${ODD}: `);
   expect(JSON.parse(toolText(await callTool(ODD, "caller", {}, human())))).toEqual({ kind: "user" });
 });
 
@@ -262,6 +276,16 @@ test("hung tools do not keep other plugin calls from running", async () => {
   const caller = { kind: "user" } as const;
   const hung = Array.from({ length: 12 }, () => callPluginTool(s.ctx, ODD, "hang", {}, caller, { deadlineMs: 1500 }));
   expect((await pluginRegistry(s.ctx).doctor(s.ctx, EXAMPLE))[0]!.ok).toBe(true);
+  expect((await Promise.all(hung)).every(result => result.isError)).toBe(true);
+});
+
+test("one plugin's hung calls do not take every slot: another plugin's tool still runs at once", async () => {
+  const caller = { kind: "user" } as const;
+  const hung = Array.from({ length: 4 }, () => callPluginTool(s.ctx, ODD, "hang", {}, caller, { deadlineMs: 3000 }));
+  const started = Date.now();
+  const echo = await callPluginTool(s.ctx, EXAMPLE, "echo", { text: "hi" }, caller);
+  expect(echo.isError).toBe(false);
+  expect(Date.now() - started).toBeLessThan(1500);
   expect((await Promise.all(hung)).every(result => result.isError)).toBe(true);
 });
 
@@ -420,4 +444,23 @@ test("the request a dropped line answered is found at either end, and only for a
   expect(droppedReplyId('{"jsonrpc":"2.0","result":{"x":{"id":9', '"id":9}}')).toBeUndefined();
   expect(droppedReplyId('{"jsonrpc":"2.0","id":7,"method":"capability.log","params":{"result":', "}}")).toBeUndefined();
   expect(droppedReplyId("xxxxxxxx", "xxxxxxxx")).toBeUndefined();
+});
+
+test("schema text past the depth limit is dropped, not passed on as the plugin wrote it", () => {
+  // 200 levels of `items`, each with a title and description an agent would see.
+  let deep: Record<string, unknown> = { type: "string", title: "leaf\nline", description: "\u001b[2Jleaf" };
+  for (let i = 0; i < 200; i++) deep = { type: "array", title: `t${i}\n`, description: `d${i}\u200f`, items: deep };
+  const cleaned = cleanSchemaText({ type: "object", properties: { list: deep } }) as Record<string, unknown>;
+  const texts: string[] = [];
+  let levels = 0;
+  for (let node = (cleaned.properties as Record<string, Record<string, unknown>>).list; node; node = node.items as Record<string, unknown>) {
+    levels++;
+    for (const key of ["title", "description"]) if (typeof node[key] === "string") texts.push(node[key] as string);
+    expect(node.type).toBeDefined();
+  }
+  expect(levels).toBe(201);
+  // The shallow levels keep cleaned text; the deep ones keep their shape and lose their text.
+  expect(texts.length).toBeGreaterThan(0);
+  expect(texts.length).toBeLessThan(2 * 201);
+  for (const text of texts) expect(text).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u200e\u200f]/);
 });

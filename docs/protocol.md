@@ -7112,7 +7112,7 @@ Params JSON Schema:
 
 ### `plugin.enable`
 
-Enable a plugin. An installed plugin without a matching grant returns needs_grant with its capability set (and any UI surfaces or contributed workflow, tool, command and skill names) until called with grant: true.
+Enable a plugin. An installed plugin without a matching grant returns needs_grant with its capability set (and any UI surfaces or contributed workflow, tool, command and skill names) until called with grant: true. A bundled plugin that is off by default returns not_allowed: it is turned on with its canvas kind (canvas.kind.enable). A plugin whose manifest is refused returns plugin_refused.
 
 Params JSON Schema:
 

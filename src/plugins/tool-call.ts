@@ -1,5 +1,5 @@
 /** How the service runs a plugin's MCP tools and commands for a caller it has identified (`src/api/ops-plugin-tools.ts`). */
-import { CoreError } from "../core/errors";
+import { CoreError, PluginReportedError } from "../core/errors";
 import { readTask } from "../tasks/store";
 import type { Ctx } from "../types";
 import { CallAdmission } from "./admission";
@@ -16,6 +16,7 @@ import { hostGrant } from "../canvas/host-grant";
 import { appendPluginLog } from "./host";
 import { callerTrees, withTrees } from "./tree-grant";
 import type { PluginManifest } from "./protocol";
+import { terminalLine } from "../commands/terminal-text";
 
 export interface ListedTool { name: string; plugin: string; tool: string; description: string; inputSchema: Record<string, unknown> }
 export interface ToolResult { content: { type: "text"; text: string }[]; isError: boolean }
@@ -25,10 +26,46 @@ export interface ToolCallOptions { signal?: AbortSignal; deadlineMs?: number }
 
 /** Tool and command calls wait for each other here, so a few that hang cannot fill the pool every plugin call shares. */
 const admission = new CallAdmission(4, 16, "plugin tool call");
+/** At most this many of one plugin's calls hold a slot at once, so one busy or hung plugin leaves slots for the others. */
+const PLUGIN_SLOTS = 2;
+const perPlugin = new Map<string, CallAdmission>();
+const pluginAdmission = (pluginId: string): CallAdmission => {
+  let own = perPlugin.get(pluginId);
+  if (!own) { own = new CallAdmission(PLUGIN_SLOTS, 16, `plugin ${pluginId} tool call`); perPlugin.set(pluginId, own); }
+  return own;
+};
 const ERROR_TEXT_MAX = 2000;
 
 const toolsOf = (manifest: PluginManifest) => (manifest.contributes.mcpTools ?? []) as McpToolContribution[];
 const commandsOf = (manifest: PluginManifest) => (manifest.contributes.commands ?? []) as CommandContribution[];
+
+/**
+ * A plugin's text for an agent: one line, no control characters, and no direction marks either. `safeText` keeps
+ * LRM/RLM for people's mixed-direction text; a tool's description has no need of them, and they can reorder what an
+ * agent reads next to the plugin's mark.
+ */
+const agentLine = (text: string): string => terminalLine(text).replace(/[\u200E\u200F]/g, "");
+/** How deep `title` and `description` text is cleaned and kept; deeper text is dropped, as no honest schema has it. */
+const SCHEMA_TEXT_DEPTH = 64;
+/**
+ * A copy of the schema with every `title` and `description` string cleaned like the description, or dropped below
+ * `SCHEMA_TEXT_DEPTH`; nothing else changes. The walk uses its own stack, so no depth of schema can overflow it.
+ */
+export function cleanSchemaText(schema: unknown): unknown {
+  if (schema === null || typeof schema !== "object") return schema;
+  const root = structuredClone(schema) as Record<string, unknown>;
+  const stack: [Record<string, unknown> | unknown[], number][] = [[root, 0]];
+  while (stack.length) {
+    const [node, depth] = stack.pop()!;
+    for (const key of Object.keys(node)) {
+      const item = (node as Record<string, unknown>)[key];
+      if (!Array.isArray(node) && (key === "title" || key === "description") && typeof item === "string") {
+        if (depth <= SCHEMA_TEXT_DEPTH) node[key] = agentLine(item); else delete node[key];
+      } else if (item !== null && typeof item === "object") stack.push([item as Record<string, unknown>, depth + 1]);
+    }
+  }
+  return root;
+}
 
 /** The tools a session sees. A planner's are those of the plugins the person opted in. */
 export function listedPluginTools(ctx: Ctx, session: PluginCaller["kind"]): ListedTool[] {
@@ -37,7 +74,8 @@ export function listedPluginTools(ctx: Ctx, session: PluginCaller["kind"]): List
     .filter(manifest => session !== "planner" || optedIn.has(manifest.id))
     .flatMap(manifest => toolsOf(manifest).map(tool => ({
       name: pluginMcpName(manifest.id, tool.name), plugin: manifest.id, tool: tool.name,
-      description: `[plugin ${manifest.id}] ${tool.description}`, inputSchema: tool.inputSchema,
+      // One line: a line break would start text without the mark, and no control character reaches the agent. The schema's text too.
+      description: `[plugin ${manifest.id}] ${agentLine(tool.description)}`, inputSchema: cleanSchemaText(tool.inputSchema) as Record<string, unknown>,
     })));
 }
 
@@ -108,8 +146,9 @@ export const projectOfArgv = (argv: readonly string[]): string | undefined => fl
 
 function call<T>(ctx: Ctx, pluginId: string, method: string, params: unknown, caller: PluginCaller, resources: CallResources | undefined, options: ToolCallOptions): Promise<T> {
   const deadlineAt = Date.now() + Math.min(options.deadlineMs ?? TOOL_CALL_DEADLINE_MS, TOOL_CALL_DEADLINE_MS);
-  const run = () => admission.run(deadlineAt, signal => pluginRegistry(ctx).call<T>(ctx, pluginId, method, params,
-    { deadlineMs: Math.max(1, deadlineAt - Date.now()), signal, ...(resources ? { resources } : {}) }), options.signal);
+  // The plugin's own limit first, then the shared pool: a call waiting behind its plugin's busy calls holds no shared slot.
+  const run = () => pluginAdmission(pluginId).run(deadlineAt, own => admission.run(deadlineAt, signal => pluginRegistry(ctx).call<T>(ctx, pluginId, method, params,
+    { deadlineMs: Math.max(1, deadlineAt - Date.now()), signal, ...(resources ? { resources } : {}) }), own), options.signal);
   return caller.kind === "executor" ? asExecutorCall(ctx, pluginId, run) : run();
 }
 
@@ -150,5 +189,10 @@ export async function runPluginCommand(ctx: Ctx, pluginId: string, name: string,
   const listed = flagOfArgv(argv, "boards") ?? flagOfArgv(argv, "board");
   const granted = await callResources(ctx, manifest, caller, projectOfArgv(argv), flagOfArgv(argv, "from"), listed?.split(",").map(b => b.trim()).filter(Boolean));
   try { return await call<CommandResult>(ctx, pluginId, "command.run", params, caller, granted.resources, options); }
-  finally { granted.dispose(); }
+  catch (error) {
+    // An error the plugin sent is its own text: say whose, so `pacer x` does not print it as pacer's. pacer's own
+    // (a deadline, the pool, a result it refused) already says what failed and stays as it is.
+    if (error instanceof PluginReportedError && !options.signal?.aborted) throw new PluginReportedError(error.code, `plugin ${pluginId}: ${error.message}`, error.hint, error.data);
+    throw error;
+  } finally { granted.dispose(); }
 }
