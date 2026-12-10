@@ -14,15 +14,13 @@
 #                          and installs the newer of it and latest.json.
 #                          PACER_INSTALL_VERSION wins over the channel.
 #   PACER_INSTALL_DIR      install directory (default: $HOME/.local/bin)
-#   PACER_INSTALL_TOOLS_DIR  directory holding the macOS `security` and `codesign` tools
-#                          (default: /usr/bin). A test seam; leave it alone.
 #
 # Layout under the base: latest.json, [cli-nightly.json,] <version>/SHA256SUMS, <version>/pacer-<os>-<arch>.
 #
 # Integrity: the checksum comes from the same origin as the binary, so it catches a corrupt or
 # partial download but not a compromised release host. Once installed, `pacer update` verifies a
 # signature over SHA256SUMS. An old `pacer-core` file left by an earlier install is never read,
-# run or changed here.
+# run or changed here. The installer never re-signs the binary.
 set -eu
 
 say() { printf '%s\n' "$*"; }
@@ -217,18 +215,32 @@ if [ -z "$dir" ]; then
   dir=$HOME/.local/bin
 fi
 # Refuse anything that would write into the desktop app or, from a sandboxed HOME, into the
-# account's real pacer files.
+# account's real pacer files. Paths with a "." or ".." component are refused outright, so the
+# checks below compare the text the kernel will resolve.
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+plain_path() {
+  pp=${1%/}
+  case /${pp#/}/ in
+    */./* | */../* | *//*) die "$2 must be a plain path without '.', '..' or empty components (got: $1). Nothing was installed" ;;
+  esac
+}
 real_home() {
   user=$(id -un 2>/dev/null) || return 0
+  h=
   if command -v getent >/dev/null 2>&1; then
-    getent passwd "$user" 2>/dev/null | cut -d: -f6
-  elif command -v dscl >/dev/null 2>&1; then
-    dscl . -read "/Users/$user" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory:[[:space:]]*//p'
+    h=$(getent passwd "$user" 2>/dev/null | cut -d: -f6)
   fi
+  if [ -z "$h" ] && command -v dscl >/dev/null 2>&1; then
+    h=$(dscl . -read "/Users/$user" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory:[[:space:]]*//p' | head -n 1)
+    [ -n "$h" ] || h=$(dscl /Search -read "/Users/$user" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory:[[:space:]]*//p' | head -n 1)
+  fi
+  if [ -z "$h" ] && [ -r /etc/passwd ]; then
+    h=$(awk -F: -v u="$user" '$1 == u { print $6; exit }' /etc/passwd)
+  fi
+  printf '%s\n' "$h"
 }
 # canon <dir>: absolute form of a directory that may not exist yet, symlinks resolved on the
-# part that does.
+# part that does. Callers have already refused "." and ".." components.
 canon() {
   d=$1
   case $d in /*) ;; *) d=$(pwd)/$d ;; esac
@@ -240,8 +252,10 @@ canon() {
   done
   printf '%s%s\n' "$(cd "$d" && pwd -P)" "$tail_"
 }
-guard_dir=$(canon "$dir")
-case $(lower "$guard_dir/") in
+plain_path "$dir" "the install directory"
+[ -z "${PACER_HOME:-}" ] || plain_path "$PACER_HOME" PACER_HOME
+guard_dir=$(lower "$(canon "$dir")")
+case $guard_dir/ in
   /applications/pacer.app/*) die "$dir is inside the desktop app; the app updates itself. Nothing was installed" ;;
 esac
 account_home=$(real_home)
@@ -249,23 +263,33 @@ sandboxed=0
 if [ -n "$account_home" ]; then
   account_home=$(canon "$account_home")
   home_now=$(canon "${HOME:-/nonexistent}")
-  [ "$home_now" = "$account_home" ] || sandboxed=1
+  [ "$(lower "$home_now")" = "$(lower "$account_home")" ] || sandboxed=1
+elif [ -n "${PACER_INSTALL_DIR:-}" ] || [ -n "${PACER_HOME:-}" ]; then
+  # Cannot tell which paths are the account's real install: refuse explicit overrides.
+  die "cannot determine the account's home, so PACER_INSTALL_DIR and PACER_HOME cannot be checked. Nothing was installed"
 fi
-if [ "$sandboxed" = 1 ]; then
-  for guarded in "$account_home/.local/bin" "$account_home/.pacer"; do
-    case "$guard_dir/" in
-      "$guarded"/*) die "HOME is a sandbox but $dir is inside the account's real $guarded. Nothing was installed" ;;
-    esac
-  done
-  case ${PACER_HOME:-} in
-    "") ;;
-    *) case "$(canon "$PACER_HOME")/" in
-         "$account_home/.pacer"/*) die "HOME is a sandbox but PACER_HOME is the account's real $account_home/.pacer. Nothing was installed" ;;
-       esac ;;
-  esac
+real_pacer_home=
+if [ -n "$account_home" ]; then
+  real_pacer_home=$(lower "$account_home/.pacer")
+  if [ "$sandboxed" = 1 ]; then
+    for guarded in "$account_home/.local/bin" "$account_home/.pacer"; do
+      g=$(lower "$guarded")
+      case $guard_dir/ in
+        "$g"/*) die "HOME is a sandbox but $dir is inside the account's real $guarded. Nothing was installed" ;;
+      esac
+    done
+    if [ -n "${PACER_HOME:-}" ]; then
+      case $(lower "$(canon "$PACER_HOME")")/ in
+        "$real_pacer_home"/*) die "HOME is a sandbox but PACER_HOME is the account's real $account_home/.pacer. Nothing was installed" ;;
+      esac
+    fi
+  fi
 fi
 if [ "$want_service" = 1 ]; then
   [ "$sandboxed" = 0 ] && [ -n "$account_home" ] || die "--service registers the real background service; it is refused when HOME is not the account's own home. Nothing was installed"
+  if [ -n "${PACER_HOME:-}" ] && [ "$(lower "$(canon "$PACER_HOME")")" != "$real_pacer_home" ]; then
+    die "--service is refused when PACER_HOME is not the account's own $account_home/.pacer; run 'pacer service install' yourself. Nothing was installed"
+  fi
 fi
 
 mkdir -p "$dir" || die "cannot create $dir"
@@ -278,18 +302,20 @@ cleanup() {
 trap cleanup EXIT
 cp "$tmp/$file" "$stage" || die "cannot write to $dir"
 chmod 755 "$stage" || die "cannot prepare staged binary in $dir"
-# Only sign the verified staged inode, before the smoke run and before the installed file changes.
-if [ "$os" = darwin ]; then
-  tools=${PACER_INSTALL_TOOLS_DIR:-/usr/bin}
-  signing_hash=$( { [ -x "$tools/security" ] && "$tools/security" find-identity -v -p codesigning 2>/dev/null; } | sed -n 's/^[[:space:]]*[0-9][0-9]*)[[:space:]]*\([A-Fa-f0-9]\{40\}\)[[:space:]]*"pacer local code signing"[[:space:]]*$/\1/p' | head -n 1)
-  if [ -n "$signing_hash" ]; then
-    say "Signing staged binary as dev.pacer.cli; unlock the login keychain if macOS requests authorization."
-    "$tools/codesign" -f -s "$signing_hash" -i dev.pacer.cli --options 0 \
-      -r "=designated => identifier \"dev.pacer.cli\" and certificate leaf = H\"$signing_hash\"" "$stage" || die "cannot sign staged binary"
-    "$tools/codesign" --verify --strict "$stage" || die "staged signature verification failed"
-  fi
+# Smoke-run the staged file with no stdin and a 30 second limit, before the installed file changes.
+"$stage" --version </dev/null >"$tmp/staged.version" 2>/dev/null &
+smoke=$!
+waited=0
+while kill -0 "$smoke" 2>/dev/null && [ "$waited" -lt 150 ]; do
+  sleep 0.2 2>/dev/null || sleep 1
+  waited=$((waited + 1))
+done
+if kill -0 "$smoke" 2>/dev/null; then
+  kill "$smoke" 2>/dev/null || true
+  die "staged $dir/pacer did not answer --version within 30 seconds"
 fi
-installed=$("$stage" --version 2>/dev/null) || die "staged $dir/pacer does not run on this machine"
+wait "$smoke" || die "staged $dir/pacer does not run on this machine"
+installed=$(head -n 1 "$tmp/staged.version")
 [ "$installed" = "pacer $version" ] || die "staged $dir/pacer reported '$installed', expected 'pacer $version'"
 # One rename replaces the old binary atomically; nothing else is written.
 mv -f "$stage" "$dir/pacer" || die "cannot replace $dir/pacer"
@@ -304,8 +330,10 @@ case ":${PATH:-}:" in
 esac
 if [ "$want_service" = 1 ]; then
   say ""
-  "$dir/pacer" service install || die "pacer is installed but 'pacer service install' failed; run it yourself"
+  "$dir/pacer" service install </dev/null || die "pacer is installed but 'pacer service install' failed; run it yourself"
 fi
+say ""
+say "note: this installer checked a SHA-256 hash from the same origin as the binary; it did not verify a signature. 'pacer update' verifies signed releases from now on."
 say ""
 say "next steps:"
 say "  pacer init    detect tools, write ~/.pacer/strategy.yaml and connect agents after asking"

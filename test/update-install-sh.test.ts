@@ -65,7 +65,7 @@ fi
     writeFileSync(join(d, tool), `#!/bin/sh
 for a do
   case $a in
-    /[Aa]pplications/[Pp]acer.app*|"$REAL_HOME"/.local/bin*|"$REAL_HOME"/.pacer*|"$REAL_HOME"/Library/LaunchAgents*)
+    */../*|*/./*|*/..|/[Aa]pplications/[Pp]acer.app*|"$REAL_HOME"/.local/bin*|"$REAL_HOME"/.pacer*|"$REAL_HOME"/Library/LaunchAgents*)
       echo "BLOCKED ${tool} $*" >> "\${FIREWALL_LOG:-/dev/null}"; exit 99 ;;
   esac
 done
@@ -78,7 +78,7 @@ const REAL_HOME = userInfo().homedir;
 
 async function runInstall(env: Record<string, string>, bin: string | null = fakeBin("Darwin", "arm64"), args: string[] = []) {
   const PATH = bin ? `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` : (process.env.PATH ?? "/usr/bin:/bin");
-  const e = { HOME: tmpDir(), PACER_HOME: join(tmpDir(), ".pacer"), TMPDIR: tmpDir(), PATH, REAL_HOME, PACER_INSTALL_TOOLS_DIR: bin ?? "/nonexistent", ...env, PACER_PORT: String(closedPort()) };
+  const e = { HOME: tmpDir(), PACER_HOME: join(tmpDir(), ".pacer"), TMPDIR: tmpDir(), PATH, REAL_HOME, ...env, PACER_PORT: String(closedPort()) };
   const p = Bun.spawn([SHELL, INSTALL_SH, ...args], { env: e, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { code, out, err };
@@ -304,9 +304,9 @@ test("wget follows only HTTPS redirects and bounds the hop count", async () => {
   const root = tmpDir();
   release(root, "0.2.0");
   const bin = fakeBin("Darwin", "arm64");
-  for (const tool of ["mktemp", "sed", "tr", "head", "cp", "mkdir", "awk", "chmod", "mv", "rm", "cut", "shasum", "id", "dscl", "getent"]) {
+  for (const tool of ["mktemp", "sed", "tr", "head", "cp", "mkdir", "awk", "chmod", "mv", "rm", "cut", "shasum", "id", "dscl", "getent", "sleep", "kill"]) {
     const path = Bun.which(tool);
-    if (!path && ["dscl", "getent"].includes(tool)) continue;
+    if (!path && ["dscl", "getent", "kill"].includes(tool)) continue;
     if (!path) throw new Error(`missing test utility ${tool}`);
     if (existsSync(join(bin, tool))) continue;
     symlinkSync(path, join(bin, tool));
@@ -463,12 +463,9 @@ test("a temp-HOME run installs under that HOME and writes nothing to the real in
   expect(readFileSync(join(home, ".local", "bin", "pacer"), "utf8")).toBe(body("0.2.0", MAC));
   expect(snap()).toEqual(before);
   expect(existsSync(flog)).toBe(false); // no mutation was even aimed at a real path
-  // the macOS signing path used only the stubs, on the staged file under the temp HOME
-  const calls = readFileSync(slog, "utf8");
-  expect(calls).toContain("security find-identity");
-  expect(calls).toContain(`codesign -f -s 0123456789ABCDEF0123456789ABCDEF01234567`);
-  expect(calls).toContain(`${home}/.local/bin/.pacer.install.`);
-  expect(calls).not.toMatch(/launchctl|systemctl/);
+  // the installer never signs: no keychain or signing tool was called at all
+  expect(existsSync(slog)).toBe(false);
+  expect(r.out).toContain("did not verify a signature");
 });
 
 test("from a temp HOME the installer refuses a destination inside the real install or the desktop app", async () => {
@@ -512,7 +509,7 @@ test("--service runs `pacer service install` from the installed binary when HOME
   release(root, "0.2.0");
   writeFileSync(join(root, "0.2.0", "pacer-darwin-arm64"), serviceBody("0.2.0"), { mode: 0o755 });
   writeRelease(root, "0.2.0", [MAC]);
-  const r = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir, HOME: REAL_HOME, STUB_LOG: slog, SERVICE_MARK: mark, FIREWALL_LOG: flog }, fakeBin("Darwin", "arm64"), ["--service"]);
+  const r = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir, HOME: REAL_HOME, PACER_HOME: join(REAL_HOME, ".pacer"), STUB_LOG: slog, SERVICE_MARK: mark, FIREWALL_LOG: flog }, fakeBin("Darwin", "arm64"), ["--service"]);
   expect(r.err).toBe("");
   expect(r.code).toBe(0);
   expect(readFileSync(mark, "utf8").trim()).toBe("service install");
@@ -599,4 +596,79 @@ test("PACER_INSTALL_CHANNEL=nightly ignores a malformed stable version and insta
   expect(r.code).toBe(0);
   expect(r.err).toContain("warning: could not read a version from");
   expect(readFileSync(join(dir, "pacer"), "utf8")).toBe(body(NIGHTLY, MAC));
+});
+
+test("a '..' or '.' component in the install dir or PACER_HOME is refused before anything is created", async () => {
+  const root = tmpDir();
+  release(root, "0.2.0");
+  const base = tmpDir();
+  const shapes = [
+    `${base}/nope/../../${REAL_HOME.replace(/^\//, "")}/.local/bin/.probe-${Date.now()}`,
+    `${base}/nope/../../Applications/pacer.app/Contents/Resources/.probe-${Date.now()}`,
+    `${base}/./bin`,
+  ];
+  for (const dir of shapes) {
+    const flog = join(tmpDir(), "firewall");
+    const r = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir, FIREWALL_LOG: flog });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("plain path");
+    expect(existsSync(flog)).toBe(false);
+    expect(existsSync(join(base, "nope"))).toBe(false);
+  }
+  const viaHome = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: join(tmpDir(), "bin"), PACER_HOME: `${base}/x/../../${REAL_HOME.replace(/^\//, "")}/.pacer` });
+  expect(viaHome.code).toBe(1);
+  expect(viaHome.err).toContain("PACER_HOME");
+});
+
+test("the test firewall itself refuses a '..' path aimed at the real install", () => {
+  const bin = fakeBin("Linux", "x86_64");
+  const probe = `${tmpDir()}/nope/../../${REAL_HOME.replace(/^\//, "")}/.local/bin/.probe`;
+  const flog = join(tmpDir(), "firewall");
+  const r = Bun.spawnSync([join(bin, "mkdir"), "-p", probe], { env: { REAL_HOME, FIREWALL_LOG: flog } });
+  expect(r.exitCode).toBe(99);
+  expect(existsSync(probe)).toBe(false);
+});
+
+test("--service is refused when PACER_HOME is not the account's own .pacer", async () => {
+  const root = tmpDir(), dir = join(tmpDir(), "bin"), mark = join(tmpDir(), "svc");
+  release(root, "0.2.0");
+  writeFileSync(join(root, "0.2.0", "pacer-darwin-arm64"), serviceBody("0.2.0"), { mode: 0o755 });
+  writeRelease(root, "0.2.0", [MAC]);
+  const r = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir, HOME: REAL_HOME, PACER_HOME: join(tmpDir(), ".pacer"), SERVICE_MARK: mark }, fakeBin("Darwin", "arm64"), ["--service"]);
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("PACER_HOME");
+  expect(existsSync(dir)).toBe(false);
+  expect(existsSync(mark)).toBe(false);
+});
+
+test("a case-variant of the real install path is refused from a temp HOME", async () => {
+  const root = tmpDir();
+  release(root, "0.2.0");
+  const dir = join(REAL_HOME, ".LOCAL/BIN", `.probe-${Date.now()}`);
+  const r = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir, FIREWALL_LOG: join(tmpDir(), "firewall") });
+  expect(r.code).toBe(1);
+  expect(r.err).toMatch(/Nothing was installed/);
+});
+
+test("install.sh carries no signing, keychain or tool-dir seam and starts its programs without stdin", () => {
+  const script = readFileSync(INSTALL_SH, "utf8");
+  expect(script).not.toMatch(/codesign|find-identity|\/usr\/bin\/security|PACER_INSTALL_TOOLS_DIR|local code signing/);
+  expect(script).toContain('"$stage" --version </dev/null');
+  expect(script).toContain('service install </dev/null');
+});
+
+test("other tests that run install.sh can no longer reach the real keychain", () => {
+  // install.sh has no signing code (above), so these callers cannot reach /usr/bin/security through it.
+  for (const f of ["test/update-release-compiled.test.ts", "test/install-signin-delegation.test.ts"]) {
+    const t = readFileSync(join(ROOT, f), "utf8");
+    expect(t).toContain("install.sh");
+  }
+  expect(readFileSync(INSTALL_SH, "utf8")).not.toContain("security");
+});
+
+test("the live repair scenario expects one installed binary and a byte-identical leftover core", () => {
+  const live = readFileSync(join(ROOT, "scripts/live/repair-pair.ts"), "utf8");
+  expect(live).not.toContain("exact verified pair");
+  expect(live).toContain("Shell installer changed a leftover pacer-core");
+  expect(live).toContain("Shell installer requested a pacer-core");
 });
