@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::handover::{Handover, HandoverFuture, PairTarget, PairingHandler};
+use crate::network_ops::discovery_network_set;
 use std::fs;
 
 const ID: &str = "abcdefghijklmnopqrstuvwxyz";
@@ -41,18 +43,19 @@ async fn error(future: OpFuture<'_>) -> (Code, String) {
 async fn set_creates_state_and_counts_settings_revisions() {
     let dir = tempfile::tempdir().unwrap();
     let c = ctx(&dir);
-    let value = discovery_set(&c, json!({"enabled": false})).await.unwrap();
-    assert_eq!(value, json!({"enabled": false, "rev": 1, "networksRev": 1}));
+    // A home that never had a state file has discovery off.
+    let value = discovery_set(&c, json!({"enabled": true})).await.unwrap();
+    assert_eq!(value, json!({"enabled": true, "rev": 1, "networksRev": 1}));
     assert_eq!(
         read(&dir),
-        "{\n  \"rev\": 1,\n  \"networksRev\": 1,\n  \"enabled\": false,\n  \"networks\": {},\n  \"silenced\": {},\n  \"seen\": {},\n  \"prompts\": []\n}\n"
+        "{\n  \"rev\": 1,\n  \"networksRev\": 1,\n  \"enabled\": true,\n  \"networks\": {},\n  \"silenced\": {},\n  \"seen\": {},\n  \"prompts\": []\n}\n"
     );
     // The same value moves rev but not networksRev.
-    let value = discovery_set(&c, json!({"enabled": false, "expect_rev": 1}))
+    let value = discovery_set(&c, json!({"enabled": true, "expect_rev": 1}))
         .await
         .unwrap();
-    assert_eq!(value, json!({"enabled": false, "rev": 2, "networksRev": 1}));
-    let stale = discovery_set(&c, json!({"enabled": true, "expect_rev": 0}))
+    assert_eq!(value, json!({"enabled": true, "rev": 2, "networksRev": 1}));
+    let stale = discovery_set(&c, json!({"enabled": false, "expect_rev": 0}))
         .await
         .unwrap_err();
     assert_eq!(stale.code, Code::Conflict);
@@ -61,6 +64,16 @@ async fn set_creates_state_and_counts_settings_revisions() {
         "Discovery settings changed in another client"
     );
     assert_eq!(stale.hint.as_deref(), Some("Reload and try again."));
+}
+
+#[tokio::test]
+async fn a_fresh_home_has_discovery_off_and_a_file_without_the_key_has_it_on() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(read_state(&ctx(&dir)).doc["enabled"], false);
+    write(&dir, r#"{"rev":2}"#);
+    assert_eq!(read_state(&ctx(&dir)).doc["enabled"], true);
+    write(&dir, r#"{"rev":2,"enabled":false}"#);
+    assert_eq!(read_state(&ctx(&dir)).doc["enabled"], false);
 }
 
 #[tokio::test]
@@ -174,55 +187,122 @@ async fn params_match_zod_issue_text() {
     assert!(!dir.path().join("discovery").exists());
 }
 
-#[test]
-fn forwards_pair_and_states_typescript_must_rewrite() {
+#[tokio::test]
+async fn an_unreadable_file_fails_closed_naming_the_file_and_only_the_switch_replaces_it() {
     let dir = tempfile::tempdir().unwrap();
     let c = ctx(&dir);
-    let set = json!({"enabled": true});
-    let mute = json!({"discoveryId": ID, "action": "mute-network"});
-    assert!(!discovery_stays_forwarded(&c, "discovery.set", &set));
-    assert!(discovery_stays_forwarded(
-        &c,
-        "discovery.respond",
-        &json!({"action": "pair"})
-    ));
-    assert!(!discovery_stays_forwarded(&c, "discovery.list", &set));
-    write(&dir, &serde_json::to_string(&found()).unwrap());
-    assert!(!discovery_stays_forwarded(&c, "discovery.respond", &mute));
     for text in [
-        "{\"rev\":1.5}",
+        "{",
+        "[]",
+        "null",
         "{\"rev\":\"1\"}",
         "{\"networks\":[]}",
-        "{\"extra\":{\"0\":1}}",
-        "{\"__proto__\":{}}",
-        "{\"rev\":9007199254740993}",
-        "{\"x\":\"\\ud800\"}",
-        "{",
+        "{\"prompts\":{}}",
     ] {
         write(&dir, text);
-        assert!(
-            discovery_stays_forwarded(&c, "discovery.set", &set),
-            "{text}"
+        let mute = json!({"discoveryId": ID, "action": "later"});
+        let (code, message) = error(discovery_respond(&c, mute)).await;
+        assert_eq!(
+            code,
+            Code::NotFound,
+            "{text}: nothing is seen in an unreadable file"
         );
+        let (code, message2) = error(Box::pin(discovery_network_set(
+            &c,
+            json!({"network": NET, "advertise": true, "expect_rev": 0}),
+        )))
+        .await;
+        assert_eq!(code, Code::Conflict, "{text}");
+        assert!(message2.contains("discovery/state.json"), "{message2}");
+        let _ = message;
+        assert_eq!(read(&dir), text, "{text}: not overwritten");
     }
-    for network in [json!("toString"), json!(5), json!(null)] {
-        let mut state = found();
-        state["seen"][ID]["network"] = network.clone();
-        write(&dir, &state.to_string());
-        assert!(
-            discovery_stays_forwarded(&c, "discovery.respond", &mute),
-            "{network}"
-        );
+    write(&dir, "{");
+    discovery_set(&c, json!({"enabled": true})).await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&read(&dir)).unwrap()["enabled"],
+        true
+    );
+}
+
+struct Accepting(&'static str);
+impl PairingHandler for Accepting {
+    fn hand_over(&self, target: PairTarget, _budget: std::time::Duration) -> HandoverFuture<'_> {
+        Box::pin(async move {
+            assert_eq!(
+                (target.discovery_id.as_str(), target.name.as_str()),
+                (ID, "peer")
+            );
+            Handover {
+                handed_over: !self.0.is_empty(),
+                plugin: (!self.0.is_empty()).then(|| self.0.to_owned()),
+            }
+        })
     }
-    let mut state = found();
-    state["networks"][NET] = json!(1);
-    write(&dir, &state.to_string());
-    assert!(discovery_stays_forwarded(&c, "discovery.respond", &mute));
-    state["networks"][NET] = json!(0);
-    write(&dir, &state.to_string());
-    assert!(!discovery_stays_forwarded(&c, "discovery.respond", &mute));
-    state["seen"][ID] = json!(1);
-    write(&dir, &state.to_string());
-    let later = json!({"discoveryId": ID, "action": "later"});
-    assert!(discovery_stays_forwarded(&c, "discovery.respond", &later));
+}
+
+#[tokio::test]
+async fn pair_without_a_handler_is_unavailable_with_a_hint_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    let text = serde_json::to_string(&found()).unwrap();
+    write(&dir, &text);
+    let pair = json!({"discoveryId": ID, "action": "pair"});
+    let error = respond(&c, pair, None).await.unwrap_err();
+    assert_eq!(error.code, Code::Unavailable);
+    assert!(error.hint.is_some_and(|h| h.contains("plugin")));
+    assert_eq!(read(&dir), text, "the prompt stays open");
+}
+
+#[tokio::test]
+async fn pair_hands_over_to_the_handler_and_records_it_only_when_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    write(&dir, &serde_json::to_string(&found()).unwrap());
+    let pair = json!({"discoveryId": ID, "action": "pair"});
+    let declined = respond(&c, pair.clone(), Some(std::sync::Arc::new(Accepting(""))))
+        .await
+        .unwrap();
+    assert_eq!(
+        declined,
+        json!({"ok": true, "pairing": {"handedOver": false}})
+    );
+    assert!(
+        serde_json::from_str::<Value>(&read(&dir)).unwrap()["seen"][ID]
+            .get("handedOverAt")
+            .is_none()
+    );
+    let accepted = respond(&c, pair, Some(std::sync::Arc::new(Accepting("good"))))
+        .await
+        .unwrap();
+    assert_eq!(
+        accepted,
+        json!({"ok": true, "pairing": {"handedOver": true, "plugin": "good"}})
+    );
+    assert!(
+        serde_json::from_str::<Value>(&read(&dir)).unwrap()["seen"][ID]["handedOverAt"].is_i64()
+    );
+}
+
+#[tokio::test]
+async fn two_answers_from_one_revision_conflict() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    write(&dir, &serde_json::to_string(&found()).unwrap());
+    let both = [
+        json!({"network": NET, "advertise": true, "expect_rev": 2}),
+        json!({"network": NET, "advertise": false, "expect_rev": 2}),
+    ];
+    let (a, b) = tokio::join!(
+        discovery_network_set(&c, both[0].clone()),
+        discovery_network_set(&c, both[1].clone())
+    );
+    let results = [a, b];
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    let loser = results.into_iter().find_map(Result::err).unwrap();
+    assert_eq!(loser.code, Code::Conflict);
+    assert_eq!(
+        loser.data.as_ref().map(|d| d["expected"].clone()),
+        Some(json!(2))
+    );
 }

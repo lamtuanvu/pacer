@@ -10,6 +10,8 @@ pub mod auth;
 pub mod core_child;
 pub mod deprecation;
 pub mod discovery;
+#[cfg(feature = "test-seams")]
+mod discovery_link;
 #[cfg(test)]
 #[path = "tests/discovery.rs"]
 mod discovery_tests;
@@ -143,6 +145,12 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
 
 /// Core-off: a response that stands for an unreachable core becomes the typed
 /// `unavailable` error naming the operation and the slice that will own it.
+/// Whether this service has a LAN radio loop: not under `PACER_DISCOVERY=off`. The loop opens
+/// nothing until the home's state file turns discovery on, so a fresh home stays silent.
+fn discovery_wanted(ctx: &Ctx) -> bool {
+    ctx.env.get("PACER_DISCOVERY").map(String::as_str) != Some("off")
+}
+
 async fn core_off_answer(path: &str, response: Response) -> Response {
     let op = path
         .strip_prefix("/v3/ops/")
@@ -1276,9 +1284,31 @@ pub async fn run_serve(
         move || base.at_now()
     };
     let beats = Arc::new(heartbeat::Heartbeat::new());
+    // Pair is handed to the plugins the core's registry holds, until the plugin owner is native.
+    if !core_off {
+        pacer_discovery_ops::handover::set_pairing_handler(Some(Arc::new(
+            crate::native::pairing::CorePairing::new(ctx.clone(), core.clone()),
+        )));
+    }
+    // The LAN radio is a loop on that scheduler.
+    let radio = discovery_wanted(&ctx).then(|| {
+        discovery::Radio::new(
+            ctx.clone(),
+            _version,
+            discovery::system_opener(),
+            tokio::runtime::Handle::current(),
+        )
+    });
     // The one scheduler for background loops (pacer-runtime): it takes run/runtime.lock, so a
     // second serve on this home runs none. Health shows in /health and service.status.
-    let loops = loops::start(&ctx, core_off);
+    let loops = loops::start(
+        &ctx,
+        core_off,
+        radio
+            .iter()
+            .map(|r| r.clone() as Arc<dyn pacer_runtime::Loop>)
+            .collect(),
+    );
     beats.attach_runtime(loops.clone());
     let probe = if core_off {
         // No core to probe: the service itself is the only thing health can speak for.
@@ -1286,13 +1316,6 @@ pub async fn run_serve(
     } else {
         tokio::spawn(heartbeat::run(core.clone(), beats.clone()))
     };
-    let radio = discovery::Radio::spawn(
-        core.clone(),
-        discovery::RadioOptions {
-            poll: std::time::Duration::from_secs(5),
-            disabled: core_off || std::env::var("PACER_DISCOVERY").as_deref() == Ok("off"),
-        },
-    );
     let state = Arc::new(Listener {
         core,
         status,
@@ -1350,7 +1373,10 @@ pub async fn run_serve(
     status_timer.abort();
     probe.abort();
     // Withdraw the advert with goodbye packets before the core stops.
-    radio.stop().await;
+    pacer_discovery_ops::handover::set_pairing_handler(None);
+    if let Some(radio) = &radio {
+        radio.stop().await;
+    }
     state.core.shutdown().await;
     if let Some(native_host) = native_host {
         native_host.shutdown().await;

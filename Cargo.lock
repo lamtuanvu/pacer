@@ -1457,6 +1457,7 @@ version = "0.0.0"
 dependencies = [
  "nix 0.31.3",
  "pacer-foundation",
+ "pacer-mdns",
  "pacer-store",
  "serde_json",
  "tempfile",
@@ -1656,6 +1657,7 @@ name = "pacer-discovery-ops"
 version = "0.0.0"
 dependencies = [
  "hex",
+ "nix 0.31.3",
  "pacer-foundation",
  "rand 0.9.5",
  "regex",
@@ -2113,6 +2115,7 @@ dependencies = [
  "chrono-tz",
  "icu_collator",
  "pacer-config",
+ "pacer-discovery-ops",
  "pacer-engine",
  "pacer-foundation",
  "pacer-js-json",
@@ -2198,6 +2201,7 @@ dependencies = [
  "pacer-mdns",
  "pacer-messaging-ops",
  "pacer-models",
+ "pacer-plugin-host",
  "pacer-plugin-ops",
  "pacer-plugin-runtime",
  "pacer-read-model",
