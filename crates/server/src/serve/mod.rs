@@ -522,11 +522,18 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         if crate::native::agent_apply_sync::uses_effects(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
-            let mut effects = crate::native::agent_apply_sync::HttpEffects {
-                target: state.core.target().await,
+            let result = match crate::native::agent_apply_sync::native_effects(&ctx, &params) {
+                Some(mut effects) => {
+                    crate::native::agent_apply_sync::call(&ctx, op.name, params, &mut effects).await
+                }
+                None => {
+                    let mut effects = crate::native::agent_apply_sync::HttpEffects {
+                        target: state.core.target().await,
+                    };
+                    crate::native::agent_apply_sync::call(&ctx, op.name, params, &mut effects).await
+                }
             };
-            let result = crate::native::agent_apply_sync::call(&ctx, op.name, params, &mut effects);
-            return match result.await {
+            return match result {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                 Err(error) => native_error(error),
             };
@@ -1198,6 +1205,23 @@ pub async fn run_serve(
     } else {
         None
     };
+    // An interrupted agent-connect transaction rolls back and expired undo snapshots go, before
+    // any request. Best effort: a busy lock means a connect is in flight and does the same.
+    {
+        let ctx = ctx.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(engine) = pacer_agent_connect::ops::engine(&ctx)
+                && let Err(error) = engine.startup(ctx.now.floor() as i64)
+                && !error.message.contains("lock is busy")
+            {
+                eprintln!(
+                    "pacer: agent-connect startup recovery skipped: {}",
+                    error.message
+                );
+            }
+        })
+        .await;
+    }
     // The internal HTTP listener binds independently. Its desktop integration
     // still needs the actual public port, including explicit/ephemeral binds.
     env.insert("PACER_PORT".into(), port.to_string());

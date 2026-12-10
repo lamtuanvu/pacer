@@ -73,6 +73,7 @@ Layers from bottom (0) to top. Budgets are the planned size at the end of M3; CR
 | 5 | `pacer-plugin-capabilities` (`crates/plugin-capabilities`) | Native capability brokers for plugin calls: the capability broker, transfers and the native read, process, HTTP, bundle, duplex, hosts, worktree, run, remote and Orca effects ([ADR 0026](../../docs/decisions/0026-native-plugin-capability-crate.md)) | ≤ 7,500 | `reqwest` |
 | 5 | `pacer-engine` (`crates/engine`) | Pacing, usage broker, status | 1,500–2,000 | none |
 | 5 | `pacer-install` (`crates/install`) | Setup, onboarding, agent integrations, accounts, Orca panel installer, executor guard (native today: the `agent.detect` cache read) | 3,500–4,500 | none |
+| 6 | `pacer-agent-connect` (`crates/agent-connect`) | Agent-connect engine (S4.3): managed edits (JSON, JSONC, TOML, text blocks), the connect transaction with journal and recovery, install lock, private undo snapshots, the native `agent.preview`, `agent.connect`, `agent.undo` and `agent.disconnect` effects over compiled-in planners | ≤ 3,500 | none |
 | 5 | `pacer-session-host` (`crates/session-host`) | PTY child spawning, async viewer socket hub, socket paths, pipe transport, and supervised run directory lifecycle | ≤ 2,500 | `portable-pty` |
 | 5 | `pacer-wasm-host` (`crates/wasm-host`) | Wasm component transport (feature `wasm`) | 800–1,200 | `wasmtime` |
 | 6 | `pacer-lifecycle` (`crates/lifecycle`) | Delegation, runner, supervision, attention, jobs, clients, pump | 3,500–4,500 | none |
