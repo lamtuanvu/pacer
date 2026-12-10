@@ -259,3 +259,83 @@ pub(crate) fn session_exchange(ctx: &Ctx) -> axum::response::Response {
         Err(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
+
+#[cfg(test)]
+mod snapshot_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use pacer_status::{
+        activity::ActivityRebuilds, compute::StatusRuntime, login_path::LoginPaths,
+        readers::BuiltinDoor, usage::NativeUsage,
+    };
+    use std::{collections::HashMap, sync::Arc};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A Core that answers every request with a snapshot carrying its own status.
+    async fn stub_core() -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 2048];
+                    let _ = stream.read(&mut buffer).await;
+                    let body =
+                        r#"{"protocol":"3.0.0","seq":1,"snapshot":{"status":{"from":"core"}}}"#;
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        port
+    }
+
+    /// A standby serve runs no status loop: a cold cache must refresh itself, so the snapshot
+    /// carries the native status instead of Core's. Fails without `lazy_refresh_with`.
+    #[tokio::test]
+    async fn a_cold_cache_on_a_standby_overlays_the_native_status() {
+        let home = tempfile::tempdir().unwrap().keep();
+        let pacer = home.join(".pacer");
+        std::fs::create_dir_all(&pacer).unwrap();
+        std::fs::write(
+            pacer.join("strategy.yaml"),
+            "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  codex: {}\nrouting:\n  - default: [codex]\n",
+        )
+        .unwrap();
+        let env = HashMap::from([
+            ("HOME".to_owned(), home.to_string_lossy().into_owned()),
+            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        ]);
+        let ctx = Ctx::with(home.clone(), pacer, env, 1_800_000_000.0);
+        let door = BuiltinDoor::new();
+        let runtime = Arc::new(StatusRuntime {
+            usage: NativeUsage::new(door.clone()),
+            door,
+            login: LoginPaths::new(),
+            activity: ActivityRebuilds::new(),
+        });
+        // The cache `run_serve` builds for every serve, the loop owner or not.
+        let cache = crate::native::status_runtime::status_cache(&runtime, &ctx);
+        let core = Arc::new(super::super::core_child::CoreChild::at(
+            stub_core().await,
+            "t",
+        ));
+        let build = snapshot_build(core, 3, Some(cache));
+        let mut body = None;
+        for _ in 0..40 {
+            body = build().await;
+            if body
+                .as_ref()
+                .is_some_and(|b| b["snapshot"]["status"]["providers"].is_array())
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let status = &body.unwrap()["snapshot"]["status"];
+        assert!(status["providers"].is_array(), "{status}");
+    }
+}

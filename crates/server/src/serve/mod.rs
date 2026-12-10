@@ -1280,12 +1280,7 @@ pub async fn run_serve(
     crate::native::status_runtime::warm_login(&status, &ctx);
     // One service-owned status cache: the `status` loop refreshes it every 60 s,
     // and the snapshot read cache takes status from it rather than from Core.
-    let status_cache = crate::native::status_runtime::status_cache(&status);
-    {
-        // A standby serve runs no status loop; a cold read refreshes lazily instead.
-        let lazy_ctx = ctx.clone();
-        status_cache.lazy_refresh_with(move || lazy_ctx.at_now());
-    }
+    let status_cache = crate::native::status_runtime::status_cache(&status, &ctx);
     let beats = Arc::new(heartbeat::Heartbeat::new());
     // The one scheduler for background loops (pacer-runtime): it takes run/runtime.lock, so a
     // second serve on this home runs none. Health shows in /health and service.status.

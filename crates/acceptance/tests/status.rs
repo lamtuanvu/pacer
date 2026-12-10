@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! S1.5 scenarios S1-S3, S5, S7, S8: usage, status and pace, answered natively with the core
 //! off. The built-in readers read fixtures under the sandbox `HOME`; nothing here reaches a core.
 use pacer_acceptance::{Opts, Recipe, Sandbox, Service};
@@ -196,10 +197,9 @@ fn b1_limits_check_right_after_a_cold_start_has_no_link_error() {
     assert!(!checked.to_string().contains("not ready"), "{checked}");
 }
 
-/// A standby serve (a second one on the same home, which runs no loops) answers real status
-/// rather than "status is warming up".
+/// A standby serve answers `routing.status` natively (it never depended on the status cache).
 #[test]
-fn s9_a_standby_serve_answers_real_status() {
+fn s9_a_standby_serve_answers_routing_status() {
     let sb = setup();
     rollout(&sb, 50.0);
     let first = sb.serve();
