@@ -19,11 +19,11 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 | Bucket | Code files | Tests | Support | Code lines |
 | --- | ---: | ---: | ---: | ---: |
 | `binary-e2e` | 20 | 17 | 3 | 5025 |
-| `src-unit` | 1100 | 1003 | 97 | 183207 |
+| `src-unit` | 1100 | 1003 | 97 | 183487 |
 | `kept` | 399 | 285 | 114 | 43854 |
-| `parity` | 160 | 147 | 13 | 33277 |
+| `parity` | 160 | 147 | 13 | 33288 |
 | `plugin` | 49 | 42 | 7 | 10237 |
-| **Total** | 1728 | 1494 | 234 | 275600 |
+| **Total** | 1728 | 1494 | 234 | 275891 |
 
 Data files: 332 in 63 groups. 4 groups have no referencing file; 6 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
@@ -1032,7 +1032,7 @@ Code files that reach `src/` transitively: 1373, of which 80 are `kept` (direct 
 | `test/native-host-setup-parity.test.ts` | test | `parity` | parity | 481 | 2 | yes | native |
 | `test/native-install-apply-e2e.test.ts` | test | `parity` | parity | 703 | 2 | yes | native |
 | `test/native-install-apply-parity.test.ts` | test | `parity` | parity | 198 | 5 | yes | native |
-| `test/native-issue-parity.test.ts` | test | `parity` | parity | 156 | 4 | yes | native |
+| `test/native-issue-parity.test.ts` | test | `parity` | parity | 167 | 4 | yes | native |
 | `test/native-job-strategy-setup-parity.test.ts` | test | `parity` | parity | 264 | 1 | yes | native |
 | `test/native-listener-handoff.test.ts` | test | `kept` | none | 103 | 0 | yes | native |
 | `test/native-machine-parity.test.ts` | test | `parity` | parity | 174 | 5 | yes | native |
@@ -1319,7 +1319,7 @@ Code files that reach `src/` transitively: 1373, of which 80 are `kept` (direct 
 | `test/project-strategy-cli.test.ts` | test | `src-unit` | src | 73 | 3 | yes | project |
 | `test/project-task-policy.test.ts` | test | `src-unit` | src | 173 | 10 | yes | project |
 | `test/prompt.test.ts` | test | `src-unit` | src | 70 | 1 | yes | prompt |
-| `test/protocol-schema-ops.test.ts` | test | `src-unit` | src | 26 | 1 | yes | protocol |
+| `test/protocol-schema-ops.test.ts` | test | `src-unit` | src | 30 | 1 | yes | protocol |
 | `test/protocol-schema-package.test.ts` | test | `src-unit` | src | 86 | 4 | yes | protocol |
 | `test/protocol-schema.test.ts` | test | `src-unit` | src | 29 | 1 | yes | protocol |
 | `test/queue-helpers.ts` | support | `src-unit` | src | 13 | 4 | yes | queue |
@@ -1573,7 +1573,7 @@ Code files that reach `src/` transitively: 1373, of which 80 are `kept` (direct 
 | `test/update-commands.test.ts` | test | `src-unit` | src | 27 | 1 | yes | update |
 | `test/update-e2e.test.ts` | test | `src-unit` | src | 71 | 2 | yes | update |
 | `test/update-front-door.test.ts` | test | `src-unit` | src | 20 | 1 | yes | update |
-| `test/update-install-sh.test.ts` | test | `src-unit` | src | 441 | 1 | yes | update |
+| `test/update-install-sh.test.ts` | test | `src-unit` | src | 717 | 1 | yes | update |
 | `test/update-manifest.test.ts` | test | `src-unit` | src | 54 | 1 | yes | update |
 | `test/update-refresh.test.ts` | test | `src-unit` | src | 59 | 5 | yes | update |
 | `test/update-release-compiled.test.ts` | test | `src-unit` | src | 71 | 1 | yes | update |
