@@ -197,6 +197,8 @@ export const percentage = (value: number): string => `${Math.round(value)}%`;
 
 /** Policy metadata is independent of planner pacing mode; missing old-service data stays unknown. */
 export interface PolicySummary { mode: "open" | "closed"; plugins: number }
+/** The count is of policy plugins only (ones that admit or refuse actions), never of every enabled plugin. */
+const policyPlugins = (n: number): string => `${n} policy ${n === 1 ? "plugin" : "plugins"}`;
 export function policyWords(policy?: PolicySummary): string {
   if (!policy) return "policy: unknown";
   return policy.mode === "closed" ? `policy: closed (${policy.plugins} ${policy.plugins === 1 ? "plugin" : "plugins"})` : "policy: open";
@@ -205,7 +207,7 @@ export function policyWords(policy?: PolicySummary): string {
 export function policyDetail(policy?: PolicySummary): string {
   if (!policy) return "not reported by this service";
   if (policy.mode === "closed") return "a failing plugin blocks the action";
-  return `${policy.plugins} enabled ${policy.plugins === 1 ? "plugin" : "plugins"} · a failing plugin is ignored`;
+  return policy.plugins === 0 ? "no policy plugins" : `${policyPlugins(policy.plugins)} · a failing one is ignored`;
 }
 /** Visible app caption: the mode and its detail as text, not a hover-only title. */
 export const policyCaption = (policy?: PolicySummary): string => `${policyWords(policy)} · ${policyDetail(policy)}`;
