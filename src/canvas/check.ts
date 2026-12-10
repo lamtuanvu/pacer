@@ -91,8 +91,10 @@ export function projectKind(ctx: Ctx, project: Pick<ProjectRow, "id" | "root">):
 export function projectKinds(ctx: Ctx, project: Pick<ProjectRow, "id" | "root">): string[] {
   // Only a kind that a check plugin declares is kept (the file is agent-written text). Naming none is not kept: a project
   // that names a kind later is checked for that kind alone.
-  const current = projectKind(ctx, project);
-  if (current && pluginRegistry(ctx).canvasCheckers(ctx).some(c => c.manifest.contributes.canvasCheck!.kind.id === current)) rememberKind(ctx, project.id, current);
+  // A view's canvas.json counts too: a design run's project has one only in its steps' worktrees (and the run's own) until it is published.
+  const named = [projectKind(ctx, project), ...listViews(ctx, project.id).filter(v => v.view !== BASE_VIEW && v.state === "ok").map(v => viewIndex(ctx, project.id, v.view)?.kind)];
+  const served = new Set(pluginRegistry(ctx).canvasCheckers(ctx).map(c => c.manifest.contributes.canvasCheck!.kind.id));
+  for (const kind of new Set(named)) if (kind && served.has(kind)) rememberKind(ctx, project.id, kind);
   return rememberedKinds(ctx, project.id);
 }
 

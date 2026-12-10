@@ -64,6 +64,20 @@ test("canvas.project.get names the check kinds the project answers to", async ()
   expect(without.check_kinds).toEqual([]);
 });
 
+test("a project whose canvas.json names a served kind only in a task view answers to that kind, so the canvas never says checks don't apply", async () => {
+  const { saveViewIndex, upsertView } = await import("../src/canvas/store");
+  const viewOnly = await project("view-only", undefined, { a: "ok" });
+  upsertView(ctx, { projectId: viewOnly, view: "task:tsk_viewkind", root: tmpDir(), taskId: "tsk_viewkind", state: "ok" });
+  saveViewIndex(ctx, viewOnly, "task:tsk_viewkind", { v: 1, name: "view-only", kind: "fx-kind", boards: [] } as never);
+  // The kind is read from the views the project has (a project read rescans them first; this one stands for a live task's view).
+  const { projectKinds } = await import("../src/canvas/check");
+  const { getProject } = await import("../src/canvas/store");
+  expect(projectKinds(ctx, getProject(ctx, viewOnly)!)).toEqual(["fx-kind"]);
+  // Remembered from then on, as a kind its base names is.
+  const got = await callOp(ctx, "canvas.project.get", { id: viewOnly }, human) as ProjectState & { check_kinds: string[] };
+  expect(got.check_kinds).toEqual(["fx-kind"]);
+});
+
 test("pacer plugin enable of a plugin a canvas kind turns on prints the refusal and its hint", async () => {
   const { pluginsCmd } = await import("../src/commands/plugins");
   const r = await pluginsCmd(["enable", "pacer-design"], ctx);
