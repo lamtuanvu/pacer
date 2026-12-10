@@ -1,8 +1,5 @@
 //! Delegation pause file (`state/pause.json`), matching `src/core/pause.ts`.
-use pacer_foundation::{
-    Ctx,
-    fsutil::{read_json, write_json_atomic},
-};
+use pacer_foundation::{Ctx, fsutil::write_json_atomic};
 use serde_json::{Value, json};
 use std::fs;
 
