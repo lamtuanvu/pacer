@@ -68,7 +68,9 @@ test("allowed: the system step creates its project in its worktree, and the vari
   expect(id).toMatch(/^cnv_/);
   writeFileSync(join(folder, "canvas.json"), JSON.stringify({ v: 1, name: "Sign in", boards: [{ id: "home-a", file: "home-a.html", title: "Home A", x: 0, y: 0, w: 400, h: 300, status: "draft" }] }));
   writeFileSync(join(folder, "home-a.html"), "<h1>a</h1>");
-  for (const argv of [["show", id], ["boards", id], ["board", "get", id, "home-a"], ["board", "set", id, "home-a", "--title", "Home, variant A"], ["findings", id, "--board", "home-a"], ["open", folder]]) {
+  writeFileSync(join(folder, "home-b.html"), "<h1>b</h1>");
+  // A variant agent registers the board it drew with `board add` (it never edits canvas.json by hand).
+  for (const argv of [["show", id], ["boards", id], ["board", "add", id, "home-b", "home-b.html", "--title", "Home B"], ["board", "get", id, "home-a"], ["board", "set", id, "home-a", "--title", "Home, variant A"], ["findings", id, "--board", "home-a"], ["open", folder]]) {
     const r = await main(["canvas", ...argv], worker);
     expect({ argv, err: r.err, code: r.code }).toEqual({ argv, err: "", code: 0 });
   }

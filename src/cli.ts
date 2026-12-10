@@ -519,7 +519,7 @@ const GRANT_CANVAS_COMMANDS = new Set(["open", "create", "show", "boards", "find
 function isGrantCanvasCommand(cmd: string, args: string[]): boolean {
   if (cmd !== "canvas") return false;
   const [sub, action] = args;
-  return GRANT_CANVAS_COMMANDS.has(sub ?? "") || sub === "board" && (action === "get" || action === "set");
+  return GRANT_CANVAS_COMMANDS.has(sub ?? "") || sub === "board" && (action === "get" || action === "set" || action === "add");
 }
 
 /**
