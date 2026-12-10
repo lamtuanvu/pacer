@@ -477,7 +477,7 @@ pub async fn compute_status(
 ) -> Result<Value, CoreError> {
     let zone = zone_from_env(&ctx.env);
     let mut trace = StatusTimer::new(ctx);
-    let warnings: Vec<Value> = strategy["accounts"]
+    let mut warnings: Vec<Value> = strategy["accounts"]
         .as_object()
         .into_iter()
         .flat_map(|accounts| accounts.values())
@@ -496,6 +496,10 @@ pub async fn compute_status(
             ))
         })
         .collect();
+    // FIX12: a corrupt pause file holds launches, and says so.
+    if let Some(warning) = pacer_engine::pause::corrupt_warning(ctx) {
+        warnings.push(json!(warning));
+    }
     let blocked: Map<String, Value> = read_blocked(ctx)
         .into_iter()
         .map(|(id, mark)| (resolved_runner_id(strategy, &id), mark))

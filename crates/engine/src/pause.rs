@@ -62,19 +62,73 @@ pub fn resume(ctx: &Ctx) -> Result<Value, String> {
     Ok(json!({"resumed": true}))
 }
 
-/// Active pause, or `None` when missing/expired/malformed.
-pub fn read_pause(ctx: &Ctx) -> Option<Value> {
-    let state = read_json::<Value>(&path(ctx))?;
-    let until_ok = match state.get("until") {
-        Some(Value::Null) => true,
-        Some(v) => v.as_f64().is_some_and(|n| n.is_finite() && n > ctx.now),
-        None => false,
+/// What `state/pause.json` says.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PauseFile {
+    /// No file.
+    Absent,
+    /// A valid file whose `until` has passed (or a valid file that no longer pauses).
+    Expired,
+    /// A valid, running pause.
+    Active(Value),
+    /// A file that exists but does not parse or has the wrong shape. FIX12: this holds launches
+    /// (TypeScript treated it as no pause, `src/core/pause.ts:21-23`).
+    Corrupt(String),
+}
+
+/// The state shown for a corrupt file: held until someone resumes or repairs it.
+pub fn corrupt_state() -> Value {
+    json!({
+        "until": null,
+        "reason": "state/pause.json is unreadable; launches stay held until it is repaired or `pacer resume` removes it",
+        "by": "pacer",
+    })
+}
+
+/// Reads the pause file, telling a corrupt file apart from a missing or expired one.
+pub fn read_file(ctx: &Ctx) -> PauseFile {
+    let bytes = match fs::read(path(ctx)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return PauseFile::Absent,
+        Err(error) => return PauseFile::Corrupt(format!("cannot read state/pause.json: {error}")),
+    };
+    let Ok(state) = serde_json::from_slice::<Value>(&bytes) else {
+        return PauseFile::Corrupt("state/pause.json is not valid JSON".to_owned());
     };
     let text_ok = |key| matches!(state.get(key), Some(Value::Null) | Some(Value::String(_)));
-    if until_ok && text_ok("reason") && text_ok("by") {
-        Some(state)
-    } else {
-        None
+    let shaped =
+        state.is_object() && state.get("until").is_some() && text_ok("reason") && text_ok("by");
+    let until_ok = match state.get("until") {
+        Some(Value::Null) => true,
+        Some(Value::Number(n)) => n.as_f64().is_some_and(f64::is_finite),
+        _ => false,
+    };
+    if !shaped || !until_ok {
+        return PauseFile::Corrupt("state/pause.json has an unexpected shape".to_owned());
+    }
+    match state.get("until").and_then(Value::as_f64) {
+        Some(until) if until <= ctx.now => PauseFile::Expired,
+        _ => PauseFile::Active(state),
+    }
+}
+
+/// The pause that holds launches, or `None`. A corrupt file counts as a pause with
+/// [`corrupt_state`] (FIX12); [`read_file`] says which it is.
+pub fn read_pause(ctx: &Ctx) -> Option<Value> {
+    match read_file(ctx) {
+        PauseFile::Active(state) => Some(state),
+        PauseFile::Corrupt(_) => Some(corrupt_state()),
+        PauseFile::Absent | PauseFile::Expired => None,
+    }
+}
+
+/// The status warning for a corrupt pause file, if there is one.
+pub fn corrupt_warning(ctx: &Ctx) -> Option<String> {
+    match read_file(ctx) {
+        PauseFile::Corrupt(why) => Some(format!(
+            "{why}: new work stays queued as paused until you repair the file or run pacer resume"
+        )),
+        _ => None,
     }
 }
 
@@ -115,5 +169,32 @@ mod tests {
         assert_eq!(read_pause(&ctx).unwrap()["reason"], "break");
         assert_eq!(resume(&ctx).unwrap(), json!({"resumed": true}));
         assert!(read_pause(&ctx).is_none());
+    }
+
+    #[test]
+    fn a_corrupt_pause_file_holds_launches_and_warns() {
+        let (_dir, ctx) = ctx(1_000.0);
+        let file = ctx.pacer_home.join("state/pause.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        for bad in [
+            "{not json",
+            "[]",
+            r#"{"until":"soon","reason":null,"by":null}"#,
+            r#"{"until":5000}"#,
+        ] {
+            std::fs::write(&file, bad).unwrap();
+            assert!(matches!(read_file(&ctx), PauseFile::Corrupt(_)), "{bad}");
+            let held = read_pause(&ctx).expect(bad);
+            assert_eq!(held["until"], Value::Null);
+            assert!(corrupt_warning(&ctx).is_some(), "{bad}");
+        }
+        // Valid but expired is not a pause, and not corrupt.
+        std::fs::write(&file, r#"{"until":5,"reason":null,"by":null}"#).unwrap();
+        assert_eq!(read_file(&ctx), PauseFile::Expired);
+        assert!(read_pause(&ctx).is_none() && corrupt_warning(&ctx).is_none());
+        // Resume removes a corrupt file.
+        std::fs::write(&file, "{").unwrap();
+        resume(&ctx).unwrap();
+        assert_eq!(read_file(&ctx), PauseFile::Absent);
     }
 }
