@@ -41,7 +41,7 @@ fn a_hostile_repo_path_stays_one_argument() {
     let stub = Stub::new("parse");
     let marker = stub.tmp.path().join("injected");
     let path = format!(
-        "/srv/it's $(touch {m}) `touch {m}`; touch {m} # \"quoted\" \\ back",
+        "/srv/it's $(touch {m}) `touch {m}`; touch {m} # \"quoted\" back",
         m = marker.display()
     );
     let report = stub.host.check(&target(), Some(&path), None).unwrap();
@@ -49,6 +49,14 @@ fn a_hostile_repo_path_stays_one_argument() {
     assert!(
         stub.host.check(&target(), Some("/a\nb"), None).is_err(),
         "control characters are refused"
+    );
+    assert!(
+        stub.host.check(&target(), Some("/a\\b"), None).is_err(),
+        "backslash refused"
+    );
+    assert!(
+        stub.host.check(&target(), Some("/a!b"), None).is_err(),
+        "! refused"
     );
     assert!(!marker.exists(), "the path was interpreted by a shell");
     let parsed = common::nul_split(&stub.files("parsed-")[0]);
@@ -156,12 +164,18 @@ fn the_runtime_binary_travels_on_stdin_never_in_argv() {
 }
 
 #[test]
-fn the_child_environment_carries_no_pacer_variable() {
+fn the_child_environment_carries_no_token_or_key() {
     let stub = Stub::new("probe");
+    stub.host.check(&target(), None, None).unwrap();
+    let seen = String::from_utf8(stub.files("env-").remove(0)).unwrap();
+    assert!(seen.contains("HOME="), "{seen}");
+    for leaked in ["PACER_", "secret-token", "ANTHROPIC_API_KEY", "sk-secret"] {
+        assert!(!seen.contains(leaked), "{leaked} reached the child");
+    }
     assert!(
         stub.host
             .env()
             .iter()
-            .all(|(k, _)| !k.to_string_lossy().starts_with("PACER_"))
+            .all(|(k, _)| k == "PATH" || k == "HOME")
     );
 }

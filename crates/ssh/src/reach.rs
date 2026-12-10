@@ -55,6 +55,9 @@ fn fresh(reading: &Reading, now: f64) -> bool {
 /// Store a reading; a failure bumps the count of consecutive failures. A cache that cannot be
 /// written never stops routing.
 pub fn record_reachability(ctx: &Ctx, alias: &str, ssh: &str, ok: bool, now: f64) -> Reading {
+    // One writer at a time in this process: parallel probes must not lose each other's readings.
+    static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _writer = WRITER.lock().unwrap_or_else(|e| e.into_inner());
     let file = cache_file(ctx);
     let mut disk: Map<String, Value> = fsutil::read_json::<Value>(&file)
         .and_then(|v| v.as_object().cloned())
@@ -182,6 +185,25 @@ mod tests {
         let key = target_key("box", "dev@box");
         assert_eq!(key.len(), 64);
         assert_ne!(key, target_key("box", "other"));
+    }
+
+    #[test]
+    fn parallel_recordings_keep_every_alias() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = Ctx::with(
+            tmp.path().into(),
+            tmp.path().join(".pacer"),
+            HashMap::new(),
+            0.0,
+        );
+        std::thread::scope(|s| {
+            for i in 0..16 {
+                let ctx = &ctx;
+                s.spawn(move || record_reachability(ctx, &format!("h{i}"), "t", true, 1.0));
+            }
+        });
+        let all: Value = fsutil::read_json(&cache_file(&ctx)).unwrap();
+        assert_eq!(all.as_object().unwrap().len(), 16);
     }
 
     #[test]

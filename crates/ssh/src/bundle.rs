@@ -35,13 +35,41 @@ fn refuse<T>(why: &str) -> Result<T> {
 
 struct Git<'a> {
     env: &'a [(OsString, OsString)],
+    /// The canonical git executable, resolved once from the caller's PATH.
+    exe: String,
+    /// The caller's HOME, as TypeScript's `cwd: ctx.home`.
+    cwd: PathBuf,
+}
+
+/// `realpath` of the first executable `git` on the PATH in `env`.
+fn pin_git(env: &[(OsString, OsString)]) -> Result<String> {
+    let path = env
+        .iter()
+        .find(|(k, _)| k == "PATH")
+        .map(|(_, v)| v.clone());
+    for dir in std::env::split_paths(&path.unwrap_or_default()) {
+        let candidate = dir.join("git");
+        if let Ok(real) = fs::canonicalize(&candidate) {
+            let ok = fs::metadata(&real)
+                .map(|m| {
+                    use std::os::unix::fs::PermissionsExt;
+                    m.is_file() && m.permissions().mode() & 0o111 != 0
+                })
+                .unwrap_or(false);
+            if ok && real.is_absolute() {
+                return Ok(real.to_string_lossy().into_owned());
+            }
+        }
+    }
+    Err(SshError::Bundle("local git is unavailable".into()))
 }
 
 impl Git<'_> {
     fn run(&self, args: &[&str], bundle: Option<&Path>, objects: Option<&str>) -> Result<String> {
-        let mut argv = vec!["git".to_owned()];
+        let mut argv = vec![self.exe.clone()];
         argv.extend(args.iter().map(|a| (*a).to_owned()));
         let mut spec = Spec::new(argv, Duration::from_secs(10), GIT_OUTPUT);
+        spec.cwd = Some(self.cwd.clone());
         spec.env = self
             .env
             .iter()
@@ -135,7 +163,17 @@ pub fn verify(
     if bytes != bundle.bytes || sha != bundle.sha256 {
         return refuse("claimed bundle changed during inspection");
     }
-    let git = Git { env };
+    let cwd = env
+        .iter()
+        .find(|(k, _)| k == "HOME")
+        .map(|(_, v)| PathBuf::from(v))
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| SshError::Bundle("local home is unavailable".into()))?;
+    let git = Git {
+        env,
+        exe: pin_git(env)?,
+        cwd,
+    };
     let repo_s = repo.to_string_lossy().into_owned();
     let local_email = git.run(&["-C", &repo_s, "config", "user.email"], None, None)?;
     if local_email.is_empty() || local_email.contains(['\r', '\n', '\0']) {

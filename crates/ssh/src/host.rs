@@ -4,7 +4,7 @@
 use crate::{
     control,
     error::{Result, SshError, invalid},
-    ops::{Op, control_exit_argv},
+    ops::{Op, control_stop_argv},
     proc::{self, Spec, StdinSource},
     stream::SessionStream,
     target::{HostTarget, new_nonce},
@@ -136,26 +136,11 @@ impl SshHost {
     /// The child environment is the scrubbed part of `ctx.env`, so a test passes `PATH` with a
     /// stub `ssh` first and a temporary `HOME`.
     pub fn new(ctx: &Ctx) -> Self {
-        let env = ctx
-            .env
-            .iter()
-            .filter(|(k, _)| {
-                [
-                    "PATH",
-                    "HOME",
-                    "USER",
-                    "LOGNAME",
-                    "LANG",
-                    "LC_ALL",
-                    "LC_CTYPE",
-                    "TMPDIR",
-                    "SSH_AUTH_SOCK",
-                    "SSH_AGENT_PID",
-                ]
-                .contains(&k.as_str())
-            })
-            .map(|(k, v)| (OsString::from(k), OsString::from(v)))
-            .collect();
+        let env = proc::filter_env(
+            ctx.env
+                .iter()
+                .map(|(k, v)| (OsString::from(k), OsString::from(v))),
+        );
         Self {
             pacer_home: ctx.pacer_home.clone(),
             env,
@@ -559,7 +544,7 @@ impl SshHost {
         let op = Op::SessionPipe { dir: dir.into() };
         let control = self.control_path()?;
         let argv = op.argv(target, &control, None)?;
-        let cleanup = control_exit_argv(target, &control)?;
+        let cleanup = control_stop_argv(target, &control)?;
         SessionStream::open(
             argv,
             cleanup,
@@ -610,6 +595,16 @@ fn strip_frame(path: &Path) -> Result<(u64, String)> {
         .create_new(true)
         .mode(0o600)
         .open(&tmp)?;
+    // Removed on every error path below; disarmed once renamed into place.
+    struct Guard<'a>(&'a Path, bool);
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            if !self.1 {
+                let _ = fs::remove_file(self.0);
+            }
+        }
+    }
+    let mut guard = Guard(&tmp, false);
     let mut hasher = Sha256::new();
     let mut total = 0u64;
     let mut chunk = [0u8; 64 * 1024];
@@ -625,6 +620,7 @@ fn strip_frame(path: &Path) -> Result<(u64, String)> {
     out.flush()?;
     drop(out);
     fs::rename(&tmp, path)?;
+    guard.1 = true;
     Ok((
         total,
         hasher

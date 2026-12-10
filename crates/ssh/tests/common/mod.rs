@@ -32,6 +32,7 @@ const SCRIPT: &str = r#"#!/bin/sh
 d=$(dirname "$0")
 mode=$(cat "$d/mode")
 f="$d/call-$$"
+env > "$d/env-$$"
 for a in "$@"; do printf '%s\0' "$a" >> "$f"; done
 [ -f "$f" ] || : > "$f"
 if [ "$1" = "-O" ]; then exit 0; fi
@@ -80,6 +81,10 @@ impl Stub {
             format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display()),
         );
         env.insert("HOME".to_owned(), home.display().to_string());
+        // Must never reach a child.
+        env.insert("PACER_TOKEN".to_owned(), "secret-token".to_owned());
+        env.insert("PACER_HOME".to_owned(), "/should/not/pass".to_owned());
+        env.insert("ANTHROPIC_API_KEY".to_owned(), "sk-secret".to_owned());
         let ctx = Ctx::with(home.clone(), pacer_home, env, 1_000.0);
         let host = SshHost::new(&ctx);
         let stub = Self {

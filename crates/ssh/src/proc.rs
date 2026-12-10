@@ -35,9 +35,15 @@ const INHERIT: &[&str] = &[
 
 /// The inheritable part of the current environment.
 pub fn scrubbed_env() -> Vec<(OsString, OsString)> {
-    INHERIT
-        .iter()
-        .filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(*k), v)))
+    filter_env(std::env::vars_os())
+}
+
+/// Keep only the names in the allow list; `PACER_*` tokens and API keys never pass.
+pub fn filter_env(
+    vars: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    vars.into_iter()
+        .filter(|(k, _)| INHERIT.iter().any(|n| k == n))
         .collect()
 }
 
@@ -56,6 +62,7 @@ pub struct Spec {
     pub stdout_max: u64,
     /// Write stdout here instead of memory, hashing it on the way.
     pub stdout_file: Option<File>,
+    pub cwd: Option<std::path::PathBuf>,
 }
 
 impl Spec {
@@ -67,6 +74,7 @@ impl Spec {
             timeout,
             stdout_max,
             stdout_file: None,
+            cwd: None,
         }
     }
 }
@@ -98,7 +106,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn pump(mut from: impl Read, max: u64, mut file: Option<File>, shared: Arc<Shared>) {
+/// Read `from` into the shared buffer (or file). Past `max`: with `drain` the excess is read
+/// and dropped so the writer never gets EPIPE; without it the reader stops and flags overflow.
+fn pump(mut from: impl Read, max: u64, drain: bool, mut file: Option<File>, shared: Arc<Shared>) {
     let mut chunk = [0u8; 16 * 1024];
     loop {
         let n = match from.read(&mut chunk) {
@@ -107,6 +117,9 @@ fn pump(mut from: impl Read, max: u64, mut file: Option<File>, shared: Arc<Share
         };
         let total = shared.bytes.fetch_add(n as u64, Ordering::SeqCst) + n as u64;
         if total > max {
+            if drain {
+                continue;
+            }
             shared.overflow.store(true, Ordering::SeqCst);
             break;
         }
@@ -155,6 +168,9 @@ pub fn command(argv: &[String], env: &[(OsString, OsString)]) -> std::io::Result
 /// Run to completion, the deadline or the output bound, whichever comes first.
 pub fn run(spec: Spec) -> std::io::Result<Output> {
     let mut cmd = command(&spec.argv, &spec.env)?;
+    if let Some(cwd) = &spec.cwd {
+        cmd.current_dir(cwd);
+    }
     let stdin_bytes = match spec.stdin {
         StdinSource::None => {
             cmd.stdin(Stdio::null());
@@ -190,13 +206,13 @@ pub fn run(spec: Spec) -> std::io::Result<Output> {
     if let Some(stdout) = child.stdout.take() {
         let shared = out.clone();
         let (max, file) = (spec.stdout_max, spec.stdout_file);
-        thread::spawn(move || pump(stdout, max, file, shared));
+        thread::spawn(move || pump(stdout, max, false, file, shared));
     } else {
         out.done.store(true, Ordering::SeqCst);
     }
     if let Some(stderr) = child.stderr.take() {
         let shared = err.clone();
-        thread::spawn(move || pump(stderr, 64 * 1024, None, shared));
+        thread::spawn(move || pump(stderr, 64 * 1024, true, None, shared));
     } else {
         err.done.store(true, Ordering::SeqCst);
     }
@@ -217,8 +233,15 @@ pub fn run(spec: Spec) -> std::io::Result<Output> {
         }
         thread::sleep(Duration::from_millis(5));
     };
+    // Never join a thread that may block: wait for the writer up to a deadline, then let go.
     if let Some(w) = writer {
-        let _ = w.join();
+        let until = Instant::now() + Duration::from_secs(2);
+        while !w.is_finished() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        if w.is_finished() {
+            let _ = w.join();
+        }
     }
     // A background helper that inherited the pipes (a multiplexing master) must not hold us.
     let grace = Instant::now() + Duration::from_secs(2);
@@ -291,6 +314,32 @@ mod tests {
         let out = run(spec).unwrap();
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(text.contains("KEEP=1") && !text.contains("PACER_"));
+    }
+
+    #[test]
+    fn the_filter_drops_tokens_and_keys() {
+        let vars = [
+            ("PATH", "/bin"),
+            ("PACER_TOKEN", "t"),
+            ("PACER_HOME", "/h"),
+            ("ANTHROPIC_API_KEY", "k"),
+            ("OPENAI_API_KEY", "k"),
+            ("HOME", "/h"),
+        ]
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        let kept = filter_env(vars);
+        let names: Vec<_> = kept
+            .iter()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["PATH", "HOME"]);
+    }
+
+    #[test]
+    fn a_noisy_stderr_does_not_break_the_child() {
+        let out = sh("head -c 300000 /dev/zero >&2; printf done", 10_000, 1024);
+        assert_eq!((out.code, out.stdout), (Some(0), b"done".to_vec()));
+        assert_eq!(out.stderr.len(), 64 * 1024);
     }
 
     #[test]

@@ -284,6 +284,12 @@ pub fn ssh_argv(
     if !valid_target(target.ssh()) || !valid_control_path(control_path) {
         return invalid("ssh snapshot");
     }
+    // A backslash or `!` is not safe inside single quotes for every login shell (fish treats
+    // `\'` as an escape, tcsh expands `!`). Refused for every shell-bound value: a deliberate
+    // deviation from the TypeScript (RUST-7).
+    if args.iter().any(|a| a.contains(['\\', '!'])) {
+        return invalid("a backslash or ! in a remote value");
+    }
     let text = script.text();
     let program = match nonce {
         Some(nonce) if valid_nonce(nonce) => format!(
@@ -320,12 +326,14 @@ pub fn ssh_argv(
     Ok(argv)
 }
 
-/// `ssh -O exit`: stop the multiplexing master behind a control path.
-pub fn control_exit_argv(target: &HostTarget, control_path: &str) -> Result<Vec<String>> {
+/// `ssh -O stop`: the master stops accepting new multiplexing requests and removes its socket;
+/// sessions already running on it continue and `ControlPersist` reaps it when idle. (`-O exit`
+/// would kill every other session to the host.)
+pub fn control_stop_argv(target: &HostTarget, control_path: &str) -> Result<Vec<String>> {
     if !valid_control_path(control_path) {
         return invalid("ssh snapshot");
     }
-    let mut argv: Vec<String> = ["ssh", "-O", "exit", "-o", "BatchMode=yes", "-o"]
+    let mut argv: Vec<String> = ["ssh", "-O", "stop", "-o", "BatchMode=yes", "-o"]
         .map(String::from)
         .into();
     argv.push(format!("ControlPath={control_path}"));
@@ -429,9 +437,35 @@ mod tests {
     }
 
     #[test]
-    fn control_exit_stops_the_master() {
-        let argv = control_exit_argv(&target(), CP).unwrap();
-        assert_eq!(&argv[..3], ["ssh", "-O", "exit"]);
+    fn backslash_and_bang_are_refused_for_every_value() {
+        for bad in ["/a\\'; touch /tmp/p; '", "/a!b", "/a\\b"] {
+            let op = Op::CheckRepo { path: bad.into() };
+            assert!(op.argv(&target(), CP, None).is_err(), "{bad}");
+            let q = Op::Question { dir: bad.into() };
+            assert!(q.argv(&target(), CP, None).is_err(), "{bad}");
+        }
+        let id = Op::SetIdentity {
+            path: "/r".into(),
+            name: "A!".into(),
+            email: "a@b".into(),
+        };
+        assert!(
+            id.argv(&target(), CP, Some(&crate::target::new_nonce()))
+                .is_err()
+        );
+        assert!(
+            Op::CheckRepo {
+                path: "/a b/c".into()
+            }
+            .argv(&target(), CP, None)
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn control_stop_leaves_other_sessions_alone() {
+        let argv = control_stop_argv(&target(), CP).unwrap();
+        assert_eq!(&argv[..3], ["ssh", "-O", "stop"]);
         assert_eq!(argv.last().map(String::as_str), Some("dev@box.example"));
     }
 }

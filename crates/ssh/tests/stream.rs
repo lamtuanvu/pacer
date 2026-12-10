@@ -41,8 +41,12 @@ fn a_dead_stream_child_reads_as_eof_and_releases_the_control_path() {
     assert!(eof);
     assert_eq!(bytes, b"hello");
     assert!(stream.framed());
-    assert_eq!(control_exits(&stub), 1, "ssh -O exit ran once");
+    assert_eq!(control_exits(&stub), 1, "ssh -O stop ran once");
     let exit = stub.calls().into_iter().find(|c| c[0] == "-O").unwrap();
+    assert_eq!(
+        exit[1], "stop",
+        "never `exit`: that would kill the other sessions to the host"
+    );
     assert!(
         exit.iter()
             .any(|a| a.starts_with("ControlPath=") && a.ends_with("/cm-%C"))
