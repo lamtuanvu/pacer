@@ -878,6 +878,26 @@ describe("Task 5: failed, limited and overdue turns", () => {
     expect(getRun(ctx, run.id)!.reason).not.toMatch(/planner failed/);
   });
 
+  test("a failed planner turn shows the executor's own error line on the run", async () => {
+    const ctx = fakeCtx({ now: NOW });
+    writePlanner(ctx);
+    const run = insertRun(ctx, { workflow: "t/orch-chain", version: 1, repo: tmpDir(), brief: "b" });
+    addWakeup(workflowDatabase(ctx), {
+      runId: run.id, cause: "step_failed", ref: "one#1", createdAt: NOW - COALESCE_WINDOW_S,
+    });
+    const turn = await startTurn(ctx, run.id, { spawn: () => 1, skipDefaultPacing: true });
+    const report = "ran in new worktree /w\n\nInteractive session exited without an explicit completion report\n"
+      + "Last error: Error: unknown configuration field `hooks.PostToolUseFailure` for -c/--config.";
+    updateTask(ctx, turn!.taskId!, t => {
+      t.state = "failed";
+      t.result = { status: "failed", executor: "codex", model: null, files: "", report, backend: "direct" };
+    });
+    await advanceRuns({ ...ctx, now: NOW + 1 }, () => 1, undefined, { skipDefaultPacing: true });
+    expect(getRun(ctx, run.id)!.reason).toBe(
+      "planner failed 1×, retrying: Error: unknown configuration field `hooks.PostToolUseFailure` for -c/--config.");
+    expect(getTurn(ctx, turn!.id)!.reason).toContain("unknown configuration field");
+  });
+
   test("ordinary runner refusal still counts toward D1 backoff", async () => {
     const { parseSpent, serializeBudget, serializeSpent } = await import("../src/workflow/budget");
     const ctx = fakeCtx({ now: NOW });

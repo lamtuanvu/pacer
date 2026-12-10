@@ -1,6 +1,7 @@
 // Orchestrator turns: one live turn per root run, claimed from durable wake-ups,
 // launched through the existing task runner path so metering and pacing apply
 // (spec "Wake-ups and turns are durable", Phase 2 Tasks 4–6).
+import { reportErrorLine } from "../session/reports";
 import { randomBytes } from "node:crypto";
 import type { Ctx } from "../types";
 import type { SpawnRunner } from "../tasks/api";
@@ -374,7 +375,7 @@ const MAX_FAILURES = 4;
 
 export type TurnOutcome =
   | { outcome: "done" }
-  | { outcome: "failed"; reason?: string; countFailure?: boolean; resetAt?: number };
+  | { outcome: "failed"; reason?: string; countFailure?: boolean; resetAt?: number; error?: string };
 
 /** Bounds and hooks for {@link recoverOrphanTurns} (fire-and-forget start-up path). */
 export interface RecoverOrphanTurnsOptions {
@@ -1472,7 +1473,7 @@ export async function settleTurn(ctx: Ctx, turnId: string, outcome: TurnOutcome)
     status: "failed",
     failures,
     endedAt: ctx.now,
-    reason: outcome.reason ?? "turn failed",
+    reason: `${outcome.reason ?? "turn failed"}${outcome.error ? `: ${outcome.error}` : ""}`,
   });
 
   if (!countFailure) {
@@ -1505,14 +1506,14 @@ export async function settleTurn(ctx: Ctx, turnId: string, outcome: TurnOutcome)
     }
     patchRunBestEffort(ctx, turn.runId, {
       orchestratorState: "blocked",
-      reason: `planner failed ${failures}×`,
+      reason: `planner failed ${failures}×${outcome.error ? `: ${outcome.error}` : ""}`,
       nextWakeAt: null,
     });
   } else {
     const delay = RETRY_BACKOFF_S[failures - 1] ?? RETRY_BACKOFF_S[RETRY_BACKOFF_S.length - 1]!;
     patchRunBestEffort(ctx, turn.runId, {
       orchestratorState: "retrying",
-      reason: `planner failed ${failures}×, retrying`,
+      reason: `planner failed ${failures}×, retrying${outcome.error ? `: ${outcome.error}` : ""}`,
       nextWakeAt: ctx.now + delay,
     });
   }
@@ -1887,6 +1888,8 @@ export async function orchestrateRuns(ctx: Ctx, deps: OrchestratorDeps = {}): Pr
         outcome: "failed",
         reason: budgetRefusal ? "planner at limit" : task.state,
         countFailure,
+        // The person sees why the planner failed, not only that it did.
+        ...(countFailure && reportErrorLine(task.result?.report) ? { error: reportErrorLine(task.result?.report) } : {}),
         ...(resetAt !== undefined ? { resetAt } : {}),
       });
       handled++;

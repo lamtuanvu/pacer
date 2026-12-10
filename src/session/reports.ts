@@ -142,7 +142,17 @@ export function agentHook(dir: string, input: unknown): void {
   }
   if (typeof event === "string") appendFileSync(join(dir, "events.jsonl"), JSON.stringify({event, status: readReport(dir)?.status, at: Date.now() / 1000}) + "\n", {mode: 0o600});
 }
+export { LAST_ERROR_PREFIX, lastErrorLine } from "@pacer/plugin";
+import { LAST_ERROR_PREFIX } from "@pacer/plugin";
+/** The agent's own error line from a failed attempt's report, or a runner error that stopped the launch. */
+export function reportErrorLine(report: string | undefined): string | undefined {
+  if (!report) return undefined;
+  const line = report.split("\n").findLast(l => l.startsWith(LAST_ERROR_PREFIX) || l.startsWith("pacer runner error: "));
+  return line ? (line.startsWith(LAST_ERROR_PREFIX) ? line.slice(LAST_ERROR_PREFIX.length) : line).slice(0, 300) : undefined;
+}
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
+/** Hook events `codex -c hooks.<event>=…` accepts (checked against codex-cli 0.175.0 with `codex features list`). */
+const CODEX_HOOK_EVENTS = new Set(["PermissionRequest", "Stop", "UserPromptSubmit", "PreToolUse", "PostToolUse"]);
 /** Launch settings stay local to the run and preserve attended MCP choices. */
 export type InteractiveOptions = {attended?: boolean; mcp?: McpChoices; sessionHooks?: boolean};
 export function planInteractive(agent: string, dir: string, launch: Launch, options: InteractiveOptions = {}): {
@@ -158,7 +168,9 @@ export function planInteractive(agent: string, dir: string, launch: Launch, opti
     const command = `/bin/sh ${quote(script)}`;
     hooks = Object.fromEntries(["PermissionRequest", "Stop", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure"].map(event => [event, [{hooks: [{type: "command", command}]}]]));
     if (agent === "codex") {
-      const overrides = Object.keys(hooks).flatMap(event => ["-c", `hooks.${event}=[{hooks=[{type="command",command=${JSON.stringify(command)}}]}]`]);
+      // Codex validates every -c key: 0.175.0 rejects hooks.PostToolUseFailure and exits before the
+      // first turn. PreToolUse already marks the attempt running, so the failure event adds nothing.
+      const overrides = Object.keys(hooks).filter(event => CODEX_HOOK_EVENTS.has(event)).flatMap(event => ["-c", `hooks.${event}=[{hooks=[{type="command",command=${JSON.stringify(command)}}]}]`]);
       return {launch: {...launch, argv: [launch.argv[0], "--dangerously-bypass-hook-trust", ...overrides, ...launch.argv.slice(1)]}, files};
     }
     hooks.Elicitation = [{hooks: [{type: "command", command}]}];

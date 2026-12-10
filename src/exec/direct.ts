@@ -10,7 +10,7 @@ import { prepareAgentSession, agentSessionCapabilities } from "../plugins/agent-
 import { resolveAttachments } from "../attachments/claims";
 import { attachmentDirectory } from "../attachments/store";
 import { executorExclusion } from "../executors/availability";
-import { prepareInteractive, requireCodexInteractive, cleanSummary, readReport, transcriptReport, sessionTranscript } from "../session/reports";
+import { prepareInteractive, requireCodexInteractive, cleanSummary, readReport, transcriptReport, sessionTranscript, lastErrorLine, LAST_ERROR_PREFIX } from "../session/reports";
 import { humanDriving } from "../supervisor/active-time";
 import { mkdirSync, existsSync, readFileSync, writeFileSync, appendFileSync, openSync, readSync, closeSync, renameSync, unlinkSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -391,6 +391,11 @@ export async function finishRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, ru
   let report = interactive
     ? completed ? signal!.summary : asked !== undefined ? `Asked: ${asked}` : end.kind === "limit" ? `Usage limit reached:\n${sessionLimitExcerpt(cfg.id, sessionLimitText(run.dir)) ?? ""}` : end.kind === "provider" ? `Provider kept retrying: ${retryReason}` : `Interactive session ${end.kind} without an explicit completion report${signal ? `\n\n${signal.summary}` : ""}`
     : tail(exec.stdout.trim() || exec.stderr.trim(), REPORT_CHARS);
+  if (interactive && !completed && end.kind === "exited" && end.code !== 0) {
+    // An agent that dies at start-up (a rejected flag, a broken install) leaves only its terminal output.
+    const line = lastErrorLine(`${sessionLimitText(run.dir)}\n${out.stderr}`);
+    if (line) report += `\n${LAST_ERROR_PREFIX}${line}`;
+  }
   if (interactive) {
     const transcript = transcriptReport(run.dir);
     if (transcript) report += `\n\n${tail(transcript, REPORT_CHARS)}`;

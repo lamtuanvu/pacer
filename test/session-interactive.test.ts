@@ -82,6 +82,16 @@ test("interactive hook plan leaves a fresh claim directory empty until the host 
   expect(existsSync(dir)).toBe(false);
 });
 
+test("codex hook overrides name only events every supported codex accepts on -c", () => {
+  // Codex 0.175.0 rejects `-c hooks.PostToolUseFailure=…` ("unknown configuration field") and exits
+  // before the first turn, so every interactive Codex launch failed. Only the events below are
+  // accepted by `codex -c hooks.<event>=…` from 0.16x through 0.175.
+  const dir = join(tmpDir(), "codex-hooks", "1");
+  const argv = planInteractive("codex", dir, {argv: ["codex", "PROMPT"], cwd: dir}).launch.argv;
+  const events = argv.flatMap((arg, i) => argv[i - 1] === "-c" && arg.startsWith("hooks.") ? [arg.slice(6, arg.indexOf("="))] : []);
+  expect(events.sort()).toEqual(["PermissionRequest", "PostToolUse", "PreToolUse", "Stop", "UserPromptSubmit"]);
+});
+
 test("pacer report accepts launch environment and rejects invalid input", async () => {
   const {ctx, dir} = activeRun();
   expect((await main(["report", "--status", "failed", "--summary", "Checks failed"], ctx)).code).toBe(0);
