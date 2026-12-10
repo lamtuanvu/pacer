@@ -2413,6 +2413,7 @@ name = "pacer-update"
 version = "0.0.0"
 dependencies = [
  "nix 0.31.3",
+ "pacer-config",
  "pacer-foundation",
  "pacer-messaging-ops",
  "pacer-store",

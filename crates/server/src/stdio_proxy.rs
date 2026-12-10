@@ -251,6 +251,22 @@ async fn forward_input<
             }
             continue;
         }
+        // `client.*` is the person's own front door: a scoped session is refused, never forwarded.
+        if scoped_work
+            && valid
+            && native_id
+            && let Some(request) = request.as_ref()
+            && method.is_some_and(|name| name.starts_with("client."))
+        {
+            if let Some(id) = request.get("id") {
+                let error = CoreError::new(
+                    Code::NotAllowed,
+                    "client operations are not available to a scoped session",
+                );
+                write_line(out, &rpc_line(id, Err::<Value, _>(error))?).await?;
+            }
+            continue;
+        }
         // Plugin ops decode with the JavaScript-compatible codec, which also
         // reads lines serde refuses (lone surrogates, nesting past 128).
         if protocol == 3
@@ -302,21 +318,8 @@ async fn forward_input<
                     continue;
                 }
                 if crate::native::client_ops::is_client_op(op.name) {
-                    use crate::native::{client_control_sync::StdioBridge, client_ops};
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
-                    let mut bridge = StdioBridge {
-                        core: &mut core,
-                        prefix: sync.0,
-                        key: sync.1,
-                        replies: &mut *sync.2,
-                    };
-                    let result = client_ops::call(&request_ctx, op.name, params, &mut bridge).await;
-                    if matches!(&result, Err(error) if error.message == client_ops::FORWARD_TO_CORE)
-                    {
-                        core.write_all(&line).await?;
-                        core.flush().await?;
-                        continue;
-                    }
+                    let result = crate::native::client_ops::call(&request_ctx, op.name, params);
                     if let Some(id) = request.get("id") {
                         write_line(out, &rpc_line(id, result)?).await?;
                     }

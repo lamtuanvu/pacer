@@ -73,8 +73,8 @@ pub(crate) fn latest_for(
     });
     match (s, n) {
         (Ok(s), Ok(n)) => Ok((if compare_versions(&n, &s) > 0 { n } else { s }, None)),
-        (Ok(s), Err(error)) => Ok((s, Some(error))),
-        (Err(error), Ok(n)) => Ok((n, Some(error))),
+        (Ok(s), Err(error)) => Ok((s, Some(feed_warning("nightly", &error)))),
+        (Err(error), Ok(n)) => Ok((n, Some(feed_warning("stable", &error)))),
         (Err(_), Err(error)) => Err(error),
     }
 }
@@ -243,6 +243,11 @@ fn transport(url: &str, error: ureq::Error) -> String {
         ),
         _ => failed(url, &error.to_string()),
     }
+}
+
+/// The warning kept beside an answer when the other feed failed (issue 1090): it names the feed.
+fn feed_warning(feed: &str, error: &str) -> String {
+    format!("{feed} feed failed: {error}")
 }
 
 /// `JSON.parse`, with JavaScriptCore's wording for the common failures.

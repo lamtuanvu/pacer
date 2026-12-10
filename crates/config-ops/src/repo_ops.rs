@@ -1,16 +1,43 @@
-//! Native `repo.remove` over the registry files in `pacer-repos`.
+//! Native `repo.remove` over the registry files in `pacer-repos`. A workflow area that holds a
+//! repository registers a [`RepoHolds`] check; with none registered nothing is held.
 #![allow(clippy::result_large_err)]
 use pacer_foundation::{
     Ctx,
-    api::{CoreError, OpFuture},
+    api::{Code, CoreError, OpFuture},
 };
 use serde_json::Value;
+use std::sync::OnceLock;
 
 use crate::host_read_ops::{invalid, object, type_name};
 
-/// Valid requests whose registry files only the TypeScript reader handles.
-pub fn repo_remove_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
-    parse_key(params).is_ok_and(|key| pacer_repos::remove_needs_core(&ctx.pacer_home, key))
+/// Says why a repository may not be removed right now (a workflow still holds it).
+/// **S6 must register a holder** (`set_repo_holds`) when the workflow area lands; until then
+/// `repo.remove` never refuses on a hold.
+pub trait RepoHolds: Send + Sync {
+    fn hold(&self, ctx: &Ctx, key: &str) -> Option<String>;
+}
+
+static HOLDS: OnceLock<Box<dyn RepoHolds>> = OnceLock::new();
+
+/// Registers the hold check once; later calls are ignored.
+pub fn set_repo_holds(holds: Box<dyn RepoHolds>) {
+    let _ = HOLDS.set(holds);
+}
+
+fn held(ctx: &Ctx, key: &str) -> Option<String> {
+    HOLDS.get()?.hold(ctx, key)
+}
+
+fn unusable_registry(ctx: &Ctx) -> CoreError {
+    let state = ctx.pacer_home.join("state");
+    CoreError::new(
+        Code::InvalidInput,
+        format!(
+            "Cannot use the repository registry files under {}",
+            state.display()
+        ),
+    )
+    .hint("Repair or move repos.json and repo-paths.json aside.")
 }
 
 /// `z.object({key: z.string().min(1)})` over `params ?? {}`; unknown keys are stripped.
@@ -36,15 +63,48 @@ fn parse_key(params: &Value) -> Result<&str, CoreError> {
 pub fn repo_remove(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let key = parse_key(&params)?;
-        pacer_repos::remove_repo(ctx, key)
+        if pacer_repos::remove_needs_core(&ctx.pacer_home, key) {
+            return Err(unusable_registry(ctx));
+        }
+        // The hold is asked under the `repos` lock, so a workflow cannot slip in between.
+        pacer_repos::remove_repo_unless(ctx, key, || held(ctx, key))
     })
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::parse_key;
+    use super::*;
     use serde_json::json;
+
+    struct HoldA;
+    impl RepoHolds for HoldA {
+        fn hold(&self, _: &Ctx, key: &str) -> Option<String> {
+            (key == "github.com/a/held").then(|| "a workflow holds this repository".to_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_held_repository_is_a_conflict_and_the_registry_is_untouched() {
+        set_repo_holds(Box::new(HoldA));
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::with(
+            dir.path().into(),
+            dir.path().into(),
+            Default::default(),
+            1.0,
+        );
+        let error = repo_remove(&ctx, json!({"key": "github.com/a/held"}))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, Code::Conflict);
+        assert_eq!(error.message, "a workflow holds this repository");
+        assert!(!dir.path().join("state").exists());
+        let free = repo_remove(&ctx, json!({"key": "github.com/a/free"}))
+            .await
+            .unwrap();
+        assert_eq!(free, json!({"removed": true}));
+    }
 
     #[test]
     fn params_follow_zod_4() {
