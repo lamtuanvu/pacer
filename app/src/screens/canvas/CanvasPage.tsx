@@ -443,7 +443,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
 
   const pct = Math.round(pan.view.k * 100);
   // On a phone a row too wide for the stage pans sideways: the next board peeks in, the edges fade and a chip says where it is.
-  const sideways = narrow && stageShown ? phoneSideways([...laidOut, ...slots], { x: pan.view.x, y: pan.view.y, zoom: pan.view.k }, stageSize.width) : null;
+  const sideways = narrow && stageShown ? phoneSideways([...laidOut, ...slots], { x: pan.view.x, y: pan.view.y, zoom: pan.view.k }, pan.size().width) : null;
   const incoming = boards.filter(b => b.incoming).length;
   const incomingFromTasks = boards.every(b => !b.incoming || b.view.startsWith("task:"));
   const brokenViews = (state?.views ?? []).filter(v => v.view !== "base" && v.indexError);

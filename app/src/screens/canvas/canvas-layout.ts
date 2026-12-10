@@ -80,7 +80,7 @@ export function phoneFit<T extends { x: number; y: number; w: number; h: number 
 }
 
 /**
- * Where the camera is when the canvas is wider than the stage on a phone: which board of the widest row is at the left edge
+ * Where the camera is when the canvas is wider than the stage on a phone: which board of the widest row is in the middle of the stage
  * ("Board 1 of 4"), whether the canvas goes on past either edge (the fades), and the thumb of the position bar, as fractions
  * of the bar. Null when everything is inside the stage horizontally.
  */
@@ -88,11 +88,14 @@ export function phoneSideways<T extends Rect>(boards: T[], camera: Camera, stage
   if (!boards.length || stageWidth <= 0) return null;
   const left = camera.x + Math.min(...boards.map(b => b.x)) * camera.zoom, right = camera.x + Math.max(...boards.map(b => b.x + b.w)) * camera.zoom;
   const before = left < -1, after = right > stageWidth + 1;
-  if (!before && !after) return null;
+  // A canvas that fits the stage has nothing to scroll sideways, wherever it was panned to.
+  if ((!before && !after) || right - left <= stageWidth + 1) return null;
   const row = widestRow(boards)!;
-  const at = row.findIndex(b => camera.x + (b.x + b.w) * camera.zoom > PHONE_GUTTER);
+  // The board whose middle is nearest the middle of the stage is the one being looked at.
+  const middle = (b: Rect) => camera.x + (b.x + b.w / 2) * camera.zoom;
+  const at = row.reduce((best, b, i) => Math.abs(middle(b) - stageWidth / 2) < Math.abs(middle(row[best]!) - stageWidth / 2) ? i : best, 0);
   const total = right - left, seen = Math.min(stageWidth, total);
-  return { index: (at < 0 ? row.length - 1 : at) + 1, count: row.length, before, after, thumb: { left: Math.max(0, Math.min(1 - seen / total, (0 - left) / total)), width: seen / total } };
+  return { index: at + 1, count: row.length, before, after, thumb: { left: Math.max(0, Math.min(1 - seen / total, (0 - left) / total)), width: seen / total } };
 }
 
 type Rect = { x: number; y: number; w: number; h: number };

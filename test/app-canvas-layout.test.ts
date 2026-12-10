@@ -175,7 +175,7 @@ test("phone fit: a single very wide row clamps at 30% and pans sideways", () => 
   expect(start).toMatchObject({ index: 1, count: 4, before: false, after: true });
   expect(start.thumb.left).toBe(0);
   expect(start.thumb.width).toBeCloseTo(375 / (4920 * 0.3), 3);
-  // Panned left by 1.2 boards: board 2 is at the left edge, the canvas goes on both ways.
+  // Panned by 1.2 boards: board 2 is the one in the middle, the canvas goes on both ways.
   const mid = at(c.x - 1250 * 0.3 * 1.2)!;
   expect(mid).toMatchObject({ index: 2, before: true, after: true });
   const end = at(375 - 4920 * 0.3 - 12)!;
@@ -233,4 +233,9 @@ test("phone: a row that starts a section gets the label room more, and the label
   const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
   const phone = css.slice(css.indexOf("Canvas on a phone (board CanvasPhone)"));
   expect(phone).toMatch(/\.cv-section__label \{ bottom: calc\(var\(--size-44\) \+ var\(--space-1\)\); \}/);
+});
+
+test("phone: a canvas panned off-centre that still fits the stage has no sideways state", () => {
+  const rows = [board("only", 0, 0, 1000, 600)];
+  expect(phoneSideways(rows, { x: -300, y: 0, zoom: 0.3 }, 375)).toBeNull();
 });
