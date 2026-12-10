@@ -1874,7 +1874,11 @@ export class PluginRegistry {
         }
         continue;
       }
-      const read = readManifestFile(join(dir, "pacer-plugin.json"));
+      // A manifest whose check throws (one nested past what the recursive check can walk, say) refuses that plugin
+      // only: the rest of the folders are still discovered.
+      let read: ReturnType<typeof readManifestFile>;
+      try { read = readManifestFile(join(dir, "pacer-plugin.json")); }
+      catch (e) { read = { ok: false, error: `manifest cannot be read: ${e instanceof Error ? e.message : String(e)}` }; }
       if (!read.ok) { apply(this.entry(folder, null, false, dir), read.error, null); continue; }
       const m = read.manifest;
       let refusal: string | null = null;

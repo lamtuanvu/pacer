@@ -90,6 +90,19 @@ test("markServeRegistry() flips an already-created pluginRegistry(ctx) registry 
   expect(states).toContain("ready");
 });
 
+test("a manifest whose read throws is refused with the error, and does not hide the plugins after it", () => {
+  const ctx = home();
+  // A deep `contributes.policy` value overflows the manifest check's recursion: the read throws, not refuses.
+  const dir = join(ctx.pacerHome, "plugins", "fx-aa-throws");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "pacer-plugin.json"), `{"id":"fx-aa-throws","version":"1.0.0","publisher":"t","host":"^1","entry":"main.ts","capabilities":[],"contributes":{"policy":${'{"a":'.repeat(60_000)}{}${"}".repeat(60_000)}}}`);
+  installFixture("good", join(ctx.pacerHome, "plugins"));
+  const byId = Object.fromEntries(registry().list(ctx).map(p => [p.id, p]));
+  expect(byId["fx-aa-throws"]).toMatchObject({ state: "refused" });
+  expect(byId["fx-aa-throws"]!.error).toContain("cannot be read");
+  expect(byId["fx-good"]).toMatchObject({ state: "needs_grant" });
+});
+
 test("discovery lists installed plugins with their static states", async () => {
   const ctx = home();
   for (const f of ["good", "old-protocol", "bad-manifest", "mismatch"] as const) installFixture(f, join(ctx.pacerHome, "plugins"));
