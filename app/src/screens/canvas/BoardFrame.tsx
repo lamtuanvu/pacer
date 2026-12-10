@@ -85,9 +85,13 @@ export function PreviewFrame({ src, title, width, height, scale, interactive = t
   // goes into the frame (and refocuses when it comes back), and the frame is then the active element: that drives the ring.
   const [held, setHeld] = useState(false);
   useEffect(() => {
-    const into = () => setTimeout(() => setHeld(document.activeElement === ref.current), 0), out = () => setHeld(false);
-    window.addEventListener("blur", into); window.addEventListener("focus", out); document.addEventListener("focusin", out);
-    return () => { window.removeEventListener("blur", into); window.removeEventListener("focus", out); document.removeEventListener("focusin", out); };
+    // Every frame rechecks which element is active when the window blurs (focus went into a frame) and on any focusin in the
+    // page (focus went to another frame, or out to the page): a move from one frame to the next gives the window no new blur.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => setHeld(document.activeElement === ref.current);
+    const into = () => { clearTimeout(timer); timer = setTimeout(check, 0); }, out = () => setHeld(false);
+    window.addEventListener("blur", into); window.addEventListener("focus", out); document.addEventListener("focusin", into);
+    return () => { clearTimeout(timer); window.removeEventListener("blur", into); window.removeEventListener("focus", out); document.removeEventListener("focusin", into); };
   }, []);
   return <iframe ref={ref} inert={inert || undefined} className={held ? "cv-frame is-held" : "cv-frame"} src={src} title={title} sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy"
     width={width} height={height} tabIndex={interactive ? 0 : -1} style={{ transform: `scale(${scale})` }} />;

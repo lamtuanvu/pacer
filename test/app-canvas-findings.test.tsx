@@ -6,7 +6,7 @@ import { initialState, type StoreState } from "../app/src/data/store";
 import { TaskContext } from "../app/src/screens/task-shared";
 import { CanvasPage } from "../app/src/screens/canvas/CanvasPage";
 import { BoardStatusBlock } from "../app/src/screens/canvas/FindingsPanel";
-import { BoardFrame } from "../app/src/screens/canvas/BoardFrame";
+import { BoardFrame, PreviewFrame } from "../app/src/screens/canvas/BoardFrame";
 import type { Finding } from "../src/canvas/findings";
 import type { ApiEvent } from "../src/api/protocol";
 import { domText, installDom, mount, tick, until, unmount, type TestDom } from "./app-setup-health-dom";
@@ -314,6 +314,28 @@ test("a board header with both pills: at 200 px the build count stays, at 300 px
   const wide = await header(600);
   expect(text(wide.finding)).toContain("4 blocking");
   expect(text(wide.build)).toContain("Handoff out of date");
+});
+
+test("the preview focus ring follows focus from one frame to the next (compare view), and leaves with it", async () => {
+  dom = installDom();
+  const heard: Record<string, ((e: unknown) => void)[]> = {};
+  const listen = (type: string, fn: (e: unknown) => void) => { (heard[type] ??= []).push(fn); };
+  (g.window as Ev).addEventListener = listen;
+  (dom.doc as unknown as Ev).addEventListener = listen;
+  await mount(dom, <><PreviewFrame src="/a" title="A" width={100} height={100} scale={1} /><PreviewFrame src="/b" title="B" width={100} height={100} scale={1} /></>);
+  const root = dom.container as unknown;
+  const frame = (t: string) => must(all(root).find(n => n.tagName === "iframe" && attr(n, "title") === t), `frame ${t}`);
+  const held = (t: string) => (attr(frame(t), "class") ?? "").includes("is-held");
+  const send = async (type: string) => { await act(async () => { for (const fn of heard[type] ?? []) fn({ type }); await new Promise(r => setTimeout(r, 20)); }); };
+  const focus = (t: string) => { (dom!.doc as unknown as { activeElement: unknown }).activeElement = frame(t); };
+  focus("A"); await send("blur");
+  expect([held("A"), held("B")]).toEqual([true, false]);
+  // Focus moves straight into B: the window gets no new blur, only a focusin.
+  focus("B"); await send("focusin");
+  expect([held("A"), held("B")]).toEqual([false, true]);
+  // Back in the page itself: the window regains focus.
+  await send("focus");
+  expect([held("A"), held("B")]).toEqual([false, false]);
 });
 
 test("controls in the findings panel are reachable in reading order: rows, then the status control, then Override", async () => {
