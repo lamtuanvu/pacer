@@ -92,7 +92,7 @@ fn items<'a>(
 }
 
 /// How deep objects and arrays nest in a tool's inputSchema, the root object being level 1 (TS `TOOL_SCHEMA_DEPTH_MAX`).
-const SCHEMA_DEPTH_MAX: usize = 256;
+const SCHEMA_DEPTH_MAX: usize = 100;
 
 /// What is wrong with a schema's shape, in one pass with its own stack (as TS `schemaShapeProblem`): an `$async`
 /// key in any object, which makes Core's validator asynchronous, or nesting past `SCHEMA_DEPTH_MAX`.

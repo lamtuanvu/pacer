@@ -43,7 +43,7 @@ const boundedText = (maxBytes: number) => z.string().max(maxBytes).refine(text =
 const pathText = z.string().min(1).max(4096);
 const schemaObject = z.record(z.string(), z.json()).refine(value => jsonBytes(value) <= TOOL_SCHEMA_MAX_BYTES, `at most ${TOOL_SCHEMA_MAX_BYTES} bytes serialized`);
 /** How deep objects and arrays may nest in a tool's `inputSchema`, the root object counting as level 1. */
-export const TOOL_SCHEMA_DEPTH_MAX = 256;
+export const TOOL_SCHEMA_DEPTH_MAX = 100;
 export const SCHEMA_ASYNC_REASON = "inputSchema has no $async key";
 export const SCHEMA_DEPTH_REASON = `inputSchema is nested at most ${TOOL_SCHEMA_DEPTH_MAX} levels deep`;
 /**
