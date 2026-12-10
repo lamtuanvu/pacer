@@ -28,20 +28,24 @@ const GRACE: Duration = Duration::from_millis(100);
 /// reader thread on a loaded host needs more).
 const POST_EXIT: Duration = Duration::from_millis(250);
 /// Reader threads alive across the service, including those left behind by a descendant that
-/// kept a pipe. Above the cap a new run is refused with the retained-pipes error.
-const MAX_LIVE_READERS: usize = 16;
-static LIVE_READERS: AtomicUsize = AtomicUsize::new(0);
+/// kept a pipe. Above the cap a new run is refused.
+const MAX_LIVE_READERS: usize = 128;
+/// The service-wide count of live reader threads.
+fn global_readers() -> Arc<AtomicUsize> {
+    static LIVE: std::sync::OnceLock<Arc<AtomicUsize>> = std::sync::OnceLock::new();
+    LIVE.get_or_init(|| Arc::new(AtomicUsize::new(0))).clone()
+}
 
-struct ReaderSlot;
+struct ReaderSlot(Arc<AtomicUsize>);
 impl ReaderSlot {
-    fn take() -> Self {
-        LIVE_READERS.fetch_add(1, Ordering::SeqCst);
-        Self
+    fn take(live: &Arc<AtomicUsize>) -> Self {
+        live.fetch_add(1, Ordering::SeqCst);
+        Self(live.clone())
     }
 }
 impl Drop for ReaderSlot {
     fn drop(&mut self) {
-        LIVE_READERS.fetch_sub(1, Ordering::SeqCst);
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -101,7 +105,13 @@ pub struct Output {
     pub too_large: bool,
     /// A descendant kept an output pipe open past the leader's exit: cleanup is unverified.
     pub retained: bool,
+    /// Refused before spawning: too many reader threads are still held by earlier helpers.
+    pub refused: bool,
 }
+
+/// A run refused because earlier helpers still hold reader threads.
+pub const READER_LIMIT: &str =
+    "provider reader limit reached; earlier helpers still hold output pipes";
 
 /// What the plugin host said when a descendant retained the pipes.
 pub const RETAINED: &str = "provider descendant retained output pipes; cleanup unverified";
@@ -165,14 +175,23 @@ fn drain(
 /// Runs the command; `None` when its executable is not on `PATH` (the caller reports the
 /// `not found` text the plugin host gave: exit 127).
 pub fn run(ctx: &Ctx, command: Call<'_>) -> Option<Output> {
+    run_counted(ctx, command, &global_readers(), MAX_LIVE_READERS)
+}
+
+fn run_counted(
+    ctx: &Ctx,
+    command: Call<'_>,
+    live: &Arc<AtomicUsize>,
+    max_live: usize,
+) -> Option<Output> {
     let name = command.argv.first()?;
     let search = ctx.env.get("PATH").map(String::as_str).unwrap_or_default();
     let path = on_path(search, name)?;
     let exchange = command.exchange;
-    if LIVE_READERS.load(Ordering::SeqCst) + 2 > MAX_LIVE_READERS {
+    if live.load(Ordering::SeqCst) + 2 > max_live {
         return Some(Output {
             code: 1,
-            retained: true,
+            refused: true,
             ..Output::default()
         });
     }
@@ -217,7 +236,9 @@ pub fn run(ctx: &Ctx, command: Call<'_>) -> Option<Output> {
             done_tx.clone(),
             out_sink.clone(),
         );
+        let slot = ReaderSlot::take(live);
         std::thread::spawn(move || {
+            let _slot = slot;
             drain(stream, cap_out, big, sink, |line| {
                 if let Some(check) = answered_fn
                     && check(line)
@@ -231,7 +252,7 @@ pub fn run(ctx: &Ctx, command: Call<'_>) -> Option<Output> {
     if let Some(stream) = child.stderr.take() {
         streams += 1;
         let (big, done, sink) = (big.clone(), done_tx.clone(), err_sink.clone());
-        let slot = ReaderSlot::take();
+        let slot = ReaderSlot::take(live);
         std::thread::spawn(move || {
             let _slot = slot;
             drain(stream, MAX_OUTPUT, big, sink, |_| {});
@@ -291,6 +312,7 @@ pub fn run(ctx: &Ctx, command: Call<'_>) -> Option<Output> {
         timed_out,
         too_large: big.load(Ordering::SeqCst),
         retained,
+        refused: false,
     })
 }
 
@@ -489,6 +511,69 @@ mod tests {
         assert!(
             nix::sys::signal::kill(Pid::from_raw(pid), None).is_err(),
             "the TERM-ignoring descendant {pid} survived"
+        );
+    }
+
+    /// Kills every helper a stub recorded as `helper-<pid>` in a directory.
+    struct KillHelpers(std::path::PathBuf);
+    impl Drop for KillHelpers {
+        fn drop(&mut self) {
+            for entry in std::fs::read_dir(&self.0).into_iter().flatten().flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if let Some(pid) = name
+                    .strip_prefix("helper-")
+                    .and_then(|p| p.parse::<i32>().ok())
+                {
+                    let _ = nix::sys::signal::kill(Pid::from_raw(pid), Signal::SIGKILL);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn helpers_that_hold_only_stdout_count_against_the_reader_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let marks = dir.path().join("marks");
+        std::fs::create_dir_all(&marks).unwrap();
+        let _guard = KillHelpers(marks.clone());
+        // The helper leaves the group and the session and keeps stdout; stderr goes away.
+        stub(
+            dir.path(),
+            "tool",
+            &format!(
+                "before=$(ls {m} | wc -l)\nperl -e 'use POSIX; POSIX::setsid(); open(F, \">{m}/helper-$$\"); close F; exec \"sleep\", \"30\"' 2>/dev/null &\nn=0\nwhile [ $(ls {m} | wc -l) -le $before ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n+1)); done",
+                m = marks.display()
+            ),
+        );
+        let c = ctx(dir.path());
+        let live = Arc::new(AtomicUsize::new(0));
+        let go = || {
+            run_counted(
+                &c,
+                Call {
+                    argv: &["tool"],
+                    env: minimal_environment(&c.env, "tool"),
+                    timeout: Duration::from_secs(20),
+                    exchange: None,
+                },
+                &live,
+                3,
+            )
+            .unwrap()
+        };
+        // Each run leaves one counted stdout reader behind; the cap (3; a run needs two
+        // free) refuses the third.
+        for held in 1..=2 {
+            let out = go();
+            assert!(out.retained && !out.refused, "{out:?}");
+            assert_eq!(live.load(Ordering::SeqCst), held);
+        }
+        let refused = go();
+        assert!(refused.refused, "{refused:?}");
+        assert_eq!(
+            std::fs::read_dir(&marks).unwrap().count(),
+            2,
+            "a refused run spawns nothing"
         );
     }
 

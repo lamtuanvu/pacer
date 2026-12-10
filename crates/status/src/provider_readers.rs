@@ -7,7 +7,7 @@
 //! stale with the reason; a live Codex read falls back to the session logs), where the plugin
 //! spawned and only skipped the cache write (design S2.2 scenario 5).
 
-use crate::provider_proc::{Call, Exchange, RETAINED, minimal_environment, run};
+use crate::provider_proc::{Call, Exchange, READER_LIMIT, RETAINED, minimal_environment, run};
 use crate::readers::{AdapterError, ReadRequest, UsageReader, empty, number, parse_ts, to_num};
 use crate::usage_spec::NETWORK_ENV;
 use chrono::{DateTime, Months, Utc};
@@ -137,6 +137,9 @@ fn run_json(
     if output.too_large {
         return Err("provider output exceeds per-stream limit".to_string());
     }
+    if output.refused {
+        return Err(READER_LIMIT.to_string());
+    }
     if output.retained {
         return Err(RETAINED.to_string());
     }
@@ -243,6 +246,9 @@ fn read_codex_live_within(
         return Err(AdapterError(
             "provider output exceeds per-stream limit".into(),
         ));
+    }
+    if output.refused {
+        return Err(AdapterError(READER_LIMIT.into()));
     }
     if output.retained {
         return Err(AdapterError(RETAINED.into()));
