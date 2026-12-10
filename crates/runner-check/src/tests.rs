@@ -394,3 +394,26 @@ async fn a_claude_account_that_reports_no_usage_after_the_test_task_fails_the_us
     assert_eq!(job["steps"][4]["state"], "passed");
     assert_eq!(job["steps"][2]["state"], "failed");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claude_test_task_wires_the_managed_status_line_first() {
+    let f = fixture(&[("PACER_BIN", "/opt/pacer/bin/pacer")]);
+    let home = f.ctx.home.join("claude-home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join(".claude.json"), r#"{"oauthAccount":{}}"#).unwrap();
+    stub(&f.bin, "claude", "printf ok > hello.txt");
+    std::fs::write(
+        f.ctx.pacer_home.join("strategy.yaml"),
+        format!(
+            "planner: codex\naccounts:\n  claude: {{kind: claude}}\n  work: {{kind: claude, source: pacer, home: {}}}\n  codex: {{kind: codex}}\nrunners:\n  codex: {{}}\n  claude-code: {{}}\n  claude-code#work: {{}}\n",
+            home.display()
+        ),
+    )
+    .unwrap();
+    let job = check(&f, "claude-code#work").await;
+    assert_eq!(job["steps"][4]["state"], "passed", "{job}");
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["statusLine"]["type"], "command", "{saved}");
+}

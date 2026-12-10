@@ -278,6 +278,43 @@ fn http_scenario_4_a_restart_mid_job_shows_the_job_as_interrupted() {
     );
 }
 
+/// A real restart: the service is killed (SIGKILL, the pid the test started) while the check's
+/// test task runs, then a new service starts on the same home and shows the job as interrupted.
+#[test]
+fn http_a_killed_service_mid_check_shows_the_job_as_interrupted_after_the_restart() {
+    let sb = sandbox(Opts::core_off());
+    let started = sb.home().join("task-started");
+    sb.stub_script(
+        "codex",
+        &format!(
+            "#!/bin/sh\ncat >/dev/null\ntouch '{}'\nsleep 25\nprintf ok > hello.txt\n",
+            started.display()
+        ),
+    );
+    let mut first = sb.serve();
+    let job = Http(&sb, &first)
+        .op("runner.check", json!({"id": "codex"}))
+        .unwrap();
+    let id = job["id"].as_str().unwrap().to_owned();
+    assert!(
+        sb.wait_until(Duration::from_secs(30), || started.exists()),
+        "the test task never started"
+    );
+    let running = Http(&sb, &first).op("job.get", json!({"id": id})).unwrap();
+    assert_eq!(running["state"], "running", "{running}");
+    assert!(first.kill_hard(Duration::from_secs(5)).is_some());
+    let second = sb.serve();
+    let mut door = Http(&sb, &second);
+    let mut got = Value::Null;
+    assert!(sb.wait_until(Duration::from_secs(30), || {
+        got = door.op("job.get", json!({"id": id})).unwrap();
+        got["state"] != "running"
+    }));
+    assert_eq!(got["state"], "failed", "{got}");
+    assert_eq!(got["error"]["code"], "interrupted", "{got}");
+    assert_eq!(step_states(&got)[4], "failed", "{got}");
+}
+
 #[test]
 fn http_scenario_5_orca_flags_are_refused() {
     let sb = sandbox(Opts::core_off());

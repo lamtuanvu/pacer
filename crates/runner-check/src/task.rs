@@ -293,6 +293,11 @@ pub async fn run(
     account: &Value,
     timeout: Duration,
 ) -> Result<(), String> {
+    if runner["agent"] == "claude-code" {
+        // Like the TypeScript `runnerEnv`: a pacer-owned Claude folder gets its managed status
+        // line before the task runs, so the account can report usage.
+        let _ = pacer_account_ops::ensure_managed_claude_status_line(ctx, account);
+    }
     let repo = Repo(scratch_repo(ctx).map_err(|_| "could not create test directory".to_owned())?);
     let env = executor_env(ctx, &account_env(ctx, account)?);
     let json_env = |env: &HashMap<String, String>| -> Map<String, Value> {
