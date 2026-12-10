@@ -55,6 +55,8 @@ struct Host {
     churn: AtomicBool,
     reads: AtomicUsize,
     status_ready: AtomicBool,
+    /// Runs on every provider read: a pause that begins while a task is being admitted.
+    on_providers: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 impl Host {
@@ -72,6 +74,7 @@ impl Host {
             churn: AtomicBool::new(false),
             reads: AtomicUsize::new(0),
             status_ready: AtomicBool::new(true),
+            on_providers: Mutex::new(None),
         })
     }
 }
@@ -88,6 +91,9 @@ impl DrainHost for Host {
         Ok(self.projects.lock().unwrap().clone())
     }
     fn providers(&self, _: &Ctx, _: &Value) -> Result<Vec<Value>, CoreError> {
+        if let Some(hook) = self.on_providers.lock().unwrap().as_ref() {
+            hook();
+        }
         if !self.status_ready.load(Ordering::SeqCst) {
             return Err(CoreError::new(Code::Unavailable, "status is starting"));
         }
@@ -115,12 +121,16 @@ impl DrainHost for Host {
 struct Recorder {
     launched: Mutex<Vec<(String, String)>>,
     fail: AtomicBool,
+    on_launch: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 impl Launcher for Recorder {
     fn launch(&self, _: &Ctx, task: &Value, lease: &str) -> Result<Option<u32>, LaunchError> {
         if self.fail.load(Ordering::SeqCst) {
             return Err(LaunchError("spawn failed".into()));
+        }
+        if let Some(hook) = self.on_launch.lock().unwrap().as_ref() {
+            hook();
         }
         self.launched
             .lock()
@@ -786,4 +796,121 @@ fn two_drains_over_one_home_reserve_one_slot_and_write_no_task_json() {
         !f.dir.path().join("tasks").exists(),
         "the store writes no task JSON"
     );
+}
+
+fn pause_writer(dir: &std::path::Path) -> Box<dyn Fn() + Send> {
+    let path = dir.join("state/pause.json");
+    Box::new(move || {
+        pacer_foundation::fsutil::write_private(
+            &path,
+            json!({"until": 1.0e9, "reason": null, "by": null})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+    })
+}
+
+#[test]
+fn a_pause_that_begins_while_the_task_is_being_admitted_stops_the_reservation() {
+    // Regression (was lifecycle `drain_rechecks_pause_after_authorization`): the pause lands
+    // after the loop's own check and before the reservation, and the task stays queued.
+    let f = Fixture::new();
+    f.create(A, 1.0, |_| {});
+    *f.host.on_providers.lock().unwrap() = Some(pause_writer(f.dir.path()));
+    let report = f.tick(10.0);
+    assert!(report.launched.is_empty(), "{report:?}");
+    assert_eq!(f.task(A)["state"], "queued");
+    assert!(f.recorder.launched.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_pause_that_begins_after_the_first_launch_holds_the_rest_of_the_tick() {
+    // FIX9: two slots, two tasks; the pause begins as the first starts.
+    let f = Fixture::new();
+    f.host.strategy.lock().unwrap()["execution"]["local_max_tasks"] = json!(4);
+    f.create(A, 1.0, |_| {});
+    f.create(B, 2.0, |_| {});
+    *f.recorder.on_launch.lock().unwrap() = Some(pause_writer(f.dir.path()));
+    let report = f.tick(10.0);
+    assert_eq!(report.launched, [A]);
+    assert_eq!(f.task(B)["state"], "queued");
+    assert_eq!(f.recorder.launched.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn an_idle_tick_takes_no_lease_and_creates_no_lock_artifacts() {
+    let f = Fixture::new();
+    assert_eq!(f.tick(10.0), Report::default());
+    assert!(!f.dir.path().join("orca").exists());
+    assert!(!f.dir.path().join("desktop-updates").exists());
+}
+
+#[test]
+fn the_drain_keeps_its_lock_artifacts_private() {
+    // Moved from the lifecycle admission tests: the drain now takes these locks.
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    f.create(A, 1.0, |_| {});
+    f.tick(10.0);
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let orca = f.dir.path().join("orca");
+    assert_eq!(mode(&orca), 0o700);
+    for entry in std::fs::read_dir(&orca).unwrap().flatten() {
+        assert_eq!(mode(&entry.path()) & 0o077, 0, "{:?}", entry.path());
+    }
+}
+
+#[test]
+fn two_reservations_race_for_one_slot_without_the_drain_lock() {
+    // Each drain holds a lease on one task only and runs its pass directly, so the `slots`
+    // lock and the revision compare-and-swap are all that keep the slot single.
+    for round in 0..20 {
+        let f = Fixture::new();
+        f.create(A, 1.0, |_| {});
+        f.create(B, 2.0, |_| {});
+        let other = Drain::new(
+            f.dir.path().to_path_buf(),
+            f.host.clone(),
+            f.recorder.clone(),
+        );
+        let lease = |id: &str| {
+            begin_blocker(
+                f.dir.path(),
+                Blocker {
+                    kind: BlockerKind::Task,
+                    id: id.into(),
+                    label: id.into(),
+                },
+            )
+            .unwrap()
+        };
+        let (la, lb) = ([(A.to_owned(), lease(A))], [(B.to_owned(), lease(B))]);
+        let ctx = f.ctx(10.0);
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let one = scope.spawn(|| {
+                let mut state = f.state();
+                barrier.wait();
+                f.drain.run(&ctx, &mut state, &la, &mut Report::default())
+            });
+            let two = scope.spawn(|| {
+                let mut state = f.state();
+                barrier.wait();
+                other.run(&ctx, &mut state, &lb, &mut Report::default())
+            });
+            one.join().unwrap().unwrap();
+            two.join().unwrap().unwrap();
+        });
+        let running = [A, B]
+            .iter()
+            .filter(|id| f.task(id)["state"] == "running")
+            .count();
+        assert_eq!(running, 1, "round {round}");
+        assert_eq!(
+            f.recorder.launched.lock().unwrap().len(),
+            1,
+            "round {round}"
+        );
+    }
 }

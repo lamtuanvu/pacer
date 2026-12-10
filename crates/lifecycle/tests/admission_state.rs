@@ -155,24 +155,6 @@ fn cancellation_and_deadlines_prevent_effects() {
     assert!(expired.check().is_err());
 }
 #[test]
-fn admission_lock_artifacts_are_private() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let mut state = AdmissionState::open(dir.path()).unwrap();
-    state
-        .create(&task("t-20261102-000000-0009"), None, None, 1.0)
-        .unwrap();
-    assert_eq!(
-        std::fs::metadata(dir.path().join("orca"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o700
-    );
-}
-
-#[test]
 fn full_prepared_delegate_restricts_amendments_and_guards_the_final_insert() {
     use std::cell::Cell;
     let dir = tempfile::tempdir().unwrap();
