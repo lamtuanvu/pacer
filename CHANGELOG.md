@@ -4,6 +4,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-10
+
 ### Changed
 
 - **Use the app's service** no longer runs a separate replacement step with its own recovery. Confirming makes the desktop app the owner of the installation and, if you choose, points the terminal command at the app (the previous command is kept as `~/.local/bin/pacer.pre-app-<time>`). The app then pauses running work and registers the service to its own CLI, and the new service resumes that work. A service too old to pause stops its work, which resumes as after a crash; the confirmation says so.
