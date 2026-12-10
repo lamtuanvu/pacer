@@ -1044,3 +1044,20 @@ test("a draft thread kept open is listed under Drafts, not under the group it wa
   const read = numberThreads([thread("b", "Two", { delivery: "read" })]);
   expect(groupThreads(read, { id: "b", group: "you" }).map(g => g.id)).toEqual(["you"]);
 });
+
+test("P2-2: after a requested text change the pin stays on the element and the thread says it changed as requested, not that it is gone", async () => {
+  // The comment was on "Sign up"; the agent renamed the button and addressed the thread. The board's button now says "Sign in".
+  const { root } = await open({ threads: [
+    thread("cth_a", "Say Sign in", { delivery: "addressed", state: "addressed", addressedRevision: "f".repeat(64), anchor: { selector: SUBMIT.selector, text: "Sign up", relX: 0.5, relY: 0.5, boardX: 700, boardY: 420 } }),
+    thread("cth_b", "Make it bigger", { delivery: "read", anchor: { selector: SUBMIT.selector, text: "Sign up", relX: 0.5, relY: 0.5, boardX: 700, boardY: 420 } }),
+  ] });
+  await load(root, "Sign in · A", [SUBMIT]);
+  await act(async () => { await new Promise(r => setTimeout(r, 350)); });
+  for (const p of pins(root)) expect(attr(p, "aria-label")).not.toContain("element changed");
+  await openRow(root, 1);
+  expect(text(root)).not.toContain("The element is gone");
+  expect(text(root)).toContain("Changed as requested");
+  await openRow(root, 2);
+  expect(text(root)).not.toContain("The element is gone");
+  expect(text(root)).toContain("Its text changed");
+});

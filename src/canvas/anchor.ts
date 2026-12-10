@@ -27,12 +27,19 @@ export interface ElementHit {
   rect: { x: number; y: number; w: number; h: number };
 }
 
-/** Where a thread resolves to on the board, and which rule found it. */
+/**
+ * Where a thread resolves to on the board, and which rule found it: `element` (selector and text), `text` (the text
+ * elsewhere), `retext` (the element at its selector, where the comment was, with other text: a text change such as
+ * the one a comment asks for) or `point` (the saved position: the element is gone).
+ */
 export interface Located {
   x: number;
   y: number;
-  found: "element" | "text" | "point";
+  found: "element" | "text" | "retext" | "point";
 }
+
+/** How far (board pixels) the saved point may lie outside an element whose text changed for it to still be that element. */
+export const RETEXT_SLACK = 24;
 
 export const SELECTOR_MAX = 512;
 export const TEXT_MAX = 200;
@@ -50,6 +57,12 @@ export const anchorSchema: z.ZodType<Anchor> = z.object({
   boardX: z.number().finite(),
   boardY: z.number().finite(),
 });
+
+/** Whether the point lies in the rectangle, give or take RETEXT_SLACK. */
+function covers(rect: ElementHit["rect"], x: number, y: number): boolean {
+  return [rect.x, rect.y, rect.w, rect.h, x, y].every(Number.isFinite)
+    && x >= rect.x - RETEXT_SLACK && x <= rect.x + rect.w + RETEXT_SLACK && y >= rect.y - RETEXT_SLACK && y <= rect.y + rect.h + RETEXT_SLACK;
+}
 
 function clamp01(n: number): number {
   return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0;
@@ -82,8 +95,9 @@ export function anchorFromHit(
 
 /**
  * Resolve an anchor against the current frame. Tries the selector first (the element must still
- * start with the stored snippet), then the snippet alone, then falls back to the stored board point.
- * Never throws on missing elements.
+ * start with the stored snippet), then the snippet alone, then the element at the selector whose text
+ * changed but which still covers the saved point (a requested text change keeps its pin), then falls
+ * back to the stored board point. Never throws on missing elements.
  */
 export function locate(
   anchor: Anchor,
@@ -95,9 +109,11 @@ export function locate(
     found: "element",
   });
 
+  let retext: ElementHit | null = null;
   if (anchor.selector) {
     const hit = lookup.bySelector(anchor.selector);
     if (hit && (!anchor.text || hit.text.startsWith(anchor.text))) return inside(hit);
+    if (hit && covers(hit.rect, anchor.boardX, anchor.boardY)) retext = hit;
   }
   if (anchor.text) {
     const hit = lookup.byText(anchor.text);
@@ -105,5 +121,6 @@ export function locate(
       return { ...inside(hit), found: "text" };
     }
   }
+  if (retext) return { ...inside(retext), found: "retext" };
   return { x: anchor.boardX, y: anchor.boardY, found: "point" };
 }

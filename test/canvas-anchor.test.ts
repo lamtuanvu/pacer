@@ -53,11 +53,25 @@ describe("locate", () => {
     expect(locate(a, none)).toEqual({ x: 300, y: 225, found: "point" });
   });
 
-  test("selector hit whose text changed falls through to the snippet search", () => {
+  test("selector hit whose text changed somewhere else falls through to the snippet search", () => {
     const a = anchorFromHit(where, hit, { x: 300, y: 225 });
-    const changed: ElementHit = { ...hit, text: "Something else" };
-    const found = locate(a, { bySelector: () => changed, byText: () => null });
-    expect(found.found).toBe("point");
+    // Another element now answers to the selector (siblings moved), far from where the comment was.
+    const other: ElementHit = { ...hit, text: "Something else", rect: { x: 100, y: 900, w: 400, h: 50 } };
+    expect(locate(a, { bySelector: () => other, byText: () => null }).found).toBe("point");
+    // The old text elsewhere wins over the selector.
+    const moved: ElementHit = { selector: "h2.other", text: "Welcome back, team", rect: { x: 0, y: 0, w: 200, h: 100 } };
+    expect(locate(a, { bySelector: () => ({ ...hit, text: "Hello" }), byText: () => moved }).found).toBe("text");
+  });
+
+  test("the element whose text changed where the comment was (a requested text change) is still the element", () => {
+    // The e2e case: a comment on "Sign up", the agent changed it to "Create account" as asked.
+    const button: ElementHit = { selector: "html > body > main > form > button:nth-of-type(1)", text: "Sign up", rect: { x: 577, y: 520, w: 120, h: 40 } };
+    const a = anchorFromHit(where, button, { x: 600, y: 540 });
+    const renamed: ElementHit = { ...button, text: "Create account", rect: { x: 577, y: 520, w: 170, h: 40 } };
+    const found = locate(a, { bySelector: () => renamed, byText: () => null });
+    expect(found.found).toBe("retext");
+    expect(found.x).toBeCloseTo(577 + (23 / 120) * 170);
+    expect(found.y).toBeCloseTo(540);
   });
 
   test("never throws on a point-only anchor", () => {
