@@ -3,11 +3,11 @@
 //! `src/core/setup.ts`).
 //!
 //! Rust owns the `parseOpParams` refusals (executor for undo/connect/disconnect, then the
-//! assistant-grant and enforcement identities) and the Zod params with byte-identical text. The
-//! file plan and the undo for the setup area come from the planner plugin (`planner.preview`,
-//! install capabilities, ARCH-12), which lives only in the TypeScript plugin host, so an
-//! admitted request runs Core: over HTTP through its private effects bridge
-//! (`/_internal/agent-effects`), over stdio as the forwarded request.
+//! assistant-grant and enforcement identities) and the Zod params with byte-identical text. An
+//! admitted request is then answered by the native engine in `pacer-agent-connect` (with the
+//! compiled-in planners) when native effects are allowed (core off, or the test seams); otherwise
+//! it runs Core: over HTTP through its private effects bridge (`/_internal/agent-effects`), over
+//! stdio as the forwarded request.
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},

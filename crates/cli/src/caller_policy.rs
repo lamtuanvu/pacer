@@ -90,7 +90,17 @@ fn providers(ctx: &Ctx) -> Vec<String> {
 /// Whether this shell is an executor session: the role, or a working directory inside a pacer
 /// task worktree or an Orca task lane. An orchestrator is never one.
 pub fn executor_session(env: &CliEnv, cwd: &Path) -> bool {
-    if env.orchestrator() {
+    session(env, cwd, env.orchestrator())
+}
+
+/// `isExecutorSession` as the install verbs ask it: only `PACER_ROLE=orchestrator` makes an
+/// orchestrator; a run grant alone does not (`src/install/role.ts`).
+pub fn executor_session_by_role(env: &CliEnv, cwd: &Path) -> bool {
+    session(env, cwd, env.role.as_deref() == Some("orchestrator"))
+}
+
+fn session(env: &CliEnv, cwd: &Path, orchestrator: bool) -> bool {
+    if orchestrator {
         return false;
     }
     if env.executor() {

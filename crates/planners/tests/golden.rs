@@ -321,7 +321,14 @@ fn every_recorded_run_replays_byte_for_byte() {
             .iter()
             .enumerate()
         {
-            let (result, error) = run_step(&sb, &ctx, &registry, &agent, &step["step"]);
+            let (mut result, error) = run_step(&sb, &ctx, &registry, &agent, &step["step"]);
+            // `records` (the keys a disconnect removed) is the one field the TypeScript result
+            // never had; everything else must match.
+            if step["step"]["op"] == "disconnect"
+                && let Some(map) = result.as_object_mut()
+            {
+                map.remove("records");
+            }
             let at = format!("{name} step {i} {}", step["step"]);
             // Deliberate deviation (S4.5): the TypeScript `agent.disconnect` looked only at the
             // agent's own record and left `claude-code#work` and `codex#work` connected. The

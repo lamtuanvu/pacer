@@ -356,13 +356,39 @@ pub fn run_effect(ctx: &Ctx, registry: &Registry, request: &Value) -> Result<Val
         }
         "disconnect" => {
             // Every record of the agent: the default one and each account's (`claude-code#work`).
+            // Each is handled on its own: one that cannot be removed (an account taken out of
+            // strategy.yaml leaves a record outside the agent's folders) is reported and the
+            // others are still removed.
             let mut removed: Vec<String> = Vec::new();
+            let mut records: Vec<String> = Vec::new();
+            let mut failed: Vec<Value> = Vec::new();
+            let mut first_error: Option<CoreError> = None;
             for key in engine.keys_of(agent)? {
-                if let Some(r) = engine.disconnect(&*planner, &key)? {
-                    removed.extend(r.removed.into_iter().chain(r.restored).chain(r.reverted));
+                match engine.disconnect(&*planner, &key) {
+                    Ok(Some(r)) => {
+                        records.push(key);
+                        removed.extend(r.removed.into_iter().chain(r.restored).chain(r.reverted));
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        failed.push(json!({"record": key, "message": e.message}));
+                        first_error.get_or_insert(e);
+                    }
                 }
             }
-            Ok(json!({"removed": removed}))
+            if records.is_empty()
+                && let Some(e) = first_error
+            {
+                return Err(e);
+            }
+            let mut out = json!({"removed": removed});
+            if !records.is_empty() {
+                out["records"] = json!(records);
+            }
+            if !failed.is_empty() {
+                out["failed"] = json!(failed);
+            }
+            Ok(out)
         }
         other => Err(conflict(format!("unknown agent effect: {other}"))),
     }

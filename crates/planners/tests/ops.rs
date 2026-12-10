@@ -431,3 +431,135 @@ fn a_record_whose_account_changed_is_a_conflict_row_not_a_failure_of_the_run() {
     assert_eq!(rows[0].state, "conflict");
     assert!(rows[0].detail.is_some());
 }
+
+fn disconnect(
+    w: &World,
+    reg: &pacer_agent_connect::ops::Registry,
+) -> Result<Value, pacer_foundation::api::CoreError> {
+    let ctx = w.ctx(&w.path(), "/opt/pacer/bin/pacer", 1.0);
+    pacer_agent_connect::ops::run_effect(
+        &ctx,
+        reg,
+        &json!({"kind": "disconnect", "params": {"agent": "codex"}}),
+    )
+}
+
+#[test]
+fn disconnect_removes_every_record_and_lists_them() {
+    let w = world();
+    let reg = registry();
+    let ctx = w.ctx(&w.path(), "/opt/pacer/bin/pacer", 1.0);
+    let work = w.home.join("work-codex");
+    fs::write(
+        w.pacer_home.join("strategy.yaml"),
+        format!(
+            "planner: codex#work\naccounts:\n  work:\n    kind: codex\n    home: {}\nrunners:\n  codex#work: {{}}\n",
+            work.display()
+        ),
+    )
+    .unwrap();
+    install_planner(&ctx, &reg, &Selection::parse("codex#work").unwrap(), None).unwrap();
+    install_planner(&ctx, &reg, &Selection::parse("codex").unwrap(), None).unwrap();
+    let out = disconnect(&w, &reg).unwrap();
+    let mut records: Vec<String> = serde_json::from_value(out["records"].clone()).unwrap();
+    records.sort();
+    assert_eq!(records, ["codex", "codex#work"], "{out}");
+    assert!(out.get("failed").is_none(), "{out}");
+    assert!(!work.join("skills/pacer/SKILL.md").exists());
+    assert!(!w.home.join(".codex/skills/pacer/SKILL.md").exists());
+}
+
+#[test]
+fn an_orphaned_account_record_is_reported_and_the_others_are_still_removed() {
+    let w = world();
+    let reg = registry();
+    let ctx = w.ctx(&w.path(), "/opt/pacer/bin/pacer", 1.0);
+    let work = w.home.join("work-codex");
+    let strategy = w.pacer_home.join("strategy.yaml");
+    fs::write(
+        &strategy,
+        format!(
+            "planner: codex#work\naccounts:\n  work:\n    kind: codex\n    home: {}\nrunners:\n  codex#work: {{}}\n",
+            work.display()
+        ),
+    )
+    .unwrap();
+    install_planner(&ctx, &reg, &Selection::parse("codex#work").unwrap(), None).unwrap();
+    install_planner(&ctx, &reg, &Selection::parse("codex").unwrap(), None).unwrap();
+    // The account leaves strategy.yaml: its record now points outside the agent's folders.
+    fs::write(&strategy, "planner: codex\n").unwrap();
+    let out = disconnect(&w, &reg).unwrap();
+    assert_eq!(out["records"], json!(["codex"]), "{out}");
+    let failed = out["failed"].as_array().unwrap();
+    assert_eq!(failed.len(), 1, "{out}");
+    assert_eq!(failed[0]["record"], "codex#work");
+    assert!(failed[0]["message"].as_str().is_some_and(|m| !m.is_empty()));
+    assert!(
+        !w.home.join(".codex/skills/pacer/SKILL.md").exists(),
+        "the default record was removed"
+    );
+    let manifest = fs::read_to_string(w.pacer_home.join("install-manifest.json")).unwrap();
+    assert!(manifest.contains("codex#work"), "the orphan stays recorded");
+}
+
+fn tokio_call(ctx: &Ctx, params: Value) -> Result<Value, pacer_foundation::api::CoreError> {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(pacer_planners::detect::agent_detect(ctx, params))
+}
+
+#[test]
+fn detect_params_follow_the_published_schema() {
+    let w = world();
+    let ctx = w.ctx("", "/x", 0.0);
+    let message = |params| tokio_call(&ctx, params).unwrap_err().message;
+    assert_eq!(
+        message(json!([])),
+        "params: Invalid input: expected object, received array"
+    );
+    assert_eq!(
+        message(json!({"host": 1})),
+        "host: Invalid input: expected string, received number"
+    );
+    assert_eq!(
+        message(json!({"host": ""})),
+        "host: Too small: expected string to have >=1 characters"
+    );
+    assert_eq!(
+        message(json!({"host": "x".repeat(129)})),
+        "host: Too big: expected string to have <=128 characters"
+    );
+}
+
+#[test]
+fn a_cache_entry_written_by_the_typescript_host_answers_with_its_rows() {
+    use sha2::{Digest, Sha256};
+    let w = world();
+    let stub = |name: &str| {
+        script(&w.bin, name, "echo probed >> \"$HOME/calls.log\"\nexit 1");
+        w.bin.join(name).to_string_lossy().into_owned()
+    };
+    let (claude, cursor) = (stub("claude"), stub("cursor"));
+    let path = w.path();
+    let ctx = w.ctx(&path, "/x", 5000.0);
+    // The key and the entry exactly as `src/install/detect.ts` writes them.
+    let key = json!([
+        [{"name": "claude", "path": claude}, null, {"name": "cursor", "path": cursor}, null],
+        path,
+        null
+    ]);
+    let rows = json!([{"agent": "claude-code", "found": true, "marker": "from-ts"}]);
+    fs::create_dir_all(w.pacer_home.join("cache")).unwrap();
+    fs::write(
+        w.pacer_home.join("cache").join(format!(
+            "agent-detect-{}.json",
+            hex::encode(Sha256::digest(key.to_string()))
+        )),
+        json!({"at": 4000, "rows": rows}).to_string(),
+    )
+    .unwrap();
+    let got = tokio_call(&ctx, json!({})).unwrap();
+    assert_eq!(got, rows);
+    assert!(w.log().is_empty(), "no probe ran");
+}

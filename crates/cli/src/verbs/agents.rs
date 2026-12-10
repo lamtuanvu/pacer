@@ -2,7 +2,7 @@
 //! disconnect the agent CLIs and refresh what was connected (`src/commands/plan3.ts`).
 //! `uninstall --all` is the installation owner's (`pacer_install::cli`). `pacer init|setup` use
 //! the same connect step (`pacer_planners::manage::install_planner`) in S4.8.
-use crate::{caller_policy::executor_session, env::CliEnv};
+use crate::{caller_policy::executor_session_by_role, env::CliEnv};
 use pacer_agent_connect::render::pretty;
 use pacer_foundation::Ctx;
 use pacer_planners::{
@@ -59,8 +59,8 @@ fn bad_planner(planner: Option<&str>) -> Done {
 /// cannot be read is treated as one: these verbs rewrite real agent folders.
 fn executor(env: &CliEnv) -> bool {
     match std::env::current_dir() {
-        Ok(cwd) => executor_session(env, &cwd),
-        Err(_) => !env.orchestrator(),
+        Ok(cwd) => executor_session_by_role(env, &cwd),
+        Err(_) => env.role.as_deref() != Some("orchestrator"),
     }
 }
 

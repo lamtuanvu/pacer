@@ -243,7 +243,7 @@ Sizes are agent-days; tier is builder / reviewer (m medium, L largest). Total 63
 ### S4.5
 1. Given an executor session, when any `agent.connect|undo|disconnect` or install verb runs, then it is refused.
 2. Given PATH stubs for claude and codex, when `agent.detect` runs twice, then the second call is cached and a changed `PATH` invalidates it.
-3. Given a connected install and a newer binary, when `integrations refresh --json` runs, then rows are `current|refreshed|conflict|failed` and exit 0 unless all failed.
+3. Given a connected install and a newer binary, when `integrations refresh --json` runs, then rows are `current|refreshed|conflict|failed` and the exit code is 1 on any conflict or failed row, 0 otherwise.
 4. Given the web app's order preview then connect with consent and revision, then the result carries undo information.
 
 ### S4.6
