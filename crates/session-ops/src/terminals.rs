@@ -369,6 +369,11 @@ pub fn launch_env(
     for name in SCRUB_ENV {
         env.remove(*name);
     }
+    // An action terminal runs a command `open_terminal` was asked to start: it gets the executor
+    // denylist and no keys. A person's own shell keeps the TypeScript scrub list.
+    if !shell {
+        env.retain(|name, _| !crate::opener::withheld(name));
+    }
     env
 }
 

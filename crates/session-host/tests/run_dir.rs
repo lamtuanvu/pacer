@@ -4,7 +4,7 @@ use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_blocker};
 use pacer_session_host::{
     pipe::pipe_streams,
     run_dir::{RunSpec, SessionMode, StopOptions, start_run, stop_run, stop_run_with, with_umask},
-    socket::socket_path,
+    socket::socket_path_in,
 };
 use pacer_sessions::run::read_run;
 use serde_json::Value;
@@ -23,15 +23,21 @@ use tokio::{
 
 #[test]
 fn socket_path_keeps_short_direct_path_and_hashes_long_paths() {
+    // A private base: never the shared `$TMPDIR/pacer-<uid>`.
+    let base = tempdir().unwrap();
     let short = Path::new("/tmp/p1");
-    assert_eq!(socket_path(short).unwrap(), short.join("session.sock"));
+    assert_eq!(
+        socket_path_in(short, base.path()).unwrap(),
+        short.join("session.sock")
+    );
 
     let long_seg = "a".repeat(110);
     let long = PathBuf::from(format!("/tmp/{long_seg}"));
-    let resolved = socket_path(&long).unwrap();
+    let resolved = socket_path_in(&long, base.path()).unwrap();
     let text = resolved.to_string_lossy();
     assert!(text.ends_with(".sock"), "{text}");
     assert_ne!(resolved, long.join("session.sock"));
+    assert!(resolved.starts_with(base.path()), "{text}");
     assert_eq!(
         fs::metadata(resolved.parent().unwrap())
             .unwrap()

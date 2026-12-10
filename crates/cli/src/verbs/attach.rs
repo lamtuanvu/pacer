@@ -79,7 +79,8 @@ pub fn attach(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         inv.env.vars.clone(),
         unix_now(),
     );
-    let dir = pacer_sessions::dirs::attach_directory(&ctx, &id, attempt)?;
+    let dir = pacer_sessions::dirs::attach_directory(&ctx, &id, attempt)
+        .map_err(|error| failed(error.into()))?;
     let env = inv.env.clone();
     let task = id.clone();
     let hand_back = HandBack(Arc::new(move |_by: &str| {
@@ -97,11 +98,17 @@ pub fn attach(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|error| CliError::new(Code::Internal, error.to_string()))?;
+        .map_err(|error| failed(CliError::new(Code::Internal, error.to_string())))?;
     runtime
         .block_on(attach_session(&dir, options, &format!("pacer {id}")))
-        .map_err(|error| CliError::from(CoreError::new(Code::Unavailable, error.to_string())))?;
-    Ok(0)
+        .map_err(|error| failed(CoreError::new(Code::Unavailable, error.to_string()).into()))
+}
+
+/// `src/cli.ts` `attach`: every failure (unknown task, no recording, a refused or broken
+/// session, an open that cannot reach the service) exits 2.
+fn failed(mut error: CliError) -> CliError {
+    error.exit = Some(2);
+    error
 }
 
 /// `--open [terminal|tmux]`, with the target before or after the id.
@@ -115,7 +122,9 @@ fn open(inv: &mut Invocation<'_>, positionals: &[String]) -> Result<i32, CliErro
     if !OPEN_TARGETS.contains(&target.as_str()) {
         return Err(CliError::invalid("--open requires terminal or tmux"));
     }
-    let result = inv.call("task.attach", json!({"id": id, "target": target}))?;
+    let result = inv
+        .call("task.attach", json!({"id": id, "target": target}))
+        .map_err(failed)?;
     if result["opened"] == true {
         inv.io.line("Opened task session.");
     } else {

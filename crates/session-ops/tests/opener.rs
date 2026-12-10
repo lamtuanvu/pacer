@@ -306,3 +306,75 @@ async fn auto_never_reaches_orca_and_falls_back_to_tmux() {
     assert!(runs.iter().all(|argv| argv[0] != "orca"), "{runs:?}");
     assert_eq!(runs.last().unwrap()[..2], ["tmux", "new-window"]);
 }
+
+/// SEC-2: a terminal app or tmux never receives what an executor is denied, any key, or the
+/// host socket, from the service environment or from the request; the launch script is private.
+#[tokio::test]
+async fn launches_withhold_keys_credentials_and_the_host_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    std::fs::write(
+        c.pacer_home.join("strategy.yaml"),
+        "planner: claude-code\naccounts:\n  claude: {kind: claude}\nterminal:\n  open: \"myterm {cmd}\"\n",
+    )
+    .unwrap();
+    let service = BTreeMap::from(
+        [
+            ("PATH", "/usr/bin:/bin"),
+            ("PACER_KEY_X", "key-value-x"),
+            ("PACER_AUTH_TOKEN", "auth"),
+            ("PACER_INTERNAL_TOKEN", "internal"),
+            ("PACER_HOST_SOCKET", "/tmp/host.sock"),
+            ("PACER_ADMISSION_LEASE", "lease"),
+            ("CLAUDECODE", "1"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned())),
+    );
+    let seen_env: Arc<Mutex<Vec<BTreeMap<String, String>>>> = Arc::default();
+    let record = seen_env.clone();
+    let deps = TerminalDeps::for_test(
+        "darwin",
+        service,
+        Arc::new(|name| (name == "open").then(|| "/stub/open".to_owned())),
+        Arc::new(move |_argv, _timeout, env| {
+            record.lock().unwrap().push(env);
+            Box::pin(async {
+                pacer_session_ops::opener::RunOutcome {
+                    code: 0,
+                    stdout: String::new(),
+                }
+            })
+        }),
+    );
+    let mut asked = request(OpenTarget::Terminal);
+    asked.env = BTreeMap::from([
+        ("PACER_KEY_Y".to_owned(), "key-value-y".to_owned()),
+        ("PACER_HOST_SOCKET".to_owned(), "/tmp/other.sock".to_owned()),
+        ("FOO".to_owned(), "kept".to_owned()),
+    ]);
+    let opened = open_in_terminal(&c, asked, &deps).await.unwrap();
+    assert!(opened.opened);
+    let env = seen_env.lock().unwrap().pop().unwrap();
+    assert_eq!(env.keys().collect::<Vec<_>>(), ["PATH"], "{env:?}");
+    assert!(opened.command.contains("FOO=kept"), "{}", opened.command);
+    assert!(
+        !opened.command.contains("key-value-y"),
+        "{}",
+        opened.command
+    );
+    assert!(!opened.command.contains("other.sock"), "{}", opened.command);
+    use std::os::unix::fs::PermissionsExt;
+    let scripts = c.pacer_home.join("terminal");
+    assert_eq!(
+        std::fs::metadata(&scripts).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    for entry in std::fs::read_dir(&scripts).unwrap().flatten() {
+        let body = std::fs::read_to_string(entry.path()).unwrap();
+        assert!(!body.contains("key-value"), "{body}");
+        assert_eq!(
+            entry.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+}

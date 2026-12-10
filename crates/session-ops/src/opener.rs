@@ -38,6 +38,10 @@ pub enum OpenTarget {
 /// built-in open idempotent.
 pub struct TerminalRequest {
     pub argv: Vec<String>,
+    /// Extra variables for the command. Never put a secret here: for the terminal app and tmux
+    /// the values are written into a launch script (0700, in the private `$PACER_HOME/terminal`,
+    /// removed after an hour). Names the executor denylist withholds, `PACER_KEY_*` and
+    /// `PACER_HOST_SOCKET` are dropped, like the same names in the service environment.
     pub env: BTreeMap<String, String>,
     pub title: String,
     pub target: OpenTarget,
@@ -265,7 +269,7 @@ async fn open_admitted(
         }
     }
     let mut assignments = Vec::new();
-    for (name, value) in &request.env {
+    for (name, value) in request.env.iter().filter(|(name, _)| !withheld(name)) {
         assignments.push(format!("{name}={}", shell_quote(value)));
     }
     let command = if assignments.is_empty() {
@@ -547,11 +551,20 @@ fn shell_command(argv: &[String]) -> String {
         .join(" ")
 }
 
+/// The environment a terminal app, emulator or tmux is started with: the service environment
+/// without anything withheld from an executor, without keys and without the host socket.
 fn viewer_env(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     env.iter()
-        .filter(|(key, _)| *key != "PACER_HOST_SOCKET")
+        .filter(|(key, _)| !withheld(key))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
+}
+
+/// Names `open_terminal` never hands to a launched process (SEC-2).
+pub(crate) fn withheld(name: &str) -> bool {
+    pacer_exec::env::denylisted(name)
+        || name.starts_with("PACER_KEY_")
+        || name == "PACER_HOST_SOCKET"
 }
 
 fn has_desktop(env: &BTreeMap<String, String>, platform: &str) -> bool {
@@ -627,12 +640,14 @@ fn detect_terminal_env(env: &BTreeMap<String, String>, platform: &str) -> Option
     None
 }
 
+/// The launch-script directory: created 0700, and tightened to 0700 if it already existed.
 fn ensure_private_dir(dir: &Path) -> Result<(), CoreError> {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)
+        .and_then(|()| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)))
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))
 }
 

@@ -245,6 +245,15 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
                 Some(prefix) if !prefix.is_empty() => prefix.clone(),
                 _ => {
                     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                    // The host is this binary: record its version and protocol range before the
+                    // spawn and before `pid`, so a reader never sees a running 1.2 host without
+                    // `session.version` (that reads as an older, unsupported host). The host
+                    // rewrites the file with its process identity once it starts. A custom host
+                    // command (tests only) writes its own.
+                    let own =
+                        option_env!("PACER_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+                    pacer_sessions::version::write_session_version(&spec.dir, own, None)
+                        .map_err(|e| e.to_string())?;
                     vec![exe.to_string_lossy().into_owned()]
                 }
             };

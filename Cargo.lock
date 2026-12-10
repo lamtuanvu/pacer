@@ -2289,6 +2289,7 @@ dependencies = [
  "nix 0.31.3",
  "pacer-admission",
  "pacer-config",
+ "pacer-exec",
  "pacer-foundation",
  "pacer-js-json",
  "pacer-lifecycle",

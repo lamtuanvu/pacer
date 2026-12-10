@@ -70,6 +70,52 @@ mod shells {
         matches!(kill(Pid::from_raw(pid), None), Ok(()) | Err(Errno::EPERM))
     }
 
+    fn ps(pid: i32, field: &str) -> String {
+        std::process::Command::new("/bin/ps")
+            .args(["-p", &pid.to_string(), "-o", &format!("{field}=")])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap_or_default()
+    }
+
+    /// Stops a terminal's session host and its shell on every path, a failed assertion
+    /// included. It signals only the recorded pids, after checking they are still the host
+    /// (`pacer _session`) and the host's own child.
+    pub struct HostGuard(pub PathBuf);
+
+    impl Drop for HostGuard {
+        fn drop(&mut self) {
+            use nix::{
+                sys::signal::{Signal, kill},
+                unistd::Pid,
+            };
+            let read = |name: &str| {
+                fs::read_to_string(self.0.join(name))
+                    .ok()
+                    .and_then(|text| text.trim().parse::<i32>().ok())
+            };
+            let Some(host) = read("pid") else {
+                return;
+            };
+            if !pid_alive(host) || !ps(host, "command").contains("_session") {
+                return;
+            }
+            if let Some(child) = read("child")
+                && ps(child, "ppid") == host.to_string()
+            {
+                let _ = kill(Pid::from_raw(child), Signal::SIGKILL);
+            }
+            let _ = kill(Pid::from_raw(host), Signal::SIGTERM);
+            let end = std::time::Instant::now() + Duration::from_secs(3);
+            while pid_alive(host) && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if pid_alive(host) {
+                let _ = kill(Pid::from_raw(host), Signal::SIGKILL);
+            }
+        }
+    }
+
     /// Installs a stub shell and points the service at it.
     pub fn shell(sb: &mut Sandbox, body: &str) -> PathBuf {
         let path = root(sb).join("stub-shell");
@@ -230,7 +276,10 @@ mod shells {
         let service = sb.serve();
         let created = create(&sb, &service, "s1");
         let id = created["id"].as_str().unwrap().to_owned();
+        let _host = HostGuard(terminal_dir(&sb, &id));
         assert_eq!(created["live"], true, "{created}");
+        // A new host is a current 1.2 host from the first reply on (never "an older pacer").
+        assert_eq!(created["hostVersion"]["supported"], true, "{created}");
         let mut stream = sb.events(&service, Some("0"));
         fs::write(&go, "").unwrap();
         let start = std::time::Instant::now();
@@ -244,6 +293,16 @@ mod shells {
             });
         assert!(start.elapsed() < Duration::from_secs(10));
         assert_eq!(event["exit"], 3);
+        let created_event = seen
+            .iter()
+            .filter_map(|line| line.strip_prefix("terminal "))
+            .filter_map(|body| serde_json::from_str::<Value>(body).ok())
+            .find(|body| body["id"] == id.as_str() && body["live"] == true)
+            .unwrap_or_else(|| panic!("no create event: {seen:?}"));
+        assert_eq!(
+            created_event["hostVersion"]["supported"], true,
+            "{created_event}"
+        );
         let listed = list(&sb, &service);
         let row = listed.iter().find(|t| t["id"] == id.as_str()).unwrap();
         assert_eq!(
@@ -296,6 +355,7 @@ mod shells {
             .as_str()
             .unwrap()
             .to_owned();
+        let _host = HostGuard(terminal_dir(&sb, &id));
         let dir = terminal_dir(&sb, &id);
         assert!(
             sb.wait_until(Duration::from_secs(15), || dir.join("exit").exists()),
@@ -333,6 +393,7 @@ mod shells {
             .as_str()
             .unwrap()
             .to_owned();
+        let _host = HostGuard(home.join("terminals").join(&id));
         let dir = home.join("terminals").join(&id);
         assert!(dir.join("session.sock").as_os_str().len() >= 104);
         assert!(
@@ -427,6 +488,7 @@ mod shells {
             .as_str()
             .unwrap()
             .to_owned();
+        let _host = HostGuard(terminal_dir(&sb, &id));
         let dir = terminal_dir(&sb, &id);
         assert!(sb.wait_until(Duration::from_secs(15), || socket(&dir).exists()));
         let mut a = Viewer::join(&dir, "alpha-view", false);
@@ -495,7 +557,11 @@ fn recorder(sb: &Sandbox) -> PathBuf {
     let stubs = root(sb).join("stubs");
     script(
         &stubs.join("recorder"),
-        &format!("printf '%s\\n' \"$@\" > '{}'\n", seen.display()),
+        &format!(
+            "printf '%s\\n' \"$@\" > '{}'\n/usr/bin/env > '{}'\n",
+            seen.display(),
+            root(sb).join("recorder.env").display()
+        ),
     );
     for name in ["open", "osascript", "tmux"] {
         script(&stubs.join(name), "exit 97\n");
@@ -554,6 +620,8 @@ fn s7_a_template_with_shell_syntax_runs_no_shell() {
     let mut sb = sandbox();
     // A desktop: macOS always, Linux through a display name.
     sb.set_env("DISPLAY", ":99");
+    // A key in the service environment never reaches the launched terminal app (SEC-2).
+    sb.set_env("PACER_KEY_S55", "s55-key-value");
     let seen = recorder(&sb);
     session_task(&sb);
     let service = sb.serve();
@@ -577,6 +645,10 @@ fn s7_a_template_with_shell_syntax_runs_no_shell() {
         .map(str::to_owned)
         .collect();
     assert_eq!(argv, ["--x;touch$(pwned)", "`id`", "pacer", "attach", TASK]);
+    let launched = fs::read_to_string(root(&sb).join("recorder.env")).unwrap();
+    assert!(launched.contains("PATH="), "{launched}");
+    assert!(!launched.contains("PACER_KEY_S55"), "{launched}");
+    assert!(!launched.contains("s55-key-value"), "{launched}");
     assert!(!sb.repo().join("pwned").exists());
     assert!(!sb.home().join("pwned").exists());
     assert!(!sb.marker_present());
