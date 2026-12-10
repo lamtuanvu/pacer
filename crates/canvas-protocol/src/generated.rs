@@ -6154,6 +6154,9 @@ impl ::std::default::Default for CanvasKindListParams {
 ///      "maxLength": 7900,
 ///      "minLength": 1
 ///    },
+///    "enable": {
+///      "type": "boolean"
+///    },
 ///    "inputs": {
 ///      "type": "object",
 ///      "additionalProperties": {
@@ -6196,6 +6199,8 @@ impl ::std::default::Default for CanvasKindListParams {
 #[serde(deny_unknown_fields)]
 pub struct CanvasKindStartParams {
     pub brief: CanvasKindStartParamsBrief,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub enable: ::std::option::Option<bool>,
     #[serde(
         default,
         skip_serializing_if = ":: std :: collections :: HashMap::is_empty"
@@ -6699,6 +6704,10 @@ impl<'de> ::serde::Deserialize<'de> for CanvasProjectCloseParamsId {
 ///    "path"
 ///  ],
 ///  "properties": {
+///    "kind": {
+///      "type": "string",
+///      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+///    },
 ///    "name": {
 ///      "type": "string",
 ///      "maxLength": 128,
@@ -6717,8 +6726,66 @@ impl<'de> ::serde::Deserialize<'de> for CanvasProjectCloseParamsId {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct CanvasProjectCreateParams {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub kind: ::std::option::Option<CanvasProjectCreateParamsKind>,
     pub name: CanvasProjectCreateParamsName,
     pub path: CanvasProjectCreateParamsPath,
+}
+///`CanvasProjectCreateParamsKind`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CanvasProjectCreateParamsKind(::std::string::String);
+impl ::std::ops::Deref for CanvasProjectCreateParamsKind {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CanvasProjectCreateParamsKind> for ::std::string::String {
+    fn from(value: CanvasProjectCreateParamsKind) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CanvasProjectCreateParamsKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::new("^[a-z0-9][a-z0-9-]{1,63}$").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[a-z0-9][a-z0-9-]{1,63}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasProjectCreateParamsKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CanvasProjectCreateParamsKind {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 ///`CanvasProjectCreateParamsName`
 ///
@@ -7083,6 +7150,13 @@ impl ::std::default::Default for CanvasProjectListParams {
 ///    "path"
 ///  ],
 ///  "properties": {
+///    "mode": {
+///      "type": "string",
+///      "enum": [
+///        "read_only",
+///        "import"
+///      ]
+///    },
 ///    "path": {
 ///      "type": "string",
 ///      "maxLength": 4096,
@@ -7096,7 +7170,70 @@ impl ::std::default::Default for CanvasProjectListParams {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct CanvasProjectOpenParams {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub mode: ::std::option::Option<CanvasProjectOpenParamsMode>,
     pub path: CanvasProjectOpenParamsPath,
+}
+///`CanvasProjectOpenParamsMode`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "enum": [
+///    "read_only",
+///    "import"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum CanvasProjectOpenParamsMode {
+    #[serde(rename = "read_only")]
+    ReadOnly,
+    #[serde(rename = "import")]
+    Import,
+}
+impl ::std::convert::From<&Self> for CanvasProjectOpenParamsMode {
+    fn from(value: &CanvasProjectOpenParamsMode) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for CanvasProjectOpenParamsMode {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::ReadOnly => f.write_str("read_only"),
+            Self::Import => f.write_str("import"),
+        }
+    }
+}
+impl ::std::str::FromStr for CanvasProjectOpenParamsMode {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "read_only" => Ok(Self::ReadOnly),
+            "import" => Ok(Self::Import),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasProjectOpenParamsMode {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 ///`CanvasProjectOpenParamsPath`
 ///

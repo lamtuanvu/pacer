@@ -528,6 +528,13 @@
       "w": 1460,
       "x": 3040,
       "y": 30528
+    },
+    "CanvasStart.dc.html": {
+      "h": 7574,
+      "title": "29k · Canvas first run: empty canvas, New design with folder and consent, run started, Claude Design export",
+      "w": 1600,
+      "x": 4560,
+      "y": 30528
     }
   },
   "createdOnFiles": {
@@ -711,6 +718,7 @@
     "CanvasNewDesign.dc.html",
     "CanvasPhone.dc.html",
     "CanvasPhoneFit.dc.html",
+    "CanvasStart.dc.html",
     "CanvasVerify.dc.html",
     "AssistantSheet2.dc.html",
     "AssistantFull.dc.html",

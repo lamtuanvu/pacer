@@ -1,0 +1,53 @@
+{
+  "v": 3,
+  "attachments": {
+    "logo": "assets/logo.svg"
+  },
+  "boards": {
+    "StatusBar.dc.html": {
+      "h": 40,
+      "title": "Status bar",
+      "w": 1440,
+      "x": 0,
+      "y": 164
+    },
+    "TopBar.dc.html": {
+      "expand": "fill",
+      "h": 36,
+      "is_interactive": true,
+      "title": "Title bar",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-10-27T10:20:00Z",
+    "v": 1
+  },
+  "designSystems": [
+    {
+      "namespace": "pacer",
+      "title": "pacer",
+      "version": "1-fixture"
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  },
+  "notes": {
+    "row1": {
+      "kind": "title1",
+      "text": "Shell parts",
+      "w": 240,
+      "x": 0,
+      "y": -300
+    }
+  },
+  "order": [
+    "TopBar.dc.html",
+    "StatusBar.dc.html"
+  ],
+  "pages": [],
+  "title": "Shell Parts"
+}

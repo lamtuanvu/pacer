@@ -155,28 +155,28 @@ function offKindService() {
 const offKind = offKindService();
 const enableCalls = (calls: { op: string; params: Ev }[]) => calls.filter(c => c.op === "canvas.kind.enable").map(c => c.params);
 
-test("Turn on Design previews first, lists the three effects, and changes nothing until confirmed", async () => {
+test("Turn on Design previews first, says the three effects in plain words with the ids under Details, and changes nothing until confirmed", async () => {
   const { root, calls } = await open(offKind);
   await fire(button(root, /^Turn on Design$/), "click");
   expect(enableCalls(calls)).toEqual([{ kind: "design", preview: true }]);
   const body = text(root);
   expect(body).toContain("Turn on Design");
   expect(body).toContain("One step. Nothing changes until you confirm. This is what will happen:");
-  expect(body).toContain("The plugin is enabled");
-  expect(body).toContain("canvas.projects");
-  expect(body).toContain("Planner sessions are opted into its tools");
-  expect(body).toContain("plugin__pacer-design__system-read");
-  expect(body).toContain("The skill is installed in 2 connected harnesses");
-  expect(body).toContain("~/.claude/skills/pacer-design/SKILL.md");
-  expect(body).toContain("/code/acme-web/styles");
-  expect(body).toContain("Turn it off with pacer canvas disable design or the matching Turn off control in the app. That reverses all three.");
+  expect(body).toContain("Agents can draw boards and check them");
+  expect(body).toContain("Your planner gets design tools");
+  expect(body).toMatch(/The design guide is added to \w+/);
+  // The exact ids, files and folders are under Details, not in the plain words.
+  const details = must(all(root).find(n => n.tagName === "details"), "the Details disclosure");
+  for (const id of ["canvas.projects", "plugin__pacer-design__system-read", "~/.claude/skills/pacer-design/SKILL.md", "/code/acme-web/styles"]) expect(text(details)).toContain(id);
+  expect(body).toContain("Turn it off any time with Turn off Design in the canvas toolbar. That undoes all three.");
+  expect(body).not.toMatch(/pacer canvas (disable|kinds)/);
   expect(enableCalls(calls)).toHaveLength(1);
 });
 
 test("with no harness connected, effect 3 says so and lists no files", async () => {
   const { root } = await open({ ...offKind, "canvas.kind.enable": (p: Ev) => p.preview ? { ...PREVIEW, will: { ...PREVIEW.will, harnessFiles: [] } } : PREVIEW });
   await fire(button(root, /^Turn on Design$/), "click");
-  expect(text(root)).toContain("No harness is connected yet. The skill is installed when you connect one.");
+  expect(text(root)).toContain("No agent is connected yet; the guide is added when you connect one.");
 });
 
 test("Confirm enables once and the panel tabs appear; focus starts on Cancel", async () => {
@@ -239,7 +239,7 @@ test("a failed enable says what failed and where to check, and offers Try again"
   await fire(all(root).filter(x => x.tagName === "button" && /^Turn on Design$/.test(text(x))).at(-1)!, "click");
   expect(text(root)).toContain("Not turned on");
   expect(text(root)).toContain("its manifest is not valid for this version of pacer");
-  expect(text(root)).toContain("Run pacer canvas kinds to see what was applied before you try again.");
+  expect(text(root)).toContain("Anything already applied stays in place; Try again finishes the rest.");
   expect(hasButton(root, /^Try again$/)).toBe(true);
 });
 

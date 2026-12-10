@@ -2043,6 +2043,9 @@
               }
             ]
           }
+        },
+        "enable": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -2077,6 +2080,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
         }
       },
       "required": [
@@ -2129,6 +2136,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "read_only",
+            "import"
+          ]
         }
       },
       "required": [

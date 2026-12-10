@@ -36,6 +36,7 @@ import { NARROW_MEDIA, activeRepo, useMedia } from "../../shell/narrow";
 import { isApplePlatform } from "../../keys/registry";
 import { handleDelegateKey } from "../Delegate";
 import { useAction, useQuery, useTaskContext } from "../task-shared";
+import { AddRepository } from "../AddRepository";
 
 type RepoChoice = RepoRef & { branches?: string[] };
 const lastRepo = () => { try { return JSON.parse(localStorage.getItem("pacer.delegate.last-repo") ?? "null")?.repo ?? ""; } catch { return ""; } };
@@ -99,7 +100,9 @@ export function NewTask({ query }: { query: RouteQuery }) {
   const { draft, latest, set, save, clear, savedAt } = useNewTaskDraft(activeRepo(query));
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
-  const repos = useQuery<RepoChoice[]>("repo.list", {});
+  // Bumped when a folder is added here, so the list is read again at once.
+  const [repoRevision, setRepoRevision] = useState(0);
+  const repos = useQuery<RepoChoice[]>("repo.list", {}, String(repoRevision));
   const choices = Array.isArray(repos.data) ? repos.data : [];
   const repo = choices.find(r => r.key === draft.repo);
   useEffect(() => {
@@ -145,7 +148,9 @@ export function NewTask({ query }: { query: RouteQuery }) {
   useEffect(() => { if (action.error) { setFailure(action.error); document.getElementById("nt-request")?.focus(); } }, [action.error]);
   const cancel = () => { location.hash = hrefFor(routes.dispatch(), query); };
 
-  const props: ViewProps = { canImportIssue: state.features.ops.has("issue.import"), onIssue: () => setIssuePicker(true), draft, set, base, repo, choices, preview, card, routing: routing.data, accounts: accounts.data ?? [], uploads, checks, mentions, submit, failure, apple, planner, mode: state.snapshot?.mode?.mode ?? planner?.mode ?? "", lastRepo: lastRepo(), onDelegate: delegate, onSave: save, onCancel: cancel, note: savedNote(savedAt, now, failed), onUseWorktree: () => { set({ workspace: "worktree" }); setFailure(undefined); } };
+  const props: ViewProps = { canImportIssue: state.features.ops.has("issue.import"), onIssue: () => setIssuePicker(true), draft, set, base, repo, choices, preview, card, routing: routing.data, accounts: accounts.data ?? [], uploads, checks, mentions, submit, failure, apple, planner, mode: state.snapshot?.mode?.mode ?? planner?.mode ?? "", lastRepo: lastRepo(), onDelegate: delegate, onSave: save, onCancel: cancel, note: savedNote(savedAt, now, failed), onUseWorktree: () => { set({ workspace: "worktree" }); setFailure(undefined); },
+    addRepo: state.features.ops.has("repo.add") ? (path: string) => api.call<RepoRef>("repo.add", { path }) : undefined,
+    onRepoAdded: (repo: RepoRef) => { setRepoRevision(n => n + 1); set({ repo: repo.key, base: "", executor: "" }); } };
   return <>{narrow ? <NewTaskSheet {...props} /> : <NewTaskPage {...props} />}
     {issuePicker && state.features.ops.has("issue.import") && <IssuePicker repo={draft.repo} canSearch={state.features.ops.has("issue.search")} close={() => setIssuePicker(false)}
       onImport={issue => { set({ request: [latest().request.trim(), issue.title, issue.body].filter(Boolean).join("\n\n"), issueSource: [latest().issueSource, issue.url].filter(Boolean).join(", "), issueText: [latest().issueText, issue.title, issue.body].filter(Boolean).join("\n\n") }); setIssuePicker(false); }} />}
@@ -153,6 +158,9 @@ export function NewTask({ query }: { query: RouteQuery }) {
 }
 
 interface ViewProps {
+  /** Registers a repository folder by path; absent where the service has no repo.add. */
+  addRepo?: ((path: string) => Promise<RepoRef>) | undefined;
+  onRepoAdded: (repo: RepoRef) => void;
   canImportIssue: boolean; onIssue: () => void;
   draft: NewTaskDraft; set: (change: Partial<NewTaskDraft>) => void; base: string; repo?: RepoChoice; choices: RepoChoice[];
   preview: ReturnType<typeof useRoutePreview>; card: ReturnType<typeof routeCard> | null; routing?: Routing; accounts: Account[];
@@ -322,8 +330,9 @@ function FailureNotice({ p }: { p: ViewProps }) {
 }
 
 function RepoPicker({ p, id }: { p: ViewProps; id?: string }) {
-  return <ChoicePicker id={id} variant="repository" className="pc-new-task__pick" searchable value={p.draft.repo} placeholder="Choose a repository…"
-    options={p.choices.map(r => ({ value: r.key, label: r.label, description: r.key === p.draft.repo ? p.base : r.branches?.[0] }))} onValueChange={value => p.set({ repo: value, base: "", executor: "" })} />;
+  return <><ChoicePicker id={id} variant="repository" className="pc-new-task__pick" searchable value={p.draft.repo} placeholder="Choose a repository…"
+    options={p.choices.map(r => ({ value: r.key, label: r.label, description: r.key === p.draft.repo ? p.base : r.branches?.[0] }))} onValueChange={value => p.set({ repo: value, base: "", executor: "" })} />
+    {p.addRepo && <AddRepository add={p.addRepo} onAdded={repo => p.onRepoAdded(repo)} />}</>;
 }
 const repoHelp = (p: ViewProps) => {
   const others = Math.max(0, p.choices.length - 1);

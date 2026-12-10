@@ -4,10 +4,13 @@
  */
 import { latestFanoutRows } from "../../../../src/workflow/fanout";
 import { stepAwaitsReview } from "../../../../src/view-model/run-tree";
+import { controlWaitWords } from "../../../../src/view-model/control-words";
 
 export type ChipState = "done" | "running" | "needs-you" | "waiting" | "failed" | "settled" | "skipped" | "not-started" | "stopped" | "answered";
 export type ChipTone = "neutral" | "info" | "good" | "warn" | "bad";
-export interface StripChip { id: string; label: string; state: ChipState; word: string; detail?: string; now: boolean; tone: ChipTone; glyph: "check" | "circle" | "alert" | "cross" | "dash" | "dots" }
+export interface StripChip { id: string; label: string; state: ChipState; word: string; detail?: string; now: boolean; tone: ChipTone; glyph: "check" | "circle" | "alert" | "cross" | "dash" | "dots";
+  /** For the step the run is at while it runs: when it started (the step row's startedAt, Unix seconds), so the strip can count up. */
+  since?: number }
 export interface StripModel {
   chips: StripChip[];
   /** The step the run is at, as its position and label; null before any step has a row. */
@@ -20,7 +23,7 @@ export interface StripModel {
 interface Row { stepId: string; attempt: number; branch?: string; taskId?: string; status: string; result?: unknown; startedAt: number; trigger?: string }
 interface Definition { entry?: string; edges?: { from: string; to: string }[]; steps: Record<string, { type: string; branches?: string[] }> }
 interface Question { stepId?: string; attempt?: number; status?: string; answer?: string; answerer?: string }
-export interface StripInput { steps: readonly Row[]; definition?: Definition | undefined; questions?: readonly Question[]; runStatus: string; /** Why the run failed, as the service recorded it. */ runReason?: string; paused?: boolean }
+export interface StripInput { /** A step task's queue detail while it waits (snapshot task.queue.detail). */ waitOf?: (taskId: string) => string | undefined; steps: readonly Row[]; definition?: Definition | undefined; questions?: readonly Question[]; runStatus: string; /** Why the run failed, as the service recorded it. */ runReason?: string; paused?: boolean }
 
 /** Words for the steps of the design workflow; any other step reads as its id. */
 const STEP_LABELS: Record<string, string> = { system: "Design system", variants: "Variants", critique: "Critique", review: "Your review", revise: "Revision", approve_publish: "Approve publishing", open_pr: "Pull request" };
@@ -134,12 +137,15 @@ export function stripModel(input: StripInput): StripModel {
   // Between steps (the next one has no row yet) the run is at the last step that started: never "not started" beside a Done.
   const now = live ?? failedNow ?? started.at(-1) ?? null;
   if (now) now.now = true;
+  if (now && now.state === "running" && startedAt.has(now.id)) now.since = startedAt.get(now.id)!;
+  if (now && now.state === "running" && input.waitOf && input.steps.some(r => r.stepId === now.id && r.taskId && controlWaitWords(input.waitOf!(r.taskId)))) Object.assign(now, { word: "Waiting", detail: "for an agent's check" });
   // A settled fan-out reads as a problem only while the step after it runs; later it is history (a check, no tint).
   chips.forEach((c, i) => { if (c.state === "settled" && !(now && now.state === "running" && chips.indexOf(now) > i)) Object.assign(c, { glyph: "check", tone: "neutral" }); });
   const total = chips.length, index = now ? chips.indexOf(now) : -1;
 
   const hasNeed = chips.some(c => c.state === "needs-you");
   const status: StripModel["status"] = input.paused ? { label: "Paused", tone: "neutral" } : input.runStatus === "done" ? { label: "Done", tone: "good" }
+    : input.runStatus === "stopped" ? { label: "Stopped", tone: "neutral" }
     : stuck || input.runStatus === "failed" ? { label: "Needs you", tone: "bad" } : hasNeed ? { label: "Needs you", tone: "warn" } : { label: "Running", tone: chips.some(c => c.tone === "bad") ? "warn" : "info" };
   return { chips, now, status, failedBranches, sentence: sentence({ chips, now, index, total, input, failedBranches, survivors, status }) };
 }
@@ -155,6 +161,7 @@ const terminalRun = (input: StripInput): boolean => ["done", "failed", "stopped"
 function sentence(c: { chips: StripChip[]; now: StripChip | null; index: number; total: number; input: StripInput; failedBranches: StripModel["failedBranches"]; survivors: Map<string, string[]>; status: StripModel["status"] }): string {
   const { chips, now, index, total, input } = c;
   if (input.paused) return "Paused: steps already running finish; nothing new starts until the run resumes. Open the run to resume it.";
+  if (input.runStatus === "stopped") return "The run was stopped. Work its agents finished stays in Runs; start a new design to try again.";
   if (!now) return "The run has not started a step yet.";
   const names = c.failedBranches.map(b => b.branch);
   if (now.id === "variants" && now.state === "failed") return "Every branch failed, so there is nothing to critique. Open the run to retry the step or stop the run.";
@@ -173,6 +180,12 @@ function sentence(c: { chips: StripChip[]; now: StripChip | null; index: number;
     return `${many ? "Branches" : "Branch"} ${names.join(", ")} failed. The ${settled.label.toLowerCase()} step settled with ${kept.length === 1 ? "branch" : "branches"} ${kept.join(", ")}, so the run went on to ${now.label}. Open the run to see why ${names.join(", ")} failed.`;
   }
   const where = `Step ${index + 1} of ${total}, ${now.label}`;
+  // A running step whose task waits on an agent's check says so, instead of looking busy.
+  if (now.state === "running" && input.waitOf) {
+    const rows = input.steps.filter(r => r.stepId === now.id && r.taskId);
+    const wait = rows.map(r => controlWaitWords(input.waitOf!(r.taskId!))).find(Boolean);
+    if (wait) return `${where}: waiting. ${wait.text}.`;
+  }
   if (now.id === "system" && now.state === "running") return `${where}: opening the project and linking the design system. No boards yet.`;
   if (now.id === "variants" && now.state === "running") {
     const row = input.steps.filter(r => r.stepId === "variants" && r.branch !== undefined);

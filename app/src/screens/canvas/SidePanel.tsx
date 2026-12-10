@@ -90,6 +90,8 @@ export function lastChangeWords(r: Pick<RevisionRow, "author" | "at">, now = now
 /** What the Findings and status controls need about the selected board. */
 export interface StatusProps {
   human: boolean; message: string | null; onOverride: () => void;
+  /** A Claude Design export opened read-only: no status can be written. */
+  readOnly?: boolean;
 }
 
 function SelectedBoard({ board, revisions, findings, onStatus, onShowRevisions, busy, status: st }: {
@@ -104,7 +106,8 @@ function SelectedBoard({ board, revisions, findings, onStatus, onShowRevisions, 
       {latest && <span className="cv-cap">{lastChangeWords(latest)}</span>}
       {board.incoming && <span className="cv-cap">Incoming from {originWords(board)}. It reaches the base view when {board.view.startsWith("task:") ? "its task's" : "that checkout's"} changes are merged.</span>}
     </div>
-    {!board.incoming && <BoardStatusBlock board={board} title={false} blocking={countsOf(findings).open} unverified={isUnverified(findings)} human={st.human} busy={busy}
+    {!board.incoming && st.readOnly && <span className="cv-cap" data-read-only="">Read-only: import a copy to change its status.</span>}
+    {!board.incoming && !st.readOnly && <BoardStatusBlock board={board} title={false} blocking={countsOf(findings).open} unverified={isUnverified(findings)} human={st.human} busy={busy}
       message={st.message} onStatus={onStatus} onOverride={st.onOverride} />}
     <div><Button size="sm" onClick={onShowRevisions}>Show revisions</Button></div>
   </section>;
@@ -118,7 +121,9 @@ export function restoredFrom(r: NumberedRevision, all: NumberedRevision[]): numb
   return earlier.length ? Math.max(...earlier) : null;
 }
 
-function Revisions({ board, revisions, error, onCompare, onRestore, busy, compareRef }: {
+function Revisions({ board, revisions, error, onCompare, onRestore, busy, compareRef, readOnly = false }: {
+  /** A read-only export: its revisions can be compared, never restored. */
+  readOnly?: boolean;
   board: BoardState; revisions: NumberedRevision[] | null; error: string | null; compareRef?: Ref<HTMLButtonElement>;
   onCompare: (older: NumberedRevision, newer: NumberedRevision) => void; onRestore: (revision: NumberedRevision) => void; busy: boolean;
 }) {
@@ -144,7 +149,7 @@ function Revisions({ board, revisions, error, onCompare, onRestore, busy, compar
             <span className="cv-cap">{restoredFrom(r, list) !== null ? `Restored from revision ${restoredFrom(r, list)}` : revisionAuthor(r.author)} · {ago(r.at / 1000, nowSeconds())}</span>
           </span>
         </label>
-        {r !== current && !board.incoming && <Button size="sm" variant="quiet" disabled={busy} aria-label={`Restore revision ${r.n}`} onClick={() => onRestore(r)}>Restore</Button>}
+        {r !== current && !board.incoming && !readOnly && <Button size="sm" variant="quiet" disabled={busy} aria-label={`Restore revision ${r.n}`} onClick={() => onRestore(r)}>Restore</Button>}
       </div>)}
     </fieldset>}
     <div className="cv-revisions__actions">
@@ -210,7 +215,7 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
           onStatus={onStatus} onOverride={status.onOverride} onHighlight={onHighlight} say={say} />
         : <p className="cv-cap cv-pad">Select a board to see its handoff and what was built.</p>)
       : tab === "comments" ? panel("comments", <ThreadPanel comments={comments} boards={boards} selected={selected} revisions={revisions} onCompare={onCompare} />)
-      : panel("revisions", selected ? <Revisions board={selected} revisions={revisions} error={revisionsError} onCompare={onCompare} onRestore={onRestore} busy={busy} compareRef={compareRef} />
+      : panel("revisions", selected ? <Revisions board={selected} revisions={revisions} error={revisionsError} onCompare={onCompare} onRestore={onRestore} busy={busy} compareRef={compareRef} readOnly={!!status.readOnly} />
         : <p className="cv-cap">Select a board to see its revisions.</p>)}
   </div>;
 }

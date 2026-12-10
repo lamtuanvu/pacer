@@ -6,9 +6,11 @@ import { TextAction } from "../../ds/Button";
 import { withQuery, type RouteQuery } from "../../router";
 import type { RunQuestionView } from "../../data/runs";
 import { useRunDetail } from "../runs/run-data";
+import { useTaskContext } from "../task-shared";
 import { useCanvasStyles } from "./canvas-styles";
 import { Glyph } from "./Glyph";
 import { stripModel, type StripChip, type StripModel } from "./run-strip-model";
+import { elapsed } from "./start-status-model";
 
 /** 24 px outline paths: check, circle, alert circle, cross, dash and a dashed circle. */
 const GLYPHS: Record<StripChip["glyph"], string> = {
@@ -23,7 +25,7 @@ const GLYPHS: Record<StripChip["glyph"], string> = {
 /** What the strip says changed: the step the run is at and its state, said once when it differs from before. */
 const announcement = (name: string, model: StripModel): string => model.now ? `${name}: ${model.now.label} ${model.now.word}${model.now.detail ? ` ${model.now.detail}` : ""}. Run ${model.status.label.toLowerCase()}.` : "";
 
-export function RunStrip({ runId, query, name, onModel, showOpenRun = true }: {
+export function RunStrip({ runId, query, name, onModel, showOpenRun = true, hidden = false }: {
   runId: string; query: RouteQuery;
   /** A name for the run until the service answers with its title. */
   name?: string;
@@ -31,17 +33,29 @@ export function RunStrip({ runId, query, name, onModel, showOpenRun = true }: {
   onModel?: (model: StripModel | null) => void;
   /** The run view is the run: its own strip has no link to it. */
   showOpenRun?: boolean;
+  /** Read the run, tell onModel, show nothing: the canvas's status line speaks while the variants are drawn. */
+  hidden?: boolean;
 }) {
   useCanvasStyles();
   const { detail } = useRunDetail(runId);
+  const tasks = useTaskContext().state.snapshot?.tasks;
+  const waitOf = useMemo(() => (taskId: string) => ((tasks ?? []).find(t => t.id === taskId) as { queue?: { detail?: string } | null } | undefined)?.queue?.detail, [tasks]);
   const run = detail?.run as { title?: string; status?: string; reason?: string; pausedReason?: string } | null | undefined;
   const model = useMemo(() => run && detail ? stripModel({
     steps: detail.steps as never, definition: detail.definition as never, questions: detail.questions as RunQuestionView[],
-    runStatus: String(run.status ?? "running"), ...(typeof run.reason === "string" ? { runReason: run.reason } : {}), paused: typeof run.pausedReason === "string" && run.pausedReason !== "",
-  }) : null, [detail, run]);
+    waitOf, runStatus: String(run.status ?? "running"), ...(typeof run.reason === "string" ? { runReason: run.reason } : {}), paused: typeof run.pausedReason === "string" && run.pausedReason !== "",
+  }) : null, [detail, run, waitOf]);
   useEffect(() => { onModel?.(model); }, [model]);
   useEffect(() => () => onModel?.(null), []);
   const title = run?.title || name || "Design run";
+  // The running step counts up once a second, so a step that sits still is visible as one.
+  const since = model?.now?.since;
+  const [clock, setClock] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    if (since === undefined) return;
+    const timer = setInterval(() => setClock(Date.now() / 1000), 1000);
+    return () => clearInterval(timer);
+  }, [since]);
   // A live region: the first reading is the page's own state, later ones are news.
   const [said, setSaid] = useState("");
   const first = useRef(true), last = useRef("");
@@ -52,6 +66,7 @@ export function RunStrip({ runId, query, name, onModel, showOpenRun = true }: {
     if (words !== last.current) { last.current = words; setSaid(words); }
   }, [model, title]);
   const href = withQuery(`#/runs/${encodeURIComponent(runId)}`, query);
+  if (hidden) return null;
   return <section className="cv-run" aria-label="Design run" data-run={runId}>
     <div className="cv-run__top">
       <span className="cv-label">Design run</span>
@@ -66,7 +81,7 @@ export function RunStrip({ runId, query, name, onModel, showOpenRun = true }: {
       <ol className="cv-run__steps" aria-label="Run steps">
         {model.chips.map(c => <li key={c.id} className={`cv-step cv-step--${c.state} cv-step--tone-${c.tone}${c.now ? " is-now" : ""}`} data-step={c.id} data-state={c.state} aria-current={c.now ? "step" : undefined}>
           <Glyph d={GLYPHS[c.glyph]} /><strong>{c.label}</strong>
-          <span className="cv-step__state">{c.word}{c.detail ? ` ${c.state === "answered" ? "" : "· "}${c.detail}` : ""}{c.now ? " · now" : ""}</span>
+          <span className="cv-step__state">{c.word}{c.detail ? ` ${c.state === "answered" ? "" : "· "}${c.detail}` : ""}{c.now ? (c.since !== undefined ? ` · ${elapsed(clock - c.since)} so far` : " · now") : ""}</span>
         </li>)}
       </ol>
       <p className="cv-run__line" data-run-line="">{model.sentence}</p>

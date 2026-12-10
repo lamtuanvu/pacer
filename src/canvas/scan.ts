@@ -10,6 +10,7 @@ import { CoreError } from "../core/errors";
 import { publish as publishOutbox } from "../link/publish";
 import type { Ctx } from "../types";
 import { readBoardFile, readIndexFile, resolveInProject, writeIndexFile } from "./files";
+import { assertNotExport } from "./export-info";
 import { readHandoff, type HandoffSummary } from "./handoff-state";
 import { attemptSummaries } from "./shots";
 import { readGate, verifySummaries, type Gate, type VerifySummary } from "./findings";
@@ -408,13 +409,16 @@ export function projectState(ctx: Ctx, projectId: string): ProjectState {
 /**
  * Writes `canvas.json` for an operation: checks `expectRev` and moves `rev` once,
  * records the new index hash with it, then writes the file, so the next scan sees
- * pacer's own write and does not move `rev` again. Throws `conflict` on a stale rev.
+ * pacer's own write and does not move `rev` again. Throws `conflict` on a stale rev, and
+ * `not_allowed` when the folder is a read-only Claude Design export.
  * `root`: the project folder's real path as the caller already checked it; defaults to
  * the stored root.
  */
 export function writeProjectIndex(ctx: Ctx, projectId: string, expectRev: number | undefined, index: CanvasIndex, root?: string, opts: { base?: boolean } = {}): ProjectRow {
   const project = getProject(ctx, projectId);
   if (!project) throw new CoreError("not_found", `unknown canvas project ${projectId}`);
+  // A Claude Design export is opened read-only: its canvas.json is never replaced.
+  assertNotExport(root ?? project.root);
   if (opts.base === false) {
     // Another view's canvas.json (an executor's own worktree): the project's index hash is base's.
     const bumped = bumpProject(ctx, projectId, expectRev);
