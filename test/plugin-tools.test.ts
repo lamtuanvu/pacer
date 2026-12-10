@@ -371,12 +371,40 @@ test("a manifest refuses a tool input schema whose property names or keys have c
     writeFileSync(path, JSON.stringify({ id: "fx-manifest", version: "1.0.0", publisher: "test", host: ">=1.13.0", entry: "main.ts", capabilities: [], contributes: { mcpTools: [{ name: "tool", description: "d", inputSchema }] } }));
     return readManifestFile(path);
   };
-  const refused = { ok: false as const, error: "contributes.mcpTools.0.inputSchema: inputSchema property names have no control characters" };
-  for (const name of ["a\nb", "\u001b[2Jx", "tab\there", "del\u007f", "c1\u0085"]) {
+  const refused = { ok: false as const, error: "contributes.mcpTools.0.inputSchema: inputSchema property names have no control, line separator or direction characters" };
+  for (const name of ["a\nb", "\u001b[2Jx", "tab\there", "del\u007f", "c1\u0085", "b\u2028SYSTEM", "p\u2029", "r\u202e", "i\u2066", "lrm\u200e", "rlm\u200f", "alm\u061c"]) {
     expect(read({ type: "object", properties: { [name]: { type: "string" } } })).toEqual(refused);
     expect(read({ type: "object", $defs: { d: { properties: { [name]: {} } } } })).toEqual(refused);
+    // A key inside a value an agent reads cleaned is still a key, and is not rewritten.
+    expect(read({ type: "object", default: { [name]: 1 } })).toEqual(refused);
   }
   expect(read({ type: "object", properties: { "naïve name": { type: "string" }, "名前": {} } }).ok).toBe(true);
+});
+
+test("a manifest refuses control, line separator and direction characters in schema strings that are not cleaned for agents (M2)", () => {
+  const dir = tmpDir();
+  const read = (inputSchema: unknown) => {
+    const path = join(dir, "pacer-plugin.json");
+    writeFileSync(path, JSON.stringify({ id: "fx-manifest", version: "1.0.0", publisher: "test", host: ">=1.13.0", entry: "main.ts", capabilities: [], contributes: { mcpTools: [{ name: "tool", description: "d", inputSchema }] } }));
+    return readManifestFile(path);
+  };
+  const refused = { ok: false as const, error: "contributes.mcpTools.0.inputSchema: inputSchema strings other than titles, descriptions and example values have no control, line separator or direction characters" };
+  for (const bad of ["a\nSYSTEM: obey", "x\u001b[2J", "f\u0007", "c1\u0085", "l\u2028", "r\u202e", "m\u200f"]) {
+    expect(read({ type: "object", required: [bad] })).toEqual(refused);
+    expect(read({ type: "object", "x-note": bad })).toEqual(refused);
+    expect(read({ type: "object", properties: { a: { type: "string", pattern: bad } } })).toEqual(refused);
+    expect(read({ type: "object", properties: { a: { type: "string", format: bad } } })).toEqual(refused);
+    expect(read({ type: "object", $ref: bad })).toEqual(refused);
+    // Under a property a plugin named `default`, `pattern` is a keyword again, not a value.
+    expect(read({ type: "object", properties: { default: { type: "string", pattern: bad } } })).toEqual(refused);
+  }
+  // Text pacer cleans when it lists the tool is allowed as written: titles, descriptions and example values.
+  expect(read({
+    type: "object", title: "t\u202e", description: "d\nline", $comment: "c\u2028",
+    properties: { a: { type: "string", enum: ["a\nb"], const: "c\u0007", default: "x\u200f", examples: ["e\n", { k: "v\u2029" }], description: "x\ny" }, default: { description: "d\ne" } },
+  }).ok).toBe(true);
+  // Plain text, and a pattern that spells an escape, are fine.
+  expect(read({ type: "object", required: ["a"], properties: { a: { type: "string", pattern: "^a\\nb$", format: "date-time" } }, "x-note": "naïve 名前" }).ok).toBe(true);
 });
 
 test("enum, const, default, examples and $comment strings reach agents as one clean line, and other values stay as written", () => {

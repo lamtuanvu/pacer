@@ -94,16 +94,37 @@ fn items<'a>(
 /// How deep objects and arrays nest in a tool's inputSchema, the root object being level 1 (TS `TOOL_SCHEMA_DEPTH_MAX`).
 const SCHEMA_DEPTH_MAX: usize = 100;
 
+/// Characters that break or reorder a line an agent reads: C0, DEL and C1 controls, the line and paragraph separators,
+/// and the direction marks, embeddings, overrides and isolates (TS `AGENT_UNSAFE` in tools-protocol.ts).
+fn agent_text_char(c: char) -> bool {
+    control_or_bidi(c) || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// Keywords whose values, at any depth, are example or literal data the host cleans when it lists a tool (TS `SCHEMA_VALUE_KEYS`).
+const SCHEMA_VALUE_KEYS: [&str; 5] = ["enum", "const", "default", "examples", "$comment"];
+/// Keywords whose object's keys are names a plugin chose, not keywords (TS `SCHEMA_NAME_MAPS`).
+const SCHEMA_NAME_MAPS: [&str; 5] = [
+    "properties",
+    "patternProperties",
+    "$defs",
+    "definitions",
+    "dependentSchemas",
+];
+/// Keyword strings the host cleans when it lists a tool (TS `SCHEMA_TEXT_KEYS`).
+const SCHEMA_TEXT_KEYS: [&str; 2] = ["title", "description"];
+
 /// What is wrong with a schema's shape, in one pass with its own stack (as TS `schemaShapeProblem`): nesting past
-/// `SCHEMA_DEPTH_MAX` first; otherwise a key (a property name, say) with a control character, which would reach
-/// agents as written; otherwise an `$async` key in any object, which makes Core's validator asynchronous.
+/// `SCHEMA_DEPTH_MAX` first; otherwise a key with an `agent_text_char`, as keys reach agents as written; otherwise
+/// such a character in a string the host does not clean at listing (anything but a title, a description or a value
+/// under `SCHEMA_VALUE_KEYS`); otherwise an `$async` key in any object, which makes Core's validator asynchronous.
 fn schema_shape_problem(schema: &Value) -> Option<String> {
-    let mut pending = vec![(schema, 1usize)];
+    // (node, depth, inside a value keyword, the node's keys are names)
+    let mut pending = vec![(schema, 1usize, false, false)];
     // The depth wins whatever the walk meets first, as in TypeScript: the other problems are noted and the walk goes on.
-    let mut has_async = false;
-    let mut has_control = false;
-    while let Some((value, depth)) = pending.pop() {
-        if !(value.is_object() || value.is_array()) {
+    let (mut has_async, mut bad_key, mut bad_text) = (false, false, false);
+    let unsafe_text = |text: &str| text.chars().any(agent_text_char);
+    while let Some((node, depth, value, names)) = pending.pop() {
+        if !(node.is_object() || node.is_array()) {
             continue;
         }
         if depth > SCHEMA_DEPTH_MAX {
@@ -111,19 +132,43 @@ fn schema_shape_problem(schema: &Value) -> Option<String> {
                 "inputSchema is nested at most {SCHEMA_DEPTH_MAX} levels deep"
             ));
         }
-        match value {
+        let entries: Vec<(Option<&str>, &Value)> = match node {
             Value::Object(map) => {
                 has_async |= map.contains_key("$async");
-                // `char::is_control` is C0, DEL and C1, the TS `CONTROL` class.
-                has_control |= map.keys().any(|key| key.chars().any(char::is_control));
-                pending.extend(map.values().map(|child| (child, depth + 1)));
+                map.iter().map(|(k, v)| (Some(k.as_str()), v)).collect()
             }
-            Value::Array(list) => pending.extend(list.iter().map(|child| (child, depth + 1))),
-            _ => {}
+            Value::Array(list) => list.iter().map(|v| (None, v)).collect(),
+            _ => Vec::new(),
+        };
+        for (key, item) in entries {
+            bad_key |= key.is_some_and(unsafe_text);
+            let keyword = !value && !names && key.is_some();
+            let in_value =
+                value || (keyword && key.is_some_and(|k| SCHEMA_VALUE_KEYS.contains(&k)));
+            match item {
+                Value::String(text) => {
+                    let cleaned =
+                        in_value || (keyword && key.is_some_and(|k| SCHEMA_TEXT_KEYS.contains(&k)));
+                    bad_text |= !cleaned && unsafe_text(text);
+                }
+                Value::Object(_) | Value::Array(_) => pending.push((
+                    item,
+                    depth + 1,
+                    in_value,
+                    keyword && key.is_some_and(|k| SCHEMA_NAME_MAPS.contains(&k)),
+                )),
+                _ => {}
+            }
         }
     }
-    if has_control {
-        return Some("inputSchema property names have no control characters".into());
+    if bad_key {
+        return Some(
+            "inputSchema property names have no control, line separator or direction characters"
+                .into(),
+        );
+    }
+    if bad_text {
+        return Some("inputSchema strings other than titles, descriptions and example values have no control, line separator or direction characters".into());
     }
     has_async.then(|| "inputSchema has no $async key".into())
 }

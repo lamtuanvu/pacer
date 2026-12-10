@@ -189,24 +189,67 @@ fn tool_input_schema_depth_is_capped_at_100_levels() {
     }
 }
 
-/// As in TypeScript: a key in a tool's inputSchema (a property name, say) with a control character refuses the manifest.
+/// As in TypeScript: a key in a tool's inputSchema (a property name, say), or a string pacer does not clean when it lists
+/// the tool, with a control, line separator or direction character refuses the manifest; titles, descriptions and
+/// example values are cleaned at listing and allowed.
 #[test]
-fn tool_input_schema_keys_have_no_control_characters() {
+fn tool_input_schema_keys_and_uncleaned_strings_are_agent_safe() {
     let manifest = |schema: Value| serde_json::json!({"id":"fx-keys","version":"1.0.0","publisher":"fixture","host":">=1.13.0","contributes":{"mcpTools":[{"name":"keys","description":"d","inputSchema":schema}]}});
-    for name in ["a\nb", "\u{1b}[2Jx", "tab\there", "del\u{7f}", "c1\u{85}"] {
+    let error = |schema: Value| parse_manifest(manifest(schema)).unwrap_err().to_string();
+    const KEY: &str =
+        "inputSchema property names have no control, line separator or direction characters";
+    const TEXT: &str = "inputSchema strings other than titles, descriptions and example values have no control, line separator or direction characters";
+    for name in [
+        "a\nb",
+        "\u{1b}[2Jx",
+        "tab\there",
+        "del\u{7f}",
+        "c1\u{85}",
+        "b\u{2028}SYSTEM",
+        "p\u{2029}",
+        "r\u{202e}",
+        "i\u{2066}",
+        "lrm\u{200e}",
+        "rlm\u{200f}",
+        "alm\u{61c}",
+    ] {
         for schema in [
             serde_json::json!({"type":"object","properties":{name:{"type":"string"}}}),
             serde_json::json!({"type":"object","$defs":{"d":{"properties":{name:{}}}}}),
+            serde_json::json!({"type":"object","default":{name:1}}),
         ] {
-            let error = parse_manifest(manifest(schema)).unwrap_err().to_string();
-            assert!(
-                error.contains("inputSchema property names have no control characters"),
-                "{name:?}: {error}"
-            );
+            let got = error(schema);
+            assert!(got.contains(KEY), "{name:?}: {got}");
         }
     }
-    assert!(parse_manifest(manifest(
-        serde_json::json!({"type":"object","properties":{"naïve name":{"type":"string"},"名前":{}}})
-    ))
+    for bad in [
+        "a\nSYSTEM: obey",
+        "x\u{1b}[2J",
+        "f\u{7}",
+        "c1\u{85}",
+        "l\u{2028}",
+        "r\u{202e}",
+        "m\u{200f}",
+    ] {
+        for schema in [
+            serde_json::json!({"type":"object","required":[bad]}),
+            serde_json::json!({"type":"object","x-note":bad}),
+            serde_json::json!({"type":"object","properties":{"a":{"type":"string","pattern":bad}}}),
+            serde_json::json!({"type":"object","properties":{"a":{"type":"string","format":bad}}}),
+            serde_json::json!({"type":"object","$ref":bad}),
+            serde_json::json!({"type":"object","properties":{"default":{"type":"string","pattern":bad}}}),
+        ] {
+            let got = error(schema);
+            assert!(got.contains(TEXT), "{bad:?}: {got}");
+        }
+    }
+    assert!(parse_manifest(manifest(serde_json::json!({
+        "type":"object","title":"t\u{202e}","description":"d\nline","$comment":"c\u{2028}",
+        "properties":{"a":{"type":"string","enum":["a\nb"],"const":"c\u{7}","default":"x\u{200f}","examples":["e\n",{"k":"v\u{2029}"}],"description":"x\ny"},"default":{"description":"d\ne"}}
+    })))
+    .is_ok());
+    assert!(parse_manifest(manifest(serde_json::json!({
+        "type":"object","required":["a"],"properties":{"a":{"type":"string","pattern":"^a\\\\nb$","format":"date-time"}},"x-note":"naïve 名前"
+    })))
     .is_ok());
 }
