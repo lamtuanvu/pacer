@@ -90,7 +90,13 @@ fn candidates(ctx: &Ctx, login_path: Option<&str>, agent: &str) -> Vec<PathBuf> 
 
 /// Runs `path args` with a 3 s limit and a minimal environment; `None` on a non-zero exit,
 /// a timeout or a spawn failure.
-fn run(path: &Path, args: &[&str], cwd: &Path, env: &HashMap<String, String>) -> Option<String> {
+fn run(
+    path: &Path,
+    args: &[&str],
+    cwd: &Path,
+    env: &HashMap<String, String>,
+    both: bool,
+) -> Option<String> {
     let mut child = Command::new(path)
         .args(args)
         .current_dir(cwd)
@@ -127,8 +133,8 @@ fn run(path: &Path, args: &[&str], cwd: &Path, env: &HashMap<String, String>) ->
     if !status.success() {
         return None;
     }
-    // `--version` banners may land on either stream; callers that need both read them joined.
-    Some(format!("{out}\n{err}"))
+    // `--version` banners may land on either stream; the other probes read stdout only.
+    Some(if both { format!("{out}\n{err}") } else { out })
 }
 
 fn banner_kind(banner: &str) -> Option<&'static str> {
@@ -154,12 +160,12 @@ fn grok_identity(path: &Path, cwd: &Path, env: &HashMap<String, String>) -> Iden
         reason: Some(text.into()),
         ..Identity::default()
     };
-    let Some(help) = run(path, &["--help"], cwd, env) else {
+    let Some(help) = run(path, &["--help"], cwd, env, false) else {
         return reason(AUTH, None);
     };
     let whoami = Regex::new(r"(?m)^\s+whoami(?:\s{2,}|$)").ok();
     if whoami.is_some_and(|re| re.is_match(&help)) {
-        let status = run(path, &["whoami", "--format", "json"], cwd, env)
+        let status = run(path, &["whoami", "--format", "json"], cwd, env, false)
             .and_then(|text| serde_json::from_str::<Value>(text.trim()).ok());
         if let Some(status) = status {
             let authenticated = status.get("isAuthenticated").and_then(Value::as_bool);
@@ -181,7 +187,7 @@ fn grok_identity(path: &Path, cwd: &Path, env: &HashMap<String, String>) -> Iden
         && Regex::new(r"(?m)^\s+agent\s{2,}")
             .ok()
             .is_some_and(|re| re.is_match(&help))
-        && run(path, &["models"], cwd, env)
+        && run(path, &["models"], cwd, env, false)
             .is_some_and(|out| out.lines().any(|l| l == "You are not authenticated."))
     {
         return reason(SIGNED_OUT, Some(false));
@@ -319,6 +325,7 @@ fn identity_of(
                 env.get("PATH").cloned().unwrap_or_default(),
             ),
         ]),
+        true,
     )
     .map(|text| banner_kind(&text));
     let mut result = match kind {

@@ -85,9 +85,24 @@ fn parse_ts(raw: Option<&Value>) -> Option<f64> {
             {
                 return Some(secs(v));
             }
-            DateTime::parse_from_rfc3339(text)
+            // Like `Date.parse`: RFC 3339, a date-time without a zone (read as UTC here), or a
+            // bare date (UTC).
+            if let Ok(d) = DateTime::parse_from_rfc3339(text) {
+                return Some(d.timestamp_millis() as f64 / 1000.0);
+            }
+            for format in [
+                "%Y-%m-%dT%H:%M:%S%.f",
+                "%Y-%m-%d %H:%M:%S%.f",
+                "%Y-%m-%dT%H:%M",
+            ] {
+                if let Ok(d) = chrono::NaiveDateTime::parse_from_str(text, format) {
+                    return Some(d.and_utc().timestamp_millis() as f64 / 1000.0);
+                }
+            }
+            chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
                 .ok()
-                .map(|d| d.timestamp_millis() as f64 / 1000.0)
+                .and_then(|d| d.and_hms_opt(0, 0, 0))
+                .map(|d| d.and_utc().timestamp() as f64)
         }
         _ => None,
     }
@@ -328,15 +343,21 @@ fn last_observation(path: &Path, now: f64) -> std::io::Result<Option<Observation
     let mut file = std::fs::File::open(path)?;
     let size = file.metadata()?.len();
     let start = size.saturating_sub(TAIL_BYTES);
-    file.seek(SeekFrom::Start(start))?;
+    // One byte before the tail tells whether it starts on a line boundary.
+    let from = start.saturating_sub(1);
+    file.seek(SeekFrom::Start(from))?;
     let mut bytes = Vec::new();
-    file.take(TAIL_BYTES).read_to_end(&mut bytes)?;
+    file.take(TAIL_BYTES + 1).read_to_end(&mut bytes)?;
+    let at_boundary = start == 0 || bytes.first() == Some(&b'\n');
+    if start > 0 && !bytes.is_empty() {
+        bytes.remove(0);
+    }
     let mut found: Option<Observation> = None;
     let mut lines = bytes.split(|b| *b == b'\n').collect::<Vec<_>>();
     lines.pop(); // after the last newline: unterminated or empty
     for (index, line) in lines.into_iter().enumerate() {
-        if index == 0 && start > 0 {
-            continue; // the tail begins mid-record
+        if index == 0 && !at_boundary {
+            continue;
         }
         let Ok(text) = std::str::from_utf8(line) else {
             continue;
@@ -552,6 +573,16 @@ impl ExtensionCalls for BuiltinCalls {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn timestamps_parse_like_js_date_parse() {
+        let ts = |text: &str| parse_ts(Some(&Value::String(text.into()))).unwrap();
+        assert_eq!(ts("2026-01-01T00:00:00Z"), 1_767_225_600.0);
+        assert_eq!(ts("2026-01-01"), 1_767_225_600.0);
+        assert_eq!(ts("2026-01-01T00:00:00"), 1_767_225_600.0);
+        assert_eq!(ts("2026-01-01T00:00:00.500Z"), 1_767_225_600.5);
+        assert!(parse_ts(Some(&Value::String("soon".into()))).is_none());
+    }
 
     fn codex_dir(lines: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();

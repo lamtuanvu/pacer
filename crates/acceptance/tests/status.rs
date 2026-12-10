@@ -195,3 +195,16 @@ fn b1_limits_check_right_after_a_cold_start_has_no_link_error() {
     let checked = result(&sb, &service, "limits.check", json!({}));
     assert!(!checked.to_string().contains("not ready"), "{checked}");
 }
+
+/// A standby serve (a second one on the same home, which runs no loops) answers real status
+/// rather than "status is warming up".
+#[test]
+fn s9_a_standby_serve_answers_real_status() {
+    let sb = setup();
+    rollout(&sb, 50.0);
+    let first = sb.serve();
+    let standby = sb.serve();
+    assert_ne!(first.port, standby.port);
+    let status = result(&sb, &standby, "routing.status", json!({}));
+    assert_eq!(provider(&status, "codex")["installed"], true, "{status}");
+}
