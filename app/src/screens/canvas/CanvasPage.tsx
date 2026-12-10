@@ -423,7 +423,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   }, [stageShown]);
 
   const showComments = () => { setTab("comments"); if (side && frame?.details && !frame.details.open) frame.details.toggle(); };
-  const comments = useComments({ store, app, boards: laidOut, view: pan.view, stageRef, select, showPanel: showComments, panBy: (dx, dy) => pan.setView(v => panBy(v, dx, dy)), enabled: commentable && !!state });
+  const comments = useComments({ store, app, boards: laidOut, view: pan.view, stageRef, select, showPanel: showComments, panBy: (dx, dy) => pan.setView(v => panBy(v, dx, dy)), enabled: commentable && !!state, stepsOver: runModel?.stepsOver ?? [] });
   // Escape leaves comment mode wherever focus is on the page (a toolbar button, the panel), not only on the stage; a field or
   // dialog that uses Escape itself (the composer, a menu) handles it first.
   useEffect(() => {

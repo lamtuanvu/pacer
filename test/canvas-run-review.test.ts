@@ -354,3 +354,67 @@ test("P3-R33: variants are code steps, so they wait unmerged for the person (the
   const def = parseWorkflow(design(["a", "b"])).def!;
   expect((def.steps.variants as { each: { code?: boolean } }).each.code).toBeUndefined();
 });
+
+/** The design workflow's order: the critique reports before the person's review, and a revise returns to the review. */
+const critiqued = `id: t/design-run
+version: 1
+steps:
+  system: { type: agent, kind: docs, prompt: "project", result: { required: [project] } }
+  variants:
+    type: fanout
+    branches: [a]
+    each: { type: agent, kind: feature, prompt: "variant {{branch}}", result: { required: [boards] } }
+    join: settled
+  critique: { type: agent, role: reviewer, kind: research, code: false, prompt: "critique" }
+  review:
+    type: human
+    decision: must
+    question: { text: "Approve these designs, or ask for a revise?", kind: approve_revise, link: { canvas: "{{steps.system.result.project}}" } }
+  revise: { type: agent, kind: feature, prompt: "revise", result: { required: [boards] } }
+  done: { type: end }
+edges:
+  - [system, variants]
+  - [variants, critique]
+  - [critique, review]
+  - [review, done, "result.answer == 'approve'"]
+  - [review, revise, "result.answer == 'revise'", { max_loops: 3 }]
+  - [revise, review, { max_loops: 3 }]
+`;
+
+test("the person's comments at the review reach the revision: drafts are sent when they answer revise, never to the finished critique", async () => {
+  const w = await atReview({ source: critiqued, branches: ["a"] });
+  updateTask(w.ctx, w.taskOf.a!, t => { t.review = { accepted: true, kind: null, note: null, at: w.ctx.now }; });
+  const critique = stepsOfRun(w.ctx, w.runId).find(s => s.stepId === "critique")!;
+  // The critique's worktree holds the chosen board: the canvas shows it there, and the person comments on it.
+  const view = taskView(critique.taskId!);
+  upsertView(w.ctx, { projectId: w.projectId, view, root: join(w.ctx.home, "wt", critique.taskId!, "design/site"), taskId: critique.taskId!, state: "ok" });
+  saveViewIndex(w.ctx, w.projectId, view, { v: 1, name: "Site", boards: [{ id: "home-a", file: "home-a.html", title: "Home a", x: 0, y: 0, w: 100, h: 100, status: "ready" }] });
+  recordStepResult(w.ctx, critique.taskId!, { scores: {} });
+  updateTask(w.ctx, critique.taskId!, t => { t.state = "done"; });
+  await onTaskSettled(w.ctx, critique.taskId!, undefined, w.deps);
+  const q = listQuestions(w.ctx, w.runId, "open")[0]!;
+  expect(q.stepId).toBe("review");
+  // One comment the person sends while the review is open: it waits for the revision, the finished critique never gets it.
+  const sent = addThread(w.ctx, w.projectId, anchor("home-a", view), "Tighter heading", "human").id;
+  const deps = fakes();
+  const [batch] = await sendThreads(w.ctx, w.projectId, [sent], deps);
+  expect([batch!.path, batch!.error]).toEqual(["queued", NO_REVISION_YET]);
+  expect(deps.calls.message).toEqual([]);
+  // One the person leaves as a draft, then answers revise in the run; another on the run's own view (its worktree, no task's).
+  const draft = addThread(w.ctx, w.projectId, anchor("home-a", view), "Card is too wide", "human").id;
+  const onRun = addThread(w.ctx, w.projectId, anchor("home-a", `checkout:run-${w.runId}`), "Less shadow", "human").id;
+  await answerQuestion(w.ctx, { id: q.id, answer: "revise", note: "See my comments", expectRev: q.rev }, { spawnRunner: () => 1, engineDeps: w.deps });
+  const revise = stepsOfRun(w.ctx, w.runId).find(s => s.stepId === "revise" && s.status === "running")!;
+  await settle(() => listThreads(w.ctx, w.projectId).every(t => t.delivery !== "draft"));
+  expect(listThreads(w.ctx, w.projectId).filter(t => t.delivery === "draft")).toEqual([]);
+  await deliveryTick(w.ctx, deps);
+  const to = deps.calls.message.map(m => m.to);
+  expect(to.length).toBeGreaterThan(0);
+  expect(new Set(to)).toEqual(new Set([`task:${revise.taskId}`]));
+  const body = deps.calls.message.map(m => m.body).join("\n");
+  expect(body).toContain(sent);
+  expect(body).toContain(draft);
+  expect(body).toContain(onRun);
+  for (const id of [sent, draft, onRun]) expect(listThreads(w.ctx, w.projectId).find(t => t.id === id)).toMatchObject({ state: "open", delivery: "delivered", sentTo: `task:${revise.taskId}` });
+  expect(canvasDatabase(w.ctx).query("SELECT 1 FROM canvas_batches WHERE target = ?").get(`task:${critique.taskId}`)).toBeNull();
+});

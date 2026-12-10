@@ -20,9 +20,9 @@ import { ATTACH_STALE_S, attach, attachmentOf, detach, heldByTask, isWaiting, ty
 import { HANDED } from "./attention";
 import { listThreads, markReceived, newBatchId, setDelivery, taken, type Thread } from "./comments";
 import { canvasDatabase, getProject, type ProjectRow } from "./store";
-import { authorTaskOf, reviewIsOpen, runBranchOf, successorTaskOf } from "./run-link";
+import { authorTaskOf, finishedStepTask, reviewIsOpen, runBranchOf, successorTaskOf } from "./run-link";
 import { line } from "./text";
-import { taskView } from "./views";
+import { runOfView, taskView } from "./views";
 
 export type DeliveryPath = "lane" | "resume" | "session" | "queued" | "new_task";
 /** `target` is the participant the batch went to (or waits for); `error` says why it is still queued. */
@@ -328,9 +328,10 @@ function chooseRoute(ctx: Ctx, projectId: string, view: string, deps: DeliverDep
   // A comment on an incoming board goes to the task that wrote it, attached or not.
   let named = a ? a.taskId : view.startsWith("task:") ? view.slice("task:".length) : null;
   if (named) {
-    // A run's task that was accepted and closed no longer takes comments: the revision the run started after the review does, once it exists.
+    // A run's task that was accepted and closed, or whose step is over (a critique that reported), no longer takes comments: the revision the run
+    // started after the review does, once it exists.
     const author = continuation(ctx, named);
-    if (taskGone(readTask(ctx, author))) {
+    if (taskGone(readTask(ctx, author)) || finishedStepTask(ctx, author)) {
       const next = successorTaskOf(ctx, projectId, author);
       if (next && "waiting" in next) return { path: "queued", to: `task:${author}`, error: next.waiting };
       if (next) named = next.taskId;
@@ -339,7 +340,7 @@ function chooseRoute(ctx: Ctx, projectId: string, view: string, deps: DeliverDep
     const waiting = heldByTask(ctx, projectId, taskId).some(x => isWaiting(x, ctx.now));
     if (a?.taskId !== taskId && (taskId !== named || waiting)) holdFor(ctx, projectId, view, taskId, a);
     const task = readTask(ctx, taskId), to = `task:${taskId}`;
-    if (!task || taskGone(task)) return { path: "gone", to };
+    if (!task || taskGone(task) || finishedStepTask(ctx, taskId)) return { path: "gone", to };
     // A message would start a turn, which drops the question.
     if (awaitsAnswer(task)) return { path: "queued", to, error: "The task is waiting for an answer to its question." };
     // Its wait call takes them (takeComments); text typed into its terminal would wait until the call ends.
@@ -532,10 +533,11 @@ export async function sendThreads(ctx: Ctx, projectId: string, threadIds: string
   const threads = threadsById(ctx, projectId, threadIds);
   const missing = threadIds.find(id => !threads.some(t => t.id === id));
   if (missing) throw new CoreError("not_found", `unknown comment thread ${missing}`);
-  // While a run waits for the person's review of this project, each comment goes to the task that wrote its board.
+  // While a run waits for the person's review of this project, each comment goes to the task that wrote its board. So does one on a run's own
+  // view (its worktree, which no task owns): that task's successor, the run's revision, takes it once the author's work is merged.
   const review = reviewIsOpen(ctx, projectId);
   const viewOf = (t: Thread): string => {
-    if (!review || t.anchor.view.startsWith("task:")) return t.anchor.view;
+    if (t.anchor.view.startsWith("task:") || !review && runOfView(t.anchor.view) === null) return t.anchor.view;
     const author = authorTaskOf(ctx, projectId, t.anchor.board);
     return author ? taskView(author) : t.anchor.view;
   };

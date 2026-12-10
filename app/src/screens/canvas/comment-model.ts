@@ -69,18 +69,23 @@ const holderGone = (a: SeenAttachment): boolean => a.kind === "task" && !!a.hold
 /** The agent that gets a view's comments, if any. */
 export const listener = (attachments: SeenAttachment[], view: string): SeenAttachment | null => attachments.find(a => a.view === view && !holderGone(a)) ?? null;
 /** Comments on this view reach someone: an attached agent, or the task whose view it is. */
-export const reachesAgent = (attachments: SeenAttachment[], view: string): boolean => view.startsWith("task:") || !!listener(attachments, view);
+/** A design run's own view (`checkout:run-<run id>`): its boards are the work the person accepted, and the run's revision takes comments on them. */
+const runView = (view: string): boolean => /^checkout:run-run_[a-z2-7]{10}$/.test(view);
+export const reachesAgent = (attachments: SeenAttachment[], view: string): boolean => view.startsWith("task:") || runView(view) || !!listener(attachments, view);
 
 /** Sessions pacer's hooks reach at their next turn; any other session gets comments only while it waits. */
 const HOOKED = /^external:(claude-code|codex):./;
 /** A session does not say when it ends; a task's state is known. */
 const silent = (a: SeenAttachment, nowMs: number): boolean => a.kind === "session" && nowMs - a.lastSeenAt * 1000 >= WAITING_MS;
 export interface AgentStatus { tone: "waiting" | "idle" | "none"; title: string; detail: string; agent: string | null }
-export function agentStatus(attachments: SeenAttachment[], view: string, nowMs: number, authorOf: (task: string) => string | undefined): AgentStatus {
+export function agentStatus(attachments: SeenAttachment[], view: string, nowMs: number, authorOf: (task: string) => string | undefined, stepOver: (task: string) => boolean = () => false): AgentStatus {
   const a = listener(attachments, view), task = view.startsWith("task:") ? `task:${view.slice(5)}` : null;
+  if (!a && runView(view)) return { tone: "idle", title: "The run's chosen boards", detail: "Comments you send go to the run's revision, which starts when you ask for a revise.", agent: null };
   if (!a && !task) return { tone: "none", title: "No agent is listening", detail: "Send to an agent starts a task with your comments.", agent: null };
   const who = a?.participant ?? task!, name = agentName(who, authorOf), agent = agentOf(who, authorOf);
   if (a && isWaiting(a, nowMs)) return { tone: "waiting", title: `${name} is waiting for comments`, detail: "A comment you send arrives straight away.", agent };
+  // A design run's step that is over (a critique that reported) takes no comments: the service sends them to the run's revision (src/canvas/deliver.ts).
+  if (!a && stepOver(view.slice(5))) return { tone: "idle", title: `${name} made this board`, detail: "Its step is over. Comments you send go to the run's revision, which starts when you ask for a revise.", agent };
   if (!a) return { tone: "idle", title: `${name} made this board`, detail: "Comments you send go to its task.", agent };
   const turn = a.kind === "task" || HOOKED.test(a.participant);
   if (silent(a, nowMs)) return { tone: "idle", title: `${name} is not waiting`, detail: `No word from it lately. ${turn ? "It reads comments at its next turn, if it has one." : "It gets comments if it waits for them again."}`, agent };

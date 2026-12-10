@@ -18,6 +18,8 @@ export interface StripModel {
   sentence: string;
   status: { label: string; tone: ChipTone };
   failedBranches: { branch: string; taskId?: string }[];
+  /** While the run goes on: the tasks of its steps that are over (not fan-out branches), which take no more comments. */
+  stepsOver: string[];
 }
 
 interface Row { stepId: string; attempt: number; branch?: string; taskId?: string; status: string; result?: unknown; error?: string; startedAt: number; trigger?: string }
@@ -156,7 +158,12 @@ export function stripModel(input: StripInput): StripModel {
   const status: StripModel["status"] = input.paused ? { label: "Paused", tone: "neutral" } : input.runStatus === "done" ? { label: "Done", tone: "good" }
     : input.runStatus === "stopped" ? { label: "Stopped", tone: "neutral" }
     : stuck || input.runStatus === "failed" ? { label: "Needs you", tone: "bad" } : hasNeed ? { label: "Needs you", tone: "warn" } : { label: "Running", tone: chips.some(c => c.tone === "bad") ? "warn" : "info" };
-  return { chips, now, status, failedBranches, sentence: sentence({ chips, now, index, total, input, failedBranches, survivors, chosen, status }) };
+  const stepsOver = terminal ? [] : ids.flatMap(id => {
+    const rows = input.steps.filter(r => r.stepId === id && r.branch === undefined && r.taskId);
+    const row = rows.length ? rows.reduce((a, b) => b.attempt >= a.attempt ? b : a) : null;
+    return row && row.status === "done" ? [row.taskId!] : [];
+  });
+  return { chips, now, status, failedBranches, stepsOver, sentence: sentence({ chips, now, index, total, input, failedBranches, survivors, chosen, status }) };
 }
 
 /** A run's failure reason in a sentence: the engine's `cannot publish: ` prefix dropped, a capital and a full stop added. */

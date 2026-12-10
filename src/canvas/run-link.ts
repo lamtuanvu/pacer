@@ -210,6 +210,23 @@ export function addRevisionNote(ctx: Ctx, projectId: string, note: string, answe
   return addThread(ctx, projectId, { board, view, file, boardX: 0, boardY: 0 }, text, "human");
 }
 
+/**
+ * A read-only step task of a live run whose step is over: a critique that reported. Its worktree can still be a view of the run's boards, but it
+ * changes no board and takes no more comments: the person's comments on them are for the run's revision (successorTaskOf). A variant the person
+ * accepted or set aside is a closed task already.
+ */
+export function finishedStepTask(ctx: Ctx, taskId: string): boolean {
+  if (!workflowSchemaPresent(ctx)) return false;
+  const step = stepByTaskLineage(ctx, taskId);
+  const run = step ? getRun(ctx, step.runId) : null;
+  if (!step || !isLive(run)) return false;
+  const task = readTask(ctx, taskId);
+  if (task && ["queued", "running", "needs_input"].includes(task.state)) return false;
+  const def = (getDefinition(ctx, `${run.workflow}@${run.version}`) ?? getDefinition(ctx, run.workflow))?.steps[step.stepId];
+  const readsOnly = def?.type === "agent" && !isCodeStep(def);
+  return readsOnly && ["done", "failed", "stopped"].includes(step.status);
+}
+
 export type Successor = { taskId: string } | { waiting: string };
 export const NO_REVISION_YET = "The run has not started its revision yet.";
 

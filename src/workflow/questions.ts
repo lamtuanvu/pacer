@@ -21,6 +21,7 @@ import type { GenerateStep, HumanStep } from "./schema";
 import { resolveTemplateText } from "./template";
 import { addRevisionNote, soleAuthorOf } from "../canvas/run-link";
 import { canvasInUse } from "../canvas/store";
+import { listThreads } from "../canvas/comments";
 import { deliverDeps, sendThreads } from "../canvas/deliver";
 import type { EngineDeps } from "./engine";
 import {
@@ -438,7 +439,9 @@ export function raiseMissingApprovalQuestions(ctx: Ctx): number {
 /** A revise answer with a note, on a question linked to a canvas project: the note becomes a project thread when the person left no comment, so the revising agent
  *  reads one place. The note is also in the step result, so a failure here (project closed, folder gone) loses nothing. */
 function noteRevisionOnCanvas(ctx: Ctx, q: QuestionRow, answer: string, note: string | undefined, answeredBy: string, spawn?: SpawnRunner): void {
-  if (!q.link || answer !== "revise" || !note?.trim() || !canvasInUse(ctx)) return;
+  if (!q.link || answer !== "revise" || !canvasInUse(ctx)) return;
+  sendDraftsForRevision(ctx, q, answeredBy, spawn);
+  if (!note?.trim()) return;
   try {
     const thread = addRevisionNote(ctx, q.link.canvas, note.trim(), answeredBy);
     // A note anchored in one author's own view goes to that task now, as the person's comment, through the ordinary comment delivery. With several
@@ -450,6 +453,21 @@ function noteRevisionOnCanvas(ctx: Ctx, q: QuestionRow, answer: string, note: st
     }
   } catch (error) {
     console.warn(`pacer: question ${q.id}: the revise note could not be added to canvas ${q.link.canvas}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** The person answered revise: the comments they wrote on the boards and did not send yet are the request. They go to the run's revision
+ *  through the ordinary delivery, which holds them until the revision step's task exists. The orchestrator's answer sends nothing of the person's. */
+function sendDraftsForRevision(ctx: Ctx, q: QuestionRow, answeredBy: string, spawn?: SpawnRunner): void {
+  if (answeredBy !== "person" || !q.link) return;
+  try {
+    const drafts = listThreads(ctx, q.link.canvas, { delivery: "draft" }).filter(t => t.state !== "resolved" && t.comments.some(c => c.author === "human"));
+    if (!drafts.length) return;
+    void sendThreads(ctx, q.link.canvas, drafts.map(t => t.id), deliverDeps({ caller: "human", startTasks: true, ...(spawn ? { spawnRunner: spawn } : {}) })).catch(error => {
+      console.warn(`pacer: question ${q.id}: the comments were not sent to the revision: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  } catch (error) {
+    console.warn(`pacer: question ${q.id}: the comments on canvas ${q.link.canvas} could not be sent: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
