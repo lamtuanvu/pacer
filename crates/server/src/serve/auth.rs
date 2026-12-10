@@ -62,7 +62,14 @@ pub fn ensure_token(ctx: &Ctx) -> io::Result<String> {
     lock.lock()?;
     let path = ctx.pacer_home.join("token");
     match fs::read_to_string(&path) {
-        Ok(token) if !js_trim(&token).is_empty() => return Ok(js_trim(&token).to_owned()),
+        Ok(token) if !js_trim(&token).is_empty() => {
+            // SEC-7: a token file left with another mode (an older release, a restore from backup)
+            // is repaired here, so a client that refuses an unsafe file works after a restart.
+            if fs::metadata(&path)?.permissions().mode() & 0o7777 != 0o600 {
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+            }
+            return Ok(js_trim(&token).to_owned());
+        }
         Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
@@ -265,6 +272,22 @@ mod tests {
     use super::*;
     use axum::http::{Method, Request};
     use std::collections::HashMap;
+
+    #[test]
+    fn ensure_token_repairs_the_mode_of_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("ph");
+        std::fs::create_dir_all(&home).unwrap();
+        let path = home.join("token");
+        std::fs::write(&path, "abc\n").unwrap();
+        std::fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let ctx = Ctx::with(dir.path().to_owned(), home, HashMap::new(), 0.0);
+        assert_eq!(ensure_token(&ctx).unwrap(), "abc");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
+            0o600
+        );
+    }
 
     const PORT: u16 = 4317;
     const SERVICE_TOKEN: &str = "service-token";

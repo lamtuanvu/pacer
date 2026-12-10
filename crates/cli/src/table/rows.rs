@@ -1,0 +1,251 @@
+//! Every verb form of `pacer`. Rows for verbs that still run in `pacer-core` are `Core` rows with a
+//! text syntax; they carry the role set and the exit codes today's verbs have, so help and the
+//! role gate cover them from the start. A row moves to `Native` when its piece ports the verb.
+use super::{ErrMap, Group, Op, Verb, exit};
+use crate::{
+    roles::{RoleSet as R, is_structured_ask},
+    table::HookKind,
+    verbs,
+};
+
+const P: R = R::PERSON;
+const W: R = R::WORK;
+const S: R = R::STEP_WORKER;
+const PA: R = R::PARTICIPANT;
+const RUN: R = R::RUN_GRANT;
+const A: R = R::ASSISTANT;
+const E: R = R::EXECUTOR_STRICT;
+
+use Group::{Accounts, CoreLoop, Install, Meta, Sessions, Workflow};
+
+const STATUS_JSON: &str =
+    "status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.";
+const LINE_JSON: &str = "status --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.";
+const ROUTE_JSON: &str = "route: kind, ranked, excluded.";
+const DELEGATE_JSON: &str = "delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).";
+const TASK_JSON: &str = "tasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.";
+
+pub static VERBS: &[Verb] = &[
+    // Core loop.
+    Verb::new(&["status"], CoreLoop, "budget status (default: text report)", P)
+        .text("[--line | --json | --hook <planner>]")
+        .hook(HookKind::UserPlanner)
+        .json_fields(&[STATUS_JSON, LINE_JSON]),
+    Verb::new(&["pause"], CoreLoop, "pause delegation", P)
+        .args(verbs::delegation::PAUSE_ARGS)
+        .op(Op::Call("delegation.pause"))
+        .native(verbs::delegation::pause),
+    Verb::new(&["resume"], CoreLoop, "resume delegation", P)
+        .op(Op::Call("delegation.resume"))
+        .native(verbs::delegation::resume),
+    Verb::new(&["route"], CoreLoop, "executors pacer would use, in order (default repo: current directory)", P)
+        .text("[kind] [--repo <path-or-key>] [--difficulty <d>] [--json] | --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]")
+        .json_fields(&[ROUTE_JSON]),
+    Verb::new(&["project"], CoreLoop, "repository executor policy", P)
+        .text("strategy list | show | set | remove (--repo, --executors, --json)"),
+    Verb::new(&["delegate"], CoreLoop, "create and route a task", P)
+        .text("[--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>] [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force] [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>] [--interactive] [--group <name>]")
+        .json_fields(&[DELEGATE_JSON]),
+    Verb::new(&["wait"], CoreLoop, "wait for a task to settle (default 600, max 3000); exit 2 on timeout", P)
+        .text("<task-id> [--timeout <seconds>] [--json]"),
+    Verb::new(&["review"], CoreLoop, "record a review", P.or(W).or(RUN))
+        .text("<task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json]"),
+    Verb::new(&["task", "request-review"], CoreLoop, "request a human decision", P)
+        .text("<task-id> --note <text> [--expect-rev <n>] [--json]"),
+    Verb::new(&["dismiss"], CoreLoop, "hide settled tasks", P).text("<task-id...>"),
+    Verb::new(&["tasks", "prune"], CoreLoop, "archive old settled tasks", P).text("[--dry-run] [--json]"),
+    Verb::new(&["tasks", "restore"], CoreLoop, "restore archived artifacts", P).text("<task-id> [--json]"),
+    Verb::new(&["tasks"], CoreLoop, "recent tasks; --include-run-steps adds workflow step tasks", P)
+        .text("[<task-id>] [--all] [--json] [--include-run-steps]")
+        .json_fields(&[TASK_JSON]),
+    Verb::new(&["stop"], CoreLoop, "stop a running task", P.or(RUN))
+        .text("<task-id> [--json]")
+        .exit(&[exit("conflict", 1)]),
+    Verb::new(&["answer"], CoreLoop, "answer a question; resumes the session or retries", P.or(RUN))
+        .text("<task|question> \"<text>\" [--note <text>] [--expect-rev <n>] [--json] [--]"),
+    Verb::new(&["send"], CoreLoop, "deliver a message into a running interactive lane's live terminal", P)
+        .text("<task> \"<message>\" [--force] [--json]"),
+    Verb::new(&["retry"], CoreLoop, "re-delegate a task's stored brief", P).text("<task-id> [--executor <id>] [--json]"),
+    Verb::new(&["clean"], CoreLoop, "remove worktrees of reviewed or dismissed tasks (branches stay)", P)
+        .text("[--dry-run] [--force] [--json]"),
+    Verb::new(&["report"], CoreLoop, "report a delegated task's outcome", P)
+        .text("--task <task-id> --outcome done|failed|needs-input|running --summary <text>"),
+    Verb::new(&["report-limit"], CoreLoop, "record an executor limit", P).text("<provider> [--until <unix-seconds>]"),
+    Verb::new(&["limits"], CoreLoop, "inspect or refresh account usage", P)
+        .text("check [--json] | refresh [account] [--json]")
+        .exit(&[exit("refresh failed", 1)]),
+    Verb::new(&["use"], CoreLoop, "switch strategy (\"default\" is strategy.yaml)", P).text("<strategy>"),
+    Verb::new(&["strategy"], CoreLoop, "inspect, draft and build strategies", P)
+        .text("list|show|preview|save|use|rm|build"),
+    Verb::new(&["config"], CoreLoop, "read and change settings", P).text("get [key] [--json] | set <key> <value> | migrate"),
+    Verb::new(&["dispatch"], CoreLoop, "select models and manage scoped work", P.or(W))
+        .text("preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]"),
+    Verb::new(&["attachment"], CoreLoop, "draft attachments", P)
+        .text("list|upload|remove|download --draft <id> [--file <path>] [--id <id>] [--out <path>] [--json]"),
+    Verb::new(&["ask"], CoreLoop, "ask the assistant (executors: record one question and stop the task)", P.or(RUN).or(S))
+        .text("\"<question>\" [--scope dispatch|task:<id>|repo:<path>] [--json] | --type <kind> [--option ...] [--recommend] [--blocks] [--artifact] [--step] [--attempt] \"<text>\"")
+        .form(is_structured_ask)
+        .exit(&[exit("assistant no answer", 1)]),
+    Verb::new(&["dashboard"], CoreLoop, "live interactive terminal dashboard", P)
+        .text("[--plain] [--once [--screen home|review|sessions|settings] [--width N]]"),
+    Verb::new(&["bench"], CoreLoop, "benchmark classifier adapters", P)
+        .text("[--decision d] [--adapters rules,ollama,jev] [--since 30d] [--limit n] [--json]"),
+    // Accounts and plugins.
+    Verb::new(&["account"], Accounts, "accounts", P)
+        .text("list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]"),
+    Verb::new(&["runner"], Accounts, "runners", P).text("list [--json] | add <agent#account> [--model <m>] | rm <agent#account>"),
+    Verb::new(&["executor"], Accounts, "executor settings, models and blocks", P)
+        .text("set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>] | models <id> [--default <m>] [--allow <m>:<tier>] [--remove <m>] | block <id> [--for <duration>] [--reason <text>] | unblock <id> | list"),
+    Verb::new(&["plugin", "run"], Accounts, "run a plugin worker", P).text("<id>").hidden(),
+    Verb::new(&["plugin"], Accounts, "manage plugins", P)
+        .text("list|enable|disable|remove|doctor | settings get|set | ui list | tools [id on|off]")
+        .exit(&[exit("not ok", 1), exit("consent declined", 1)]),
+    Verb::new(&["x"], Accounts, "run a plugin's command; its arguments are passed as typed", P.or(W))
+        .text("<plugin> <command> [args...]")
+        .exit(&[exit("plugin command", 1)]),
+    Verb::new(&["orca"], Accounts, "Orca runtime, bound run and live pacer workers", P).text("status [--json]"),
+    // Install and service.
+    Verb::new(&["install"], Install, "wire pacer into claude-code, codex, cursor or opencode", P)
+        .text("<planner> [--mcp|--no-mcp]"),
+    Verb::new(&["uninstall"], Install, "undo pacer install (restores backups); --all removes everything", P)
+        .text("<planner> | --all [--yes] [--binary]"),
+    Verb::new(&["init"], Install, "set up strategy, service, agents and Orca live panel", P)
+        .text("[--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]")
+        .exit(&[exit("failure during the run", 1)]),
+    Verb::new(&["setup"], Install, "connect detected agent CLIs", P)
+        .text("[--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]")
+        .exit(&[exit("failure during the run", 1)]),
+    Verb::new(&["doctor"], Install, "check strategy, CLIs, usage and installed integrations", P)
+        .text("[--json]")
+        .exit(&[exit("check failed", 1)]),
+    Verb::new(&["integrations"], Install, "refresh previously connected agent integrations", P)
+        .text("refresh [--json]")
+        .exit(&[exit("conflict", 1)]),
+    Verb::new(&["update"], Install, "update binary, refresh integrations, restart the service", P)
+        .text("[--check [--json]] [--to <v>] [--base <url>] [--no-restart] [--no-reinstall] [--release-ownership [--force]]"),
+    Verb::new(&["service"], Install, "install, remove and inspect the background service", P)
+        .text("install [--replace] [--release-ownership [--force]] | uninstall [--stop-work] [--yes] | status [--json] | restart | logs [-n N]"),
+    Verb::new(&["desktop-update"], Install, "desktop app updates", P)
+        .text("status|check|download|restart|cancel|configure|adopt|adopt-cancel --installation <id> [--json] [--revision <n>] [--request-id <id>] [--version <v>] [--auto-download on|off] [--from-service <path> --to-service <path>]"),
+    Verb::new(&["open"], Install, "open the pacer app (requires pacer serve)", P)
+        .text("[--print] [--logout] [--browser] [<screen>]")
+        .exit(&[exit("service not running", 1)]),
+    Verb::new(&["self-repair"], Install, "install pacer-core next to pacer", P)
+        .text("[--base <url>]")
+        .answered_elsewhere(),
+    // Sessions and messaging.
+    Verb::new(&["session"], Sessions, "work interactively or stream JSON session I/O", P)
+        .text("start|end|resume|io")
+        .needs_service(),
+    Verb::new(&["attach"], Sessions, "attach a terminal to a running task", P)
+        .text("<task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]")
+        .needs_service(),
+    Verb::new(&["takeover"], Sessions, "take over a headless run", P)
+        .text("<task-id> [--no-attach]")
+        .needs_service()
+        .exit(&[exit("ended", 1)]),
+    Verb::new(&["watch"], Sessions, "stream output until settled (default 600, max 3000)", P)
+        .text("<task-id> [--timeout <seconds>] [--json]"),
+    Verb::new(&["msg", "hook"], Sessions, "planner message hook", P)
+        .text("session|stop|prompt --planner <planner>")
+        .hook(HookKind::UserPlanner),
+    Verb::new(&["msg"], Sessions, "message other agents", P).text("send|inbox|log|read|confirm|close|policy"),
+    Verb::new(&["tree"], Sessions, "turn state of a task tree", P).text("<task>"),
+    Verb::new(&["question"], Sessions, "workflow questions", P.or(RUN))
+        .text("escalate <id> --suggested <text> --reason <text> [--expect-rev N] | get <id> | list [--run <id>] [--status open|answered|withdrawn] | convert <task-id> [--json]"),
+    Verb::new(&["host"], Sessions, "remote hosts", P)
+        .text("list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]")
+        .exit(&[exit("check failed", 1)]),
+    Verb::new(&["machine"], Sessions, "show, rename or rotate this machine's identity", P).text("show|rename|rotate"),
+    Verb::new(&["discovery"], Sessions, "pacer machines on this LAN and whether this one is advertised", P)
+        .text("ls|on|off|pair|later|ignore|mute-network|network"),
+    Verb::new(&["mcp"], Sessions, "run the MCP server on stdio", P.or(W).or(RUN).or(A))
+        .text("[--assistant]"),
+    // Workflow and canvas.
+    Verb::new(&["run", "show"], Workflow, "show a run", P.or(RUN).or(PA)).text("<id> [--json]"),
+    Verb::new(&["run", "list"], Workflow, "list runs", P.or(RUN).or(PA)).text("[--status <s>] [--json]"),
+    Verb::new(&["run", "decide"], Workflow, "record a run decision", P.or(RUN)).text("<id> ..."),
+    Verb::new(&["run", "choose"], Workflow, "choose among a run's options", P.or(RUN)).text("<id> ..."),
+    Verb::new(&["run", "submit-graph"], Workflow, "submit a run graph", P.or(RUN)).text("--file <path> --id <run> ..."),
+    Verb::new(&["run", "sync"], Workflow, "sync a run's base", P.or(RUN)).text("<id> ...").exit(&[exit("sync conflict", 1)]),
+    Verb::new(&["run", "publish"], Workflow, "publish a run", P.or(RUN)).text("<id> ..."),
+    Verb::new(&["run"], Workflow, "start and follow runs", P)
+        .text("start|graph|answer|stop|retry-orchestrator|cleanup|auto|planner|budget|priority|pause|resume|seen ..."),
+    Verb::new(&["step", "result"], Workflow, "report a step's result", P.or(RUN).or(S)).text("--json '<JSON object>' | --file <path>").strict_sub(),
+    Verb::new(&["step", "artifact"], Workflow, "attach an artifact to a step", P.or(RUN).or(S)).text("<path> --label <text>").strict_sub(),
+    Verb::new(&["step", "skip"], Workflow, "skip a step", P.or(RUN)).text("<id> <step> [--branch <name>]").strict_sub(),
+    Verb::new(&["step", "retry"], Workflow, "retry a step", P.or(RUN)).text("<id> <step> [--branch <name>]").strict_sub(),
+    Verb::new(&["step"], Workflow, "report or resolve a workflow step", P).text("result|artifact|skip|retry ...").strict_sub(),
+    Verb::new(&["workflow", "validate"], Workflow, "check a workflow file", P.or(RUN).or(PA))
+        .text("<file>")
+        .exit(&[exit("invalid file", 1)]),
+    Verb::new(&["workflow", "list"], Workflow, "list workflow files", P.or(RUN).or(PA)).text("[--json]"),
+    Verb::new(&["workflow", "add"], Workflow, "install a workflow file", P).text("<file>"),
+    Verb::new(&["workflow"], Workflow, "check, install and list workflow files", P).text("validate|add <file> | list"),
+    Verb::new(&["canvas"], Workflow, "design canvas projects, boards and comments", P)
+        .text("list|open|create|show|boards|board get|board set|board remove|findings|check|revisions|restore|export|close|screenshot|set|attach|detach|comments|reply|addressed|resolve|reopen|comment|send|wait"),
+    // Meta.
+    Verb::new(&["api", "list"], Meta, "discover protocol v3 operations", P.or(W).or(RUN))
+        .args(&[])
+        .flags(verbs::api::LIST_FLAGS)
+        .op(Op::Call("api.list"))
+        .err_map(ErrMap::Api)
+        .json_errors()
+        .native(verbs::api::list),
+    Verb::new(&["api", "describe"], Meta, "describe one operation", P.or(W).or(RUN))
+        .args(verbs::api::NAME_ARG)
+        .flags(verbs::api::DESCRIBE_FLAGS)
+        .op(Op::Call("api.describe"))
+        .err_map(ErrMap::Api)
+        .json_errors()
+        .native(verbs::api::describe),
+    Verb::new(&["api", "call"], Meta, "invoke one operation", P.or(W).or(RUN))
+        .args(verbs::api::NAME_ARG)
+        .flags(verbs::api::CALL_FLAGS)
+        .op(Op::None)
+        .err_map(ErrMap::Api)
+        .json_errors()
+        .native(verbs::api::call),
+    Verb::new(&["api", "--stdio"], Meta, "JSON-RPC over stdio (v2 default, v3 negotiation)", P.or(W).or(RUN))
+        .answered_elsewhere(),
+    Verb::new(&["api"], Meta, "discover and invoke protocol v3 operations", P.or(W).or(RUN))
+        .text("list|describe <op>|call <op> [--json] | --stdio")
+        .err_map(ErrMap::Api)
+        .hidden()
+        .native(verbs::api::usage),
+    Verb::new(&["serve"], Meta, "local HTTP service (default port 4317)", P)
+        .text("[--port <n>]")
+        .answered_elsewhere(),
+    Verb::new(&["help"], Meta, "print this message", P)
+        .op(Op::Local)
+        .native(verbs::help::help),
+    Verb::new(&["version"], Meta, "print the pacer version", P)
+        .op(Op::Local)
+        .answered_elsewhere(),
+    // Hooks. They run in the planner's event path and fail open.
+    Verb::new(&["statusline"], Meta, "capture Claude rate limits and print budget status", P)
+        .hook(HookKind::UserPlanner)
+        .text(""),
+    Verb::new(&["session-start"], Meta, "print planner policy and budget context", P)
+        .text("--planner <p>"),
+    Verb::new(&["guard"], Meta, "guard planner subagent execution", P.or(E))
+        .hook(HookKind::Guard)
+        .text("--planner <p>")
+        .exit(&[exit("denied", 2)]),
+    // Internal. Never listed.
+    Verb::new(&["_activity"], Meta, "rebuild the activity profile", P).hook(HookKind::Worker).hidden(),
+    Verb::new(&["_task-history"], Meta, "maintenance worker", P)
+        .hook(HookKind::Worker)
+        .hidden()
+        .exit(&[exit("maintenance failure", 1)]),
+    Verb::new(&["_session"], Meta, "interactive session host", P).text("<run-dir>").hidden().answered_elsewhere(),
+    Verb::new(&["_session-hook"], Meta, "interactive session hook", P).text("<run-dir>").hidden().answered_elsewhere(),
+    Verb::new(&["_attempt"], Meta, "attempt wrapper", P).hidden().answered_elsewhere(),
+    Verb::new(&["_attempt-exec"], Meta, "attempt wrapper exec", P).hidden().answered_elsewhere(),
+    Verb::new(&["--version"], Meta, "same as version", P).hidden().answered_elsewhere(),
+    Verb::new(&["--pacer-component-descriptor"], Meta, "machine-readable build identity", P).hidden().answered_elsewhere(),
+    Verb::new(&["_run"], Meta, "runner process", P).text("<task>").hidden(),
+    Verb::new(&["--pacer-identity"], Meta, "machine-readable identity", P).hidden(),
+    Verb::new(&["--pacer-fixture-startup-cleanup"], Meta, "fixture-only probe", P).hidden(),
+    Verb::new(&["--pacer-native-transport-test"], Meta, "fixture-only probe", P).hidden(),
+];

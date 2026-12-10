@@ -1,0 +1,7 @@
+usage: pacer pause <for>
+
+pause delegation
+
+  <for>  how long to pause, for example 30m
+
+Environment: PACER_HOME, PACER_PORT, PACER_API

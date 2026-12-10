@@ -1,4 +1,9 @@
 use crate::core_exec::{CoreMissing, CoreMode, child_env, core_mode, exec_core, resolve_core};
+use crate::{
+    env::CliEnv,
+    router::{Outcome, Unknown, route},
+    table::VERBS,
+};
 use std::collections::HashMap;
 
 mod guard;
@@ -65,6 +70,19 @@ pub fn main(argv: Vec<String>) -> i32 {
             return 2;
         }
     };
+    // The table answers native rows, refuses a caller its role does not allow, and rejects an
+    // unknown verb when no core exists. Everything else passes to the paths below.
+    {
+        let unknown = if mode == CoreMode::Off {
+            Unknown::Refuse
+        } else {
+            Unknown::Pass
+        };
+        let cli_env = CliEnv::from_vars(env.clone());
+        if let Outcome::Done(code) = route(VERBS, args, &cli_env, unknown) {
+            return code;
+        }
+    }
     if mode == CoreMode::Off {
         return run_core_off(args, &env, &exe, version);
     }

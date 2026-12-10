@@ -1,0 +1,150 @@
+//! Loopback HTTP to the service. The base is always `http://127.0.0.1:<port>`: the host is never
+//! read from the environment, so a bearer cannot be sent to another machine. No redirects, no proxy.
+use super::{Hello, PROTOCOL};
+use crate::error::{CliError, code_from_name};
+use pacer_foundation::api::Code;
+use serde_json::Value;
+use std::time::Duration;
+
+const MAX_BODY: u64 = 64 * 1024 * 1024;
+
+pub struct Http {
+    base: String,
+    bearer: String,
+}
+
+fn agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .proxy(None)
+        .timeout_global(Some(timeout))
+        .build()
+        .into()
+}
+
+fn failed() -> CliError {
+    CliError::new(Code::Internal, "Service request failed")
+}
+
+impl Http {
+    pub fn new(base: String, bearer: String) -> Self {
+        Self { base, bearer }
+    }
+
+    /// `GET /health` answers 200 with `X-Pacer: 1` within `timeout`.
+    pub fn probe(base: &str, timeout: Duration) -> bool {
+        agent(timeout)
+            .get(format!("{base}/health"))
+            .call()
+            .is_ok_and(|response| {
+                response.status().as_u16() == 200
+                    && response.headers().get("x-pacer").is_some_and(|v| v == "1")
+            })
+    }
+
+    fn finish(mut response: ureq::http::Response<ureq::Body>) -> Result<Value, CliError> {
+        let status = response.status().as_u16();
+        let text = response
+            .body_mut()
+            .with_config()
+            .limit(MAX_BODY)
+            .read_to_string()
+            .map_err(|_| failed())?;
+        if (200..300).contains(&status) {
+            return serde_json::from_str(&text).map_err(|_| failed());
+        }
+        // 401 and other pre-routing failures have plain-text bodies.
+        if let Some(error) = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|body| body.get("error").cloned())
+        {
+            let text_of = |key: &str| error.get(key).and_then(Value::as_str).map(str::to_owned);
+            let mut out = CliError::new(
+                code_from_name(text_of("code").as_deref().unwrap_or("internal")),
+                text_of("message").unwrap_or_default(),
+            );
+            out.hint = text_of("hint");
+            return Err(out);
+        }
+        let code = if status == 401 || status == 403 {
+            Code::NotAllowed
+        } else {
+            Code::Internal
+        };
+        Err(CliError::new(
+            code,
+            format!("pacer serve: HTTP {status} {}", text.trim())
+                .trim()
+                .to_owned(),
+        ))
+    }
+
+    fn get(&self, path: &str, timeout: Duration) -> Result<Value, CliError> {
+        let response = agent(timeout)
+            .get(format!("{}{path}", self.base))
+            .header("authorization", format!("Bearer {}", self.bearer))
+            .header("x-pacer-client", "cli")
+            .call()
+            .map_err(|_| failed())?;
+        Self::finish(response)
+    }
+
+    pub fn hello(&self, timeout: Duration) -> Result<Hello, CliError> {
+        let body = self.get("/v3/hello", timeout)?;
+        let protocol = body
+            .get("protocol")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let ops = body
+            .get("ops")
+            .and_then(Value::as_array)
+            .map(|ops| {
+                ops.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        debug_assert!(PROTOCOL.ends_with('.'));
+        Ok(Hello { protocol, ops })
+    }
+
+    pub fn call(&self, op: &str, params: &Value, timeout: Duration) -> Result<Value, CliError> {
+        let body = serde_json::to_string(params).map_err(|_| failed())?;
+        let response = agent(timeout)
+            .post(format!("{}/v3/ops/{}", self.base, encode(op)))
+            .header("authorization", format!("Bearer {}", self.bearer))
+            .header("x-pacer-client", "cli")
+            .content_type("application/json")
+            .send(&body)
+            .map_err(|_| failed())?;
+        let mut value = Self::finish(response)?;
+        Ok(value
+            .get_mut("result")
+            .map(Value::take)
+            .unwrap_or(Value::Null))
+    }
+}
+
+/// `encodeURIComponent` for an operation name.
+fn encode(name: &str) -> String {
+    name.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}

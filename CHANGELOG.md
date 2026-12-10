@@ -10,6 +10,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- The command line checks the token file before it sends the token: a file owned by another user, or writable by group or others, is refused (`pacer: token file is not safe to use`, exit 2) with no request and no fall back to local mode; a file readable by group or others is used with one warning. `pacer serve` now repairs the file to mode 0600 at start. Run `chmod 600 ~/.pacer/token` or `pacer service restart` if the check refuses yours.
+- `pacer help` is generated from one table of commands. Exit codes do not change.
 - `pacer status --line` and the bundled desktop, dashboard, setup and doctor checks read `/v3/snapshot`. The status line output does not change.
 
 ### Fixed

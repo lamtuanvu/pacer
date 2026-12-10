@@ -1,0 +1,10 @@
+usage: pacer api call <op> [--json] [--params <json>] [--params-file <path|->]
+
+invoke one operation
+
+  <op>                    operation name, for example task.list
+  --json                  print JSON
+  --params <json>         parameters as a JSON object
+  --params-file <path|->  read the parameters from a file, or standard input for -
+
+Environment: PACER_HOME, PACER_PORT, PACER_API

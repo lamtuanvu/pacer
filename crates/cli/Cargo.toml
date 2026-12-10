@@ -21,6 +21,7 @@ sha2 = "0.10"
 flate2 = "1"
 url = "2"
 tokio.workspace = true
+nix = { version = "0.31", features = ["user", "fs"] }
 jiff = "0.2.38"
 pacer-server = { path = "../server", default-features = false }
 pacer-session-host = { path = "../session-host" }
@@ -31,3 +32,6 @@ serde_json.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile = "3"
