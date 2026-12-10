@@ -129,6 +129,14 @@ test("the orchestrator's run grant cannot accept, reject, send back or skip a va
   expect(readTask(w.ctx, w.b)!.review).toBeUndefined();
 });
 
+test("C7: the orchestrator cannot stop or skip a variant that is still running, before it parks for the person", async () => {
+  const w = await parked();
+  expect(readTask(w.ctx, w.a)!.state).toBe("running");
+  expect(() => authorizeWorkOperation(w.orchestrator, "task.stop", { id: w.a })).toThrow(PERSON_REVIEW_REFUSAL);
+  expect(() => authorizeWorkOperation(w.orchestrator, "step.skip", { id: w.run.id, step: "variants", branch: "a" })).toThrow(PERSON_REVIEW_REFUSAL);
+  expect(readTask(w.ctx, w.a)!.state).toBe("running");
+});
+
 test("a variant's strict grant, a planner session and an unknown local caller are refused; the step still waits", async () => {
   const w = await parked();
   const params = () => ({ id: w.b, verdict: "accept", expect_rev: readTask(w.ctx, w.b)!.rev });

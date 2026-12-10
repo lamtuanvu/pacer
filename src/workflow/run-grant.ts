@@ -170,11 +170,11 @@ export function assertRunGrantTarget(ctx: Ctx, grant: RunGrant, name: string, pa
     if (!runInGrant(ctx, grant, runId)) throw new CoreError("not_allowed", "Operation is outside this run grant");
     const step = typeof p.step === "string" ? p.step : typeof p.step_id === "string" ? p.step_id : undefined;
     if (typeof step !== "string" || !step) throw new CoreError("invalid_input", "Step id is required");
-    // Skipping a parked `review: person` branch would choose for the person.
+    // Skipping a `review: person` branch would choose for the person, whether it is parked for review or still running.
     if (name === "step.skip") {
       const branch = typeof p.branch === "string" ? p.branch : undefined;
-      const parked = stepsOfRun(ctx, runId).filter(r => r.stepId === step && r.branch === branch && r.taskId && awaitsReview(ctx, r));
-      if (parked.some(r => personReviewedStep(ctx, r.taskId!))) throw new CoreError("not_allowed", PERSON_REVIEW_REFUSAL);
+      const rows = stepsOfRun(ctx, runId).filter(r => r.stepId === step && r.branch === branch && r.taskId);
+      if (rows.some(r => personReviewedStep(ctx, r.taskId!))) throw new CoreError("not_allowed", PERSON_REVIEW_REFUSAL);
     }
     return;
   }
@@ -208,8 +208,9 @@ export function assertRunGrantTarget(ctx: Ctx, grant: RunGrant, name: string, pa
       throw new CoreError("not_allowed", "PACER_ROLE=orchestrator: send_back only continues a step task of this run that waits for review");
     }
     if (!mine) throw new CoreError("not_allowed", "Operation is outside this run grant");
-    // Choosing a design variant, say: the step's work is the person's to accept or reject (P3-R33).
-    if (name === "task.review" && personReviewedStep(ctx, id)) throw new CoreError("not_allowed", PERSON_REVIEW_REFUSAL);
+    // Choosing a design variant, say: the step's work is the person's to accept or reject (P3-R33). Stopping it before it
+    // parks for the person would reject it for them.
+    if (personReviewedStep(ctx, id)) throw new CoreError("not_allowed", PERSON_REVIEW_REFUSAL);
     return;
   }
   throw new CoreError("not_allowed", "Operation is not allowed by this run grant");
