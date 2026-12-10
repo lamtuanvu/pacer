@@ -3,25 +3,42 @@
 //! S1 sub-slices register their loops in [`register`] as they land (drain, supervise, pump,
 //! usage, observations, status, sweep, retention, certification). Until then the scheduler
 //! runs with none, and still holds `run/runtime.lock`, writes health and stops on shutdown.
+use super::status_loops::{ActivityLoop, ObservationsLoop, StatusLoop, StatusParts, UsageLoop};
 use pacer_foundation::Ctx;
 use pacer_runtime::{Runtime, RuntimeOpts, health_path};
 
 /// Builds the scheduler, registers the loops and starts them (or waits in standby when another
 /// `serve` holds the lease). Never fails the service: a start error is logged.
-pub(super) fn start(ctx: &Ctx, core_off: bool) -> Runtime {
+pub(super) fn start(ctx: &Ctx, core_off: bool, status: Option<StatusParts>) -> Runtime {
     let opts = RuntimeOpts::service(
         ctx.pacer_home.clone(),
         Some(health_path(&ctx.pacer_home, core_off)),
     );
     let runtime = Runtime::new(opts);
-    register(&runtime);
+    register(&runtime, status, core_off);
     if let Err(error) = runtime.start() {
         eprintln!("pacer: background loops did not start: {error}");
     }
     runtime
 }
 
-fn register(runtime: &Runtime) {
+fn register(runtime: &Runtime, status: Option<StatusParts>, core_off: bool) {
+    if let Some(parts) = status {
+        // The status cache is refreshed in both modes. Usage, observations and the activity
+        // rebuild belong to the TypeScript worker while the core runs.
+        let mut loops: Vec<std::sync::Arc<dyn pacer_runtime::Loop>> =
+            vec![std::sync::Arc::new(StatusLoop(parts.clone()))];
+        if core_off {
+            loops.push(std::sync::Arc::new(UsageLoop(parts.clone())));
+            loops.push(std::sync::Arc::new(ObservationsLoop(parts.clone())));
+            loops.push(std::sync::Arc::new(ActivityLoop(parts)));
+        }
+        for looop in loops {
+            if let Err(error) = runtime.register(looop) {
+                eprintln!("pacer: status loop: {error}");
+            }
+        }
+    }
     #[cfg(feature = "test-seams")]
     if let Some(probe) = pacer_runtime::seams::probe_from_env()
         && let Err(error) = runtime.register(probe)

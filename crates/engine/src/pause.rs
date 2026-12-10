@@ -181,7 +181,7 @@ mod tests {
         ] {
             std::fs::write(&file, bad).unwrap();
             assert!(matches!(read_file(&ctx), PauseFile::Corrupt(_)), "{bad}");
-            let held = read_pause(&ctx).expect(bad);
+            let held = read_pause(&ctx).unwrap();
             assert_eq!(held["until"], Value::Null);
             assert!(corrupt_warning(&ctx).is_some(), "{bad}");
         }

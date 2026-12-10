@@ -21,6 +21,7 @@ pub mod login_path;
 pub mod marks;
 pub mod parts;
 pub mod policy;
+pub mod readers;
 pub mod refresh;
 pub mod remote_usage;
 pub mod signin;

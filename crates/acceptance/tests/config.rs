@@ -10,22 +10,11 @@ fn off() -> Sandbox {
     Sandbox::new(Opts::core_off())
 }
 
-/// Starts the service. The status timer's first refresh reads the usage plugins through a core
-/// link that core-off has none of, and notes it once the timer fires (S1.5 gives the status
-/// path built-in readers; the status sub-slice (S1.5) removes this allowance and the wait).
-/// Every other attempt fails the scenario.
+/// Starts the service. Status reads its usage through the built-in readers (S1.5), so there is
+/// no core link to reach and nothing to allow.
 fn serve(sb: &mut Sandbox) -> Service {
-    let service = sb.serve();
-    assert!(
-        sb.wait_until(Duration::from_secs(90), || !sb.core_skips().is_empty()),
-        "the status timer's first refresh did not run"
-    );
-    sb.allow_core_reach("plugin core link");
-    service
+    sb.serve()
 }
-
-// C3 and C8 start with no loadable strategy, so the status timer has no usage readers to
-// call and never notes the skip: they use `sb.serve()` directly, with no allowance.
 
 fn strategy_path(sb: &Sandbox) -> PathBuf {
     sb.pacer_home().join("strategy.yaml")

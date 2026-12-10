@@ -56,6 +56,7 @@ mod session_ws;
 #[path = "tests/session_ws.rs"]
 mod session_ws_tests;
 pub mod sessions;
+mod status_loops;
 
 use crate::native::{call_native, service_registry};
 use axum::{
@@ -1277,17 +1278,22 @@ pub async fn run_serve(
     // `pacer serve` reads the login environment at start-up (src/cli.ts:931) so
     // status can use the login PATH without waiting on a shell.
     crate::native::status_runtime::warm_login(&status, &ctx);
-    // One service-owned status cache: its timer refreshes status every 60 s,
+    // One service-owned status cache: the `status` loop refreshes it every 60 s,
     // and the snapshot read cache takes status from it rather than from Core.
     let status_cache = crate::native::status_runtime::status_cache(&status);
-    let status_ctx = {
-        let base = ctx.clone();
-        move || base.at_now()
-    };
     let beats = Arc::new(heartbeat::Heartbeat::new());
     // The one scheduler for background loops (pacer-runtime): it takes run/runtime.lock, so a
     // second serve on this home runs none. Health shows in /health and service.status.
-    let loops = loops::start(&ctx, core_off);
+    let loops = loops::start(
+        &ctx,
+        core_off,
+        Some(status_loops::StatusParts {
+            runtime: status.clone(),
+            cache: status_cache.clone(),
+            ctx: ctx.clone(),
+            handle: tokio::runtime::Handle::current(),
+        }),
+    );
     beats.attach_runtime(loops.clone());
     let probe = if core_off {
         // No core to probe: the service itself is the only thing health can speak for.
@@ -1339,7 +1345,7 @@ pub async fn run_serve(
     // Start the 60 s status refresher once the listener is up. The first tick
     // is immediate, so a cold reader either waits up to 300 ms or answers
     // "starting" rather than holding the request open.
-    let status_timer = status_cache.start(status_ctx);
+    // The 60 s status refresh is the `status` loop (pacer-runtime), registered with the others.
     #[cfg(target_os = "macos")]
     let native_shutdown = async {
         match &native {
@@ -1356,7 +1362,6 @@ pub async fn run_serve(
     let _ = server.await;
     // Loops stop phase by phase within 5 s; agents they launched keep running.
     loops.shutdown().await;
-    status_timer.abort();
     probe.abort();
     // Withdraw the advert with goodbye packets before the core stops.
     radio.stop().await;

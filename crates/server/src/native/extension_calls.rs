@@ -75,10 +75,7 @@ fn internal(e: impl std::fmt::Display) -> CoreError {
 impl ExtensionCalls for DoorCalls {
     fn entries<'a>(&'a mut self, _: &'a Ctx) -> EntriesFuture<'a> {
         Box::pin(async move {
-            let link = self
-                .core_link()
-                .await
-                .ok_or_else(not_ready)?;
+            let link = self.core_link().await.ok_or_else(not_ready)?;
             let mut entries = vec![];
             let _value = pacer_plugin_ops::ipc::request(
                 &*link.0,
@@ -103,10 +100,7 @@ impl ExtensionCalls for DoorCalls {
         params: Value,
     ) -> OpFuture<'a> {
         Box::pin(async move {
-            let link = self
-                .core_link()
-                .await
-                .ok_or_else(not_ready)?;
+            let link = self.core_link().await.ok_or_else(not_ready)?;
             let mut entries = vec![];
             let value = pacer_plugin_ops::ipc::request(
                 &*link.0,

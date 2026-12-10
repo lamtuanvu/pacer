@@ -90,7 +90,7 @@ pub(crate) fn warm_login(rt: &Arc<StatusRuntime>, ctx: &Ctx) {
     tokio::spawn(async move { login.warm(&env, &home).await });
 }
 
-fn build(door: Arc<DoorPlugins>) -> Arc<StatusRuntime> {
+fn build(door: Arc<dyn pacer_status::usage::PluginDoor>) -> Arc<StatusRuntime> {
     Arc::new(StatusRuntime {
         usage: pacer_status::usage::NativeUsage::new(door.clone()),
         door,
@@ -108,10 +108,17 @@ pub(crate) fn status_cache(rt: &Arc<StatusRuntime>) -> Arc<StatusCache> {
 
 /// The HTTP serve door's runtime, shared by every request of one serve.
 pub(crate) fn serve_runtime(core: Arc<CoreChild>) -> Arc<StatusRuntime> {
+    // Core-off there is no plugin path: the built-in readers answer (design §3.4).
+    if pacer_foundation::core_off::is_off() {
+        return build(pacer_status::readers::BuiltinDoor::new());
+    }
     build(Arc::new(DoorPlugins::http(core)))
 }
 
 /// The stdio door's runtime, shared by one connection's requests.
 pub(crate) fn stdio_runtime(link: Arc<PluginLink>) -> Arc<StatusRuntime> {
+    if pacer_foundation::core_off::is_off() {
+        return build(pacer_status::readers::BuiltinDoor::new());
+    }
     build(Arc::new(DoorPlugins::stdio(link)))
 }
