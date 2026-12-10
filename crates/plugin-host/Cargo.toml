@@ -29,9 +29,6 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 pacer-store = { path = "../store" }
 pacer-js-json = { path = "../js-json" }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-libproc = "0.14"
-
 [dev-dependencies]
 pacer-plugin-policy-protocol = { path = "../plugin-policy-protocol" }
 

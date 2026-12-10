@@ -1,6 +1,6 @@
 //! Supervised run directory preparation, spawn, and termination (`src/supervisor/run.ts`, `wrapper.ts`).
+use pacer_admission::WorkLease;
 use pacer_config::strategy::load_strategy;
-use pacer_plugin_host::WorkLease;
 use pacer_sessions::run::read_run;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
