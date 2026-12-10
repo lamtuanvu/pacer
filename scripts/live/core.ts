@@ -1,5 +1,6 @@
+import { transitionalCoreArgv } from "../lib/ts-core";
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, realpathSync } from "node:fs";
-import { join, resolve, basename, dirname } from "node:path";
+import { join, relative, resolve, basename, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -51,6 +52,8 @@ export interface Session {
   seed?: "ui" | "plugin-remove";
   /** "rust": the Rust front door (target/debug/pacer) serves and dispatches, forwarding to the TypeScript core. */
   frontDoor?: "rust";
+  /** Rust-only mode (`--core off`): `PACER_CORE=off`, no TypeScript core. */
+  coreOff?: true;
   /** The disposable Rust front door includes test-only native operations. */
   nativeTestOps?: true;
   nativeForwardEcho?: true;
@@ -127,14 +130,16 @@ export function loadSession(id?: string, base = liveRoot): Session {
   }
   return session;
 }
-/** The checkout CLI the sandbox runs: the Rust `pacer` binary alone (S8.6). Nothing under `src/` is loaded. */
-export function pacerArgv(session: Partial<Pick<Session, "root" | "nativeTestOps">>): string[] {
-  return [session.nativeTestOps && session.root ? join(session.root, "bin/native-pacer") : join(process.env.CARGO_TARGET_DIR ?? join(checkout, "target"), "debug/pacer")];
+/** The checkout CLI the sandbox runs: the TypeScript core, or the Rust front door in front of it. */
+export function pacerArgv(session: Pick<Session, "frontDoor"> & Partial<Pick<Session, "root" | "nativeTestOps">>): string[] {
+  if (session.frontDoor === "rust") {
+    return [session.nativeTestOps && session.root ? join(session.root, "bin/native-pacer") : join(process.env.CARGO_TARGET_DIR ?? join(checkout, "target"), "debug/pacer")];
+  }
+  return transitionalCoreArgv(checkout, "the default live sandbox (use --core off for the Rust binary alone)");
 }
-export function sourceServiceMatchesExecutable(observed: string | null, session: Partial<Pick<Session, "frontDoor" | "root" | "nativeTestOps">>, canonicalize: (path: string) => string = realpathSync): boolean {
+export function sourceServiceMatchesExecutable(observed: string | null, session: Pick<Session, "frontDoor">, canonicalize: (path: string) => string = realpathSync): boolean {
   return observed !== null && observed === canonicalize(pacerArgv(session)[0]);
 }
-/** `--front-door rust` is the only mode and the default; the option is kept so older command lines still work. */
 export function validateFrontDoor(frontDoor: string | undefined): void {
   if (frontDoor !== undefined && frontDoor !== "rust") throw Error(`Unknown front door: ${frontDoor} (expected rust)`);
 }
@@ -153,10 +158,8 @@ export function sandboxEnv(session: Session, inherited = process.env): NodeJS.Pr
   const outside = Object.fromEntries(Object.entries(inherited).filter(([key]) => (!key.startsWith("PACER_") || SANDBOX_PASSTHROUGH.includes(key)) && !(session.waitingFixture && ["CODEX_THREAD_ID", "CODEX_SANDBOX"].includes(key))));
   return {
     ...outside,
-    // Core-off: no TypeScript core is started, found or repaired. Every operation the Rust binary does not answer itself
-    // reports unavailable, so a surface that still needs the core fails visibly instead of loading src/.
-    PACER_CORE: "off",
-    PACER_NO_SELF_REPAIR: "1",
+    ...(session.coreOff ? { PACER_CORE: "off", PACER_NO_SELF_REPAIR: "1" }
+      : session.frontDoor === "rust" ? { PACER_CORE_ARGV: JSON.stringify(session.coreFixture ? [process.execPath, join(checkout, `test/fixtures/${session.coreFixture}`)] : transitionalCoreArgv(checkout, "the default live sandbox (use --core off for the Rust binary alone)")) } : {}),
     ...(session.nativeTestOps ? { PACER_DEBUG_NATIVE: "1" } : {}),
     ...(session.nativeForwardEcho ? { PACER_FORWARD_OPS: "test.echo" } : {}),
     ...(session.nativeForwardOps ? { PACER_FORWARD_OPS: session.nativeForwardOps } : {}),
@@ -191,7 +194,7 @@ export function shellQuote(value: string): string {
 }
 export function environmentScript(session: Session): string {
   const env = sandboxEnv(session);
-  return ["PATH", "PACER_BIN", "PACER_HOME", "PACER_PORT", "PACER_BACKEND", "PACER_NO_UPDATE_CHECK", "PACER_LIVE_HARNESS", "PACER_LOGIN_ENV", "PACER_ORCA_USER_DATA", "PACER_CORE", "PACER_NO_SELF_REPAIR",
+  return ["PATH", "PACER_BIN", "PACER_HOME", "PACER_PORT", "PACER_BACKEND", "PACER_NO_UPDATE_CHECK", "PACER_LIVE_HARNESS", "PACER_LOGIN_ENV", "PACER_ORCA_USER_DATA", ...(session.coreOff ? ["PACER_CORE", "PACER_NO_SELF_REPAIR"] : session.frontDoor === "rust" ? ["PACER_CORE_ARGV"] : []),
     ...(session.nativeForwardOps ? ["PACER_FORWARD_OPS"] : []), ...(session.nativePluginHost ? ["PACER_NATIVE_PLUGIN_HOST"] : []), ...(session.localModelPorts ? ["PACER_TEST_LOCAL_SERVER_PORTS"] : []), ...(session.seed ? ["HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] : [])]
     .map(key => `export ${key}=${shellQuote(env[key]!)}`).join("\n") + "\n";
 }
@@ -335,39 +338,45 @@ export function validateNativeFixtures(fixtures: NativeFixtures, nativeTestOps: 
   if (coreFixture !== undefined && !(/^[a-z0-9][a-z0-9-]*\.ts$/.test(coreFixture) && existsSync(join(checkout, "test/fixtures", coreFixture)))) throw Error("--core-fixture must name a .ts file in test/fixtures");
   if (nativeForwardOps !== undefined && (nativeForwardEcho || !/^[a-z0-9.*_-]+(,[a-z0-9.*_-]+)*$/i.test(nativeForwardOps))) throw Error("--native-forward-ops must be a comma-separated op list and cannot be combined with --native-forward-echo");
 }
-/** Options that need the TypeScript core: with core-off they would exercise nothing, so `up` refuses them (S8.6 record). */
+/** Forwarding options need the TypeScript core; Rust-only mode refuses them. */
 export function refuseCoreSurfaces(nativeForwardEcho: boolean, fixtures: NativeFixtures): void {
   const needs = [nativeForwardEcho && "--native-forward-echo", fixtures.coreFixture !== undefined && "--core-fixture", fixtures.nativeForwardOps !== undefined && "--native-forward-ops"].filter(Boolean);
-  if (needs.length) throw Error(`${needs.join(", ")} needs the TypeScript core, which the live harness no longer starts (PACER_CORE=off); the surface is UNVERIFIED until the Rust equivalent exists`);
+  if (needs.length) throw Error(`${needs.join(", ")} forwards to the TypeScript core and cannot be combined with --core off`);
 }
 /** Validates `up` options and returns what it would do. Starts nothing, builds nothing, allocates no port, writes no file. */
-export function planUp(id = "<generated>", template?: string, seed?: string, frontDoor?: string, realKeychain = false, nativeTestOps = false, nativeForwardEcho = false, fixtures: NativeFixtures = {}, waitingFixture = false, nativePluginHost = false, base = liveRoot): Record<string, unknown> {
+export function planUp(id = "<generated>", template?: string, seed?: string, frontDoor?: string, realKeychain = false, nativeTestOps = false, nativeForwardEcho = false, fixtures: NativeFixtures = {}, waitingFixture = false, nativePluginHost = false, coreOff = false, base = liveRoot): Record<string, unknown> {
   validateSeed(seed);
   validateFrontDoor(frontDoor);
   if (id !== "<generated>") validId(id);
   if (nativeForwardEcho && !nativeTestOps) throw Error("--native-forward-echo requires --native-test-ops");
   validateNativeFixtures(fixtures, nativeTestOps, nativeForwardEcho);
-  refuseCoreSurfaces(nativeForwardEcho, fixtures);
+  if (nativeTestOps && frontDoor !== "rust" && !coreOff) throw Error("--native-test-ops requires --front-door rust");
+  if (nativePluginHost && frontDoor !== "rust" && !coreOff) throw Error("--native-plugin-host requires --front-door rust");
+  const rust = coreOff || frontDoor === "rust";
   const target = process.env.CARGO_TARGET_DIR ?? join(checkout, "target");
+  let core: Record<string, unknown>;
+  if (coreOff) { refuseCoreSurfaces(nativeForwardEcho, fixtures); core = { mode: "off", env: { PACER_CORE: "off", PACER_NO_SELF_REPAIR: "1" } }; }
+  else core = { mode: "ts-core", argv: transitionalCoreArgv(checkout, "the default live sandbox (use --core off for the Rust binary alone)").map((part, at) => at ? relative(checkout, part) : "bun") };
   return {
-    plan: "up", dryRun: true, id, sandboxRoot: join(base, id),
-    binary: join(target, "debug/pacer"), buildCommand: ["cargo", "build", "-q", "--locked", "-p", "pacer", ...(nativeTestOps ? ["--features", "test-ops"] : [])],
-    core: "off (PACER_CORE=off; no pacer-core, no src/ entry)",
-    env: { PACER_CORE: "off", PACER_NO_SELF_REPAIR: "1", PACER_HOME: join(base, id, "home"), PACER_LIVE_HARNESS: "1", PACER_LOGIN_ENV: "off", PACER_NO_UPDATE_CHECK: "1" },
+    plan: "up", dryRun: true, mode: coreOff ? "rust-only (--core off)" : "default (TypeScript core until cutover)", id, sandboxRoot: join(base, id),
+    binary: rust ? join(target, "debug/pacer") : "bun on the checkout's TypeScript entry",
+    buildCommand: rust ? ["cargo", "build", "-q", "--locked", "-p", "pacer", ...(nativeTestOps ? ["--features", "test-ops"] : [])] : null,
+    core,
     ports: "two free loopback ports, never 4317, chosen when `up` runs",
     stubs: ["launchctl", "systemctl", "ssh", ...(realKeychain ? [] : ["security"])],
     seed: seed ?? null, repoTemplate: template ?? null, realKeychain, nativeTestOps, waitingFixture, nativePluginHost,
     touchesRealInstall: false,
   };
 }
-export async function up(id = `live-${Date.now()}`, template?: string, base = liveRoot, seed?: string, frontDoor?: string, realKeychain = false, nativeTestOps = false, nativeForwardEcho = false, fixtures: NativeFixtures = {}, waitingFixture = false, nativePluginHost = false): Promise<Session> {
+export async function up(id = `live-${Date.now()}`, template?: string, base = liveRoot, seed?: string, frontDoor?: string, realKeychain = false, nativeTestOps = false, nativeForwardEcho = false, fixtures: NativeFixtures = {}, waitingFixture = false, nativePluginHost = false, coreOff = false): Promise<Session> {
   validateSeed(seed);
   validateFrontDoor(frontDoor);
-  validId(id); // Before the build: a bad option must not cost a compile.
+  if (coreOff) { refuseCoreSurfaces(nativeForwardEcho, fixtures); frontDoor = "rust"; } else transitionalCoreArgv(checkout, "the default live sandbox (use --core off for the Rust binary alone)");
+  if (nativeTestOps && frontDoor !== "rust") throw Error("--native-test-ops requires --front-door rust");
   if (nativeForwardEcho && !nativeTestOps) throw Error("--native-forward-echo requires --native-test-ops");
+  if (nativePluginHost && frontDoor !== "rust") throw Error("--native-plugin-host requires --front-door rust");
   validateNativeFixtures(fixtures, nativeTestOps, nativeForwardEcho);
-  refuseCoreSurfaces(nativeForwardEcho, fixtures);
-  {
+  if (frontDoor === "rust") {
     const build = Bun.spawnSync(["cargo", "build", "-q", "--locked", "-p", "pacer", ...(nativeTestOps ? ["--features", "test-ops"] : [])], { cwd: checkout, stdout: "pipe", stderr: "pipe" });
     if (build.exitCode !== 0) throw Error(`cargo build -p pacer failed:\n${build.stderr.toString().trim()}`);
   }
@@ -377,7 +386,7 @@ export async function up(id = `live-${Date.now()}`, template?: string, base = li
   while (innerPort === port) innerPort = await freePort();
   mkdirSync(base, { recursive: true, mode: 0o700 });
   mkdirSync(root, { mode: 0o700 }); // Refuse existing sessions, including stopped ones.
-  const session: Session = { serviceSource: sourceFingerprint(checkout), id, root, port, innerPort, seed, frontDoor: "rust" as const, ...(nativeTestOps ? { nativeTestOps: true as const } : {}), ...(waitingFixture ? { waitingFixture: true as const } : {}), ...(nativeForwardEcho ? { nativeForwardEcho: true as const } : {}), ...(nativePluginHost ? { nativePluginHost: true as const } : {}), ...Object.fromEntries(Object.entries(fixtures).filter(([, value]) => value !== undefined)), ...(realKeychain ? { realKeychain: true as const } : {}), pid: 1, createdAt: new Date().toISOString(), tmp: realpathSync(tmpdir()) };
+  const session: Session = { serviceSource: sourceFingerprint(checkout), id, root, port, innerPort, seed, ...(frontDoor === "rust" ? { frontDoor } : {}), ...(coreOff ? { coreOff: true as const } : {}), ...(nativeTestOps ? { nativeTestOps: true as const } : {}), ...(waitingFixture ? { waitingFixture: true as const } : {}), ...(nativeForwardEcho ? { nativeForwardEcho: true as const } : {}), ...(nativePluginHost ? { nativePluginHost: true as const } : {}), ...Object.fromEntries(Object.entries(fixtures).filter(([, value]) => value !== undefined)), ...(realKeychain ? { realKeychain: true as const } : {}), pid: 1, createdAt: new Date().toISOString(), tmp: realpathSync(tmpdir()) };
   try {
     for (const dir of ["home", "bin", "repo", "logs", "evidence", "orca-profile"]) mkdirSync(join(root, dir), { mode: 0o700 });
     if (nativeTestOps) cpSync(join(process.env.CARGO_TARGET_DIR ?? join(checkout, "target"), "debug/pacer"), join(root, "bin/native-pacer"));

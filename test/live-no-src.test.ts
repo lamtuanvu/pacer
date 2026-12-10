@@ -31,10 +31,10 @@ describe("scripts/live reaches no src/ file", () => {
     expect(found.filter(file => !recorded.has(file))).toEqual([]);
   });
 
-  test("the sandbox start path never names the TypeScript core", () => {
+  test("the sandbox start path names the TypeScript core only through scripts/lib/ts-core.ts", () => {
     for (const file of ["scripts/live/core.ts", "scripts/live/cli.ts", "scripts/live/guard.ts", "scripts/live/proxy.ts"]) {
       const text = readFileSync(join(root, file), "utf8");
-      expect(text).not.toMatch(/src\/cli\.ts|pacer-core"\)|PACER_CORE_ARGV: JSON/);
+      expect(text).not.toMatch(/src\/cli\.ts|pacer-core"\)/);
     }
   });
 });
@@ -84,28 +84,35 @@ describe("a checkout without src/", () => {
     expect(result.stdout.toString()).toContain("plan [up options]");
   });
 
-  test("plan prints the sandbox it would build, core off, and starts nothing", () => {
-    const result = live("plan", "--id", "nosrc", "--seed", "ui");
+  test("plan --core off prints the Rust-only sandbox it would build and starts nothing", () => {
+    const result = live("plan", "--core", "off", "--id", "nosrc", "--seed", "ui");
     expect(result.stderr.toString()).toBe("");
     expect(result.exitCode).toBe(0);
     const plan = JSON.parse(result.stdout.toString());
     expect(plan).toMatchObject({ plan: "up", dryRun: true, id: "nosrc", touchesRealInstall: false });
-    expect(plan.env).toMatchObject({ PACER_CORE: "off", PACER_NO_SELF_REPAIR: "1" });
+    expect(plan.mode).toBe("rust-only (--core off)");
+    expect(plan.core).toMatchObject({ mode: "off", env: { PACER_CORE: "off", PACER_NO_SELF_REPAIR: "1" } });
     expect(plan.binary).toMatch(/debug\/pacer$/);
     expect(JSON.stringify(plan)).not.toMatch(/src\/cli|pacer-core"/);
     expect(existsSync(join(archive, ".work/live/nosrc"))).toBe(false);
   });
 
-  test("plan refuses options that need the TypeScript core", () => {
-    const echo = live("plan", "--native-test-ops", "--native-forward-echo");
+  test("plan --core off refuses forwarding options", () => {
+    const echo = live("plan", "--core", "off", "--native-test-ops", "--native-forward-echo");
     expect(echo.exitCode).not.toBe(0);
-    expect(echo.stderr.toString()).toContain("needs the TypeScript core");
-    expect(live("plan", "--seed", "nope").exitCode).not.toBe(0);
+    expect(echo.stderr.toString()).toContain("cannot be combined with --core off");
+    expect(live("plan", "--core", "off", "--seed", "nope").exitCode).not.toBe(0);
+  });
+
+  test("the default mode fails closed without src/", () => {
+    const result = live("plan");
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr.toString()).toContain("needs src/ until cutover");
   });
 
   test("the surfaces that still need the core fail closed", async () => {
     const { transitionalCoreArgv } = await import(join(archive, "scripts/lib/ts-core.ts"));
-    expect(() => transitionalCoreArgv(archive, "live integrations")).toThrow("UNVERIFIED");
+    expect(() => transitionalCoreArgv(archive, "live integrations")).toThrow("needs src/ until cutover");
   });
 
   test("the zero-edge import check passes inside the archive", { timeout: 60000 }, () => {
