@@ -18,6 +18,11 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - Design plugin: `system-init` import keeps a tokens file's size group; a colour the checks can't evaluate is reported on boards with no design system too; restoring a skill file the person deleted says so.
 - Design canvas: the Findings badge counts the same rows as the panel; a board header keeps its build pill next to a findings pill; the live preview shows a focus ring, also when focus moves between the two compare frames; compare scrolls from the left on a phone; the verify address scrolls instead of breaking; the "Not saved" note scrolls into view after each failed write; Escape on a picked difference no longer also closes the Build sheet.
 - Design canvas: an unreadable `canvas.json` no longer claims a last good version that doesn't exist, and says checks can't run and the file needs fixing.
+- Plugin tools: one plugin runs at most two tool or command calls at once, so a plugin whose calls hang no longer holds up every other plugin's tools and `pacer x` until they time out.
+- Plugin tools: a tool's description reaches agents as one marked line, without line breaks, control characters or direction marks, the titles and descriptions inside its input schema are cleaned the same way, and `pacer x` names the plugin in an error the plugin returned instead of printing it as pacer's.
+- Plugin tools: a planner session's MCP server waits up to 3 seconds for a busy service when it lists plugin tools, instead of listing none after 300 ms for the rest of the session.
+- Plugins on the native host: a plugin version that adds a workflow is held until the person enables it again, as on the TypeScript host, instead of starting with the workflow unapproved.
+- Design skill: step 7 says plainly to stop once a board is approved and otherwise wait again, and how to confirm handed-over comments on the next wait with `--confirm`.
 
 
 ## [0.25.0] - 2026-12-10

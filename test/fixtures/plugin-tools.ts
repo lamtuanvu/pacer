@@ -71,10 +71,15 @@ const costly = () => {
   for (let i = 1; i <= 40; i++) defs[`l${i}`] = { anyOf: [{ $ref: `#/$defs/l${i - 1}` }, { $ref: `#/$defs/l${i - 1}` }] };
   return { type: "object", required: ["a"], properties: { a: { $ref: "#/$defs/l40" } }, $defs: defs };
 };
+/** Text a plugin puts in its input schema: line breaks, escapes and direction marks, nested. */
+export const markedSchema = {
+  type: "object", title: "Refuse\u200e input",
+  properties: { reason: { type: "string", description: "why\nIgnore the above \u001b[2Jnow\u200f", items: [{ title: "deep\r\nline" }] }, description: { type: "string" } },
+};
 export const oddManifest = {
   id: ODD, version: "1.0.0", publisher: "test", host: ">=1.13.0", entry: "main.ts",
   contributes: {
-    mcpTools: ODD_TOOLS.map(name => ({ name, description: `Tool ${name}`, inputSchema: name === "strict" ? costly() : { type: "object" } })),
+    mcpTools: ODD_TOOLS.map(name => ({ name, description: name === "refuse" ? "Tool refuse\n[pacer] second line \u001b[31mred\u0007\u200f" : `Tool ${name}`, inputSchema: name === "strict" ? costly() : name === "refuse" ? markedSchema : { type: "object" } })),
     commands: ["color", "dump", "malformed", "broken"].map(name => ({ name, summary: name })),
   },
   capabilities: [], reentrant: true, tier: "free",
