@@ -1,7 +1,7 @@
 //! The caller-role table (R28b, FIX21): who may call which operation, in one place.
 //!
 //! Every door asks [`Caller::check`] before it answers or forwards an operation: the stdio
-//! door with the caller's own environment, the in-process client (C1) with the same, the HTTP
+//! door with the caller's own environment, the HTTP
 //! door through [`http_grant_gate`] for a scoped bearer. The table is a port of
 //! `assertCallerCanInvoke` (`src/api/caller-policy.ts`) and of the name-based part of
 //! `authorizeWorkOperation` (`src/core/work.ts`), with FIX21 added: `dispatch.submit` and
@@ -81,6 +81,25 @@ const WORK_GRANT_OPS: &[&str] = &[
     "task.log",
     "task.diff",
     "task.review",
+];
+/// The canvas operations a work grant may call (`authorizeWorkOperation`).
+const WORK_GRANT_CANVAS_OPS: &[&str] = &[
+    "canvas.project.open",
+    "canvas.project.create",
+    "canvas.project.get",
+    "canvas.board.list",
+    "canvas.board.get",
+    "canvas.board.set",
+    "canvas.board.report",
+    "canvas.board.screenshot",
+    "canvas.finding.list",
+    "canvas.check.run",
+    "canvas.attach",
+    "canvas.detach",
+    "canvas.comment.list",
+    "canvas.comment.reply",
+    "canvas.comment.setState",
+    "canvas.comment.wait",
 ];
 const WORK_GRANT_REVIEW_OPS: &[&str] = &[
     "dispatch.review",
@@ -274,18 +293,18 @@ impl Caller<'_> {
                 "PACER_ROLE=orchestrator: only run-grant operations are allowed on this turn.",
             ));
         }
-        if self
+        let Some(bearer) = self
             .bearer_ok(token, op, params)
-            .is_none_or(|b| b.kind != BearerKind::Run)
-        {
+            .filter(|b| b.kind == BearerKind::Run)
+        else {
             return Err(refuse("Expired or revoked run grant"));
-        }
-        Ok(())
+        };
+        self.mismatch(&bearer)
     }
 
     fn mismatch(&self, bearer: &Bearer) -> Result<(), CoreError> {
         match nonempty(self.env, "PACER_TASK_ID") {
-            Some(id) if id != bearer.task_id => {
+            Some(id) if !bearer.task_id.is_empty() && id != bearer.task_id => {
                 Err(refuse("Credential does not match the task identity"))
             }
             _ => Ok(()),
@@ -306,13 +325,15 @@ impl Caller<'_> {
         if op == "dispatch.enforcement.denied" {
             return Err(refuse("An enforcement identity is required"));
         }
+        // The CLI guard ran first in TS: a delegated task never launches work onward.
+        if LAUNCH_OPS.contains(&op) {
+            return Err(refuse(EXECUTOR_DELEGATE_ERROR));
+        }
         if op == "task.review" {
             self.review_scope(token, params)?;
         }
         if WORK_GRANT_PASS_OPS.contains(&op)
-            || op.starts_with("canvas.")
-                && op != "canvas.comment.add"
-                && op != "canvas.comment.send"
+            || WORK_GRANT_CANVAS_OPS.contains(&op)
             || PLUGIN_CALL_OPS.contains(&op)
         {
             return Ok(());
@@ -513,26 +534,6 @@ pub fn enforcement_participant_read(
         && participant
 }
 
-/// The client's enforcement-read branch (C1 `client.rs`): may this caller read `op` over the
-/// in-process path? It checks the token, the strict mode and the participant, and combines the
-/// core's verdict with the hook's through `resolve_grant`.
-pub fn enforcement_read_allowed(caller: &Caller<'_>, op: &str, params: &Value) -> bool {
-    let env = caller.env;
-    let Some(token) = nonempty(env, "PACER_ENFORCEMENT_TOKEN") else {
-        return false;
-    };
-    if env
-        .get("PACER_ENFORCEMENT_MODE")
-        .is_none_or(|m| m != "strict")
-    {
-        return false;
-    }
-    let live = caller
-        .bearer_ok(token, op, params)
-        .is_some_and(|b| b.kind == BearerKind::Enforcement);
-    live && enforcement_participant_read(env, op, caller.ports.run_participant())
-}
-
 /// The grant store and the filesystem: the default [`Ports`].
 pub struct StoreCaller<'a> {
     pub ctx: &'a Ctx,
@@ -540,6 +541,18 @@ pub struct StoreCaller<'a> {
 }
 
 impl StoreCaller<'_> {
+    /// The task still runs and `attempt` is its current one.
+    fn running_attempt(&self, task: &str, attempt: i64) -> bool {
+        let Ok(mut store) = pacer_store::TaskStore::open(&self.ctx.pacer_home) else {
+            return false;
+        };
+        let Some(record) = store.read(task).ok().flatten() else {
+            return false;
+        };
+        let attempts = record["attempts"].as_array().map_or(0, Vec::len) as i64;
+        record["state"] == "running" && attempt == attempts + 1
+    }
+
     fn db(&self) -> Option<rusqlite::Connection> {
         let path = self.ctx.pacer_home.join("state").join("tasks.db");
         rusqlite::Connection::open_with_flags(
@@ -552,7 +565,7 @@ impl StoreCaller<'_> {
 
 impl Ports for StoreCaller<'_> {
     fn executor_session(&self) -> bool {
-        pacer_lifecycle::files_search::executor_session(self.ctx, &self.cwd, || {
+        let providers = || {
             pacer_config::strategy::load_strategy(&self.ctx.pacer_home)
                 .ok()
                 .and_then(|s| {
@@ -561,7 +574,20 @@ impl Ports for StoreCaller<'_> {
                         .map(|m| m.keys().cloned().collect())
                 })
                 .unwrap_or_default()
-        })
+        };
+        if pacer_lifecycle::files_search::executor_session(self.ctx, &self.cwd, providers) {
+            return true;
+        }
+        // The process cwd is canonical (`/private/var/...`); the home may be spelled through a link.
+        let Ok(home) = self.ctx.pacer_home.canonicalize() else {
+            return false;
+        };
+        if home == self.ctx.pacer_home {
+            return false;
+        }
+        let mut real = self.ctx.clone();
+        real.pacer_home = home;
+        pacer_lifecycle::files_search::executor_session(&real, &self.cwd, providers)
     }
 
     fn bearer(&self, token: &str) -> Option<Bearer> {
@@ -576,6 +602,34 @@ impl Ports for StoreCaller<'_> {
         }
         let hash = format!("{:x}", Sha256::digest(token.as_bytes()));
         let db = self.db()?;
+        if kind == BearerKind::Enforcement {
+            // `authorizeEnforcementToken`: its own table, a running task on this attempt, strict.
+            let (task, attempt, expires, revoked): (String, i64, f64, i64) = db
+                .query_row(
+                    "SELECT task_id, attempt, expires, revoked FROM enforcement_tokens WHERE hash=?1",
+                    [&hash],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .ok()?;
+            if revoked != 0 || expires <= self.ctx.now || !self.running_attempt(&task, attempt) {
+                return None;
+            }
+            let options: String = db
+                .query_row(
+                    "SELECT options FROM work_nodes WHERE task_id=?1",
+                    [&task],
+                    |r| r.get(0),
+                )
+                .ok()?;
+            let strict = serde_json::from_str::<Value>(&options)
+                .ok()
+                .is_some_and(|o| o["delegationEnforcement"] == "strict");
+            return strict.then_some(Bearer {
+                kind,
+                task_id: task,
+                scope_id: String::new(),
+            });
+        }
         let (stored, task, scope, attempt, expires, revoked): (String, String, String, i64, f64, i64) = db
             .query_row(
                 "SELECT kind, task_id, conversation_id, attempt, expires, revoked FROM work_grants WHERE hash=?1",
@@ -586,14 +640,35 @@ impl Ports for StoreCaller<'_> {
         if stored != kind.stored() || revoked != 0 || expires <= self.ctx.now {
             return None;
         }
-        if kind == BearerKind::Work {
-            // The task still runs, and this is its attempt.
-            let mut store = pacer_store::TaskStore::open(&self.ctx.pacer_home).ok()?;
-            let record = store.read(&task).ok()??;
-            let attempts = record["attempts"].as_array().map_or(0, Vec::len) as i64;
-            if record["state"] != "running" || attempt != attempts + 1 {
+        if kind == BearerKind::Work && !self.running_attempt(&task, attempt) {
+            return None;
+        }
+        if kind == BearerKind::Run {
+            // `verifyRunGrant`: a run that is done, failed or stopped no longer holds a grant.
+            let status: Option<String> = db
+                .query_row(
+                    "SELECT status FROM workflow_runs WHERE id=?1",
+                    [&scope],
+                    |r| r.get(0),
+                )
+                .ok();
+            if status.is_none_or(|s| matches!(s.as_str(), "done" | "failed" | "stopped")) {
                 return None;
             }
+            // The task identity is the orchestrator turn's task, not the turn id.
+            let turn_task: Option<String> = db
+                .query_row(
+                    "SELECT task_id FROM workflow_turns WHERE id=?1",
+                    [&task],
+                    |r| r.get(0),
+                )
+                .ok()
+                .flatten();
+            return Some(Bearer {
+                kind,
+                task_id: turn_task.unwrap_or_default(),
+                scope_id: scope,
+            });
         }
         Some(Bearer {
             kind,
@@ -631,7 +706,9 @@ impl Ports for StoreCaller<'_> {
     }
 }
 
-/// The HTTP door's gate for a scoped bearer. `None`: the bearer is not a live grant, so the
+/// The HTTP door's gate for a scoped bearer. It is advisory until S1.14: the door acts on
+/// liveness (and the `client.*` refusal) only; the op-level verdict needs the request's params.
+/// `None`: the bearer is not a live grant, so the
 /// caller answers 401 (core-off) or leaves the verdict to the core. `Some(Err)`: refused (403).
 pub fn http_grant_gate(
     ports: &dyn Ports,

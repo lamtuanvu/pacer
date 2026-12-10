@@ -78,7 +78,9 @@ impl AdmitHost for Host<'_> {
             .as_object()
             .into_iter()
             .flatten()
-            .filter(|(id, grant)| grant["policy"] == true && !disabled.contains(&id.as_str()))
+            // `policy` is absent on legacy grants: only an explicit `false` opts out (TS
+            // `policyUnavailable`), so a grant without the key is a policy this build cannot run.
+            .filter(|(id, grant)| grant["policy"] != false && !disabled.contains(&id.as_str()))
             .map(|(id, _)| id.clone())
             .collect();
         installed.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));

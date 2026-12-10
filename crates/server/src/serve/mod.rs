@@ -336,8 +336,12 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 .await;
         }
         if crate::native::task_delegation_ops::is_delegation_op(op.name) {
-            use crate::native::task_delegation_ops::{Admission, admit};
-            let reply = match admit(&ctx, op.name, &params) {
+            use crate::native::task_delegation_ops::Admission;
+            let admitted = {
+                let (c, n, p) = (ctx.clone(), op.name, params.clone());
+                spawn_admit(c, n, p).await
+            };
+            let reply = match admitted {
                 Ok(Admission::Core) => {
                     let Some(target) = state.core.target().await else {
                         return proxy::unavailable(false);
@@ -1011,18 +1015,27 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             .unwrap_or("")
             .to_owned();
         let at = ctx.at_now();
-        let ports = crate::caller_role::StoreCaller {
-            ctx: &at,
-            cwd: std::path::PathBuf::new(),
+        let op = path["/v3/ops/".len()..].to_owned();
+        // Liveness and the `client.*` refusal only (the op-level table over HTTP is S1.14).
+        let verdict = {
+            let (op, bearer) = (op.clone(), bearer.clone());
+            tokio::task::spawn_blocking(move || {
+                let ports = crate::caller_role::StoreCaller {
+                    ctx: &at,
+                    cwd: std::path::PathBuf::new(),
+                };
+                crate::caller_role::http_grant_gate(
+                    &ports,
+                    &pacer_hooks::NoopGrant,
+                    &bearer,
+                    &op,
+                    &Value::Null,
+                )
+            })
+            .await
+            .unwrap_or_else(|_| Some(Err(CoreError::new(Code::Internal, "grant check failed"))))
         };
-        let op = &path["/v3/ops/".len()..];
-        match crate::caller_role::http_grant_gate(
-            &ports,
-            &pacer_hooks::NoopGrant,
-            &bearer,
-            op,
-            &Value::Null,
-        ) {
+        match verdict {
             None if pacer_foundation::core_off::is_off() => {
                 return native_json(
                     StatusCode::UNAUTHORIZED,
@@ -1469,4 +1482,17 @@ pub fn run_serve_blocking(
             native_host::exit_code(&error)
         }
     }
+}
+
+#[allow(clippy::result_large_err)]
+async fn spawn_admit(
+    ctx: Ctx,
+    op: &'static str,
+    params: Value,
+) -> Result<crate::native::task_delegation_ops::Admission, CoreError> {
+    tokio::task::spawn_blocking(move || {
+        crate::native::task_delegation_ops::admit(&ctx, op, &params)
+    })
+    .await
+    .unwrap_or_else(|e| Err(CoreError::new(Code::Internal, e.to_string())))
 }

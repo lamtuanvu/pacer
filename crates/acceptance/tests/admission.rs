@@ -268,7 +268,14 @@ fn d12_an_executor_session_cannot_delegate_or_submit_onward() {
         "task.review",
         json!({"id": "t-20261210-120000-aaaa", "verdict": "accept"}),
     );
-    assert_eq!(failed(&review).0, "not_allowed", "{review}");
+    assert_eq!(
+        failed(&review),
+        (
+            "not_allowed",
+            "PACER_ROLE=executor: executors cannot review their own task; only a child they dispatched this run (use pacer dispatch review)."
+        ),
+        "{review}"
+    );
     drop(rpc);
     no_service_manager_call(&sb);
 }
@@ -352,6 +359,175 @@ fn a_scoped_bearer_is_judged_before_it_is_refused() {
     let token = format!("pwg_{}", "ab".repeat(32));
     let reply = sb.http_with_token(&service, &token, "client.list", json!({}));
     assert_eq!(reply.status, 401, "{}", reply.body);
+    drop(service);
+    no_service_manager_call(&sb);
+}
+
+#[test]
+fn f1_closed_mode_counts_a_legacy_grant_without_a_policy_key() {
+    let legacy = format!(
+        "{STRATEGY}plugins:\n  policy:\n    mode: closed\n  installed:\n    guard:\n      version: 1.0.0\n      capabilities: []\n"
+    );
+    let sb = sandbox(&legacy);
+    let repo = sb.repo().display().to_string();
+    let mut rpc = hello(&sb);
+    let reply = delegate(&mut rpc, &repo, json!({}));
+    assert_eq!(
+        failed(&reply),
+        ("unavailable", "policy plugin unavailable in this build"),
+        "{reply}"
+    );
+    let list = rpc.call("task.list", json!({}));
+    assert_eq!(
+        ok(&list)["tasks"].as_array().map(Vec::len),
+        Some(0),
+        "{list}"
+    );
+    drop(rpc);
+    no_service_manager_call(&sb);
+    // Only an explicit `policy: false` opts a grant out.
+    let optout = format!("{legacy}      policy: false\n");
+    let sb = sandbox(&optout);
+    let repo = sb.repo().display().to_string();
+    let mut rpc = hello(&sb);
+    assert_eq!(ok(&delegate(&mut rpc, &repo, json!({})))["state"], "queued");
+    drop(rpc);
+    no_service_manager_call(&sb);
+}
+
+#[test]
+fn d12_an_executor_is_known_by_its_worktree_cwd_too() {
+    let mut sb = sandbox(STRATEGY);
+    let cwd = sb
+        .pacer_home()
+        .join("worktrees/repo/t-20261210-120000-aaaa/src");
+    fs::create_dir_all(&cwd).unwrap_or_default();
+    sb.set_cwd(cwd);
+    let repo = sb.repo().display().to_string();
+    let mut rpc = hello(&sb);
+    let reply = delegate(&mut rpc, &repo, json!({}));
+    assert_eq!(
+        failed(&reply),
+        (
+            "not_allowed",
+            "PACER_ROLE=executor: pacer executors cannot delegate onward; complete the assigned task directly."
+        ),
+        "{reply}"
+    );
+    drop(rpc);
+    no_service_manager_call(&sb);
+}
+
+#[test]
+fn f5_a_plugin_line_serde_cannot_read_is_still_judged() {
+    let mut sb = sandbox(STRATEGY);
+    sb.set_env("PACER_ROLE", "executor");
+    let mut rpc = hello(&sb);
+    rpc.send_line(r#"{"jsonrpc":"2.0","id":77,"method":"plugin.enable","params":{"id":"\ud800"}}"#);
+    let reply = loop {
+        let reply = rpc
+            .read(std::time::Duration::from_secs(30))
+            .unwrap_or_else(|| panic!("no reply to the lone-surrogate line"));
+        if reply["id"] == json!(77) {
+            break reply;
+        }
+    };
+    let (code, message) = failed(&reply);
+    assert_eq!(code, "not_allowed", "{reply}");
+    assert!(
+        message.starts_with("PACER_ROLE=executor: enabling a plugin"),
+        "{message}"
+    );
+    drop(rpc);
+    no_service_manager_call(&sb);
+}
+
+fn bearer_status(
+    sb: &Sandbox,
+    service: &pacer_acceptance::Service,
+    token: &str,
+    op: &str,
+) -> (u16, String) {
+    let reply = sb.http_with_token(service, token, op, json!({}));
+    (reply.status, reply.body)
+}
+
+#[test]
+fn http_judges_the_bearer_before_it_refuses_the_operation() {
+    let mut sb = sandbox(STRATEGY);
+    // The service with a strategy starts its plugin link, which the core-off tripwire names.
+    sb.allow_core_reach("plugin core link");
+    let repo = sb.repo().display().to_string();
+    let mut rpc = hello(&sb);
+    let created = delegate(&mut rpc, &repo, json!({}));
+    let id = ok(&created)["task_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    drop(rpc);
+    // A running task on its first attempt, with a live and an expired work grant.
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap_or_else(|e| panic!("{e}"));
+    store
+        .update_current(&id, 1.0, |task| {
+            task["state"] = json!("running");
+            Ok(())
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    let hash = |token: &str| {
+        use sha2::Digest;
+        hex::encode(sha2::Sha256::digest(token.as_bytes()))
+    };
+    let (live, expired, revoked) = (
+        format!("pwg_{}", "11".repeat(32)),
+        format!("pwg_{}", "22".repeat(32)),
+        format!("pwg_{}", "33".repeat(32)),
+    );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    let db = store.connection().unwrap_or_else(|e| panic!("{e}"));
+    for (token, expires, revoked) in [
+        (&live, now + 600.0, 0),
+        (&expired, now - 600.0, 0),
+        (&revoked, now + 600.0, 1),
+    ] {
+        db.execute(
+            "INSERT INTO work_grants(hash,task_id,attempt,expires,revoked,kind,conversation_id) VALUES(?1,?2,1,?3,?4,'work','')",
+            rusqlite::params![hash(token), id, expires, revoked],
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+    drop(store);
+    let service = sb.serve();
+    for (token, why, op) in [
+        (&expired, "expired pwg_", "client.list"),
+        (&revoked, "revoked pwg_", "client.list"),
+        (
+            &format!("prg_{}", "44".repeat(32)),
+            "unknown prg_",
+            "client.list",
+        ),
+        (
+            &format!("pag_{}", "55".repeat(32)),
+            "unknown pag_",
+            "assistant.tool",
+        ),
+        (
+            &format!("pet_{}", "66".repeat(32)),
+            "unknown pet_",
+            "dispatch.enforcement.denied",
+        ),
+    ] {
+        let (status, body) = bearer_status(&sb, &service, token, op);
+        assert_eq!(status, 401, "{why}: {body}");
+    }
+    // A live grant is judged live, then client.* is refused to it: 403, not 401.
+    let (status, body) = bearer_status(&sb, &service, &live, "client.list");
+    assert_eq!(status, 403, "{body}");
+    assert!(
+        body.contains("client operations are not available to a scoped grant"),
+        "{body}"
+    );
     drop(service);
     no_service_manager_call(&sb);
 }

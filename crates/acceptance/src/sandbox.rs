@@ -91,6 +91,7 @@ pub struct Sandbox {
     logs: Arc<Mutex<Vec<PathBuf>>>,
     allowed_skips: Vec<String>,
     extra_env: Vec<(String, String)>,
+    cwd: Option<PathBuf>,
 }
 
 /// Process groups this harness created whose leader it has not reaped yet. A group is only
@@ -284,6 +285,7 @@ impl Sandbox {
             logs: Arc::default(),
             allowed_skips: Vec::new(),
             extra_env: Vec::new(),
+            cwd: None,
         }
     }
 
@@ -291,6 +293,11 @@ impl Sandbox {
     pub fn set_env(&mut self, key: &str, value: &str) {
         self.extra_env.retain(|(k, _)| k != key);
         self.extra_env.push((key.into(), value.into()));
+    }
+
+    /// Runs the pacer binary from `dir` instead of the repository (an executor's worktree).
+    pub fn set_cwd(&mut self, dir: PathBuf) {
+        self.cwd = Some(dir);
     }
 
     /// Removes one variable set with `set_env`, for every process started afterwards.
@@ -375,7 +382,7 @@ impl Sandbox {
             .args(args)
             .env_clear()
             .envs(self.env())
-            .current_dir(self.repo())
+            .current_dir(self.cwd.clone().unwrap_or_else(|| self.repo()))
             .process_group(0);
         command
     }

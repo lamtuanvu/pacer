@@ -350,7 +350,7 @@ fn a_hook_can_deny_a_live_grant_but_never_admit_a_dead_one() {
 }
 
 #[test]
-fn enforcement_read_needs_strict_mode_the_token_and_a_participant() {
+fn enforcement_identity_reads_a_run_and_reports_a_denial_only() {
     let t = token("pet_");
     let mut fake = Fake {
         participant: true,
@@ -369,46 +369,7 @@ fn enforcement_read_needs_strict_mode_the_token_and_a_participant() {
         ("PACER_ROLE", "executor"),
         ("PACER_ENFORCEMENT_MODE", "strict"),
     ];
-    let read = |env: &HashMap<String, String>, fake: &Fake, grants: &dyn GrantHook| {
-        enforcement_read_allowed(
-            &Caller {
-                env,
-                ports: fake,
-                grants,
-            },
-            "run.get",
-            &json!({}),
-        )
-    };
-    assert!(read(&env(&base), &fake, &NoopGrant));
-    // Not strict: refused.
-    let mut loose = base.to_vec();
-    loose[2] = ("PACER_ENFORCEMENT_MODE", "plain");
-    assert!(!read(&env(&loose), &fake, &NoopGrant));
-    // A work grant beside it is a different credential.
-    let mut mixed = base.to_vec();
-    mixed.push(("PACER_WORK_GRANT", "pwg_x"));
-    assert!(!read(&env(&mixed), &fake, &NoopGrant));
-    // No participant, an unknown token, or a hook denial.
-    assert!(!read(
-        &env(&base),
-        &Fake {
-            participant: false,
-            bearers: fake.bearers.clone(),
-            ..Fake::default()
-        },
-        &NoopGrant
-    ));
-    assert!(!read(
-        &env(&base),
-        &Fake {
-            participant: true,
-            ..Fake::default()
-        },
-        &NoopGrant
-    ));
-    assert!(!read(&env(&base), &fake, &Deny));
-    // The check path agrees: a read-op passes, any other op names the denial-only rule.
+    // A read-op passes, any other op names the denial-only rule.
     let e = env(&base);
     Caller {
         env: &e,
@@ -465,3 +426,6 @@ fn http_gate_distinguishes_a_dead_bearer_from_a_refused_op() {
         .unwrap()
         .unwrap();
 }
+
+#[path = "store_tests.rs"]
+mod store_tests;
