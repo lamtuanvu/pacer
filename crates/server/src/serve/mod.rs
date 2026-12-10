@@ -9,6 +9,7 @@ pub mod attachment_routes;
 pub mod auth;
 pub mod capture_routes;
 mod cleanup_loops;
+mod certify_loop;
 pub mod core_child;
 pub mod discovery;
 #[cfg(feature = "test-seams")]
@@ -24,6 +25,7 @@ mod events_sse_tests;
 #[path = "tests/fallthrough.rs"]
 mod fallthrough_tests;
 pub mod heartbeat;
+mod jobs_loop;
 mod js_trim;
 #[cfg(test)]
 #[path = "tests/listener.rs"]
@@ -58,6 +60,7 @@ pub mod native_listener;
 pub mod native_trust;
 pub mod proxy;
 pub(crate) mod read_cache;
+mod scoped;
 mod session_ws;
 #[cfg(test)]
 #[path = "tests/session_ws.rs"]
@@ -278,6 +281,16 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         return capture_routes::handle(req, &ctx).await;
     }
+    // Core-off, a scoped bearer's managed-dispatch ops are answered here (S1.14).
+    if auth == auth::AuthKind::Task
+        && pacer_foundation::core_off::is_off()
+        && req.method() == axum::http::Method::POST
+        && let Some(name) = req.uri().path().strip_prefix("/v3/ops/")
+        && scoped::handles(name)
+    {
+        let name = name.to_owned();
+        return scoped::handle(&state, req, ctx, &name).await;
+    }
     // The core remains authoritative for task grants and scoped work sessions.
     if !state.scoped_work
         && auth != auth::AuthKind::Task
@@ -353,6 +366,18 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             };
             let reply = match admitted {
                 Ok(Admission::Core) => {
+                    if let Some(result) =
+                        crate::native::doctor_fix::core_off_reply(&ctx.at_now(), op.name, &params)
+                            .await
+                    {
+                        crate::native::msg_write_sync::trace(op.name, None);
+                        return match result {
+                            Ok(result) => {
+                                native_json(StatusCode::OK, serde_json::json!({"result":result}))
+                            }
+                            Err(error) => native_error(error),
+                        };
+                    }
                     let Some(target) = state.core.target().await else {
                         return proxy::unavailable(false);
                     };
@@ -478,6 +503,20 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         if crate::native::enforcement_ops::needs_dispatch_parts(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
+            if pacer_foundation::core_off::is_off() {
+                let result = match op.name {
+                    "dispatch.enforcement" => {
+                        crate::native::enforcement_ops::dispatch_enforcement_native(&ctx, params)
+                    }
+                    _ => crate::native::enforcement_ops::dispatch_enforcement_denied_native(
+                        &ctx, params,
+                    ),
+                };
+                return match result.await {
+                    Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
+                    Err(error) => native_error(error),
+                };
+            }
             let mut bridge = crate::native::dispatch_enforcement_sync::HttpBridge {
                 target: state.core.target().await,
             };
@@ -1394,6 +1433,8 @@ pub async fn run_serve(
     if core_off {
         // With the TypeScript core running it keeps its own sweep and retention timers.
         service_loops.extend(cleanup_loops::loops(&ctx));
+        // Core-on, the TypeScript service certifies.
+        service_loops.push(Arc::new(certify_loop::CertifyLoop(status_parts.clone())));
     }
     #[cfg(feature = "test-seams")]
     if core_off {

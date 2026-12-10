@@ -25,8 +25,13 @@ use serde_json::{Map, Value, json};
 
 type Object = Map<String, Value>;
 
-pub(super) struct Host<'a> {
+pub(crate) struct Host<'a> {
     pub ctx: &'a Ctx,
+}
+
+/// The host's runner exclusions (runner id to reason) for a strategy.
+pub(crate) fn host_exclusions(ctx: &Ctx, strategy: &Value) -> Value {
+    Host { ctx }.exclusions(strategy)
 }
 
 const BUILT_IN_AGENTS: &[&str] = &["claude-code", "codex", "cursor", "grok", "agy", "opencode"];
@@ -144,7 +149,7 @@ fn local_stamp(now: i64) -> String {
         .unwrap_or_else(|| "19700101-000000".into())
 }
 
-pub(super) fn core_error(error: AdmitError) -> CoreError {
+pub(crate) fn core_error(error: AdmitError) -> CoreError {
     let (code, message, hint) = match error {
         AdmitError::Invalid { message, hint } => (Code::InvalidInput, message, hint),
         AdmitError::Conflict { message, hint } => (Code::Conflict, message, hint),
@@ -164,7 +169,7 @@ fn store_error(error: impl ToString) -> CoreError {
 }
 
 /// `summarizeTask`: the API task summary, with the difficulty fields leading.
-fn summary(task: &Value) -> Value {
+pub(crate) fn summary(task: &Value) -> Value {
     let mut out = Map::new();
     if task["difficultySource"].is_string() {
         for key in ["difficulty", "difficultySource", "model"] {
@@ -179,8 +184,26 @@ fn summary(task: &Value) -> Value {
     Value::Object(out)
 }
 
-fn state(ctx: &Ctx) -> Result<AdmissionState, CoreError> {
+pub(crate) fn state(ctx: &Ctx) -> Result<AdmissionState, CoreError> {
     AdmissionState::open(&ctx.pacer_home).map_err(|e| store_error(e.0))
+}
+
+/// Admit one request built by a caller with its own checks (managed dispatch). `configure` sets
+/// the request's work parent, work request and placement.
+pub(crate) fn admit_work<'a>(
+    ctx: &Ctx,
+    raw: Value,
+    default_repo: String,
+    repo_ref: Value,
+    configure: impl FnOnce(&mut DelegateRequest<'a>),
+) -> Result<Admitted, CoreError> {
+    let host = Host { ctx };
+    let mut request = DelegateRequest::new(raw, default_repo);
+    request.repo_ref = Some(repo_ref);
+    request.source = Some("planner".into());
+    configure(&mut request);
+    let mut store = state(ctx)?;
+    admit(ctx, &mut store, &host, request).map_err(core_error)
 }
 
 pub(super) fn delegate(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {

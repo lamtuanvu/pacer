@@ -1,17 +1,18 @@
-//! Native `dispatch.submit`, `dispatch.child`, `dispatch.wait`, `dispatch.review`,
+//! Params shapes and core-on bridge for `dispatch.submit`, `dispatch.child`, `dispatch.wait`, `dispatch.review`,
 //! `dispatch.retry`, `dispatch.answer` and `dispatch.stop` (`submitWork`,
 //! `delegateChild`, `waitWork`, `reviewWork`, `retryWork`, `answerWork` and
 //! `stopWork` in `src/core/work.ts`).
 //!
-//! Rust owns the caller refusals (`authorizeWorkOperation`) and the Zod issue
-//! text of the published params. A request that would act stays forwarded:
-//! admission and `launchTaskRunner` spawn, queue drain and runner supervision
-//! while waiting, and the review, retry, answer and subtree-stop transactions
-//! belong to Core. `options` on `submit` and `child` forwards as well, because
-//! `workOptionsSchema` issues interleave with the other fields' issues. So does
-//! a fractional, exponent or out-of-range number in a schema field, which
-//! serde_json may round differently from `JSON.parse`.
-//! Callers holding a work grant never reach these handlers.
+//! This module owns the published params shapes (the Zod issue text) and the core-on refusals of
+//! `authorizeWorkOperation`. With the core on, a request that would act stays forwarded to Core
+//! (`lifecycle_stays_forwarded`). With the core off the native handlers in `pacer-task-ops`
+//! (`dispatch_work_ops`) run the transactions and validate through [`check_params`]; these
+//! bridge handlers answer `unavailable` only if reached. `options` on `submit` and `child`
+//! forwards, because `workOptionsSchema` issues interleave with the other fields' issues, as does
+//! a fractional, exponent or out-of-range number in a schema field, which serde_json may round
+//! differently from `JSON.parse`.
+//! Grant holders reach the native handlers through the scoped doors, which authorize the
+//! grant per operation and task scope (`require_work_scope`); `authorize` here refuses them.
 #![allow(clippy::result_large_err)]
 use pacer_foundation::{
     Ctx,
@@ -193,9 +194,26 @@ fn inexact_number(shape: Shape, p: &Map<String, Value>) -> bool {
         .any(|(name, ..)| matches!(p.get(*name), Some(Value::Number(n)) if n.is_f64()))
 }
 
-/// Inputs Rust would not refuse: Core spawns, supervises and settles the work.
+/// The published params of a lifecycle op, checked as its Zod schema. The caller check is the
+/// native handler's own: a grant holder passes where `authorize` refuses an executor role.
+pub fn check_params(op: &str, params: &Value) -> Result<Map<String, Value>, CoreError> {
+    let Some(shape) = shape(op) else {
+        return Err(CoreError::new(
+            Code::UnknownOp,
+            format!("unknown operation \"{op}\""),
+        ));
+    };
+    let p = params_object(params)?;
+    finish(params_issues(shape, &p))?;
+    Ok(p)
+}
+
+/// Inputs Rust would not refuse: Core spawns, supervises and settles the work. With the core off
+/// there is nothing to forward to: the native handlers in `pacer-task-ops` answer them.
 pub fn lifecycle_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    LIFECYCLE_OPS.contains(&op) && check(ctx, op, params).is_ok()
+    !pacer_foundation::core_off::is_off()
+        && LIFECYCLE_OPS.contains(&op)
+        && check(ctx, op, params).is_ok()
 }
 
 fn refuse<'a>(ctx: &'a Ctx, op: &'static str, params: Value) -> OpFuture<'a> {

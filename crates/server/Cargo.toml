@@ -30,6 +30,7 @@ pacer-status = { path = "../status" }
 pacer-routing = { path = "../routing" }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 pacer-config = { path = "../config" }
+uuid = { version = "1", features = ["v4"] }
 pacer-engine = { path = "../engine" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-hooks = { path = "../hooks" }
@@ -49,6 +50,8 @@ pacer-agent-connect = { path = "../agent-connect" }
 pacer-planners = { path = "../planners" }
 pacer-update = { path = "../update" }
 pacer-cleanup = { path = "../cleanup" }
+pacer-jobs = { path = "../jobs" }
+pacer-redact = { path = "../redact" }
 pacer-runtime = { path = "../runtime" }
 pacer-runner = { path = "../runner" }
 pacer-exec = { path = "../exec" }

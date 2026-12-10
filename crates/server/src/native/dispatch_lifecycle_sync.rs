@@ -16,7 +16,7 @@ pub(crate) fn dispatch_lifecycle_stays_forwarded(ctx: &Ctx, op: &str, params: &V
 /// surrogate escapes and numbers past the f64 range.
 pub(crate) fn forwards_undecodable_body(op: &str) -> bool {
     op == "config.set"
-        || lifecycle_ops::LIFECYCLE_OPS.contains(&op)
+        || (lifecycle_ops::LIFECYCLE_OPS.contains(&op) && !pacer_foundation::core_off::is_off())
         || pacer_task_ops::session_lifecycle_ops::uses_admission(op)
         || pacer_task_ops::task_delegation_ops::is_delegation_op(op)
         || matches!(

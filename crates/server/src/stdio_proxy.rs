@@ -340,6 +340,19 @@ async fn forward_input<
                     let admitted = admit_blocking(&request_ctx, op.name, &params).await;
                     let result = match admitted {
                         Ok(Admission::Core) => {
+                            if let Some(result) = crate::native::doctor_fix::core_off_reply(
+                                &request_ctx,
+                                op.name,
+                                &params,
+                            )
+                            .await
+                            {
+                                crate::native::msg_write_sync::trace(op.name, request.get("id"));
+                                if let Some(id) = request.get("id") {
+                                    write_line(out, &rpc_line(id, result)?).await?;
+                                }
+                                continue;
+                            }
                             core.write_all(&line).await?;
                             core.flush().await?;
                             continue;
@@ -521,6 +534,28 @@ async fn forward_input<
                 }
                 if crate::native::enforcement_ops::needs_dispatch_parts(op.name) {
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
+                    if pacer_foundation::core_off::is_off() {
+                        let result = match op.name {
+                            "dispatch.enforcement" => {
+                                crate::native::enforcement_ops::dispatch_enforcement_native(
+                                    &request_ctx,
+                                    params,
+                                )
+                                .await
+                            }
+                            _ => {
+                                crate::native::enforcement_ops::dispatch_enforcement_denied_native(
+                                    &request_ctx,
+                                    params,
+                                )
+                                .await
+                            }
+                        };
+                        if let Some(id) = request.get("id") {
+                            write_line(out, &rpc_line(id, result)?).await?;
+                        }
+                        continue;
+                    }
                     let mut bridge = crate::native::dispatch_enforcement_sync::StdioBridge {
                         core: &mut core,
                         prefix: sync.0,
@@ -1256,7 +1291,8 @@ async fn proxy(core: Option<Vec<String>>, env: HashMap<String, String>) -> io::R
     if !forward.is_empty() {
         eprintln!("pacer: PACER_FORWARD_OPS={forward}");
     }
-    let registry = service_registry(if scoped_work { "*" } else { forward });
+    let scoped_list = scoped_work.then(|| crate::native::scoped_forward(core_off));
+    let registry = service_registry(scoped_list.as_deref().unwrap_or(forward));
     let forward_hello = scoped_work
         || forward
             .split(',')
