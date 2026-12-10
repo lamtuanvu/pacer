@@ -18,9 +18,11 @@ pub const ARGS: &[Arg] = &[Arg {
 /// top-level help, as the TypeScript `help` ignored its arguments.
 pub fn help(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     let words = inv.args.positionals.clone();
+    // A hidden family root (`strategy`, `project`) is described by its usage line, as
+    // `pacer strategy --help` does; other hidden and retired rows are not.
     if let Some((verb, _)) = find(VERBS, &words)
-        && !verb.hidden
         && !matches!(verb.stage, crate::table::Stage::Retired(_))
+        && (!verb.hidden || verb.is_family_root())
     {
         inv.io.line(help::verb_help(verb).trim_end_matches('\n'));
         return Ok(0);

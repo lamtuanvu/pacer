@@ -60,7 +60,7 @@ generated from the command table and checked against it in CI.
 
 - `install <planner> [--mcp|--no-mcp]`: wire pacer into claude-code, codex, cursor or opencode
 - `uninstall <planner> | --all [--yes] [--binary]`: undo pacer install (restores backups); --all removes everything
-- `init [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]`: set up strategy, service, agents and Orca live panel
+- `init [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]`: set up strategy, service and agents
 - `setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]`: connect detected agent CLIs
 - `doctor [--json]`: check strategy, CLIs, usage and installed integrations
 - `integrations refresh [--json]`: refresh previously connected agent integrations
@@ -73,7 +73,7 @@ generated from the command table and checked against it in CI.
 **Sessions and messaging**
 
 - `session start|end|resume|io`: work interactively or stream JSON session I/O
-- `attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]`: attach a terminal to a running task
+- `attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux]]`: attach a terminal to a running task
 - `takeover <task-id> [--no-attach]`: take over a headless run
 - `watch <task-id> [--timeout <seconds>] [--json]`: stream output until settled (default 600, max 3000)
 - `msg hook session|stop|prompt --planner <planner>`: planner message hook

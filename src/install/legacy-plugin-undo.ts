@@ -112,7 +112,7 @@ export async function uninstallLegacyPluginRecord(ctx: Ctx) {
         if (failures.length)
           throw new CoreError(
             "conflict",
-            "legacy plugin restore is pending; install record, files and backups retained. Resolve the occupied destination or missing backup and retry pacer plugin uninstall",
+            "legacy plugin restore is pending; install record, files and backups retained. Resolve the occupied destination or missing backup and retry pacer uninstall --all",
           );
         session.preflight(plan.files);
         const planners = { ...manifest.planners };

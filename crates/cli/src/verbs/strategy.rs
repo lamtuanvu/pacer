@@ -102,6 +102,17 @@ pub fn use_strategy(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     Ok(0)
 }
 
+/// `pacer strategy use <name>` printed the JSON `{name, path}` in TypeScript; only `pacer use`
+/// printed the `active strategy:` line.
+pub fn strategy_use(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
+    let name = inv.args.pos(0).unwrap_or_default().to_owned();
+    let result = inv
+        .call("strategy.use", json!({"name": name}))
+        .map_err(flag_words)?;
+    pretty(inv, &json!({"name": name, "path": result["path"]}));
+    Ok(0)
+}
+
 pub fn list(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     let result = inv.call("strategy.list", json!({})).map_err(flag_words)?;
     pretty(inv, &result);

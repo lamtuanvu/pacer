@@ -58,7 +58,7 @@ export async function serviceStatus(ctx: Ctx) {
 
 /** Kept so protocol 3 clients get a clear refusal; remove with the next protocol major (API-2). */
 export function pluginInstall(): never {
-  throw new CoreError("not_allowed", "pacer no longer ships an Orca plugin", "Use the pacer desktop app or pacer open. Remove an earlier install with: pacer plugin uninstall");
+  throw new CoreError("not_allowed", "pacer no longer ships an Orca plugin", "Use the pacer desktop app or pacer open. Remove an earlier install with: pacer uninstall --all, then remove pacer from Orca Settings > Plugins");
 }
 
 function plannerTarget(ctx:Ctx,agent:AgentId) {

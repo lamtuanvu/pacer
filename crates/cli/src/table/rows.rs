@@ -126,7 +126,7 @@ pub static VERBS: &[Verb] = &[
         .args(verbs::strategy::NAME_ARG)
         .op(Op::Call("strategy.use"))
         .json_errors()
-        .native(verbs::strategy::use_strategy),
+        .native(verbs::strategy::strategy_use),
     Verb::new(&["strategy", "rm"], CoreLoop, "delete a strategy that is not active", P)
         .args(verbs::strategy::NAME_ARG)
         .op(Op::Call("strategy.remove"))
@@ -176,7 +176,7 @@ pub static VERBS: &[Verb] = &[
         .text("<planner> [--mcp|--no-mcp]"),
     Verb::new(&["uninstall"], Install, "undo pacer install (restores backups); --all removes everything", P)
         .text("<planner> | --all [--yes] [--binary]"),
-    Verb::new(&["init"], Install, "set up strategy, service, agents and Orca live panel", P)
+    Verb::new(&["init"], Install, "set up strategy, service and agents", P)
         .text("[--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]")
         .exit(&[exit("failure during the run", 1)]),
     Verb::new(&["setup"], Install, "connect detected agent CLIs", P)
@@ -205,7 +205,7 @@ pub static VERBS: &[Verb] = &[
         .text("start|end|resume|io")
         .needs_service(),
     Verb::new(&["attach"], Sessions, "attach a terminal to a running task", P)
-        .text("<task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]")
+        .text("<task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux]]")
         .needs_service(),
     Verb::new(&["takeover"], Sessions, "take over a headless run", P)
         .text("<task-id> [--no-attach]")

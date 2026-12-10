@@ -32,6 +32,19 @@ fn help_is_the_generated_text_in_every_spelling() {
     assert!(direct.stdout.starts_with("usage: pacer pause <for>\n"));
 }
 
+/// `help strategy` and `help project` print what `strategy --help` and `project --help` print.
+#[test]
+fn help_of_a_family_root_matches_its_help_flag() {
+    let sb = sandbox();
+    for family in ["strategy", "project"] {
+        let direct = sb.cli(&[family, "--help"]);
+        let via = sb.cli(&["help", family]);
+        assert_eq!((direct.code, via.code), (0, 0));
+        assert_eq!(direct.stdout, via.stdout, "{family}");
+        assert!(direct.stdout.starts_with(&format!("usage: pacer {family}")));
+    }
+}
+
 /// Help answered from the table also covers a verb that still runs in the core: no core runs.
 #[test]
 fn help_of_a_core_verb_is_answered_from_the_table() {
@@ -219,7 +232,11 @@ fn strategy_verbs_write_and_read_the_strategy_files() {
         busy.stderr
             .starts_with("pacer strategy: cannot delete the active strategy")
     );
-    assert_eq!(sb.cli(&["strategy", "use", "default"]).code, 0);
+    let json_use = sb.cli(&["strategy", "use", "default"]);
+    assert_eq!(json_use.code, 0, "{}", json_use.stderr);
+    let json_use: serde_json::Value = serde_json::from_str(&json_use.stdout).unwrap();
+    assert_eq!(json_use["name"], "default");
+    assert!(json_use["path"].is_string());
     let removed = sb.cli(&["strategy", "rm", "foo"]);
     assert_eq!(removed.code, 0, "{}", removed.stderr);
     let removed: serde_json::Value = serde_json::from_str(&removed.stdout).unwrap();
