@@ -2,7 +2,7 @@
 //! repository a `repo` input names, the identity a strict policy requires, and the inputs
 //! only TypeScript reads (an unreadable policy or registry, live agent sessions).
 #![allow(clippy::result_large_err)]
-use pacer_dispatch::ReadOnlyStore;
+use pacer_routing::ReadOnlyStore;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},

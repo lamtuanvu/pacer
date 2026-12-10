@@ -31,14 +31,14 @@ import { fakeCtx, tmpDir } from "./helpers";
 
 // Golden differential for the `pacer-dispatch` explanation library: learned fit,
 // reason codes and the route explanation builders. The same inputs go to the
-// TypeScript functions and to `crates/dispatch/examples/dispatch_decision_diff.rs`,
+// TypeScript functions and to `crates/routing/examples/dispatch_decision_diff.rs`,
 // and the replies must match byte for byte (`JSON.stringify` text).
 
 const root = join(import.meta.dir, "..");
 let driver = "";
 
 beforeAll(() => {
-  execFileSync("cargo", ["build", "-q", "-p", "pacer-dispatch", "--example", "dispatch_decision_diff", "--locked"], { cwd: root });
+  execFileSync("cargo", ["build", "-q", "-p", "pacer-routing", "--example", "dispatch_decision_diff", "--locked"], { cwd: root });
   const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--locked", "--format-version", "1"], { cwd: root }).toString());
   driver = join(metadata.target_directory, "debug/examples/dispatch_decision_diff");
 }, 600_000);

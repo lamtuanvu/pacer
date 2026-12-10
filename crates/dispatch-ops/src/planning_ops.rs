@@ -10,7 +10,7 @@
 //! Callers holding a work grant never reach these handlers.
 #![allow(clippy::result_large_err)]
 use pacer_config::strategy::load_strategy;
-use pacer_dispatch::{is_exact, model_inventory, stored_observations};
+use pacer_routing::{is_exact, model_inventory, stored_observations};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},

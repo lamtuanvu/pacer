@@ -10,7 +10,7 @@ use pacer_config::{
     strategy::{default_dispatch_config, display_name, load_strategy},
     strategy_write::{DraftPreview, preview_draft},
 };
-use pacer_dispatch::{
+use pacer_routing::{
     Explain, LadderPreview, Ranked, ReadOnlyStore, apply_learned_fit, build_candidates,
     build_explanation, decision_hash, exclusion_reason, explain_ranked, model_inventory, reason,
     run_ladder, status_observations, stored_observations, target_tier,

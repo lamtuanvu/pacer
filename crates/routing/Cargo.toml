@@ -1,5 +1,5 @@
 [package]
-name = "pacer-dispatch"
+name = "pacer-routing"
 version = "0.0.0"
 publish = false
 edition.workspace = true
@@ -14,6 +14,9 @@ pacer-engine = { path = "../engine" }
 pacer-store = { path = "../store" }
 rusqlite = { version = "0.41", features = ["bundled"] }
 sha2 = "0.10"
+regex = "1"
+pacer-config = { path = "../config" }
+serde.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
