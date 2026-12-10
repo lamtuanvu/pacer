@@ -8,7 +8,7 @@ import { listTasksWhere, taskStoreVersion } from "../tasks/store";
 import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
 import { runWorktreePath } from "../supervisor/worktree";
-import { getRun, workflowSchemaPresent } from "../workflow/store";
+import { getRun, stepByTaskLineage, workflowSchemaPresent } from "../workflow/store";
 import { addCheckout, baseEverSeen, canvasDatabase, listCheckouts, listViews, removeCheckout, runsOfProject, setProjectRoot, type ProjectRow, type ViewRow } from "./store";
 
 export const BASE_VIEW = "base";
@@ -286,6 +286,22 @@ function liveRunWorktrees(ctx: Ctx, project: ProjectRow): { runId: string; workt
     if (worktree) out.push({ runId, worktree });
   }
   return out;
+}
+
+/**
+ * Where a view stands among the copies of one run's boards, so each board of the run is shown once: the run, and how new its copy is. A step
+ * at work (running, or parked for the person's accept) holds the newest copy, newest step first; then the run's own worktree, where accepted work
+ * is merged; then steps that are over (a critique that reported), whose copy may be older than the run branch. Null for a view of no run's step,
+ * and for a fan-out branch's: variants before the person chose are different boards.
+ */
+export function runCopy(ctx: Ctx, view: Pick<ViewRow, "view" | "taskId">): { runId: string; rank: number } | null {
+  const run = runOfView(view.view);
+  if (run) return { runId: run, rank: 1 };
+  if (!view.taskId || !workflowSchemaPresent(ctx)) return null;
+  const step = stepByTaskLineage(ctx, view.taskId);
+  if (!step || step.branch !== undefined) return null;
+  const atWork = step.status === "running" || step.status === "waiting";
+  return { runId: step.runId, rank: atWork ? 2 + step.startedAt / 1e12 : step.startedAt / 1e12 };
 }
 
 /** Executor names by task id, for the task views of one discovery. */

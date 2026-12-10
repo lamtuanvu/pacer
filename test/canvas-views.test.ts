@@ -146,7 +146,7 @@ test("a task view whose canvas.json breaks says so and keeps its own last good e
 });
 
 test("a live run's own worktree is a view, so the boards the person accepted stay on the canvas between steps", async () => {
-  const { insertRun, getRun, updateRun } = await import("../src/workflow/store");
+  const { insertRun, getRun, insertStep, updateRun } = await import("../src/workflow/store");
   const { linkRunProject } = await import("../src/canvas/store");
   const { runWorktreePath } = await import("../src/supervisor/worktree");
   const { runView, runOfView } = await import("../src/canvas/views");
@@ -183,6 +183,7 @@ test("a live run's own worktree is a view, so the boards the person accepted sta
   git(repo, "worktree", "add", "-q", "-b", "step", stepWt, `pacer/run-${run.id}`);
   const created = createTask(ctx, { brief: { goal: "critique", repo }, kind: null, requestedExecutor: null, timeoutS: 600 });
   const task = updateTask(ctx, created.id, t => { t.state = "running"; t.executor = "codex"; t.worktree = stepWt; });
+  insertStep(ctx, { runId: run.id, stepId: "critique", attempt: 1, taskId: task.id, status: "running" });
   ({ state } = scanProject(ctx, project.id));
   expect(state.boards.map(b => `${b.view}/${b.id}`)).toEqual([`task:${task.id}/a`]);
 
@@ -190,4 +191,56 @@ test("a live run's own worktree is a view, so the boards the person accepted sta
   updateTask(ctx, task.id, t => { t.state = "done"; t.review = { accepted: true, kind: null, note: null, at: ctx.now }; t.resolved = "reviewed"; });
   updateRun(ctx, run.id, getRun(ctx, run.id)!.rev, { status: "done" });
   expect(discoverViews(ctx, project).map(v => v.view)).toEqual(["base"]);
+});
+
+test("a board of one design run shows once, from its newest copy, however many of the run's step worktrees hold it", async () => {
+  const { insertRun, insertStep, updateStep } = await import("../src/workflow/store");
+  const { linkRunProject } = await import("../src/canvas/store");
+  const { runWorktreePath } = await import("../src/supervisor/worktree");
+  const { runView } = await import("../src/canvas/views");
+  const ctx = fakeCtx();
+  const base = tmpDir();
+  const repo = join(base, "repo");
+  mkdirSync(join(repo, "src"), { recursive: true });
+  writeFileSync(join(repo, "src", "x.ts"), "x");
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", "init");
+  const project = openProject(ctx, { root: join(repo, REL), repo, relPath: REL, name: "App" });
+  const run = insertRun(ctx, { workflow: "pacer-design/design", version: 1, repo, brief: "B", title: "Design" });
+  linkRunProject(ctx, project.id, run.id);
+  // The run branch holds the chosen variant.
+  const runWt = runWorktreePath(ctx, repo, run.id);
+  mkdirSync(join(runWt, ".."), { recursive: true });
+  git(repo, "worktree", "add", "-q", "-b", `pacer/run-${run.id}`, runWt);
+  mkdirSync(join(runWt, REL), { recursive: true });
+  writeFileSync(join(runWt, REL, "canvas.json"), index([entry("a")]));
+  writeFileSync(join(runWt, REL, "a.html"), "<p>chosen</p>");
+  git(runWt, "add", ".");
+  git(runWt, "commit", "-q", "-m", "chosen");
+  // A step worktree of the run, from its branch: a variant before the choice is a different board and keeps its own copy.
+  const stepTask = (name: string, stepId: string, status: "running" | "done", o: { branch?: string; html?: string } = {}) => {
+    ctx.now += 10;
+    const wt = join(base, name);
+    git(repo, "worktree", "add", "-q", "-b", name, wt, `pacer/run-${run.id}`);
+    if (o.html) writeFileSync(join(wt, REL, "a.html"), o.html);
+    const created = createTask(ctx, { brief: { goal: stepId, repo }, kind: null, requestedExecutor: null, timeoutS: 600 });
+    const task = updateTask(ctx, created.id, t => { t.state = status; t.executor = "claude-code"; t.worktree = wt; });
+    insertStep(ctx, { runId: run.id, stepId, attempt: 1, taskId: task.id, status: status === "running" ? "running" : "done", ...(o.branch ? { branch: o.branch } : {}) });
+    return task;
+  };
+  const shown = () => scanProject(ctx, project.id).state.boards.map(b => `${b.view}/${b.id}`).sort();
+  const critique = stepTask("critique", "critique", "done");
+  // The critique reported; nothing is at work: the run's own copy is the newest.
+  expect(shown()).toEqual([`${runView(run.id)}/a`]);
+  // The revision is at work and changed the board: its copy alone shows, not the critique's or the run's.
+  const revise = stepTask("revise", "revise", "running", { html: "<p>revised</p>" });
+  expect(shown()).toEqual([`task:${revise.id}/a`]);
+  // Parked for the person's accept, it is still the newest.
+  updateStep(ctx, { runId: run.id, stepId: "revise", attempt: 1 }, { status: "waiting" });
+  expect(shown()).toEqual([`task:${revise.id}/a`]);
+  // A variant's own view is not folded into the run's copies.
+  const variant = stepTask("variant", "variants", "running", { branch: "c", html: "<p>variant c</p>" });
+  expect(shown()).toEqual([`task:${revise.id}/a`, `task:${variant.id}/a`].sort());
+  expect(critique.id).toBeDefined();
 });

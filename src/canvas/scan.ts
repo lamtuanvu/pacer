@@ -20,7 +20,7 @@ import {
   bumpProject, canvasDatabase, getProject, listApprovals, listViews, recordRevision, saveViewIndex, setIndexHash, upsertView,
   viewIndex, type ProjectRow, type ViewRow,
 } from "./store";
-import { BASE_VIEW, checkoutBranch, discoverViews, isDirectory, runOfView, settleBaseRoot, viewAuthors } from "./views";
+import { BASE_VIEW, checkoutBranch, discoverViews, isDirectory, runCopy, runOfView, settleBaseRoot, viewAuthors } from "./views";
 
 export interface BoardState extends BoardEntry {
   view: string;
@@ -278,12 +278,15 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
   // entries, or base's when it never had any.
   const boards = [...baseBoards];
   const authors = viewAuthors(ctx, views);
-  // A run's own view comes last: a board a step's worktree already shows as it is there (that step started from the run branch) is
-  // that step's to show, so comments on it reach the agent at work. The run's copy shows what no live step holds.
-  const ordered = [...views.filter(v => runOfView(v.view) === null), ...views.filter(v => runOfView(v.view) !== null)];
+  // The step worktrees of one run, and the run's own, all start from its run branch: each board of the run is shown once, from its newest
+  // copy (runCopy), so the person sees one board and comments on it reach the agent at work. Views of no run come first, in their order.
+  const copies = new Map(views.map(v => [v.view, v.view === BASE_VIEW ? null : runCopy(ctx, v)] as const));
+  const ordered = [...views.filter(v => !copies.get(v.view)),
+    ...views.filter(v => copies.get(v.view)).sort((a, b) => copies.get(b.view)!.rank - copies.get(a.view)!.rank)];
+  const shownOfRun = new Set<string>();
   for (const view of ordered) {
     if (view.view === BASE_VIEW || view.state !== "ok") continue;
-    const isRun = runOfView(view.view) !== null;
+    const isRun = runOfView(view.view) !== null, copy = copies.get(view.view);
     const author = authors.get(view.view) ?? (view.taskId ? "task" : isRun ? "run" : "checkout");
     const index = readIndex(view.root);
     let entries: BoardEntry[];
@@ -299,8 +302,12 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
       const r = readBoard(view.root, entry.file);
       if ("problem" in r && r.problem === "missing_file") continue;
       const same = baseBoards.find(b => b.id === entry.id && b.file === entry.file);
+      if (copy) {
+        const key = `${copy.runId}\0${entry.id}`;
+        if (shownOfRun.has(key)) continue;
+        shownOfRun.add(key);
+      }
       if ("hash" in r ? same?.hash === r.hash : same?.problem === "too_large") continue;
-      if (isRun && "hash" in r && boards.some(b => b.incoming && b.view.startsWith("task:") && b.id === entry.id && b.hash === r.hash)) continue;
       if ("hash" in r) {
         record(view.view, entry.file, r, view.taskId ? author : "file");
         boards.push({ ...entry, view: view.view, hash: r.hash, incoming: true, author, ...shownStatus(entry, view.view, r.hash, approvals, gate), ...verifyOf(view.view, entry.id, r.hash) });
