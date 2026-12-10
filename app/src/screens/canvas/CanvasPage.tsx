@@ -296,7 +296,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     return { x: round(cx - (cx - v.x) * ratio), y: round(cy - (cy - v.y) * ratio), k: Math.round(k * 10000) / 10000 };
   };
   // A drag that starts on a board pans once it moves; a click without movement still selects the board.
-  const pan = usePanZoom({ viewport: stageRef, fallback: FALLBACK_STAGE, fit, fitMessage: "All boards fitted to the window", zoom, deferDrag: t => !!t?.closest?.("[data-board]"), plainWheel: "pan",
+  const pan = usePanZoom({ viewport: stageRef, fallback: FALLBACK_STAGE, fit, fitMessage: narrow ? "Fitted to the width; scroll down for more rows" : "All boards fitted to the window", zoom, deferDrag: t => !!t?.closest?.("[data-board]"), plainWheel: "pan",
     skipDrag: t => !!t?.closest?.("[data-composer]") });
   // On a phone the rows of boards are spaced for their 44 px headers at the current zoom.
   const laidOut = useMemo(() => narrow ? spaceRows(laidBase, pan.view.k, startsSection) : laidBase, [laidBase, narrow, pan.view.k, sectionTops]);
@@ -443,7 +443,10 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
 
   const pct = Math.round(pan.view.k * 100);
   // On a phone a row too wide for the stage pans sideways: the next board peeks in, the edges fade and a chip says where it is.
-  const sideways = narrow && stageShown ? phoneSideways([...laidOut, ...slots], { x: pan.view.x, y: pan.view.y, zoom: pan.view.k }, pan.size().width) : null;
+  const sideways = narrow && stageShown ? phoneSideways([...laidOut, ...slots], { x: pan.view.x, y: pan.view.y, zoom: pan.view.k }, { w: stageSize.width, h: stageSize.height }) : null;
+  // Said when the board in the middle changes, never while panning between the same two.
+  const [boardNote, setBoardNote] = useState("");
+  useEffect(() => { setBoardNote(sideways ? `Board ${sideways.index} of ${sideways.count}` : ""); }, [sideways?.index, sideways?.count, !!sideways]);
   const incoming = boards.filter(b => b.incoming).length;
   const incomingFromTasks = boards.every(b => !b.incoming || b.view.startsWith("task:"));
   const brokenViews = (state?.views ?? []).filter(v => v.view !== "base" && v.indexError);
@@ -574,6 +577,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     {message && !(statusShown && message === statusFail) && <Alert tone="warning" title="Not saved" compact>{message}</Alert>}
     <p className="sr-only" role="status" aria-live="polite">{said}</p>
     <p className="sr-only" role="status" aria-live="polite">{pan.announce}</p>
+    <p className="sr-only" role="status" aria-live="polite">{boardNote}</p>
     <p className="sr-only" role="status" aria-live="polite">{comments.announce}</p>
     {/* The sheet is outside the canvas, whose keys would otherwise take what is typed. */}
     {comments.composing && narrow && <Composer comments={comments} stage={stageSize} narrow />}

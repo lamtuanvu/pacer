@@ -170,7 +170,7 @@ test("phone fit: a single very wide row clamps at 30% and pans sideways", () => 
   expect(c.zoom).toBe(PHONE_FIT_MIN);
   // The row is 4 * 1250 - 80 = 4920 wide: 1476 px at 30%, far past the stage.
   expect(rowGroups(row).length).toBe(1);
-  const at = (x: number) => phoneSideways(row, { x, y: 0, zoom: c.zoom }, 375);
+  const at = (x: number) => phoneSideways(row, { x, y: 0, zoom: c.zoom }, { w: 375, h: 292 });
   const start = at(c.x)!;
   expect(start).toMatchObject({ index: 1, count: 4, before: false, after: true });
   expect(start.thumb.left).toBe(0);
@@ -186,8 +186,8 @@ test("phone fit: a single very wide row clamps at 30% and pans sideways", () => 
 test("phone fit: nothing to scroll sideways when the canvas is inside the stage", () => {
   const rows = rowsOf(3).filter(b => b.id.endsWith("a"));
   const c = phoneCamera(rows, { w: 375 });
-  expect(phoneSideways(rows, { x: c.x, y: 0, zoom: c.zoom }, 375)).toBeNull();
-  expect(phoneSideways([], { x: 0, y: 0, zoom: 1 }, 375)).toBeNull();
+  expect(phoneSideways(rows, { x: c.x, y: 0, zoom: c.zoom }, { w: 375, h: 292 })).toBeNull();
+  expect(phoneSideways([], { x: 0, y: 0, zoom: 1 }, { w: 375, h: 292 })).toBeNull();
 });
 
 test("desktop fit is unchanged: everything in view, centred, whatever the rows", () => {
@@ -237,5 +237,27 @@ test("phone: a row that starts a section gets the label room more, and the label
 
 test("phone: a canvas panned off-centre that still fits the stage has no sideways state", () => {
   const rows = [board("only", 0, 0, 1000, 600)];
-  expect(phoneSideways(rows, { x: -300, y: 0, zoom: 0.3 }, 375)).toBeNull();
+  expect(phoneSideways(rows, { x: -300, y: 0, zoom: 0.3 }, { w: 375, h: 292 })).toBeNull();
+});
+
+test("phone fit: rows that do not share a left edge fill the width by the whole canvas's extent", () => {
+  // Row 1: x 0..400. Row 2: x 500..1500. The canvas is 1500 wide, so the floor holds, and row 2 is the widest row.
+  const offset = [board("a", 0, 0, 400, 300), board("b", 500, 900, 1000, 600)];
+  expect(phoneCamera(offset, { w: 375 }).zoom).toBe(PHONE_FIT_MIN);
+  // Where the whole canvas fits at the zoom it chooses, nothing runs past the right edge: 351 / 1000 with row 2 at 500..1500 is not it, so use narrower rows.
+  const fits = [board("a", 0, 0, 100, 300), board("b", 200, 900, 400, 600)];
+  const c = phoneCamera(fits, { w: 375 });
+  expect(c.zoom).toBeCloseTo(351 / 600, 4);
+  expect(c.x + 600 * c.zoom).toBeCloseTo(375 - 12, 1);
+  expect(phoneSideways(fits, { x: c.x, y: c.y, zoom: c.zoom }, { w: 375, h: 292 })).toBeNull();
+});
+
+test("phone: the sideways state follows the row nearest the vertical middle of the stage, not the widest row", () => {
+  // A wide row (4 boards) on top, a one-board row below it, 1000 board px apart.
+  const rows = [...[0, 1, 2, 3].map(i => board(`w${i}`, i * 1250, 0, 1170, 780)), board("solo", 0, 1000, 390, 800)];
+  const k = 0.3, stage = { w: 375, h: 292 };
+  // Top row in view: it is the wide one.
+  expect(phoneSideways(rows, { x: 12, y: 60, zoom: k }, stage)).toMatchObject({ index: 1, count: 4, after: true });
+  // Scrolled down to the one-board row: it fits, so there is no sideways state at all.
+  expect(phoneSideways(rows, { x: 12, y: 60 - 1000 * k, zoom: k }, stage)).toBeNull();
 });

@@ -349,9 +349,11 @@ test("on a phone the top row gets section-label room only when it starts a secti
   expect(Math.round(onFirst - none)).toBe(SECTION_LABEL_ROOM);
 });
 
+const phoneObs: (() => void)[] = [];
 /** A phone stage 375 px wide (the test DOM has no layout), then Fit width from the View menu. */
 async function fitWidth(container: unknown, width = 375) {
   (stage(container) as unknown as { getBoundingClientRect: () => unknown }).getBoundingClientRect = () => ({ left: 0, top: 0, width, height: 292 });
+  await act(async () => { for (const cb of phoneObs) cb(); await tick(); });
   await act(async () => { fire(button(container, "View"), "click"); await tick(); });
   await act(async () => { fire(button(container, "Fit width (0)"), "click"); await tick(); });
 }
@@ -359,6 +361,8 @@ const chip = (container: unknown) => all(container).map(text).find(t => /scroll 
 
 test("on a phone Fit width fills the stage with the widest row (351 of 375 px), and a row that fits has no sideways chip", async () => {
   const boards = [boardState("a", { title: "A", x: 0, y: 0, w: 1000, h: 700 }), boardState("b", { title: "B", x: 0, y: 900, w: 390, h: 800 }), boardState("c", { title: "C", x: 470, y: 900, w: 390, h: 800 })];
+  phoneObs.length = 0;
+  g.ResizeObserver = class { constructor(cb: () => void) { phoneObs.push(cb); } observe() {} unobserve() {} disconnect() {} };
   const { container } = await open({ "canvas.project.get": () => projectState({ boards }) }, { projectId: PROJECT_ID }, stateWith(), true);
   await fitWidth(container);
   // Board c sits at x = 470 board px: its screen offset is 470 * zoom.
@@ -372,13 +376,20 @@ test("on a phone Fit width fills the stage with the widest row (351 of 375 px), 
 
 test("on a phone a row too wide at 30% pans sideways: the chip names the board and follows the pan; desktop has no chip", async () => {
   const boards = [0, 1, 2, 3].map(i => boardState(`w${i}`, { title: `W${i}`, x: i * 1250, y: 0, w: 1170, h: 780 }));
+  phoneObs.length = 0;
+  g.ResizeObserver = class { constructor(cb: () => void) { phoneObs.push(cb); } observe() {} unobserve() {} disconnect() {} };
   const { container } = await open({ "canvas.project.get": () => projectState({ boards }) }, { projectId: PROJECT_ID }, stateWith(), true);
   await fitWidth(container);
   expect(chip(container)).toBe("Board 1 of 4 · scroll sideways");
+  // Fit says what it did on a phone, and the board in the middle is said politely.
+  const said = () => all(container).filter(n => attr(n, "role") === "status").map(text);
+  expect(said()).toContain("Fitted to the width; scroll down for more rows");
+  expect(said()).toContain("Board 1 of 4");
   expect(all(container).some(n => /cv-fade--right/.test(attr(n, "class") ?? ""))).toBe(true);
   expect(all(container).some(n => /cv-fade--left/.test(attr(n, "class") ?? ""))).toBe(false);
   for (let i = 0; i < 10; i++) await act(async () => { fire(stage(container), "keydown", { key: "ArrowRight" }); });
   expect(chip(container)).toBe("Board 2 of 4 · scroll sideways");
+  expect(said()).toContain("Board 2 of 4");
   expect(all(container).some(n => /cv-fade--left/.test(attr(n, "class") ?? ""))).toBe(true);
   await unmount(dom!); dom!.restore(); dom = null;
   const desktop = await open({ "canvas.project.get": () => projectState({ boards }) });

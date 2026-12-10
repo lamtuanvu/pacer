@@ -66,35 +66,39 @@ export function widestRow<T extends Rect>(boards: T[]): T[] | null {
 }
 
 /**
- * The camera a phone settles on: the zoom at which the widest row fills the stage less the gutters, never below PHONE_FIT_MIN
+ * The camera a phone settles on: the zoom at which the canvas's horizontal extent (the widest row, for rows that share a left edge) fills the stage less the gutters, never below PHONE_FIT_MIN
  * (and never above ZOOM_MAX); the first row starts at the left gutter and the rest of the canvas is reached by scrolling down.
  * A row too wide at that floor pans sideways. The row spacing (spaceRows) follows the zoom, which does not depend on it. The
  * camera's y is relative to the label room above the first row, which the caller adds.
  */
 export function phoneFit<T extends { x: number; y: number; w: number; h: number }>(boards: T[], room: { w: number }): Camera {
   if (!boards.length || room.w <= 0) return { x: 0, y: 0, zoom: 1 };
-  const widest = rowWidth(widestRow(boards)!);
+  // The width to fill is the whole canvas's horizontal extent, so rows that do not share a left edge fit too.
+  const widest = Math.max(...boards.map(b => b.x + b.w)) - Math.min(...boards.map(b => b.x));
   const zoom = Math.round(Math.min(ZOOM_MAX, Math.max(PHONE_FIT_MIN, Math.max(1, room.w - 2 * PHONE_GUTTER) / Math.max(1, widest))) * 10000) / 10000;
   const minX = Math.min(...boards.map(b => b.x)), minY = Math.min(...boards.map(b => b.y));
   return { x: round(PHONE_GUTTER - minX * zoom), y: round(PHONE_TOP - minY * zoom), zoom };
 }
 
 /**
- * Where the camera is when the canvas is wider than the stage on a phone: which board of the widest row is in the middle of the stage
- * ("Board 1 of 4"), whether the canvas goes on past either edge (the fades), and the thumb of the position bar, as fractions
- * of the bar. Null when everything is inside the stage horizontally.
+ * Where the camera is when the row in view is wider than the stage on a phone. The row in view is the one whose vertical middle
+ * is nearest the middle of the stage. Gives which of its boards is in the middle of the stage ("Board 1 of 4"), whether it goes
+ * on past either edge (the fades) and the thumb of the position bar, as fractions of the bar. Null when that row is inside the
+ * stage horizontally.
  */
-export function phoneSideways<T extends Rect>(boards: T[], camera: Camera, stageWidth: number): { index: number; count: number; before: boolean; after: boolean; thumb: { left: number; width: number } } | null {
-  if (!boards.length || stageWidth <= 0) return null;
-  const left = camera.x + Math.min(...boards.map(b => b.x)) * camera.zoom, right = camera.x + Math.max(...boards.map(b => b.x + b.w)) * camera.zoom;
-  const before = left < -1, after = right > stageWidth + 1;
-  // A canvas that fits the stage has nothing to scroll sideways, wherever it was panned to.
-  if ((!before && !after) || right - left <= stageWidth + 1) return null;
-  const row = widestRow(boards)!;
+export function phoneSideways<T extends Rect>(boards: T[], camera: Camera, stage: { w: number; h: number }): { index: number; count: number; before: boolean; after: boolean; thumb: { left: number; width: number } } | null {
+  if (!boards.length || stage.w <= 0) return null;
+  const centre = (row: Rect[]) => camera.y + (Math.min(...row.map(b => b.y)) + Math.max(...row.map(b => b.y + b.h))) / 2 * camera.zoom;
+  const rows = rowsOf(boards);
+  const row = rows.reduce((best, r) => Math.abs(centre(r) - stage.h / 2) < Math.abs(centre(best) - stage.h / 2) ? r : best);
+  const left = camera.x + Math.min(...row.map(b => b.x)) * camera.zoom, right = camera.x + Math.max(...row.map(b => b.x + b.w)) * camera.zoom;
+  const before = left < -1, after = right > stage.w + 1;
+  // A row that fits the stage has nothing to scroll sideways, wherever it was panned to.
+  if ((!before && !after) || right - left <= stage.w + 1) return null;
   // The board whose middle is nearest the middle of the stage is the one being looked at.
   const middle = (b: Rect) => camera.x + (b.x + b.w / 2) * camera.zoom;
-  const at = row.reduce((best, b, i) => Math.abs(middle(b) - stageWidth / 2) < Math.abs(middle(row[best]!) - stageWidth / 2) ? i : best, 0);
-  const total = right - left, seen = Math.min(stageWidth, total);
+  const at = row.reduce((best, b, i) => Math.abs(middle(b) - stage.w / 2) < Math.abs(middle(row[best]!) - stage.w / 2) ? i : best, 0);
+  const total = right - left, seen = Math.min(stage.w, total);
   return { index: at + 1, count: row.length, before, after, thumb: { left: Math.max(0, Math.min(1 - seen / total, (0 - left) / total)), width: seen / total } };
 }
 
