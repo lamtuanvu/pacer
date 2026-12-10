@@ -18,7 +18,7 @@ This spec defines the table, the client, the grants, the exit codes and the help
 
 1. **One table.** A single static table of verbs drives parsing, usage errors, `--help`, the role allow-lists, the hook list and a generated section of `docs/cli.md`.
 2. **One client.** One function chooses how a command reaches the operations, with the order of today's `connectClient`, and no verb talks to the network or the registry itself.
-3. **Explicit exit codes and output.** Every code has one meaning; scripts can rely on them.
+3. **Explicit exit codes and output.** Every code is documented per verb, in the table, and scripts can rely on them.
 4. **Hook commands cannot hurt the planner.** Fail open, bounded in time, silent under a grant.
 5. **No `pacer-core`.** At the end no verb starts a second program (rule R3 of the build plan; exit gate C8).
 
@@ -63,7 +63,7 @@ Verb {
 ### Output rules
 
 - Success output goes to stdout, diagnostics and errors to stderr. Output always ends with exactly one newline.
-- Errors from the CLI are `pacer: <message>` (`pacer <verb>: <message>` for usage errors that name a verb). With `--json` an error is one line `{"error":{"code":"...","message":"...","hint":"..."}}` on stderr (the shape `pacer api` uses today); success JSON is on stdout.
+- Errors from the CLI are `pacer: <message>` (`pacer <verb>: <message>` for usage errors that name a verb). Error output under `--json` keeps today's shape per verb: `pacer api` prints one line `{"error":{"code":"...","message":"...","hint":"..."}}` on stderr with empty stdout; other verbs print their plain-text error. A row's `json_errors` field says which. Success JSON is on stdout.
 - `--json` exists exactly where `json != None`; the table says so and the help shows it. JSON field names are the operation's.
 - Text from untrusted sources (task titles, plugin output, discovered machines, message bodies) has terminal control sequences stripped before it is printed (as `x` does today). Raw bytes are printed only by verbs that declare `Op::Stream` for a recording or a terminal.
 - Secrets: any parameter value whose key ends in `key`, `token`, `secret`, `password` or `credential` is replaced with `[redacted]` in every echoed error, as `api call` does. The CLI never prints a grant or the token file.
@@ -81,16 +81,20 @@ Verb {
 | 69 | Transition only: the verb is not available in this build (`PACER_CORE=off` with a `Core` row). Removed with C8. |
 | 130 | Ctrl-C in `wait` and `watch`; the observed task is not stopped. |
 
-Verbs that return 1 today (the only ones; every other verb returns 2 on failure):
+Verbs that return 1 today, as found so far. **The fixture captured from the TypeScript CLI in C1 is the authority** and adds any others; a verb not listed returns 2 on failure unless the fixture says otherwise:
 - `stop <id>` when the stop reports a merge conflict (JSON or text); `run sync` on a sync conflict.
-- `limits refresh` and `limits check` when the operation fails.
+- `limits refresh` when the operation fails (`limits check` returns 2 on error).
+- `host check` when a check fails (0 only when all pass).
+- `doctor` when any check is `fail`; `plugin doctor` when any report is not ok.
+- `integrations refresh` on a conflict or a failed result.
+- `takeover` when the resulting state is `ended`.
 - `_task-history` on a maintenance failure.
 - `ask` (assistant form) when the assistant does not answer in time, is cancelled or fails; the executor form returns 1 on an operation error.
 - `open` when the service is not running or the request fails.
 - `plugin enable` when consent is declined without `--yes`.
-- `init` and `setup` on a failed step.
+- `init` and `setup` (one command body) on an unexpected failure during the run; their argument and choice errors return 2.
 - `workflow validate` on an invalid file (it prints every error with its path).
-- `x <plugin> <command>` on any error.
+- `x <plugin> <command>`: on success it returns the plugin command's own exit code (passed through); any error in `x` itself returns 1.
 - `pacer api ...` on `not_allowed`, `not_found`, `conflict`, `unavailable`, `internal` and transport failures; it returns 2 only for `invalid_input`, `too_large` and `unknown_op` (documented in `docs/agent-control.md`).
 - A write failure on stdout or stderr.
 - `guard` returns 2 when it denies, as the planner hook protocol requires.
@@ -109,7 +113,7 @@ Generated from the table; nothing is hand-written except each row's `summary`, a
 3. Usage syntax: `<arg>` required, `[arg]` optional, `a|b` alternatives, `...` variadic, `[--flag <value>]` optional flag with value, `[--flag]` boolean. Required flags are unbracketed.
 4. A verb's help is its usage line, its summary, then one line per argument and flag (`help` field), then its environment variables.
 5. An unknown command prints `pacer: unknown command "<word>"`, then a pointer `Run: pacer help`, exit 2. It does not dump the full help.
-6. A retired verb (`report`, `dashboard`, `orca`, `bench`, `config migrate`, `plugin install|update|status|uninstall`) prints `pacer: <name> was retired: <hint>` and exits 2. The hint names the replacement (for `dashboard`: `status`, `tasks`, `watch`, `attach`, or `open` for the web app). Retired rows are removed one release after they first ship.
+6. A retired verb (every row of the Retired group in the verb inventory below) prints `pacer: <name> was retired: <hint>` and exits 2. The hint names the replacement (for `dashboard`: `status`, `tasks`, `watch`, `attach`, or `open` for the web app). Retired rows are removed one release after they first ship.
 7. Help is stable text: `crates/cli/tests/golden/help.txt` holds the full top-level help and one verb's help per family. A change to a summary or usage updates the golden file in the same change, so script authors can see it in review.
 8. `docs/cli.md` contains a verb list between two marker comments; a test regenerates it from the table and fails on a difference. Prose stays hand-written.
 

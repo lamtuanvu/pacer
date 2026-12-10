@@ -173,7 +173,7 @@ Each piece lands as one branch with its own review. Common rules: acceptance run
 
 ### S5.8 Conversation sessions, attachments, agent sessions
 - Goal: `session.*` native. A conversation is a task with `interactionMode=conversation` whose agent CLI runs in a PTY under the session host (B8). No `PACER_*` authority reaches the child environment. Attachments: drafts, size and count caps, hashed names, mode 0600. Conversation status through `session-status.json` only. `session.agent.*` start through the step 1 drivers.
-- Needs: S1.1, S1.2, S1.4, S1.L, S5.5, S1.19 to S1.21, S1.H (and S1.11 for `session.agent.retry` through `resume_turn`). Tier L / L. Size 3.5.
+- Needs: S1.1, S1.2, S1.4, S1.L, S5.5, S1.19 to S1.21, S1.H (and S1.11 for `session.agent.retry` through `resume_turn`). Tier L / L. Size 4.5 (3.5 plus 1 for the app panel change and the docs rewrite; the plan total is raised by 1).
 - Acceptance:
   1. With a Claude stub CLI, `session.create` starts a PTY session in the repo worktree; `task.session` shows it and a viewer sees the first output.
   2. An executor session or a work grant gets `not_allowed` from `session.create`.
