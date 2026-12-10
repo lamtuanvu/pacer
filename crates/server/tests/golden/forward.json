@@ -67,24 +67,24 @@
   },
   "account.list": {
     "base": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
       "representative": false
     },
     "executor": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "late": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     }
   },
   "account.models": {

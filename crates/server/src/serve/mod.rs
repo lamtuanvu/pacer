@@ -753,10 +753,10 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                     Err(error) => return native_error(error),
                 }
             } else if crate::native::needs_account_list_bridge(op.name) {
-                state.core.target().await.map(|target| {
-                    Box::pin(crate::native::account_list_sync::http(Some(target)))
-                        as pacer_foundation::api::OpFuture<'_>
-                })
+                Some(Box::pin(crate::native::status_runtime::account_list_parts(
+                    &state.status,
+                    ctx.clone(),
+                )) as pacer_foundation::api::OpFuture<'_>)
             } else if crate::native::needs_host_effects(op.name) {
                 let request =
                     serde_json::json!({"request": {"kind": op.name, "params": params.clone()}});

@@ -1,14 +1,12 @@
 //! Native account operations (`src/core/accounts.ts`, `src/core/endpoints.ts`
 //! and `src/core/account-usage-check.ts`).
 //!
-//! `account.remove` and the managed endpoint `account.add`, `account.edit` and
-//! `account.adopt` own their strategy, endpoint state and evidence writes.
-//! Inputs that write a key or start a usage job stay forwarded (S2.5).
-//! `account.models` and `account.test` are native (S2.6); the usage job stays
-//! forwarded, so do the subscription account kinds, whose replies carry plugin
-//! usage readings. `account.usage.check` and `account.signin` refuse natively.
-//! `account.list` composes its rows over the account-list Core bridge. No
-//! handler reads or reports an endpoint key.
+//! `account.add` (Claude, Codex and managed endpoints, with a key and `test`),
+//! `account.edit`, `account.adopt` and `account.remove` own their strategy, endpoint
+//! state, key and evidence writes. `account.models` and `account.test` are native (S2.6).
+//! `account.list` composes its rows over parts the server computes natively
+//! (`pacer_status::parts::account_list_parts`). Orca inputs are refused. The usage job
+//! and the sign-in terminal stay forwarded. No handler reads or reports an endpoint key.
 #![allow(clippy::result_large_err)]
 
 pub mod account_list_ops;
@@ -20,6 +18,8 @@ pub mod net;
 mod params;
 mod refusals;
 mod remove;
+mod subscription;
+mod telemetry;
 #[cfg(test)]
 mod tests;
 
@@ -45,6 +45,7 @@ pub fn reset_endpoint_state(ctx: &Ctx, name: &str) -> Result<(), String> {
     model::write_endpoint_state(ctx, name, serde_json::json!({"state": "not_tested"}))
 }
 
+use crate::js::prototype_key;
 use pacer_config::{
     doc::parse_value,
     strategy::{load_strategy, strategy_path},
@@ -53,7 +54,7 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub(crate) const SETTINGS_CONFLICT: &str =
     "Your settings changed while they were being updated. Try again.";
@@ -97,6 +98,10 @@ pub fn account_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     }
     match op {
         "account.remove" => remove::stays_forwarded(ctx, params),
+        "account.add" if params::orca_requested(params) => false,
+        "account.add" if let Some(p) = params::subscription(params) => {
+            prototype_key(&p.name) || !strategy_loads(ctx)
+        }
         "account.add" | "account.edit" | "account.adopt" => {
             endpoint::stays_forwarded(ctx, op, params)
         }
@@ -122,9 +127,59 @@ fn save<'a>(ctx: &'a Ctx, op: &'static str, params: Value) -> OpFuture<'a> {
     })
 }
 
-/// The caller synchronizes endpoints and publishes `accounts`.
+/// The message of an Orca input: the build has no Orca backend.
+pub const ORCA_REFUSAL: &str = "orca not available in this build";
+
+fn orca_refusal() -> CoreError {
+    CoreError::new(Code::NotAllowed, ORCA_REFUSAL)
+}
+
+/// `account.add`: the caller synchronizes endpoints and publishes `accounts`. A Claude or Codex
+/// account replies with its list row, which needs the list parts: use [`account_add_with_parts`].
 pub fn account_add(ctx: &Ctx, params: Value) -> OpFuture<'_> {
-    save(ctx, "account.add", params)
+    Box::pin(async move {
+        authorize(ctx)?;
+        if params::orca_requested(&params) {
+            return Err(orca_refusal());
+        }
+        if params::subscription(&params).is_some() {
+            return Err(CoreError::new(
+                Code::Unavailable,
+                "account list bridge unavailable",
+            ));
+        }
+        endpoint::save(ctx, "account.add", &params).await
+    })
+}
+
+/// `account.add` over the list parts the reply row is composed from.
+pub async fn account_add_with_parts(
+    ctx: &Ctx,
+    params: Value,
+    parts: OpFuture<'_>,
+) -> Result<Value, CoreError> {
+    authorize(ctx)?;
+    if params::orca_requested(&params) {
+        return Err(orca_refusal());
+    }
+    let Some(p) = params::subscription(&params) else {
+        return endpoint::save(ctx, "account.add", &params).await;
+    };
+    let added = subscription::add(ctx, &p)?;
+    let rows = account_list_ops::account_list(ctx, json!({}), parts).await?;
+    let row = rows
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["name"] == added.name.as_str())
+        .cloned()
+        .ok_or_else(forwarded)?;
+    let mut result = serde_json::Map::new();
+    if let Some(migrated) = added.migrated {
+        result.insert("migrated".into(), migrated);
+    }
+    result.insert("account".into(), row);
+    Ok(Value::Object(result))
 }
 
 /// The caller synchronizes endpoints and publishes `accounts`.

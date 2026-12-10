@@ -212,6 +212,170 @@ pub async fn broker_parts(
     }
 }
 
+/// The per-account reads of `account.list` (`accountListPart` in
+/// `src/core/accounts.ts`), composed natively: `{strategy: {path, name, text},
+/// accounts: [{name, signedIn, usageReading, usageState?, diagnostics, endpoint}]}`.
+/// Orca labels are dropped (no Orca in this build), so no part carries a `label`.
+/// One status computation feeds every row, as TypeScript does.
+///
+/// # Errors
+/// The strategy cannot be loaded, or the status computation fails.
+pub async fn account_list_parts(ctx: &Ctx, rt: &StatusRuntime) -> Result<Value, CoreError> {
+    use crate::compute::Endpoints;
+    use crate::{
+        endpoint::endpoint_cell,
+        evidence::account_scope,
+        freshness::mark_freshness,
+        marks::account_auth_failure,
+        signin::account_sign_in,
+        usage::{ReadMode, UsageReads},
+    };
+    // Strategy errors keep the loader's own words, as `accounts.list` reports them.
+    let (path, name) = strategy_path(&ctx.pacer_home)?;
+    let text =
+        fs::read_to_string(&path).map_err(|e| invalid(format!("strategy read failed: {e}")))?;
+    let strategy = parse_strategy(&text, &path, &name)?;
+    let (name, path) = (name, path.to_string_lossy().into_owned());
+    let readings: Readings = Readings::default();
+    let endpoints: Endpoints = Endpoints::default();
+    let opts = StatusOptions {
+        read_only: true,
+        readings: Some(&readings),
+        endpoints: Some(&endpoints),
+        ..Default::default()
+    };
+    let status = compute_status(ctx, &strategy, &opts, rt).await?;
+    let hosts = &strategy["hosts"];
+    let planner = &strategy["planner"];
+    let runners_all: Vec<Value> = strategy["runners"]
+        .as_object()
+        .into_iter()
+        .flat_map(|runners| runners.values().cloned())
+        .collect();
+    let accounts: Vec<Value> = strategy["accounts"]
+        .as_object()
+        .into_iter()
+        .flat_map(|accounts| accounts.values().cloned())
+        .collect();
+    let mut parts = Vec::with_capacity(accounts.len());
+    for account in &accounts {
+        let account_name = account["name"].as_str().unwrap_or("");
+        let runners: Vec<Value> = runners_all
+            .iter()
+            .filter(|r| r["account"] == account_name)
+            .cloned()
+            .collect();
+        let held = readings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(account_name)
+            .cloned();
+        let reading = match held {
+            Some(reading) => reading,
+            None => rt
+                .usage
+                .read_account_usage(
+                    ctx,
+                    account,
+                    &runners,
+                    hosts,
+                    ReadMode {
+                        read_only: true,
+                        ..ReadMode::default()
+                    },
+                )
+                .await
+                .unwrap_or_else(|e| {
+                    json!({"windows": [], "capturedAt": Value::Null, "stale": false, "error": format!("{e}")})
+                }),
+        };
+        let usage_reading = mark_freshness(&reading, ctx.now);
+        let scope = account_scope(account, hosts);
+        let kind = account["kind"].as_str().unwrap_or("");
+        let checked: Vec<Value> = runners
+            .iter()
+            .filter(|r| {
+                r["host"].is_null()
+                    && kind != "endpoint"
+                    && !(r["agent"] == planner["agent"] && r["account"] == planner["account"])
+            })
+            .map(|r| {
+                let provider = status["providers"]
+                    .as_array()
+                    .and_then(|ps| ps.iter().find(|p| p["id"] == r["id"]));
+                if let Some(provider) = provider.filter(|p| p.get("cliSignedIn").is_some()) {
+                    return provider["cliSignedIn"].clone();
+                }
+                let mut run_scope = scope.clone();
+                run_scope["runner"] = r["name"].clone();
+                run_scope["model"] = if r["model"].is_null() {
+                    json!("default")
+                } else {
+                    r["model"].clone()
+                };
+                run_scope["host"] = json!("local");
+                account_sign_in(ctx, account, &run_scope)
+                    .get("signedIn")
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            })
+            .collect();
+        let signed_in = if kind == "endpoint" {
+            Value::Null
+        } else if !runners.is_empty() && runners.iter().all(|r| !r["host"].is_null()) {
+            if account_auth_failure(ctx, &scope) {
+                json!(false)
+            } else {
+                Value::Null
+            }
+        } else if checked.iter().any(|v| *v == json!(false)) {
+            json!(false)
+        } else if checked.iter().any(Value::is_null) && matches!(kind, "grok" | "cursor") {
+            Value::Null
+        } else if !checked.is_empty() {
+            json!(true)
+        } else {
+            match account_sign_in(ctx, account, &scope).get("signedIn") {
+                Some(v) if !v.is_null() => v.clone(),
+                _ if account_auth_failure(ctx, &scope) => json!(false),
+                _ => Value::Null,
+            }
+        };
+        let usage_state = status["accounts"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["name"] == account_name))
+            .and_then(|row| row.get("usageState"))
+            .cloned();
+        let mut diagnostics = vec![usage_reading.clone()];
+        diagnostics.extend(
+            usage_reading["alternatives"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
+        );
+        let held = endpoints
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(account_name)
+            .cloned();
+        let endpoint = match held {
+            Some(endpoint) => endpoint,
+            None => endpoint_cell(ctx, account, false).await,
+        };
+        let mut part = Map::new();
+        part.insert("name".into(), json!(account_name));
+        part.insert("signedIn".into(), signed_in);
+        part.insert("usageReading".into(), usage_reading);
+        if let Some(usage_state) = usage_state {
+            part.insert("usageState".into(), usage_state);
+        }
+        part.insert("diagnostics".into(), json!({"readings": diagnostics}));
+        part.insert("endpoint".into(), endpoint);
+        parts.push(Value::Object(part));
+    }
+    Ok(json!({"strategy": {"path": path, "name": name, "text": text}, "accounts": parts}))
+}
+
 /// Re-exports for `crates/status/tests/parts.rs` (the same `pub(crate)` under
 /// `testing` pattern as `compute::testing`).
 pub mod testing {

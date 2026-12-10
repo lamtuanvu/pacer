@@ -3,15 +3,9 @@ pub(crate) mod extension_calls;
 pub(crate) mod forward;
 pub(crate) mod pairing;
 pub(crate) mod register;
-use pacer_assistant_ops::assistant_ops;
-use pacer_foundation::{
-    Ctx,
-    api::{CoreError, NativeOp, Registry},
-};
-use serde_json::Value;
-pub(crate) mod account_list_sync;
 pub(crate) use account_list_ops::needs_account_list_bridge;
 use pacer_account_ops::account_list_ops;
+use pacer_assistant_ops::assistant_ops;
 use pacer_config_ops::config_writes;
 use pacer_config_ops::doctor_ops;
 pub(crate) use pacer_core_bridge::config_sync;
@@ -21,6 +15,11 @@ use pacer_dispatch_ops::dependency_writes;
 use pacer_dispatch_ops::insights_ops;
 use pacer_dispatch_ops::planning_ops;
 pub(crate) use pacer_dispatch_ops::preview_ops;
+use pacer_foundation::{
+    Ctx,
+    api::{CoreError, NativeOp, Registry},
+};
+use serde_json::Value;
 pub(crate) mod dispatch_preview_sync;
 pub use dispatch_preview_sync::dispatch_preview_stays_forwarded;
 pub(crate) mod dispatch_enforcement_sync;
@@ -304,6 +303,9 @@ pub async fn call_native(
             "task.review" => task_review_ops::task_review(ctx, params, probe, effects).await?,
             _ => unreachable!("needs_task_review_bridge"),
         }
+    } else if op.name == "account.add" && core_bridge_sync.is_none() {
+        // Without list parts an endpoint add still answers; a Claude or Codex add reports them missing.
+        (op.call)(ctx, params).await?
     } else if needs_account_list_bridge(op.name) {
         let parts = core_bridge_sync.ok_or_else(|| {
             CoreError::new(
@@ -311,7 +313,10 @@ pub async fn call_native(
                 "account list bridge unavailable",
             )
         })?;
-        account_list_ops::account_list(ctx, params, parts).await?
+        match op.name {
+            "account.add" => pacer_account_ops::account_add_with_parts(ctx, params, parts).await?,
+            _ => account_list_ops::account_list(ctx, params, parts).await?,
+        }
     } else if needs_core_bridge(op.name) {
         let parsed = p8_bridge_ops::bridge_params(op.name, &params)?;
         let parts = core_bridge_sync.ok_or_else(|| {

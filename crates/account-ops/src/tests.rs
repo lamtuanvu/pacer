@@ -99,10 +99,16 @@ async fn refusals_cover_missing_accounts_and_keys() {
         "account.usage.check",
         &json!({"account": "claude", "consent": true})
     ));
-    assert!(account_stays_forwarded(
+    // A Claude add is native; a malformed one keeps TypeScript's Zod text.
+    assert!(!account_stays_forwarded(
         &ctx,
         "account.add",
         &json!({"name": "x", "kind": "claude"})
+    ));
+    assert!(account_stays_forwarded(
+        &ctx,
+        "account.add",
+        &json!({"name": "x", "kind": "claude", "home": ""})
     ));
 }
 

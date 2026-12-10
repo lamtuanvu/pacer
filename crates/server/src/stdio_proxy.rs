@@ -1045,7 +1045,9 @@ async fn forward_input<
                     )
                     .await
                 } else if crate::native::needs_account_list_bridge(op.name) {
-                    call_native(
+                    // The parts are computed natively; the status computation makes plugin
+                    // calls, so keep pumping core frames while it waits.
+                    let list_op = call_native(
                         &request_ctx,
                         op,
                         params,
@@ -1057,8 +1059,9 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        Some(Box::pin(crate::native::account_list_sync::stdio(
-                            &mut core, sync.0, sync.1, sync.2,
+                        Some(Box::pin(crate::native::status_runtime::account_list_parts(
+                            &status,
+                            request_ctx.clone(),
                         ))
                             as pacer_foundation::api::OpFuture<'_>),
                         None,
@@ -1066,8 +1069,14 @@ async fn forward_input<
                         None,
                         None,
                         None,
+                    );
+                    crate::native::status_runtime::pump_frames(
+                        list_op,
+                        &mut plugins.frames,
+                        &mut core,
                     )
                     .await
+                    .unwrap_or_else(pump_failed)
                 } else if crate::native::needs_core_bridge(op.name) {
                     match crate::native::p8_bridge_ops::bridge_params(op.name, &params) {
                         Ok(bridge_params) => {

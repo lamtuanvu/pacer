@@ -2,7 +2,7 @@
 //! `security` stub is first on `PATH` so nothing can reach a real Keychain.
 use pacer_acceptance::{Opts, Sandbox};
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+use std::{fs, os::unix::fs::PermissionsExt};
 
 const KEY: &str = "sk-endpoint-0123456789SECRET";
 const STRATEGY: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  ep:\n    kind: endpoint\n    usage: unmetered\n    connection:\n      api: openai-compatible\n      base_url: https://example.test/v1\n      key: file\n      models: [{id: m1, context: 1000, output: 100, tools: true}, {id: m2, context: 1000, output: 100, tools: true}]\nrunners:\n  claude-code: {}\n  \"opencode#ep\": {model: pacer-ep/m1}\nrouting:\n  - default: [claude-code]\n";
@@ -21,7 +21,7 @@ fn security_stub(sb: &Sandbox) -> std::path::PathBuf {
 /// holding the key; the Keychain stub is never called for a file key.
 #[test]
 fn runner_set_renders_the_opencode_config_without_a_core_link() {
-    let mut sb = Sandbox::new(Opts::core_off());
+    let sb = Sandbox::new(Opts::core_off());
     let log = security_stub(&sb);
     let home = sb.pacer_home();
     fs::create_dir_all(home.join("secrets")).unwrap_or_else(|e| panic!("{e}"));
@@ -35,11 +35,7 @@ fn runner_set_renders_the_opencode_config_without_a_core_link() {
     .unwrap_or_else(|e| panic!("{e}"));
     fs::write(home.join("strategy.yaml"), STRATEGY).unwrap_or_else(|e| panic!("{e}"));
     let service = sb.serve();
-    assert!(
-        sb.wait_until(Duration::from_secs(90), || !sb.core_skips().is_empty()),
-        "the status timer's first refresh did not run"
-    );
-    sb.allow_core_reach("plugin core link");
+    // Status reads usage through the built-in readers (S1.5): there is no core link to reach.
     let skips_before = sb.core_skips();
     let config = home.join("opencode/opencode.json");
     assert!(!config.exists());

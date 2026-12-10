@@ -25,20 +25,15 @@ use std::path::Path;
 
 const TARGETS: &[&str] = &["auto", "orca", "terminal", "tmux"];
 
-/// `account.list` composes its rows over the account-list Core bridge.
+/// `account.list` composes its rows over the list parts, and `account.add` of a Claude or
+/// Codex account replies with one of those rows.
 pub fn needs_account_list_bridge(op: &str) -> bool {
-    op == "account.list"
+    matches!(op, "account.list" | "account.add")
 }
 
-/// The Core refuses the bridge to work-grant callers, and TypeScript reports
-/// Zod issues and strategy parser errors in its own words.
-pub(crate) fn list_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
+/// TypeScript reports Zod issues in its own words.
+pub(crate) fn list_stays_forwarded(_ctx: &Ctx, params: &Value) -> bool {
     params::object(params).is_none()
-        || ctx
-            .env
-            .get("PACER_WORK_GRANT")
-            .is_some_and(|grant| !grant.is_empty())
-        || !strategy_loads(ctx)
 }
 
 /// Reached only when the caller has no account-list bridge.
@@ -74,7 +69,7 @@ pub async fn account_list(
     ) else {
         return Err(invalid_parts());
     };
-    let s = parse_strategy(text, Path::new(path), name).map_err(|_| forwarded())?;
+    let s = parse_strategy(text, Path::new(path), name)?;
     let parts = parts["accounts"].as_array().ok_or_else(invalid_parts)?;
     let accounts = s["accounts"].as_object().cloned().unwrap_or_default();
     if parts.len() != accounts.len() {
@@ -247,7 +242,7 @@ fn public_value(value: Value) -> Value {
 }
 
 /// `shq`.
-fn shq(s: &str) -> String {
+pub(crate) fn shq(s: &str) -> String {
     let plain = !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_/.:=@%+-".contains(&b));

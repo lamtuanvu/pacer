@@ -299,3 +299,50 @@ async fn a_wrong_cache_only_type_uses_zods_text() {
     );
     assert_eq!(type_name(&Value::Null), "null");
 }
+
+#[tokio::test]
+async fn account_list_parts_compose_natively_with_one_status_computation_and_no_label() {
+    let h = harness();
+    let before = files(&h.home);
+    let reply = pacer_status::parts::account_list_parts(&h.ctx(), &h.rt)
+        .await
+        .unwrap();
+    assert_eq!(reply["strategy"]["text"], STRATEGY);
+    assert_eq!(reply["strategy"]["name"], "default");
+    let accounts = reply["accounts"].as_array().unwrap();
+    let names: Vec<_> = accounts
+        .iter()
+        .map(|a| a["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["claude", "codex"]);
+    for part in accounts {
+        // Orca labels are gone; every part carries the reading, its diagnostics and the endpoint cell.
+        assert!(part.get("label").is_none(), "{part}");
+        assert_eq!(part["usageReading"]["windows"][0]["usedPct"], 20);
+        assert_eq!(part["diagnostics"]["readings"][0], part["usageReading"]);
+        assert_eq!(part["endpoint"], json!({}));
+        assert!(part["signedIn"].is_boolean() || part["signedIn"].is_null());
+        assert!(part.get("usageState").is_some(), "{part}");
+    }
+    // The listing reads usage once per account (one computation feeds every row) and is read only.
+    assert_eq!(h.calls.lock().unwrap().calls.len(), 2);
+    assert_eq!(
+        files(&h.home).keys().collect::<Vec<_>>(),
+        before.keys().collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn account_list_parts_report_a_broken_strategy_in_the_loaders_words() {
+    let h = harness();
+    fs::write(h.home.join(".pacer/strategy.yaml"), "planner: nobody\n").unwrap();
+    let error = pacer_status::parts::account_list_parts(&h.ctx(), &h.rt)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, Code::InvalidInput);
+    assert!(
+        error.message.starts_with("invalid strategy "),
+        "{}",
+        error.message
+    );
+}

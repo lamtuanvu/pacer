@@ -1,6 +1,7 @@
 //! The published account operation params. Rust accepts only inputs these
 //! schemas accept; anything else forwards so TypeScript reports its own Zod text.
 use crate::js::{account_name, utf16_len};
+use pacer_endpoints::Secret;
 use serde_json::{Map, Value, json};
 
 const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
@@ -89,7 +90,8 @@ pub(crate) struct Endpoint {
     pub weekly_tokens: Option<i64>,
     pub quota_source: Option<String>,
     pub test: Option<bool>,
-    pub key: bool,
+    /// The key to store, never printed: `Secret` hides it from `Debug`. An empty key is none.
+    pub key: Option<Secret>,
 }
 
 fn endpoint(p: &Map<String, Value>, required: &[&str]) -> Option<Endpoint> {
@@ -118,7 +120,7 @@ fn endpoint(p: &Map<String, Value>, required: &[&str]) -> Option<Endpoint> {
         weekly_tokens: p.get("weekly_tokens").and_then(positive_int),
         quota_source: text("quota_source"),
         test: p.get("test").and_then(Value::as_bool),
-        key: p.contains_key("key"),
+        key: text("key").filter(|k| !k.is_empty()).map(Secret::new),
     })
 }
 
@@ -173,4 +175,38 @@ pub(crate) fn usage_check(params: &Value) -> Option<(String, bool)> {
 pub(crate) fn test_params(params: &Value) -> Option<String> {
     let p = object(params)?;
     Some(id(p.get("name")?)?.to_owned())
+}
+
+/// A `claude` or `codex` account: `{kind, name, home?}`.
+#[derive(Debug, Clone)]
+pub(crate) struct Subscription {
+    pub kind: String,
+    pub name: String,
+    pub home: Option<String>,
+}
+
+/// `account.add` for a Claude or Codex account (the `claude` and `codex` branches of the
+/// published union). Other keys are stripped, as Zod does, except `orca` (see [`orca_requested`]).
+pub(crate) fn subscription(params: &Value) -> Option<Subscription> {
+    let p = object(params)?;
+    let kind = p
+        .get("kind")?
+        .as_str()
+        .filter(|k| matches!(*k, "claude" | "codex"))?;
+    let name = id(p.get("name")?)?;
+    let home = match p.get("home") {
+        None => None,
+        Some(v) => Some(v.as_str().filter(|h| utf16_len(h) >= 1)?.to_owned()),
+    };
+    Some(Subscription {
+        kind: kind.to_owned(),
+        name: name.to_owned(),
+        home,
+    })
+}
+
+/// An Orca link or account source on `account.add`.
+pub(crate) fn orca_requested(params: &Value) -> bool {
+    object(params)
+        .is_some_and(|p| p.contains_key("orca") || p.get("source") == Some(&json!("orca")))
 }

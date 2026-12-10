@@ -139,3 +139,21 @@ pub(crate) fn retire(ctx: &Ctx, identity: &str, account: &str) -> Result<(), Str
     )
     .map_err(|e| e.to_string())?
 }
+
+/// `deleteUsageStore`: account removal starts the identity over, so no cached reading outlives it.
+pub(crate) fn delete_usage_store(ctx: &Ctx, identity: &str) -> Result<(), String> {
+    with_lock(
+        ctx,
+        &format!("usage-store:{identity}"),
+        LockOptions::default(),
+        || match std::fs::remove_file(
+            ctx.pacer_home
+                .join("state/usage")
+                .join(format!("{identity}.json")),
+        ) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        },
+    )
+    .map_err(|e| e.to_string())?
+}

@@ -106,8 +106,7 @@ fn sandbox() -> Sandbox {
     let mut sb = Sandbox::new(Opts::core_off());
     // Never merge a login-shell PATH: no real agent CLI can be resolved.
     sb.set_env("PACER_LOGIN_ENV", "off");
-    // The status timer's first refresh probes the core link; the operations under test do not.
-    sb.allow_core_reach("plugin core link");
+    // Status reads usage through the built-in readers (S1.5): no core link is reached.
     sb
 }
 
