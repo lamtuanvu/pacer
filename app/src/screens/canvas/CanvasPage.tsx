@@ -555,7 +555,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     <p className="sr-only" role="status" aria-live="polite">{comments.announce}</p>
     {/* The sheet is outside the canvas, whose keys would otherwise take what is typed. */}
     {comments.composing && narrow && <Composer comments={comments} stage={stageSize} narrow />}
-    {sheetOpen && current && buildProps ? <section className="cv-sheet" aria-label={`Build · ${current.title || current.id}`}>
+    {sheetOpen && current && buildProps ? <section className="cv-sheet" aria-label={`Build · ${current.title || current.id}`} onKeyDown={e => { if (e.key === "Escape" && !e.defaultPrevented) { e.stopPropagation(); setTab("boards"); setFocusTab("build"); } }}>
       <div className="cv-sheet__head"><h2>Build · {current.title || current.id}</h2>
         <IconButton variant="quiet" aria-label="Close Build" onClick={() => { setTab("boards"); setFocusTab("build"); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></IconButton></div>
       <VerifyPanel {...buildProps} sheet board={current} boardKey={boardKeyOf(current)} busy={busy} human blocking={countsOf(currentFindings).open} unverified={isUnverified(currentFindings)} message={statusShown ? statusFail : null}

@@ -42,6 +42,8 @@ export function cycleDialogFocus(dialog: HTMLDialogElement, event: Pick<Keyboard
 export function Dialog({ title, close, children, showClose = true, sheet = false, fill = false }: { title: string; close: () => void; children: ComponentChildren; showClose?: boolean; /** A bottom sheet, for narrow screens. */ sheet?: boolean;
   /** With `sheet`: nearly full height; the content owns its scrolling and keeps its actions in view. */ fill?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
+  // `fill` only means something on a sheet.
+  const full = sheet && fill;
   useEffect(() => {
     const dialog = ref.current!;
     const invoking = dialog.ownerDocument.activeElement as HTMLElement | null;
@@ -56,11 +58,11 @@ export function Dialog({ title, close, children, showClose = true, sheet = false
       if (invoking?.isConnected) invoking.focus();
     };
   }, []);
-  return <dialog className={sheet ? (fill ? "pc-dialog pc-dialog--sheet pc-dialog--fill" : "pc-dialog pc-dialog--sheet") : "pc-dialog"} ref={ref} tabIndex={-1} aria-modal="true" aria-label={title}
+  return <dialog className={sheet ? (full ? "pc-dialog pc-dialog--sheet pc-dialog--fill" : "pc-dialog pc-dialog--sheet") : "pc-dialog"} ref={ref} tabIndex={-1} aria-modal="true" aria-label={title}
     onKeyDown={event => cycleDialogFocus(event.currentTarget, event)}
     onCancel={event => { event.preventDefault(); close(); }}>
-    <div className="pc-dialog__head">{fill ? <h2 className="pc-dialog__title">{title}</h2> : <SectionHeading>{title}</SectionHeading>}
-      {showClose && (fill ? <IconButton variant="quiet" aria-label="Close" onClick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></IconButton> : <Button onClick={close}>Close</Button>)}</div>
+    <div className="pc-dialog__head">{full ? <h2 className="pc-dialog__title">{title}</h2> : <SectionHeading>{title}</SectionHeading>}
+      {showClose && (full ? <IconButton variant="quiet" aria-label="Close" onClick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></IconButton> : <Button onClick={close}>Close</Button>)}</div>
     {children}
   </dialog>;
 }

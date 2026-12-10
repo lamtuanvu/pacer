@@ -437,6 +437,16 @@ test("phone: the Build tab is a full-height sheet with the result first and the 
   expect(all(root).some(n => attr(n, "data-stage") !== null)).toBe(true);
 });
 
+test("phone: Escape closes the Build sheet and returns to the Boards tab", async () => {
+  const { root } = await open(compared(), { narrow: true, compared: COMPARED() });
+  await build(root);
+  await fire(must(sheet(root), "Build sheet"), "keydown", { key: "Escape" });
+  expect(sheet(root)).toBeUndefined();
+  expect(all(root).some(n => attr(n, "data-stage") !== null)).toBe(true);
+  // The Build tab is back in the strip, selected no more, where focus returns.
+  expect(attr(tab(root, /^Build/), "aria-selected")).toBe("false");
+});
+
 test("phone: Build this again sits in the sheet footer for an approved board with an outdated handoff", async () => {
   const { root } = await open(project(approved({ handoff: { ...HANDOFF, stale: true } })), { narrow: true });
   await build(root);

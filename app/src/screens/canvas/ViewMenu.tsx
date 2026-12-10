@@ -39,7 +39,7 @@ export function ViewMenu(p: ViewMenuProps) {
   }, [open]);
   return <div ref={wrap} className="cv-viewmenu" onKeyDown={e => { if (e.key === "Escape" && open) { e.stopPropagation(); close(); } }}
     onFocusOut={e => { const next = e.relatedTarget as Node | null; if (open && next && !wrap.current?.contains(next)) close(false); }}>
-    <Button ref={(node: HTMLButtonElement | null) => { trigger.current = node; if (p.triggerRef) p.triggerRef.current = node; }} size="sm" className="cv-viewmenu__button" aria-expanded={open} aria-controls={open ? "cv-view-menu" : undefined} aria-haspopup="true" onClick={() => open ? close() : setOpen(true)}>
+    <Button ref={(node: HTMLButtonElement | null) => { trigger.current = node; if (p.triggerRef) p.triggerRef.current = node; }} size="sm" className="cv-viewmenu__button" aria-expanded={open} aria-controls={open ? "cv-view-menu" : undefined} onClick={() => open ? close() : setOpen(true)}>
       View<svg viewBox="0 0 24 24" aria-hidden="true"><path d={open ? "M18 15l-6-6-6 6" : "M6 9l6 6 6-6"} /></svg>
     </Button>
     {open && <div ref={menu} id="cv-view-menu" className="cv-viewmenu__menu" role="group" aria-label="View">
