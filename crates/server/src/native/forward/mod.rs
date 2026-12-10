@@ -15,7 +15,6 @@ pub(crate) mod account;
 pub(crate) mod assistant;
 pub(crate) mod client;
 pub(crate) mod desktop;
-pub(crate) mod discovery;
 pub(crate) mod dispatch;
 pub(crate) mod host;
 pub(crate) mod insights;
@@ -40,7 +39,6 @@ static AREAS: &[(&str, AreaFn)] = &[
     ("messaging", messaging::stays_forwarded),
     ("workflow", workflow::stays_forwarded),
     ("dispatch", dispatch::stays_forwarded),
-    ("discovery", discovery::stays_forwarded),
     ("desktop", desktop::stays_forwarded),
     ("assistant", assistant::stays_forwarded),
     ("insights", insights::stays_forwarded),

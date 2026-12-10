@@ -154,3 +154,43 @@ fn a_dev_binary_outside_a_target_dir_with_a_temp_home_gets_a_refusing_manager() 
     assert!(manager.restart("com.pacer.test.x").is_err());
     assert!(manager.state("com.pacer.test.x").is_err());
 }
+
+/// A development build symlinked or copied to the command link has the link's identity but is
+/// still a development build: it never gets the unguarded verbs or the real manager.
+#[test]
+fn a_development_build_behind_the_command_link_is_not_the_installed_pacer() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join("acct");
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let env = env_with(&[("HOME", home.display().to_string())]);
+    let roots = InstallRoots::resolve(&env).unwrap();
+    // A release-style binary at the link is the installed pacer.
+    fs::write(bin.join("pacer"), "x").unwrap();
+    assert_eq!(
+        decide(&env, &bin.join("pacer"), &roots, &home),
+        Decision {
+            unguarded: true,
+            real_manager: true
+        }
+    );
+    // The same link pointing at a cargo target directory is not.
+    let dev = home.join("build/target/debug");
+    fs::create_dir_all(&dev).unwrap();
+    fs::write(dev.join("pacer"), "x").unwrap();
+    fs::remove_file(bin.join("pacer")).unwrap();
+    std::os::unix::fs::symlink(dev.join("pacer"), bin.join("pacer")).unwrap();
+    assert_eq!(
+        decide(&env, &bin.join("pacer"), &roots, &home),
+        Decision {
+            unguarded: false,
+            real_manager: false
+        }
+    );
+    let with_switch = env_with(&[
+        ("HOME", home.display().to_string()),
+        ("PACER_ALLOW_REAL_INSTALL", "1".into()),
+    ]);
+    assert!(!installed_identity(&bin.join("pacer"), &home));
+    assert!(decide(&with_switch, &bin.join("pacer"), &roots, &home).real_manager);
+}

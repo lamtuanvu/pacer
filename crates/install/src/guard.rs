@@ -152,10 +152,9 @@ impl Guard {
 
     /// No protection at all. Only the user-facing verbs (`pacer service install`, `pacer update`,
     /// the desktop's consented takeover) act on the real install by design; development and
-    /// test code never calls this. This guard does not refuse a development binary (under
-    /// `target/` or a git worktree) acting as the owner: that check belongs to S4.1, which must
-    /// make it before using this constructor (spec section 5.3, S4.1 scenario 5).
-    pub fn user_verb_unguarded() -> Self {
+    /// test code never calls this. Only [`crate::gate`] calls it, and it never does for a
+    /// development binary (see [`crate::devbin`]).
+    pub(crate) fn user_verb_unguarded() -> Self {
         Self {
             real: None,
             allow: true,

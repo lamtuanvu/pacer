@@ -1,0 +1,294 @@
+{
+  "schema": 1,
+  "scenario": "claude-code-user-statusline-script",
+  "agent": "claude-code",
+  "now": 1700000000,
+  "pacerArgv": [
+    "/opt/pacer/bin/pacer"
+  ],
+  "claude": "ok",
+  "strategy": null,
+  "env": {},
+  "files": {
+    ".claude/settings.json": "{\"statusLine\": {\"type\": \"command\", \"command\": \"~/.claude/statusline.sh\"}}\n",
+    ".claude/statusline.sh": {
+      "text": "#!/bin/sh\ninput=$(cat)\necho \"user line\"\n# L4: cross-subscription pacing (legacy)\nif [ -n \"$input\" ]; then\n  echo legacy\nfi\nexit 0\n",
+      "mode": 493
+    }
+  },
+  "steps": [
+    {
+      "step": {
+        "op": "preview"
+      },
+      "result": {
+        "agent": "claude-code",
+        "files": [
+          "$HOME/.claude/skills/pacer/SKILL.md",
+          "$HOME/.claude/rules/pacer.md",
+          "$HOME/.claude/settings.json"
+        ],
+        "changes": [
+          {
+            "path": "$HOME/.claude/skills/pacer/SKILL.md",
+            "change": "create",
+            "note": "Pacer adds this file."
+          },
+          {
+            "path": "$HOME/.claude/rules/pacer.md",
+            "change": "create",
+            "note": "Pacer adds this file."
+          },
+          {
+            "path": "$HOME/.claude/settings.json",
+            "change": "update",
+            "note": "Pacer updates its entries and keeps your edits."
+          },
+          {
+            "path": "$HOME/.claude/CLAUDE.md",
+            "change": "kept",
+            "note": "Yours. Pacer never edits it"
+          }
+        ],
+        "undo": "pacer uninstall claude-code",
+        "detail": "settings.json: SessionStart + PreToolUse hooks; existing status line will be left alone. Its script will also pipe the input JSON to pacer statusline."
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {}
+      },
+      "tree": {
+        "$HOME/.claude/settings.json": {
+          "text": "{\"statusLine\": {\"type\": \"command\", \"command\": \"~/.claude/statusline.sh\"}}\n",
+          "sha256": "3dffb029605428e87460e4b25759597aec25106f9c88eb24def5c22914a624a8",
+          "size": 74,
+          "mode": 384
+        },
+        "$HOME/.claude/statusline.sh": {
+          "text": "#!/bin/sh\ninput=$(cat)\necho \"user line\"\n# L4: cross-subscription pacing (legacy)\nif [ -n \"$input\" ]; then\n  echo legacy\nfi\nexit 0\n",
+          "sha256": "109b0024dd2a146b3e95448930311730aa7389c3c0ae37881dcf4565b1696f68",
+          "size": 130,
+          "mode": 493
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "connect"
+      },
+      "result": {
+        "installed": [
+          "$HOME/.claude/skills/pacer/SKILL.md",
+          "$HOME/.claude/rules/pacer.md",
+          "$HOME/.claude/settings.json",
+          "$HOME/.claude/statusline.sh"
+        ],
+        "undo": {
+          "available": true
+        }
+      },
+      "calls": [
+        "mcp get pacer",
+        "mcp remove -s user pacer"
+      ],
+      "manifest": {
+        "version": 1,
+        "planners": {
+          "claude-code": {
+            "planner": "claude-code",
+            "installedAt": 1700000000,
+            "pacerArgv": [
+              "/opt/pacer/bin/pacer"
+            ],
+            "files": [
+              {
+                "path": "$HOME/.claude/skills/pacer/SKILL.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+                "managed": {
+                  "schema": 1,
+                  "hash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                }
+              },
+              {
+                "path": "$HOME/.claude/rules/pacer.md",
+                "action": "created",
+                "exact": true,
+                "undo": [],
+                "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+                "managed": {
+                  "schema": 1,
+                  "hash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                }
+              },
+              {
+                "path": "$HOME/.claude/settings.json",
+                "action": "edited",
+                "backup": "$HOME/.claude/settings.json.pacer-bak-STAMP",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "hooks",
+                    "format": "claude",
+                    "commands": [
+                      "/opt/pacer/bin/pacer msg hook session --planner claude-code",
+                      "/opt/pacer/bin/pacer guard --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook stop --planner claude-code",
+                      "/opt/pacer/bin/pacer msg hook prompt --planner claude-code"
+                    ],
+                    "restore": []
+                  }
+                ],
+                "afterHash": "a21015730e6b836da931571f392bad1d9cf22629f4b1d215a793ae2668f1dd97",
+                "managed": {
+                  "schema": 1,
+                  "hash": "43bb357195ca2145b5183db7888fa8c2dac734c2204704a2b586aae84ede92c8"
+                }
+              },
+              {
+                "path": "$HOME/.claude/statusline.sh",
+                "action": "edited",
+                "backup": "$HOME/.claude/statusline.sh.pacer-bak-STAMP",
+                "exact": true,
+                "undo": [
+                  {
+                    "kind": "block",
+                    "style": "hash",
+                    "restore": [
+                      {
+                        "text": "# L4: cross-subscription pacing (legacy)\nif [ -n \"$input\" ]; then\n  echo legacy\nfi\n",
+                        "anchor": "echo \"user line\"\n",
+                        "spacing": "",
+                        "atMarker": true
+                      }
+                    ]
+                  }
+                ],
+                "afterHash": "f9342c9e16f87e7df28347f211ea8e1a4689e5a40728c9114e358b7e83baebbd",
+                "managed": {
+                  "schema": 1,
+                  "hash": "babef9f41b2bc5400f46fa06471518eeaea3ed901a397a33fdea214e1483d4fa"
+                }
+              }
+            ],
+            "commands": [],
+            "notes": [
+              "MCP server pacer was not registered"
+            ],
+            "mcp": false,
+            "folder": "$HOME/.claude",
+            "undoConnect": {
+              "at": 1700000000,
+              "revision": "REVISION",
+              "size": 204,
+              "files": [
+                {
+                  "path": "$HOME/.claude/skills/pacer/SKILL.md",
+                  "afterHash": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40"
+                },
+                {
+                  "path": "$HOME/.claude/rules/pacer.md",
+                  "afterHash": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e"
+                },
+                {
+                  "path": "$HOME/.claude/settings.json.pacer-bak-STAMP",
+                  "afterHash": "3dffb029605428e87460e4b25759597aec25106f9c88eb24def5c22914a624a8"
+                },
+                {
+                  "path": "$HOME/.claude/settings.json",
+                  "beforeHash": "3dffb029605428e87460e4b25759597aec25106f9c88eb24def5c22914a624a8",
+                  "size": 74,
+                  "afterHash": "a21015730e6b836da931571f392bad1d9cf22629f4b1d215a793ae2668f1dd97",
+                  "copy": "f-0"
+                },
+                {
+                  "path": "$HOME/.claude/statusline.sh.pacer-bak-STAMP",
+                  "afterHash": "109b0024dd2a146b3e95448930311730aa7389c3c0ae37881dcf4565b1696f68"
+                },
+                {
+                  "path": "$HOME/.claude/statusline.sh",
+                  "beforeHash": "109b0024dd2a146b3e95448930311730aa7389c3c0ae37881dcf4565b1696f68",
+                  "size": 130,
+                  "afterHash": "f9342c9e16f87e7df28347f211ea8e1a4689e5a40728c9114e358b7e83baebbd",
+                  "copy": "f-1"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "tree": {
+        "$HOME/.claude/statusline.sh.pacer-bak-STAMP": {
+          "text": "#!/bin/sh\ninput=$(cat)\necho \"user line\"\n# L4: cross-subscription pacing (legacy)\nif [ -n \"$input\" ]; then\n  echo legacy\nfi\nexit 0\n",
+          "sha256": "109b0024dd2a146b3e95448930311730aa7389c3c0ae37881dcf4565b1696f68",
+          "size": 130,
+          "mode": 448
+        },
+        "$HOME/.claude/settings.json": {
+          "text": "{\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"~/.claude/statusline.sh\"\n  },\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook session --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\",\n            \"statusMessage\": \"Checking subscription budgets\"\n          }\n        ]\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Agent|Task|Bash\",\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer guard --planner claude-code\",\n            \"timeout\": 15,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook stop --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"/opt/pacer/bin/pacer msg hook prompt --planner claude-code\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  }\n}\n",
+          "sha256": "a21015730e6b836da931571f392bad1d9cf22629f4b1d215a793ae2668f1dd97",
+          "size": 1150,
+          "mode": 384
+        },
+        "$HOME/.claude/statusline.sh": {
+          "text": "#!/bin/sh\ninput=$(cat)\necho \"user line\"\n# >>> pacer >>>\nprintf '%s' \"$input\" | /opt/pacer/bin/pacer statusline 2>/dev/null\n# <<< pacer <<<\nexit 0\n",
+          "sha256": "f9342c9e16f87e7df28347f211ea8e1a4689e5a40728c9114e358b7e83baebbd",
+          "size": 146,
+          "mode": 448
+        },
+        "$HOME/.claude/rules/pacer.md": {
+          "text": "This applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (Claude Code is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nThe budget block arrives at session start. Read it before choosing work or an executor.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**Claude-model subagents (general-purpose, Sonnet, Haiku, …) count as you doing the work**.\nA hook blocks them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n",
+          "sha256": "860dcbfb308f1db19a435df4e1b37c7b37b2c59a7d2b0467ee40ee703f3e908e",
+          "size": 1966,
+          "mode": 384
+        },
+        "$HOME/.claude/skills/pacer/SKILL.md": {
+          "sha256": "3b29ca812d6956293a4b09d9e18baad7d685210dcb54847c2b73d8982b72ba40",
+          "size": 5974,
+          "mode": 384
+        },
+        "$HOME/.claude/settings.json.pacer-bak-STAMP": {
+          "text": "{\"statusLine\": {\"type\": \"command\", \"command\": \"~/.claude/statusline.sh\"}}\n",
+          "sha256": "3dffb029605428e87460e4b25759597aec25106f9c88eb24def5c22914a624a8",
+          "size": 74,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "disconnect"
+      },
+      "result": {
+        "removed": [
+          "$HOME/.claude/rules/pacer.md",
+          "$HOME/.claude/skills/pacer/SKILL.md",
+          "$HOME/.claude/statusline.sh",
+          "$HOME/.claude/settings.json"
+        ]
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {}
+      },
+      "tree": {
+        "$HOME/.claude/settings.json": {
+          "text": "{\"statusLine\": {\"type\": \"command\", \"command\": \"~/.claude/statusline.sh\"}}\n",
+          "sha256": "3dffb029605428e87460e4b25759597aec25106f9c88eb24def5c22914a624a8",
+          "size": 74,
+          "mode": 384
+        },
+        "$HOME/.claude/statusline.sh": {
+          "text": "#!/bin/sh\ninput=$(cat)\necho \"user line\"\n# L4: cross-subscription pacing (legacy)\nif [ -n \"$input\" ]; then\n  echo legacy\nfi\nexit 0\n",
+          "sha256": "109b0024dd2a146b3e95448930311730aa7389c3c0ae37881dcf4565b1696f68",
+          "size": 130,
+          "mode": 448
+        }
+      }
+    }
+  ]
+}

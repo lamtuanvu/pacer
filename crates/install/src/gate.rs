@@ -41,11 +41,14 @@ pub(crate) struct Decision {
     pub real_manager: bool,
 }
 
-/// True when the executable is the account's own installed command or lies in the real bundle.
+/// True when the executable is the account's own installed command or lies in the real bundle,
+/// and is not a development build: a development binary symlinked or copied to the command
+/// link has the link's identity but never acts as the installed pacer.
 fn installed_identity(exe: &Path, home: &Path) -> bool {
     let real = RealInstall::at(home);
     let exe = canonical(exe);
-    exe == canonical(&real.cli) || exe.starts_with(canonical(&real.app).join("Contents"))
+    (exe == canonical(&real.cli) || exe.starts_with(canonical(&real.app).join("Contents")))
+        && !crate::devbin::is_dev_binary(&exe, home)
 }
 
 /// True when every root the verb acts on is the account's own.

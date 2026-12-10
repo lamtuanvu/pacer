@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "scenario": "claude-code-malformed-settings",
+  "agent": "claude-code",
+  "now": 1700000000,
+  "pacerArgv": [
+    "/opt/pacer/bin/pacer"
+  ],
+  "claude": "ok",
+  "strategy": null,
+  "env": {},
+  "files": {
+    ".claude/settings.json": "{ not json"
+  },
+  "steps": [
+    {
+      "step": {
+        "op": "preview"
+      },
+      "result": {
+        "agent": "claude-code",
+        "files": [
+          "$HOME/.claude/skills/pacer/SKILL.md",
+          "$HOME/.claude/rules/pacer.md",
+          "$HOME/.claude/settings.json"
+        ],
+        "changes": [
+          {
+            "path": "$HOME/.claude/skills/pacer/SKILL.md",
+            "change": "create",
+            "note": "Pacer adds this file."
+          },
+          {
+            "path": "$HOME/.claude/rules/pacer.md",
+            "change": "create",
+            "note": "Pacer adds this file."
+          },
+          {
+            "path": "$HOME/.claude/settings.json",
+            "change": "update",
+            "note": "Pacer updates its entries and keeps your edits."
+          },
+          {
+            "path": "$HOME/.claude/CLAUDE.md",
+            "change": "kept",
+            "note": "Yours. Pacer never edits it"
+          }
+        ],
+        "undo": "pacer uninstall claude-code",
+        "detail": "settings.json: cannot preview malformed settings; repair it before connecting"
+      },
+      "calls": [],
+      "manifest": {
+        "version": 1,
+        "planners": {}
+      },
+      "tree": {
+        "$HOME/.claude/settings.json": {
+          "text": "{ not json",
+          "sha256": "0228f717792ffbc02f7fa058c934c10d7e91d0de743e365ebd78bfebf019254e",
+          "size": 10,
+          "mode": 384
+        }
+      }
+    },
+    {
+      "step": {
+        "op": "connect"
+      },
+      "result": null,
+      "error": {
+        "code": "plugin_unavailable",
+        "message": "cannot update $HOME/.claude/settings.json: expected object key at offset 2"
+      },
+      "calls": [
+        "mcp get pacer",
+        "mcp remove -s user pacer"
+      ],
+      "manifest": {
+        "version": 1,
+        "planners": {}
+      },
+      "tree": {
+        "$HOME/.claude/settings.json": {
+          "text": "{ not json",
+          "sha256": "0228f717792ffbc02f7fa058c934c10d7e91d0de743e365ebd78bfebf019254e",
+          "size": 10,
+          "mode": 384
+        }
+      }
+    }
+  ]
+}

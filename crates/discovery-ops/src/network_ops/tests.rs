@@ -64,13 +64,12 @@ fn find_network_follows_own_alias_and_recent_group_entries() {
     assert_eq!(network_key(networks, &net("new", None, &[])), "new");
 }
 
-#[test]
-fn shapes_typescript_would_trip_over_stay_forwarded() {
+#[tokio::test]
+async fn entries_of_an_unexpected_shape_are_skipped_not_forwarded() {
+    let _guard = TEST_PROBE.lock().await;
+    set_probe_outputs_for_tests(Some(Default::default()));
     let dir = tempfile::tempdir().unwrap();
     let c = ctx(&dir);
-    let forwarded =
-        |c: &Ctx| crate::discovery_ops::discovery_stays_forwarded(c, "discovery.list", &json!({}));
-    assert!(!forwarded(&c));
     for bad in [
         json!({"networks": {NET: null}}),
         json!({"networks": {NET: {"aliases": "x"}}}),
@@ -78,8 +77,14 @@ fn shapes_typescript_would_trip_over_stay_forwarded() {
         json!({"seen": {ID: {"lastSeen": 1}}}),
     ] {
         write(&dir, &bad);
-        assert!(forwarded(&c), "{bad}");
+        discovery_list(&c, json!({}), || unreachable!("no network"))
+            .await
+            .unwrap_or_else(|e| panic!("{bad}: {}", e.message));
+        discovery_network_get(&c, json!({}))
+            .await
+            .unwrap_or_else(|e| panic!("{bad}: {}", e.message));
     }
+    set_probe_outputs_for_tests(None);
 }
 
 #[tokio::test]
@@ -151,6 +156,10 @@ async fn list_and_network_set_render_like_typescript_without_a_network() {
         .await
         .unwrap();
     assert_eq!(corrupt["enabled"], false);
-    assert_eq!(corrupt["warning"], WARNING);
+    assert!(
+        corrupt["warning"]
+            .as_str()
+            .is_some_and(|w| w.contains("discovery/state.json"))
+    );
     set_probe_outputs_for_tests(None);
 }
