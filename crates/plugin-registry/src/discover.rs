@@ -43,8 +43,6 @@ pub const UNSUPPORTED_CAPABILITIES: &[&str] = &[
     "hosts",
     "bundle",
     "assistant.tool",
-    "fs.tree",
-    "usage.state",
     "identity.sign",
     "entitlement.report",
     "net.p2p",

@@ -610,7 +610,7 @@ impl Host {
         let lane = self.start(id, &dir, &loaded, until).await?;
         self.handshake(ctx, id, &lane, &loaded, until).await?;
         let left = until.saturating_duration_since(Instant::now());
-        let session = self.open_session(ctx, id, &lane, &loaded, seal, left)?;
+        let session = self.open_session(ctx, (id, method), &lane, &loaded, seal, left)?;
         let name = method.to_owned();
         let (stop, cancel) = tokio::sync::watch::channel(false);
         // The request runs in its own task so that a dropped caller still sends `$/cancel`.
@@ -675,7 +675,7 @@ impl Host {
     fn open_session(
         &self,
         ctx: &Ctx,
-        id: &str,
+        (id, method): (&str, &str),
         lane: &PluginLane,
         loaded: &Loaded,
         seal: CallSeal,
@@ -702,6 +702,7 @@ impl Host {
             ctx,
             cfg: &self.cfg,
             plugin: id,
+            method,
             manifest: loaded.manifest.clone(),
             granted,
             features,

@@ -221,7 +221,14 @@ fn b1_reads_cannot_leave_the_scope_by_dots_or_links() {
         assert!(answer.get("error").is_some(), "request {n}: {answer}");
         assert!(!answer.to_string().contains("TOPSECRET"), "{answer}");
     }
-    assert!(denied(&a[1]) && denied(&a[3]), "{a:?}");
+    // `..`, a link out of the scope and an out-of-scope file: all denied and recorded.
+    assert!(denied(&a[1]) && denied(&a[2]) && denied(&a[3]), "{a:?}");
+    let activity =
+        fs::read_to_string(sb.pacer_home().join("state/activity.jsonl")).unwrap_or_default();
+    assert!(
+        activity.matches("fs.read was denied").count() >= 3,
+        "denials are recorded: {activity}"
+    );
 }
 
 /// 2: a command scoped to a program runs only as issued; `sh -c` is denied; the child has
@@ -405,38 +412,29 @@ fn b5_a_denied_capability_leaves_an_activity_record() {
     );
 }
 
-/// Chunked results: the hello offers the feature, a plugin that negotiates it sends a result
-/// in pieces and the host assembles it; a corrupt completion fails the call.
+/// Chunked results are for `usage.read` only (TS parity): the doctor's ping cannot send a
+/// result in pieces, even from a plugin that negotiated the feature. The assembly itself, for
+/// `usage.read`, is covered by the registry's library tests until S2.14 adds a caller.
 #[test]
-fn b6_a_chunked_result_is_assembled_and_a_corrupt_one_is_refused() {
+fn b6_a_chunked_result_is_refused_outside_usage_read() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let mut sb = sandbox();
     let fx = install(&sb, json!([]));
     fs::write(fx.dir.join("features.txt"), "[\"chunkedResults\"]").unwrap();
     let body = br#"{"rows":[1,2,3]}"#;
-    let chunk = |n: u32, offset: usize, bytes: &[u8]| {
-        request(
-            n,
-            "$/resultChunk",
-            json!({"request": "@CALL@", "offset": offset, "base64": STANDARD.encode(bytes)}),
-        )
-    };
-    fx.requests(&[chunk(1, 0, &body[..7]), chunk(2, 7, &body[7..])]);
+    fx.requests(&[request(
+        1,
+        "$/resultChunk",
+        json!({"request": "@CALL@", "offset": 0, "base64": STANDARD.encode(body)}),
+    )]);
     fs::write(
         fx.dir.join("final.txt"),
         json!({"_chunkedResult": {"bytes": body.len()}}).to_string(),
     )
     .unwrap();
     let service = serve(&mut sb);
-    assert_eq!(enable_and_ping(&sb, &service, fx.id)["ok"], true);
-    let a = fx.answers();
-    assert_eq!(a[1]["result"]["bytes"], body.len(), "{a:?}");
-    // The completion now names the wrong length.
-    fs::write(
-        fx.dir.join("final.txt"),
-        json!({"_chunkedResult": {"bytes": 3}}).to_string(),
-    )
-    .unwrap();
-    let report = ok(&sb, &service, "plugin.doctor", json!({"id": fx.id}))["reports"][0].clone();
+    let report = enable_and_ping(&sb, &service, fx.id);
     assert_eq!(report["ok"], false, "{report}");
+    let log = fs::read_to_string(sb.pacer_home().join("state/activity.jsonl")).unwrap_or_default();
+    assert!(log.contains("resultChunk"), "{log}");
 }

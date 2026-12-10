@@ -98,6 +98,8 @@ pub struct Opening<'a> {
     pub ctx: &'a Ctx,
     pub cfg: &'a HostConfig,
     pub plugin: &'a str,
+    /// The method the call runs (chunked results are allowed for `usage.read` only).
+    pub method: &'a str,
     pub manifest: ParsedManifest,
     /// Capability names the person granted.
     pub granted: Vec<String>,
@@ -136,6 +138,12 @@ fn printable(method: &str) -> &str {
     }
 }
 
+/// The native read and write errors that mean the issued file or root is not what it was.
+fn identity_refusal(why: &str) -> bool {
+    (why.starts_with("read ") && !matches!(why, "read glob" | "read file name" | "read seek"))
+        || matches!(why, "expected file identity changed")
+}
+
 fn bindings(credentials: &HashMap<String, String>) -> Result<CredentialBindings, BrokerError> {
     let mut out = CredentialBindings::default();
     for (reference, value) in credentials {
@@ -152,6 +160,7 @@ impl Session {
             ctx,
             cfg,
             plugin,
+            method,
             manifest,
             granted,
             features,
@@ -173,7 +182,8 @@ impl Session {
             selected.insert(name.clone(), exe);
             command.argv[0] = name;
         }
-        let chunked = features.iter().any(|f| f == "chunkedResults");
+        // TS parity: only `usage.read` (and planner results, S2.13) may come back chunked.
+        let chunked = method == "usage.read" && features.iter().any(|f| f == "chunkedResults");
         let authority = CallAuthority::new(resources.clone(), granted, deadline);
         let mut broker = CapabilityBroker::new(manifest, authority, features);
         broker.set_scope_roots(ScopeRoots {
@@ -205,7 +215,9 @@ impl Session {
                 .with_credentials(bindings(&seal.credentials).map_err(deny)?);
             broker = broker.with_native_process(process);
         }
-        if resources.http.is_some() {
+        // A credential bound for a command's environment must also answer `secrets.check`;
+        // with no HTTP issued, `net.http` itself stays denied by the authority.
+        if resources.http.is_some() || !seal.credentials.is_empty() {
             let http = NativeHttp::new(bindings(&seal.credentials).map_err(deny)?).map_err(deny)?;
             broker = broker.with_native_http(http);
         }
@@ -279,6 +291,11 @@ impl Session {
                 let (code, denied) = match &error {
                     BrokerError::Authority(AuthorityError::Expired) => ("plugin_timeout", false),
                     BrokerError::Authority(_) => ("capability_denied", true),
+                    // A file that is not what was issued (a link, a swap, a vanished root) is
+                    // a refusal, and recorded, as in TS.
+                    BrokerError::Invalid(why) if identity_refusal(why) => {
+                        ("capability_denied", true)
+                    }
                     BrokerError::Invalid(_) => ("invalid_input", false),
                     BrokerError::Timeout => ("plugin_timeout", false),
                     BrokerError::Effect(_) => ("plugin_unavailable", false),

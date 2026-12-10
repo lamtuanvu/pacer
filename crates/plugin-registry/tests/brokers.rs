@@ -27,7 +27,7 @@ while IFS= read -r line; do
     *'"method":"plugin.hello"'*)
       feat=$(cat features.txt 2>/dev/null || echo '[]')
       reply "$id" "{\"id\":\"$PACER_PLUGIN_ID\",\"version\":\"1.0.0\",\"protocol\":\"$PACER_PLUGIN_PROTOCOL\",\"contributes\":[],\"features\":$feat}";;
-    *'"method":"fx.run"'*)
+    *'"method":"fx.run"'*|*'"method":"usage.read"'*)
       : > ans.txt
       while IFS= read -r req <&3; do
         printf '%s\n' "$req" | sed "s/@CALL@/$id/g"
@@ -92,7 +92,16 @@ impl Plugin<'_> {
         seal: CallSeal,
         deadline: Duration,
     ) -> Result<Value, CallError> {
-        host.call_sealed(&self.fx.ctx, self.id, "fx.run", json!({}), deadline, seal)
+        self.run_method(host, "fx.run", seal, deadline).await
+    }
+    async fn run_method(
+        &self,
+        host: &pacer_plugin_registry::Host,
+        method: &str,
+        seal: CallSeal,
+        deadline: Duration,
+    ) -> Result<Value, CallError> {
+        host.call_sealed(&self.fx.ctx, self.id, method, json!({}), deadline, seal)
             .await
     }
     fn activity(&self) -> String {
@@ -225,7 +234,8 @@ async fn reads_are_confined_to_issued_files_and_declared_scopes() {
         assert!(!a[n].to_string().contains("TOPSECRET"), "{}", a[n]);
     }
     assert!(denied(&a[1]) && denied(&a[2]) && denied(&a[3]), "{a:?}");
-    // The link is refused too (its target is not a regular file under the issued path).
+    // The link is refused too: denied, and recorded, as in TS.
+    assert!(denied(&a[4]), "{}", a[4]);
     assert!(
         a[4]["error"]["message"]
             .as_str()
@@ -234,6 +244,7 @@ async fn reads_are_confined_to_issued_files_and_declared_scopes() {
         "{}",
         a[4]
     );
+    assert!(p.activity().contains("fs.read"), "{}", p.activity());
     assert!(a[5]["error"].is_null(), "stat of an issued file: {}", a[5]);
     host.shutdown().await;
 }
@@ -311,15 +322,20 @@ async fn a_cancelled_call_kills_the_spawned_tree_before_it_returns() {
     let issued = json!({"commands": [{"argv": ["/bin/sh", "-c", script], "timeoutMs": 60000}]});
     let host = fx.host();
     let err = p
-        .run(&host, seal(Caller::Task, issued), Duration::from_secs(2))
+        .run(&host, seal(Caller::Task, issued), Duration::from_secs(8))
         .await
         .unwrap_err();
     assert!(matches!(err, CallError::Timeout(_)), "{err}");
-    let pid: i32 = fs::read_to_string(&pidfile)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    // Under heavy load the child can be slow to write its pid: wait for it, never panic.
+    let mut text = String::new();
+    for _ in 0..200 {
+        text = fs::read_to_string(&pidfile).unwrap_or_default();
+        if text.trim().parse::<i32>().is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let pid: i32 = text.trim().parse().expect("the child never wrote its pid");
     let mut gone = false;
     for _ in 0..40 {
         if !pid_alive(pid) {
@@ -370,6 +386,7 @@ async fn http_is_scoped_refuses_redirects_and_never_returns_the_bearer() {
         http_reply("302 Found", "Location: http://example.com/\r\n", ""),
         http_reply("200 OK", "", "authed"),
         http_reply("200 OK", "", "echo S3CR3T-TOKEN"),
+        http_reply("200 OK", "", "traced"),
     ]);
     let p = plugin(
         &fx,
@@ -386,10 +403,37 @@ async fn http_is_scoped_refuses_redirects_and_never_returns_the_bearer() {
         r["authorization"] = json!({"secretRef": secret});
         r
     };
+    // Headers the host owns: a plugin may not set them, whatever their case.
+    let with_header = |name: &str| {
+        let mut r = get("/ok");
+        r["headers"] = json!({ name: "x" });
+        r
+    };
+    let forbidden = [
+        "Host",
+        "authorization",
+        "Proxy-Authorization",
+        "COOKIE",
+        "Connection",
+        "keep-alive",
+        "TE",
+        "trailer",
+        "Transfer-Encoding",
+        "upgrade",
+        "proxy-connection",
+    ];
+    let mut reqs: Vec<Value> = Vec::new();
+    for (n, name) in forbidden.iter().enumerate() {
+        reqs.push(request(
+            20 + n as u32,
+            "capability.net.http",
+            with_header(name),
+        ));
+    }
+    reqs.push(request(40, "capability.net.http", with_header("X-Trace")));
     p.requests(&[
         request(1, "capability.net.http", get("/ok")),
         request(2, "capability.net.http", get("/moved")),
-        // Another host, and another port: not issued.
         request(3, "capability.net.http", json!({"url": "http://localhost:9/x", "method": "GET", "timeoutMs": 5000})),
         request(4, "capability.net.http", json!({"url": format!("http://127.0.0.1:{}/x", port + 1), "method": "GET", "timeoutMs": 5000})),
         request(5, "capability.net.http", authed("/auth", "env:API_TOKEN")),
@@ -397,7 +441,7 @@ async fn http_is_scoped_refuses_redirects_and_never_returns_the_bearer() {
         request(7, "capability.secrets.check", json!({"ref": "env:API_TOKEN"})),
         request(8, "capability.secrets.resolve", json!({"ref": "env:API_TOKEN"})),
         request(9, "capability.net.http", authed("/reflect", "env:API_TOKEN")),
-    ]);
+    ].iter().cloned().chain(reqs).collect::<Vec<_>>());
     let mut s = seal(
         Caller::Operator,
         json!({"http": {"hosts": ["127.0.0.1"], "origins": [origin]}}),
@@ -421,6 +465,14 @@ async fn http_is_scoped_refuses_redirects_and_never_returns_the_bearer() {
     assert_eq!(a[6]["result"]["present"], true, "{}", a[6]);
     assert!(denied(&a[7]), "secrets.resolve returns no value: {}", a[7]);
     assert!(denied(&a[8]), "a reflected bearer: {}", a[8]);
+    for (n, answer) in a.iter().enumerate().skip(9).take(forbidden.len()) {
+        assert!(denied(answer), "{}: {answer}", forbidden[n - 9]);
+    }
+    assert!(
+        a[9 + forbidden.len()]["error"].is_null(),
+        "an ordinary header: {}",
+        a[9 + forbidden.len()]
+    );
     for answer in &a {
         assert!(
             !answer.to_string().contains("S3CR3T-TOKEN"),
@@ -431,6 +483,63 @@ async fn http_is_scoped_refuses_redirects_and_never_returns_the_bearer() {
     assert!(
         requests.contains("S3CR3T-TOKEN"),
         "the host never injected the bearer: {requests}"
+    );
+    host.shutdown().await;
+}
+
+/// `secrets.check` answers for a credential bound only for a command's environment, and a
+/// reference that is not bound stays denied.
+#[tokio::test]
+async fn secrets_check_answers_for_command_credentials() {
+    let fx = Fx::new();
+    let p = plugin(
+        &fx,
+        json!([{"name": "process.spawn", "scopes": ["sh"]}, {"name": "secrets.resolve"}]),
+    );
+    p.requests(&[
+        request(
+            1,
+            "capability.secrets.check",
+            json!({"ref": "env:CMD_TOKEN"}),
+        ),
+        request(2, "capability.secrets.check", json!({"ref": "env:OTHER"})),
+    ]);
+    let mut s = seal(
+        Caller::Task,
+        json!({"commands": [{"argv": ["/bin/sh", "-c", "true"], "timeoutMs": 5000,
+            "secretEnv": {"CMD_TOKEN": "env:CMD_TOKEN"}}]}),
+    );
+    s.credentials.insert("env:CMD_TOKEN".into(), "v".into());
+    let host = fx.host();
+    p.run(&host, s, T).await.unwrap();
+    let a = p.answers();
+    assert_eq!(a[0]["result"]["present"], true, "{}", a[0]);
+    assert!(denied(&a[1]), "{}", a[1]);
+    assert!(!a[0].to_string().contains("\"v\""), "{}", a[0]);
+    host.shutdown().await;
+}
+
+/// `fs.tree` and `usage.state` stay declarable (design 4.3); their effects are not built
+/// yet, so every call is denied and recorded.
+#[tokio::test]
+async fn fs_tree_and_usage_state_are_declarable_but_denied_for_now() {
+    let fx = Fx::new();
+    let p = plugin(
+        &fx,
+        json!([{"name": "fs.tree", "scopes": ["/tmp"]}, {"name": "usage.state"}]),
+    );
+    p.requests(&[
+        request(1, "capability.fs.tree.list", json!({"path": "/tmp"})),
+        request(2, "capability.usage.state.begin", json!({})),
+    ]);
+    let host = fx.host();
+    p.run(&host, CallSeal::none(Caller::Task), T).await.unwrap();
+    let a = p.answers();
+    assert!(denied(&a[0]) && denied(&a[1]), "{a:?}");
+    let log = p.activity();
+    assert!(
+        log.contains("fs.tree") && log.contains("usage.state"),
+        "{log}"
     );
     host.shutdown().await;
 }
@@ -548,7 +657,7 @@ async fn a_chunked_result_is_staged_and_assembled() {
     p.final_result(&json!({"_chunkedResult": {"bytes": body.len()}}));
     let host = fx.host();
     let result = p
-        .run(&host, CallSeal::none(Caller::System), T)
+        .run_method(&host, "usage.read", CallSeal::none(Caller::System), T)
         .await
         .unwrap();
     assert_eq!(result, json!({"rows": [1, 2, 3], "name": "big"}));
@@ -625,10 +734,30 @@ async fn a_bad_chunked_result_is_refused() {
         requests_with_call_id(&p, &reqs);
         p.final_result(&last);
         let host = fx.host();
-        let result = p.run(&host, CallSeal::none(Caller::System), T).await;
+        let result = p
+            .run_method(&host, "usage.read", CallSeal::none(Caller::System), T)
+            .await;
         assert!(result.is_err(), "{label}: {result:?}");
         host.shutdown().await;
     }
+}
+
+/// TS parity: only `usage.read` may come back chunked; any other method's pieces and
+/// completion are refused.
+#[tokio::test]
+async fn chunked_results_are_for_usage_read_only() {
+    let fx = Fx::new();
+    let p = plugin(&fx, json!([]));
+    p.features(json!(["chunkedResults"]));
+    let body = br#"{"a":1}"#;
+    requests_with_call_id(&p, &[chunk(1, 0, body)]);
+    p.final_result(&json!({"_chunkedResult": {"bytes": body.len()}}));
+    let host = fx.host();
+    let result = p.run(&host, CallSeal::none(Caller::System), T).await;
+    assert!(result.is_err(), "{result:?}");
+    // The refused piece aborts the call, and the refusal is recorded.
+    assert!(p.activity().contains("resultChunk"), "{}", p.activity());
+    host.shutdown().await;
 }
 
 /// A piece naming another request is answered `capability_denied` and starts no transfer.
@@ -644,7 +773,7 @@ async fn a_chunk_for_another_request_does_not_start_a_transfer() {
     )]);
     let host = fx.host();
     let result = p
-        .run(&host, CallSeal::none(Caller::System), T)
+        .run_method(&host, "usage.read", CallSeal::none(Caller::System), T)
         .await
         .unwrap();
     assert_eq!(result, json!({"ok": true}));
@@ -755,14 +884,7 @@ async fn a_bad_seal_refuses_the_call_before_the_plugin_starts() {
 /// A manifest that declares a capability outside plugins do not have is refused at load.
 #[tokio::test]
 async fn unsupported_capabilities_are_refused_at_load() {
-    for name in [
-        "fs.tree",
-        "usage.state",
-        "identity.sign",
-        "entitlement.report",
-        "net.p2p",
-        "hosts",
-    ] {
+    for name in ["identity.sign", "entitlement.report", "net.p2p", "hosts"] {
         let fx = Fx::new();
         let mut m = support::manifest("fx-c");
         m["capabilities"] = json!([{"name": name, "scopes": ["x"]}]);
