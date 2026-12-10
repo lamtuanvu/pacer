@@ -48,6 +48,7 @@ import { agentThread, exportThreads } from "../canvas/comments";
 import { listAttachments, publicAttachment } from "../canvas/attach";
 import { reviewContext, runOfProject, type ReviewContext } from "../canvas/run-link";
 import { getDefinition, getRun } from "../workflow/store";
+import { appendActivity } from "../activity/log";
 import { existingBuildRun, oneBuildAtATime, planBuild, BUILD_BOARDS_MAX } from "../canvas/build";
 import { startRun } from "../workflow/engine";
 import { engineDeps } from "./ops-workflow";
@@ -940,10 +941,19 @@ export const canvasOps: Record<string, OpDef> = {
       finally { releaseFolder(plan.repo, plan.folder); }
       // The run's project is registered at once: its base is the main checkout's copy of the folder (created when the run's work is
       // published), every step's worktree is a task view of it, and the canvas knows the run from the first step on.
-      const place = plannedPlace(plan.repo, plan.folder);
-      if (place) {
-        const project = openProject(ctx, { ...place, name: p.title ?? plan.folder.replace(/\/$/, "").split("/").at(-1)! });
-        linkRunProject(ctx, project.id, run.id);
+      // The run is started: failing the call now would only invite a second one. A project that cannot be registered is said
+      // in the activity log; the person opens the folder once the run's work is published.
+      try {
+        const place = plannedPlace(plan.repo, plan.folder);
+        if (place) {
+          const project = openProject(ctx, { ...place, name: p.title ?? plan.folder.replace(/\/$/, "").split("/").at(-1)! });
+          linkRunProject(ctx, project.id, run.id);
+        }
+      } catch (error) {
+        try {
+          appendActivity(ctx, { kind: "task_started", level: "warn", repo: plan.repo,
+            text: `run ${run.id} started, but its canvas project ${plan.folder} could not be registered (${(error instanceof Error ? error.message : String(error)).slice(0, 200)}); open the folder with pacer canvas open once the run has written it` });
+        } catch { /* the activity log must not fail a started run */ }
       }
       return { run_id: run.id, run, kind: plan.kind.kind, workflow: plan.workflow, variants: plan.variants, project_path: plan.folder };
     },
