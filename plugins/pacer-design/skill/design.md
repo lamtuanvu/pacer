@@ -57,9 +57,9 @@ Only when no `block` finding is open: `pacer canvas board set <id> <board> --sta
 
 After you set boards ready, or after you answer comments, end the round with `pacer canvas wait <id> --lease <lease> --timeout 240`, MCP `canvas_comments_wait` with `timeout_s` 240. The default is 600 seconds, which can outlast your shell's limit, so always pass a shorter one. It returns the person's comments as threads and a `hand_over` value. The person's comments reach you only while you wait.
 
-A wait wakes only on comments, never on approval. After every timeout, look at the boards: `pacer canvas boards <id>`, MCP `canvas_get`. If a board is `approved` (or none of yours is waiting for the person any more), stop as in step 9. Otherwise renew nothing, just wait again.
+A wait wakes only on comments, never on approval. After every timeout, look at the boards: `pacer canvas boards <id>`, MCP `canvas_get`. If a board is `approved`, stop as in step 9; otherwise wait again.
 
-On receipt, before you edit, confirm the comments so they are not delivered twice: `pacer canvas comments <id> --lease <lease>`, MCP `canvas_comments_list` with `lease`. List the open threads for a board with `pacer canvas comments <id> --board <board> --state open`.
+On receipt, before you edit, confirm the comments so they are not delivered twice: `pacer canvas comments <id> --lease <lease>`, MCP `canvas_comments_list` with `lease`. Comments you do not confirm come back on the next wait; to confirm them there, pass the `hand_over` back: `pacer canvas wait <id> --lease <lease> --confirm <hand_over> --timeout 240`, MCP `canvas_comments_wait` with `confirm`. List the open threads for a board with `pacer canvas comments <id> --board <board> --state open`.
 
 ### After approval
 
