@@ -89,6 +89,30 @@ pub struct Built {
     pub umask: Option<String>,
 }
 
+/// Names an executor never inherits from the service or planner env: the
+/// service's own account folders (unless the user's profile set them, as a
+/// terminal would), an in-process `PACER_API`, and the planner's task and work
+/// grant. One list, shared by `executor_env` and the endpoint test child.
+/// Returns the names removed.
+pub fn strip_inherited(env: &mut Env, profile_keys: &[String]) -> BTreeSet<String> {
+    let mut removed = BTreeSet::new();
+    for key in ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] {
+        if !profile_keys.iter().any(|k| k == key) && env.remove(key).is_some() {
+            removed.insert(key.to_string());
+        }
+    }
+    if env.get("PACER_API").is_some_and(|v| v == "inprocess") {
+        env.remove("PACER_API");
+        removed.insert("PACER_API".into());
+    }
+    for key in ["PACER_TASK_ID", "PACER_WORK_GRANT"] {
+        if env.remove(key).is_some() {
+            removed.insert(key.to_string());
+        }
+    }
+    removed
+}
+
 /// Build the agent's environment. `account` is the account home variables
 /// (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, endpoint settings), applied last but
 /// before the role. Keys (`PACER_KEY_*`) are not here: they travel on fd 3.
@@ -129,17 +153,7 @@ pub fn executor_env(
         }
         !drop
     });
-    // The service's own account folder is not the executor's, unless the
-    // user's profile set it (as a terminal would).
-    for key in ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] {
-        if !profile_keys.iter().any(|k| k == key) && env.remove(key).is_some() {
-            removed.insert(key.to_string());
-        }
-    }
-    if env.get("PACER_API").is_some_and(|v| v == "inprocess") {
-        env.remove("PACER_API");
-        removed.insert("PACER_API".into());
-    }
+    removed.extend(strip_inherited(&mut env, &profile_keys));
     env.extend(account.iter().map(|(k, v)| (k.clone(), v.clone())));
     env.insert("PACER_ROLE".into(), "executor".into());
     env.insert("PACER_TASK_ID".into(), task_id.into());

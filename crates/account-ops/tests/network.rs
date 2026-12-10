@@ -394,6 +394,10 @@ async fn an_opencode_source_test_runs_as_an_executor_and_redacts_service_credent
     fx.ctx
         .env
         .insert("CODEX_HOME".into(), "/planner/codex".into());
+    fx.ctx.env.insert("PACER_API".into(), "inprocess".into());
+    fx.ctx
+        .env
+        .insert("PACER_TASK_ID".into(), "planner-task".into());
     fx.ctx
         .env
         .insert("OPENAI_API_KEY".into(), PROVIDER_KEY.into());
@@ -408,6 +412,10 @@ async fn an_opencode_source_test_runs_as_an_executor_and_redacts_service_credent
         "{seen}"
     );
     assert!(!seen.contains("PACER_AUTH_TOKEN"), "{seen}");
+    assert!(
+        !seen.contains("PACER_API") && !seen.contains("PACER_TASK_ID"),
+        "{seen}"
+    );
     let detail = reply["detail"].as_str().unwrap();
     assert!(
         detail.starts_with("test task failed: auth failed"),
@@ -422,7 +430,7 @@ async fn an_opencode_source_test_runs_as_an_executor_and_redacts_service_credent
 }
 
 #[tokio::test]
-async fn an_empty_supplied_key_is_no_key_and_a_remote_runner_is_not_working() {
+async fn an_empty_supplied_key_is_no_key() {
     let mut fx = Fx::new();
     fx.endpoint("http://127.0.0.1:9/v1").await;
     fx.drop_key();
@@ -438,16 +446,18 @@ async fn an_empty_supplied_key_is_no_key_and_a_remote_runner_is_not_working() {
         seen.lock().unwrap()[0].auth.is_none(),
         "no Authorization header"
     );
-    let strategy = text(&fx.ctx.pacer_home.join("strategy.yaml"));
-    std::fs::write(
-        fx.ctx.pacer_home.join("strategy.yaml"),
-        strategy.replace("opencode#ep\": {", "opencode#ep\": {host: far, "),
-    )
-    .unwrap();
-    let reply = account_test(&fx.ctx, json!({"name": "ep"})).await;
-    // Whatever the strategy loader says about the host, no test child may run.
-    assert!(!fx.log().exists());
-    let _ = reply;
+}
+
+#[tokio::test]
+async fn the_strategy_loader_refuses_a_remote_opencode_runner() {
+    let mut fx = Fx::new();
+    fx.endpoint("http://127.0.0.1:9/v1").await;
+    assert!(pacer_config::strategy::load_strategy(&fx.ctx.pacer_home).is_ok());
+    let path = fx.ctx.pacer_home.join("strategy.yaml");
+    let strategy = text(&path);
+    std::fs::write(&path, strategy.replace("opencode#ep", "opencode#ep@far")).unwrap();
+    let err = pacer_config::strategy::load_strategy(&fx.ctx.pacer_home).err();
+    assert!(err.is_some(), "a remote opencode runner must be refused");
 }
 
 #[tokio::test]

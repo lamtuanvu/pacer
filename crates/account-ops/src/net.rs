@@ -439,6 +439,8 @@ pub async fn test_endpoint_with(
         .find(|r| r["account"] == name && r["agent"] == "opencode")
         .cloned()
         .ok_or_else(|| invalid("endpoint runner not configured"))?;
+    // Unreachable defensive code: strategy validation rejects remote OpenCode
+    // runners (`opencode#ep@host`), and TS has the same guard.
     if runner.get("host").is_some_and(|h| !h.is_null()) {
         let unsupported = state(
             StateKind::NotWorking,
@@ -455,14 +457,14 @@ pub async fn test_endpoint_with(
         } else {
             // `executorEnv`: an executor session, never the planner's or the
             // service's account folders.
-            let mut env: Map<String, Value> = process
+            let mut base: pacer_exec::login_env::Env = process
                 .env
                 .iter()
-                .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), json!(v.to_str()?))))
+                .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), v.to_str()?.to_owned())))
                 .collect();
-            for name in ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] {
-                env.remove(name);
-            }
+            pacer_exec::env::strip_inherited(&mut base, &[]);
+            let mut env: Map<String, Value> =
+                base.into_iter().map(|(k, v)| (k, json!(v))).collect();
             env.insert("PACER_ROLE".into(), json!("executor"));
             env
         };
