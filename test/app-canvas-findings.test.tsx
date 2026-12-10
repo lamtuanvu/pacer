@@ -336,6 +336,8 @@ test("acceptance2 bug 3: a rule and element that fires in both themes is one row
   const dark = { ...NAME, id: "f_dark", theme: "dark" as const }, light = { ...NAME, id: "f_light", theme: "light" as const };
   const { root } = await open([light, dark, CONTRAST]);
   expect(text(boardEl(root, "base/sign-in-a"))).toContain("2 blocking");
+  // The tab's badge counts rows too: three findings, two rows.
+  expect(text(tab(root, /Findings/))).toBe("Findings2");
   await fire(tab(root, /Findings/), "click");
   const rows = all(root).filter(n => n.tagName === "button" && /Block finding/.test(label(n)));
   expect(rows).toHaveLength(2);

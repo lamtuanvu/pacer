@@ -4,7 +4,7 @@ import { useEffect, useState } from "preact/hooks";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";
 import { Checkbox } from "../../ds/Controls";
-import type { Finding } from "../../../../src/canvas/finding-rows";
+import { groupFindings, type Finding } from "../../../../src/canvas/finding-rows";
 import type { SystemView } from "../../data/canvas";
 import { PanelTabs } from "../../ds/PanelTabs";
 import { SelectableRow } from "../../ds/Patterns";
@@ -186,7 +186,7 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
   // The strip's order is the board's: Boards, Findings, System, Build, Revisions, Comments. When the panel is narrower than the tabs, the
   // selected tab stays, then Boards, Findings, System and Revisions, then Build, then Comments (`keep`): at 320 px with Build open, Revisions waits in "+N".
   const tabs = [{ id: "boards", label: "Boards", keep: 0, badge: boards.length, badgeLabel: ["board", "boards"] as const },
-    ...(design ? [{ id: "findings", label: "Findings", keep: 1, badge: findings.length, badgeLabel: ["finding", "findings"] as const }, { id: "system", label: "System", keep: 2 }] : []),
+    ...(design ? [{ id: "findings", label: "Findings", keep: 1, badge: groupFindings(findings).length, badgeLabel: ["finding", "findings"] as const }, { id: "system", label: "System", keep: 2 }] : []),
     ...(design && build ? [{ id: "build", label: "Build", keep: 4 }] : []),
     { id: "revisions", label: "Revisions", keep: 3 },
     ...(comments.enabled ? [{ id: "comments", label: "Comments", keep: 5, badge: comments.threads.filter(t => t.state !== "resolved").length, badgeLabel: ["open comment", "open comments"] as const }] : [])];

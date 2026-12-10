@@ -97,7 +97,7 @@ export function CanvasStage({ boards, failed = [], previewBase, origin, view, vi
         <div className="cv-board__head"><span className="cv-board__title">Branch {f.branch}</span>{f.agent && <span className="cv-cap">{f.agent}</span>}<span className="cv-grow" /><Pill tone="bad">Failed</Pill></div>
         <div className="cv-board__box cv-failed__box">
           <svg className="cv-sizer" aria-hidden="true" width={Math.max(1, f.w * view.k)} height={Math.max(1, f.h * view.k)} />
-          <div className="cv-placeholder cv-failed__text"><strong><Glyph d="M6 6l12 12M18 6L6 18" />Branch {f.branch} failed</strong><span>No board was written. The run goes on with the others.</span></div>
+          <div className="cv-placeholder cv-failed__text"><strong title={`Branch ${f.branch} failed`}><Glyph d="M6 6l12 12M18 6L6 18" />Branch {f.branch} failed</strong><span title="No board was written. The run goes on with the others.">No board was written. The run goes on with the others.</span></div>
         </div>
       </div>)}
     </div>
