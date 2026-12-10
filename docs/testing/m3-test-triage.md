@@ -20,10 +20,10 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 | --- | ---: | ---: | ---: | ---: |
 | `binary-e2e` | 19 | 16 | 3 | 4916 |
 | `src-unit` | 1103 | 1007 | 96 | 183873 |
-| `kept` | 397 | 283 | 114 | 43623 |
+| `kept` | 397 | 283 | 114 | 43660 |
 | `parity` | 162 | 149 | 13 | 33614 |
 | `plugin` | 49 | 42 | 7 | 10237 |
-| **Total** | 1730 | 1497 | 233 | 276263 |
+| **Total** | 1730 | 1497 | 233 | 276300 |
 
 Data files: 306 in 62 groups. 4 groups have no referencing file; 6 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
@@ -411,7 +411,7 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/canvas-views.test.ts` | test | `src-unit` | src | 146 | 6 | yes | canvas |
 | `test/canvas-watch.test.ts` | test | `src-unit` | src | 166 | 3 | yes | canvas |
 | `test/child-env.test.ts` | test | `kept` | none | 25 | 0 | no | child |
-| `test/child-env.ts` | support | `kept` | none | 41 | 0 | no | child |
+| `test/child-env.ts` | support | `kept` | none | 57 | 0 | no | child |
 | `test/ci-selection.test.ts` | test | `kept` | none | 244 | 0 | no | ci |
 | `test/ci-service-survival.test.ts` | test | `kept` | none | 25 | 0 | no | ci |
 | `test/ci-sharding.test.ts` | test | `binary-e2e` | e2e | 179 | 0 | no | ci |
@@ -967,7 +967,7 @@ Code files that reach `src/` transitively: 1378, of which 80 are `kept` (direct 
 | `test/live-tmux-socket.test.ts` | test | `kept` | none | 11 | 0 | no | live |
 | `test/live-updater.test.ts` | test | `kept` | none | 59 | 0 | yes | live |
 | `test/live-upgrade.test.ts` | test | `src-unit` | src | 133 | 3 | yes | live |
-| `test/local-signing-refuses.test.ts` | test | `kept` | none | 46 | 0 | no | local |
+| `test/local-signing-refuses.test.ts` | test | `kept` | none | 67 | 0 | no | local |
 | `test/login-env.test.ts` | test | `src-unit` | src | 265 | 5 | yes | login |
 | `test/m1-gate.test.ts` | test | `src-unit` | src | 79 | 1 | yes | m1 |
 | `test/m3-test-triage.test.ts` | test | `kept` | none | 143 | 0 | no | m3 |

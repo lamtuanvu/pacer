@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createIdentity, findIdentity, signLocal, signingRun, signingToolsRefused } from "../scripts/lib/local-signing";
@@ -40,7 +40,28 @@ test("other default runners refuse the system tools too", async () => {
   const { deleteSandboxKeychainItems } = await import("../scripts/live/keychain");
   const dir = mkdtempSync(join(tmpdir(), "no-real-keychain-"));
   try {
-    // An empty sandbox root has no homes to clean, so nothing runs; the runner itself is covered by `command` above.
-    expect(await deleteSandboxKeychainItems(dir)).toEqual([]);
+    // One fixture home, so the cleanup reaches its default runner and `security delete-generic-password`.
+    mkdirSync(join(dir, "home/identity"), { recursive: true });
+    writeFileSync(join(dir, "home/identity/machine.json"), "{}");
+    await expect(deleteSandboxKeychainItems(dir, undefined, join(dir, "unrelated-real-home"))).rejects.toThrow("refusing to run");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// update-e2e builds a release and runs the compiled pacer's self-update. It is not run on a machine with a real
+// install; this static check pins the environment it hands the child.
+test("update-e2e gives the compiled pacer the signing refusal, no self-repair and a fake service manager first on PATH", async () => {
+  const { compiledUpdateEnv } = await import("./child-env");
+  const dir = mkdtempSync(join(tmpdir(), "update-e2e-env-"));
+  try {
+    const env = compiledUpdateEnv(dir, "file:///releases", "/usr/bin:/bin");
+    expect(env.PACER_REFUSE_REAL_SIGNING).toBe("1");
+    expect(env.PACER_NO_SELF_REPAIR).toBe("1");
+    const first = env.PATH!.split(":")[0]!;
+    expect(first.startsWith(dir)).toBe(true);
+    for (const name of ["launchctl", "systemctl"]) expect(readFileSync(join(first, name), "utf8")).toContain("exit 1");
+    expect(env.HOME).toBe(dir);
+    const source = readFileSync(join(import.meta.dir, "update-e2e.test.ts"), "utf8");
+    expect(source).toContain("compiledUpdateEnv(");
+    expect(source).not.toMatch(/\.\.\.process\.env/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
