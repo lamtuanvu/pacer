@@ -94,6 +94,25 @@ impl From<AdmissionError> for AdmitError {
                 hint: Some("Choose an allowed executor or edit the project strategy.".into()),
             };
         }
+        // `registerWork` refusals: the work graph's limits and lineage rules are not input errors.
+        if [
+            "Delegation depth limit reached",
+            "Descendant limit reached",
+            "Ancestor descendant limit reached",
+            "Parent cannot delegate",
+            "Parent has no work policy",
+            "Child repository must match its parent",
+            "Child cannot weaken strict delegation enforcement",
+            "New managed work requires strict delegation enforcement",
+            "Grant does not authorize this parent",
+        ]
+        .contains(&message.as_str())
+        {
+            return Self::NotAllowed {
+                message,
+                hint: None,
+            };
+        }
         if message.starts_with("Cannot establish repository identity") {
             return Self::Invalid {
                 message,

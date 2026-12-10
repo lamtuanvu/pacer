@@ -1,0 +1,384 @@
+//! S1.14 scenarios M1-M6 and the dispatch part of D12: managed dispatch answered natively with
+//! `PACER_CORE=off`. Every scenario runs against stubs on `PATH` with a temporary `HOME` and
+//! `PACER_HOME`, and asserts afterwards that no service manager and no core was reached.
+//!
+//! What no scenario here can prove: M6's "a new attempt resumes the recorded harness session"
+//! needs the attempt runner (S1.9b), which is not part of this branch.
+use pacer_acceptance::{Opts, Sandbox, Service};
+use pacer_lifecycle::{AdmissionState, work_grants};
+use serde_json::{Value, json};
+use std::fs;
+
+const STRATEGY: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  codex: {}\nrouting:\n  - default: [codex]\n";
+
+fn sandbox() -> Sandbox {
+    let sb = Sandbox::new(Opts {
+        strategy_yaml: Some(STRATEGY.into()),
+        ..Opts::core_off()
+    });
+    let log = sb.scratch("service-manager-calls").join("calls.log");
+    for tool in ["launchctl", "systemctl"] {
+        sb.stub_script(
+            tool,
+            &format!("#!/bin/sh\necho \"{tool} $*\" >> '{}'\nexit 0\n", log.display()),
+        );
+    }
+    sb
+}
+
+fn untouched(sb: &Sandbox) {
+    let log = sb.scratch("service-manager-calls").join("calls.log");
+    assert!(
+        !log.exists(),
+        "a service manager was reached: {}",
+        fs::read_to_string(&log).unwrap_or_default()
+    );
+    assert!(!sb.marker_present(), "the core tripwire ran");
+}
+
+fn ok(reply: &Value) -> &Value {
+    assert!(reply.get("error").is_none(), "{reply}");
+    &reply["result"]
+}
+
+fn code(reply: &Value) -> &str {
+    reply["error"]["data"]["code"]
+        .as_str()
+        .or_else(|| reply["error"]["code"].as_str())
+        .unwrap_or_else(|| panic!("{reply}"))
+}
+
+fn hello(sb: &Sandbox) -> pacer_acceptance::Rpc {
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    rpc
+}
+
+fn submit(rpc: &mut pacer_acceptance::Rpc, repo: &str, options: Value) -> String {
+    let reply = rpc.call(
+        "dispatch.submit",
+        json!({"goal": "write the changelog entry", "repo": repo, "options": options}),
+    );
+    ok(&reply)["task_id"].as_str().unwrap_or_else(|| panic!("{reply}")).to_owned()
+}
+
+fn now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+fn state_of(sb: &Sandbox, id: &str) -> Value {
+    let mut state = AdmissionState::open(sb.pacer_home()).unwrap_or_else(|e| panic!("{}", e.0));
+    state.read(id).unwrap_or_else(|e| panic!("{}", e.0)).unwrap_or(Value::Null)
+}
+
+fn set_state(sb: &Sandbox, id: &str, to: &str, edit: impl FnOnce(&mut Value)) {
+    let mut state = AdmissionState::open(sb.pacer_home()).unwrap_or_else(|e| panic!("{}", e.0));
+    state
+        .tasks
+        .update_current(id, now(), |task| {
+            task["state"] = json!(to);
+            edit(task);
+            Ok(())
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn count(sb: &Sandbox, sql: &str, arg: &str) -> i64 {
+    let mut state = AdmissionState::open(sb.pacer_home()).unwrap_or_else(|e| panic!("{}", e.0));
+    state
+        .tasks
+        .connection()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .query_row(sql, [arg], |r| r.get(0))
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn grant(sb: &Sandbox, id: &str) -> String {
+    let mut state = AdmissionState::open(sb.pacer_home()).unwrap_or_else(|e| panic!("{}", e.0));
+    let db = state.tasks.connection().unwrap_or_else(|e| panic!("{e}"));
+    work_grants::issue_work_grant(db, id, 1, now()).unwrap_or_else(|e| panic!("{}", e.message))
+}
+
+fn call(sb: &Sandbox, service: &Service, token: &str, op: &str, params: Value) -> (u16, Value) {
+    let reply = sb.http_with_token(service, token, op, params);
+    let body = serde_json::from_str(&reply.body).unwrap_or(Value::Null);
+    (reply.status, body)
+}
+
+#[test]
+fn m1_submit_registers_a_queued_strict_root_in_the_tree() {
+    let sb = sandbox();
+    let repo = sb.repo().display().to_string();
+    let mut rpc = hello(&sb);
+    let reply = rpc.call(
+        "dispatch.submit",
+        json!({"goal": "write the changelog entry", "repo": repo, "options": {"delegationEnforcement": "strict"}}),
+    );
+    let task = ok(&reply);
+    assert_eq!(task["state"], "queued", "{reply}");
+    let id = task["task_id"].as_str().unwrap_or_default().to_owned();
+    assert_eq!(count(&sb, "SELECT COUNT(*) FROM work_nodes WHERE task_id=?", &id), 1);
+    let tree = rpc.call("dispatch.tree", json!({"id": id}));
+    let nodes = ok(&tree)["nodes"].as_array().cloned().unwrap_or_default();
+    assert_eq!(nodes.len(), 1, "{tree}");
+    assert_eq!(nodes[0]["taskId"], id.as_str(), "{tree}");
+    assert_eq!(nodes[0]["options"]["delegationEnforcement"], "strict", "{tree}");
+    drop(rpc);
+    untouched(&sb);
+}
+
+#[test]
+fn m2_one_request_key_makes_one_child_and_a_new_fingerprint_conflicts() {
+    let sb = sandbox();
+    let repo = sb.repo().display().to_string();
+    let mut rpc = hello(&sb);
+    let root = submit(&mut rpc, &repo, json!({"allowDelegation": true, "maxDepth": 2}));
+    drop(rpc);
+    set_state(&sb, &root, "running", |_| {});
+    let token = grant(&sb, &root);
+    let service = sb.serve();
+    let input = json!({"goal": "write one test", "requestId": "child-1"});
+    let (status, first) = call(&sb, &service, &token, "dispatch.child", input.clone());
+    assert_eq!(status, 200, "{first}");
+    let (status, second) = call(&sb, &service, &token, "dispatch.child", input);
+    assert_eq!(status, 200, "{second}");
+    assert_eq!(first["result"]["task_id"], second["result"]["task_id"], "{first} {second}");
+    assert_eq!(count(&sb, "SELECT COUNT(*) FROM work_nodes WHERE parent_id=?", &root), 1);
+    let (status, other) = call(
+        &sb,
+        &service,
+        &token,
+        "dispatch.child",
+        json!({"goal": "a different task", "requestId": "child-1"}),
+    );
+    assert_eq!(status, 409, "{other}");
+    assert_eq!(other["error"]["code"], "conflict", "{other}");
+    assert_eq!(count(&sb, "SELECT COUNT(*) FROM work_nodes WHERE parent_id=?", &root), 1);
+    drop(service);
+    untouched(&sb);
+}
+
+#[test]
+fn m3_a_child_in_another_repo_or_past_the_depth_is_not_allowed() {
+    let sb = sandbox();
+    let repo = sb.repo().display().to_string();
+    let mut rpc = hello(&sb);
+    let root = submit(&mut rpc, &repo, json!({"allowDelegation": true, "maxDepth": 1}));
+    drop(rpc);
+    set_state(&sb, &root, "running", |_| {});
+    let token = grant(&sb, &root);
+    let service = sb.serve();
+    let (status, elsewhere) = call(
+        &sb,
+        &service,
+        &token,
+        "dispatch.child",
+        json!({"goal": "elsewhere", "requestId": "other-repo", "repo": "/somewhere/else"}),
+    );
+    assert_eq!(status, 403, "{elsewhere}");
+    assert_eq!(elsewhere["error"]["code"], "not_allowed", "{elsewhere}");
+    let (status, child) = call(
+        &sb,
+        &service,
+        &token,
+        "dispatch.child",
+        json!({"goal": "one level down", "requestId": "level-1"}),
+    );
+    assert_eq!(status, 200, "{child}");
+    let child_id = child["result"]["task_id"].as_str().unwrap_or_default().to_owned();
+    set_state(&sb, &child_id, "running", |_| {});
+    let child_token = grant(&sb, &child_id);
+    let (status, deeper) = call(
+        &sb,
+        &service,
+        &child_token,
+        "dispatch.child",
+        json!({"goal": "too deep", "requestId": "level-2"}),
+    );
+    assert_eq!(status, 403, "{deeper}");
+    assert_eq!(deeper["error"]["code"], "not_allowed", "{deeper}");
+    drop(service);
+    untouched(&sb);
+}
+
+#[test]
+fn m4_wait_returns_the_settled_child_and_records_the_wait() {
+    let sb = sandbox();
+    let repo = sb.repo().display().to_string();
+    let mut rpc = hello(&sb);
+    let root = submit(&mut rpc, &repo, json!({"allowDelegation": true, "maxDepth": 2}));
+    drop(rpc);
+    set_state(&sb, &root, "running", |_| {});
+    let token = grant(&sb, &root);
+    let service = sb.serve();
+    let (_, child) = call(
+        &sb,
+        &service,
+        &token,
+        "dispatch.child",
+        json!({"goal": "write one test", "requestId": "wait-1"}),
+    );
+    let child_id = child["result"]["task_id"].as_str().unwrap_or_default().to_owned();
+    let home = sb.pacer_home().to_path_buf();
+    let settle = {
+        let id = child_id.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let mut state = AdmissionState::open(&home).unwrap_or_else(|e| panic!("{}", e.0));
+            for to in ["running", "done"] {
+                state
+                    .tasks
+                    .update_current(&id, now(), |task| {
+                        task["state"] = json!(to);
+                        Ok(())
+                    })
+                    .unwrap_or_else(|e| panic!("{e}"));
+            }
+        })
+    };
+    let (status, waited) = call(
+        &sb,
+        &service,
+        &token,
+        "dispatch.wait",
+        json!({"id": child_id, "timeout_s": 30}),
+    );
+    settle.join().unwrap_or_else(|_| panic!("settle thread"));
+    assert_eq!(status, 200, "{waited}");
+    assert_eq!(waited["result"]["state"], "done", "{waited}");
+    assert!(count(&sb, "SELECT COUNT(*) FROM work_events WHERE task_id=?", &child_id) >= 2);
+    assert_eq!(
+        count(&sb, "SELECT COUNT(*) FROM work_waits WHERE task_id=? AND kind='child'", &root),
+        1
+    );
+    // A node cannot wait for itself.
+    let (status, own) = call(&sb, &service, &token, "dispatch.wait", json!({"id": root}));
+    assert_eq!(status, 403, "{own}");
+    drop(service);
+    untouched(&sb);
+}
+
+#[test]
+fn m5_a_strict_identity_reports_a_denial_and_nobody_else_can() {
+    let sb = sandbox();
+    let repo = sb.repo().display().to_string();
+    let mut rpc = hello(&sb);
+    let root = submit(
+        &mut rpc,
+        &repo,
+        json!({"allowDelegation": true, "delegationEnforcement": "strict"}),
+    );
+    drop(rpc);
+    set_state(&sb, &root, "running", |task| task["executor"] = json!("codex"));
+    let strict = {
+        let mut state = AdmissionState::open(sb.pacer_home()).unwrap_or_else(|e| panic!("{}", e.0));
+        let db = state.tasks.connection().unwrap_or_else(|e| panic!("{e}"));
+        work_grants::issue_enforcement_token(db, &root, 1, now())
+            .unwrap_or_else(|e| panic!("{}", e.message))
+    };
+    let work = grant(&sb, &root);
+    {
+        // The launch writes the attempt's decision row; the denial report amends it.
+        let mut state = AdmissionState::open(sb.pacer_home()).unwrap_or_else(|e| panic!("{}", e.0));
+        state
+            .tasks
+            .connection()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .execute("INSERT INTO work_decisions(task_id,attempt,data) VALUES(?,1,'{}')", [&root])
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let service = sb.serve();
+    let (status, recorded) = call(
+        &sb,
+        &service,
+        &strict,
+        "dispatch.enforcement.denied",
+        json!({"agent": "claude-code"}),
+    );
+    assert_eq!(status, 200, "{recorded}");
+    assert_eq!(recorded["result"]["recorded"], true, "{recorded}");
+    assert_eq!(
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM work_events WHERE task_id=? AND kind='native-child.denied'",
+            &root
+        ),
+        1
+    );
+    // The operator's own token and a work grant are not an enforcement identity.
+    let (status, cookie) = call(
+        &sb,
+        &service,
+        &service.token,
+        "dispatch.enforcement.denied",
+        json!({"agent": "claude-code"}),
+    );
+    assert_eq!(status, 403, "{cookie}");
+    let (status, task) = call(
+        &sb,
+        &service,
+        &work,
+        "dispatch.enforcement.denied",
+        json!({"agent": "claude-code"}),
+    );
+    assert_eq!(status, 403, "{task}");
+    // The identity reports a denial and does nothing else.
+    let (status, other) = call(&sb, &service, &strict, "dispatch.child", json!({"goal": "g", "requestId": "r"}));
+    assert_eq!(status, 403, "{other}");
+    drop(service);
+    untouched(&sb);
+}
+
+#[test]
+fn m6_retry_on_done_managed_work_queues_a_waiting_retry_once() {
+    let sb = sandbox();
+    let repo = sb.repo().display().to_string();
+    let mut rpc = hello(&sb);
+    let root = submit(&mut rpc, &repo, json!({}));
+    set_state(&sb, &root, "running", |_| {});
+    set_state(&sb, &root, "done", |task| {
+        task["attempts"] = json!([{"executor": "codex", "startedAt": 1.0, "endedAt": 2.0}]);
+        task["review"] = json!({"accepted": false, "at": 3.0});
+        task["result"] = json!({"status": "done", "executor": "codex"});
+    });
+    let rev = state_of(&sb, &root)["rev"].as_i64().unwrap_or_default();
+    let params = json!({"id": root, "expect_rev": rev, "requestId": "retry-1", "feedback": "tighten the wording"});
+    let reply = rpc.call("dispatch.retry", params.clone());
+    let task = ok(&reply);
+    assert_eq!(task["state"], "queued", "{reply}");
+    let stored = state_of(&sb, &root);
+    assert_eq!(stored["queue"]["reason"], "waiting_retry", "{stored}");
+    assert_eq!(stored["queue"]["detail"], "Restart requested", "{stored}");
+    assert_eq!(stored["brief"]["feedback"], "tighten the wording", "{stored}");
+    assert!(stored["review"].is_null() && stored["result"].is_null(), "{stored}");
+    assert_eq!(
+        count(&sb, "SELECT attempt FROM work_retry_requests WHERE task_id=?", &root),
+        2
+    );
+    assert_eq!(
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM work_events WHERE task_id=? AND kind='work.retry_requested'",
+            &root
+        ),
+        1
+    );
+    // The same request again is a replay, not a second attempt.
+    let again = rpc.call("dispatch.retry", params);
+    assert_eq!(ok(&again)["state"], "queued", "{again}");
+    assert_eq!(
+        count(&sb, "SELECT COUNT(*) FROM work_retry_requests WHERE task_id=?", &root),
+        1
+    );
+    // Another request on work that is queued again is not eligible.
+    let rev = state_of(&sb, &root)["rev"].as_i64().unwrap_or_default();
+    let refused = rpc.call(
+        "dispatch.retry",
+        json!({"id": root, "expect_rev": rev, "requestId": "retry-2"}),
+    );
+    assert_eq!(code(&refused), "conflict", "{refused}");
+    drop(rpc);
+    untouched(&sb);
+}

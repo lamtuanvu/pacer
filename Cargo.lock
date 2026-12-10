@@ -1461,6 +1461,7 @@ dependencies = [
  "nix 0.31.3",
  "pacer-foundation",
  "pacer-install",
+ "pacer-lifecycle",
  "pacer-mdns",
  "pacer-store",
  "rusqlite",

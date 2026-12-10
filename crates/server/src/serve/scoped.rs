@@ -1,0 +1,89 @@
+//! A scoped bearer's native ops with the core off (S1.14): the managed-dispatch lifecycle for a
+//! `pwg_` work grant and `dispatch.enforcement.denied` for a `pet_` enforcement identity.
+//!
+//! Every other scoped request still reaches the core (S1.15 owns the rest of the scoped door).
+//! The grant gate runs here with the request's real params, so the caller-role table (not only
+//! liveness) decides, and the handler runs with the bearer in the env slot its kind uses.
+use super::{Listener, native_error, native_json};
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+    response::Response,
+};
+use pacer_foundation::api::{Code, CoreError};
+use serde_json::Value;
+use std::sync::Arc;
+
+const BODY_LIMIT: usize = 256 * 1024;
+
+/// The ops a scoped bearer answers natively.
+pub(super) fn handles(name: &str) -> bool {
+    crate::native::scoped_native(name)
+}
+
+/// Answers a scoped POST to `/v3/ops/<name>`.
+pub(super) async fn handle(
+    state: &Arc<Listener>,
+    req: Request<Body>,
+    ctx: pacer_foundation::Ctx,
+    name: &str,
+) -> Response {
+    let Some(op) = state.registry.get(name) else {
+        return native_error(CoreError::new(Code::UnknownOp, "unknown operation"));
+    };
+    let bearer = req
+        .headers()
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("")
+        .to_owned();
+    let bytes = match axum::body::to_bytes(req.into_body(), BODY_LIMIT + 1).await {
+        Ok(bytes) if bytes.len() <= BODY_LIMIT => bytes,
+        _ => return native_error(CoreError::new(Code::TooLarge, "body exceeds 256 KiB")),
+    };
+    let params: Value = match serde_json::from_slice(&bytes) {
+        Ok(params) => params,
+        Err(_) => return native_error(CoreError::new(Code::InvalidInput, "body is not JSON")),
+    };
+    let at = ctx.at_now();
+    let verdict = {
+        let (at, bearer, name, params) = (at.clone(), bearer.clone(), name.to_owned(), params.clone());
+        tokio::task::spawn_blocking(move || {
+            let ports = crate::caller_role::StoreCaller {
+                ctx: &at,
+                cwd: std::path::PathBuf::new(),
+            };
+            crate::caller_role::http_grant_gate(
+                &ports,
+                &pacer_hooks::NoopGrant,
+                &bearer,
+                &name,
+                &params,
+            )
+        })
+        .await
+        .unwrap_or_else(|_| Some(Err(CoreError::new(Code::Internal, "grant check failed"))))
+    };
+    match verdict {
+        None => {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                CoreError::new(Code::NotAllowed, "Expired or revoked grant").body(),
+            );
+        }
+        Some(Err(error)) => return native_error(error),
+        Some(Ok(())) => {}
+    }
+    let mut scoped = at;
+    let slot = if bearer.starts_with("pet_") {
+        "PACER_ENFORCEMENT_TOKEN"
+    } else {
+        "PACER_WORK_GRANT"
+    };
+    scoped.env.insert(slot.to_owned(), bearer);
+    match (op.call)(&scoped, params).await {
+        Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result": result})),
+        Err(error) => native_error(error),
+    }
+}

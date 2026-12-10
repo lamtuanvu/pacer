@@ -20,6 +20,8 @@ nix = { version = "0.31", features = ["signal", "fs"] }
 [dev-dependencies]
 # Builds a tasks.db as a TypeScript release leaves it (F1).
 pacer-store = { path = "../store" }
+# Issues the grants a managed-dispatch scenario presents.
+pacer-lifecycle = { path = "../lifecycle" }
 # Builds and reads the mDNS packets the discovery scenarios put on the file link.
 pacer-mdns = { path = "../mdns" }
 # Renders the service registration a scenario starts from.

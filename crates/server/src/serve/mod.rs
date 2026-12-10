@@ -64,6 +64,7 @@ mod session_ws;
 #[path = "tests/session_ws.rs"]
 mod session_ws_tests;
 pub mod sessions;
+mod scoped;
 mod status_loops;
 
 use crate::native::{call_native, service_registry};
@@ -278,6 +279,16 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             ));
         }
         return capture_routes::handle(req, &ctx).await;
+    }
+    // Core-off, a scoped bearer's managed-dispatch ops are answered here (S1.14).
+    if auth == auth::AuthKind::Task
+        && pacer_foundation::core_off::is_off()
+        && req.method() == axum::http::Method::POST
+        && let Some(name) = req.uri().path().strip_prefix("/v3/ops/")
+        && scoped::handles(name)
+    {
+        let name = name.to_owned();
+        return scoped::handle(&state, req, ctx, &name).await;
     }
     // The core remains authoritative for task grants and scoped work sessions.
     if !state.scoped_work

@@ -139,6 +139,27 @@ pub fn service_registry(forward: &str) -> Registry<'static> {
     )
 }
 
+/// The ops a scoped caller (work grant or enforcement identity) answers natively with the core
+/// off: the managed-dispatch lifecycle and the strict attempt's denial report (S1.14).
+pub(crate) fn scoped_native(name: &str) -> bool {
+    pacer_dispatch_ops::lifecycle_ops::LIFECYCLE_OPS.contains(&name)
+        || name == "dispatch.enforcement.denied"
+}
+
+/// The forward list of a scoped session: everything except [`scoped_native`] while the core is
+/// off, everything otherwise (the core alone authorizes a scoped session when it runs).
+pub fn scoped_forward(core_off: bool) -> String {
+    if !core_off {
+        return "*".into();
+    }
+    service_registry("")
+        .names()
+        .into_iter()
+        .filter(|name| !scoped_native(name))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 #[allow(clippy::result_large_err, clippy::too_many_arguments)]
 pub async fn call_native(
     ctx: &Ctx,

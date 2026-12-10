@@ -1328,7 +1328,8 @@ async fn proxy(core: Option<Vec<String>>, env: HashMap<String, String>) -> io::R
     if !forward.is_empty() {
         eprintln!("pacer: PACER_FORWARD_OPS={forward}");
     }
-    let registry = service_registry(if scoped_work { "*" } else { forward });
+    let scoped_list = scoped_work.then(|| crate::native::scoped_forward(core_off));
+    let registry = service_registry(scoped_list.as_deref().unwrap_or(forward));
     let forward_hello = scoped_work
         || forward
             .split(',')
