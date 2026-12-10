@@ -1016,7 +1016,6 @@ Code files that reach `src/` transitively: 1423, of which 108 are `kept` (direct
 | `test/native-assistant-parity.test.ts` | test | `parity` | parity | 297 | 4 | yes | native |
 | `test/native-assistant-turn-parity.test.ts` | test | `parity` | parity | 302 | 5 | yes | native |
 | `test/native-bundled.test.ts` | test | `src-unit` | src | 83 | 2 | yes | native |
-| `test/native-client-ops-parity.test.ts` | test | `parity` | parity | 480 | 2 | yes | native |
 | `test/native-config-ops.test.ts` | test | `src-unit` | src | 394 | 3 | yes | native |
 | `test/native-config-set-parity.test.ts` | test | `parity` | parity | 156 | 0 | yes | native |
 | `test/native-desktop-capture-update-parity.test.ts` | test | `parity` | parity | 240 | 6 | yes | native |

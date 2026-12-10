@@ -348,25 +348,9 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             return reply;
         }
         if crate::native::client_ops::is_client_op(op.name) {
-            use crate::native::{client_control_sync::HttpBridge, client_ops};
             crate::native::msg_write_sync::trace(op.name, None);
-            let target = state.core.target().await;
-            if target.is_none() && client_ops::needs_core(op.name, &params) {
-                return proxy::unavailable(false);
-            }
-            let mut bridge = HttpBridge {
-                target: target.clone(),
-            };
-            let request_ctx = ctx.at_now();
-            return match client_ops::call(&request_ctx, op.name, params, &mut bridge).await {
+            return match crate::native::client_ops::call(&ctx.at_now(), op.name, params) {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
-                Err(error) if error.message == client_ops::FORWARD_TO_CORE => {
-                    let Some(target) = target else {
-                        return proxy::unavailable(false);
-                    };
-                    proxy::forward(Request::from_parts(parts, Body::from(bytes)), target, auth)
-                        .await
-                }
                 Err(error) => native_error(error),
             };
         }
@@ -998,6 +982,13 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
     // Core-owned task/scoped grants and the documented PACER_FORWARD_OPS
     // escape hatches still reach Core. The escape-hatch decisions stay with
     // the native handlers above; this is only their final hop.
+    // `client.*` belongs to the person's own front door: a scoped grant is refused here, never forwarded.
+    if (auth == auth::AuthKind::Task || state.scoped_work) && path.starts_with("/v3/ops/client.") {
+        return native_error(CoreError::new(
+            Code::NotAllowed,
+            "client operations are not available to a scoped grant",
+        ));
+    }
     if path.starts_with("/v2/")
         || still_core_route(path)
         || auth == auth::AuthKind::Task
