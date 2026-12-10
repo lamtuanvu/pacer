@@ -233,7 +233,8 @@ pub(super) fn task(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut
                         Duration::from_secs(5),
                         &|| true,
                         reaped || wrapper.is_none(),
-                        Some(ctx.now as i64),
+                        // Recovery never saw the wrapper die: the wrapper's own files bound it.
+                        None,
                     ),
                     pacer_exec::orphan::Orphan::Settled | pacer_exec::orphan::Orphan::NotOurs
                 )

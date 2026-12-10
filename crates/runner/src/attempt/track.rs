@@ -517,6 +517,9 @@ pub(crate) fn handle(
             seen.model = model.clone();
             let (id, model) = (id.clone(), model.clone());
             store::update_queued(&inner.home, &r.id, now, move |t| {
+                if t["state"] != "running" {
+                    return;
+                }
                 t["harnessSession"] = json!(id);
                 t["pendingAttempt"]["harnessSession"] = json!(id);
                 if let Some(m) = &model {
@@ -534,6 +537,9 @@ pub(crate) fn handle(
                 .or_else(|| Some(Instant::now()));
             let summary = summary.clone();
             store::update_queued(&inner.home, &r.id, now, move |t| {
+                if t["state"] != "running" {
+                    return;
+                }
                 // Replaying keeps the first time the question was asked.
                 if t["question"]["text"] != json!(summary) {
                     t["question"] = json!({"text": summary, "at": line_at});
@@ -548,6 +554,9 @@ pub(crate) fn handle(
                     seen.question_secs += since.elapsed().saturating_sub(ago).as_secs_f64();
                 }
                 store::update_queued(&inner.home, &r.id, now, |t| {
+                    if t["state"] != "running" {
+                        return;
+                    }
                     if let Some(m) = t.as_object_mut() {
                         m.remove("question");
                     }

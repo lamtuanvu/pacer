@@ -59,7 +59,11 @@ fn queue() -> &'static std::sync::mpsc::Sender<Job> {
             .name("attempt-writes".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
-                    job();
+                    // One job that panics must not end the writer: every later write would be
+                    // dropped without a word.
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
+                        eprintln!("pacer: an attempt progress write panicked; it was dropped");
+                    }
                 }
             });
         tx
@@ -77,7 +81,9 @@ pub(crate) fn update_queued(
     let _ = queue().send(Box::new(move || update(&home, &id, now, mutate)));
 }
 
-/// Waits (bounded) until every queued write so far has run.
+/// Waits (bounded) until every queued write so far has run. A timeout is logged and the caller
+/// goes on: every queued closure is guarded on `state == "running"`, so one that lands after the
+/// outcome is written changes nothing.
 pub(crate) fn flush() {
     let (tx, rx) = std::sync::mpsc::channel();
     if queue()
@@ -85,8 +91,9 @@ pub(crate) fn flush() {
             let _ = tx.send(());
         }))
         .is_ok()
+        && rx.recv_timeout(Duration::from_secs(60)).is_err()
     {
-        let _ = rx.recv_timeout(Duration::from_secs(60));
+        eprintln!("pacer: queued attempt progress writes did not drain in 60 s; settling anyway");
     }
 }
 

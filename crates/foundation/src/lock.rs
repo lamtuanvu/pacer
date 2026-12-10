@@ -29,37 +29,103 @@ pub enum LockError {
     Io(#[from] io::Error),
 }
 
-/// The identity of a process: its pid and its start time, which tells a reused pid from the
-/// original (`ps -o lstart=`). `None` when the process is gone or is a zombie.
-fn identity_of(pid: u32) -> Option<String> {
-    let out = std::process::Command::new("/bin/ps")
-        .args(["-o", "stat=,lstart=", "-p", &pid.to_string()])
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let line = text.lines().next()?.trim();
-    let (stat, start) = line.split_once(char::is_whitespace)?;
-    if stat.starts_with(['Z', 'X', 'E']) {
-        return None;
-    }
-    Some(start.split_whitespace().collect::<Vec<_>>().join(" "))
+/// What a probe of a lock owner's pid found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Probe {
+    /// Positive proof that no such process exists (or it is a zombie).
+    Gone,
+    /// The process exists; its start time when it could be read.
+    Alive(Option<String>),
 }
 
-/// This process's owner record: `<pid>\t<start time>`.
+/// Probes `pid`. Every failure to find out (a `ps` that cannot be spawned, an unreadable
+/// `/proc` entry, output that does not parse) is `Alive`: a lock is only ever taken over on
+/// positive proof that its owner is dead. The start time is numeric and locale-free on Linux
+/// (`/proc/<pid>/stat` field 22 with the boot id); elsewhere it is `ps -o lstart=` with the locale
+/// and the time zone pinned (`LC_ALL=C`, `TZ=UTC0`), so the text is the same whatever the
+/// environment of the process that writes or reads it. (`proc_pidinfo` would be numeric on macOS
+/// but needs `unsafe` and `libc`, and foundation allows neither: CRATE-2.)
+fn probe(pid: u32) -> Probe {
+    #[cfg(target_os = "linux")]
+    {
+        match fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(stat) => {
+                // `pid (comm) S ...`: the command may hold spaces and parentheses, so split after
+                // the last `)`. Field 22 is the start time in clock ticks since boot.
+                let Some(rest) = stat.rsplit_once(')').map(|(_, r)| r) else {
+                    return Probe::Alive(None);
+                };
+                let fields: Vec<&str> = rest.split_whitespace().collect();
+                if fields.first().is_some_and(|s| s.starts_with('Z')) {
+                    return Probe::Gone;
+                }
+                let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")
+                    .map(|b| b.trim().to_owned())
+                    .unwrap_or_default();
+                // After `)` the fields start at 3 (state), so field 22 is index 19.
+                match fields.get(19) {
+                    Some(ticks) if !boot.is_empty() => {
+                        Probe::Alive(Some(format!("{boot}:{ticks}")))
+                    }
+                    _ => Probe::Alive(None),
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Probe::Gone,
+            Err(_) => Probe::Alive(None),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let Ok(out) = std::process::Command::new("/bin/ps")
+            .args(["-o", "stat=,lstart=", "-p", &pid.to_string()])
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC0")
+            .output()
+        else {
+            return Probe::Alive(None);
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let Some(line) = text.lines().next().map(str::trim).filter(|l| !l.is_empty()) else {
+            // `ps -p` prints nothing and exits 1 when there is no such process.
+            return if out.status.code() == Some(1) && out.stderr.is_empty() {
+                Probe::Gone
+            } else {
+                Probe::Alive(None)
+            };
+        };
+        let (stat, start) = match line.split_once(char::is_whitespace) {
+            Some((s, r)) => (s, Some(r.split_whitespace().collect::<Vec<_>>().join(" "))),
+            None => (line, None),
+        };
+        if stat.starts_with('Z') {
+            return Probe::Gone;
+        }
+        Probe::Alive(start.filter(|s| !s.is_empty()))
+    }
+}
+
+/// This process's owner record: `<pid>\t<start time>\n`, or `<pid>\n` when the start time could
+/// not be read.
 fn own_record() -> &'static str {
     static RECORD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     RECORD.get_or_init(|| {
         let pid = std::process::id();
-        match identity_of(pid) {
-            Some(start) => format!("{pid}\t{start}\n"),
-            None => format!("{pid}\n"),
+        match probe(pid) {
+            Probe::Alive(Some(start)) => format!("{pid}\t{start}\n"),
+            _ => format!("{pid}\n"),
         }
     })
 }
 
-/// Whether the process a lock file names is gone: no such pid, or a pid now held by a process
-/// that started at a different time. A record without a readable owner says nothing (`false`).
-fn owner_is_gone(content: &str) -> bool {
+/// Whether the process a lock file names is provably gone: no such pid, or a pid now held by a
+/// process with a different start time (the pid was reused). Anything else, including a record
+/// that cannot be read and a probe that fails, is "alive".
+///
+/// A record with a pid but no start time (the writer could not read its own) is freed only when
+/// the pid is gone; while some process holds that pid it stays, because nothing proves that
+/// process is not the owner. The 120 s age rule applies to records with no readable pid (an empty
+/// file left by a crash between create and write, or a TS token).
+fn owner_is_gone(content: &str, probe_fn: &dyn Fn(u32) -> Probe) -> bool {
     let line = content.lines().next().unwrap_or("");
     let (pid, start) = match line.split_once('\t') {
         Some((p, s)) => (p, Some(s)),
@@ -71,18 +137,44 @@ fn owner_is_gone(content: &str) -> bool {
     if pid == 0 {
         return false;
     }
-    match identity_of(pid) {
-        None => true,
-        Some(now) => {
-            start.is_some_and(|s| s.split_whitespace().collect::<Vec<_>>().join(" ") != now)
-        }
+    match probe_fn(pid) {
+        Probe::Gone => true,
+        Probe::Alive(Some(now)) => start.is_some_and(|s| {
+            let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+            !s.is_empty() && s != now
+        }),
+        Probe::Alive(None) => false,
     }
 }
 
-struct Guard(PathBuf);
+/// A record whose pid cannot be read: only the age decides.
+fn owner_unreadable(content: &str) -> bool {
+    content
+        .lines()
+        .next()
+        .and_then(|l| l.split('\t').next())
+        .is_none_or(|p| p.trim().parse::<u32>().is_err())
+}
+
+/// The last probe of a lock's owner, kept about a second so a waiter polling every 50 ms does
+/// not spawn a process each time.
+struct Cache {
+    content: String,
+    gone: bool,
+    at: Instant,
+}
+
+/// Owns the lock file it created and removes it on drop, but only while it still holds the
+/// record this guard wrote: after a takeover the file is another holder's.
+struct Guard {
+    path: PathBuf,
+    written: Vec<u8>,
+}
 impl Drop for Guard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        if fs::read(&self.path).is_ok_and(|now| now == self.written) {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -105,10 +197,17 @@ fn lock_path(ctx: &Ctx, name: &str) -> Result<PathBuf, LockError> {
     Ok(dir.join(format!("{name}.lock")))
 }
 
-/// Removes `file` when its owner is dead, or when it is stale with no owner record. Takeovers are
-/// serialised by a short-lived `<lock>.takeover` file, and the owner is read again inside it, so
-/// two waiters cannot both take one lock and neither removes a lock another waiter just made.
-fn take_over(file: &PathBuf, stale: Duration) -> Result<bool, LockError> {
+/// Removes `file` when its owner is provably dead, or when it is stale with no readable owner
+/// record. Takeovers are serialised by an exclusive `flock` on `<lock>.takeover`, which the
+/// kernel releases when the holder dies, so a stalled or crashed waiter never leaves a guard that
+/// another waiter must time out and steal. The owner record is read again under the `flock` and
+/// the file removed only if it is still the dead owner's: only a takeover removes a dead owner's
+/// lock, so nothing can have replaced it in between.
+fn take_over(
+    file: &PathBuf,
+    stale: Duration,
+    cache: &mut Option<Cache>,
+) -> Result<bool, LockError> {
     let content = match fs::read_to_string(file) {
         Ok(c) => c,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
@@ -119,41 +218,41 @@ fn take_over(file: &PathBuf, stale: Duration) -> Result<bool, LockError> {
         .ok()
         .and_then(|m| m.elapsed().ok())
         .is_some_and(|age| age > stale);
-    let dead = if content.trim().is_empty() {
+    let dead = if content.trim().is_empty() || owner_unreadable(&content) {
         age_over
     } else {
-        owner_is_gone(&content) || age_over && owner_unreadable(&content)
+        match cache {
+            Some(c) if c.content == content && c.at.elapsed() < Duration::from_secs(1) => c.gone,
+            _ => {
+                let gone = owner_is_gone(&content, &probe);
+                *cache = Some(Cache {
+                    content: content.clone(),
+                    gone,
+                    at: Instant::now(),
+                });
+                gone
+            }
+        }
     };
     if !dead {
         return Ok(false);
     }
-    let guard = file.with_extension("lock.takeover");
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    options.write(true).create(true).truncate(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    match options.open(&guard) {
-        Ok(_) => {}
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            // A takeover that crashed halfway leaves its guard behind; it is only ever held for
-            // the length of one read and one unlink.
-            if fs::metadata(&guard)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|m| m.elapsed().ok())
-                .is_some_and(|age| age > Duration::from_secs(10))
-            {
-                let _ = fs::remove_file(&guard);
-            }
-            return Ok(false);
-        }
-        Err(e) => return Err(e.into()),
+    let guard = options.open(file.with_extension("lock.takeover"))?;
+    match guard.try_lock() {
+        Ok(()) => {}
+        // Another waiter is taking it over: let it finish, then look again.
+        Err(fs::TryLockError::WouldBlock) => return Ok(false),
+        Err(fs::TryLockError::Error(e)) => return Err(e.into()),
     }
     let result = remove_if_unchanged(file, &content);
-    let _ = fs::remove_file(&guard);
+    let _ = guard.unlock();
     result
 }
 
@@ -171,16 +270,11 @@ fn remove_if_unchanged(file: &PathBuf, content: &str) -> Result<bool, LockError>
     }
 }
 
-/// A record whose pid could not be read: only the age decides.
-fn owner_unreadable(content: &str) -> bool {
-    content
-        .lines()
-        .next()
-        .and_then(|l| l.split('\t').next())
-        .is_none_or(|p| p.trim().parse::<u32>().is_err())
-}
-
-fn try_acquire(file: &PathBuf, stale: Duration) -> Result<Option<Guard>, LockError> {
+fn try_acquire(
+    file: &PathBuf,
+    stale: Duration,
+    cache: &mut Option<Cache>,
+) -> Result<Option<Guard>, LockError> {
     loop {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -193,11 +287,19 @@ fn try_acquire(file: &PathBuf, stale: Duration) -> Result<Option<Guard>, LockErr
             Ok(mut f) => {
                 // The owner record. A waiter that reads the file before this write lands sees an
                 // empty file and falls back to the age rule.
-                let _ = io::Write::write_all(&mut f, own_record().as_bytes());
-                return Ok(Some(Guard(file.clone())));
+                let record = own_record().as_bytes().to_vec();
+                let written = if io::Write::write_all(&mut f, &record).is_ok() {
+                    record
+                } else {
+                    Vec::new()
+                };
+                return Ok(Some(Guard {
+                    path: file.clone(),
+                    written,
+                }));
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                if take_over(file, stale)? {
+                if take_over(file, stale, cache)? {
                     continue;
                 }
                 return Ok(None);
@@ -215,8 +317,9 @@ pub fn with_lock<T>(
 ) -> Result<T, LockError> {
     let file = lock_path(ctx, name)?;
     let start = Instant::now();
+    let mut cache = None;
     loop {
-        if let Some(_guard) = try_acquire(&file, o.stale)? {
+        if let Some(_guard) = try_acquire(&file, o.stale, &mut cache)? {
             return Ok(f());
         }
         if start.elapsed() > o.timeout {
@@ -235,8 +338,9 @@ pub async fn with_lock_async<T, F: std::future::Future<Output = T>>(
 ) -> Result<T, LockError> {
     let file = lock_path(ctx, name)?;
     let start = Instant::now();
+    let mut cache = None;
     loop {
-        if let Some(_guard) = try_acquire(&file, o.stale)? {
+        if let Some(_guard) = try_acquire(&file, o.stale, &mut cache)? {
             return Ok(f().await);
         }
         if start.elapsed() > o.timeout {
@@ -389,6 +493,87 @@ mod tests {
             }
         });
         assert!(!overlap.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_probe_that_fails_counts_as_alive() {
+        let record = "4242\tSome start\n";
+        assert!(!owner_is_gone(record, &|_| Probe::Alive(None)));
+        assert!(owner_is_gone(record, &|_| Probe::Gone));
+        // A different start time is proof of reuse only when both times are known.
+        assert!(owner_is_gone(record, &|_| Probe::Alive(Some(
+            "Other".into()
+        ))));
+        assert!(!owner_is_gone("4242\n", &|_| Probe::Alive(Some(
+            "Other".into()
+        ))));
+        assert!(owner_is_gone("4242\n", &|_| Probe::Gone));
+        assert!(!owner_is_gone("not-a-pid\n", &|_| Probe::Gone));
+    }
+
+    /// Child half of the TZ/locale test: probes the pid it is given and writes what it saw.
+    #[test]
+    fn probe_child_probes_the_parent() {
+        if let (Ok(path), Ok(pid)) = (
+            std::env::var("PACER_LOCK_TEST_OUT"),
+            std::env::var("PACER_LOCK_TEST_PID"),
+        ) {
+            std::fs::write(path, format!("{:?}", probe(pid.parse().unwrap()))).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_record_written_under_one_tz_and_locale_is_alive_under_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("seen");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "lock::tests::probe_child_probes_the_parent"])
+            .env("PACER_LOCK_TEST_OUT", &out)
+            .env("PACER_LOCK_TEST_PID", std::process::id().to_string())
+            .env("TZ", "Asia/Tokyo")
+            .env("LC_ALL", "de_DE.UTF-8")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let theirs = std::fs::read_to_string(&out).unwrap();
+        let mine = format!("{:?}", probe(std::process::id()));
+        assert!(mine.starts_with("Alive(Some("), "{mine}");
+        assert_eq!(
+            theirs, mine,
+            "the start time depends on the prober's TZ or locale"
+        );
+        // So a record this process wrote is alive when a waiter in that environment reads it.
+        assert!(!owner_is_gone(own_record(), &|_| probe(std::process::id())));
+    }
+
+    #[test]
+    fn an_old_empty_lock_is_freed_by_the_age_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = ctx(&dir);
+        let f = lock_file(&c, "empty", "");
+        let old = std::time::SystemTime::now() - Duration::from_secs(121);
+        std::fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert_eq!(with_lock(&c, "empty", quick(), || 3).unwrap(), 3);
+    }
+
+    #[test]
+    fn a_guard_never_removes_a_lock_another_holder_now_owns() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = ctx(&dir);
+        let f = c.pacer_home.join("orca/swap.lock");
+        let result = with_lock(&c, "swap", quick(), || {
+            // A takeover replaced our lock while we ran.
+            std::fs::write(&f, "999999\tother\n").unwrap();
+        });
+        assert!(result.is_ok());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "999999\tother\n");
     }
 
     #[test]
