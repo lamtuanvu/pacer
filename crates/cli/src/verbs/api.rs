@@ -125,8 +125,8 @@ fn run(inv: &mut Invocation<'_>, action: &str) -> Result<i32, CliError> {
     };
     if action == "call" {
         // The caller policy runs before any connection or token read.
-        let cwd = std::env::current_dir().unwrap_or_default();
-        let policy = caller_policy::check(inv.env, &op, &params, &cwd)?;
+        let cwd = std::env::current_dir().ok();
+        let policy = caller_policy::check(inv.env, &op, &params, cwd.as_deref())?;
         // An operation only the core answers: with the core on, it answers `api call` as it
         // always did, when it is the core's to decide or when no service is running.
         let core_only = inv.env.core

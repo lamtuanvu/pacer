@@ -69,7 +69,7 @@ fn a_task_worktree_shell_is_refused_what_only_the_person_does() {
         "run.list",
     ] {
         assert!(
-            check(&e, op, &Map::new(), &cwd).is_err(),
+            check(&e, op, &Map::new(), Some(&cwd)).is_err(),
             "{op} must be refused"
         );
     }
@@ -80,14 +80,14 @@ fn a_task_worktree_shell_is_refused_what_only_the_person_does() {
         "desktop.update.status",
     ] {
         assert_eq!(
-            check(&e, op, &Map::new(), &cwd).unwrap(),
+            check(&e, op, &Map::new(), Some(&cwd)).unwrap(),
             Policy::Allow,
             "{op}"
         );
     }
     // The same calls from outside a worktree are the person's.
     assert_eq!(
-        check(&e, "plugin.enable", &Map::new(), home).unwrap(),
+        check(&e, "plugin.enable", &Map::new(), Some(home)).unwrap(),
         Policy::Allow
     );
 }
@@ -104,13 +104,13 @@ fn a_work_grant_lets_an_executor_call_plugins_and_review_children() {
         "canvas.board.list",
     ] {
         assert_eq!(
-            check(&e, op, &Map::new(), &cwd).unwrap(),
+            check(&e, op, &Map::new(), Some(&cwd)).unwrap(),
             Policy::Allow,
             "{op}"
         );
     }
     assert_eq!(
-        check(&e, "task.review", &params(json!({"id": "t-1"})), &cwd).unwrap(),
+        check(&e, "task.review", &params(json!({"id": "t-1"})), Some(&cwd)).unwrap(),
         Policy::Allow
     );
     // send_back and retry stay with the planner, grant or not.
@@ -119,11 +119,11 @@ fn a_work_grant_lets_an_executor_call_plugins_and_review_children() {
             &e,
             "task.review",
             &params(json!({"verdict": "retry"})),
-            &cwd
+            Some(&cwd)
         )
         .is_err()
     );
-    assert!(check(&e, "plugin.enable", &Map::new(), &cwd).is_err());
+    assert!(check(&e, "plugin.enable", &Map::new(), Some(&cwd)).is_err());
 }
 
 #[test]
@@ -137,26 +137,26 @@ fn an_orchestrator_or_run_grant_reaches_only_the_run_grant_operations() {
         let e = env(home, &pairs, false);
         for op in ["task.review", "step.result", "run.decide", "question.ask"] {
             assert_eq!(
-                check(&e, op, &Map::new(), home).unwrap(),
+                check(&e, op, &Map::new(), Some(home)).unwrap(),
                 Policy::Allow,
                 "{op}"
             );
         }
         for op in ["task.list", "plugin.enable", "run.answer", "task.delegate"] {
-            assert!(check(&e, op, &Map::new(), home).is_err(), "{op}");
+            assert!(check(&e, op, &Map::new(), Some(home)).is_err(), "{op}");
         }
     }
     // Run reads: a run grant may read; a role without the grant is a participant question.
     let grant = env(home, &[("PACER_RUN_GRANT", "prg_x")], false);
     assert_eq!(
-        check(&grant, "run.list", &Map::new(), home).unwrap(),
+        check(&grant, "run.list", &Map::new(), Some(home)).unwrap(),
         Policy::Allow
     );
     let role = env(home, &[("PACER_ROLE", "orchestrator")], false);
-    assert!(check(&role, "run.list", &Map::new(), home).is_err());
+    assert!(check(&role, "run.list", &Map::new(), Some(home)).is_err());
     let role_core = env(home, &[("PACER_ROLE", "orchestrator")], true);
     assert_eq!(
-        check(&role_core, "run.list", &Map::new(), home).unwrap(),
+        check(&role_core, "run.list", &Map::new(), Some(home)).unwrap(),
         Policy::Core
     );
 }
@@ -168,10 +168,33 @@ fn an_executor_run_read_is_the_cores_to_decide_when_the_core_is_on() {
     let cwd = worktree(home);
     let on = env(home, &[], true);
     assert_eq!(
-        check(&on, "run.get", &Map::new(), &cwd).unwrap(),
+        check(&on, "run.get", &Map::new(), Some(&cwd)).unwrap(),
         Policy::Core
     );
-    assert!(check(&on, "run.cleanup", &Map::new(), &cwd).is_err());
+    assert!(check(&on, "run.cleanup", &Map::new(), Some(&cwd)).is_err());
     let off = env(home, &[], false);
-    assert!(check(&off, "run.get", &Map::new(), &cwd).is_err());
+    assert!(check(&off, "run.get", &Map::new(), Some(&cwd)).is_err());
+}
+
+#[test]
+fn an_unreadable_working_directory_is_refused_unless_the_role_already_says_executor() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let person = env(home, &[], false);
+    let refused = check(&person, "plugin.enable", &Map::new(), None).unwrap_err();
+    assert_eq!(refused.message, "Service request failed");
+    // The role settles it without the directory: the person-only refusal is the answer.
+    let executor = env(home, &[("PACER_ROLE", "executor")], false);
+    let refused = check(&executor, "plugin.enable", &Map::new(), None).unwrap_err();
+    assert!(
+        refused.message.contains("enabling a plugin"),
+        "{}",
+        refused.message
+    );
+    // An orchestrator never reads the directory.
+    let orchestrator = env(home, &[("PACER_RUN_GRANT", "prg_x")], false);
+    assert_eq!(
+        check(&orchestrator, "task.review", &Map::new(), None).unwrap(),
+        Policy::Allow
+    );
 }

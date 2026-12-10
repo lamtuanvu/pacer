@@ -118,7 +118,7 @@ pub fn check(
     env: &CliEnv,
     op: &str,
     params: &serde_json::Map<String, serde_json::Value>,
-    cwd: &Path,
+    cwd: Option<&Path>,
 ) -> Result<Policy, CliError> {
     // A run grant or the orchestrator role: only the run-grant operations, before the executor
     // test so a mis-set role cannot widen the surface.
@@ -136,7 +136,17 @@ pub fn check(
         }
         return Err(refuse(ORCHESTRATOR_OPS_REFUSAL));
     }
-    if !executor_session(env, cwd) {
+    // The working directory decides whether this shell is an executor. When it cannot be read (a
+    // deleted directory) the call is refused with no connection, as TypeScript does when
+    // `process.cwd()` throws.
+    let in_executor = if env.executor() {
+        true
+    } else if let Some(cwd) = cwd {
+        executor_session(env, cwd)
+    } else {
+        return Err(CliError::new(Code::Internal, "Service request failed"));
+    };
+    if !in_executor {
         return Ok(Policy::Allow);
     }
     let grant = env.work_grant.is_some();
