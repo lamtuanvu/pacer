@@ -104,3 +104,26 @@ pub fn remove_endpoint_state(ctx: &Ctx, name: &str) -> Result<()> {
     })
     .map_err(|_| EndpointError::Locked)?
 }
+
+/// `new Date(seconds * 1000).toISOString()`: UTC with milliseconds.
+#[must_use]
+pub fn iso_ms(now_seconds: f64) -> String {
+    let millis = (now_seconds.max(0.0) * 1000.0) as u64;
+    let (days, secs) = (millis / 86_400_000, millis / 1000 % 86_400);
+    // Civil date from days since 1970-01-01 (Hinnant's `civil_from_days`).
+    let z = days + 719_468;
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60,
+        millis % 1000
+    )
+}

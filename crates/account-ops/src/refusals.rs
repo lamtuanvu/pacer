@@ -1,6 +1,5 @@
-//! The refusals of `account.usage.check` (`src/core/account-usage-check.ts`),
-//! `account.models` and `account.test` (`src/core/endpoints.ts`). The usage
-//! job, model discovery and the endpoint test task stay forwarded.
+//! The refusals of `account.usage.check` (`src/core/account-usage-check.ts`).
+//! The usage job stays forwarded.
 use crate::{js::prototype_key, params, strategy_loads};
 use pacer_config::strategy::load_strategy;
 use pacer_config::usage_refresh::refresh_capability;
@@ -9,8 +8,6 @@ use pacer_foundation::{
     api::{Code, CoreError},
 };
 use serde_json::Value;
-
-const ENDPOINT_REQUIRED: &str = "a configured endpoint account is required";
 
 fn strategy(ctx: &Ctx, name: Option<&str>) -> Option<Value> {
     if name.is_some_and(prototype_key) || !strategy_loads(ctx) {
@@ -46,68 +43,9 @@ fn usage_refusal(ctx: &Ctx, params: &Value) -> Option<CoreError> {
     Some(CoreError::new(Code::NotAllowed, message))
 }
 
-/// `readKey` is empty for an unset environment variable or a missing or empty
-/// key file; `None` leaves other sources to TypeScript.
-fn key_missing(ctx: &Ctx, name: &str, source: &str) -> Option<bool> {
-    if source == "none" {
-        return Some(false);
-    }
-    if let Some(var) = source.strip_prefix("env:") {
-        return Some(ctx.env.get(var).is_none_or(String::is_empty));
-    }
-    if source != "file" {
-        return None;
-    }
-    match std::fs::metadata(ctx.pacer_home.join("secrets").join(format!("{name}.key"))) {
-        Ok(meta) if meta.is_file() => Some(meta.len() == 0),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(true),
-        _ => None,
-    }
-}
-
-/// `listModels` before discovery.
-fn models_refusal(ctx: &Ctx, params: &Value) -> Option<CoreError> {
-    let (name, base_url) = params::models_params(params)?;
-    let refuse = |message: &str| Some(CoreError::new(Code::InvalidInput, message));
-    let connection = match &name {
-        None => None,
-        Some(name) => {
-            let s = strategy(ctx, Some(name))?;
-            match s["accounts"].get(name).filter(|a| a["kind"] == "endpoint") {
-                None => return refuse(ENDPOINT_REQUIRED),
-                Some(a) => a.get("connection").filter(|c| c.is_object()).cloned(),
-            }
-        }
-    };
-    let configured = connection.as_ref().and_then(|c| c["base_url"].as_str());
-    if base_url.as_deref().or(configured).is_none_or(str::is_empty) {
-        return refuse("endpoint base URL is required");
-    }
-    let c = connection?;
-    let source = c["key"].as_str()?;
-    key_missing(ctx, name.as_deref()?, source)?.then(|| {
-        CoreError::new(
-            Code::InvalidInput,
-            "Key missing: configure the endpoint key before discovery",
-        )
-    })
-}
-
-/// `testEndpoint`'s account check.
-fn test_refusal(ctx: &Ctx, params: &Value) -> Option<CoreError> {
-    let name = params::test_params(params)?;
-    let s = strategy(ctx, Some(&name))?;
-    s["accounts"]
-        .get(&name)
-        .is_none_or(|a| a["kind"] != "endpoint")
-        .then(|| CoreError::new(Code::InvalidInput, ENDPOINT_REQUIRED))
-}
-
 pub(crate) fn refusal(ctx: &Ctx, op: &str, params: &Value) -> Option<CoreError> {
     match op {
         "account.usage.check" => usage_refusal(ctx, params),
-        "account.models" => models_refusal(ctx, params),
-        "account.test" => test_refusal(ctx, params),
         _ => None,
     }
 }

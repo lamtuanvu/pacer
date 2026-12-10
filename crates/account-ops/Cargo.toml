@@ -10,8 +10,12 @@ rust-version.workspace = true
 pacer-config = { path = "../config" }
 pacer-endpoints = { path = "../endpoints" }
 pacer-engine = { path = "../engine" }
+pacer-exec = { path = "../exec" }
 pacer-foundation = { path = "../foundation" }
+pacer-models = { path = "../models" }
+rand = "0.9"
 regex = "1"
+rustix = { version = "1", features = ["process"] }
 ryu-js = "1"
 serde_json.workspace = true
 sha2 = "0.10"

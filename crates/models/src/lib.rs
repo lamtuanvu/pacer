@@ -16,6 +16,7 @@ mod catalog;
 mod closest;
 pub mod declarations;
 mod discover;
+mod opencode_auth;
 mod reply;
 #[cfg(test)]
 mod tests;
@@ -30,9 +31,10 @@ pub use available::{
 };
 pub use closest::{closest_models, is_offered};
 pub use discover::{
-    CoreProcess, STDOUT_CAP, TIMEOUT, core_process, discover, model_ids, run_models,
-    set_core_process,
+    CoreProcess, STDOUT_CAP, TIMEOUT, capture_program, core_process, discover, model_ids,
+    run_models, run_program, set_core_process,
 };
+pub use opencode_auth::{config_providers, signed_in_providers};
 pub use reply::{available_needs_core, available_reply, listing, listing_needs_core, wire_value};
 pub use validate::{
     Refusal, Validation, check_offered, model_check_needs_core, model_declaration_warnings,

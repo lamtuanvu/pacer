@@ -3,6 +3,8 @@
 //! context's `PATH` holds only the stub's directory and the system tools.
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
+pub mod stub_http;
+
 use pacer_foundation::Ctx;
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;

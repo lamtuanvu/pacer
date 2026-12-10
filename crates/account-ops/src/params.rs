@@ -169,23 +169,6 @@ pub(crate) fn usage_check(params: &Value) -> Option<(String, bool)> {
     Some((account.to_owned(), consent))
 }
 
-/// `account.models` without a supplied key: `{name?, base_url?}`.
-pub(crate) fn models_params(params: &Value) -> Option<(Option<String>, Option<String>)> {
-    let p = object(params)?;
-    if p.contains_key("key") {
-        return None;
-    }
-    let name = match p.get("name") {
-        None => None,
-        Some(v) => Some(id(v)?.to_owned()),
-    };
-    let url = match p.get("base_url") {
-        None => None,
-        Some(v) => Some(base_url(v)?.to_owned()),
-    };
-    Some((name, url))
-}
-
 /// `account.test`: `{name}`.
 pub(crate) fn test_params(params: &Value) -> Option<String> {
     let p = object(params)?;

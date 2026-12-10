@@ -3,10 +3,10 @@
 //!
 //! `account.remove` and the managed endpoint `account.add`, `account.edit` and
 //! `account.adopt` own their strategy, endpoint state and evidence writes.
-//! Inputs that write a key, run the endpoint test task, start a usage job or
-//! discover models stay forwarded; so do the subscription account kinds,
-//! whose replies carry plugin usage readings. `account.usage.check`,
-//! `account.models`, `account.test` and `account.signin` refuse natively.
+//! Inputs that write a key or start a usage job stay forwarded (S2.5).
+//! `account.models` and `account.test` are native (S2.6); the usage job stays
+//! forwarded, so do the subscription account kinds, whose replies carry plugin
+//! usage readings. `account.usage.check` and `account.signin` refuse natively.
 //! `account.list` composes its rows over the account-list Core bridge. No
 //! handler reads or reports an endpoint key.
 #![allow(clippy::result_large_err)]
@@ -16,6 +16,7 @@ mod endpoint;
 mod evidence;
 mod js;
 mod model;
+pub mod net;
 mod params;
 mod refusals;
 mod remove;
@@ -99,9 +100,7 @@ pub fn account_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
         "account.add" | "account.edit" | "account.adopt" => {
             endpoint::stays_forwarded(ctx, op, params)
         }
-        "account.usage.check" | "account.models" | "account.test" => {
-            refusals::refusal(ctx, op, params).is_none()
-        }
+        "account.usage.check" => refusals::refusal(ctx, op, params).is_none(),
         "account.list" => account_list_ops::list_stays_forwarded(ctx, params),
         "account.signin" => account_list_ops::signin_refusal(ctx, params).is_none(),
         _ => false,
@@ -149,10 +148,21 @@ pub fn account_usage_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     refuse(ctx, "account.usage.check", params)
 }
 
+/// Discover an endpoint's models over HTTP (`GET {base}/models`).
 pub fn account_models(ctx: &Ctx, params: Value) -> OpFuture<'_> {
-    refuse(ctx, "account.models", params)
+    Box::pin(async move {
+        authorize(ctx)?;
+        net::models(ctx, &params).await
+    })
 }
 
+/// Run the endpoint test task and save its state. The caller synchronizes
+/// nothing: the test task renders `opencode.json` itself, and publishes `accounts`.
 pub fn account_test(ctx: &Ctx, params: Value) -> OpFuture<'_> {
-    refuse(ctx, "account.test", params)
+    Box::pin(async move {
+        authorize(ctx)?;
+        let name = params::test_params(&params)
+            .ok_or_else(|| CoreError::new(Code::InvalidInput, "params.name: invalid input"))?;
+        net::test_endpoint(ctx, &name).await
+    })
 }

@@ -48,6 +48,26 @@ fn denied(name: &str) -> bool {
             .any(|p| name.starts_with(p) && !(cfg!(feature = "test-seams") && *p == "PACER_TEST_"))
 }
 
+/// Whether an agent must never receive this variable: the denylist and the
+/// planner's session variables.
+#[must_use]
+pub fn withheld(name: &str) -> bool {
+    denied(name) || planner_session().is_match(name)
+}
+
+/// The service environment with everything an agent must never see removed,
+/// and nothing added. For a short-lived CLI call that is not an attempt (a
+/// model listing, a test task).
+#[must_use]
+pub fn denylisted(service: &Env) -> Env {
+    let session = planner_session();
+    service
+        .iter()
+        .filter(|(name, _)| !denied(name) && !session.is_match(name))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
 #[derive(Debug, Serialize, PartialEq)]
 pub struct EnvRecord {
     /// `login-shell` or `service`.

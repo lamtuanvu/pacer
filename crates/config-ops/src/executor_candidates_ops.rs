@@ -1,142 +1,27 @@
 //! Native `executor.setup.candidates` (`detectCandidates` in
-//! `src/endpoints/detect.ts`). Rust reads OpenCode sign-ins (`opencode auth
-//! list`), the OpenCode config providers and the cached catalog, and assembles
-//! the candidates. The endpoint plugin probes the fixed local model servers
-//! through Core. A stale, missing or malformed catalog (models.dev fetch) and a
-//! strategy Rust cannot read forward.
+//! `src/endpoints/detect.ts`): OpenCode sign-ins (`opencode auth list`), the
+//! OpenCode config providers, the public catalog (fresh, fetched, or the stale
+//! copy when its host is down) and the two fixed local model servers, probed
+//! over loopback HTTP with the probe timeout.
 #![allow(clippy::result_large_err)]
-use crate::executor_setup_ops::{
-    CATALOG_MAX_AGE_S, catalog_model, classify, enforcement, params_map,
-};
-use crate::setup_effects::{SetupEffects, run, unavailable, which};
+use crate::executor_setup_ops::{classify, enforcement, load_catalog, params_map};
+use crate::setup_effects::{SetupEffects, which};
 use pacer_config::strategy::load_strategy;
-use pacer_foundation::{Ctx, api::CoreError};
+use pacer_endpoints::{
+    Discovery,
+    local::{local_servers, probe_local},
+};
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError},
+};
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
-use std::time::Duration;
-
-const LOCAL_SERVERS: [(&str, &str, u16); 2] =
-    [("ollama", "Ollama", 11434), ("lmstudio", "LM Studio", 1234)];
-
-/// `(provider, name, base URL)` of the fixed local model servers. Builds with
-/// `test-ops` honor `PACER_TEST_LOCAL_SERVER_PORTS` (`<ollama>,<lmstudio>`),
-/// matching `localServers` in `src/endpoints/detect.ts`.
-fn local_servers(ctx: &Ctx) -> Vec<(&'static str, &'static str, String)> {
-    let ports = test_ports(&ctx.env).unwrap_or(LOCAL_SERVERS.map(|(_, _, port)| port));
-    LOCAL_SERVERS
-        .iter()
-        .zip(ports)
-        .map(|((provider, name, _), port)| {
-            (*provider, *name, format!("http://127.0.0.1:{port}/v1"))
-        })
-        .collect()
-}
-
-#[cfg(feature = "test-ops")]
-fn test_ports(env: &HashMap<String, String>) -> Option<[u16; 2]> {
-    let value = env.get("PACER_TEST_LOCAL_SERVER_PORTS")?;
-    let ports: Vec<u16> = value
-        .split(',')
-        .map(|p| {
-            p.bytes()
-                .all(|b| b.is_ascii_digit())
-                .then(|| p.parse().ok())
-                .flatten()
-                .filter(|&port| port > 0)
-        })
-        .collect::<Option<_>>()?;
-    ports.try_into().ok()
-}
-
-#[cfg(not(feature = "test-ops"))]
-fn test_ports(_: &HashMap<String, String>) -> Option<[u16; 2]> {
-    None
-}
-
-fn catalog_provider(provider: &Value) -> bool {
-    provider["id"].is_string()
-        && provider["name"].is_string()
-        && provider["models"]
-            .as_array()
-            .is_some_and(|models| models.iter().all(catalog_model))
-}
-
-/// The cached catalog providers while the cache is fresh and well formed.
-fn fresh_catalog(ctx: &Ctx) -> Option<Map<String, Value>> {
-    let cache: Value =
-        pacer_foundation::fsutil::read_json(&ctx.pacer_home.join("cache").join("models.json"))?;
-    let fetched = cache["fetchedAt"].as_f64()?;
-    let providers = cache["providers"].as_object()?;
-    (ctx.now - fetched < CATALOG_MAX_AGE_S && providers.values().all(catalog_provider))
-        .then(|| providers.clone())
-}
-
-pub(crate) fn stays_forwarded(ctx: &Ctx) -> bool {
-    fresh_catalog(ctx).is_none() || load_strategy(&ctx.pacer_home).is_err()
-}
 
 fn models(catalog: &Map<String, Value>, id: &str) -> Vec<Value> {
     catalog
         .get(id)
         .and_then(|p| p["models"].as_array())
         .cloned()
-        .unwrap_or_default()
-}
-
-/// Provider ids and names only; connection ids and methods are ignored.
-async fn signed_in(ctx: &Ctx) -> Option<Vec<(String, String)>> {
-    let argv = [
-        "opencode",
-        "auth",
-        "list",
-        "--standalone",
-        "--format",
-        "json",
-    ];
-    let (code, stdout) = run(ctx, &argv, Duration::from_secs(15)).await?;
-    if code != 0 {
-        return None;
-    }
-    let list: Value = serde_json::from_str(&stdout).ok()?;
-    Some(
-        list.as_array()?
-            .iter()
-            .filter_map(|p| {
-                let id = p.get("id")?.as_str()?;
-                Some((id.into(), p["name"].as_str().unwrap_or(id).into()))
-            })
-            .collect(),
-    )
-}
-
-/// Provider keys and display names only; options (which may hold keys) are never read.
-fn config_providers(ctx: &Ctx) -> Vec<(String, String)> {
-    let dir = ctx
-        .env
-        .get("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map_or_else(|| ctx.home.join(".config"), Into::into)
-        .join("opencode");
-    let jsonc = dir.join("opencode.jsonc");
-    let path = if jsonc.exists() {
-        jsonc
-    } else {
-        dir.join("opencode.json")
-    };
-    let Some(config) = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    else {
-        return vec![];
-    };
-    config["provider"]
-        .as_object()
-        .map(|providers| {
-            providers
-                .iter()
-                .map(|(id, p)| (id.clone(), p["name"].as_str().unwrap_or(id).into()))
-                .collect()
-        })
         .unwrap_or_default()
 }
 
@@ -189,60 +74,15 @@ fn candidate(fields: Value, added: Map<String, Value>, usage: Value) -> Value {
     Value::Object(out)
 }
 
-/// A failed probe: its position among failures as they settled, and the message.
-type Failure = (u64, String);
-
-/// Probe results in `servers` order: `Ok(model count)` when listed.
-async fn probe_local(
-    servers: &[(&str, &str, String)],
-    effects: &mut dyn SetupEffects,
-) -> Result<Vec<Result<Option<usize>, Failure>>, CoreError> {
-    let urls: Vec<&str> = servers.iter().map(|(_, _, url)| url.as_str()).collect();
-    let reply = effects
-        .call(json!({"kind": "discover", "baseUrls": urls}))
-        .await?;
-    let results = reply["results"]
-        .as_array()
-        .filter(|r| r.len() == servers.len())
-        .ok_or_else(|| unavailable("invalid setup effects response"))?;
-    results
-        .iter()
-        .map(|r| match (r["failure"].as_str(), r["settled"].as_u64()) {
-            (Some(failure), Some(settled)) => Ok(Err((settled, failure.to_owned()))),
-            (Some(_), None) => Err(unavailable("invalid setup effects response")),
-            (None, _) => Ok(Ok(
-                (r["listed"] == true).then(|| r["models"].as_array().map_or(0, Vec::len))
-            )),
-        })
-        .collect()
-}
-
-/// Distinct failure messages in the order the probes failed, as `detectCandidates` adds them to a Set.
-fn settled_failures(probes: &[Result<Option<usize>, Failure>]) -> Vec<String> {
-    let mut settled: Vec<&Failure> = probes.iter().filter_map(|p| p.as_ref().err()).collect();
-    settled.sort_by_key(|(order, _)| *order);
-    let mut failures: Vec<String> = Vec::new();
-    for (_, failure) in settled {
-        if !failures.contains(failure) {
-            failures.push(failure.clone());
-        }
-    }
-    failures
-}
-
 pub(crate) async fn candidates(
     ctx: &Ctx,
     params: Value,
-    effects: &mut dyn SetupEffects,
+    _effects: &mut dyn SetupEffects,
 ) -> Result<Value, CoreError> {
     enforcement(ctx)?;
     params_map(&params)?;
-    let catalog = fresh_catalog(ctx).ok_or_else(|| {
-        unavailable("executor.setup.candidates: a stale catalog needs the forwarded operation")
-    })?;
-    let strategy = load_strategy(&ctx.pacer_home).map_err(|_| {
-        unavailable("executor.setup.candidates: the strategy needs the forwarded operation")
-    })?;
+    let strategy = load_strategy(&ctx.pacer_home)
+        .map_err(|e| CoreError::new(Code::InvalidInput, e.to_string()))?;
     let accounts = &strategy["accounts"];
     let runners = &strategy["runners"];
     let opencode = which(ctx, "opencode").is_some();
@@ -254,23 +94,34 @@ pub(crate) async fn candidates(
         );
     }
     let servers = local_servers(ctx);
-    let (probes, signed) = if opencode {
-        let (probes, signed) = tokio::join!(probe_local(&servers, effects), signed_in(ctx));
-        (probes?, signed)
-    } else {
-        (probe_local(&servers, effects).await?, Some(vec![]))
-    };
+    let probing = servers.clone();
+    let process = pacer_account_ops::net::process_for(ctx);
+    let (probes, catalog, signed) = tokio::join!(
+        tokio::task::spawn_blocking(move || probe_local(&probing)),
+        load_catalog(ctx),
+        async {
+            if opencode {
+                pacer_models::signed_in_providers(&process).await
+            } else {
+                Some(vec![])
+            }
+        }
+    );
+    let probes = probes.map_err(|_| CoreError::new(Code::Internal, "local probe failed"))?;
     if signed.is_none() {
         notes.push("Could not read OpenCode sign-ins; showing other options.".into());
     }
+    let providers = catalog.as_ref().map(|c| c.providers.clone());
+    let empty = Map::new();
+    let catalog_map = providers.as_ref().unwrap_or(&empty);
     let mut candidates = Vec::new();
     let mut seen = std::collections::HashSet::new();
     if opencode {
-        for (id, name) in signed
-            .unwrap_or_default()
-            .into_iter()
-            .chain(config_providers(ctx))
-        {
+        let configured = pacer_models::config_providers(
+            &ctx.home,
+            ctx.env.get("XDG_CONFIG_HOME").map(String::as_str),
+        );
+        for (id, name) in signed.unwrap_or_default().into_iter().chain(configured) {
             if !seen.insert(id.clone()) {
                 continue;
             }
@@ -278,23 +129,27 @@ pub(crate) async fn candidates(
             candidates.push(candidate(
                 json!({"group":"signed_in","provider":id,"name":name}),
                 added,
-                classify(&id, &models(&catalog, &id)),
+                classify(&id, &models(catalog_map, &id)),
             ));
         }
     }
-    notes.extend(
-        settled_failures(&probes)
-            .into_iter()
-            .map(|f| format!("Could not check local model servers: {f}")),
-    );
-    for ((provider, name, url), probe) in servers.iter().zip(&probes) {
-        if let Ok(Some(count)) = probe {
-            let added = added_by(accounts, runners, provider, Some(url.as_str()));
-            candidates.push(candidate(json!({"group":"local","provider":provider,"name":name,"base_url":url,"models":count}), added, json!({"usage":"unmetered","known":true})));
+    for (server, probe) in servers.iter().zip(&probes) {
+        if let Discovery::Listed(listed) = probe {
+            let added = added_by(
+                accounts,
+                runners,
+                server.provider,
+                Some(server.base_url.as_str()),
+            );
+            candidates.push(candidate(
+                json!({"group":"local","provider":server.provider,"name":server.name,"base_url":server.base_url,"models":listed.len()}),
+                added,
+                json!({"usage":"unmetered","known":true}),
+            ));
         }
     }
     if opencode {
-        for p in catalog.values() {
+        for p in catalog_map.values() {
             let id = p["id"].as_str().unwrap_or_default();
             let models = p["models"].as_array().cloned().unwrap_or_default();
             if seen.contains(id) || id == "ollama" || id == "lmstudio" || models.is_empty() {
@@ -308,7 +163,12 @@ pub(crate) async fn candidates(
             ));
         }
     }
-    Ok(json!({"candidates":candidates,"opencode":opencode,"catalog":"fresh","notes":notes}))
+    let freshness = match &catalog {
+        None => "offline",
+        Some(c) if c.stale => "stale",
+        Some(_) => "fresh",
+    };
+    Ok(json!({"candidates":candidates,"opencode":opencode,"catalog":freshness,"notes":notes}))
 }
 
 #[cfg(test)]
@@ -332,80 +192,110 @@ mod added_tests {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod branch_tests {
+mod network_tests {
     use super::*;
+    use std::io::{Read, Write};
 
-    fn urls(value: &str) -> Vec<String> {
-        let env = HashMap::from([("PACER_TEST_LOCAL_SERVER_PORTS".to_owned(), value.to_owned())]);
-        let ctx = Ctx {
-            home: "/h".into(),
-            pacer_home: "/h/.pacer".into(),
-            env,
-            now: 0.0,
-        };
-        local_servers(&ctx)
-            .into_iter()
-            .map(|(_, _, url)| url)
-            .collect()
-    }
-
-    const FIXED: [&str; 2] = ["http://127.0.0.1:11434/v1", "http://127.0.0.1:1234/v1"];
-
-    #[cfg(feature = "test-ops")]
-    #[test]
-    fn test_builds_take_both_ports_or_neither() {
-        assert_eq!(
-            urls("5,6"),
-            ["http://127.0.0.1:5/v1", "http://127.0.0.1:6/v1"]
-        );
-        for bad in ["", "5", "5,6,7", "0,6", "+5,6", " 5,6", "5,65536", "5,x"] {
-            assert_eq!(urls(bad), FIXED, "{bad:?}");
-        }
-    }
-
-    #[cfg(not(feature = "test-ops"))]
-    #[test]
-    fn release_builds_probe_only_the_fixed_servers() {
-        assert_eq!(urls("5,6"), FIXED);
-    }
-
-    struct Reply(Value);
-
-    impl SetupEffects for Reply {
+    struct NoEffects;
+    impl SetupEffects for NoEffects {
         fn call(&mut self, _: Value) -> pacer_foundation::api::OpFuture<'_> {
-            let reply = self.0.clone();
-            Box::pin(async move { Ok(reply) })
+            Box::pin(async { Err(CoreError::new(Code::Internal, "no core effects")) })
         }
+    }
+
+    /// A one-model OpenAI-style server on an ephemeral port.
+    fn local_server() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let body = r#"{"data":[{"id":"llama"},{"id":"qwen"}]}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        port
+    }
+
+    fn closed_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    fn ctx(dir: &std::path::Path, ports: &str) -> Ctx {
+        let env = std::collections::HashMap::from([
+            ("PACER_TEST_LOCAL_SERVER_PORTS".to_owned(), ports.to_owned()),
+            (
+                "PACER_TEST_CATALOG_URL".to_owned(),
+                "http://127.0.0.1:1/api.json".to_owned(),
+            ),
+            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        ]);
+        let ctx = Ctx::with(dir.join("home"), dir.join("pacer"), env, 100_000.0);
+        std::fs::create_dir_all(dir.join("pacer/cache")).unwrap();
+        std::fs::write(
+            dir.join("pacer/strategy.yaml"),
+            "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\n",
+        )
+        .unwrap();
+        // Fetched long ago: stale, and the catalog host is down.
+        std::fs::write(
+            dir.join("pacer/cache/models.json"),
+            json!({"fetchedAt": 1.0, "providers": {"acme": {"id":"acme","name":"Acme","env":[],"api":null,
+                "models":[{"id":"m","name":"M","toolCall":true,"input":["text"],"output":["text"],
+                "context":1000,"outputLimit":null,"costIn":1,"costOut":null,"release":null}]}}})
+            .to_string(),
+        )
+        .unwrap();
+        ctx
     }
 
     #[tokio::test]
-    async fn failures_keep_their_settlement_order() {
-        let servers: Vec<(&str, &str, String)> = FIXED
+    async fn a_listening_local_server_is_a_candidate_and_a_closed_port_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = local_server();
+        let ctx = ctx(dir.path(), &format!("{open},{}", closed_port()));
+        let started = std::time::Instant::now();
+        let out = candidates(&ctx, json!({}), &mut NoEffects).await.unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        let groups: Vec<_> = out["candidates"]
+            .as_array()
+            .unwrap()
             .iter()
-            .map(|url| ("p", "P", (*url).to_owned()))
+            .map(|c| {
+                (
+                    c["group"].as_str().unwrap(),
+                    c["provider"].as_str().unwrap(),
+                )
+            })
             .collect();
-        let probe = |results: Value| {
-            let servers = &servers;
-            async move { probe_local(servers, &mut Reply(json!({ "results": results }))).await }
-        };
-        let probes = probe(json!([{"failure": "a", "settled": 1}, {"failure": "b", "settled": 0}]))
-            .await
-            .unwrap();
-        assert_eq!(settled_failures(&probes), ["b", "a"]);
-        let probes = probe(json!([{"failure": "a", "settled": 0}, {"failure": "a", "settled": 1}]))
-            .await
-            .unwrap();
-        assert_eq!(settled_failures(&probes), ["a"]);
-        let probes =
-            probe(json!([{"listed": true, "models": [{}, {}]}, {"failure": "b", "settled": 0}]))
-                .await
-                .unwrap();
-        assert_eq!(probes[0], Ok(Some(2)));
-        assert_eq!(settled_failures(&probes), ["b"]);
-        assert!(
-            probe(json!([{"failure": "a"}, {"listed": false}]))
-                .await
-                .is_err()
+        assert_eq!(groups, [("local", "ollama")]);
+        assert_eq!(out["candidates"][0]["models"], 2);
+        assert_eq!(
+            out["candidates"][0]["base_url"],
+            format!("http://127.0.0.1:{open}/v1")
         );
+        // No opencode on PATH: no signed-in or catalog groups, but the stale catalog is reported.
+        assert_eq!(out["opencode"], false);
+        assert_eq!(out["catalog"], "stale");
+    }
+
+    #[tokio::test]
+    async fn with_no_cache_and_no_host_the_catalog_is_offline() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(dir.path(), &format!("{0},{0}", closed_port()));
+        std::fs::remove_file(dir.path().join("pacer/cache/models.json")).unwrap();
+        let out = candidates(&ctx, json!({}), &mut NoEffects).await.unwrap();
+        assert_eq!(out["catalog"], "offline");
+        assert_eq!(out["candidates"], json!([]));
     }
 }

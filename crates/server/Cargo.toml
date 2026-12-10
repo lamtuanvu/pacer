@@ -38,6 +38,7 @@ pacer-task-ops = { path = "../task-ops" }
 pacer-session-ops = { path = "../session-ops" }
 pacer-config-ops = { path = "../config-ops" }
 pacer-models = { path = "../models" }
+pacer-exec = { path = "../exec" }
 pacer-messaging-ops = { path = "../messaging-ops" }
 pacer-dispatch-ops = { path = "../dispatch-ops" }
 pacer-issues = { path = "../issues" }
