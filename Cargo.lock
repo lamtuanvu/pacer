@@ -1740,6 +1740,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-hooks"
+version = "0.0.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "pacer-install"
 version = "0.0.0"
 dependencies = [
