@@ -28,7 +28,8 @@ pub use check::{
 pub use decode::{Fold, fold_journal, report};
 pub use done::{CUT_OFF_WARNING, DONE_GRACE_CAP, DoneRule, DoneStep, Outcome, done_grace};
 pub use respond::{
-    ASK_USER_QUESTION, AUTONOMOUS_DENIAL, answer_message, question_answers, question_text, respond,
+    ASK_USER_QUESTION, AUTONOMOUS_DENIAL, answer_message, answer_open, question_answers,
+    question_text, respond,
 };
 
 use pacer_exec::driver::{
@@ -58,6 +59,26 @@ impl Default for ClaudeDriver {
         Self {
             open_timeout: Duration::from_secs(60),
         }
+    }
+}
+
+impl ClaudeDriver {
+    /// Answer the open AskUserQuestion `req` in the fold `st` (F1): refused
+    /// unless it is one; the answer is rebuilt by [`answer_open`].
+    pub fn answer_open(
+        &self,
+        ch: &mut dyn Channel,
+        st: &DriverState,
+        req: &RequestId,
+        a: &Answer,
+    ) -> Result<(), AdapterError> {
+        let Some(id) = req.0.as_str() else {
+            return Err(AdapterError::Protocol(
+                "a claude request id is a string".into(),
+            ));
+        };
+        let msg = answer_open(st, id, &a.value)?;
+        ch.write(&msg)
     }
 }
 
@@ -180,6 +201,10 @@ impl AgentDriver for ClaudeDriver {
         Ok(TurnRef { id: ch.next_id() })
     }
 
+    /// Without the fold this can only deny, carrying the human's reply
+    /// ([`answer_message`]). Runners answer questions with
+    /// [`ClaudeDriver::answer_open`], which checks the request is an open
+    /// AskUserQuestion and rebuilds the allow from scratch.
     fn answer(
         &self,
         ch: &mut dyn Channel,

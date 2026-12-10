@@ -21,16 +21,19 @@ pub fn resolve_program(name: &str, path_env: &str) -> Option<PathBuf> {
         })
 }
 
-/// A value that goes into argv after a flag: never empty, never a flag
-/// itself, and limited to a conservative character set, so it cannot be
-/// read as another option.
+/// The longest value accepted after a flag.
+pub const ARGV_TOKEN_MAX: usize = 512;
+
+/// A value that goes into argv after a flag. Argv reaches exec with no
+/// shell, so only what could be misread is refused: an empty value, a
+/// leading `-` (another option), control characters (NUL included),
+/// whitespace, and more than [`ARGV_TOKEN_MAX`] bytes. Vertex `@` ids and
+/// Bedrock ARNs pass.
 pub fn is_argv_token(value: &str) -> bool {
     !value.is_empty()
-        && value.len() <= 128
+        && value.len() <= ARGV_TOKEN_MAX
         && !value.starts_with('-')
-        && value.bytes().all(|b| {
-            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'[' | b']')
-        })
+        && !value.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 #[cfg(test)]
@@ -45,7 +48,16 @@ mod tests {
         assert!(!is_argv_token("--dangerously-skip-permissions"));
         assert!(!is_argv_token("a b"));
         assert!(!is_argv_token(""));
-        assert!(!is_argv_token(&"a".repeat(129)));
+        assert!(!is_argv_token(&"a".repeat(ARGV_TOKEN_MAX + 1)));
+        assert!(is_argv_token(&"a".repeat(ARGV_TOKEN_MAX)));
+        // Vertex and Bedrock model ids, as TypeScript launches them.
+        assert!(is_argv_token("claude-opus-4-1@20250805"));
+        assert!(is_argv_token(
+            "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123"
+        ));
+        for bad in ["-x", "a\tb", "a\nb", "a\u{0}b", "a\u{a0}b", "a\u{7f}b"] {
+            assert!(!is_argv_token(bad), "{bad:?}");
+        }
     }
 
     #[test]

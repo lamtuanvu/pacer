@@ -10,7 +10,8 @@
 //! exception is `AskUserQuestion`, which becomes a Question for the human.
 //! Every other inbound control request fails closed with an error response.
 
-use pacer_exec::driver::PermissionProfile;
+use super::decode::Fold;
+use pacer_exec::driver::{AdapterError, DriverState, PermissionProfile};
 use serde_json::{Map, Value, json};
 
 pub const ASK_USER_QUESTION: &str = "AskUserQuestion";
@@ -109,37 +110,128 @@ pub fn question_text(input: &Value) -> String {
     text
 }
 
-/// The permission result that answers every question of an
-/// `AskUserQuestion` input with `answer`: allow, with the questions echoed and
-/// an `answers` map keyed by question text (the Agent SDK's shape;
-/// UNVERIFIED against the installed CLI, see the S1.19 report).
-pub fn question_answers(input: &Value, answer: &str) -> Value {
-    let questions = input.get("questions").cloned().unwrap_or_else(|| json!([]));
-    let answers: Map<String, Value> = questions
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|q| q.get("question").and_then(Value::as_str))
-        .map(|q| (q.to_string(), Value::from(answer)))
-        .collect();
+/// The longest human reply pacer forwards.
+const REPLY_MAX: usize = 64 * 1024;
+
+fn capped(text: &str) -> String {
+    match text.char_indices().nth(REPLY_MAX) {
+        Some((cut, _)) => text[..cut].to_string(),
+        None => text.to_string(),
+    }
+}
+
+fn allow_answers(questions: Value, answers: Map<String, Value>) -> Value {
+    // Built from scratch: exactly `behavior` and `updatedInput{questions,
+    // answers}`. Never `updatedPermissions`, `interrupt` or a mode change.
     json!({
         "behavior": "allow",
         "updatedInput": {"questions": questions, "answers": answers},
     })
 }
 
-/// The service's answer to the CLI's request `request_id`.
-/// - An object with `behavior` is the permission result itself (for example
-///   from [`question_answers`]).
-/// - A string is the human's reply. Without the question's input there is no
-///   `answers` map to build, so the tool is denied with the reply as its
-///   message: the model reads the reply either way.
-/// - Anything else is denied.
-pub fn answer_message(request_id: &str, value: &Value) -> Value {
-    let id = Value::from(request_id);
+/// The permission result that answers every question of an
+/// `AskUserQuestion` input with `answer`: allow, with the questions echoed and
+/// an `answers` map keyed by question text (the Agent SDK's shape;
+/// UNVERIFIED against the installed CLI, see the S1.19 report).
+pub fn question_answers(input: &Value, answer: &str) -> Value {
+    let questions = input.get("questions").cloned().unwrap_or_else(|| json!([]));
+    let answers: Map<String, Value> = texts(&questions)
+        .into_iter()
+        .map(|q| (q, Value::from(capped(answer))))
+        .collect();
+    allow_answers(questions, answers)
+}
+
+fn texts(questions: &Value) -> Vec<String> {
+    questions
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|q| q.get("question").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The human's reply as plain text: a string, or the values of an
+/// `answers` map.
+fn reply_text(value: &Value) -> Option<String> {
     match value {
-        Value::Object(o) if o.contains_key("behavior") => response(&id, value.clone()),
-        Value::String(reply) => deny(&id, None, &format!("The user answered: {reply}")),
-        _ => deny(&id, None, "pacer could not answer this request"),
+        Value::String(s) => Some(s.clone()),
+        Value::Object(o) => {
+            let parts: Vec<String> = o
+                .get("answers")
+                .and_then(Value::as_object)?
+                .iter()
+                .filter_map(|(q, a)| a.as_str().map(|a| format!("{q}: {a}")))
+                .collect();
+            (!parts.is_empty()).then(|| parts.join("\n"))
+        }
+        _ => None,
     }
+}
+
+/// The trait-level answer, which cannot see the fold: it can only ever
+/// *deny*, carrying the human's reply as the message (the model reads it
+/// either way). Nothing from `value` but the reply text reaches the wire, so
+/// this path can never allow a tool or change a permission rule. An allow
+/// with an `answers` map goes through [`answer_open`], which checks the fold.
+pub fn answer_message(request_id: &str, value: &Value) -> Value {
+    let message = match reply_text(value) {
+        Some(reply) => format!("The user answered: {}", capped(&reply)),
+        None => "pacer could not answer this request".into(),
+    };
+    deny(&Value::from(request_id), None, &message)
+}
+
+/// The answer to an open `AskUserQuestion` in the fold `st`, rebuilt from
+/// scratch (F1):
+/// - a string answers every question with that text;
+/// - `{"answers": {question: text}}` keeps only string answers to questions
+///   the CLI asked;
+/// - `{"deny": text}` declines with that message.
+///
+/// The result is either `allow` with only `updatedInput{questions, answers}`
+/// (the questions come from the fold, not the caller) or `deny` with a
+/// message. A request id that is not an open AskUserQuestion is refused.
+pub fn answer_open(
+    st: &DriverState,
+    request_id: &str,
+    value: &Value,
+) -> Result<Value, AdapterError> {
+    let fold: Fold = serde_json::from_value(st.0.clone()).unwrap_or_default();
+    let questions = match (fold.open.get(request_id), fold.questions.get(request_id)) {
+        (Some(kind), Some(q)) if kind == "question" => q.clone(),
+        _ => {
+            return Err(AdapterError::Protocol(format!(
+                "{request_id} is not an open AskUserQuestion"
+            )));
+        }
+    };
+    let id = Value::from(request_id);
+    let asked = texts(&questions);
+    let answers: Map<String, Value> = match value {
+        Value::String(reply) => asked
+            .iter()
+            .map(|q| (q.clone(), Value::from(capped(reply))))
+            .collect(),
+        Value::Object(o) if o.get("deny").is_some_and(Value::is_string) => {
+            let why = o.get("deny").and_then(Value::as_str).unwrap_or_default();
+            return Ok(deny(&id, None, &capped(why)));
+        }
+        Value::Object(o) => o
+            .get("answers")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter(|(q, _)| asked.contains(q))
+            .filter_map(|(q, a)| a.as_str().map(|a| (q.clone(), Value::from(capped(a)))))
+            .collect(),
+        _ => Map::new(),
+    };
+    if answers.is_empty() {
+        return Err(AdapterError::Protocol(
+            "the answer names none of the questions asked".into(),
+        ));
+    }
+    Ok(response(&id, allow_answers(questions, answers)))
 }

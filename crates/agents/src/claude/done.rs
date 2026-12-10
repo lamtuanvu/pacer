@@ -1,6 +1,6 @@
 //! The Claude done rule (R3-B2).
 //!
-//! `result` with no open request -> close stdin (stdout is still read to the
+//! `result` (which resolves every open request) -> close stdin (stdout is still read to the
 //! end) -> wait for the process to exit within a grace of min(remaining
 //! deadline, 10 min, the CLI's own background-wait ceiling). A `result` in
 //! that window replaces the outcome and the report. If the grace ends first:
@@ -47,7 +47,6 @@ pub enum DoneStep {
 #[derive(Debug, Clone)]
 pub struct DoneRule {
     grace: Duration,
-    open: usize,
     outcome: Option<Outcome>,
     usage: (BTreeMap<String, u64>, Option<f64>),
     closed_at: Option<Instant>,
@@ -59,7 +58,6 @@ impl DoneRule {
     pub fn new(grace: Duration) -> Self {
         Self {
             grace,
-            open: 0,
             outcome: None,
             usage: (BTreeMap::new(), None),
             closed_at: None,
@@ -75,8 +73,6 @@ impl DoneRule {
 
     pub fn on_event(&mut self, ev: &AgentEvent, now: Instant) -> DoneStep {
         match ev {
-            AgentEvent::Request { .. } => self.open += 1,
-            AgentEvent::RequestResolved { .. } => self.open = self.open.saturating_sub(1),
             AgentEvent::Usage { tokens, cost, .. } => self.usage = (tokens.clone(), *cost),
             AgentEvent::TurnEnded { status, final_text } => {
                 let (tokens, cost) = std::mem::take(&mut self.usage);
@@ -88,7 +84,10 @@ impl DoneRule {
                     cost,
                     warning: None,
                 });
-                if self.closed_at.is_none() && self.open == 0 {
+                // `result` resolves every request still open (the fold
+                // does so before the turn end), so the turn end alone
+                // decides: no request count can hold stdin open.
+                if self.closed_at.is_none() {
                     self.closed_at = Some(now);
                     return DoneStep::CloseStdin;
                 }

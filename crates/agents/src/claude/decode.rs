@@ -10,7 +10,7 @@ use pacer_exec::driver::{
     TurnStatus,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// The fallback report text kept per turn (the `result` carries the whole
@@ -18,6 +18,9 @@ use std::collections::BTreeMap;
 const TEXT_MAX: usize = 64 * 1024;
 /// Outbound control requests remembered while unanswered.
 const OUT_MAX: usize = 64;
+/// The serialized `questions` kept per open question; past it only the
+/// question texts are kept.
+const QUESTIONS_MAX: usize = 16 * 1024;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Fold {
@@ -38,6 +41,10 @@ pub struct Fold {
     /// The CLI's own requests awaiting an answer: request id -> kind.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub open: BTreeMap<String, String>,
+    /// The `questions` of each open AskUserQuestion, capped at
+    /// [`QUESTIONS_MAX`] bytes; answers are rebuilt from these.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub questions: BTreeMap<String, Value>,
     /// Pacer's control requests awaiting the CLI's response: id -> subtype.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub out: BTreeMap<String, String>,
@@ -129,6 +136,7 @@ fn decode_in(msg: &Value, fold: &mut Fold) -> Vec<AgentEvent> {
             let Some(id) = msg.get("response").and_then(|r| r.get("request_id")) else {
                 return vec![];
             };
+            fold.questions.remove(&id_key(id));
             match fold.open.remove(&id_key(id)) {
                 Some(_) => vec![AgentEvent::RequestResolved {
                     id: RequestId(id.clone()),
@@ -159,6 +167,7 @@ fn decode_out(msg: &Value, fold: &mut Fold) -> Vec<AgentEvent> {
             let Some(id) = msg.get("request_id") else {
                 return vec![];
             };
+            fold.questions.remove(&id_key(id));
             match fold.open.remove(&id_key(id)) {
                 Some(_) => vec![AgentEvent::RequestResolved {
                     id: RequestId(id.clone()),
@@ -326,12 +335,36 @@ fn request(msg: &Value, fold: &mut Fold) -> Vec<AgentEvent> {
         RequestKind::Question => "question",
         RequestKind::Permission => "permission",
     };
+    if kind == RequestKind::Question {
+        fold.questions.insert(
+            id_key(&id),
+            kept_questions(req.get("input").unwrap_or(&Value::Null)),
+        );
+    }
     fold.open.insert(id_key(&id), tag.into());
     vec![AgentEvent::Request {
         id: RequestId(id),
         kind,
         summary,
     }]
+}
+
+/// The questions as asked, or only their texts when they are too large.
+fn kept_questions(input: &Value) -> Value {
+    let questions = input.get("questions").cloned().unwrap_or_else(|| json!([]));
+    if questions.to_string().len() <= QUESTIONS_MAX {
+        return questions;
+    }
+    Value::Array(
+        questions
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|q| q.get("question").and_then(Value::as_str))
+            .take(16)
+            .map(|q| json!({"question": q.chars().take(2_000).collect::<String>()}))
+            .collect(),
+    )
 }
 
 fn control_response(msg: &Value, fold: &mut Fold) {
@@ -357,6 +390,7 @@ fn count(v: &Value, key: &str) -> Option<u64> {
 /// the turn that asked has ended.
 fn result(msg: &Value, fold: &mut Fold) -> Vec<AgentEvent> {
     let mut events = Vec::new();
+    fold.questions.clear();
     for (id, _) in std::mem::take(&mut fold.open) {
         events.push(AgentEvent::RequestResolved {
             id: RequestId(Value::String(id)),
@@ -396,12 +430,17 @@ fn result(msg: &Value, fold: &mut Fold) -> Vec<AgentEvent> {
             },
         });
     }
-    let text = str_of(msg, "result")
-        .filter(|t| !t.is_empty())
-        .map(str::to_string)
-        .or_else(|| (!fold.text.is_empty()).then(|| fold.text.clone()));
     let is_error = msg.get("is_error").and_then(Value::as_bool) == Some(true);
     let subtype = str_of(msg, "subtype").unwrap_or("");
+    let errored = is_error || (!subtype.is_empty() && subtype != "success");
+    let own = (!fold.text.is_empty()).then(|| fold.text.clone());
+    let result_text = str_of(msg, "result")
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
+    // An error result's text is the failure detail, never the report: the
+    // report is the turn's own text, as in TypeScript.
+    let detail = result_text.clone().or_else(|| own.clone());
+    let text = if errored { own } else { result_text.or(own) };
     let stop = str_of(msg, "stop_reason").unwrap_or("");
     let status = if fold.interrupted && (is_error || subtype != "success") {
         TurnStatus::Interrupted
@@ -409,7 +448,7 @@ fn result(msg: &Value, fold: &mut Fold) -> Vec<AgentEvent> {
         TurnStatus::Refused
     } else if stop == "max_tokens" {
         TurnStatus::MaxTokens
-    } else if is_error || (!subtype.is_empty() && subtype != "success") {
+    } else if errored {
         let category = match subtype {
             "error_max_turns" => "max_turns",
             "error_max_budget_usd" => "max_budget",
@@ -418,7 +457,7 @@ fn result(msg: &Value, fold: &mut Fold) -> Vec<AgentEvent> {
         };
         TurnStatus::Failed {
             category: category.into(),
-            text: text.clone().unwrap_or_default(),
+            text: detail.unwrap_or_default(),
         }
     } else {
         TurnStatus::Completed
