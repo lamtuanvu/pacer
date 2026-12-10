@@ -378,7 +378,7 @@ test("Rust previews and explains ladder dispatch like TypeScript", async () => {
 const front = process.env.PACER_TEST_NATIVE_FRONT_DOOR;
 const core = JSON.stringify([process.execPath, join(root, "src/cli.ts")]);
 const OPS = "dispatch.preview,dispatch.explain";
-type Step = { op: string; params: unknown; native: boolean; timing?: boolean };
+type Step = { op: string; params: unknown; native: boolean };
 
 /**
  * Previews read the usage readings Core has cached, which its background refresh fills at a moment of its
@@ -526,12 +526,6 @@ async function compare(transport: "stdio" | "http" | "mcp", s: Seed, list: Step[
   }
   const [native, forwarded] = await Promise.all(twins.map((dir, i) => ({ stdio, http, mcp })[transport](dir, steps, i === 1, join(dir, cwd))));
   steps.forEach((step, i) => {
-    if (step.timing) {
-      // Forwarded in both twins: the TypeScript Core answers from its own status cache, which
-      // fills at its own pace, so only the answer's kind is compared, never its content.
-      for (const reply of [native!.replies[i]!, forwarded!.replies[i]!]) expect(`${step.op}: ${reply.slice(0, 120)}`).toMatch(/"result"/);
-      return;
-    }
     const want = r23 && step.native ? forwarded!.replies[i]!.replaceAll("host devbox unreachable", "remote hosts not available")
       .replaceAll('{"code":"enforcement_uncertified","outcome":"fail","subject":"codex@devbox","facts":{},"text":"Its native delegation control is not verified."}',
         '{"code":"ineligible","outcome":"fail","subject":"codex@devbox","facts":{},"text":"remote hosts not available"}') : forwarded!.replies[i]!;
@@ -547,7 +541,12 @@ async function compare(transport: "stdio" | "http" | "mcp", s: Seed, list: Step[
 const P = "dispatch.preview", E = "dispatch.explain";
 // Core's background certification check may cache the planner binary's version at any time, so
 // explanations follow a preview, which checks every version first.
+// The forwarded explain comes first, right after WARM: TypeScript keeps a per-process cache of
+// checked CLI versions (src/dispatch/enforcement.ts, checkedVersions) that only TypeScript previews
+// fill, and a forwarded explain reads it. After native previews the native twin's TypeScript Core
+// has not cached a version, so it would select a runner the forced-forward twin refuses as uncertified.
 const FRONT: Step[] = [
+  { op: E, params: goal({ via: "dispatch" }), native: false },
   { op: P, params: goal({ kind: "debug" }), native: true },
   { op: P, params: goal({ delegationEnforcement: "cooperative" }), native: true },
   { op: P, params: { repo: KEY, goal: "g", kind: "docs" }, native: true },
@@ -557,7 +556,6 @@ const FRONT: Step[] = [
   { op: E, params: explain({ executor: "codex", delegationEnforcement: "cooperative" }), native: true },
   { op: E, params: explain({ strategyDraft: { from: "default", set: { dispatch: { onNoMatch: "fail" } } } }), native: true },
   { op: E, params: explain({ kind: "nope" }), native: true },
-  { op: E, params: goal({ via: "dispatch" }), native: false, timing: true },
   { op: P, params: { repo: "app", goal: "g" }, native: false },
   { op: P, params: { repo: APP, goal: "" }, native: false },
 ];
@@ -565,8 +563,8 @@ const FRONT: Step[] = [
 for (const transport of ["stdio", "http"] as const) {
   test.skipIf(!front)(`${transport}: previews and explains ladder dispatch natively`, async () => {
     const replies = await compare(transport, { strategy: LADDER, registered: true, setup: running("codex") }, FRONT);
-    expect(replies[0]).toContain("Codex tool-result observation is not implemented");
-    expect(replies[2]).toContain('"task":{"kind":"docs"');
+    expect(replies[1]).toContain("Codex tool-result observation is not implemented");
+    expect(replies[3]).toContain('"task":{"kind":"docs"');
   }, 180_000);
 
   test.skipIf(!front)(`${transport}: a failing --version, a project policy and learned fit`, async () => {
