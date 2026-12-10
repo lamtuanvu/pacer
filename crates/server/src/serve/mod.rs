@@ -7,6 +7,7 @@ pub mod app_pages;
 mod app_pages_tests;
 pub mod attachment_routes;
 pub mod auth;
+pub mod capture_routes;
 pub mod core_child;
 pub mod deprecation;
 pub mod discovery;
@@ -267,6 +268,16 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             eprintln!("native http.attachments");
         }
         return attachment_routes::handle(req, &ctx).await;
+    }
+    // Desktop capture images are answered here too; a task or scoped grant never reaches them.
+    if capture_routes::is_capture_path(req.uri().path()) {
+        if auth == auth::AuthKind::Task || state.scoped_work {
+            return native_error(CoreError::new(
+                Code::NotAllowed,
+                "desktop capture is not available to a scoped grant",
+            ));
+        }
+        return capture_routes::handle(req, &ctx).await;
     }
     // The core remains authoritative for task grants and scoped work sessions.
     if !state.scoped_work
@@ -1055,15 +1066,13 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
 /// its requests keep the forwarding hop, so answering "not found" here would
 /// break them: operations the registry does not answer (not native, or named in
 /// PACER_FORWARD_OPS), the assistant stream, run artifacts
-/// (src/serve/artifact-routes.ts), desktop capture images
-/// (src/serve/desktop-capture.ts) and canvas layout reports
+/// (src/serve/artifact-routes.ts) and canvas layout reports
 /// (src/serve/canvas-report.ts). A prefix is enough: Core answers a path that
 /// matches none of its routes with the same `unknown_op` 404.
 fn still_core_route(path: &str) -> bool {
     is_assistant_stream(path)
         || path.starts_with("/v3/ops/")
         || path.starts_with("/v3/runs/")
-        || path.starts_with("/v3/desktop/capture/")
         || path.starts_with("/v3/canvas/report/")
 }
 /// `/v2/assistant/turns/<id>/stream` (and its /v3 spelling) reaches Core until

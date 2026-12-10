@@ -3,7 +3,7 @@
 //!
 //! Rust owns the published params, the client registry file `state/clients.json` and the
 //! in-memory control broker (`client_control`). Nothing is forwarded to the TypeScript core.
-//! `client.register capture:true` answers `unavailable` until the canvas area adds capture.
+//! `client.register capture:true` also enrols a desktop capture worker (`capture_ops`).
 #![allow(clippy::result_large_err)]
 use crate::client_control::{knows_request, knows_worker, normalize_action, with_broker};
 use pacer_foundation::{
@@ -55,8 +55,13 @@ const DISCRIMINATOR: &str = "action.type: Invalid discriminator value. Expected 
 /// its single thread for the same guarantee.
 static REGISTRY: Mutex<()> = Mutex::new(());
 
-fn unavailable(what: &str) -> CoreError {
-    CoreError::new(Code::Unavailable, what)
+/// Whether a live client of `kind` is registered as `client_id`.
+pub(crate) fn client_connected(ctx: &Ctx, client_id: &str, kind: &str) -> bool {
+    read_entries(ctx).into_iter().any(|entry| {
+        ctx.now - number(&entry, "heartbeatAt") <= LAPSE_S
+            && entry.get("client_id").and_then(Value::as_str) == Some(client_id)
+            && entry.get("kind").and_then(Value::as_str) == Some(kind)
+    })
 }
 
 pub fn is_client_op(op: &str) -> bool {
@@ -64,7 +69,7 @@ pub fn is_client_op(op: &str) -> bool {
 }
 
 /// Callers holding a work grant, enforcement token or assistant grant may not use `client.*`.
-fn scoped_caller(ctx: &Ctx) -> bool {
+pub(crate) fn scoped_caller(ctx: &Ctx) -> bool {
     [
         "PACER_WORK_GRANT",
         "PACER_ENFORCEMENT_TOKEN",
@@ -142,11 +147,16 @@ pub fn call(ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError> {
     let text = |key: &str| p.get(key).and_then(Value::as_str).unwrap_or_default();
     match op {
         "client.register" => {
+            let mut registration = register(ctx, &p)?;
             if p.get("capture") == Some(&Value::Bool(true)) {
-                return Err(unavailable("desktop capture is not available yet")
-                    .hint("The canvas area adds capture; register without capture."));
+                let id = registration["client_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                registration["capture_worker"] =
+                    Value::String(crate::capture_ops::enrol(ctx, &id)?);
             }
-            register(ctx, &p)
+            Ok(registration)
         }
         "client.heartbeat" => heartbeat(ctx, &p),
         "client.list" => Ok(Value::Array(
@@ -760,11 +770,8 @@ mod tests {
     }
 
     #[test]
-    fn scoped_callers_are_refused_and_capture_is_unavailable() {
+    fn scoped_callers_are_refused() {
         let (_dir, mut ctx) = ctx(10.0);
-        let capture = json!({"kind": "desktop", "version": "1", "capture": true});
-        let error = run(&ctx, "client.register", capture).unwrap_err();
-        assert_eq!(error.code, Code::Unavailable);
         ctx.env.insert("PACER_WORK_GRANT".into(), "pwg_x".into());
         let error = run(&ctx, "client.control.targets", json!({})).unwrap_err();
         assert_eq!(error.code, Code::NotAllowed);

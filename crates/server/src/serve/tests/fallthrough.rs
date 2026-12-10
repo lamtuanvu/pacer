@@ -149,6 +149,23 @@ async fn other_bearer_paths_answer_natively() {
     drop(dir);
 }
 
+/// The desktop capture image route is native (S4.14): with Core down it still answers, and a
+/// request that does not exist is `not_found`, never a proxied 502.
+#[tokio::test]
+async fn desktop_capture_images_are_answered_without_core() {
+    let (port, server, core, dir) = front_door_without_core().await;
+    let path = "/v3/desktop/capture/00000000-0000-4000-8000-000000000000/image";
+    let response = request(port, "GET", path, BEARER).await;
+    assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+    assert!(
+        response.contains("Desktop capture expired or does not exist"),
+        "{response}"
+    );
+    core.shutdown().await;
+    server.abort();
+    drop(dir);
+}
+
 #[tokio::test]
 async fn v2_and_deferred_patterns_still_reach_core() {
     let (port, server, core, dir) = front_door_without_core().await;
@@ -164,11 +181,6 @@ async fn v2_and_deferred_patterns_still_reach_core() {
         (
             "GET",
             "/v3/runs/run_aaaaaaaaaa/artifacts/art_aaaaaaaaaa",
-            BEARER,
-        ),
-        (
-            "GET",
-            "/v3/desktop/capture/00000000-0000-4000-8000-000000000000/image",
             BEARER,
         ),
         (

@@ -17,6 +17,7 @@ ryu-js = "1"
 pacer-foundation = { path = "../foundation" }
 pacer-js-json = { path = "../js-json" }
 pacer-store = { path = "../store" }
+pacer-desktop-capture = { path = "../desktop-capture" }
 ring = "0.17"
 sha2 = "0.10"
 hex = "0.4"
