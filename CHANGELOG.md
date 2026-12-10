@@ -17,6 +17,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - Plugins: a capability-tree write refuses a file nobody may write (mode 0444) instead of replacing it, reports a full or read-only disk as such, and keeps its own error when cleanup also fails. The host refuses an absolute source path before it grants a tree for it.
 - Design plugin: `system-init` import keeps a tokens file's size group; a colour the checks can't evaluate is reported on boards with no design system too; restoring a skill file the person deleted says so.
 - Design canvas: the Findings badge counts the same rows as the panel; a board header keeps its build pill next to a findings pill; the live preview shows a focus ring, also when focus moves between the two compare frames; compare scrolls from the left on a phone; the verify address scrolls instead of breaking; the "Not saved" note scrolls into view after each failed write; Escape on a picked difference no longer also closes the Build sheet.
+- Design canvas on a phone: the extra room for a section label above the first row is kept only when that row starts a section. A malformed run seed note is reported in the activity log when it is removed, and the check scheduler forgets projects nobody has opened for a while.
 - Design canvas: an unreadable `canvas.json` no longer claims a last good version that doesn't exist, and says checks can't run and the file needs fixing.
 
 

@@ -8,6 +8,7 @@ import { CanvasPage } from "../app/src/screens/canvas/CanvasPage";
 import { Rail } from "../app/src/shell/Rail";
 import { pageOwnsTitle, resolveRoute, type Route } from "../app/src/router";
 import { generateTokensCss, readTokens } from "../app/tokens-gen";
+import { SECTION_LABEL_ROOM } from "../app/src/screens/canvas/canvas-layout";
 import { PAN_STEP } from "../app/src/screens/runs/live-board-view";
 import type { ApiEvent } from "../src/api/protocol";
 import { domText, installDom, mount, tick, until, unmount, type TestDom } from "./app-setup-health-dom";
@@ -66,8 +67,9 @@ afterEach(async () => {
   for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete g[key]; else g[key] = value; }
 });
 
-async function open(handlers: Record<string, Handler>, props: { projectId?: string; board?: string } = { projectId: PROJECT_ID }, state = stateWith()) {
+async function open(handlers: Record<string, Handler>, props: { projectId?: string; board?: string } = { projectId: PROJECT_ID }, state = stateWith(), narrow = false) {
   dom = installDom();
+  if (narrow) (globalThis as unknown as { window: Record<string, unknown> }).window.matchMedia = (q: string) => ({ matches: /<=|max-width/.test(q), addEventListener() {}, removeEventListener() {} });
   const fake = fakeClient({ "canvas.project.list": () => ({ projects: [] }), "canvas.board.revisions": () => ({ revisions: [] }), ...handlers });
   const render = (s: StoreState) => <TaskContext.Provider value={{ state: s, api: fake.client as never }}><CanvasPage projectId={props.projectId} board={props.board} query={query} /></TaskContext.Provider>;
   await mount(dom, render(state));
@@ -331,6 +333,20 @@ test("section labels use the index's titles and count the incoming boards with t
   const label = must(all(container).find(n => /cv-section__label/.test(attr(n, "class") ?? "")), "section label");
   expect(text(label)).toBe("Sign in · 2 boards");
   expect(domText(container as never)).toContain("design/signup");
+});
+
+test("on a phone the top row gets section-label room only when it starts a section", async () => {
+  const fitted = async (sections: { top?: string; second?: string }) => {
+    const boards = [boardState("a", { title: "A", y: 0, ...(sections.top ? { section: sections.top } : {}) }), boardState("b", { title: "B", y: 1000, ...(sections.second ? { section: sections.second } : {}) })];
+    const { container } = await open({ "canvas.project.get": () => projectState({ boards, sections: [{ id: "s1", title: "One" }] }) }, { projectId: PROJECT_ID }, stateWith(), true);
+    const cam = Number(/, ([-\d.]+)px\)/.exec(String(world(container).style?.transform))?.[1]);
+    await unmount(dom!); dom!.restore(); dom = null;
+    return cam;
+  };
+  const none = await fitted({}), onSecond = await fitted({ second: "s1" }), onFirst = await fitted({ top: "s1" });
+  // The camera's vertical offset is the label room plus the fit's padding: a section on row 2 adds none, one on row 1 adds SECTION_LABEL_ROOM.
+  expect(Math.abs(onSecond - none)).toBeLessThan(1);
+  expect(Math.round(onFirst - none)).toBe(SECTION_LABEL_ROOM);
 });
 
 test("a drag that starts on a board pans after 4 px; a click without movement selects it", async () => {

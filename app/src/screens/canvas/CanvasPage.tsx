@@ -280,7 +280,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   // A row that starts a section carries the section label above its header: on a phone it gets more room.
   const sectionTops = useMemo(() => new Set(sectionAnchors(laidBase, sections).map(a => a.y)), [laidBase, sections]);
   const startsSection = (b: { y: number }) => sectionTops.has(b.y);
-  const labelRoom = narrow ? LABEL_ROOM_PHONE + (sectionTops.size ? SECTION_LABEL_ROOM : 0) : LABEL_ROOM;
+  const labelRoom = narrow ? LABEL_ROOM_PHONE + (laidBase.length && sectionTops.has(Math.min(...laidBase.map(b => b.y))) ? SECTION_LABEL_ROOM : 0) : LABEL_ROOM;
   const fit = (s: { width: number; height: number }): BoardView => {
     const room = { w: s.width, h: s.height - labelRoom }, base = [...laidBase, ...slotsFor(laidBase)];
     if (!narrow) { const c = fitToBoards(base, room); return { x: c.x, y: c.y + labelRoom, k: c.zoom }; }
