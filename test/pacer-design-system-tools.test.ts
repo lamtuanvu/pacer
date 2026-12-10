@@ -327,6 +327,19 @@ test("the recorded source is the repository-relative folder: never a file, never
   expect(JSON.stringify(indexOf(folder))).not.toContain(repo);
 });
 
+test("C5: import keeps the component sizes of a system pacer wrote, in tokens.json and tokens.css", async () => {
+  const { ctx, repo } = world();
+  pacerDs(repo);
+  const first = await open(ctx, join(repo, "a"));
+  expect((await tool(ctx, "system-init", { project: first, mode: "extract", from: "ds" })).isError).toBe(false);
+  const second = join(repo, "b");
+  const id = await open(ctx, second);
+  const done = await tool(ctx, "system-init", { project: id, mode: "import", from: "a/system/tokens.json" });
+  expect(done.isError, done.text).toBe(false);
+  expect(JSON.parse(readFileSync(join(second, "system", "tokens.json"), "utf8")).size["control-compact"].$value).toBe("28px");
+  expect(readFileSync(join(second, "system", "tokens.css"), "utf8")).toContain("--size-control-compact: 28px;");
+});
+
 test("what extract writes, system-read accepts: odd names are left out and said, not written", async () => {
   const { ctx, repo } = world();
   put(join(repo, "styles"), { "t.css": ":root { --_x: #111111; --ok: #222222; --font-_odd: 'X', serif; --shadow-s: 0 0 1px red; --bad: \"unbalanced; --fetch: url(a.png); }" });
