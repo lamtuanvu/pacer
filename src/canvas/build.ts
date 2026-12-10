@@ -16,8 +16,9 @@ import { listKinds } from "./kinds";
 import { projectState } from "./scan";
 import type { ProjectRow } from "./store";
 import { PLUGIN_ID } from "../plugins/tools-protocol";
-const projectIdRe = /^cnv_[a-z2-7]{10}$/, BOARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/, TOOL_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 import { BASE_VIEW, gitToplevel } from "./views";
+
+const projectIdRe = /^cnv_[a-z2-7]{10}$/, BOARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/, TOOL_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 
 /** The workflow a build starts when none is named. It is a workflow of the pacer-dev plugin. */
 export const DEFAULT_BUILD_WORKFLOW = "pacer-dev/feature";
