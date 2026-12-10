@@ -7,7 +7,7 @@ import { helloBody, toApiError } from "../src/api/protocol";
 import { BLOCKED_OPS } from "../scripts/live/proxy";
 import { shutdownPlugins } from "../src/plugins";
 import { fakeCtx, tmpDir } from "./helpers";
-const protocolDoc = (major: 2 | 3 = 3): string => readFileSync(join(import.meta.dir, "..", "docs", major === 3 ? "protocol.md" : "protocol-v2.md"), "utf8");
+const protocolDoc = (): string => readFileSync(join(import.meta.dir, "..", "docs", "protocol.md"), "utf8");
 
 const contexts: ReturnType<typeof fakeCtx>[] = [];
 afterEach(async () => {

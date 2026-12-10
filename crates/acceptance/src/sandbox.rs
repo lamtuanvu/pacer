@@ -530,6 +530,18 @@ impl Sandbox {
         http::send(method, path, service.port, &service.token, None)
     }
 
+    /// Any authenticated request with extra headers and a binary body.
+    pub fn http_request(
+        &self,
+        service: &Service,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> HttpReply {
+        http::send_with((method, path, service.port, &service.token), headers, body)
+    }
+
     /// Opens `/v3/events`, optionally resuming after `since`.
     pub fn events(&self, service: &Service, since: Option<&str>) -> SseReader {
         let path = match since {

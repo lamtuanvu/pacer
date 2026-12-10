@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { handleV2 } from '../src/api/http';
+import { handleV3 } from '../src/api/http';
 import { listTasksWhere } from '../src/tasks/store';
 import { policyGateFixture } from './fixtures/policy-host';
 import { ReadOwner } from '../src/plugins/read-owner';
@@ -16,14 +16,14 @@ function request(repo: string, signal?: AbortSignal) {
 
 test('HTTP request abort during an actual policy wait prevents admission and a fresh request can succeed', async () => {
   const f = policyGateFixture({ verdict: 'allow' }, 150), controller = new AbortController();
-  const pending = handleV2(request(f.repo, controller.signal), { getCtx: () => f.ctx, opDeps: { spawnRunner: f.spawn } });
+  const pending = handleV3(request(f.repo, controller.signal), { getCtx: () => f.ctx, opDeps: { spawnRunner: f.spawn } });
   await entered(f); controller.abort();
   const response = await pending;
   expect(response.status).not.toBe(200);
   await Bun.sleep(180);
   expect(listTasksWhere(f.ctx)).toHaveLength(0);
   expect(f.launches()).toBe(0);
-  const fresh = await handleV2(request(f.repo), { getCtx: () => f.ctx, opDeps: { spawnRunner: f.spawn } });
+  const fresh = await handleV3(request(f.repo), { getCtx: () => f.ctx, opDeps: { spawnRunner: f.spawn } });
   expect(fresh.status).toBe(200);
   expect(listTasksWhere(f.ctx)).toHaveLength(1);
   expect(f.launches()).toBe(1);
@@ -32,7 +32,7 @@ test('HTTP request abort during an actual policy wait prevents admission and a f
 test('HTTP lifetime composition preserves an upstream trusted abort instead of replacing it', async () => {
   const f = policyGateFixture({ verdict: 'allow' }, 150), parent = new AbortController();
   // Abort composition is independent of startup speed; deadlines are tested below.
-  const pending = handleV2(request(f.repo), { getCtx: () => ({ ...f.ctx, operation: { signal: parent.signal } }), opDeps: { spawnRunner: f.spawn } });
+  const pending = handleV3(request(f.repo), { getCtx: () => ({ ...f.ctx, operation: { signal: parent.signal } }), opDeps: { spawnRunner: f.spawn } });
   await entered(f); parent.abort();
   const response = await pending;
   expect(response.status).not.toBe(200);
@@ -102,7 +102,7 @@ test('HTTP preserves the trusted outer deadline even when plugin failure mode is
   f.config.plugins.policy.mode = 'open';
   writeFileSync(join(f.ctx.pacerHome, 'strategy.yaml'), JSON.stringify(f.config));
   const deadline = Date.now() + 100;
-  const response = await handleV2(request(f.repo), { getCtx: () => ({ ...f.ctx, operation: { signal: controller.signal, deadline } }), opDeps: { spawnRunner: f.spawn } });
+  const response = await handleV3(request(f.repo), { getCtx: () => ({ ...f.ctx, operation: { signal: controller.signal, deadline } }), opDeps: { spawnRunner: f.spawn } });
   expect(response.status).not.toBe(200);
   expect(listTasksWhere(f.ctx)).toHaveLength(0);
   expect(f.launches()).toBe(0);

@@ -1,11 +1,10 @@
-import { callV2Op, v2Hello } from "./v2-compat";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Status } from "../engine/status";
 import { DEFAULT_PORT } from "../serve/constants";
 import type { LinkSnapshot } from "../link/envelope";
 import type { Ctx } from "../types";
-import { eventsSince, liveSnapshot, liveV2Snapshot } from "./events";
+import { eventsSince, liveSnapshot } from "./events";
 import { callOp, type OpDeps } from "./ops";
 import { helloBody, toApiError, type ApiEvent } from "./protocol";
 import { ApiError, type ApiClient, type Hello } from "./client-types";
@@ -16,7 +15,7 @@ export { ApiError, type ApiClient, type ApiErrorCode, type Hello } from "./clien
 export { HttpClient } from "./http-client";
 export { StdioClient } from "./stdio-client";
 
-export async function connectClient(ctx: Ctx, o: { timeoutMs?: number; opDeps?: OpDeps; protocol?: 2 | 3; allowFallback?: boolean; op?: string } = {}): Promise<ApiClient> {
+export async function connectClient(ctx: Ctx, o: { timeoutMs?: number; opDeps?: OpDeps; protocol?: 3; allowFallback?: boolean; op?: string } = {}): Promise<ApiClient> {
   if(ctx.env.PACER_WORK_GRANT){
     return new HttpClient(`http://127.0.0.1:${ctx.env.PACER_PORT??DEFAULT_PORT}`,ctx.env.PACER_WORK_GRANT,{protocol:3});
   }
@@ -28,7 +27,7 @@ export async function connectClient(ctx: Ctx, o: { timeoutMs?: number; opDeps?: 
   // Any other op still requires a work grant and never uses the operator token.
   // The service accepts pet_ only for dispatch.enforcement.denied.
   if (o.op && enforcementParticipantRead(ctx, o.op)) {
-    return new InProcessClient(() => ctx, { opDeps: o.opDeps, protocol: o.protocol ?? 3 });
+    return new InProcessClient(() => ctx, { opDeps: o.opDeps });
   }
   // Orchestrator without a grant must not use the operator token (M1).
   if(ctx.env.PACER_ROLE==="orchestrator") {
@@ -37,7 +36,7 @@ export async function connectClient(ctx: Ctx, o: { timeoutMs?: number; opDeps?: 
   if(ctx.env.PACER_ROLE==="executor") throw new ApiError("not_allowed","Executor client requires a scoped work grant");
   const fallback = () => {
     if (o.allowFallback === false) throw new ApiError("not_allowed", "The selected service is unavailable", "Start pacer serve on the selected PACER_PORT; local fallback is disabled.");
-    return new InProcessClient(() => ctx, { opDeps: o.opDeps, protocol: o.protocol });
+    return new InProcessClient(() => ctx, { opDeps: o.opDeps });
   };
   if (ctx.env.PACER_API === "inprocess") return fallback();
   try {
@@ -50,7 +49,7 @@ export async function connectClient(ctx: Ctx, o: { timeoutMs?: number; opDeps?: 
       const response = await fetch(`${base}/health`, { signal: controller.signal });
       await response.body?.cancel();
       if (response.status === 200 && response.headers.get("x-pacer") === "1") {
-        return new HttpClient(base, token, { protocol: o.protocol, ...(o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}) });
+        return new HttpClient(base, token, { protocol: 3, ...(o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}) });
       }
     } finally { clearTimeout(timer); }
   } catch { /* A missing token or unavailable daemon uses the local core. */ }
@@ -63,23 +62,23 @@ export class InProcessClient implements ApiClient {
 
   constructor(
     private readonly getCtx: () => Ctx,
-    private readonly o: { opDeps?: OpDeps; pollMs?: number; protocol?: 2 | 3; status?: (c: Ctx) => Promise<Status> } = {},
+    private readonly o: { opDeps?: OpDeps; pollMs?: number; protocol?: 3; status?: (c: Ctx) => Promise<Status> } = {},
   ) {}
 
   private liveCtx(): Ctx { return { ...this.getCtx(), now: Date.now() / 1000 }; }
 
-  async hello(): Promise<Hello> { return this.o.protocol === 3 ? helloBody() : v2Hello(); }
+  async hello(): Promise<Hello> { return helloBody(); }
 
   snapshot(): Promise<{ protocol: string; seq: number; snapshot: LinkSnapshot }> {
-    return (this.o.protocol === 3 ? liveSnapshot : liveV2Snapshot)(this.liveCtx(), { status: this.o.status }) as unknown as ReturnType<ApiClient["snapshot"]>;
+    return liveSnapshot(this.liveCtx(), { status: this.o.status }) as unknown as ReturnType<ApiClient["snapshot"]>;
   }
 
   async call<T = unknown>(op: string, params?: unknown): Promise<T> {
     try {
-      if (this.o.protocol === 3 && (op === "task.takeover" || /^(client\.control\.|desktop\.|session\.|canvas\.(board\.(report|screenshot)|check\.run)$)/.test(op) || PLUGIN_CALL_OPS.includes(op))) {
+      if ((op === "task.takeover" || /^(client\.control\.|desktop\.|session\.|canvas\.(board\.(report|screenshot)|check\.run)$)/.test(op) || PLUGIN_CALL_OPS.includes(op))) {
         throw new ApiError("not_allowed", "This operation requires a running service", "Start pacer serve; use an explicit PACER_PORT to select its authenticated connection.");
       }
-      return await (this.o.protocol === 3 ? callOp : callV2Op)(this.liveCtx(), op, params, this.o.opDeps) as T;
+      return await callOp(this.liveCtx(), op, params, this.o.opDeps) as T;
     }
     catch (e) {
       if (e instanceof ApiError) throw e;
@@ -91,7 +90,7 @@ export class InProcessClient implements ApiClient {
   subscribe(since: number, onEvent: (e: ApiEvent) => void): () => void {
     let last = since;
     const timer = setInterval(() => {
-      const batch = eventsSince(this.liveCtx(), last, this.o.protocol ?? 2);
+      const batch = eventsSince(this.liveCtx(), last);
       last = batch.last;
       for (const event of batch.events) {
         if (!this.timers.has(timer)) break;

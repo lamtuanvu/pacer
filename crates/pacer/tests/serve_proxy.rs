@@ -157,14 +157,19 @@ fn forwards_http_sse_limits_and_recovers_core() {
     let server = Server { child, port, home };
     // Readiness: Core answers /v3/hello (a non-null coreBuild) once it serves.
     wait_core_ready(&server);
-    for path in ["/v2/hello", "/v3/hello"] {
-        let response = request(&server, path, &[]);
-        assert!(
-            String::from_utf8_lossy(&response.stdout).ends_with("200"),
-            "{path}: {}",
-            String::from_utf8_lossy(&response.stdout)
-        );
-    }
+    let response = request(&server, "/v3/hello", &[]);
+    assert!(
+        String::from_utf8_lossy(&response.stdout).ends_with("200"),
+        "{}",
+        String::from_utf8_lossy(&response.stdout)
+    );
+    // Protocol 2 was removed: /v2/hello is a 404.
+    let response = request(&server, "/v2/hello", &[]);
+    assert!(
+        String::from_utf8_lossy(&response.stdout).ends_with("404"),
+        "{}",
+        String::from_utf8_lossy(&response.stdout)
+    );
     let expected = Command::new(&bun).current_dir(&repo).args(["--eval", "import {helloBody} from './src/api/protocol'; console.log(JSON.stringify(helloBody()))"]).output().unwrap();
     assert!(expected.status.success());
     assert_eq!(

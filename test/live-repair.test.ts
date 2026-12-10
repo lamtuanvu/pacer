@@ -1,4 +1,6 @@
-import {expect,test} from 'bun:test';
+import {beforeAll,expect,setDefaultTimeout,test} from 'bun:test';
+import {execFileSync} from 'node:child_process';
+import {existsSync} from 'node:fs';
 import {mkdirSync,readFileSync,symlinkSync,writeFileSync,linkSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpDir} from './helpers';
@@ -8,6 +10,14 @@ import {seedUi} from '../scripts/live/seed';
 import {agentPreview} from '../src/core/setup';
 import {ownProcessIdentity} from '../src/update/desktop/process-identity';
 import {authorizeSeedRepair} from '../scripts/live/repair';
+import {frontDoorBinary} from '../scripts/lib/rust-ops';
+
+setDefaultTimeout(120000);
+// The repair preview runs through the Rust front door (`$CARGO_TARGET_DIR/debug/pacer`); build it when this checkout has none.
+beforeAll(()=>{
+ if(existsSync(frontDoorBinary(join(import.meta.dir,'..'))))return;
+ execFileSync('cargo',['build','-q','-p','pacer','--locked'],{stdio:'inherit',cwd:join(import.meta.dir,'..')});
+},600000);
 
 async function fixture() {
  const root=join(realpathSync(tmpDir()),'repair');

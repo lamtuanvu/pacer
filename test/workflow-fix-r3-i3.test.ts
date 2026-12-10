@@ -2,7 +2,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { deriveItems, type RuleInput } from "../src/attention/rules";
 import { apiTask } from "../src/api/read-model/tasks";
-import { toV2OpResult } from "../src/api/v2-compat";
 import { createTask, updateTask } from "../src/tasks/store";
 import { fakeCtx, tmpDir } from "./helpers";
 import { buildRustProbe, closeRustProbe, rustRequest } from "./read-model-rust-helpers";
@@ -58,17 +57,3 @@ test("I-3: TS and Rust prompt_wait attention items are byte-identical", async ()
   expect(rust[0]?.actions.map(a => a.op)).toEqual(["question.convert_prompt", "ui.open"]);
   expect(ts[0]?.actions[0]?.label).toBe("Convert to question");
 }, 120_000);
-
-test("I-3 / M-g: v2 task JSON strips promptWait", () => {
-  const task = {
-    id: "t-1",
-    title: "x",
-    fullTitle: "full",
-    promptWait: { text: "Y/n", at: 1 },
-    rev: 1,
-  };
-  const v2 = toV2OpResult("task.get", task) as Record<string, unknown>;
-  expect(v2.promptWait).toBeUndefined();
-  expect(v2.fullTitle).toBeUndefined();
-  expect(v2.id).toBe("t-1");
-});

@@ -1,6 +1,6 @@
 use crate::core_secrets::{self, CoreSecrets};
 use crate::native::{call_native, service_registry};
-use crate::serve::meta_routes::{CoreBuild, hello_body, hello_version};
+use crate::serve::meta_routes::{CoreBuild, NEEDS_HELLO, hello_body, hello_version};
 use crate::stdio_events::{StdioEvents, snapshot as native_snapshot};
 use crate::stdio_off;
 use crate::stdio_plugins::{self, Done, Line, Ownership, PluginLink};
@@ -134,7 +134,8 @@ async fn forward_input<
     // entries go through the stdio door's plugin link, not the sealed TS route.
     let status = crate::native::status_runtime::stdio_runtime(plugins.link.clone());
     let mut line = Vec::new();
-    let mut protocol = 2;
+    // Nothing is served until `hello` negotiates protocol 3; protocol 2 was removed (S8.2).
+    let mut protocol = 0;
     // `msg.wait` blocks for minutes; the core answers other requests meanwhile, so waits run beside the loop.
     let mut waits = tokio::task::JoinSet::<Option<Vec<u8>>>::new();
     let mut wait_ids = HashMap::new();
@@ -202,9 +203,6 @@ async fn forward_input<
         {
             if core_build.forward_hello || !native_id {
                 if let Ok(version) = hello_version(request.get("params")) {
-                    if protocol != version {
-                        events.clear();
-                    }
                     protocol = version;
                 }
                 core.write_all(&line).await?;
@@ -220,21 +218,14 @@ async fn forward_input<
                     bytes.push(b'\n');
                     core.write_all(&bytes).await?;
                     core.flush().await?;
-                    if protocol != version {
-                        events.clear();
-                    }
                     protocol = version;
                     if let Some(id) = request.get("id") {
                         if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
                             eprintln!("native hello {id}");
                         }
-                        let build = if version == 3 {
-                            core_build.get().await
-                        } else {
-                            None
-                        };
+                        let build = core_build.get().await;
                         let response =
-                            json!({"jsonrpc":"2.0", "id":id, "result":hello_body(version, build)?});
+                            json!({"jsonrpc":"2.0", "id":id, "result":hello_body(build)?});
                         let mut bytes = serde_json::to_vec(&response)?;
                         bytes.push(b'\n');
                         write_line(out, &bytes).await?;
@@ -251,27 +242,43 @@ async fn forward_input<
             }
             continue;
         }
+        // Until a hello negotiates protocol 3 nothing is served: a client written for the
+        // removed protocol 2 default gets a clear error instead of silently changed shapes.
+        if protocol != 3
+            && valid
+            && method.is_some()
+            && let Some(request) = request.as_ref()
+        {
+            if let Some(id) = request.get("id") {
+                let error = CoreError::new(Code::InvalidInput, NEEDS_HELLO);
+                write_line(out, &rpc_line(id, Err::<Value, _>(error))?).await?;
+            }
+            continue;
+        }
         // `client.*` is the person's own front door: a scoped session is refused, never forwarded.
         if scoped_work
             && valid
             && native_id
             && let Some(request) = request.as_ref()
-            && method.is_some_and(|name| name.starts_with("client."))
+            && method.is_some_and(|name| {
+                name.starts_with("client.") || name.starts_with("desktop.capture.")
+            })
         {
             if let Some(id) = request.get("id") {
-                let error = CoreError::new(
-                    Code::NotAllowed,
-                    "client operations are not available to a scoped session",
-                );
+                let what = if method.is_some_and(|name| name.starts_with("client.")) {
+                    "client operations are not available to a scoped session"
+                } else {
+                    "desktop capture is not available to a scoped session"
+                };
+                let error = CoreError::new(Code::NotAllowed, what);
                 write_line(out, &rpc_line(id, Err::<Value, _>(error))?).await?;
             }
             continue;
         }
         // Plugin ops decode with the JavaScript-compatible codec, which also
         // reads lines serde refuses (lone surrogates, nesting past 128).
-        if protocol == 3
-            && let Some(plugin) =
-                stdio_plugins::classify(&line, request.as_ref(), registry, natively_answered_id)
+        if let Some(plugin) =
+            stdio_plugins::classify(&line, request.as_ref(), registry, natively_answered_id)
         {
             match plugin {
                 Line::Answer { op, id, params } => stdio_plugins::spawn(
@@ -1144,20 +1151,16 @@ async fn forward_input<
             let id = request.get("id");
             match method {
                 "snapshot" => {
-                    let result = native_snapshot(
-                        &mut core,
-                        &ctx.at_now(),
-                        protocol,
-                        (sync.0, sync.1, &mut *sync.2),
-                    )
-                    .await;
+                    let result =
+                        native_snapshot(&mut core, &ctx.at_now(), (sync.0, sync.1, &mut *sync.2))
+                            .await;
                     if let Some(id) = id {
                         write_line(out, &rpc_line(id, result)?).await?;
                     }
                     continue;
                 }
                 "subscribe" => {
-                    let result = events.subscribe(ctx, protocol, request.get("params"));
+                    let result = events.subscribe(ctx, request.get("params"));
                     if let Some(id) = id {
                         write_line(out, &rpc_line(id, result)?).await?;
                     }
@@ -1437,28 +1440,15 @@ mod tests {
                 .cloned()
                 .collect::<Vec<_>>()
         };
-        let v2 = hello_body(2, None).unwrap();
-        assert_eq!(v2["pacer"], package["version"]);
-        assert_eq!(
-            keys(&v2),
-            ["protocol", "pacer", "ops", "events", "removedIn"]
-        );
         let build = json!({"schemaVersion": 1});
-        let v3 = hello_body(3, Some(&build)).unwrap();
+        let v3 = hello_body(Some(&build)).unwrap();
         assert_eq!(v3["pacer"], package["version"]);
+        // No `previous`, `previousRemovedIn` or `removedIn`: protocol 2 is gone.
         assert_eq!(
             keys(&v3),
-            [
-                "coreBuild",
-                "protocol",
-                "previous",
-                "previousRemovedIn",
-                "pacer",
-                "ops",
-                "events"
-            ]
+            ["coreBuild", "protocol", "pacer", "ops", "events"]
         );
-        assert_eq!(keys(&hello_body(3, None).unwrap())[0], "protocol");
+        assert_eq!(keys(&hello_body(None).unwrap())[0], "protocol");
     }
 
     #[test]

@@ -29,8 +29,4 @@ export interface ApiEvent {
   data: unknown;
 }
 
-export type ApiEventV2 = Omit<ApiEvent, "type"> & {
-  type: Exclude<ApiEvent["type"], "planner" | "desktop.update" | "assistant" | "machine" | "message" | "discovery.found" | "run" | "decision" | "question" | "control" | "terminal" | "canvas_project" | "canvas_board" | "canvas_comment" | "canvas_attachment" | "canvas_finding">;
-};
-
 export type ApiEventV3 = Omit<ApiEvent, "type"> & { type: Exclude<ApiEvent["type"], "budget" | "alert"> };

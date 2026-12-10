@@ -25,7 +25,7 @@ export class HttpClient {
   constructor(
     private readonly base: string,
     private readonly token: string,
-    private readonly o: { retryMs?: number; timeoutMs?: number; protocol?: 2 | 3 } = {},
+    private readonly o: { retryMs?: number; timeoutMs?: number; protocol?: 3 } = {},
   ) {
     const url = new URL(base);
     if (!/^http:\/\/127\.0\.0\.1:[0-9]+\/?$/.test(base) ||
@@ -46,19 +46,19 @@ export class HttpClient {
       // 401 and other pre-routing failures have plain-text bodies.
       const text = await response.text();
       let error: ApiErrorBody["error"] | undefined;
-      try { error = (JSON.parse(text) as ApiErrorBody).error; } catch { /* not a v2 error body */ }
+      try { error = (JSON.parse(text) as ApiErrorBody).error; } catch { /* not a pacer error body */ }
       if (error) throw new ApiError(error.code, error.message, error.hint);
       throw new ApiError(response.status === 401 || response.status === 403 ? "not_allowed" : "internal", `pacer serve: HTTP ${response.status} ${text.trim()}`.trim());
     }
     return await response.json() as T;
   }
 
-  hello(): Promise<unknown> { return this.request(`/v${this.o.protocol ?? 2}/hello`); }
+  hello(): Promise<unknown> { return this.request(`/v3/hello`); }
   snapshot(): Promise<{ protocol: string; seq: number; snapshot: unknown }> {
-    return this.request(`/v${this.o.protocol ?? 2}/snapshot`);
+    return this.request(`/v3/snapshot`);
   }
   async call<T = unknown>(op: string, params?: unknown): Promise<T> {
-    const body = await this.request<{ result: T }>(`/v${this.o.protocol ?? 2}/ops/${encodeURIComponent(op)}`, params ?? {}, atLeastMs(op));
+    const body = await this.request<{ result: T }>(`/v3/ops/${encodeURIComponent(op)}`, params ?? {}, atLeastMs(op));
     return body.result;
   }
 
@@ -78,7 +78,7 @@ export class HttpClient {
       controller = new AbortController();
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
       try {
-        const response = await fetch(`${this.base}/v${this.o.protocol ?? 2}/events?since=${last}`, {
+        const response = await fetch(`${this.base}/v3/events?since=${last}`, {
           headers: { authorization: `Bearer ${this.token}`, "Last-Event-ID": String(last) },
           signal: controller.signal,
         });
