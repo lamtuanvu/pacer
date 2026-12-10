@@ -10,6 +10,7 @@ pub mod agent_ops;
 pub mod atomic;
 pub mod cli;
 pub mod devbin;
+mod gate;
 pub mod guard;
 pub mod handback;
 pub mod install_ops;

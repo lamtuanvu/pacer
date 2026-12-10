@@ -2,12 +2,11 @@
 //! `service install|uninstall` when the desktop owns the installation, `--release-ownership`,
 //! and `uninstall --all`. Everything else a verb does (S4.1, S4.7) is not here.
 use crate::{
-    devbin,
+    gate::{guard_for, manager_for},
     guard::Guard,
     handback::{Handback, Outcome, ServiceReregister},
     owner,
     roots::InstallRoots,
-    service_manager::{JobState, ServiceError, ServiceManager, service_manager},
     uninstall::{self, RecordedFiles, Uninstall},
     work::TaskStoreProbe,
 };
@@ -26,87 +25,6 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
-}
-
-/// An installed binary: in the account's own `~/.local/bin` or inside a `.app` bundle.
-fn is_installed_binary(exe: &Path) -> bool {
-    let canonical = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
-    !devbin::is_dev_binary(exe)
-        && (crate::guard::account_home()
-            .map(|home| canonical.starts_with(home.join(".local/bin")))
-            .unwrap_or(false)
-            || canonical.to_string_lossy().contains(".app/Contents/"))
-}
-
-/// The guard for a user verb. Guarded by default: only an installed binary acts on its
-/// installation without the real-install guard. A build under any other path, however it is
-/// named, runs under the guard and cannot touch the real install unless
-/// `PACER_ALLOW_REAL_INSTALL=1`.
-fn guard_for(env: &HashMap<String, String>, exe: &Path) -> Result<Guard, String> {
-    let guarded = Guard::from_env(env).map_err(|e| e.to_string())?;
-    Ok(if is_installed_binary(exe) {
-        Guard::user_verb_unguarded()
-    } else {
-        guarded
-    })
-}
-
-/// A manager that refuses everything: what a run that must not reach launchd or systemd gets.
-struct RefusedManager;
-
-impl RefusedManager {
-    fn refuse(what: &str) -> ServiceError {
-        ServiceError::Failed(format!(
-            "refusing to {what}: the real service manager is only used by the installed pacer \
-             with the account's own HOME and PACER_HOME (or PACER_ALLOW_REAL_INSTALL=1)"
-        ))
-    }
-}
-
-impl ServiceManager for RefusedManager {
-    fn kind(&self) -> &'static str {
-        "refused"
-    }
-    fn bootstrap(&self, _: &str, _: &Path) -> Result<(), ServiceError> {
-        Err(Self::refuse("register a service"))
-    }
-    fn bootout(&self, _: &str) -> Result<(), ServiceError> {
-        Err(Self::refuse("remove a service"))
-    }
-    fn restart(&self, _: &str) -> Result<(), ServiceError> {
-        Err(Self::refuse("restart a service"))
-    }
-    fn state(&self, _: &str) -> Result<JobState, ServiceError> {
-        Err(Self::refuse("query a service"))
-    }
-}
-
-/// The service manager for this run. launchctl and systemctl are reached only when the
-/// installed binary runs with the account's own HOME and PACER_HOME, or when the maintainer set
-/// `PACER_ALLOW_REAL_INSTALL=1`; a `test-seams` build with `PACER_TEST_SERVICE_ROOT` gets the
-/// recording Fake. Anything else (a development build, a temporary HOME) gets a manager that
-/// refuses every call, so no test can reach the real job.
-pub fn manager_for(
-    env: &HashMap<String, String>,
-    guard: &Guard,
-    roots: &InstallRoots,
-    exe: &Path,
-) -> Box<dyn ServiceManager> {
-    #[cfg(feature = "test-seams")]
-    if env
-        .get(crate::service_manager::TEST_SERVICE_ROOT_ENV)
-        .is_some_and(|v| !v.is_empty())
-    {
-        return service_manager(guard.clone(), env);
-    }
-    let own_home = crate::guard::account_home()
-        .is_ok_and(|home| roots.home == home && roots.pacer_home == home.join(".pacer"));
-    let allowed = env.get(crate::guard::ALLOW_ENV).is_some_and(|v| v == "1");
-    if (own_home && is_installed_binary(exe)) || allowed {
-        service_manager(guard.clone(), env)
-    } else {
-        Box::new(RefusedManager)
-    }
 }
 
 /// The desktop identifier whose consent file marks a desktop-owned install. A fixture build
@@ -216,7 +134,7 @@ pub fn run(args: &[String], env: &HashMap<String, String>, exe: &Path) -> Option
     }
     let setup = InstallRoots::resolve(env)
         .map_err(|e| e.to_string())
-        .and_then(|roots| guard_for(env, exe).map(|guard| (roots, guard)));
+        .and_then(|roots| guard_for(env, exe, &roots).map(|guard| (roots, guard)));
     let (roots, guard) = match setup {
         Ok(pair) => pair,
         Err(e) => {
@@ -225,8 +143,12 @@ pub fn run(args: &[String], env: &HashMap<String, String>, exe: &Path) -> Option
         }
     };
     let executor = env.get("PACER_ROLE").is_some_and(|r| r == "executor");
-    // A desktop that consented before the owner record existed gets one, once.
-    let _ = owner::migrate_consented_desktop(&guard, &roots, env, &desktop_identifier(env), now());
+    // A desktop that consented before the owner record existed gets one, once. Only a verb
+    // that is about to change the installation looks (not `update --check`, not `uninstall`).
+    let migrate = || {
+        let _ =
+            owner::migrate_consented_desktop(&guard, &roots, env, &desktop_identifier(env), now());
+    };
     match verb {
         "update" => {
             let flags = match parse_update(&args[1..]) {
@@ -239,6 +161,9 @@ pub fn run(args: &[String], env: &HashMap<String, String>, exe: &Path) -> Option
             if !flags.check && executor {
                 eprintln!("pacer update: {DELEGATED_REFUSAL}");
                 return Some(2);
+            }
+            if !flags.check {
+                migrate();
             }
             if flags.release {
                 return Some(emit(release_ownership(
@@ -262,6 +187,7 @@ pub fn run(args: &[String], env: &HashMap<String, String>, exe: &Path) -> Option
                 eprintln!("pacer service: {DELEGATED_REFUSAL}");
                 return Some(2);
             }
+            migrate();
             let release = args.iter().any(|a| a == "--release-ownership");
             if sub == Some("install") && release {
                 let force = args.iter().any(|a| a == "--force");
@@ -317,54 +243,5 @@ pub fn run(args: &[String], env: &HashMap<String, String>, exe: &Path) -> Option
                 .run(),
             ))
         }
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-    use crate::testkit::world;
-
-    /// The incident: a development binary in a directory that is not named `target`, with a
-    /// temporary HOME. It must never be handed the real launchd or systemd.
-    #[test]
-    fn a_dev_binary_outside_a_target_dir_with_a_temp_home_gets_a_refusing_manager() {
-        let w = world();
-        let exe = w.dir.path().join("cache/pacer-cargo-target/debug/pacer");
-        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        std::fs::write(&exe, "x").unwrap();
-        assert!(!is_installed_binary(&exe));
-        let manager = manager_for(&w.env, &w.guard, &w.roots, &exe);
-        assert_eq!(manager.kind(), "refused");
-        for result in [
-            manager.bootstrap("com.pacer.serve", &w.roots.cli).is_err(),
-            manager.bootout("com.pacer.serve").is_err(),
-            manager.restart("com.pacer.serve").is_err(),
-            manager.state("com.pacer.serve").is_err(),
-        ] {
-            assert!(result);
-        }
-    }
-
-    #[test]
-    fn even_an_installed_looking_binary_gets_no_real_manager_under_a_temp_home() {
-        let w = world();
-        let exe = w.roots.app_cli();
-        w.app();
-        assert_eq!(
-            manager_for(&w.env, &w.guard, &w.roots, &exe).kind(),
-            "refused"
-        );
-    }
-
-    #[test]
-    fn the_guard_for_a_non_installed_binary_protects_the_real_install() {
-        let w = world();
-        let exe = w.dir.path().join("anywhere/pacer");
-        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        std::fs::write(&exe, "x").unwrap();
-        let guard = guard_for(&w.env, &exe).unwrap();
-        assert!(guard.check_label("com.pacer.serve", "x").is_err());
     }
 }

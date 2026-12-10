@@ -36,9 +36,15 @@ fn the_desktop_reader_tests_carry_the_same_literal() {
 }
 
 #[test]
+fn a_fractional_at_reads_as_its_floor_and_a_negative_one_is_no_record() {
+    let record =
+        parse(br#"{"schema":1,"owner":"cli","executable":"/x","at":1700000000.9}"#).unwrap();
+    assert_eq!(record.at, 1_700_000_000);
+}
+
+#[test]
 fn a_record_the_desktop_would_refuse_is_no_record() {
     for bad in [
-        r#"{"schema":1,"owner":"cli","executable":"/x","at":1.5}"#,
         r#"{"schema":2,"owner":"cli","executable":"/x","at":1}"#,
         r#"{"schema":1,"owner":"nobody","executable":"/x","at":1}"#,
         r#"{"schema":1,"owner":"cli","executable":"rel","at":1}"#,

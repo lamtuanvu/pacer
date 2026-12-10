@@ -45,7 +45,11 @@ fn recording_tool(dir: &Path) -> (PathBuf, PathBuf) {
 #[test]
 fn without_the_test_seams_feature_the_service_root_variable_is_ignored() {
     let dir = tempfile::tempdir().unwrap();
-    let manager = service_manager(guard(dir.path()), &env(dir.path()));
+    let manager = service_manager(
+        crate::gate::test_permit(),
+        guard(dir.path()),
+        &env(dir.path()),
+    );
     assert_ne!(manager.kind(), "fake");
     assert!(!dir.path().join("jobs").exists());
 }
@@ -55,15 +59,28 @@ fn without_the_test_seams_feature_the_service_root_variable_is_ignored() {
 fn with_the_feature_the_variable_selects_the_fake_and_its_absence_does_not() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(
-        service_manager(guard(dir.path()), &env(dir.path())).kind(),
+        service_manager(
+            crate::gate::test_permit(),
+            guard(dir.path()),
+            &env(dir.path())
+        )
+        .kind(),
         "fake"
     );
     assert_ne!(
-        service_manager(guard(dir.path()), &HashMap::new()).kind(),
+        service_manager(
+            crate::gate::test_permit(),
+            guard(dir.path()),
+            &HashMap::new()
+        )
+        .kind(),
         "fake"
     );
     let empty = HashMap::from([(TEST_SERVICE_ROOT_ENV.to_owned(), String::new())]);
-    assert_ne!(service_manager(guard(dir.path()), &empty).kind(), "fake");
+    assert_ne!(
+        service_manager(crate::gate::test_permit(), guard(dir.path()), &empty).kind(),
+        "fake"
+    );
 }
 
 #[cfg(feature = "test-seams")]
@@ -147,8 +164,9 @@ fn launchd_and_systemd_refuse_the_real_label_before_running_anything() {
     let (tool, log) = recording_tool(dir.path());
     let file = dir.path().join("job");
     fs::write(&file, "x").unwrap();
-    let launchd = Launchd::new(guard(&account)).with_program(tool.clone());
-    let systemd = SystemdUser::new(guard(&account)).with_program(tool);
+    let launchd =
+        Launchd::new(crate::gate::test_permit(), guard(&account)).with_program(tool.clone());
+    let systemd = SystemdUser::new(crate::gate::test_permit(), guard(&account)).with_program(tool);
     let managers: [&dyn ServiceManager; 2] = [&launchd, &systemd];
     for manager in managers {
         for label in ["com.pacer.serve", "pacer-serve.service"] {
@@ -179,7 +197,11 @@ fn launchd_runs_launchctl_with_the_gui_domain_for_a_test_label() {
     let (tool, log) = recording_tool(dir.path());
     let file = dir.path().join("job.plist");
     fs::write(&file, plist_for(&test_label("t5"))).unwrap();
-    let launchd = Launchd::new(guard(&dir.path().join("account"))).with_program(tool);
+    let launchd = Launchd::new(
+        crate::gate::test_permit(),
+        guard(&dir.path().join("account")),
+    )
+    .with_program(tool);
     let label = test_label("t5");
     launchd.bootstrap(&label, &file).unwrap();
     launchd.restart(&label).unwrap();
@@ -202,7 +224,11 @@ fn systemd_enables_the_unit_for_a_test_label() {
     let (tool, log) = recording_tool(dir.path());
     let file = dir.path().join("u.service");
     fs::write(&file, unit_for("pacer-test-t6")).unwrap();
-    let systemd = SystemdUser::new(guard(&dir.path().join("account"))).with_program(tool);
+    let systemd = SystemdUser::new(
+        crate::gate::test_permit(),
+        guard(&dir.path().join("account")),
+    )
+    .with_program(tool);
     systemd.bootstrap("pacer-test-t6", &file).unwrap();
     let calls = fs::read_to_string(log).unwrap();
     assert_eq!(
@@ -243,8 +269,9 @@ fn a_definition_that_hides_the_real_label_or_real_paths_is_refused_before_any_to
     let account = dir.path().join("account");
     let real = RealInstall::at(&account);
     let (tool, log) = recording_tool(dir.path());
-    let launchd = Launchd::new(guard(&account)).with_program(tool.clone());
-    let systemd = SystemdUser::new(guard(&account)).with_program(tool);
+    let launchd =
+        Launchd::new(crate::gate::test_permit(), guard(&account)).with_program(tool.clone());
+    let systemd = SystemdUser::new(crate::gate::test_permit(), guard(&account)).with_program(tool);
     let label = test_label("t7");
     type Edit = Box<dyn Fn(&mut crate::render::ServiceDef)>;
     let (cli, data, log_file) = (
@@ -333,8 +360,9 @@ fn bootstrap_refused(file_name: &str, text: &str, label: &str) {
     let (tool, log) = recording_tool(dir.path());
     let file = dir.path().join(file_name);
     fs::write(&file, text).unwrap();
-    let launchd = Launchd::new(guard(&account)).with_program(tool.clone());
-    let systemd = SystemdUser::new(guard(&account)).with_program(tool);
+    let launchd =
+        Launchd::new(crate::gate::test_permit(), guard(&account)).with_program(tool.clone());
+    let systemd = SystemdUser::new(crate::gate::test_permit(), guard(&account)).with_program(tool);
     let manager: &dyn ServiceManager = if file_name.ends_with("plist") {
         &launchd
     } else {
@@ -371,7 +399,8 @@ fn a_definition_with_no_data_home_is_refused_because_the_manager_supplies_the_re
     d.env.clear();
     let file = dir.path().join("a.plist");
     fs::write(&file, crate::render::render_plist(&d).unwrap()).unwrap();
-    let unguarded = Launchd::new(Guard::user_verb_unguarded()).with_program(tool);
+    let unguarded =
+        Launchd::new(crate::gate::test_permit(), Guard::user_verb_unguarded()).with_program(tool);
     unguarded.bootstrap(&label, &file).unwrap();
 }
 
@@ -428,10 +457,13 @@ fn a_crafted_file_that_is_not_pacers_exact_rendering_is_refused() {
     let (tool, _) = recording_tool(dir.path());
     let file = dir.path().join("ok.plist");
     fs::write(&file, &good).unwrap();
-    Launchd::new(guard(&dir.path().join("account")))
-        .with_program(tool)
-        .bootstrap(&label, &file)
-        .unwrap();
+    Launchd::new(
+        crate::gate::test_permit(),
+        guard(&dir.path().join("account")),
+    )
+    .with_program(tool)
+    .bootstrap(&label, &file)
+    .unwrap();
 }
 
 #[test]

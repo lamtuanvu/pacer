@@ -69,7 +69,18 @@ pub fn parse(bytes: &[u8]) -> Option<OwnerRecord> {
     Some(OwnerRecord {
         owner,
         executable: executable.to_owned(),
-        at: object.get("at")?.as_u64()?,
+        at: whole_seconds(object.get("at")?)?,
+    })
+}
+
+/// `at` as whole seconds. The TypeScript writer once wrote a fractional number; read it as its
+/// floor, as the TypeScript reader did.
+fn whole_seconds(value: &serde_json::Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        value
+            .as_f64()
+            .filter(|f| f.is_finite() && *f >= 0.0 && *f < 1.8e19)
+            .map(|f| f.floor() as u64)
     })
 }
 

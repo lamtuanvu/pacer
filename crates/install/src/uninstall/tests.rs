@@ -248,7 +248,7 @@ fn a_user_edit_after_the_connect_blocks_the_agent_step_and_keeps_the_home() {
     );
     assert!(
         out.out
-            .contains("kept: recorded agent or plugin cleanup failed")
+            .contains("kept: recorded agent, plugin or service cleanup failed")
     );
 }
 

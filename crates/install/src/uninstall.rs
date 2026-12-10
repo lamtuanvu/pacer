@@ -536,7 +536,7 @@ impl Uninstall<'_> {
         let pending_cleanup = |results: &[StepResult]| {
             results
                 .iter()
-                .any(|r| (r.kind == "agent" || r.kind == "plugin") && !r.ok)
+                .any(|r| matches!(r.kind, "agent" | "plugin" | "service") && !r.ok)
         };
         for step in plan.clone() {
             if step.kind == "binary" && !self.args.binary {
@@ -560,7 +560,7 @@ impl Uninstall<'_> {
                 },
                 "home" => {
                     if pending_cleanup(&results) {
-                        Err("kept: recorded agent or plugin cleanup failed; recovery state and backups are retained here. Resolve the reported failure and rerun".into())
+                        Err("kept: recorded agent, plugin or service cleanup failed; recovery state and backups are retained here. Resolve the reported failure and rerun".into())
                     } else {
                         self.safe_home().and_then(|home| {
                             self.guard

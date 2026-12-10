@@ -41,6 +41,11 @@ impl Outcome {
 /// Registers the login service so it runs `executable`. The full install transaction is S4.1's;
 /// this is the step the handback needs.
 pub trait Reregister {
+    /// Every check that can refuse, run before anything is changed: the registration is
+    /// readable, its label passes the guard and the manager answers a state query.
+    fn prepare(&self, _executable: &Path) -> Result<(), String> {
+        Ok(())
+    }
     fn reregister(&self, executable: &Path) -> Result<Vec<String>, String>;
 }
 
@@ -120,6 +125,18 @@ pub fn find_registration(roots: &InstallRoots) -> Result<Option<(PathBuf, Servic
 }
 
 impl Reregister for ServiceReregister<'_> {
+    fn prepare(&self, _executable: &Path) -> Result<(), String> {
+        let label = match find_registration(self.roots)? {
+            Some((_, def)) => def.label,
+            None => default_label().to_owned(),
+        };
+        self.guard
+            .check_label(&label, "register the service")
+            .map_err(|e| e.to_string())?;
+        self.manager.state(&label).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     fn reregister(&self, executable: &Path) -> Result<Vec<String>, String> {
         let exe = executable.to_string_lossy().into_owned();
         let (file, label, mut def) = match find_registration(self.roots)? {
@@ -355,6 +372,9 @@ impl Handback<'_> {
                 note,
             } => (executable, restore, note),
         };
+        self.service
+            .prepare(&executable)
+            .map_err(|e| failed(format!("{e}; nothing was changed")))?;
         let mut notes = vec![note];
         // The command is restored before registering, so the restarted service runs it. A
         // failed registration puts the app's link back; the owner record is written last.

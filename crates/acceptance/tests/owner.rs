@@ -356,9 +356,77 @@ fn s4_2_a_dev_binary_never_reaches_the_real_service_manager() {
             .code,
         1
     );
-    // `uninstall --all` reaches the manager too, and must be refused the same way.
+    // A desktop owner defers `uninstall --all` before it reaches any manager.
     let out = w.sb.cli(&["uninstall", "--all", "--yes"]);
-    assert_eq!(out.code, 2, "a desktop owner defers first: {out:?}");
+    assert_eq!(out.code, 2, "{out:?}");
+}
+
+/// N9: with a test label the guard's label check does not apply, so only the refusing manager
+/// stands between the verbs and the real launchd/systemd. Nothing changes, not even the link.
+#[test]
+fn s4_2_the_refusing_manager_alone_stops_handback_and_uninstall_for_a_test_label() {
+    use pacer_install::render::{ServiceDef, render_plist, render_unit};
+    let w = world();
+    w.desktop_owns();
+    w.backup("20260101T000000Z", "0.2.0");
+    let label = "com.pacer.test.n9";
+    let def = ServiceDef {
+        label: label.into(),
+        argv: vec![w.app_cli().display().to_string(), "serve".into()],
+        env: std::collections::BTreeMap::from([(
+            "PACER_HOME".into(),
+            w.sb.pacer_home().display().to_string(),
+        )]),
+        log: w
+            .sb
+            .pacer_home()
+            .join("logs/serve.log")
+            .display()
+            .to_string(),
+    };
+    let (file, text) = if cfg!(target_os = "macos") {
+        (
+            w.sb.home()
+                .join(format!("Library/LaunchAgents/{label}.plist")),
+            render_plist(&def),
+        )
+    } else {
+        (
+            w.sb.home()
+                .join(format!(".config/systemd/user/{label}.service")),
+            render_unit(&def),
+        )
+    };
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, text.unwrap()).unwrap();
+    let before = w.snapshot();
+    let out = w.sb.cli(&["update", "--release-ownership"]);
+    assert_eq!(out.code, 1, "{out:?}");
+    assert!(
+        out.stderr.contains("refusing to query a service"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("nothing was changed"), "{}", out.stderr);
+    assert_eq!(
+        w.snapshot(),
+        before,
+        "the link, the backup and the owner are untouched"
+    );
+    // Uninstall as a cli owner: the service step fails, so nothing is removed.
+    fs::write(w.owner_file(), FIXTURE_OWNER).unwrap();
+    let out = w.sb.cli(&["uninstall", "--all", "--yes"]);
+    assert_eq!(out.code, 1, "{out:?}");
+    assert!(
+        out.stdout.contains("refusing to query a service"),
+        "{}",
+        out.stdout
+    );
+    assert!(file.exists());
+    assert!(
+        w.sb.pacer_home().exists(),
+        "a failed service step keeps PACER_HOME"
+    );
 }
 
 #[cfg(feature = "test-seams")]
