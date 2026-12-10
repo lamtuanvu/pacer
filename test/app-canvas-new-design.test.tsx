@@ -609,6 +609,24 @@ test("desktop: the toolbar keeps its controls; a narrow toolbar (container query
   expect(menu).toContain("Turn off Design");
 });
 
+test("if the toolbar widens while the narrow View menu is open, the menu closes and focus goes to the wide Turn off Design control; the project picker has a title", async () => {
+  const observers: (() => void)[] = [];
+  const g3 = globalThis as Record<string, unknown>;
+  g3.ResizeObserver = class { constructor(cb: () => void) { observers.push(cb); } observe() {} unobserve() {} disconnect() {} };
+  const { root } = await open();
+  expect(attr(button(root, /^Project/), "title")).toBe("Sign-up flow");
+  const view = button(root, /^View$/);
+  await fire(view, "click");
+  expect(text(root)).toContain("Viewport");
+  // The narrow group goes display: none (a zero-size box): the observer reports it.
+  const wrap = must(all(root).find(n => /cv-viewmenu\b/.test(cls(n))), "menu wrapper") as Node & { getBoundingClientRect?: () => unknown };
+  wrap.getBoundingClientRect = () => ({ width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0 });
+  await act(async () => { for (const cb of observers) cb(); await tick(); });
+  expect(text(root)).not.toContain("Viewport");
+  const doc = (globalThis as unknown as { document: { activeElement: unknown } }).document;
+  expect(doc.activeElement).toBe(button(root, /^Turn off Design$/));
+});
+
 test("phone: New design is a full-height sheet: only the form scrolls, the hint, Cancel and Start are a footer", async () => {
   const { root } = await open({}, { narrow: true });
   await fire(button(root, /^New design$/), "click");

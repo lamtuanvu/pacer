@@ -1,6 +1,6 @@
 /** Canvas layout math: fitting, culling and placing incoming boards. */
 import { expect, test } from "bun:test";
-import { boardsBeyond, clampPan, DESKTOP_FIT_MIN, PAN_MARGIN, FIT_ZOOM_MIN, LABEL_ROOM_PHONE, PHONE_FIT_MIN, phoneFit as phoneCamera, phoneSideways, rowsOf as rowGroups, SECTION_LABEL_ROOM, spaceRows, fitToBoards, headerParts, HEADER_GAP, HEADER_INCOMING, HEADER_MARK, HEADER_STATUS, HEADER_TITLE_MIN, placeIncoming, sectionTitle, visibleBoards, ZOOM_MAX, ZOOM_MIN } from "../app/src/screens/canvas/canvas-layout";
+import { ROOM_SHARE, ROOM_VISIBLE, boardsBeyond, clampPan, DESKTOP_FIT_MIN, PAN_MARGIN, FIT_ZOOM_MIN, LABEL_ROOM_PHONE, PHONE_FIT_MIN, phoneFit as phoneCamera, phoneSideways, rowsOf as rowGroups, SECTION_LABEL_ROOM, spaceRows, fitToBoards, headerParts, HEADER_GAP, HEADER_INCOMING, HEADER_MARK, HEADER_STATUS, HEADER_TITLE_MIN, placeIncoming, sectionTitle, visibleBoards, ZOOM_MAX, ZOOM_MIN } from "../app/src/screens/canvas/canvas-layout";
 import type { BoardEntry } from "../src/canvas/schema";
 
 const board = (id: string, x: number, y: number, w = 400, h = 300): BoardEntry => ({ id, file: `${id}.html`, title: id, x, y, w, h, status: "draft" });
@@ -329,4 +329,57 @@ test("clampPan on a ragged canvas never leaves the stage without a board: one lo
   // A pan inside what is allowed is untouched.
   const ok = { x: -300, y: 20, k };
   expect(clampPan(ok, { x: 0, y: 0, k }, boards, stage)).toBe(ok);
+});
+
+// --- Round 3: stepwise pans, views outside every room, the room's size ------------------------------------------------
+
+const SHOP = [board("a", 0, 0, 1200, 800), board("b", 1300, 0, 1200, 800), board("c", 0, 900, 1200, 800), board("d", 1300, 900, 1200, 800), board("far", 14000, 0, 1200, 800)];
+const SHOP_STAGE = { w: 1076, h: 790 };
+const visible = (v: { x: number; y: number; k: number }, b: BoardEntry, stage = SHOP_STAGE) => {
+  const l = v.x + b.x * v.k, t = v.y + b.y * v.k, w = b.w * v.k, h = b.h * v.k;
+  const vx = Math.min(l + w, stage.w) - Math.max(l, 0), vy = Math.min(t + h, stage.h) - Math.max(t, 0);
+  return vx >= Math.min(ROOM_VISIBLE, ROOM_SHARE * stage.w, w) - 1e-6 && vy >= Math.min(ROOM_VISIBLE, ROOM_SHARE * stage.h, h) - 1e-6;
+};
+
+test("stepwise pans in 40 px steps from the 25% Fit reach every board of a shop-like canvas, with keys and with drag-style deltas", () => {
+  const fit = fitToBoards(SHOP, SHOP_STAGE, 48, DESKTOP_FIT_MIN);
+  expect(fit.zoom).toBe(DESKTOP_FIT_MIN);
+  const start = { x: fit.x, y: fit.y, k: fit.zoom };
+  for (const target of SHOP) for (const delta of [40, 7]) {
+    let v = start, steps = 0;
+    // Step toward the board's centre, one axis at a time as the arrow keys do, or both at once as a drag does.
+    while (!visible(v, target) && steps++ < 20000) {
+      const cx = v.x + (target.x + target.w / 2) * v.k - SHOP_STAGE.w / 2, cy = v.y + (target.y + target.h / 2) * v.k - SHOP_STAGE.h / 2;
+      const dx = Math.abs(cx) > delta ? -Math.sign(cx) * delta : -cx, dy = Math.abs(cy) > delta ? -Math.sign(cy) * delta : -cy;
+      const asKeys = delta === 40;
+      const move = asKeys ? (Math.abs(cx) > 1 ? { x: v.x + dx, y: v.y } : { x: v.x, y: v.y + dy }) : { x: v.x + dx, y: v.y + dy };
+      const next = clampPan({ ...v, ...move }, v, SHOP, SHOP_STAGE);
+      if (next.x === v.x && next.y === v.y) break;
+      v = next;
+    }
+    expect(visible(v, target), `${target.id} with ${delta}px steps stopped at ${v.x},${v.y}`).toBe(true);
+  }
+});
+
+test("a clamped stage shows a meaningful part of a board: min(160 px, 25% of the stage) of its box", () => {
+  const stage = { w: 800, h: 500 }, k = 0.5;
+  const v = clampPan({ x: -99999, y: -99999, k }, { x: 0, y: 0, k }, SHOP, stage);
+  const seen = SHOP.some(b => visible(v, b, stage));
+  expect(seen).toBe(true);
+  expect(Math.min(ROOM_VISIBLE, ROOM_SHARE * stage.w)).toBe(160);
+  expect(Math.min(ROOM_VISIBLE, ROOM_SHARE * stage.h)).toBe(125);
+});
+
+test("a view outside every room (a zoom into empty space) never jumps: a pan only cannot go further out", () => {
+  // Zoomed in on empty space between the far board and the others, none of them in the stage.
+  const k = 1, outside = { x: -6000, y: -1500, k };
+  expect(SHOP.some(b => visible(outside, b))).toBe(false);
+  // A step toward a board is allowed and moves by exactly the step; a step away does not move; nothing jumps.
+  const toward = clampPan({ ...outside, x: outside.x - 40 }, outside, SHOP, SHOP_STAGE);
+  expect(toward.x).toBe(outside.x - 40);
+  const away = clampPan({ ...outside, x: outside.x + 40 }, outside, SHOP, SHOP_STAGE);
+  expect(Math.abs(away.x - outside.x)).toBeLessThanOrEqual(40);
+  expect(away.y).toBe(outside.y);
+  const further = clampPan({ ...outside, y: outside.y - 400 }, outside, SHOP, SHOP_STAGE);
+  expect(Math.abs(further.y - outside.y)).toBeLessThanOrEqual(400);
 });

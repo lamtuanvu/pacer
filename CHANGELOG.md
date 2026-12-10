@@ -6,6 +6,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- Design canvas: a pan that gets closer to any board is always allowed, so a gap between boards can be crossed in small steps with the keys or a drag; a clamped stage keeps at least a quarter of the stage (up to 160 px) of a board in view, and a view outside every board (zoomed into empty space) never jumps on the next pan.
+- Design canvas: the project picker shows its full name as a tooltip when cut off, and a View menu left open when the toolbar widens closes and returns focus to Turn off Design.
 - Design canvas: panning also keeps at least one board (48 px of its box) inside the stage, so a ragged canvas can no longer be panned to an empty stage.
 - Design canvas on a desktop: when the toolbar is narrower than about 890 px (a small window with the panel open), Turn off, Comment, theme and viewport move into a **View** menu, as on a phone, so **New design** always stays in view; the folder path shows when there is room for it and the view caption shows its full text as a tooltip.
 - Design canvas: picking the preview theme the app already has forgets the saved choice, so the stage follows the app again. The "more boards" chip also names the arrow keys and sits at the top of the stage.

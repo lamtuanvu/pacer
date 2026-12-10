@@ -194,12 +194,20 @@ function extentOf(boards: Rect[]): { minX: number; minY: number; maxX: number; m
   return { minX: Math.min(...boards.map(b => b.x)), minY: Math.min(...boards.map(b => b.y)), maxX: Math.max(...boards.map(b => b.x + b.w)), maxY: Math.max(...boards.map(b => b.y + b.h)) };
 }
 
+/** How much of a board's box a clamped stage keeps in view: this many screen pixels, or this share of the stage, whichever is smaller (and never more than the board itself). */
+export const ROOM_VISIBLE = 160, ROOM_SHARE = 0.25;
+
 /**
- * A panned view held inside the boards. Along each axis the extent (the boards, plus `top` screen pixels above them for their
- * headers) may not be dragged out of the stage: it stops with PAN_MARGIN pixels of it left on the far side. And, so a ragged or
- * sparse canvas never pans to an empty stage, at least one board keeps PAN_MARGIN pixels of its box inside the stage on both axes:
- * a view where none does moves to the nearest place where one does. A view that is already outside (a fit, a zoom) is never pulled
- * back by a pan, only kept from going further. Returns `next` itself when nothing moves.
+ * A panned view held inside the boards.
+ * 1. Along each axis the extent (the boards, plus `top` screen pixels above them for their headers) may not be dragged out of the
+ *    stage: it stops with PAN_MARGIN pixels of it left on the far side.
+ * 2. So a ragged or sparse canvas never pans to an empty stage, each board has a "room": the cameras at which at least
+ *    min(ROOM_VISIBLE, ROOM_SHARE of the stage, the board itself) of its box is in the stage on both axes. A pan that gets closer to
+ *    some board's room is always allowed (so a gap between boards can be crossed in small steps); one that gets no closer to any
+ *    is refused. From inside a room the view stops at its edge; from a view outside every room (a zoom into empty space) it does
+ *    not move that way at all, and never jumps: a pan can only fail to go further out.
+ * A move that would land between boards is at most half a stage long, so one large wheel delta cannot throw the view across a gap.
+ * Returns `next` itself when nothing changes.
  */
 export function clampPan(next: Camera2, prev: Camera2, boards: Rect[], stage: { w: number; h: number }, top = 0, margin = PAN_MARGIN): Camera2 {
   const e = extentOf(boards);
@@ -209,22 +217,39 @@ export function clampPan(next: Camera2, prev: Camera2, boards: Rect[], stage: { 
     const lo = Math.min(x, y, was), hi = Math.max(x, y, was);
     return Math.min(hi, Math.max(lo, t));
   };
-  let x = axis(next.x, prev.x, e.minX * next.k, e.maxX * next.k, stage.w);
-  let y = axis(next.y, prev.y, e.minY * next.k - top, e.maxY * next.k, stage.h);
-  // Where may the camera be for board `b` to keep `margin` of itself (and its header) in the stage?
-  const room = (b: Rect) => {
-    const xlo = margin - (b.x + b.w) * next.k, xhi = stage.w - margin - b.x * next.k;
-    const ylo = margin - (b.y + b.h) * next.k, yhi = stage.h - margin - b.y * next.k;
+  const bx = axis(next.x, prev.x, e.minX * next.k, e.maxX * next.k, stage.w);
+  const by = axis(next.y, prev.y, e.minY * next.k - top, e.maxY * next.k, stage.h);
+  const shown = (size: number, len: number) => Math.min(ROOM_VISIBLE, ROOM_SHARE * size, len);
+  const rooms = boards.map(b => {
+    const vx = shown(stage.w, b.w * next.k), vy = shown(stage.h, b.h * next.k);
+    const xlo = vx - (b.x + b.w) * next.k, xhi = stage.w - vx - b.x * next.k;
+    const ylo = vy - (b.y + b.h) * next.k, yhi = stage.h - vy - b.y * next.k;
     return { xlo: Math.min(xlo, xhi), xhi: Math.max(xlo, xhi), ylo: Math.min(ylo, yhi), yhi: Math.max(ylo, yhi) };
-  };
-  const rooms = boards.map(room);
-  if (!rooms.some(r => x >= r.xlo && x <= r.xhi && y >= r.ylo && y <= r.yhi)) {
-    let best = { x, y, d: Infinity };
-    for (const r of rooms) {
-      const cx = Math.min(r.xhi, Math.max(r.xlo, x)), cy = Math.min(r.yhi, Math.max(r.ylo, y)), d = Math.hypot(cx - x, cy - y);
-      if (d < best.d) best = { x: cx, y: cy, d };
-    }
-    x = best.x; y = best.y;
+  });
+  type Room = (typeof rooms)[number];
+  const toward = (r: Room, x: number, y: number) => Math.hypot(Math.max(r.xlo - x, 0, x - r.xhi), Math.max(r.ylo - y, 0, y - r.yhi));
+  const inside = (r: Room, x: number, y: number) => toward(r, x, y) === 0;
+  /** Closer to (or inside) some room than before. */
+  const closer = (x: number, y: number) => rooms.some(r => toward(r, x, y) === 0 || toward(r, x, y) < toward(r, prev.x, prev.y) - 1e-6);
+  let x = bx, y = by;
+  if (!rooms.some(r => inside(r, x, y))) {
+    // Landing in the gap between boards: one event moves at most half the stage, so a huge wheel delta cannot throw the view across the gap.
+    const dx = x - prev.x, dy = y - prev.y, len = Math.hypot(dx, dy), cap = Math.max(stage.w, stage.h) / 2;
+    if (len > cap) { x = prev.x + dx * cap / len; y = prev.y + dy * cap / len; }
+  }
+  if (!rooms.some(r => inside(r, x, y)) && !closer(x, y)) {
+    const from = rooms.filter(r => inside(r, prev.x, prev.y));
+    if (from.length) {
+      // Stop at the edge of the room the view was in.
+      let best = { x: prev.x, y: prev.y, d: Infinity };
+      for (const r of from) {
+        const cx = Math.min(r.xhi, Math.max(r.xlo, x)), cy = Math.min(r.yhi, Math.max(r.ylo, y)), d = Math.hypot(cx - x, cy - y);
+        if (d < best.d) best = { x: cx, y: cy, d };
+      }
+      x = best.x; y = best.y;
+    } else if (closer(x, prev.y)) { y = prev.y; }
+    else if (closer(prev.x, y)) { x = prev.x; }
+    else { x = prev.x; y = prev.y; }
   }
   return x === next.x && y === next.y ? next : { ...next, x, y };
 }

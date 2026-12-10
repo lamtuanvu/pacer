@@ -560,7 +560,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
           buttonProps: { title: `${v === "desktop" ? "Desktop" : v === "tablet" ? "Tablet" : "Phone"} · ${VIEWPORT_WIDTHS[v]} wide` } }))} />}
       </span>
       {/* On a narrow toolbar these move into the View menu, as on a phone, so New design stays in view. */}
-      <span className="cv-toolbar__narrow"><ViewMenu triggerRef={deskViewButton} kind={kindItem && onKind ? kindItem : null} zoom={null} show={null}
+      <span className="cv-toolbar__narrow"><ViewMenu triggerRef={deskViewButton} onHidden={() => { (turnOff.current ?? turnOn.current)?.focus(); }} kind={kindItem && onKind ? kindItem : null} zoom={null} show={null}
         comment={comments.enabled ? { on: comments.on, onChange: on => comments.setMode(on) } : null}
         theme={{ value: theme, onChange: chooseTheme }}
         viewport={current ? { label: `Viewport of ${current.title || current.id}`, value: viewportChoice, onChange: v => setViewports(all => ({ ...all, [boardKeyOf(current)]: v as Viewport })),
