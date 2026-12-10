@@ -612,6 +612,21 @@ impl Sandbox {
     }
 }
 
+#[cfg(feature = "test-seams")]
+impl Sandbox {
+    /// Moves the clock of every service of this sandbox forward by `secs` (a `test-seams`
+    /// build reads `<pacer home>/.test-clock-offset-s` on each request). Nothing is restarted.
+    pub fn advance_clock(&self, secs: f64) {
+        let file = self.pacer_home().join(".test-clock-offset-s");
+        let before = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| text.trim().parse::<f64>().ok())
+            .unwrap_or(0.0);
+        std::fs::write(&file, format!("{}", before + secs))
+            .unwrap_or_else(|e| panic!("cannot write {}: {e}", file.display()));
+    }
+}
+
 impl Drop for Sandbox {
     fn drop(&mut self) {
         // Strays first, so the checks below see the final state of the world. Only groups whose

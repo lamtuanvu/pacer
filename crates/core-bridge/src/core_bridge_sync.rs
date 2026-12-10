@@ -27,7 +27,6 @@ fn http_path(op: &str) -> Result<&'static str, CoreError> {
         "setup.effects" => Ok("/_internal/setup-effects"),
         op if desktop_capture_ops::needs_capture_bridge(op) => Ok("/_internal/desktop-capture"),
         op if desktop_update_ops::needs_update_bridge(op) => Ok("/_internal/desktop-update"),
-        "client.control" => Ok("/_internal/client-control"),
         "terminal.parts" => Ok("/_internal/terminal-parts"),
         op if doctor_ops::needs_setup_doctor_bridge(op) => Ok("/_internal/setup-doctor"),
         "service.effects" => Ok("/_internal/service-effects"),
@@ -47,7 +46,6 @@ fn stdio_method(op: &str) -> Result<&'static str, CoreError> {
         "setup.effects" => Ok("_internal.setup.effects"),
         op if desktop_capture_ops::needs_capture_bridge(op) => Ok("_internal.desktop.capture"),
         op if desktop_update_ops::needs_update_bridge(op) => Ok("_internal.desktop.update"),
-        "client.control" => Ok("_internal.client-control"),
         "terminal.parts" => Ok("_internal.terminal.parts"),
         op if doctor_ops::needs_setup_doctor_bridge(op) => Ok("_internal.setup.doctor"),
         "host.effects" => Ok("_internal.host.effects"),
@@ -86,7 +84,7 @@ pub fn request_body(op: &str, params: &Value) -> Result<Value, CoreError> {
         op if doctor_ops::needs_setup_doctor_bridge(op) => Ok(params.clone()),
         "setup.check" | "setup.effects" | "service.effects" | "update.effects"
         | "handover.effects" | "onboarding.effects" | "host.effects" | "session.lifecycle"
-        | "client.control" | "terminal.parts" | "agent.effects" => Ok(params.clone()),
+        | "terminal.parts" | "agent.effects" => Ok(params.clone()),
         _ => Err(unavailable("core bridge unavailable")),
     }
 }

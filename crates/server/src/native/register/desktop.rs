@@ -1,5 +1,4 @@
 use pacer_foundation::api::NativeOp;
-use pacer_update::desktop_reconcile_ops;
 
 static OPS: &[NativeOp] = &[
     NativeOp {
@@ -58,20 +57,19 @@ static OPS: &[NativeOp] = &[
         name: "desktop.update.configure",
         call: crate::native::p8_bridge_ops::bridge_stub,
     },
-    NativeOp {
-        name: desktop_reconcile_ops::ops()[0].name,
-        call: desktop_reconcile_ops::ops()[0].call,
-    },
-    NativeOp {
-        name: desktop_reconcile_ops::ops()[1].name,
-        call: desktop_reconcile_ops::ops()[1].call,
-    },
-    NativeOp {
-        name: desktop_reconcile_ops::ops()[2].name,
-        call: desktop_reconcile_ops::ops()[2].call,
-    },
 ];
 
+/// The desktop operations plus the eight retired ones (`desktop.reconcile.*`, `apps.*`), which
+/// answer the fixed refusal.
 pub(crate) fn ops() -> &'static [NativeOp] {
-    OPS
+    static ALL: std::sync::OnceLock<Vec<NativeOp>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        OPS.iter()
+            .chain(pacer_install::retired::ops())
+            .map(|op| NativeOp {
+                name: op.name,
+                call: op.call,
+            })
+            .collect()
+    })
 }

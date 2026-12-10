@@ -373,6 +373,116 @@
       "representative": false
     }
   },
+  "apps.add": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "apps.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "apps.open": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "apps.remove": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "apps.update": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
   "assistant.ask": {
     "base": {
       "empty": false,
@@ -731,12 +841,12 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "executor": {
       "empty": false,
@@ -753,12 +863,12 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "executor": {
       "empty": false,
@@ -775,12 +885,12 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "executor": {
       "empty": false,
@@ -797,12 +907,12 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "executor": {
       "empty": false,
@@ -819,12 +929,12 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "executor": {
       "empty": false,
@@ -841,12 +951,12 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "executor": {
       "empty": false,
@@ -863,12 +973,12 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "executor": {
       "empty": false,
@@ -885,12 +995,12 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "executor": {
       "empty": false,
@@ -907,12 +1017,12 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "executor": {
       "empty": false,
