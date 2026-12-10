@@ -29,7 +29,8 @@ export class CallAdmission {
   run<T>(deadlineAt: number, task: (signal: AbortSignal) => Promise<T>, parent?: AbortSignal, owner?: string): Promise<T> {
     const parentFailure = () => parent?.reason instanceof CoreError && parent.reason.code === "plugin_timeout"
       ? parent.reason : new CoreError("plugin_unavailable", "owning plugin call ended");
-    if (this.active >= this.limit && this.queued.length >= this.queueLimit) return Promise.reject(new CoreError("plugin_unavailable", `${this.label} capacity exhausted`));
+    // A call that would wait (every slot busy, or only reserved ones free) counts against the queue limit.
+    if (!this.mayStart(owner) && this.queued.length >= this.queueLimit) return Promise.reject(new CoreError("plugin_unavailable", `${this.label} capacity exhausted`));
     if (Date.now() >= deadlineAt) return Promise.reject(new CoreError("plugin_timeout", "plugin call expired before admission"));
     if (parent?.aborted) return Promise.reject(parentFailure());
     return new Promise<T>((resolve, reject) => {

@@ -112,3 +112,18 @@ test("a reserved slot goes only to an owner holding none, and a waiting owner ge
   release(); await Promise.all([...held, waiting]);
   expect(order).toEqual(["a", "a", "b", "c", "b"]);
 });
+
+test("calls held back by the reserve count against the queue limit (M3)", async () => {
+  const admission = new CallAdmission(4, 1, "tool call", 1);
+  let release!: () => void, started = 0;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const hold = (owner: string) => admission.run(Date.now() + 2000, async () => { started++; await gate; }, undefined, owner);
+  const held = [hold("a"), hold("a"), hold("b")];
+  const queued = hold("b"); // the reserve keeps it waiting with a slot free
+  await Promise.resolve();
+  expect(started).toBe(3);
+  // The queue is full: one more held-back call is refused, not queued past the limit.
+  await expect(hold("b")).rejects.toMatchObject({ code: "plugin_unavailable", message: expect.stringContaining("capacity exhausted") });
+  release(); await Promise.all([...held, queued]);
+  expect(started).toBe(4);
+});
