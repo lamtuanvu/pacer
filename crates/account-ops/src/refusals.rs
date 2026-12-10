@@ -9,6 +9,10 @@ use pacer_foundation::{
 };
 use serde_json::Value;
 
+pub(crate) fn strategy_of(ctx: &Ctx, name: &str) -> Option<Value> {
+    strategy(ctx, Some(name))
+}
+
 fn strategy(ctx: &Ctx, name: Option<&str>) -> Option<Value> {
     if name.is_some_and(prototype_key) || !strategy_loads(ctx) {
         return None;

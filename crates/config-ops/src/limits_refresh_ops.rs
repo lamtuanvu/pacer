@@ -33,7 +33,46 @@ enum Plan {
 }
 
 pub fn limits_refresh_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
-    matches!(plan(ctx, params), Ok(Plan::Forward))
+    // Core-off, the service reads the usage itself (S1.J).
+    !pacer_foundation::core_off::is_off() && matches!(plan(ctx, params), Ok(Plan::Forward))
+}
+
+/// The accounts `limits.refresh` covers, in `Object.keys` order, with their refresh
+/// capability. `None` when only TypeScript can say (strategy unreadable, prototype names).
+///
+/// # Errors
+/// The refusals before any read: authorization, params, an unknown account.
+pub fn limits_refresh_targets(
+    ctx: &Ctx,
+    params: &Value,
+) -> Result<Option<Vec<(String, &'static str)>>, CoreError> {
+    crate::runner_ops::authorize(ctx)?;
+    let account = account_param(&crate::runner_ops::params_object(params)?)?;
+    let Ok(strategy) = load_strategy(&ctx.pacer_home) else {
+        return Ok(None);
+    };
+    let empty = Map::new();
+    let accounts = strategy["accounts"].as_object().unwrap_or(&empty);
+    let names: Vec<&String> = match &account {
+        Some(name) if PROTOTYPE_KEYS.contains(&name.as_str()) => return Ok(None),
+        Some(name) => match accounts.get_key_value(name) {
+            Some((key, _)) => vec![key],
+            None => {
+                return Err(
+                    crate::runner_ops::invalid(format!("Unknown account {name}"))
+                        .hint("Run pacer account list to see configured accounts."),
+                );
+            }
+        },
+        None if accounts.contains_key("__proto__") => return Ok(None),
+        None => object_keys(accounts),
+    };
+    Ok(Some(
+        names
+            .into_iter()
+            .map(|n| (n.clone(), refresh_capability(&accounts[n.as_str()])))
+            .collect(),
+    ))
 }
 
 pub fn limits_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
