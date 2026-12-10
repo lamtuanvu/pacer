@@ -1,6 +1,6 @@
 // Starting a build from approved boards (phase 5, Task 4): person only, the service's approvals decide, the kind's own handoff tool
 // is called, and the run's brief carries repository-relative paths and the check command. The core names no kind.
-import { mkdirSync, readFileSync, realpathSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { readActivity } from "../src/activity/log";
@@ -232,21 +232,61 @@ test("C6: two submits at the same time start one run, not two", async () => {
   } finally { await shutdownPlugins(ctx); }
 }, 120_000);
 
-test("a build is refused while the approved boards or the project folder have uncommitted changes, and nothing is written or started", async () => {
-  for (const [what, change, path] of [
-    ["changed board", (folder: string) => writeFileSync(join(folder, "boards", "other.html"), "<p>edited</p>"), "design/boards/other.html"],
-    ["new file", (folder: string) => writeFileSync(join(folder, "notes.md"), "draft"), "design/notes.md"],
-  ] as const) {
-    const { ctx, id, folder, repo } = await world();
-    try {
-      change(folder);
-      const refused = await code(build(ctx, id, {}));
-      expect(refused, what).toMatchObject({ code: "conflict", message: expect.stringContaining(`commit the design first: ${path}`) });
-      expect(existsSync(join(folder, "handoff")), what).toBe(false);
-      expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length, what).toBe(0);
-      expect(gitOut(repo, "branch", "--list", "pacer/*"), what).toBe("");
-    } finally { await shutdownPlugins(ctx); }
-  }
+test("uncommitted design changes go onto the run branch without a commit: the person's checkout, index and branch stay as they are", async () => {
+  const { ctx, id, folder, repo } = await world();
+  try {
+    writeFileSync(join(folder, "boards", "other.html"), "<p>edited</p>");
+    writeFileSync(join(folder, "notes.md"), "draft");
+    mkdirSync(join(folder, "notes"), { recursive: true });
+    writeFileSync(join(folder, "notes", "copy.txt"), "Sign up");
+    writeFileSync(join(repo, "outside.txt"), "not the design");
+    writeFileSync(join(repo, ".gitignore"), "design/*.log\n");
+    writeFileSync(join(folder, "debug.log"), "ignored");
+    const statusBefore = gitOut(repo, "status", "--porcelain");
+    const out = await build(ctx, id, {}) as any;
+    const branch = getRun(ctx, out.run.id)!.branch!;
+    expect(gitOut(repo, "show", `${branch}:design/boards/other.html`)).toBe("<p>edited</p>");
+    expect(gitOut(repo, "show", `${branch}:design/notes.md`)).toBe("draft");
+    expect(gitOut(repo, "show", `${branch}:design/notes/copy.txt`)).toBe("Sign up");
+    expect(gitOut(repo, "show", `${branch}:design/boards/home.html`)).toBe(HTML);
+    const changed = gitOut(repo, "diff", "--name-only", "main", branch).split("\n").sort();
+    expect(changed).toEqual(["design/boards/other.html", "design/handoff/home.accept.json", "design/handoff/home.md", "design/notes.md", "design/notes/copy.txt"]);
+    expect(gitOut(repo, "status", "--porcelain")).toBe(statusBefore);
+    expect(gitOut(repo, "rev-list", "--count", "main")).toBe("1");
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("a design that changes while the handoff runs is refused: the run never gets content other than what was handed off", async () => {
+  const { ctx, id, folder, repo } = await world();
+  const spy = spyOn(toolCall, "callPluginTool").mockImplementation(async () => {
+    writeFileSync(join(folder, "boards", "other.html"), "<p>changed meanwhile</p>");
+    return { content: [{ type: "text", text: result() }], isError: false };
+  });
+  try {
+    expect(await code(build(ctx, id, {}))).toMatchObject({ code: "conflict", message: expect.stringContaining("the design changed while the build was starting") });
+    expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length).toBe(0);
+    expect(gitOut(repo, "branch", "--list", "pacer/*")).toBe("");
+  } finally { spy.mockRestore(); await shutdownPlugins(ctx); }
+});
+
+test("a board file deleted on disk is deleted on the run branch", async () => {
+  const { ctx, id, folder, repo } = await world();
+  try {
+    rmSync(join(folder, "boards", "other.html"));
+    const branch = getRun(ctx, ((await build(ctx, id, {})) as any).run.id)!.branch!;
+    expect(gitOut(repo, "ls-tree", "-r", "--name-only", branch, "design/boards")).toBe("design/boards/home.html");
+    expect(gitOut(repo, "ls-files", "design/boards")).toContain("design/boards/other.html");
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("an approved board edited after approval is not built: only approved, unchanged boards are handed off", async () => {
+  const { ctx, id, folder, repo } = await world();
+  try {
+    writeFileSync(join(folder, "boards", "home.html"), HTML + "<p>changed</p>");
+    expect(await code(build(ctx, id, {}))).toMatchObject({ code: "conflict", message: expect.stringContaining("not approved") });
+    expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length).toBe(0);
+    expect(gitOut(repo, "branch", "--list", "pacer/*")).toBe("");
+  } finally { await shutdownPlugins(ctx); }
 });
 
 test("an uncommitted earlier handoff in the person's folder does not block a build and is left as it was", async () => {
@@ -287,16 +327,15 @@ test("approve, build: the step's real worktree holds the handoff, and verify the
   } finally { await shutdownPlugins(ctx); }
 });
 
-test("the run's configured base must hold the design: a board committed only on the person's branch is refused with its path (N1)", async () => {
+test("a board committed only on the person's branch reaches a run seeded on the configured base (N1)", async () => {
   const { ctx, id, folder, repo } = await world({ strategy: "execution: {base_branch: main}\n" });
   try {
     git(repo, "checkout", "-q", "-b", "feature");
     writeFileSync(join(folder, "boards", "other.html"), "<p>only on feature</p>");
     git(repo, "commit", "-qam", "feature board");
-    const refused = await code(build(ctx, id, {}));
-    expect(refused).toMatchObject({ code: "conflict", message: expect.stringMatching(/base main does not have the design you approved: design\/boards\/other\.html$/) });
-    expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length).toBe(0);
-    expect(gitOut(repo, "branch", "--list", "pacer/*")).toBe("");
+    const run = getRun(ctx, ((await build(ctx, id, {})) as any).run.id)!;
+    expect(gitOut(repo, "rev-parse", `${run.branch}^`)).toBe(gitOut(repo, "rev-parse", "main"));
+    expect(gitOut(repo, "show", `${run.branch}:design/boards/other.html`)).toBe("<p>only on feature</p>");
   } finally { await shutdownPlugins(ctx); }
 });
 

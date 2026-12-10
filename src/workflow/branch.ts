@@ -141,7 +141,11 @@ export async function ensureRunBranch(ctx: Ctx, of: RunRow): Promise<RunBranchIn
 }
 
 /** Files a run starts with, and the base the caller checked them against: the run branch is that base plus one commit of them. */
-export interface RunSeed { message: string; files: { path: string; text: string }[]; base: { ref: string; sha: string } }
+export interface RunSeed {
+  message: string; files: { path: string; text: string }[]; base: { ref: string; sha: string };
+  /** A folder whose content on the branch becomes exactly these stored blobs (`prefix` "" is the whole repository), before `files`. */
+  tree?: { prefix: string; files: { path: string; blob: string; mode: "100644" | "100755" }[] };
+}
 
 /**
  * Creates `branch` as `seed.base` plus one commit of the seed's files, made with git plumbing and an index of its own
@@ -161,6 +165,15 @@ export async function createSeededBranch(ctx: Ctx, repo: string, branch: string,
   try {
     const env = { ...quiet, GIT_INDEX_FILE: join(dir, "index") };
     await git(["read-tree", tip], env);
+    if (seed.tree) {
+      const { prefix, files } = seed.tree;
+      const inside = (path: string) => !prefix || path.startsWith(`${prefix}/`);
+      if (files.some(f => !inside(f.path) || !/^[0-9a-f]{40,64}$/.test(f.blob))) throw new CoreError("invalid_input", "a seed file is outside its folder or names no stored file");
+      const old = (await git(["ls-files", "-z", "--", prefix || "."], env)).split("\0").filter(Boolean);
+      const zero = "0".repeat(tip.length);
+      const info = [...old.map(path => `0 ${zero}\t${path}`), ...files.map(f => `${f.mode} ${f.blob}\t${f.path}`)];
+      if (info.length) await git(["update-index", "-z", "--index-info"], env, info.join("\0") + "\0");
+    }
     for (const file of seed.files) {
       const blob = await git(["hash-object", "-w", "--stdin"], env, file.text);
       await git(["update-index", "--add", "--cacheinfo", `100644,${blob},${file.path}`], env);
