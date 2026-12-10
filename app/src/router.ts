@@ -191,8 +191,10 @@ export function resolveRoute(hash: string, setupComplete: boolean | null = true,
   if (path === "/terminal" || (path === "/workspace" && !params.get("task"))) return { redirect: withQuery("#/tasks", query) };
   if (/^\/terminal\/[^/]+$/.test(path)) return { redirect: withQuery(`#/workspace?task=${path.slice(10)}`, query) };
   const route = path === "/workspace" ? { name: "terminal" as const, id: params.get("task")!, panel: params.get("panel") ?? undefined } : match(path);
-  // The canvas works with the service that serves this page, so a first-time person can use it before finishing setup.
-  const settingsArea = route.name === "settings" || route.name === "hosts" || route.name === "add-executor" || route.name === "canvas";
+  // The canvas works with the service that serves this page, so a first-time person can use it before finishing setup. A run's
+  // own page opens too: the canvas sends the person there to accept the variant they choose, so a design run is never a dead end.
+  const settingsArea = route.name === "settings" || route.name === "hosts" || route.name === "add-executor" || route.name === "canvas"
+    || (route.name === "runs" && "id" in route && !!route.id);
   const interactiveArea = interactiveEntry && (route.name === "dispatch" || route.name === "sessions" || route.name === "terminal");
   if (!settingsArea && !interactiveArea && setupComplete === null) return { name: "loading", query };
   if (!settingsArea && !interactiveArea && route.name !== "setup" && setupComplete === false) return { redirect: withQuery("#/setup", query) };
