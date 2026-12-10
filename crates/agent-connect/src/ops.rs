@@ -4,9 +4,9 @@
 //! The parameters were already admitted by `pacer_install::agent_ops` (caller refusals and the
 //! schema). The planner registry is empty in a release build until S4.4 adds the four real
 //! adapters; a request for an agent without a planner stays with the core.
-use crate::engine::{Engine, Planner, Preview};
+use crate::engine::{Engine, Planner, Preview, which};
 use crate::fsio::Fs;
-use crate::plan::{Mode, PlanEnv};
+use crate::plan::{Mode, PlanEnv, PlanSkill};
 use crate::{conflict, fsx::shell_command};
 use pacer_foundation::{
     Ctx,
@@ -14,33 +14,48 @@ use pacer_foundation::{
 };
 use pacer_install::{agent_ops::AgentEffects, guard::Guard};
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-/// The compiled-in planners.
-pub struct Registry {
-    planners: Vec<Arc<dyn Planner>>,
+/// Where one connect writes for an agent: the folder, the manifest key and the account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub folder: PathBuf,
+    /// Where skills go when it is not `folder` (Codex with `CODEX_HOME`).
+    pub skill_folder: Option<PathBuf>,
+    /// The key of the install record: `claude-code`, or `claude-code#work`.
+    pub key: String,
+    pub account: Option<String>,
+    /// The account's config variable (`CLAUDE_CONFIG_DIR`), for agent commands.
+    pub config_env: Option<BTreeMap<String, String>>,
 }
 
-impl Registry {
-    pub fn new(planners: Vec<Arc<dyn Planner>>) -> Self {
-        Self { planners }
-    }
+/// The plugin skills a connect installs and the names it holds in place.
+pub type SkillList = (Vec<PlanSkill>, Vec<String>);
 
-    pub fn builtin() -> Self {
-        #[cfg(any(test, feature = "test-seams"))]
-        return Self::new(vec![Arc::new(crate::reference::ReferencePlanner)]);
-        #[cfg(not(any(test, feature = "test-seams")))]
-        Self::new(vec![])
+/// Chooses what a connect targets. The standard targets are the agents' own folders; the
+/// planners crate adds the strategy's planner account.
+pub trait Targets: Send + Sync {
+    /// `strict` is a connect: an account that cannot be used is an error. A preview and an undo
+    /// fall back to the agent's own folder.
+    fn target(&self, ctx: &Ctx, agent: &str, strict: bool) -> Result<Target, CoreError>;
+    /// Folders beyond the standard four that recovery and undo may touch (every account folder).
+    fn roots(&self, _ctx: &Ctx) -> Vec<PathBuf> {
+        vec![]
     }
-
-    pub fn find(&self, agent: &str) -> Option<Arc<dyn Planner>> {
-        self.planners.iter().find(|p| p.agent() == agent).cloned()
+    /// Exact files outside the folders that an interrupted transaction may have touched (the
+    /// status line script of the planner's Claude settings).
+    fn sources(&self, _ctx: &Ctx) -> Vec<PathBuf> {
+        vec![]
     }
-}
-
-/// Whether this build can answer `agent` natively.
-pub fn has_planner(agent: &str) -> bool {
-    Registry::builtin().find(agent).is_some()
+    /// The skills of enabled plugins; `None` when they cannot be collected (nothing is written
+    /// or removed).
+    fn skills(&self, _ctx: &Ctx) -> Option<SkillList> {
+        None
+    }
 }
 
 fn env_path(ctx: &Ctx, name: &str) -> Option<PathBuf> {
@@ -50,13 +65,13 @@ fn env_path(ctx: &Ctx, name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The agent's standard configuration folder.
+/// The agent's own configuration folder (`src/install/index.ts`): the home folders, and the
+/// OpenCode folder under `XDG_CONFIG_HOME`. `CLAUDE_CONFIG_DIR` names an account's folder, never
+/// the default one.
 pub fn default_folder(ctx: &Ctx, agent: &str) -> PathBuf {
     match agent {
-        "claude-code" => {
-            env_path(ctx, "CLAUDE_CONFIG_DIR").unwrap_or_else(|| ctx.home.join(".claude"))
-        }
-        "codex" => env_path(ctx, "CODEX_HOME").unwrap_or_else(|| ctx.home.join(".codex")),
+        "claude-code" => ctx.home.join(".claude"),
+        "codex" => ctx.home.join(".codex"),
         "cursor" => ctx.home.join(".cursor"),
         _ => env_path(ctx, "XDG_CONFIG_HOME")
             .unwrap_or_else(|| ctx.home.join(".config"))
@@ -64,24 +79,99 @@ pub fn default_folder(ctx: &Ctx, agent: &str) -> PathBuf {
     }
 }
 
-/// Every standard agent folder: recovery of an interrupted transaction may touch any of them.
-fn trusted_roots(ctx: &Ctx) -> Vec<PathBuf> {
+/// The skill folder an agent uses without an account: Codex follows `CODEX_HOME`.
+pub fn default_skill_folder(ctx: &Ctx, agent: &str) -> Option<PathBuf> {
+    (agent == "codex")
+        .then(|| env_path(ctx, "CODEX_HOME"))
+        .flatten()
+}
+
+pub struct StandardTargets;
+
+impl Targets for StandardTargets {
+    fn target(&self, ctx: &Ctx, agent: &str, _strict: bool) -> Result<Target, CoreError> {
+        Ok(Target {
+            folder: default_folder(ctx, agent),
+            skill_folder: default_skill_folder(ctx, agent),
+            key: agent.to_string(),
+            account: None,
+            config_env: None,
+        })
+    }
+}
+
+/// The compiled-in planners and how they choose their target.
+pub struct Registry {
+    planners: Vec<Arc<dyn Planner>>,
+    targets: Arc<dyn Targets>,
+}
+
+impl Registry {
+    pub fn new(planners: Vec<Arc<dyn Planner>>) -> Self {
+        Self::with_targets(planners, Arc::new(StandardTargets))
+    }
+
+    pub fn with_targets(planners: Vec<Arc<dyn Planner>>, targets: Arc<dyn Targets>) -> Self {
+        Self { planners, targets }
+    }
+
+    /// The planners compiled into this crate for its own tests; the real four live in
+    /// `pacer-planners`.
+    pub fn builtin() -> Self {
+        #[cfg(test)]
+        return Self::new(vec![Arc::new(crate::reference::ReferencePlanner)]);
+        #[cfg(not(test))]
+        Self::new(vec![])
+    }
+
+    pub fn find(&self, agent: &str) -> Option<Arc<dyn Planner>> {
+        self.planners.iter().find(|p| p.agent() == agent).cloned()
+    }
+
+    pub fn targets(&self) -> &dyn Targets {
+        &*self.targets
+    }
+}
+
+/// A root an environment variable or a strategy supplies: absolute, no `..`, and neither `/`
+/// nor the home folder itself, which would put every file in reach of an undo.
+pub fn acceptable_root(path: &Path, home: &Path) -> bool {
+    path.is_absolute()
+        && path.parent().is_some()
+        && path != home
+        && !path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+}
+
+/// Every folder recovery of an interrupted transaction may touch: the standard agent homes,
+/// `CODEX_HOME`, and the roots the targets add (the strategy's account folders).
+pub fn trusted_roots(ctx: &Ctx, targets: &dyn Targets) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = ["claude-code", "codex", "cursor", "opencode"]
         .iter()
         .map(|a| default_folder(ctx, a))
         .collect();
-    roots.push(ctx.home.join(".claude"));
-    roots.push(ctx.home.join(".codex"));
+    let supplied = env_path(ctx, "CODEX_HOME")
+        .into_iter()
+        .chain(targets.roots(ctx));
+    roots.extend(supplied.filter(|p| acceptable_root(p, &ctx.home)));
     roots.sort();
     roots.dedup();
     roots
 }
 
-pub fn engine(ctx: &Ctx) -> Result<Engine, CoreError> {
+pub fn engine(ctx: &Ctx, registry: &Registry) -> Result<Engine, CoreError> {
     let guard = Guard::from_env(&ctx.env)
         .map_err(|e| CoreError::new(Code::CapabilityDenied, e.to_string()))?;
-    let fs = Fs::new(guard, ctx.pacer_home.clone(), trusted_roots(ctx));
-    let mut engine = Engine::new(fs, Box::new(crate::plan::ProcessRunner));
+    let roots = trusted_roots(ctx, registry.targets());
+    let fs = Fs::new(guard, ctx.pacer_home.clone(), roots);
+    for file in registry.targets().sources(ctx) {
+        fs.allow_file(&file);
+    }
+    let runner = crate::plan::ProcessRunner {
+        cwd: Some(ctx.home.clone()),
+    };
+    let mut engine = Engine::new(fs, Box::new(runner));
     engine.search_path = ctx.env.get("PATH").cloned().unwrap_or_default();
     engine.home = ctx.home.to_string_lossy().into_owned();
     Ok(engine)
@@ -105,16 +195,37 @@ fn pacer_argv(ctx: &Ctx) -> Result<Vec<String>, CoreError> {
     Ok(argv)
 }
 
-fn plan_env(ctx: &Ctx, agent: &str) -> Result<PlanEnv, CoreError> {
-    let folder = default_folder(ctx, agent);
+pub fn plan_env(
+    ctx: &Ctx,
+    registry: &Registry,
+    planner: &dyn Planner,
+    target: &Target,
+) -> Result<PlanEnv, CoreError> {
+    let skills = registry.targets().skills(ctx);
+    // The agent CLI is looked up for a connect that may run it, as `installViaPlugin` does.
+    let binary = planner
+        .command_binaries()
+        .first()
+        .and_then(|name| which(name, ctx.env.get("PATH").map_or("", String::as_str)));
+    let (skills, skills_keep) = match skills {
+        Some((list, keep)) => (Some(list), keep),
+        None => (None, vec![]),
+    };
+    let text = |p: &PathBuf| p.to_string_lossy().into_owned();
     Ok(PlanEnv {
+        home: text(&ctx.home),
+        binary,
+        skills,
+        skills_keep,
         now: ctx.now.floor() as i64,
         pacer_argv: pacer_argv(ctx)?,
         mcp: Some(false),
-        folder: Some(folder.to_string_lossy().into_owned()),
-        planner_key: agent.to_string(),
+        folder: Some(text(&target.folder)),
+        skill_folder: target.skill_folder.as_ref().map(text),
+        planner_account: target.account.clone(),
+        planner_key: target.key.clone(),
+        config_env: target.config_env.clone(),
         mode: Mode::Connect,
-        ..PlanEnv::default()
     })
 }
 
@@ -175,8 +286,9 @@ pub fn run_effect(ctx: &Ctx, registry: &Registry, request: &Value) -> Result<Val
     })?;
     let consent = params.get("consent").and_then(Value::as_bool) == Some(true);
     let revision = params.get("preview_revision").and_then(Value::as_str);
-    let engine = engine(ctx)?;
-    let env = plan_env(ctx, agent)?;
+    let engine = engine(ctx, registry)?;
+    let target = registry.targets().target(ctx, agent, kind == "connect")?;
+    let env = plan_env(ctx, registry, &*planner, &target)?;
     let now = env.now;
     match kind {
         "preview" => Ok(preview_json(&engine.preview(&*planner, &env)?)),
@@ -198,7 +310,7 @@ pub fn run_effect(ctx: &Ctx, registry: &Registry, request: &Value) -> Result<Val
             )
         }
         "disconnect" => {
-            let removed = match engine.disconnect(&*planner, &env.planner_key)? {
+            let removed = match engine.disconnect(&*planner, agent)? {
                 Some(r) => r
                     .removed
                     .into_iter()

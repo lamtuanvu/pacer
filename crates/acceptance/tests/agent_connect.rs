@@ -12,7 +12,22 @@ fn sandbox() -> Sandbox {
     // The service manager must never be reachable from these scenarios.
     sb.stub("launchctl", Recipe::Broken);
     sb.stub("systemctl", Recipe::Broken);
+    // The agent CLIs are never the real ones: `claude mcp get pacer` answers "not registered",
+    // every call is recorded in the sandbox HOME.
+    for name in ["claude", "codex", "cursor-agent", "opencode"] {
+        sb.stub_script(
+            name,
+            &format!(
+                "#!/bin/sh\necho \"{name} $*\" >> \"$HOME/cli-calls.log\"\n[ \"$1\" = \"--version\" ] && {{ echo 1.0.0; exit 0; }}\nexit 1\n"
+            ),
+        );
+    }
     sb
+}
+
+/// The recorded agent CLI calls (empty when none ran).
+fn cli_calls(sb: &Sandbox) -> String {
+    fs::read_to_string(sb.home().join("cli-calls.log")).unwrap_or_default()
 }
 
 fn claude_dir(sb: &Sandbox) -> PathBuf {
@@ -70,8 +85,9 @@ fn s4_3_1_connect_with_the_preview_revision_keeps_the_users_entries() {
     let service = sb.serve();
     let p = preview(&sb, &service);
     assert_eq!(p["agent"], "claude-code");
-    assert_eq!(p["changes"][1]["change"], "update");
-    assert_eq!(p["changes"][2]["change"], "kept");
+    assert_eq!(p["changes"][1]["change"], "create");
+    assert_eq!(p["changes"][2]["change"], "update");
+    assert_eq!(p["changes"][3]["change"], "kept");
     assert_eq!(
         text(&settings(&sb)),
         USER_SETTINGS,
@@ -87,7 +103,11 @@ fn s4_3_1_connect_with_the_preview_revision_keeps_the_users_entries() {
         before["hooks"]["SessionStart"][0]
     );
     assert_eq!(after["theme"], "dark");
-    assert!(text(&settings(&sb)).contains("status --hook claude-code"));
+    assert!(text(&settings(&sb)).contains("--planner claude-code"));
+    assert!(
+        !cli_calls(&sb).contains("mcp add"),
+        "connect never registers MCP"
+    );
     // The snapshot store is private: files are never returned by an operation.
     assert!(!done.to_string().contains("other-start"));
     let again = preview(&sb, &service);
@@ -210,7 +230,7 @@ fn s4_3_4_undo_restores_within_seven_days_and_refuses_after() {
         "This repair is older than 7 days and can no longer be undone"
     );
     assert!(
-        text(&settings(&sb)).contains("status --hook"),
+        text(&settings(&sb)).contains("--planner claude-code"),
         "the refused undo changed nothing"
     );
 }
@@ -227,7 +247,7 @@ fn s4_3_5_an_oversize_snapshot_connects_without_undo() {
     let done = connect(&sb, &service);
     assert_eq!(done["undo"]["available"], false);
     assert_eq!(done["undo"]["reason"], "too large to keep a copy");
-    assert!(text(&settings(&sb)).contains("status --hook"));
+    assert!(text(&settings(&sb)).contains("--planner claude-code"));
 }
 
 /// 6: a manifest and undo directory the TypeScript installer wrote undo correctly.
@@ -335,12 +355,19 @@ fn s4_3_8_a_symlink_out_of_the_config_folder_is_refused() {
     std::os::unix::fs::symlink(outside.join("settings.json"), settings(&sb))
         .unwrap_or_else(|e| panic!("{e}"));
     let service = sb.serve();
-    let revision = preview(&sb, &service)["revision"].clone();
+    // The planner reads settings.json to preview and to connect; either way the link is refused.
+    let (status, body) = call(
+        &sb,
+        &service,
+        "agent.preview",
+        json!({"agent": "claude-code"}),
+    );
+    assert!(status >= 400, "{body}");
     let (status, body) = call(
         &sb,
         &service,
         "agent.connect",
-        json!({"agent": "claude-code", "consent": true, "preview_revision": revision}),
+        json!({"agent": "claude-code", "consent": true, "preview_revision": "any"}),
     );
     assert!(status >= 400, "{body}");
     assert!(

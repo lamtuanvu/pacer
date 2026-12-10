@@ -72,14 +72,14 @@ impl AgentEffects for HttpEffects {
 }
 
 /// The native effects for a request whose agent has a compiled-in planner; `None` leaves the
-/// request with the core (until S4.4 supplies every planner).
+/// request with the core.
 pub(crate) fn native_effects(
     ctx: &Ctx,
     params: &Value,
 ) -> Option<pacer_agent_connect::ops::NativeEffects> {
     let agent = params.get("agent").and_then(Value::as_str)?;
-    pacer_agent_connect::ops::has_planner(agent).then(|| pacer_agent_connect::ops::NativeEffects {
+    pacer_planners::has_planner(agent).then(|| pacer_agent_connect::ops::NativeEffects {
         ctx: ctx.clone(),
-        registry: std::sync::Arc::new(pacer_agent_connect::ops::Registry::builtin()),
+        registry: std::sync::Arc::new(pacer_planners::registry()),
     })
 }

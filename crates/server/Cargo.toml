@@ -42,6 +42,7 @@ pacer-dispatch-ops = { path = "../dispatch-ops" }
 pacer-issues = { path = "../issues" }
 pacer-install = { path = "../install" }
 pacer-agent-connect = { path = "../agent-connect" }
+pacer-planners = { path = "../planners" }
 pacer-update = { path = "../update" }
 pacer-runtime = { path = "../runtime" }
 pacer-assistant-ops = { path = "../assistant-ops" }

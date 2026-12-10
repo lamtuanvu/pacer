@@ -1,6 +1,5 @@
-//! A minimal planner for `claude-code`, compiled only into tests and `test-seams` builds, so
-//! the engine and the operations can be exercised end to end before the real adapters (S4.4)
-//! exist. It writes a skill file and two hooks into `settings.json`.
+//! A minimal planner for `claude-code`, compiled only into this crate's unit tests, so the
+//! engine can be exercised without the real adapters (`pacer-planners`). It writes a skill file and two hooks into `settings.json`.
 use crate::engine::{Planner, PreviewFiles};
 use crate::fsx::shell_command;
 use crate::hookjson::{HookFormat, HookSpec, edit_hooks_file};
@@ -66,13 +65,17 @@ impl Planner for ReferencePlanner {
         Ok(())
     }
 
-    fn preview_files(&self, env: &PlanEnv) -> PreviewFiles {
+    fn preview_files(
+        &self,
+        env: &PlanEnv,
+        _fs: &crate::fsio::Fs,
+    ) -> Result<PreviewFiles, CoreError> {
         let dir = folder(env);
         let join = |p: &str| Path::new(&dir).join(p).to_string_lossy().into_owned();
-        PreviewFiles {
+        Ok(PreviewFiles {
             files: vec![join("skills/pacer/SKILL.md"), join("settings.json")],
             kept: vec![join("CLAUDE.md")],
             ..PreviewFiles::default()
-        }
+        })
     }
 }
