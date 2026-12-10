@@ -1,9 +1,9 @@
 # API and protocol compatibility rules
 
-Applies to: `src/api/**`, `src/serve/**`, `src/mcp/**`, `docs/protocol.md` and `scripts/protocol-doc.ts`. Also applies to any client that reads API results or events.
+Applies to: `src/api/**`, `src/serve/**`, `src/mcp/**`, `docs/protocol.md`, `docs/protocol-v2.md` and `scripts/protocol-doc.ts`. Also applies to any client that reads API results or events.
 Out of scope: CLI human-readable output formatting. Where `--json` output exists, it is in scope.
 Owner: @lamtuanvu
-Canonical sources: [docs/protocol.md](../../docs/protocol.md), `src/api/protocol.ts`, [CHANGELOG.md](../../CHANGELOG.md)
+Canonical sources: [docs/protocol.md](../../docs/protocol.md), [docs/protocol-v2.md](../../docs/protocol-v2.md), `src/api/protocol.ts`, [CHANGELOG.md](../../CHANGELOG.md)
 
 | ID | Rule or convention | Status | Rationale/source | Verification |
 |----|--------------------|--------|------------------|--------------|

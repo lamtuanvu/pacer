@@ -67,8 +67,8 @@ test('stdio negotiates only v3: protocol 2, other values and a missing hello are
  expect(v3.get(2).result.snapshot).not.toHaveProperty('budget');
  expect(v3.get(3).result).toMatchObject({tasks:expect.any(Array),next:null});
  expect(v3.get(4).error.data.code).toBe('invalid_input');
- const refused=await rpc([{id:1,method:'hello'},{id:2,method:'hello',params:{protocol:4}},{id:3,method:'hello',params:{protocol:2}},{id:4,method:'task.list'},{id:5,method:'snapshot'}]);
- for(const id of [1,2,3,4,5]){expect(refused.get(id).error.data.code).toBe('invalid_input');expect(refused.get(id).error.message).toContain('v3');}
+ const refused=await rpc([{id:1,method:'hello'},{id:2,method:'hello',params:{protocol:4}},{id:3,method:'hello',params:{protocol:2}},{id:4,method:'task.list'},{id:5,method:'snapshot'},{id:6,method:'_internal.nope'}]);
+ for(const id of [1,2,3,4,5,6]){expect(refused.get(id).error.data.code).toBe('invalid_input');expect(refused.get(id).error.message).toContain('v3');}
  expect(refused.get(3).error.message).toContain('protocol 2');
 });
 

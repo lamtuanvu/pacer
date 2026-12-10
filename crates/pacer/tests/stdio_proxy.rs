@@ -12,6 +12,39 @@ use std::{
 #[path = "support/keychain_stub.rs"]
 mod keychain_stub;
 
+/// Ops the native catalog serves that the TypeScript core does not register.
+const NATIVE_ONLY_OPS: [&str; 5] = [
+    "discovery.list",
+    "discovery.network.get",
+    "discovery.network.set",
+    "discovery.respond",
+    "discovery.set",
+];
+
+/// Removes the native-only ops from every hello result's `ops` list so the rest compares with
+/// TypeScript, and returns how many hello results carried all of them.
+fn strip_native_only_ops(lines: &mut [serde_json::Value]) -> usize {
+    let mut carried = 0;
+    for line in lines {
+        let Some(ops) = line
+            .get_mut("result")
+            .and_then(|result| result.get_mut("ops"))
+            .and_then(serde_json::Value::as_array_mut)
+        else {
+            continue;
+        };
+        let before = ops.len();
+        ops.retain(|op| {
+            !op.as_str()
+                .is_some_and(|name| NATIVE_ONLY_OPS.contains(&name))
+        });
+        if before - ops.len() == NATIVE_ONLY_OPS.len() {
+            carried += 1;
+        }
+    }
+    carried
+}
+
 fn exchange(command: Command, input: Vec<u8>) -> Output {
     exchange_with_events(command, input, false)
 }
@@ -169,8 +202,15 @@ fn forwards_hello_ops_and_events_unchanged() {
         lines.sort_by_key(|line| line["id"].to_string());
         lines
     };
-    assert_eq!(parse(&actual.stdout), parse(&expected.stdout));
-    assert_eq!(parse(&actual.stdout).len(), 5);
+    let (mut native, mut reference) = (parse(&actual.stdout), parse(&expected.stdout));
+    assert_eq!(
+        strip_native_only_ops(&mut native),
+        1,
+        "native hello lists the discovery ops"
+    );
+    assert_eq!(strip_native_only_ops(&mut reference), 0);
+    assert_eq!(native, reference);
+    assert_eq!(native.len(), 5);
     assert!(String::from_utf8_lossy(&actual.stderr).contains("native hello 1"));
     assert!(
         actual
@@ -240,7 +280,15 @@ fn hello_accepts_only_v3_and_preserves_validation() {
             .map(|line| serde_json::from_slice(line).unwrap())
             .collect()
     };
-    assert_eq!(parse(&actual.stdout), parse(&expected.stdout));
+    let (mut native, mut reference) = (parse(&actual.stdout), parse(&expected.stdout));
+    // Three hellos negotiate (3, 3.0, 3e0); each lists the native-only ops.
+    assert_eq!(
+        strip_native_only_ops(&mut native),
+        3,
+        "native hellos list the discovery ops"
+    );
+    assert_eq!(strip_native_only_ops(&mut reference), 0);
+    assert_eq!(native, reference);
     let stderr = String::from_utf8_lossy(&actual.stderr);
     // Only protocol 3 negotiates (3, 3.0, 3e0); every other value is the same typed refusal.
     for id in [2, 6, 7] {

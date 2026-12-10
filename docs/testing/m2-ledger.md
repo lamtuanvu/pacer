@@ -903,8 +903,8 @@ The seventeen Phase 1–2 workflow-frame operations are TS-forwarded: run and st
 lives in the workflow tables of the task store (`src/workflow/store.ts`),
 engine advancement runs in the TypeScript background worker, and run changes
 publish `run` entities through the TypeScript outbox (ADR 0029, ARCH-16). The
-protocol change is additive and v3-only (`V3_ONLY_OPS` in `src/api/v2-compat.ts`,
-mirrored in `pacer-read-model::v2_compat::surface`).
+protocol change is additive and v3-only (the v2 adapter that held `V3_ONLY_OPS`,
+`src/api/v2-compat.ts` and `pacer-read-model::v2_compat::surface`, was removed in S8.2).
 
 These operations have rows in the generated operation table near the top of this file.
 

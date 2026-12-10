@@ -311,8 +311,7 @@ export async function runStdio(
           break;
         }
         default: {
-          // `_internal.*` is the sealed bridge to the front door, never a client method: it stays unknown_op.
-          if (protocol !== 3 && !r.method.startsWith("_internal.")) throw new CoreError("invalid_input", NEEDS_HELLO);
+          if (protocol !== 3) throw new CoreError("invalid_input", NEEDS_HELLO);
           if (getCtx().env.PACER_WORK_GRANT) {
             const client = await connectClient(getCtx(), { protocol: 3 });
             try { result = await client.call(r.method, r.params ?? {}); } finally { client.close(); }

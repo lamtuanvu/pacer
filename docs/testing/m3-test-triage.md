@@ -19,11 +19,11 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 | Bucket | Code files | Tests | Support | Code lines |
 | --- | ---: | ---: | ---: | ---: |
 | `binary-e2e` | 20 | 17 | 3 | 5025 |
-| `src-unit` | 1097 | 1001 | 96 | 182247 |
+| `src-unit` | 1097 | 1001 | 96 | 182250 |
 | `kept` | 399 | 285 | 114 | 43862 |
-| `parity` | 159 | 146 | 13 | 33001 |
+| `parity` | 159 | 146 | 13 | 33002 |
 | `plugin` | 49 | 42 | 7 | 10235 |
-| **Total** | 1724 | 1491 | 233 | 274370 |
+| **Total** | 1724 | 1491 | 233 | 274374 |
 
 Data files: 321 in 62 groups. 4 groups have no referencing file; 6 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
@@ -74,7 +74,7 @@ Code files that reach `src/` transitively: 1369, of which 80 are `kept` (direct 
 | `test/api-read-model-tasks.test.ts` | test | `src-unit` | src | 71 | 3 | yes | api |
 | `test/api-sqlite-snapshot.test.ts` | test | `src-unit` | src | 52 | 2 | yes | api |
 | `test/api-stdio-client.test.ts` | test | `src-unit` | src | 144 | 4 | yes | api |
-| `test/api-stdio.test.ts` | test | `src-unit` | src | 123 | 3 | yes | api |
+| `test/api-stdio.test.ts` | test | `src-unit` | src | 126 | 3 | yes | api |
 | `test/api-task-list-enrichment.test.ts` | test | `src-unit` | src | 56 | 6 | yes | api |
 | `test/api-terminal.test.ts` | test | `src-unit` | src | 197 | 9 | yes | api |
 | `test/api-v3.test.ts` | test | `src-unit` | src | 102 | 11 | yes | api |
@@ -1409,7 +1409,7 @@ Code files that reach `src/` transitively: 1369, of which 80 are `kept` (direct 
 | `test/serve-plugin-native.test.ts` | test | `src-unit` | src | 302 | 2 | yes | serve |
 | `test/serve-read-cache.test.ts` | test | `src-unit` | src | 59 | 1 | yes | serve |
 | `test/serve-snapshot-cache.test.ts` | test | `src-unit` | src | 42 | 2 | yes | serve |
-| `test/serve-status-cache.test.ts` | test | `parity` | parity | 159 | 2 | yes | serve |
+| `test/serve-status-cache.test.ts` | test | `parity` | parity | 160 | 2 | yes | serve |
 | `test/serve-task-supervisor.test.ts` | test | `src-unit` | src | 52 | 3 | yes | serve |
 | `test/serve-tui-human.test.ts` | test | `src-unit` | src | 57 | 3 | yes | serve |
 | `test/serve-usage-refresh.test.ts` | test | `src-unit` | src | 65 | 3 | yes | serve |

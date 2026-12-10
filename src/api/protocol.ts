@@ -15,4 +15,4 @@ export function helloBody() {
   return { coreBuild: coreBuildDescriptor(), protocol: PROTOCOL_VERSION, pacer: pkg.version, ops: opNames(), events: ["desktop.update", "plugin", "pause", "task", "mode", "config", "reset", "planner", "executor", "account", "host", "repo", "counts", "attention", "activity", "job", "notify", "message", "liveness", "machine", "run", "decision", "question", "assistant", "discovery.found", "control", "terminal", "canvas_project", "canvas_board", "canvas_comment", "canvas_attachment", "canvas_finding"] };
 }
 
-export type { ApiEvent, ApiEventV2, ApiEventV3 } from "@pacer/view-model/wire/api";
+export type { ApiEvent, ApiEventV3 } from "@pacer/view-model/wire/api";
