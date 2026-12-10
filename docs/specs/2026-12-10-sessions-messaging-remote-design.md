@@ -57,8 +57,8 @@ Each row is removed in the piece named, together with its tests. "Why" is the de
 | # | Dropped | Why | Piece |
 |---|---|---|---|
 | 1 | Remote attempts (an agent run on an SSH host), the remote PTY session mode, the uploaded remote binary, remote recording and session-file mirroring, remote viewers, `socket-path` remote parts. Decision A3. | They conflict with structured drivers and write an executable on another machine. Host management stays. If remote hosts prove to be in real use, an SSH-spawned driver is a separate piece (about 6 days, not in the total). | S5.10 |
-| 2 | Session protocol 1.0 and 1.1 (controller, take, force, release). Keep 1.2 (shared viewers) and the recording format. | Same binary hosts and views; no rollback. | S5.5 |
-| 3 | Report hooks, `PACER_REPORT_TOKEN` and `pacer report` for delegated attempts. Keep a `session-status.json` for conversations only. | Delegated work reports through the driver. | S5.8 |
+| 2 | Session protocol 1.0 and 1.1 (controller, take, force, release), and with them the `attach --control` and `--force` flags. Keep 1.2 (shared viewers), `--read-only` and `--replay`, and the recording format. | Same binary hosts and views; no rollback. | S5.5 |
+| 3 | Report hooks, `PACER_REPORT_TOKEN` and the `pacer report` verb (retired in the command-line spec). Keep a `session-status.json` for conversations only. | Delegated work reports through the driver. | S5.8 |
 | 4 | The takeover relaunch through `takeover.json` and the runner wait. Replaced by stop, then resume (S5.9). | The runner and the host must not poll a file to agree. | S5.9 |
 | 5 | Live typing of messages and answers into a delegated task's terminal (`live.ts`, live answer lane). Decision A5. | Drivers carry the turn. Typing stays only for conversation sessions. | S5.6 |
 | 6 | The Orca terminal target, `OrcaSessionHost`, legacy terminal app names, `agy` in takeover. | Orca is retired; one name per terminal. | S5.5, S5.9 |
@@ -124,7 +124,7 @@ Each piece lands as one branch with its own review. Common rules: acceptance run
 - Needs: S5.1, S1.3. Tier L / L. Size 2.5.
 - Acceptance:
   1. Discovery off: no UDP socket is bound on port 5353.
-  2. On and network approved: a second instance on a loopback or test link appears in `discovery.list` with a sanitised name.
+  2. On and network approved: a datagram injected through the test responder seam (below) appears in `discovery.list` with a sanitised name. No real multicast is used.
   3. A TXT value of 10 KB or with control characters is dropped or cut and never stored raw.
   4. `discovery.respond pair` with no pairing handler is `unavailable`; the prompt stays open.
   5. Hand-corrupted state: the error names the file and the file is not overwritten.
@@ -156,6 +156,8 @@ Each piece lands as one branch with its own review. Common rules: acceptance run
   5. A child whose run ends before reading: the parent gets a not-delivered report and the messages stay pending.
   6. A caller with an enforcement token gets `not_allowed`.
   7. `msg.wait` at its 3000 s cap returns promptly with `unavailable` when the service shuts down.
+  8. A message to a conversation session is typed once into its PTY and is `delivered`; a second identical `request_id` types nothing.
+  9. A message to a task under takeover (PTY `driving`, S5.9) is queued as pending and not typed; after `task.hand_back` it is delivered by `resume_turn` once.
 - Deletes: `src/messaging/{store,send,turns,participants,hooks,identity,caller-reach,closed,planner-hold,publish,run-route,types,policy,live}.ts`, `src/api/{ops-msg,msg-bridge}.ts`, `msg_write_sync.rs`.
 
 ### S5.7 Messaging broker and liveness
@@ -166,12 +168,12 @@ Each piece lands as one branch with its own review. Common rules: acceptance run
   2. A child on an exhausted account escalates to the parent and receives no nudge.
   3. A tick that outlasts the interval does not start a second concurrent tick.
   4. A panic on a bad row: the loop restarts after backoff, health shows the restart, other loops continue.
-  5. A Stop hook blocked three times on one pending set is allowed on the fourth and an escalation is recorded.
+  5. A Stop hook blocks the same pending set `messaging.hooks.stop_release_after` times (default 2), then allows the next stop and an escalation is recorded; run with the default and with a configured value of 3.
 - Deletes: `src/messaging/{broker,liveness,liveness-store}.ts`, `brokerTimer`.
 
 ### S5.8 Conversation sessions, attachments, agent sessions
 - Goal: `session.*` native. A conversation is a task with `interactionMode=conversation` whose agent CLI runs in a PTY under the session host (B8). No `PACER_*` authority reaches the child environment. Attachments: drafts, size and count caps, hashed names, mode 0600. Conversation status through `session-status.json` only. `session.agent.*` start through the step 1 drivers.
-- Needs: S1.1, S1.2, S1.4, S1.L, S5.5. Tier L / L. Size 3.5.
+- Needs: S1.1, S1.2, S1.4, S1.L, S5.5, S1.19 to S1.21, S1.H (and S1.11 for `session.agent.retry` through `resume_turn`). Tier L / L. Size 3.5.
 - Acceptance:
   1. With a Claude stub CLI, `session.create` starts a PTY session in the repo worktree; `task.session` shows it and a viewer sees the first output.
   2. An executor session or a work grant gets `not_allowed` from `session.create`.
@@ -181,6 +183,12 @@ Each piece lands as one branch with its own review. Common rules: acceptance run
   6. Service killed while the session runs: the session stays attachable; `session.resume` after exit resumes the native agent session id.
   7. `session.file.read` through a symlink out of the worktree is refused.
   8. `session.agent.create` with a stub driver runs without a PTY and its journal is readable through `session.agent.get`.
+  9. `session.agent.create` twice with the same `request_id` returns the same session; with different details it is refused.
+  10. `session.agent.list` shows the task's sessions with their states; `session.agent.end` stops one and leaves the others and the primary attempt running.
+  11. `session.agent.retry` after a failed session starts a new attempt through the driver with the same brief; `session.agent.resume` after an end resumes the recorded harness session, and refuses when none was recorded.
+  12. A second agent session in a task whose worktree the primary attempt uses follows the admission and path reservation rules that exist today: a session that would write the same paths as a live one is refused with `conflict` naming it.
+  13. Typing: a message to a conversation session is typed once into its PTY (see S5.6).
+- User-visible consequence (decision B8): an extra agent session is today an interactive agent a person types into, with its own recording and reconnect address (`docs/interactive-sessions.md`, "Several agents in one task"). On drivers it becomes a journal view: the person reads, sends a turn, answers and interrupts, but does not type into a terminal. Owners: the app change to the task agent panel and the new-agent form belongs to this piece's app part (reviewed by the UI reviewer); `docs/interactive-sessions.md` is rewritten in this piece; a CHANGELOG line is required (REPO-7). The maintainer confirms once that journal-only is intended; if not, decision B8 is reopened for `session.agent.*` and S5.8 drops its driver dependency.
 - Deletes: `src/session/*` not listed under S5.5 or S5.9, `src/attachments/*`, `src/api/{ops-session,session-lifecycle-bridge,ops-agent-sessions}.ts`.
 
 ### S5.9 Takeover, hand back, attach, session info
@@ -273,6 +281,10 @@ Tools whose operation does not exist yet answer `unavailable` per tool and are n
 - Goal: delete what remains of the area and its bridge routes; gate zero (every one of the 68 operations has no forward and no bridge route, checked by `scripts/gate`-style counting); live validation (CT-11) for terminals, MCP with a real planner CLI, discovery on a test link; the report.
 - Needs: all above. Tier m / L. Size 1.
 - Acceptance: gate rows for S5 are zero; the live-validation report lists each surface as verified or UNVERIFIED. Takeover with real harness CLIs, real remote hosts and two-machine discovery are UNVERIFIED unless the maintainer provides them.
+
+## Test seams
+
+Several scenarios need a crash at a point, a clock or an injected network source. These exist in test builds only (the `test-seams` cargo feature, as for the scripted fake driver, decision T2) and are named by environment variable; a release binary ignores them: `PACER_TEST_FAILPOINT=<name>` (the process exits at a named point: `identity.rotate.staged`, `msg.send.inserted`, `takeover.stopped`), `PACER_TEST_CLOCK` (an offset clock for snooze, cooldown, lease and backoff times), `PACER_TEST_TICK_MS` (loop interval override), and `PACER_TEST_MDNS_INJECT=<socket path>` (a Unix socket whose datagrams the radio treats as received packets, so no multicast is used). Builders name seams after these, not their own.
 
 ## Order
 
