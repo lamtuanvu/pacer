@@ -1,11 +1,11 @@
 //! Built-in and external terminal opener (`src/terminal/open.ts`).
 #![allow(clippy::result_large_err, clippy::type_complexity)]
+use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_blocker};
 use pacer_config::host::shell_quote;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
-use pacer_plugin_host::{Blocker, BlockerKind, WorkLease, begin_blocker};
 use pacer_sessions::targets::split_argv;
 use serde_json::Value;
 use std::{
@@ -825,10 +825,9 @@ async fn run_process(
     }
 }
 
-fn admission_conflict(err: pacer_plugin_host::BrokerError) -> CoreError {
+fn admission_conflict(err: pacer_admission::AdmissionError) -> CoreError {
     let message = match err {
-        pacer_plugin_host::BrokerError::Effect(msg) => msg,
-        pacer_plugin_host::BrokerError::Invalid(_) => "Desktop work lease owner changed".into(),
+        pacer_admission::AdmissionError::Invalid(_) => "Desktop work lease owner changed".into(),
         other => other.to_string(),
     };
     CoreError::new(Code::Conflict, message)

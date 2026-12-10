@@ -12,26 +12,26 @@
 use pacer_js_json::{Utf16String, WireReply, js_semantics};
 use serde_json::Value;
 
-pub(super) type Units = Vec<u16>;
+pub(crate) type Units = Vec<u16>;
 
 /// A stored work phase; maps to the `pending`/`active` enum literals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Phase {
+pub(crate) enum Phase {
     Pending,
     Active,
 }
 
 /// Blocker fields of a stored lease. `kind` is R3's public `BlockerKind`.
 #[derive(Clone, Debug)]
-pub(super) struct Blocker {
-    pub kind: super::BlockerKind,
+pub(crate) struct Blocker {
+    pub kind: crate::BlockerKind,
     pub id: Units,
     pub label: Units,
 }
 
-/// Process identity (`identity.nullable()`), only ever set by TypeScript.
-#[derive(Clone, Debug)]
-pub(super) struct Identity {
+/// Process identity (`identity.nullable()`), recorded when a lease begins or is claimed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Identity {
     pub pid: u64,
     pub boot_id: Units,
     pub birth: Units,
@@ -39,14 +39,14 @@ pub(super) struct Identity {
 
 /// Remote evidence (`remote.optional()`).
 #[derive(Clone, Debug)]
-pub(super) struct Remote {
+pub(crate) struct Remote {
     pub host: Units,
     pub dir: Units,
 }
 
 /// Orca binding (`orca.optional()`).
 #[derive(Clone, Debug)]
-pub(super) struct Orca {
+pub(crate) struct Orca {
     pub dispatch_id: Units,
     pub terminal: Option<Units>,
     pub incarnation_id: Option<Units>,
@@ -55,7 +55,7 @@ pub(super) struct Orca {
 /// A field first assigned by the current action, in assignment order. Such a
 /// field is appended to the lease object rather than emitted at its shape slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Late {
+pub(crate) enum Late {
     RunDir,
     Remote,
     Launched,
@@ -64,7 +64,7 @@ pub(super) enum Late {
 
 /// A single admission lease, kept in shape order after decoding.
 #[derive(Clone, Debug)]
-pub(super) struct Lease {
+pub(crate) struct Lease {
     pub id: String,
     pub blocker: Blocker,
     pub owner: String,
@@ -81,6 +81,11 @@ pub(super) struct Lease {
 }
 
 impl Lease {
+    /// The recorded run directory as a path, when it is representable.
+    pub fn run_dir_path(&self) -> Option<std::path::PathBuf> {
+        let units = self.run_dir.as_deref()?;
+        String::from_utf16(units).ok().map(std::path::PathBuf::from)
+    }
     /// Set `runDir`, marking it an action-appended field when it was absent.
     pub fn set_run_dir(&mut self, u: Units) {
         if self.run_dir.is_none() && !self.appended.contains(&Late::RunDir) {
@@ -112,7 +117,7 @@ impl Lease {
 }
 
 /// The lossless parent of the whole admission row.
-pub(super) struct AdmissionState {
+pub(crate) struct AdmissionState {
     pub reservation: Option<Units>,
     pub leases: Vec<Lease>,
     /// `survivors: true` (`literal(true).optional()`): the reservation admitted survivor leases.
@@ -256,10 +261,10 @@ fn project_blocker(snap: &WireReply) -> Option<Blocker> {
         &["task", "session", "launch", "operation"],
     )?;
     let kind = match kind {
-        "task" => super::BlockerKind::Task,
-        "session" => super::BlockerKind::Session,
-        "launch" => super::BlockerKind::Launch,
-        _ => super::BlockerKind::Operation,
+        "task" => crate::BlockerKind::Task,
+        "session" => crate::BlockerKind::Session,
+        "launch" => crate::BlockerKind::Launch,
+        _ => crate::BlockerKind::Operation,
     };
     let id = str_nonempty(snap, "/blocker/id")?;
     let label = str_at(snap, "/blocker/label")?;
@@ -402,7 +407,7 @@ fn enum_at<'a>(snap: &WireReply, p: &str, choices: &'a [&str]) -> Option<&'a str
 }
 
 /// The only stored-string comparator: exact UTF-16 units against `&str`.
-pub(super) fn same(units: &[u16], text: &str) -> bool {
+pub(crate) fn same(units: &[u16], text: &str) -> bool {
     units.iter().copied().eq(text.encode_utf16())
 }
 

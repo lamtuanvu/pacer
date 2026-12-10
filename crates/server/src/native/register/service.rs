@@ -1,4 +1,7 @@
-use pacer_foundation::api::NativeOp;
+use pacer_foundation::{
+    Ctx,
+    api::{NativeOp, OpFuture},
+};
 use pacer_install::{agent_detect, agent_ops as agent_ops_mod, install_ops};
 use pacer_update::{apply, handover, onboarding, service_status, update_check};
 
@@ -6,7 +9,7 @@ pub(crate) fn ops() -> &'static [NativeOp] {
     &[
         NativeOp {
             name: "service.status",
-            call: service_status,
+            call: service_status_with_runtime,
         },
         NativeOp {
             name: "update.check",
@@ -53,4 +56,19 @@ pub(crate) fn ops() -> &'static [NativeOp] {
             call: agent_ops_mod::agent_effects_stub,
         },
     ]
+}
+
+/// `service.status` plus `runtime`: the background loops' health as the serving process last
+/// wrote it (`state/background-worker.json` core-off). Absent when no service has written one.
+fn service_status_with_runtime(ctx: &Ctx, params: serde_json::Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let mut status = service_status(ctx, params).await?;
+        let core_off = pacer_foundation::core_off::is_off();
+        if let Some(health) = pacer_runtime::read_health(&ctx.pacer_home, core_off).await
+            && let Some(fields) = status.as_object_mut()
+        {
+            fields.insert("runtime".into(), health);
+        }
+        Ok(status)
+    })
 }

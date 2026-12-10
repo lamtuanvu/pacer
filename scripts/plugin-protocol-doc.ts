@@ -88,5 +88,8 @@ if (import.meta.main) {
   if (process.argv.includes("--check")) {
     const fresh = readFileSync(docPath, "utf8") === doc && readFileSync(schemaPath, "utf8") === schema;
     if (!fresh) { console.error("plugin protocol docs are stale; run bun run plugin:protocol"); process.exit(1); }
-  } else { writeFileSync(docPath, doc); writeFileSync(schemaPath, schema); }
+  } else {
+    // The schema file is hand-owned (P1): zod is checked against it, never written over it.
+    writeFileSync(docPath, doc);
+  }
 }

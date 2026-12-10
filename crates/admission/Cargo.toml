@@ -1,0 +1,24 @@
+[package]
+name = "pacer-admission"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pacer-js-json = { path = "../js-json" }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
+uuid = { version = "1", features = ["v4"] }
+nix = { version = "0.31", features = ["user"] }
+thiserror.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libproc = "0.14"
+
+[dev-dependencies]
+libc = "0.2"
+
+[lints]
+workspace = true

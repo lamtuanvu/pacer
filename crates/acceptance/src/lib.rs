@@ -11,6 +11,7 @@
 //! No Bun is involved, so the harness outlives the TypeScript core.
 mod guard;
 mod http;
+mod lifecycle;
 mod rpc;
 mod sandbox;
 mod stub;
