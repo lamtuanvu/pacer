@@ -1732,6 +1732,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-events"
+version = "0.1.0"
+dependencies = [
+ "pacer-foundation",
+ "pacer-lifecycle",
+ "pacer-store",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "pacer-fixtures"
 version = "0.0.0"
 dependencies = [
@@ -2188,6 +2204,7 @@ dependencies = [
  "pacer-discovery-ops",
  "pacer-dispatch-ops",
  "pacer-engine",
+ "pacer-events",
  "pacer-foundation",
  "pacer-install",
  "pacer-issues",

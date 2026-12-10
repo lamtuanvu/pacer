@@ -50,6 +50,7 @@ pub mod native_listener;
 #[cfg(target_os = "macos")]
 pub mod native_trust;
 pub mod proxy;
+mod pump_loop;
 pub(crate) mod read_cache;
 mod session_ws;
 #[cfg(test)]

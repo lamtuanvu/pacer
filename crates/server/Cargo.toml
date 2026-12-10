@@ -13,7 +13,7 @@ default = ["core"]
 core = []
 test-ops = ["pacer-config-ops/test-ops", "pacer-core-bridge/test-ops"]
 # Fault-injection loops for the acceptance harness (`PACER_TEST_SEAM_*`). Never in a release build.
-test-seams = ["pacer-runtime/test-seams"]
+test-seams = ["pacer-runtime/test-seams", "pacer-events/test-seams"]
 
 [dependencies]
 tokio.workspace = true
@@ -29,6 +29,7 @@ pacer-status = { path = "../status" }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 pacer-config = { path = "../config" }
 pacer-engine = { path = "../engine" }
+pacer-events = { path = "../events" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-store = { path = "../store" }
 pacer-read-model = { path = "../read-model" }

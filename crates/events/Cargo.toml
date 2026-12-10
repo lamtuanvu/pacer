@@ -1,0 +1,28 @@
+[package]
+name = "pacer-events"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# Fault injection for the acceptance harness (`PACER_TEST_SEAM_PUMP`). Never in a release build.
+test-seams = []
+
+[dependencies]
+pacer-foundation = { path = "../foundation" }
+pacer-lifecycle = { path = "../lifecycle" }
+pacer-store = { path = "../store" }
+rusqlite = { version = "0.41", features = ["bundled"] }
+rustix = { version = "1", features = ["process"] }
+sha2 = "0.10"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

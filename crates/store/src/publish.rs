@@ -19,6 +19,37 @@ pub struct PublishReport {
 /// Serializes the outbox and snapshot under the same cross-runtime `link` lock.
 /// Like the TypeScript publisher, persistence failures are returned in the report.
 pub fn publish(ctx: &Ctx, events: &[Value]) -> PublishReport {
+    publish_with(ctx, events, None)
+}
+
+/// Runs before the lines are appended, under the `link` lock. An error cancels the append and is
+/// reported like any other persistence failure (the pump stages its publication receipt here).
+pub type BeforeAppend<'a> = &'a dyn Fn(&[Value]) -> io::Result<()>;
+
+type Hook = Box<dyn Fn() + Send + Sync>;
+static HOOKS: std::sync::Mutex<Vec<Hook>> = std::sync::Mutex::new(Vec::new());
+
+/// Process-local wake-up after a successful publish (the TypeScript `subscribeOutbox`). Readers
+/// still poll, because another process may be the writer.
+pub fn on_publish(hook: impl Fn() + Send + Sync + 'static) {
+    HOOKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(Box::new(hook));
+}
+
+/// Wakes the process-local readers. The pump calls it after a recovery replay too.
+pub fn notify_published() {
+    for hook in HOOKS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        hook();
+    }
+}
+
+pub fn publish_with(
+    ctx: &Ctx,
+    events: &[Value],
+    before_append: Option<BeforeAppend<'_>>,
+) -> PublishReport {
     let mut report = PublishReport::default();
     let options = LockOptions {
         timeout: Duration::from_secs(5),
@@ -44,6 +75,9 @@ pub fn publish(ctx: &Ctx, events: &[Value]) -> PublishReport {
             entries.push(json!({"seq":snapshot["seq"],"at":js_number(ctx.now),"envelope":event}));
         }
         if !entries.is_empty() {
+            if let Some(before) = before_append {
+                before(&entries)?;
+            }
             append_outbox_for_publish(ctx, &entries)?;
             write_latest(ctx, &snapshot)?;
             rotate_outbox(ctx)?;
@@ -54,6 +88,9 @@ pub fn publish(ctx: &Ctx, events: &[Value]) -> PublishReport {
         Ok(Ok(seq)) => {
             report.seq = seq;
             report.transports.push("outbox");
+            if !events.is_empty() {
+                notify_published();
+            }
         }
         Ok(Err(e)) => report.errors.push(format!("outbox: {e}")),
         Err(e) => report.errors.push(format!("outbox: {e}")),
