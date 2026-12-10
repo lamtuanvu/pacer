@@ -6,6 +6,7 @@ import { initialState, type StoreState } from "../app/src/data/store";
 import { TaskContext } from "../app/src/screens/task-shared";
 import { CanvasPage } from "../app/src/screens/canvas/CanvasPage";
 import { BoardStatusBlock } from "../app/src/screens/canvas/FindingsPanel";
+import { BoardFrame } from "../app/src/screens/canvas/BoardFrame";
 import type { Finding } from "../src/canvas/findings";
 import type { ApiEvent } from "../src/api/protocol";
 import { domText, installDom, mount, tick, until, unmount, type TestDom } from "./app-setup-health-dom";
@@ -289,6 +290,30 @@ test("the header keeps the title: a finding pill is dropped to a short form when
   const parts = { mark: false, incomingPill: false, status: true };
   expect(headerRoom(337, parts)).toBe("full");
   expect(headerRoom(337, parts, 2)).toBe("short");
+});
+
+async function header(width: number) {
+  const pill = (text: string, short: string) => ({ text, short, tone: "bad" as const, glyph: "M0 0" });
+  dom = installDom();
+  await mount(dom, <BoardFrame board={{ ...boardState("a", { status: "draft" }), key: "base/a", frameWidth: width }} previewBase="/p" zoom={1} frameWidth={width} live={false} selected={false} onSelect={() => {}} position={{ x: 0, y: 0 }}
+    finding={pill("4 blocking", "4")} build={pill("Handoff out of date", "!")} />);
+  const root = dom.container as unknown;
+  const find = (name: string) => all(root).find(n => attr(n, name) !== null);
+  return { finding: find("data-finding"), build: find("data-build") };
+}
+
+test("a board header with both pills: at 200 px the build count stays, at 300 px the build words stay, wide shows both in words", async () => {
+  const narrow = await header(200);
+  expect(narrow.finding).toBeUndefined();
+  expect(text(narrow.build)).toContain("!");
+  await unmount(dom!);
+  const mid = await header(300);
+  expect(mid.finding).toBeUndefined();
+  expect(text(mid.build)).toContain("Handoff out of date");
+  await unmount(dom!);
+  const wide = await header(600);
+  expect(text(wide.finding)).toContain("4 blocking");
+  expect(text(wide.build)).toContain("Handoff out of date");
 });
 
 test("controls in the findings panel are reachable in reading order: rows, then the status control, then Override", async () => {

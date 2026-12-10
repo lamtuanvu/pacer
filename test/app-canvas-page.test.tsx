@@ -144,6 +144,9 @@ test("an unreadable index with no boards does not claim a last good version", as
   const banner = must(all(container).find(n => attr(n, "data-index-error") !== null), "banner");
   expect(text(banner)).toContain("canvas.json could not be read");
   expect(text(banner)).not.toContain("last good version");
+  // The empty state does not promise boards from an agent: the file must be fixed first.
+  expect(domText(container as never)).toContain("can't be read, so no boards are listed");
+  expect(domText(container as never)).not.toContain("as soon as an agent adds them");
 });
 
 test("a missing view says so and offers to open the folder again", async () => {

@@ -496,8 +496,11 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     currentN={revisions?.length ?? compare.newer.n} onRestore={r => void restore(r)} onClose={() => setCompare(null)} busy={busy} />;
   else if (showBuilt && builtShots && current) body = <BuiltCompare key={`${boardKeyOf(current)}:${builtId}:${boardId}`} board={current} compared={builtShots} mode={builtAs} pictures={pictures} picked={current.handoff?.stale ? null : pickedRow} />;
   else if (!boards.length) body = <div className="cv-stage cv-stage--center"><section className="cv-card" aria-labelledby="cv-noboards-title">
-    <h2 id="cv-noboards-title" className="cv-card__title">No boards yet</h2>
-    <p className="cv-card__text">Boards appear here as soon as an agent adds them to <code className="cv-mono">canvas.json</code>.</p>
+    {state?.project.indexError
+      ? <><h2 id="cv-noboards-title" className="cv-card__title">Boards can't be shown yet</h2>
+        <p className="cv-card__text"><code className="cv-mono">canvas.json</code> can't be read, so no boards are listed. Fix the file and they appear here.</p></>
+      : <><h2 id="cv-noboards-title" className="cv-card__title">No boards yet</h2>
+        <p className="cv-card__text">Boards appear here as soon as an agent adds them to <code className="cv-mono">canvas.json</code>.</p></>}
   </section></div>;
   else body = <CanvasStage boards={laidOut} failed={slots} previewBase={state.preview_base} origin={origin} view={pan.view} viewport={stageSize} stageRef={stageRef} handlers={handlers}
     dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} theme={theme} reload={reload} comments={comments} findingFor={findingFor} buildFor={buildFor}>

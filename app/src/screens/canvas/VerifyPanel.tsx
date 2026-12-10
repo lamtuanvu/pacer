@@ -77,7 +77,7 @@ function AttemptNotice({ attempt, copy, copied }: { attempt: Attempt; copy: () =
 }
 
 function Facts({ rows, bare }: { rows: [string, string][]; bare?: boolean }) {
-  return <dl className={bare ? "cv-facts cv-facts--bare" : "cv-facts"}>{rows.map(([k, v]) => <div key={k} className="cv-facts__row"><dt className="cv-label">{k}</dt><dd className="cv-mono">{v}</dd></div>)}</dl>;
+  return <dl className={bare ? "cv-facts cv-facts--bare" : "cv-facts"}>{rows.map(([k, v]) => <div key={k} className="cv-facts__row"><dt className="cv-label">{k}</dt><dd className={/^https?:\/\//.test(v) ? "cv-mono cv-address" : "cv-mono"} title={/^https?:\/\//.test(v) ? v : undefined}>{v}</dd></div>)}</dl>;
 }
 
 export function VerifyPanel(p: VerifyPanelProps) {

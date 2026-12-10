@@ -34,7 +34,8 @@ export function BoardStatusBlock({ board, blocking, unverified, human, busy, mes
   const held = blocking > 0;
   // A failed write says why next to the control; in a short panel (a phone) that spot may be scrolled out of sight.
   const notice = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (message) notice.current?.scrollIntoView?.({ block: "nearest" }); }, [message]);
+  // Each write ends with busy going false, so a repeated failure with the same text scrolls again too.
+  useEffect(() => { if (message && !busy) notice.current?.scrollIntoView?.({ block: "nearest" }); }, [message, busy]);
   const status = STATUS_WORDS[board.status] ?? STATUS_WORDS.draft;
   const options = BOARD_STATUSES.map(s => {
     const heldOption = held && s !== "draft";

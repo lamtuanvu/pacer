@@ -38,6 +38,7 @@
 
 /* Index error banner */
 .cv-banner { display: flex; align-items: flex-start; gap: var(--space-2\.5); padding: var(--space-2\.5) var(--space-3\.5); border-bottom: 1px solid var(--warn-line); background: var(--warn-bg); color: var(--warn-fg); flex-shrink: 0; }
+.cv-banner code { display: inline; white-space: normal; overflow-wrap: anywhere; overflow-x: visible; }
 .cv-banner .cv-cap { color: var(--warn-fg); }
 .cv-banner__text { display: flex; flex-direction: column; gap: var(--space-half); min-width: 0; }
 
@@ -66,7 +67,7 @@
 .cv-sizer { display: block; }
 .cv-frame { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: var(--surface-page); pointer-events: none; }
 .cv-board.is-selected .cv-frame { pointer-events: auto; }
-.cv-frame:focus-visible { outline: var(--stroke-focus) solid var(--focus); outline-offset: var(--stroke-focus); }
+.cv-board__box:has(> .cv-frame.is-held) { outline: var(--stroke-focus) solid var(--focus); outline-offset: var(--space-1); }
 /* Comment mode: the canvas gets the pointer, so a click picks and a drag still pans. */
 .cv-stage.is-commenting .cv-board .cv-frame, .cv-stage.is-writing .cv-board .cv-frame { pointer-events: none; }
 .cv-stage.is-commenting .cv-board { cursor: crosshair; }
@@ -319,7 +320,8 @@
 .cv-steps { list-style: none; margin: 0; padding: 0 var(--space-2\.5); display: flex; flex-direction: column; gap: var(--space-2); }
 .cv-facts { margin: 0 var(--space-3\.5); padding: var(--space-2) var(--space-2\.5); display: flex; flex-direction: column; gap: var(--space-1); border-radius: var(--radius-sm); background: var(--surface-lane); }
 .cv-facts__row { display: flex; flex-direction: column; }
-.cv-facts dd { margin: 0; min-width: 0; white-space: nowrap; overflow-x: auto; }
+.cv-facts dd { margin: 0; overflow-wrap: anywhere; }
+.cv-facts dd.cv-address { min-width: 0; white-space: nowrap; overflow-x: auto; overflow-wrap: normal; }
 .cv-buildrun { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: 0 var(--space-3\.5); padding: var(--space-2) 0; }
 .cv-cmd { display: block; white-space: normal; overflow-wrap: anywhere; padding: var(--space-1) var(--space-1\.5); border-radius: var(--radius-xs); background: var(--surface-lane); color: var(--ink); }
 .cv-last { display: flex; flex-direction: column; gap: var(--space-half); margin: 0 var(--space-3\.5); padding: var(--space-2) var(--space-2\.5); border-radius: var(--radius-sm); background: var(--surface-lane); }
