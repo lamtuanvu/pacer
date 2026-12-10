@@ -79,7 +79,10 @@ pub(crate) fn native_effects(
     ctx: &Ctx,
     params: &Value,
 ) -> Option<pacer_agent_connect::ops::NativeEffects> {
-    if !(pacer_foundation::core_off::is_off() || cfg!(feature = "test-seams")) {
+    if !native_allowed(
+        pacer_foundation::core_off::is_off(),
+        cfg!(feature = "test-seams"),
+    ) {
         return None;
     }
     let agent = params.get("agent").and_then(Value::as_str)?;
@@ -87,4 +90,24 @@ pub(crate) fn native_effects(
         ctx: ctx.clone(),
         registry: std::sync::Arc::new(pacer_planners::registry()),
     })
+}
+
+/// Whether the native agent ops answer: only where Rust owns them (core off, or a seam build).
+pub(crate) fn native_allowed(core_off: bool, test_seams: bool) -> bool {
+    core_off || test_seams
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::native_allowed;
+
+    #[test]
+    fn the_core_on_service_forwards_agent_ops_to_typescript() {
+        assert!(
+            !native_allowed(false, false),
+            "core on, release build: forward"
+        );
+        assert!(native_allowed(true, false), "core off: native");
+        assert!(native_allowed(false, true), "seam build: native");
+    }
 }

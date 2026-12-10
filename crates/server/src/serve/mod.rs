@@ -1209,7 +1209,7 @@ pub async fn run_serve(
     // any request. Best effort: a busy lock means a connect is in flight and does the same.
     // Only where Rust owns the agent ops (core off, or a seam build); until S4.5 the core-on
     // service leaves the install state to the TypeScript core.
-    if core_off || cfg!(feature = "test-seams") {
+    if crate::native::agent_apply_sync::native_allowed(core_off, cfg!(feature = "test-seams")) {
         let ctx = ctx.clone();
         let _ = tokio::task::spawn_blocking(move || {
             let registry = pacer_planners::registry();

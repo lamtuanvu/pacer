@@ -128,14 +128,38 @@ impl Registry {
     }
 }
 
+/// The (device, inode) of a path, following links; `None` when it does not exist.
+fn identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// Whether two paths are the same file or folder, by (device, inode).
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    identity(a).is_some() && identity(a) == identity(b)
+}
+
+/// Whether `path` is `root` or lies under it, by file identity: any alias of `root` (the macOS
+/// data-volume path, a symlinked directory) matches, not only its spelling.
+pub fn inside_by_identity(path: &Path, root: &Path) -> bool {
+    let Some(want) = identity(root) else {
+        return false;
+    };
+    path.ancestors().any(|a| identity(a) == Some(want))
+}
+
 /// A root an environment variable or a strategy supplies: absolute, no `..`, and not `/`, the
 /// home folder, an ancestor of the home folder or of the data home, which would put every file in
-/// reach of an undo.
+/// reach of an undo. Compared by name and by file identity, so an alias of any of them is refused.
 pub fn acceptable_root(path: &Path, home: &Path, pacer_home: &Path) -> bool {
+    let ancestor_of = |of: &Path| {
+        of.starts_with(path)
+            || identity(path).is_some_and(|id| of.ancestors().any(|a| identity(a) == Some(id)))
+    };
     path.is_absolute()
         && path.parent().is_some()
-        && !home.starts_with(path)
-        && !pacer_home.starts_with(path)
+        && !ancestor_of(home)
+        && !ancestor_of(pacer_home)
         && !path
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
@@ -173,22 +197,27 @@ pub fn engine(ctx: &Ctx, registry: &Registry) -> Result<Engine, CoreError> {
     Ok(engine)
 }
 
+/// True when the executable is the account's installed command or lies in the real app bundle
+/// (the logic of the install gate's `installed_identity`).
+pub(crate) fn installed_identity(exe: &Path, home: &Path) -> bool {
+    use pacer_install::guard::RealInstall;
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let real = RealInstall::at(home);
+    let exe = canon(exe);
+    exe == canon(&real.cli) || exe.starts_with(canon(&real.app).join("Contents"))
+}
+
 fn pacer_argv(ctx: &Ctx) -> Result<Vec<String>, CoreError> {
     if let Some(bin) = ctx.env.get("PACER_BIN").filter(|b| !b.is_empty()) {
         return Ok(vec![bin.clone()]);
     }
     let exe = std::env::current_exe().map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
     let argv = vec![exe.to_string_lossy().into_owned()];
-    if argv.iter().any(|a| {
-        a.contains("/.worktrees/")
-            || a.contains("/pacer-cargo-target/")
-            || a.contains("/target/debug/")
-            || a.contains("/target/release/")
-    }) {
+    if !installed_identity(&exe, &ctx.home) {
         return Err(CoreError::new(
             Code::Internal,
             format!(
-                "Refusing to install transient worktree or build output command {}; set PACER_BIN to a stable pacer executable.",
+                "Refusing to install command {}: it is not the installed pacer; set PACER_BIN to a stable pacer executable.",
                 shell_command(&argv)
             ),
         ));

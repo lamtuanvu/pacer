@@ -1460,3 +1460,36 @@ fn the_engine_guard_refuses_the_real_data_home_so_native_ops_cannot_be_switched_
     // Recovery cannot write the data home either: S4.5 must decide how the service may.
     assert!(eng.startup(NOW).is_err() || !pacer_home.join("undo").exists());
 }
+
+#[test]
+fn only_the_installed_command_or_the_app_bundle_may_be_the_hook_command() {
+    use crate::ops::installed_identity;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).expect("mkdir");
+    fs::write(bin.join("pacer"), "x").expect("write");
+    assert!(
+        installed_identity(&bin.join("pacer"), &home),
+        "the installed command"
+    );
+    assert!(installed_identity(
+        Path::new("/Applications/pacer.app/Contents/Resources/pacer"),
+        &home
+    ));
+    for exe in [
+        "cargo-custom/debug/pacer",
+        "project/target/aarch64-apple-darwin/debug/pacer",
+        "project/target/debug/deps/pacer-1234",
+        "copy/pacer",
+    ] {
+        let path = dir.path().join(exe);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(&path, "x").expect("write");
+        assert!(!installed_identity(&path, &home), "{exe}");
+    }
+    // A copy of the installed command elsewhere is a different file.
+    let copy = dir.path().join("copy/pacer-copy");
+    fs::copy(bin.join("pacer"), &copy).expect("copy");
+    assert!(!installed_identity(&copy, &home));
+}

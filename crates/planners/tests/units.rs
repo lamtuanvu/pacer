@@ -376,7 +376,7 @@ fn a_dev_binary_is_never_the_hook_command() {
     )
     .expect_err("the test binary lives in a cargo target directory");
     assert!(
-        err.message.contains("Refusing to install transient"),
+        err.message.contains("Refusing to install command"),
         "{}",
         err.message
     );
@@ -389,4 +389,38 @@ fn a_dev_binary_is_never_the_hook_command() {
         )
         .is_ok()
     );
+}
+
+#[test]
+fn aliases_of_home_and_private_trees_are_refused_by_file_identity() {
+    use pacer_agent_connect::ops::trusted_roots;
+    let t = temp();
+    let ssh = t.home.join(".ssh");
+    fs::create_dir_all(&ssh).expect("ssh");
+    let link = t.root.join("alias-home");
+    std::os::unix::fs::symlink(&t.home, &link).expect("symlink");
+    let up = t.root.join("alias-up");
+    std::os::unix::fs::symlink(t.root.join("Users"), &up).expect("symlink");
+    let ssh_link = t.root.join("alias-ssh");
+    std::os::unix::fs::symlink(&ssh, &ssh_link).expect("symlink");
+    let mut aliases = vec![link, up, ssh_link];
+    // The macOS data-volume spelling of the same folders.
+    let data = Path::new("/System/Volumes/Data");
+    if cfg!(target_os = "macos") && data.exists() {
+        aliases.push(data.join(t.home.strip_prefix("/").expect("abs")));
+        aliases.push(data.join(t.root.join("Users").strip_prefix("/").expect("abs")));
+        aliases.push(data.join(ssh.strip_prefix("/").expect("abs")));
+    }
+    for alias in aliases {
+        let value = alias.to_string_lossy().into_owned();
+        strategy(&t, &value);
+        let roots = trusted_roots(&ctx_with(&t, &[]), &StrategyTargets);
+        assert!(!roots.contains(&alias), "strategy home {value}: {roots:?}");
+        fs::remove_file(t.pacer_home.join("strategy.yaml")).expect("rm");
+        let roots = trusted_roots(
+            &ctx_with(&t, &[("CODEX_HOME", value.clone())]),
+            &StrategyTargets,
+        );
+        assert!(!roots.contains(&alias), "CODEX_HOME {value}: {roots:?}");
+    }
 }

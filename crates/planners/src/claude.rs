@@ -448,6 +448,33 @@ pub fn plan(plan: &mut Plan) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Entries of the data home that are never installation sources.
+const PACER_PRIVATE: [&str; 23] = [
+    "secrets",
+    "state",
+    "cache",
+    "logs",
+    "plugins",
+    "install-locks",
+    "locks",
+    "endpoints",
+    "ssh",
+    "link",
+    "orca",
+    "orca-plugin",
+    "worktrees",
+    "runs",
+    "token",
+    "strategy.yaml",
+    "activity.lock",
+    "activity.json",
+    "orca.json",
+    "plugin-version.json",
+    "plugin-live.json",
+    "install-manifest.json",
+    "install-transaction.json",
+];
+
 /// `plannerPrivatePath`: credential stores and pacer's own state are never installation sources.
 pub fn private_path(home: &str, pacer_home: &Path, path: &Path) -> bool {
     let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -463,35 +490,9 @@ pub fn private_path(home: &str, pacer_home: &Path, path: &Path) -> bool {
     }
     if let Ok(rel) = path.strip_prefix(pacer_home)
         && let Some(first) = rel.components().next()
+        && PACER_PRIVATE.contains(&first.as_os_str().to_string_lossy().as_ref())
     {
-        const PRIVATE: [&str; 23] = [
-            "secrets",
-            "state",
-            "cache",
-            "logs",
-            "plugins",
-            "install-locks",
-            "locks",
-            "endpoints",
-            "ssh",
-            "link",
-            "orca",
-            "orca-plugin",
-            "worktrees",
-            "runs",
-            "token",
-            "strategy.yaml",
-            "activity.lock",
-            "activity.json",
-            "orca.json",
-            "plugin-version.json",
-            "plugin-live.json",
-            "install-manifest.json",
-            "install-transaction.json",
-        ];
-        if PRIVATE.contains(&first.as_os_str().to_string_lossy().as_ref()) {
-            return true;
-        }
+        return true;
     }
     const TREES: [&str; 14] = [
         ".ssh",
@@ -509,6 +510,16 @@ pub fn private_path(home: &str, pacer_home: &Path, path: &Path) -> bool {
         "Library/Application Support/Cursor/User/globalStorage",
         ".config/Cursor/User/globalStorage",
     ];
+    // By file identity too, so an alias of the data home, its private entries or a credential
+    // tree (the macOS data-volume path, a symlinked directory) is private as well.
+    let alias =
+        |root: std::path::PathBuf| pacer_agent_connect::ops::inside_by_identity(path, &root);
+    if pacer_agent_connect::ops::same_file(path, pacer_home)
+        || PACER_PRIVATE.iter().any(|n| alias(pacer_home.join(n)))
+        || TREES.iter().any(|t| alias(home_path.join(t)))
+    {
+        return true;
+    }
     for tree in TREES {
         let root = fold(&home_path.join(tree));
         let inside = |p: &Path| {
