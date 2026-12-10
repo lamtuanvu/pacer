@@ -65,7 +65,7 @@ test("create then get returns the project with zero boards and its preview base"
   // A second create on the same folder is refused.
   await rejects(callOp(ctx, "canvas.project.create", { path, name: "Again" }, HUMAN), "conflict");
   const listed = await callOp(ctx, "canvas.project.list", {}) as { projects: unknown[] };
-  expect(listed.projects).toEqual([{ id: created.project.id, name: "New", root: path, rev: got.project.rev, boards: 0, index_error: null }]);
+  expect(listed.projects).toEqual([{ id: created.project.id, name: "New", root: path, rev: got.project.rev, boards: 0, index_error: null, ready: 0, approved: 0 }]);
 });
 
 test("open derives the repository and relative path from the git toplevel and names the project from canvas.json", async () => {
@@ -463,4 +463,15 @@ test("a non-UTF-8 board exports and restores byte for byte (QA-1)", async () => 
   const out = join(realpathSync(tmpDir()), "export");
   await callOp(ctx, "canvas.project.export", { id, out });
   expect(new Uint8Array(readFileSync(join(out, "a.html")))).toEqual(bytes);
+});
+
+test("each listed project says how many of its base boards wait for review and how many are approved", async () => {
+  const ctx = fakeCtx();
+  const root = join(realpathSync(tmpDir()), "design", "counts");
+  mkdirSync(root, { recursive: true });
+  for (const id of ["a", "b", "c"]) writeFileSync(join(root, `${id}.html`), `<html>${id}</html>`);
+  writeFileSync(join(root, "canvas.json"), JSON.stringify({ v: 1, name: "Counts", boards: [entry("a", { status: "ready" }), entry("b", { status: "ready" }), entry("c")] }));
+  await callOp(ctx, "canvas.project.open", { path: root }, HUMAN);
+  const listed = await callOp(ctx, "canvas.project.list", {}) as { projects: { name: string; boards: number; ready: number; approved: number }[] };
+  expect(listed.projects.find(p => p.name === "Counts")).toMatchObject({ boards: 3, ready: 2, approved: 0 });
 });

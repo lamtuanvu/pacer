@@ -1970,6 +1970,9 @@
               }
             ]
           }
+        },
+        "enable": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -2056,6 +2059,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "read_only",
+            "import"
+          ]
         }
       },
       "required": [

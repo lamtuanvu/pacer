@@ -5592,6 +5592,9 @@ impl ::std::default::Default for CanvasKindListParams {
 ///      "maxLength": 7900,
 ///      "minLength": 1
 ///    },
+///    "enable": {
+///      "type": "boolean"
+///    },
 ///    "inputs": {
 ///      "type": "object",
 ///      "additionalProperties": {
@@ -5634,6 +5637,8 @@ impl ::std::default::Default for CanvasKindListParams {
 #[serde(deny_unknown_fields)]
 pub struct CanvasKindStartParams {
     pub brief: CanvasKindStartParamsBrief,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub enable: ::std::option::Option<bool>,
     #[serde(
         default,
         skip_serializing_if = ":: std :: collections :: HashMap::is_empty"
@@ -6521,6 +6526,13 @@ impl ::std::default::Default for CanvasProjectListParams {
 ///    "path"
 ///  ],
 ///  "properties": {
+///    "mode": {
+///      "type": "string",
+///      "enum": [
+///        "read_only",
+///        "import"
+///      ]
+///    },
 ///    "path": {
 ///      "type": "string",
 ///      "maxLength": 4096,
@@ -6534,7 +6546,70 @@ impl ::std::default::Default for CanvasProjectListParams {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct CanvasProjectOpenParams {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub mode: ::std::option::Option<CanvasProjectOpenParamsMode>,
     pub path: CanvasProjectOpenParamsPath,
+}
+///`CanvasProjectOpenParamsMode`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "enum": [
+///    "read_only",
+///    "import"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum CanvasProjectOpenParamsMode {
+    #[serde(rename = "read_only")]
+    ReadOnly,
+    #[serde(rename = "import")]
+    Import,
+}
+impl ::std::convert::From<&Self> for CanvasProjectOpenParamsMode {
+    fn from(value: &CanvasProjectOpenParamsMode) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for CanvasProjectOpenParamsMode {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::ReadOnly => f.write_str("read_only"),
+            Self::Import => f.write_str("import"),
+        }
+    }
+}
+impl ::std::str::FromStr for CanvasProjectOpenParamsMode {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "read_only" => Ok(Self::ReadOnly),
+            "import" => Ok(Self::Import),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasProjectOpenParamsMode {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 ///`CanvasProjectOpenParamsPath`
 ///

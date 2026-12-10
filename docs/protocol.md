@@ -2750,7 +2750,7 @@ Params JSON Schema:
 
 ### `canvas.kind.start`
 
-Start the workflow a canvas kind offers (a design run, say) for a brief, as the person. Needs the kind turned on, otherwise not_allowed with `Turn on <title> first`. Picks the project folder `<kind>/<slug>/` in the repository (slug: the title lowercased, other characters turned into `-`, at most 48 characters; an existing or already-planned folder gets `-2`, `-3`) and names it on the first line of the run's brief. `inputs.variants` picks the workflow for a variant count the kind offers; any other input is refused. Returns run_id, the run row, the workflow, the planned project_path and the variant count. Only for the person.
+Start the workflow a canvas kind offers (a design run, say) for a brief, as the person. Needs the kind turned on, otherwise not_allowed with `Turn on <title> first`; with enable: true the person's start turns it on first, exactly as canvas.kind.enable does (the person's consent, given inline). `repo` is any folder in a git repository, known to pacer or not: a missing folder, a file or a folder outside git is invalid_input with data.field `repo`, before anything is turned on; the repository is registered as a task's is and the run starts in its top folder. Picks the project folder `<kind>/<slug>/` in the repository (slug: the title lowercased, other characters turned into `-`, at most 48 characters; an existing or already-planned folder gets `-2`, `-3`) and names it on the first line of the run's brief. `inputs.variants` picks the workflow for a variant count the kind offers; any other input is refused. Returns run_id, the run row, the workflow, the planned project_path, project_id (the project registered for the run, or null) and the variant count. Only for the person.
 
 Params JSON Schema:
 
@@ -2796,6 +2796,9 @@ Params JSON Schema:
           }
         ]
       }
+    },
+    "enable": {
+      "type": "boolean"
     }
   },
   "required": [
@@ -2914,7 +2917,7 @@ Params JSON Schema:
 
 ### `canvas.project.list`
 
-List the open canvas projects: id, name, base folder, revision, number of base boards and the index error. A project is one entry however many checkouts it was opened from. Executors see only projects in their own worktree.
+List the open canvas projects: id, name, base folder, revision, number of base boards (with how many are ready for review and approved) and the index error. A project is one entry however many checkouts it was opened from. Executors see only projects in their own worktree.
 
 Params JSON Schema:
 
@@ -2929,7 +2932,7 @@ Params JSON Schema:
 
 ### `canvas.project.open`
 
-Open a canvas project folder (one containing canvas.json) by absolute path; idempotent. A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree.
+Open a canvas project folder (one containing canvas.json) by absolute path; idempotent. A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree. A folder exported from Claude Design (canvas.json version 3) needs a mode, else conflict with data choice claude_design_export, title, boards, version, edits_version and import_path, and nothing is registered: mode read_only opens it as it is (read_only: true and export { format, version, title } in the state; every write to it is refused, comments are allowed); mode import copies its files into a new sibling folder <name>-pacer (or -pacer-2, ...) with a canvas.json pacer edits, opens that copy and returns its state with imported_from, the original's path, and skipped, the links and special files not copied; the original is not changed. A mode on a folder that is not an export is invalid_input.
 
 Params JSON Schema:
 
@@ -2942,6 +2945,13 @@ Params JSON Schema:
       "type": "string",
       "minLength": 1,
       "maxLength": 4096
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "read_only",
+        "import"
+      ]
     }
   },
   "required": [

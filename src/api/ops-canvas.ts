@@ -20,14 +20,16 @@ import { Database } from "bun:sqlite";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { OpDef, OpDeps } from "./ops";
 import type { Ctx } from "../types";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { CoreError } from "../core/errors";
 import { isExecutorSession } from "../install/role";
 import { callerParticipant } from "../messaging/participants";
 import { readTask } from "../tasks/store";
 import { publish } from "../link/publish";
-import { ASSET_FILE_LIMIT, BOARD_FILE_LIMIT, readBoardFile, readIndexFile, resolveInProject } from "../canvas/files";
+import { ASSET_FILE_LIMIT, BOARD_FILE_LIMIT, readBoardFile, readIndexFile, resolveInProject, writeIndexFile } from "../canvas/files";
 import { BOARD_STATUSES, canvasIndexSchema, type BoardEntry, type CanvasIndex } from "../canvas/schema";
+import { EDITS_VERSION, EXPORT_FORMAT, EXPORT_VERSION } from "../canvas/export-v3";
+import { assertNotExport, readExportInfo, type ExportInfo } from "../canvas/export-info";
 import { boardKey, forgetProjectState, projectState, scanProject, writeProjectIndex, type BoardState, type ProjectState } from "../canvas/scan";
 import {
   bumpProject, clearApproval, closeProject, getProject, linkRunProject, listProjects, listRevisions, openProject, readBlob, recordApproval, recordRevision,
@@ -52,8 +54,8 @@ import { appendActivity } from "../activity/log";
 import { existingBuildRun, oneBuildAtATime, planBuild, BUILD_BOARDS_MAX } from "../canvas/build";
 import { startRun } from "../workflow/engine";
 import { engineDeps } from "./ops-workflow";
-import { disableKind, enableKind, listKinds, previewKind } from "../canvas/kinds";
-import { planStart, releaseFolder } from "../canvas/start";
+import { disableKind, enableKind, kindForStart, listKinds, previewKind } from "../canvas/kinds";
+import { planStart, releaseFolder, startRepo } from "../canvas/start";
 import { startRunForCaller } from "./ops-workflow";
 
 const COMMENTS_FILE = "comments.json";
@@ -365,6 +367,8 @@ function currentIndex(ctx: Ctx, project: ProjectRow, root: string, rev: number):
   if (state.project.rev !== rev) {
     throw new CoreError("conflict", `canvas project ${project.id} is at revision ${state.project.rev}, not ${rev}`);
   }
+  // A Claude Design export is read-only: no index or board write reaches it.
+  assertNotExport(root);
   const index = readIndexFile(root);
   if (!index.ok) throw new CoreError("invalid_input", `canvas.json cannot be changed until it is fixed: ${index.error}`);
   return index.index;
@@ -574,8 +578,89 @@ const summary = (ctx: Ctx, project: ProjectRow) => {
   return {
     id: state.project.id, name: state.project.name, root: state.project.root, rev: state.project.rev,
     boards: state.boards.filter(b => !b.incoming).length, index_error: state.project.indexError,
+    // What the person has to do about the project, at a glance: base boards waiting for review, and approved ones.
+    ready: state.boards.filter(b => !b.incoming && b.status === "ready").length, approved: state.boards.filter(b => !b.incoming && b.status === "approved").length,
+    ...exportFields(state.project.root),
   };
 };
+
+/** What a project's state says when its folder is a Claude Design export: it is read-only, and what it was exported as. Nothing otherwise. */
+function exportFields(root: string | null): { read_only?: true; export?: { format: typeof EXPORT_FORMAT; version: typeof EXPORT_VERSION; title: string } } {
+  const info = root === null ? null : readExportInfo(root);
+  return info ? { read_only: true, export: { format: info.format, version: info.version, title: info.title } } : {};
+}
+
+export const EXPORT_CHOICE = "This folder was exported from Claude Design. It uses a newer file format than pacer edits. Open it read-only to look at the boards and comment, or import an editable copy next to it; the original is not changed.";
+export const EXPORT_CHOICE_HINT = "pacer canvas open <path> --read-only, or pacer canvas open <path> --import";
+const NOT_AN_EXPORT = "Opening read-only or importing a copy is for folders exported from Claude Design. This folder's canvas.json is already pacer's own format: open it without a mode.";
+/** An import copies at most this many files, and this many bytes in all. Each file keeps the asset cap. */
+const IMPORT_FILE_LIMIT = EXPORT_FILE_LIMIT;
+const IMPORT_BYTES_LIMIT = 1024 * 1024 * 1024;
+const IMPORT_SUFFIX = "-pacer";
+
+/** The sibling folder an import of `root` creates: `<name>-pacer`, else `<name>-pacer-2`, and so on; the first that does not exist. */
+function importPath(root: string): string {
+  const parent = dirname(root), name = basename(root);
+  for (let n = 1; ; n++) {
+    const candidate = join(parent, `${name}${IMPORT_SUFFIX}${n === 1 ? "" : `-${n}`}`);
+    if (!lstatSync(candidate, { throwIfNoEntry: false })) return candidate;
+  }
+}
+
+/**
+ * Every regular file below the export folder `root` (a real path), relative, except its canvas.json. Links are never followed or
+ * copied (they are returned in `skipped`); a folder whose real path has left `root` is refused. Count and size are capped.
+ */
+function importFiles(root: string): { files: string[]; skipped: string[] } {
+  const files: string[] = [], skipped: string[] = [];
+  let bytes = 0;
+  const walk = (abs: string, rel: string) => {
+    if (realRootOf(abs) !== abs || !within(abs, root)) throw new CoreError("conflict", `the export folder changed while it was read: ${rel || "."}`);
+    for (const e of readdirSync(abs, { withFileTypes: true })) {
+      const childRel = rel ? `${rel}/${e.name}` : e.name;
+      if (!rel && e.name === INDEX_FILE) continue;
+      const st = lstatSync(join(abs, e.name));
+      if (st.isSymbolicLink()) { skipped.push(childRel); continue; }
+      if (st.isDirectory()) { walk(join(abs, e.name), childRel); continue; }
+      if (!st.isFile()) { skipped.push(childRel); continue; }
+      files.push(childRel);
+      bytes += st.size;
+      if (files.length > IMPORT_FILE_LIMIT) throw new CoreError("too_large", `an import is limited to ${IMPORT_FILE_LIMIT} files`);
+      if (bytes > IMPORT_BYTES_LIMIT) throw new CoreError("too_large", `an import is limited to ${IMPORT_BYTES_LIMIT} bytes`);
+    }
+  };
+  walk(root, "");
+  return { files, skipped };
+}
+
+/**
+ * Imports a Claude Design export (`root`, its real path): a new sibling folder with a copy of every file but canvas.json, and a
+ * v1 canvas.json of the converted boards. The original is only read. A copy that fails part way is removed.
+ */
+function importExport(ctx: Ctx, root: string, index: CanvasIndex): { folder: string; skipped: string[] } {
+  const { files, skipped } = importFiles(root);
+  // The folder is made exclusively: a name taken in the meantime moves on to the next one.
+  let folder = "";
+  for (let tries = 0; ; tries++) {
+    const wanted = importPath(root);
+    assertCanvasPathAllowed(ctx, wanted);
+    try { mkdirSync(wanted, { mode: 0o755 }); folder = wanted; break; } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || tries >= 20) throw new CoreError("conflict", `cannot create the import folder ${wanted}: ${(e as Error).message}`);
+    }
+  }
+  try {
+    const out = realRootOf(folder);
+    if (out === null || out !== folder) throw moved(folder);
+    assertCanvasPathAllowed(ctx, out);
+    for (const rel of files) copyAsset(root, rel, out);
+    const { format: _format, ...rest } = index;
+    writeIndexFile(out, validIndex({ ...rest, v: 1 }));
+    return { folder: out, skipped };
+  } catch (e) {
+    try { rmSync(folder, { recursive: true, force: true }); } catch { /* the error below says what failed */ }
+    throw e;
+  }
+}
 
 /**
  * One entry per project identity. Rows opened before the identity was recorded (one row per
@@ -650,7 +735,7 @@ function comparedOf(ctx: Ctx, projectId: string, board: { id: string; view: stri
 
 export const canvasOps: Record<string, OpDef> = {
   "canvas.project.list": op({
-    description: "List the open canvas projects: id, name, base folder, revision, number of base boards and the index error. A project is one entry however many checkouts it was opened from. Executors see only projects in their own worktree.",
+    description: "List the open canvas projects: id, name, base folder, revision, number of base boards (with how many are ready for review and approved) and the index error. A project is one entry however many checkouts it was opened from. Executors see only projects in their own worktree.",
     params: z.object({}),
     handler: (ctx) => {
       const scope = executorScope(ctx);
@@ -662,8 +747,8 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.project.open": op({
-    description: "Open a canvas project folder (one containing canvas.json) by absolute path; idempotent. A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree.",
-    params: z.object({ path: absPath }),
+    description: "Open a canvas project folder (one containing canvas.json) by absolute path; idempotent. A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree. A folder exported from Claude Design (canvas.json version 3) needs a mode, else conflict with data choice claude_design_export, title, boards, version, edits_version and import_path, and nothing is registered: mode read_only opens it as it is (read_only: true and export { format, version, title } in the state; every write to it is refused, comments are allowed); mode import copies its files into a new sibling folder <name>-pacer (or -pacer-2, ...) with a canvas.json pacer edits, opens that copy and returns its state with imported_from, the original's path, and skipped, the links and special files not copied; the original is not changed. A mode on a folder that is not an export is invalid_input.",
+    params: z.object({ path: absPath, mode: z.enum(["read_only", "import"]).optional() }),
     handler: async (ctx, p) => {
       assertCanvasPathAllowed(ctx, p.path);
       let root: string;
@@ -673,10 +758,25 @@ export const canvasOps: Record<string, OpDef> = {
       if (!statSync(root).isDirectory()) throw new CoreError("invalid_input", "project path must be a folder");
       const index = readIndexFile(root);
       if (!index.ok && index.error === "missing") throw new CoreError("not_found", NO_INDEX);
+      const exported: ExportInfo | null = readExportInfo(root);
+      if (p.mode !== undefined && exported === null) throw new CoreError("invalid_input", NOT_AN_EXPORT);
+      if (exported !== null && p.mode === undefined) {
+        throw new CoreError("conflict", EXPORT_CHOICE, EXPORT_CHOICE_HINT, {
+          choice: "claude_design_export", title: exported.title, boards: exported.boards ?? 0, version: EXPORT_VERSION, edits_version: EDITS_VERSION, import_path: importPath(root),
+        });
+      }
+      if (exported !== null && p.mode === "import") {
+        if (!index.ok) throw new CoreError("invalid_input", `this export cannot be imported until its canvas.json is fixed: ${index.error}`);
+        const copy = importExport(ctx, root, index.index);
+        const project = openRoot(ctx, copy.folder);
+        setChecksApply(ctx, project.id, projectCheckers(ctx, project.id).length > 0);
+        return { ...await settled(ctx, requireProject(ctx, project.id), project.id), imported_from: root, skipped: copy.skipped };
+      }
       const project = openRoot(ctx, root);
       // From the first scan on, a board that no check has looked at is not shown ready (findings.ts).
       setChecksApply(ctx, project.id, projectCheckers(ctx, project.id).length > 0);
-      return settled(ctx, requireProject(ctx, project.id), project.id);
+      const state = await settled(ctx, requireProject(ctx, project.id), project.id);
+      return { ...state, ...exportFields(root) };
     },
   }),
   "canvas.project.create": op({
@@ -712,7 +812,7 @@ export const canvasOps: Record<string, OpDef> = {
         const link = callerParticipant(ctx, deps).id === "human" ? runOfProject(ctx, p.id) : null;
         run = link ? { ...link, status: getRun(ctx, link.runId)?.status ?? "unknown", ...reviewContext(ctx, p.id) } : null;
       } catch (error) { console.warn(`pacer: canvas ${p.id}: the run of this project could not be read: ${error instanceof Error ? error.message : String(error)}`); }
-      return { ...state, attachments, preview_base: previewBase(state.project), check_kinds: projectKinds(ctx, state.project), run };
+      return { ...state, attachments, preview_base: previewBase(state.project), check_kinds: projectKinds(ctx, state.project), run, ...exportFields(access.root) };
     },
   }),
   "canvas.project.set": op({
@@ -918,17 +1018,27 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.kind.start": op({
-    description: "Start the workflow a canvas kind offers (a design run, say) for a brief, as the person. Needs the kind turned on, otherwise not_allowed with `Turn on <title> first`. Picks the project folder `<kind>/<slug>/` in the repository (slug: the title lowercased, other characters turned into `-`, at most 48 characters; an existing or already-planned folder gets `-2`, `-3`) and names it on the first line of the run's brief. `inputs.variants` picks the workflow for a variant count the kind offers; any other input is refused. Returns run_id, the run row, the workflow, the planned project_path and the variant count. Only for the person.",
+    description: "Start the workflow a canvas kind offers (a design run, say) for a brief, as the person. Needs the kind turned on, otherwise not_allowed with `Turn on <title> first`; with enable: true the person's start turns it on first, exactly as canvas.kind.enable does (the person's consent, given inline). `repo` is any folder in a git repository, known to pacer or not: a missing folder, a file or a folder outside git is invalid_input with data.field `repo`, before anything is turned on; the repository is registered as a task's is and the run starts in its top folder. Picks the project folder `<kind>/<slug>/` in the repository (slug: the title lowercased, other characters turned into `-`, at most 48 characters; an existing or already-planned folder gets `-2`, `-3`) and names it on the first line of the run's brief. `inputs.variants` picks the workflow for a variant count the kind offers; any other input is refused. Returns run_id, the run row, the workflow, the planned project_path, project_id (the project registered for the run, or null) and the variant count. Only for the person.",
     params: z.object({
       kind: kindName,
       repo: z.string().min(1).max(4096),
       brief: z.string().min(1).max(7900),
       title: z.string().min(1).max(120).optional(),
       inputs: z.record(z.string().min(1).max(64), z.union([z.string().max(64), z.number()])).optional(),
+      enable: z.boolean().optional(),
     }).strict(),
     handler: async (ctx, p, deps) => {
       assertCanvasCall(ctx, "canvas.kind.start", p, deps);
-      const plan = planStart(ctx, p);
+      // Design that is off is turned on only by this person's own consent in the same call (enable: true), as canvas.kind.enable does it.
+      const kind = kindForStart(ctx, p.kind);
+      if (!kind.enabled && p.enable !== true) throw new CoreError("not_allowed", `Turn on ${kind.title} first`, `pacer canvas enable ${kind.kind}`);
+      // The folder is checked before anything is turned on, so a wrong folder changes nothing.
+      const repo = await startRepo(ctx, p.repo);
+      if (!kind.enabled) {
+        await enableKind(ctx, p.kind);
+        appendActivity(ctx, { kind: "config", level: "info", repo, text: `${kind.title} turned on by the person, to start a design run` });
+      }
+      const plan = planStart(ctx, { ...p, repo });
       // The kind may have been turned on in another process (`pacer canvas enable` in a terminal), whose sync of the
       // plugin's workflows ended with it: the service syncs them before it starts the run.
       if (!getDefinition(ctx, plan.workflow)) {
@@ -943,11 +1053,13 @@ export const canvasOps: Record<string, OpDef> = {
       // published), every step's worktree is a task view of it, and the canvas knows the run from the first step on.
       // The run is started: failing the call now would only invite a second one. A project that cannot be registered is said
       // in the activity log; the person opens the folder once the run's work is published.
+      let projectId: string | null = null;
       try {
         const place = plannedPlace(plan.repo, plan.folder);
         if (place) {
           const project = openProject(ctx, { ...place, name: p.title ?? plan.folder.replace(/\/$/, "").split("/").at(-1)! });
           linkRunProject(ctx, project.id, run.id);
+          projectId = project.id;
         }
       } catch (error) {
         try {
@@ -956,7 +1068,7 @@ export const canvasOps: Record<string, OpDef> = {
             text: `run ${run.id} started, but its canvas project ${plan.folder} could not be registered (${(error instanceof Error ? error.message : String(error)).slice(0, 200)}); open the folder with pacer canvas open once the run has written it` });
         } catch { /* the activity log must not fail a started run */ }
       }
-      return { run_id: run.id, run, kind: plan.kind.kind, workflow: plan.workflow, variants: plan.variants, project_path: plan.folder };
+      return { run_id: run.id, run, kind: plan.kind.kind, workflow: plan.workflow, variants: plan.variants, project_path: plan.folder, project_id: projectId };
     },
   }),
   "canvas.kind.build": op({

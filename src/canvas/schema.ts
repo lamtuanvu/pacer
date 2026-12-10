@@ -1,6 +1,7 @@
 // Design canvas index (canvas.json). Unknown fields are stripped, not rejected, so a
 // newer writer's extra keys never break an older reader.
 import { z } from "zod";
+import { convertExportV3 } from "./export-v3";
 
 export const BOARD_STATUSES = ["draft", "ready", "approved"] as const;
 export type BoardStatus = (typeof BOARD_STATUSES)[number];
@@ -29,6 +30,8 @@ export interface CanvasIndex {
   kind?: string;
   /** The design system's linked source and its hash when `system/` was generated from one (written by a plugin's tools). */
   system?: { source?: string; sourceHash?: string };
+  /** Set when the index was read from a Claude Design export (canvas.json version 3): the folder is read-only. Never written to disk. */
+  format?: "claude-design";
 }
 
 const BOARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -83,6 +86,8 @@ export function parseIndex(text: string): { ok: true; index: CanvasIndex } | { o
   } catch (e) {
     return { ok: false, error: `canvas.json is not valid JSON: ${(e as Error).message}` };
   }
+  // A Claude Design export: read as the v1 shape, marked so nothing writes it (export-v3.ts).
+  if (raw && typeof raw === "object" && !Array.isArray(raw) && (raw as { v: unknown }).v === 3) return convertExportV3(raw as Record<string, unknown>);
   if (raw && typeof raw === "object" && "v" in raw && (raw as { v: unknown }).v !== 1) {
     return { ok: false, error: `unsupported canvas index version ${JSON.stringify((raw as { v: unknown }).v)}; expected 1` };
   }

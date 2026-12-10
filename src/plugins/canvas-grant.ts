@@ -1,6 +1,6 @@
 /**
  * What the `canvas.projects` capability grants one tool or command call: the registered design-canvas project folders,
- * read and write, and the sources their design systems link, read only. Nothing else. The grant is built by the host from
+ * read and write (read only for a Claude Design export), and the sources their design systems link, read only. Nothing else. The grant is built by the host from
  * its own registry; the plugin never names a path, and the trees (`fs.tree`, `tree-grant.ts`) end with the call.
  *
  * - A person's or planner's call gets the projects the registry holds, or the one project its input names.
@@ -11,6 +11,7 @@ import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, posix, relative, sep } from "node:path";
 import { CoreError } from "../core/errors";
 import { readIndexFile } from "../canvas/files";
+import { readExportInfo } from "../canvas/export-info";
 import { getProject, listProjects, listViews, type ProjectRow } from "../canvas/store";
 import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
@@ -128,7 +129,8 @@ export function canvasTreeRequests(ctx: Ctx, caller: PluginCaller, task: Pick<Ta
       continue;
     }
     if (reached >= CANVAS_CALL_PROJECTS_MAX) break;
-    const own: TreeRequest[] = [{ name: projectTreeName(project.id), root: place.root, mode: "read-write" }];
+    // A Claude Design export is read-only: its tools may read the boards, never change them.
+    const own: TreeRequest[] = [{ name: projectTreeName(project.id), root: place.root, mode: readExportInfo(place.root) ? "read" : "read-write" }];
     let below = place.repo === null ? null : sourceBelow(project.repo ?? place.repo, place.root);
     if (from !== undefined && projectId !== undefined) below = namedSource(place, project, from);
     if (place.repo !== null && below !== null) own.push({ name: sourceTreeName(project.id), root: place.repo, path: below, mode: "read" });

@@ -26,7 +26,7 @@ import { commandArgs } from "./accounts";
 import type { Command, Result } from "./types";
 import { terminalJson, terminalLine, terminalText } from "./terminal-text";
 
-export const USAGE = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved [--override-findings]] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | findings <id> [--board <b>] [--view <view>] [--severity block|warn|info] | check <id> [--board <b>] [--view <view>] | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>] | set <id> [--send-mode batch|immediate] [--forget-check-kinds] | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | build <id> <board>... [--workflow <id>] | kinds | enable <kind> [--yes] | disable <kind> | start <kind> --brief <text> [--repo <path>] [--title <t>] [--input key=value]... | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
+export const USAGE = "usage: pacer canvas list | open <path> [--read-only | --import] | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved [--override-findings]] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | findings <id> [--board <b>] [--view <view>] [--severity block|warn|info] | check <id> [--board <b>] [--view <view>] | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>] | set <id> [--send-mode batch|immediate] [--forget-check-kinds] | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | build <id> <board>... [--workflow <id>] | kinds | enable <kind> [--yes] | disable <kind> | start <kind> --brief <text> [--repo <path>] [--title <t>] [--input key=value]... | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
 
 /** Test hook: sees every operation call in order. */
 export interface CanvasDeps extends OpDeps {
@@ -179,6 +179,30 @@ function renderState(state: ProjectState): string {
   return [projectLine(state.project), ...state.boards.map(boardLine)].join("\n");
 }
 
+/** What canvas.project.open answers: the state, and for a Claude Design export how it was opened. */
+type OpenedState = ProjectState & { read_only?: true; export?: { title: string }; imported_from?: string; skipped?: string[] };
+
+function renderOpened(state: OpenedState): string {
+  const notes = [
+    ...(state.read_only ? [terminalLine(`read-only: exported from Claude Design${state.export ? ` as "${state.export.title}"` : ""}; comments work, changes need an imported copy`)] : []),
+    ...(state.imported_from ? [terminalLine(`imported from ${state.imported_from} (the original is not changed)`)] : []),
+    ...(state.skipped?.length ? [terminalLine(`not copied (links and special files): ${state.skipped.join(", ")}`)] : []),
+  ];
+  return [renderState(state), ...notes].join("\n");
+}
+
+/** A Claude Design export opened without a mode: the explanation and the two ways on, with the path the person typed. */
+function exportChoice(e: unknown, path: string): Error | null {
+  const code = (e as { code?: unknown })?.code, hint = (e as { hint?: unknown })?.hint;
+  if (code !== "conflict" || typeof hint !== "string" || !hint.includes("--import") || !(e instanceof Error)) return null;
+  const arg = /^[\w./~@+-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`;
+  return Error([
+    e.message,
+    `  pacer canvas open ${arg} --read-only   look at the boards and comment on them`,
+    `  pacer canvas open ${arg} --import      make an editable copy next to it`,
+  ].join("\n"));
+}
+
 async function rev(ctx: Ctx, id: string, deps: CanvasDeps): Promise<number> {
   return (await call(ctx, "canvas.project.get", { id }, deps) as ProjectState).project.rev;
 }
@@ -207,10 +231,16 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
       return ok(got, got.projects.map(p => projectLine(p, p.boards === undefined ? [] : [`${p.boards} boards`])).join("\n"));
     }
     if (sub === "open") {
-      const { pos } = parse(rest, [], ["json"]);
-      if (pos.length !== 1) throw Error(USAGE);
-      const state = await call(ctx, "canvas.project.open", { path: resolve(pos[0]!) }, deps) as ProjectState;
-      return ok(state, renderState(state));
+      const { pos, flags } = parse(rest, [], ["json", "read-only", "import"]);
+      if (pos.length !== 1 || (flags["read-only"] && flags.import)) throw Error(USAGE);
+      const mode = flags["read-only"] ? "read_only" : flags.import ? "import" : undefined;
+      let state: OpenedState;
+      try {
+        state = await call(ctx, "canvas.project.open", { path: resolve(pos[0]!), ...(mode ? { mode } : {}) }, deps) as OpenedState;
+      } catch (e) {
+        throw exportChoice(e, pos[0]!) ?? e;
+      }
+      return ok(state, renderOpened(state));
     }
     if (sub === "create") {
       const { pos, flags } = parse(rest, ["name"], ["json"]);

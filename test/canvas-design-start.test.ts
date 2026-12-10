@@ -10,6 +10,7 @@ import { canvasCmd } from "../src/commands/canvas";
 import { rememberKind } from "../src/canvas/findings";
 import { openProject, recordRevision } from "../src/canvas/store";
 import { installPlanner } from "../src/install";
+import { listRepos } from "../src/core/repos";
 import { shutdownPlugins } from "../src/plugins";
 import { syncPluginWorkflows } from "../src/workflow/plugin-sync";
 import { getDefinition, getRun, stepsOfRun, workflowDatabase } from "../src/workflow/store";
@@ -18,6 +19,7 @@ import type { DelegateInput } from "../src/tasks/api";
 import type { Ctx } from "../src/types";
 import { PACER } from "./install-helpers";
 import { fakeCtx } from "./install-plugin-fixtures";
+import { realRun } from "./helpers";
 
 const HUMAN = { participant: "human" };
 const planner = (ctx: Ctx): Ctx => ({ ...ctx, env: { ...ctx.env, CLAUDECODE: "1" } });
@@ -27,7 +29,8 @@ const contexts: Ctx[] = [];
 afterEach(async () => { await Promise.all(contexts.splice(0).map(ctx => shutdownPlugins(ctx))); });
 
 function home(): Ctx {
-  const ctx = fakeCtx();
+  // Real git: a start checks that the folder is a git repository and registers it.
+  const ctx = fakeCtx({ run: realRun });
   contexts.push(ctx);
   mkdirSync(ctx.pacerHome, { recursive: true });
   writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\nproviders: {claude-code: {}, codex: {}}\n");
@@ -49,10 +52,17 @@ async function designOn(): Promise<{ ctx: Ctx; repo: string }> {
   await installPlanner({ ctx, pacerArgv: PACER }, "codex");
   await callOp(ctx, "canvas.kind.enable", { kind: "design" }, HUMAN);
   await syncPluginWorkflows(ctx, "pacer-design");
-  const repo = join(ctx.home, "repo");
-  mkdirSync(repo, { recursive: true });
+  const repo = gitRepo(ctx);
   return { ctx, repo };
 }
+/** A git repository pacer has not seen yet: a design run works in one. */
+function gitRepo(ctx: Ctx, name = "repo"): string {
+  const repo = join(ctx.home, name);
+  mkdirSync(repo, { recursive: true });
+  Bun.spawnSync(["sh", "-c", "git init -q -b main && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init"], { cwd: repo });
+  return repo;
+}
+const failure = async (p: Promise<unknown>) => { try { await p; return null; } catch (e) { return e as { code?: string; message: string; data?: Record<string, unknown> }; } };
 
 test("a kind that is off is not started: the message says what to turn on", async () => {
   const ctx = home();
@@ -238,4 +248,55 @@ test("C7: a project that cannot be registered after the run started does not fai
     expect(warned?.kind).toBe("config"); // M6: not a task start
     expect(readActivity(ctx).entries.filter(e => e.kind === "task_started" && e.text.includes("could not be registered"))).toEqual([]);
   } finally { spy.mockRestore(); }
+});
+
+test("one Start by the person turns Design on and starts the run: the inline consent is the same enable, and an agent cannot use it", async () => {
+  const ctx = home();
+  await installPlanner({ ctx, pacerArgv: PACER }, "codex");
+  const repo = gitRepo(ctx);
+  const kindOn = async () => ((await callOp(ctx, "canvas.kind.list", {}, HUMAN)) as { kinds: { kind: string; enabled: boolean }[] }).kinds.find(k => k.kind === "design")!.enabled;
+  expect(await kindOn()).toBe(false);
+  // An agent cannot turn Design on through a start.
+  expect((await failure(callOp(planner(ctx), "canvas.kind.start", { kind: "design", repo, brief: "x", enable: true }, { ...fakes(), participant: "planner" })))?.code).toBe("not_allowed");
+  expect(await kindOn()).toBe(false);
+  const started = await callOp(ctx, "canvas.kind.start", { kind: "design", repo, brief: "A pricing page", enable: true, inputs: { variants: 2 } }, fakes()) as any;
+  expect(started.run_id).toMatch(/^run_/);
+  expect(await kindOn()).toBe(true);
+  expect(getRun(ctx, started.run_id)!.workflow).toBe("pacer-design/design");
+});
+
+test("a folder pacer does not know yet is checked and registered as a task's repository is, and the start names its project", async () => {
+  const { ctx } = await designOn();
+  const fresh = gitRepo(ctx, "fresh");
+  expect(listRepos(ctx).some(r => r.path === realpathSync(fresh))).toBe(false);
+  // A folder inside the repository starts in the repository itself.
+  mkdirSync(join(fresh, "web"), { recursive: true });
+  const started = await callOp(ctx, "canvas.kind.start", { kind: "design", repo: join(fresh, "web"), brief: "A pricing page", title: "Pricing" }, fakes()) as any;
+  expect(listRepos(ctx).some(r => r.path === realpathSync(fresh))).toBe(true);
+  expect(getRun(ctx, started.run_id)!.repo).toBe(realpathSync(fresh));
+  const listed = await callOp(ctx, "canvas.project.list", {}, HUMAN) as { projects: { id: string; root: string }[] };
+  expect(listed.projects.find(p => p.id === started.project_id)?.root).toBe(join(realpathSync(fresh), "design/pricing"));
+});
+
+test("a folder that is missing, a file or not a git repository is refused for the repository field, before Design is turned on or anything starts", async () => {
+  const ctx = home();
+  await installPlanner({ ctx, pacerArgv: PACER }, "codex");
+  const plain = join(ctx.home, "plain");
+  mkdirSync(plain, { recursive: true });
+  writeFileSync(join(ctx.home, "notes.txt"), "x");
+  const cases: [string, RegExp][] = [
+    [plain, /not a git repository/],
+    [join(ctx.home, "missing"), /doesn't exist/],
+    [join(ctx.home, "notes.txt"), /not a folder/],
+    ["relative/path", /full path/],
+  ];
+  for (const [repo, words] of cases) {
+    const error = await failure(callOp(ctx, "canvas.kind.start", { kind: "design", repo, brief: "x", enable: true }, fakes()));
+    expect(error?.code, repo).toBe("invalid_input");
+    expect(error?.message, repo).toMatch(words);
+    expect(error?.data?.field, repo).toBe("repo");
+  }
+  const kinds = (await callOp(ctx, "canvas.kind.list", {}, HUMAN)) as { kinds: { kind: string; enabled: boolean }[] };
+  expect(kinds.kinds.find(k => k.kind === "design")!.enabled).toBe(false);
+  expect(existsSync(join(plain, "design"))).toBe(false);
 });

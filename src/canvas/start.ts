@@ -1,8 +1,11 @@
 // Starting a canvas kind's workflow for a brief (`canvas.kind.start`): which workflow, and which folder in the repository the run's project lives in.
 // The core names no kind. The workflow, its variant counts and the kind's title all come from the plugin's manifest; the folder is `<kind>/<slug>/`.
-import { existsSync, readdirSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { CoreError } from "../core/errors";
+import { boundedGitRead } from "../core/git";
+import { withLock } from "../core/lock";
+import { resolveRepo } from "../core/repos";
 import type { Ctx } from "../types";
 import { listRuns, workflowSchemaPresent } from "../workflow/store";
 import { kindForStart, type KindInfo } from "./kinds";
@@ -55,6 +58,30 @@ export function pickFolder(ctx: Ctx, repo: string, root: string, title: string):
 
 /** Lets go of a folder reserved by `pickFolder` once the run that names it is recorded (or the start failed). */
 export function releaseFolder(repo: string, folder: string): void { reserved.delete(`${normalRepo(repo)}\0${folder.replace(/\/$/, "")}`); }
+
+/** A refusal of the chosen folder, said next to the Repository field (`data.field`). */
+const repoError = (message: string): CoreError => new CoreError("invalid_input", message, undefined, { field: "repo" });
+
+/**
+ * The repository a start runs in, from the folder the person chose: it must be an existing folder in a git repository (a folder
+ * inside one starts in the repository itself). It is registered as a task's repository is, so the next New design lists it.
+ * Returns the repository's top folder, as one spelling.
+ */
+export async function startRepo(ctx: Ctx, folder: string): Promise<string> {
+  if (!isAbsolute(folder)) throw repoError("Choose a folder by its full path, starting with /.");
+  let isFolder: boolean;
+  try { isFolder = statSync(folder).isDirectory(); } catch { throw repoError(`That folder doesn't exist: ${folder}`); }
+  if (!isFolder) throw repoError(`That is a file, not a folder: ${folder}`);
+  let top: string;
+  try {
+    const read = await boundedGitRead(ctx.run, ["git", "-C", folder, "rev-parse", "--show-toplevel"], 2000);
+    top = read.code === 0 ? read.stdout.trim() : "";
+  } catch { throw repoError(`That folder is not responding: ${folder}. Try again when its disk is available.`); }
+  if (!top) throw repoError("That folder is not a git repository. A design run works in a git repository: choose the repository's folder, or a folder inside one.");
+  const repo = normalRepo(top);
+  await withLock(ctx, "repos", async () => resolveRepo(ctx, repo));
+  return repo;
+}
 
 export interface StartPlan { kind: KindInfo; workflow: string; variants: number | null; folder: string; brief: string; repo: string }
 
