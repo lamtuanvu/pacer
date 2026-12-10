@@ -1,6 +1,11 @@
 #!/bin/sh
-# pacer installer. Downloads release executables for this OS and CPU, verifies their
-# SHA-256 checksum against the release's SHA256SUMS, and installs it.
+# pacer installer. Downloads the one release executable for this OS and CPU, verifies its
+# SHA-256 checksum against the release's SHA256SUMS, and installs it atomically.
+#
+#   sh install.sh [--service]
+#     --service            after installing, run `pacer service install` to register the
+#                          background service. Refused when HOME is not the account's own
+#                          home (a sandbox must never register the real service).
 #
 #   PACER_RELEASE_BASE     optional release root override, e.g.
 #                          file:///path/to/pacer/dist/release   or   https://host/pacer/releases
@@ -9,8 +14,15 @@
 #                          and installs the newer of it and latest.json.
 #                          PACER_INSTALL_VERSION wins over the channel.
 #   PACER_INSTALL_DIR      install directory (default: $HOME/.local/bin)
+#   PACER_INSTALL_TOOLS_DIR  directory holding the macOS `security` and `codesign` tools
+#                          (default: /usr/bin). A test seam; leave it alone.
 #
 # Layout under the base: latest.json, [cli-nightly.json,] <version>/SHA256SUMS, <version>/pacer-<os>-<arch>.
+#
+# Integrity: the checksum comes from the same origin as the binary, so it catches a corrupt or
+# partial download but not a compromised release host. Once installed, `pacer update` verifies a
+# signature over SHA256SUMS. An old `pacer-core` file left by an earlier install is never read,
+# run or changed here.
 set -eu
 
 say() { printf '%s\n' "$*"; }
@@ -68,6 +80,14 @@ sha256() {
     die "need sha256sum, shasum or openssl to verify the download"
   fi
 }
+
+want_service=0
+for arg in "$@"; do
+  case $arg in
+    --service) want_service=1 ;;
+    *) printf 'pacer install: unknown option: %s\nusage: sh install.sh [--service]\n' "$arg" >&2; exit 2 ;;
+  esac
+done
 
 channel=${PACER_INSTALL_CHANNEL:-stable}
 case $channel in
@@ -191,86 +211,88 @@ fetch "$release/$file" "$tmp/$file"
 actual=$(sha256 "$tmp/$file")
 [ "$actual" = "$expected" ] || die "checksum mismatch for $file (expected $expected, got $actual); nothing was installed"
 
-core_file=pacer-core-$os-$arch
-core_expected=$(awk -v f="$core_file" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/SHA256SUMS")
-if [ -n "$core_expected" ]; then
-  fetch "$release/$core_file" "$tmp/$core_file"
-  core_actual=$(sha256 "$tmp/$core_file")
-  [ "$core_actual" = "$core_expected" ] || die "checksum mismatch for $core_file; nothing was installed"
-fi
-
 dir=${PACER_INSTALL_DIR:-}
 if [ -z "$dir" ]; then
   [ -n "${HOME:-}" ] || die "HOME is not set; set PACER_INSTALL_DIR"
   dir=$HOME/.local/bin
 fi
-mkdir -p "$dir" || die "cannot create $dir"
-# Keep staging on the destination filesystem and use exclusive temporary names.
-stage=$(mktemp "$dir/.pacer.install.XXXXXX") || die "cannot stage in $dir"
-core_stage=
-core_backup=
-core_installed=0
-front_installed=0
-preserve_backup=0
-cleanup() {
-  if [ "$core_installed" = 1 ] && [ "$front_installed" = 0 ]; then
-    if [ -n "$core_backup" ]; then
-      if ! mv -f "$core_backup" "$dir/pacer-core"; then
-        preserve_backup=1
-        printf 'pacer install: core rollback failed; previous core retained at %s\n' "$core_backup" >&2
-      fi
-    else
-      command rm -f "$dir/pacer-core" || printf 'pacer install: cannot remove newly installed core\n' >&2
-    fi
+# Refuse anything that would write into the desktop app or, from a sandboxed HOME, into the
+# account's real pacer files.
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+real_home() {
+  user=$(id -un 2>/dev/null) || return 0
+  if command -v getent >/dev/null 2>&1; then
+    getent passwd "$user" 2>/dev/null | cut -d: -f6
+  elif command -v dscl >/dev/null 2>&1; then
+    dscl . -read "/Users/$user" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory:[[:space:]]*//p'
   fi
+}
+# canon <dir>: absolute form of a directory that may not exist yet, symlinks resolved on the
+# part that does.
+canon() {
+  d=$1
+  case $d in /*) ;; *) d=$(pwd)/$d ;; esac
+  tail_=
+  while [ ! -d "$d" ]; do
+    tail_=/${d##*/}$tail_
+    d=${d%/*}
+    [ -n "$d" ] || d=/
+  done
+  printf '%s%s\n' "$(cd "$d" && pwd -P)" "$tail_"
+}
+guard_dir=$(canon "$dir")
+case $(lower "$guard_dir/") in
+  /applications/pacer.app/*) die "$dir is inside the desktop app; the app updates itself. Nothing was installed" ;;
+esac
+account_home=$(real_home)
+sandboxed=0
+if [ -n "$account_home" ]; then
+  account_home=$(canon "$account_home")
+  home_now=$(canon "${HOME:-/nonexistent}")
+  [ "$home_now" = "$account_home" ] || sandboxed=1
+fi
+if [ "$sandboxed" = 1 ]; then
+  for guarded in "$account_home/.local/bin" "$account_home/.pacer"; do
+    case "$guard_dir/" in
+      "$guarded"/*) die "HOME is a sandbox but $dir is inside the account's real $guarded. Nothing was installed" ;;
+    esac
+  done
+  case ${PACER_HOME:-} in
+    "") ;;
+    *) case "$(canon "$PACER_HOME")/" in
+         "$account_home/.pacer"/*) die "HOME is a sandbox but PACER_HOME is the account's real $account_home/.pacer. Nothing was installed" ;;
+       esac ;;
+  esac
+fi
+if [ "$want_service" = 1 ]; then
+  [ "$sandboxed" = 0 ] && [ -n "$account_home" ] || die "--service registers the real background service; it is refused when HOME is not the account's own home. Nothing was installed"
+fi
+
+mkdir -p "$dir" || die "cannot create $dir"
+# Keep staging on the destination filesystem and use an exclusive temporary name.
+stage=$(mktemp "$dir/.pacer.install.XXXXXX") || die "cannot stage in $dir"
+cleanup() {
   command rm -f "$stage"
-  [ -z "$core_stage" ] || command rm -f "$core_stage"
-  if [ "$preserve_backup" = 0 ] && [ -n "$core_backup" ]; then command rm -f "$core_backup"; fi
   command rm -rf "$tmp"
 }
 trap cleanup EXIT
 cp "$tmp/$file" "$stage" || die "cannot write to $dir"
 chmod 755 "$stage" || die "cannot prepare staged binary in $dir"
-if [ -n "$core_expected" ]; then
-  if [ -e "$dir/pacer-core" ] || [ -L "$dir/pacer-core" ]; then
-    if [ ! -f "$dir/pacer-core" ] || [ -L "$dir/pacer-core" ]; then die "pacer-core must be a regular file"; fi
-  fi
-  core_stage=$(mktemp "$dir/.pacer-core.install.XXXXXX") || die "cannot stage core in $dir"
-  cp "$tmp/$core_file" "$core_stage" || die "cannot stage core in $dir"
-  chmod 755 "$core_stage" || die "cannot prepare staged core in $dir"
-fi
-# Only sign verified staged inodes, before either smoke run or installed-file mutation.
+# Only sign the verified staged inode, before the smoke run and before the installed file changes.
 if [ "$os" = darwin ]; then
-  signing_hash=$( { [ -x /usr/bin/security ] && /usr/bin/security find-identity -v -p codesigning 2>/dev/null; } | sed -n 's/^[[:space:]]*[0-9][0-9]*)[[:space:]]*\([A-Fa-f0-9]\{40\}\)[[:space:]]*"pacer local code signing"[[:space:]]*$/\1/p' | head -n 1)
+  tools=${PACER_INSTALL_TOOLS_DIR:-/usr/bin}
+  signing_hash=$( { [ -x "$tools/security" ] && "$tools/security" find-identity -v -p codesigning 2>/dev/null; } | sed -n 's/^[[:space:]]*[0-9][0-9]*)[[:space:]]*\([A-Fa-f0-9]\{40\}\)[[:space:]]*"pacer local code signing"[[:space:]]*$/\1/p' | head -n 1)
   if [ -n "$signing_hash" ]; then
     say "Signing staged binary as dev.pacer.cli; unlock the login keychain if macOS requests authorization."
-    for staged in "$stage" "$core_stage"; do
-      [ -n "$staged" ] || continue
-      /usr/bin/codesign -f -s "$signing_hash" -i dev.pacer.cli --options 0 \
-        -r "=designated => identifier \"dev.pacer.cli\" and certificate leaf = H\"$signing_hash\"" "$staged" || die "cannot sign staged binary"
-      /usr/bin/codesign --verify --strict "$staged" || die "staged signature verification failed"
-    done
+    "$tools/codesign" -f -s "$signing_hash" -i dev.pacer.cli --options 0 \
+      -r "=designated => identifier \"dev.pacer.cli\" and certificate leaf = H\"$signing_hash\"" "$stage" || die "cannot sign staged binary"
+    "$tools/codesign" --verify --strict "$stage" || die "staged signature verification failed"
   fi
 fi
 installed=$("$stage" --version 2>/dev/null) || die "staged $dir/pacer does not run on this machine"
 [ "$installed" = "pacer $version" ] || die "staged $dir/pacer reported '$installed', expected 'pacer $version'"
-if [ -n "$core_stage" ]; then
-  core_version=$("$core_stage" --version 2>/dev/null) || die "staged core does not run on this machine"
-  [ "$core_version" = "pacer $version" ] || die "staged core reported '$core_version', expected 'pacer $version'"
-  if [ -f "$dir/pacer-core" ]; then
-    core_backup=$(mktemp "$dir/.pacer-core.backup.XXXXXX") || die "cannot back up core"
-    cp -p "$dir/pacer-core" "$core_backup" || die "cannot back up core"
-  fi
-  # Defer termination until the pair is committed or the core is rolled back.
-  interrupted=0
-  trap 'interrupted=1' INT TERM
-  core_installed=1
-  mv -f "$core_stage" "$dir/pacer-core" || die "cannot replace $dir/pacer-core"
-fi
+# One rename replaces the old binary atomically; nothing else is written.
 mv -f "$stage" "$dir/pacer" || die "cannot replace $dir/pacer"
-front_installed=1
-[ "${interrupted:-0}" = 0 ] || exit 130
-trap 'exit 130' INT TERM
 say "installed: $installed ($dir/pacer)"
 case ":${PATH:-}:" in
   *":$dir:"*) ;;
@@ -280,6 +302,10 @@ case ":${PATH:-}:" in
     say "  export PATH=\"$dir:\$PATH\""
     ;;
 esac
+if [ "$want_service" = 1 ]; then
+  say ""
+  "$dir/pacer" service install || die "pacer is installed but 'pacer service install' failed; run it yourself"
+fi
 say ""
 say "next steps:"
 say "  pacer init    detect tools, write ~/.pacer/strategy.yaml and connect agents after asking"

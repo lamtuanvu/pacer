@@ -1,9 +1,10 @@
 import { closedPort } from "./child-env";
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { writeRelease } from "../scripts/release/build";
-import { type Platform, assetFile, companionFile } from "../src/update/manifest";
+import { type Platform, assetFile } from "../src/update/manifest";
 import { tmpDir } from "./helpers";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -17,16 +18,15 @@ afterEach(() => {
 
 const body = (v: string, p: Platform) => `#!/bin/sh\n# ${p.os}-${p.arch}\necho "pacer ${v}"\n`;
 
-function release(root: string, version: string, platforms: Platform[] = [MAC], paired = false): void {
+function release(root: string, version: string, platforms: Platform[] = [MAC]): void {
   const dir = join(root, version);
   mkdirSync(dir, { recursive: true });
   for (const p of platforms) {
     const f = join(dir, assetFile(p));
     writeFileSync(f, body(version, p));
     chmodSync(f, 0o755);
-    if (paired) writeFileSync(join(dir, companionFile(p)), body(version, p), { mode: 0o755 });
   }
-  writeRelease(root, version, platforms, { paired });
+  writeRelease(root, version, platforms);
 }
 
 /** A PATH dir whose uname/sysctl pretend to be another machine. */
@@ -37,12 +37,49 @@ function fakeBin(s: string, m: string, translated = "0"): string {
   writeFileSync(join(d, "sysctl"), `#!/bin/sh\necho "${translated}"\n`);
   chmodSync(join(d, "uname"), 0o755);
   chmodSync(join(d, "sysctl"), 0o755);
+  addStubs(d);
   return d;
 }
 
-async function runInstall(env: Record<string, string>, bin: string | null = fakeBin("Darwin", "arm64")) {
+/**
+ * Recording stand-ins for every tool that could reach the real machine: the service managers,
+ * the keychain and code signing. Each appends its argv to $STUB_LOG. `security` lists a signing
+ * identity only when STUB_IDENTITY=1. The same directory is handed to the installer as its
+ * tools dir, so the macOS signing path also lands here.
+ */
+function addStubs(d: string): void {
+  for (const tool of ["launchctl", "systemctl", "codesign"]) {
+    writeFileSync(join(d, tool), `#!/bin/sh\necho "${tool} $*" >> "\${STUB_LOG:-/dev/null}"\n`, { mode: 0o755 });
+  }
+  writeFileSync(join(d, "security"), `#!/bin/sh
+echo "security $*" >> "\${STUB_LOG:-/dev/null}"
+if [ "\${STUB_IDENTITY:-0}" = 1 ]; then
+  echo '  1) 0123456789ABCDEF0123456789ABCDEF01234567 "pacer local code signing"'
+fi
+`, { mode: 0o755 });
+  // Write firewall: any mutation aimed at the real install (the app, the real home's bin, ~/.pacer
+  // or the LaunchAgents dir) is logged and refused, so a broken guard cannot damage the machine.
+  for (const tool of ["mkdir", "mktemp", "cp", "mv", "rm", "chmod", "ln"]) {
+    const real = Bun.which(tool);
+    if (!real) continue;
+    writeFileSync(join(d, tool), `#!/bin/sh
+for a do
+  case $a in
+    /[Aa]pplications/[Pp]acer.app*|"$REAL_HOME"/.local/bin*|"$REAL_HOME"/.pacer*|"$REAL_HOME"/Library/LaunchAgents*)
+      echo "BLOCKED ${tool} $*" >> "\${FIREWALL_LOG:-/dev/null}"; exit 99 ;;
+  esac
+done
+exec ${real} "$@"
+`, { mode: 0o755 });
+  }
+}
+
+const REAL_HOME = userInfo().homedir;
+
+async function runInstall(env: Record<string, string>, bin: string | null = fakeBin("Darwin", "arm64"), args: string[] = []) {
   const PATH = bin ? `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` : (process.env.PATH ?? "/usr/bin:/bin");
-  const p = Bun.spawn([SHELL, INSTALL_SH], { env: { HOME: tmpDir(), PACER_HOME: join(tmpDir(), ".pacer"), TMPDIR: tmpDir(), PATH, ...env, PACER_PORT: String(closedPort()) }, stdout: "pipe", stderr: "pipe" });
+  const e = { HOME: tmpDir(), PACER_HOME: join(tmpDir(), ".pacer"), TMPDIR: tmpDir(), PATH, REAL_HOME, PACER_INSTALL_TOOLS_DIR: bin ?? "/nonexistent", ...env, PACER_PORT: String(closedPort()) };
+  const p = Bun.spawn([SHELL, INSTALL_SH, ...args], { env: e, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { code, out, err };
 }
@@ -267,9 +304,11 @@ test("wget follows only HTTPS redirects and bounds the hop count", async () => {
   const root = tmpDir();
   release(root, "0.2.0");
   const bin = fakeBin("Darwin", "arm64");
-  for (const tool of ["mktemp", "sed", "tr", "head", "cp", "mkdir", "awk", "chmod", "mv", "rm", "cut", "shasum"]) {
+  for (const tool of ["mktemp", "sed", "tr", "head", "cp", "mkdir", "awk", "chmod", "mv", "rm", "cut", "shasum", "id", "dscl", "getent"]) {
     const path = Bun.which(tool);
+    if (!path && ["dscl", "getent"].includes(tool)) continue;
     if (!path) throw new Error(`missing test utility ${tool}`);
+    if (existsSync(join(bin, tool))) continue;
     symlinkSync(path, join(bin, tool));
   }
   writeFileSync(join(bin, "wget"), `#!/bin/sh
@@ -311,59 +350,181 @@ esac
 });
 
 
-test("paired shell install verifies and installs the core beside the front door", async () => {
-  const root = tmpDir(), dir = join(tmpDir(), "bin"); release(root, "0.8.0", [MAC], true);
-  const result = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir });
-  expect(result.code).toBe(0);
-  expect(readFileSync(join(dir, "pacer-core"), "utf8")).toBe(body("0.8.0", MAC));
+/** A fake `pacer` that records `service install` and never touches a service manager. */
+const serviceBody = (v: string) => `#!/bin/sh
+case "$1" in
+  --version) echo "pacer ${v}" ;;
+  service) echo "$*" >> "$SERVICE_MARK" ;;
+esac
+`;
+
+test("a leftover pacer-core is neither read, run, changed nor removed", async () => {
+  const root = tmpDir(), dir = join(tmpDir(), "bin"), mark = join(tmpDir(), "ran");
+  release(root, "0.8.0");
+  mkdirSync(dir);
+  const core = join(dir, "pacer-core");
+  writeFileSync(core, `#!/bin/sh\necho ran >> ${mark}\n`, { mode: 0o755 });
+  const when = new Date("2026-01-02T03:04:05Z");
+  utimesSync(core, when, when);
+  const before = readFileSync(core, "utf8");
+  const r = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir });
+  expect(r.code).toBe(0);
+  expect(readFileSync(core, "utf8")).toBe(before);
+  expect(statSync(core).mtimeMs).toBe(when.getTime());
+  expect(existsSync(mark)).toBe(false);
   expect(readdirSync(dir).sort()).toEqual(["pacer", "pacer-core"]);
 });
 
-test("paired shell install refuses a corrupt core without changing either installed file", async () => {
-  const root = tmpDir(), dir = join(tmpDir(), "bin"); release(root, "0.8.0", [MAC], true);
-  mkdirSync(dir); writeFileSync(join(dir, "pacer"), "old front"); writeFileSync(join(dir, "pacer-core"), "old core");
-  writeFileSync(join(root, "0.8.0", companionFile(MAC)), "corrupt");
-  const result = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir });
-  expect(result.code).not.toBe(0); expect(result.err).toContain("checksum mismatch");
-  expect(readFileSync(join(dir, "pacer"), "utf8")).toBe("old front");
-  expect(readFileSync(join(dir, "pacer-core"), "utf8")).toBe("old core");
-  expect(readdirSync(dir).sort()).toEqual(["pacer", "pacer-core"]);
+test("a release that still lists pacer-core does not make the installer fetch it", async () => {
+  const root = tmpDir(), dir = join(tmpDir(), "bin");
+  release(root, "0.8.0");
+  appendFileSync(join(root, "0.8.0", "SHA256SUMS"), `${"a".repeat(64)}  pacer-core-darwin-arm64\n`);
+  const r = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir });
+  expect(r.code).toBe(0);
+  expect(readdirSync(dir)).toEqual(["pacer"]);
 });
 
-test("paired shell install smoke-tests the core before replacing installed files", async () => {
-  const root = tmpDir(), dir = join(tmpDir(), "bin"); release(root, "0.8.0", [MAC], true);
-  mkdirSync(dir); writeFileSync(join(dir, "pacer"), "old front"); writeFileSync(join(dir, "pacer-core"), "old core");
-  writeFileSync(join(root, "0.8.0", companionFile(MAC)), body("0.7.0", MAC));
-  writeRelease(root, "0.8.0", [MAC], { paired: true });
-  const result = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir });
-  expect(result.code).not.toBe(0); expect(result.err).toContain("expected 'pacer 0.8.0'");
-  expect(readFileSync(join(dir, "pacer"), "utf8")).toBe("old front");
-  expect(readFileSync(join(dir, "pacer-core"), "utf8")).toBe("old core");
+test("a second run with a newer version replaces the binary in one step and leaves no staging file", async () => {
+  const root = tmpDir(), dir = join(tmpDir(), "bin");
+  release(root, "0.1.0");
+  release(root, "0.2.0");
+  const first = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir, PACER_INSTALL_VERSION: "0.1.0" });
+  expect(first.code).toBe(0);
+  const inode = statSync(join(dir, "pacer")).ino;
+  const second = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir });
+  expect(second.code).toBe(0);
+  expect(readFileSync(join(dir, "pacer"), "utf8")).toBe(body("0.2.0", MAC));
+  expect(statSync(join(dir, "pacer")).ino).not.toBe(inode); // a rename, not an in-place rewrite
+  expect(readdirSync(dir)).toEqual(["pacer"]);
 });
 
-test("paired shell install restores the old core when the front-door rename fails", async () => {
-  for (const hadCore of [true, false]) {
-    const root = tmpDir(), dir = join(tmpDir(), "bin"), observed = join(tmpDir(), "observed-core");
-    release(root, "0.8.0", [MAC], true); mkdirSync(dir);
-    writeFileSync(join(dir, "pacer"), "old front");
-    if (hadCore) writeFileSync(join(dir, "pacer-core"), "old core");
-    const bin = fakeBin("Darwin", "arm64");
-    writeFileSync(join(bin, "mv"), `#!/bin/sh
-for destination do :; done
-if [ "$destination" = "$FAIL_FRONT" ]; then
-  cat "$FAIL_CORE" > "$CORE_OBSERVED"
-  exit 17
-fi
-exec /bin/mv "$@"
+test("the installer no longer carries any core-pair or rollback code", () => {
+  const script = readFileSync(INSTALL_SH, "utf8");
+  expect(script).not.toMatch(/core_(stage|backup|installed|expected)|rollback/);
+  expect(script).not.toContain("pacer-core-");
+});
+
+test("an https base is served by a fake curl; a bad hash and a missing asset install nothing", async () => {
+  const root = tmpDir();
+  release(root, "0.2.0");
+  const bin = fakeBin("Darwin", "arm64");
+  const log = join(tmpDir(), "urls");
+  writeFileSync(join(bin, "curl"), `#!/bin/sh
+url= dest=
+while [ "$#" -gt 0 ]; do
+  case $1 in https://*) url=$1 ;; -o) shift; dest=$1 ;; esac
+  shift
+done
+printf '%s\\n' "$url" >> "$DOWNLOAD_LOG"
+case $url in
+  https://feed.invalid/pacer/latest.json) cp "$RELEASE_FIXTURE/latest.json" "$dest" ;;
+  https://feed.invalid/pacer/0.2.0/*) cp "$RELEASE_FIXTURE/0.2.0/\${url##*/}" "$dest" || exit 22 ;;
+  *) exit 22 ;;
+esac
 `, { mode: 0o755 });
-    const result = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir, FAIL_FRONT: join(dir, "pacer"), FAIL_CORE: join(dir, "pacer-core"), CORE_OBSERVED: observed }, bin);
-    expect(result.code).not.toBe(0);
-    expect(readFileSync(observed, "utf8")).toBe(body("0.8.0", MAC));
-    expect(readFileSync(join(dir, "pacer"), "utf8")).toBe("old front");
-    if (hadCore) expect(readFileSync(join(dir, "pacer-core"), "utf8")).toBe("old core");
-    expect(readdirSync(dir).sort()).toEqual(hadCore ? ["pacer", "pacer-core"] : ["pacer"]);
+  const env = { RELEASE_FIXTURE: root, DOWNLOAD_LOG: log, PACER_RELEASE_BASE: "https://feed.invalid/pacer" };
+  const okDir = join(tmpDir(), "bin");
+  const ok = await runInstall({ ...env, PACER_INSTALL_DIR: okDir }, bin);
+  expect(ok.err).toBe("");
+  expect(ok.code).toBe(0);
+  expect(readFileSync(join(okDir, "pacer"), "utf8")).toBe(body("0.2.0", MAC));
+  expect(readFileSync(log, "utf8")).not.toContain("pacer-core");
+
+  appendFileSync(join(root, "0.2.0", "pacer-darwin-arm64"), "# tampered\n");
+  const badDir = join(tmpDir(), "bin");
+  const bad = await runInstall({ ...env, PACER_INSTALL_DIR: badDir }, bin);
+  expect(bad.code).toBe(1);
+  expect(bad.err).toContain("checksum mismatch");
+  expect(existsSync(badDir)).toBe(false);
+
+  rmSync(join(root, "0.2.0", "pacer-darwin-arm64"));
+  const missingDir = join(tmpDir(), "bin");
+  const missing = await runInstall({ ...env, PACER_INSTALL_DIR: missingDir }, bin);
+  expect(missing.code).toBe(1);
+  expect(existsSync(missingDir)).toBe(false);
+});
+
+test("an http://example.com base fails with nothing installed", async () => {
+  const dir = join(tmpDir(), "bin");
+  const r = await runInstall({ PACER_RELEASE_BASE: "http://example.com/releases", PACER_INSTALL_DIR: dir });
+  expect(r.code).toBe(1);
+  expect(existsSync(dir)).toBe(false);
+});
+
+test("a temp-HOME run installs under that HOME and writes nothing to the real install", async () => {
+  const root = tmpDir(), home = tmpDir(), flog = join(tmpDir(), "firewall"), slog = join(tmpDir(), "stubs");
+  release(root, "0.2.0");
+  const watched = [join(REAL_HOME, ".local/bin/pacer"), join(REAL_HOME, ".local/bin/pacer-core"), join(REAL_HOME, ".pacer"), join(REAL_HOME, "Library/LaunchAgents/com.pacer.serve.plist"), "/Applications/pacer.app"];
+  const snap = () => watched.map((w) => { try { const st = statSync(w); return `${w} ${st.mtimeMs} ${st.size}`; } catch { return `${w} absent`; } });
+  const before = snap();
+  const r = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, HOME: home, STUB_LOG: slog, FIREWALL_LOG: flog, STUB_IDENTITY: "1" });
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+  expect(readFileSync(join(home, ".local", "bin", "pacer"), "utf8")).toBe(body("0.2.0", MAC));
+  expect(snap()).toEqual(before);
+  expect(existsSync(flog)).toBe(false); // no mutation was even aimed at a real path
+  // the macOS signing path used only the stubs, on the staged file under the temp HOME
+  const calls = readFileSync(slog, "utf8");
+  expect(calls).toContain("security find-identity");
+  expect(calls).toContain(`codesign -f -s 0123456789ABCDEF0123456789ABCDEF01234567`);
+  expect(calls).toContain(`${home}/.local/bin/.pacer.install.`);
+  expect(calls).not.toMatch(/launchctl|systemctl/);
+});
+
+test("from a temp HOME the installer refuses a destination inside the real install or the desktop app", async () => {
+  const root = tmpDir();
+  release(root, "0.2.0");
+  const probes = [
+    join(REAL_HOME, ".local/bin", `.probe-${Date.now()}`),
+    join(REAL_HOME, ".pacer", `.probe-${Date.now()}`),
+    `/Applications/pacer.app/Contents/Resources/.probe-${Date.now()}`,
+  ];
+  for (const dir of probes) {
+    const flog = join(tmpDir(), "firewall");
+    const r = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir, FIREWALL_LOG: flog });
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/Nothing was installed/);
+    expect(existsSync(flog)).toBe(false);
+    expect(existsSync(dir)).toBe(false);
   }
-}, 15000);
+  const home = tmpDir(), flog = join(tmpDir(), "firewall");
+  const viaHome = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, HOME: home, PACER_HOME: join(REAL_HOME, ".pacer"), FIREWALL_LOG: flog });
+  expect(viaHome.code).toBe(1);
+  expect(viaHome.err).toContain("PACER_HOME");
+  expect(existsSync(join(home, ".local"))).toBe(false);
+});
+
+test("--service is refused from a temp HOME and never reaches a service manager", async () => {
+  const root = tmpDir(), dir = join(tmpDir(), "bin"), slog = join(tmpDir(), "stubs"), mark = join(tmpDir(), "svc");
+  release(root, "0.2.0");
+  writeFileSync(join(root, "0.2.0", "pacer-darwin-arm64"), serviceBody("0.2.0"), { mode: 0o755 });
+  writeRelease(root, "0.2.0", [MAC]);
+  const r = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir, STUB_LOG: slog, SERVICE_MARK: mark }, fakeBin("Darwin", "arm64"), ["--service"]);
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("--service");
+  expect(existsSync(dir)).toBe(false);
+  expect(existsSync(mark)).toBe(false);
+  expect(existsSync(slog)).toBe(false);
+});
+
+test("--service runs `pacer service install` from the installed binary when HOME is the account's own", async () => {
+  const root = tmpDir(), dir = join(tmpDir(), "bin"), slog = join(tmpDir(), "stubs"), mark = join(tmpDir(), "svc"), flog = join(tmpDir(), "firewall");
+  release(root, "0.2.0");
+  writeFileSync(join(root, "0.2.0", "pacer-darwin-arm64"), serviceBody("0.2.0"), { mode: 0o755 });
+  writeRelease(root, "0.2.0", [MAC]);
+  const r = await runInstall({ PACER_RELEASE_BASE: `file://${root}`, PACER_INSTALL_DIR: dir, HOME: REAL_HOME, STUB_LOG: slog, SERVICE_MARK: mark, FIREWALL_LOG: flog }, fakeBin("Darwin", "arm64"), ["--service"]);
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+  expect(readFileSync(mark, "utf8").trim()).toBe("service install");
+  expect(existsSync(flog)).toBe(false);
+  expect(existsSync(slog) ? readFileSync(slog, "utf8") : "").not.toMatch(/launchctl|systemctl/); // the fake pacer never called a manager
+});
+
+test("an unknown option exits 2 without installing", async () => {
+  const r = await runInstall({ PACER_RELEASE_BASE: "file:///nonexistent", PACER_INSTALL_DIR: join(tmpDir(), "bin") }, undefined, ["--bogus"]);
+  expect(r.code).toBe(2);
+  expect(r.err).toContain("unknown option: --bogus");
+});
 
 const NIGHTLY = "0.3.0-nightly.202611170000";
 /** Stable 0.2.0 in latest.json and a newer nightly in cli-nightly.json. */
