@@ -170,7 +170,9 @@ export const agentHome = (root: string) => join(root, "agent-home");
  */
 export const REAL_AGENT_DROPPED_ENV = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "CURSOR_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT",
   "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "GIT_CONFIG_GLOBAL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
-  "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
+  "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_MODEL", "ANTHROPIC_CUSTOM_HEADERS",
+  // The outer session's IDE connection, and shell startup files that could name real folders again.
+  "CLAUDE_CODE_SSE_PORT", "ZDOTDIR", "BASH_ENV", "ENV"];
 function realAgentEnv(root: string): Record<string, string> {
   const home = agentHome(root);
   return {
@@ -182,6 +184,8 @@ function realAgentEnv(root: string): Record<string, string> {
     XDG_CACHE_HOME: join(home, ".cache"),
     // An agent CLI must not update itself from inside a sandbox (no downloads).
     DISABLE_AUTOUPDATER: "1",
+    // A login profile could set CLAUDE_CONFIG_DIR or CODEX_HOME back to a real folder, whatever the caller chose.
+    PACER_LOGIN_ENV: "off",
   };
 }
 export function sandboxEnv(session: Session, inherited = process.env): NodeJS.ProcessEnv {

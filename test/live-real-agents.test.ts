@@ -11,6 +11,7 @@ import { authorizeSeedRepair } from "../scripts/live/repair";
 import { main } from "../scripts/live/cli";
 import { loadStrategy } from "../src/config/strategy";
 import { defaultAccountFolder } from "../src/exec/account-folder";
+import { claudeConfigFile, grantClaudeFolderTrust } from "../src/exec/claude-trust";
 
 const REAL = homedir();
 /** The person's agent config folders, as an inherited shell or agent session might name them. */
@@ -63,6 +64,23 @@ describe("--real-agents sandbox environment", () => {
     expect(child.CLAUDE_CONFIG_DIR).toBeUndefined();
     expect(child.ANTHROPIC_API_KEY).toBeUndefined();
     expect(inside(child.CODEX_HOME!, s.root)).toBe(true);
+  });
+
+  test("pacer's Claude trust writer writes the sandbox .claude.json, never the person's", async () => {
+    const s = session();
+    prepareRealAgents(s.root);
+    const env = sandboxEnv(s, hostile);
+    const file = claudeConfigFile(env, env.HOME!);
+    expect(file).toBe(join(agentHome(s.root), ".claude.json"));
+    expect((await grantClaudeFolderTrust(file, join(s.root, "repo"))).status).toBe("granted");
+    expect(JSON.parse(readFileSync(file, "utf8")).hasCompletedOnboarding).toBe(true);
+  });
+
+  test("login profiles and shell startup files cannot point agents back at real folders", () => {
+    const s = session();
+    const env = sandboxEnv(s, { ...hostile, PACER_LOGIN_ENV: "on", ZDOTDIR: REAL, BASH_ENV: join(REAL, ".bashrc"), ENV: join(REAL, ".profile"), CLAUDE_CODE_SSE_PORT: "1" });
+    expect(env.PACER_LOGIN_ENV).toBe("off");
+    for (const key of ["ZDOTDIR", "BASH_ENV", "ENV", "CLAUDE_CODE_SSE_PORT"]) expect(env[key]).toBeUndefined();
   });
 
   test("env.sh exports the sandbox agent folders and unsets the dropped settings", () => {
@@ -133,7 +151,7 @@ describe("--real-agents Keychain forwarding", () => {
     const { sh, real, realHome, store } = fixture();
     const read = sh(["find-generic-password", "-a", "person", "-w", "-s", "Claude Code-credentials"]);
     expect(read).toMatchObject({ code: 0, stdout: "forwarded-value\n" });
-    const batch = `add-generic-password -U -a "person" -s "Claude Code-credentials" -X "7b7d" "/k/login.keychain-db"\n`;
+    const batch = `add-generic-password -U -a "person" -s "Claude Code-credentials" -X "7b7d" "${join(realHome, "Library/Keychains/login.keychain-db")}"\n`;
     expect(sh(["-i"], batch).code).toBe(0);
     expect(sh(["add-generic-password", "-U", "-a", "person", "-s", "Claude Code-credentials-overflow-a", "-w", "x"]).code).toBe(0);
     expect(real()).toEqual([
@@ -150,7 +168,7 @@ describe("--real-agents Keychain forwarding", () => {
   test("deletes, other accounts, the API-key item, hashed folders and mixed batches never reach the real Keychain", () => {
     const { sh, real } = fixture();
     expect(sh(["delete-generic-password", "-a", "person", "-s", "Claude Code-credentials"]).code).toBe(1);
-    expect(sh(["find-generic-password", "-a", "someone-else", "-w", "-s", "Claude Code-credentials"]).code).toBe(1);
+    expect(sh(["find-generic-password", "-a", "someone-else", "-w", "-s", "Claude Code-credentials"]).code).toBe(44);
     expect(sh(["-i"], `delete-generic-password -a "person" -s "Claude Code-credentials"\n`).code).toBe(1);
     expect(sh(["-i"], `add-generic-password -U -a "person" -s "Claude Code-credentials" -X "00"\nadd-generic-password -U -s pacer -a machine-identity/abc -X 00\n`).code).toBe(1);
     // A paid API key and other config folders' sign-ins stay unreachable.
@@ -160,6 +178,32 @@ describe("--real-agents Keychain forwarding", () => {
     expect(sh(["-i"], `add-generic-password -U -s pacer -a machine-identity/abc -X 00ff\n`).code).toBe(0);
     expect(sh(["find-generic-password", "-s", "pacer", "-a", "machine-identity/abc", "-w"]).stdout).toBe("00ff\n");
     expect(real()).toEqual([]);
+  });
+
+  test("only the exact argument shapes Claude Code uses are forwarded", () => {
+    const { sh, real, realHome, store } = fixture();
+    const crafted = [
+      ["add-generic-password", "-U", "-a", "person", "-s", "Claude Code-credentials", "-s", "Other Item", "-X", "00"],
+      ["find-generic-password", "-a", "person", "-w", "-s", "Claude Code-credentials", "-sOther"],
+      ["find-generic-password", "-a", "person", "-a", "victim", "-w", "-s", "Claude Code-credentials"],
+      ["add-generic-password", "-U", "-A", "-a", "person", "-s", "Claude Code-credentials", "-X", "00"],
+      ["add-generic-password", "-U", "-T", "/bin/sh", "-a", "person", "-s", "Claude Code-credentials", "-X", "00"],
+      ["add-generic-password", "-U", "-a", "person", "-s", "Claude Code-credentials", "-X", "00", "-w", "x"],
+      ["add-generic-password", "-U", "-a", "person", "-s", "Claude Code-credentials"],
+      ["find-generic-password", "-a", "person", "-s", "Claude Code-credentials", "/tmp/other.keychain-db"],
+      ["dump-keychain", "-s", "Claude Code-credentials"],
+    ];
+    for (const args of crafted) expect(sh(args).code).not.toBe(0);
+    expect(sh(["-i"], `add-generic-password -U -a "person" -s "Claude Code-credentials" -s "Other" -X "00"\n`).code).toBe(1);
+    expect(real()).toEqual([]);
+    // Refusals are evidence too; no value appears.
+    const evidence = readFileSync(join(store, "forwarded.log"), "utf8").split("\n").filter(Boolean);
+    expect(evidence.length).toBe(crafted.length + 1);
+    expect(evidence.every(line => line.startsWith("refused "))).toBe(true);
+    expect(evidence.join("\n")).not.toContain("Other");
+    // The login Keychain path Claude Code passes on writes is accepted.
+    expect(sh(["find-generic-password", "-a", "person", "-s", "Claude Code-credentials", join(realHome, "Library/Keychains/login.keychain-db")]).code).toBe(0);
+    expect(real().length).toBe(1);
   });
 
   test("an ordinary sandbox forwards nothing, and only --real-agents installs forwarding", () => {

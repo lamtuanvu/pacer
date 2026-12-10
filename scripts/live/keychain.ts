@@ -30,17 +30,44 @@ const services = new Set(${JSON.stringify(CLAUDE_SUBSCRIPTION_ITEMS)});
 const flag = (a, f) => { const i = a.indexOf(f); return i < 0 ? "" : a[i + 1] ?? ""; };
 // Claude Code quotes values on its security -i lines: add-generic-password -U -a "user" -s "service" -X "hex".
 const words = line => [...line.matchAll(/"((?:[^"\\\\]|\\\\.)*)"|(\\S+)/g)].map(m => m[1] !== undefined ? m[1].replace(/\\\\(.)/g, "$1") : m[2]);
-const claude = a => forward !== null && services.has(flag(a, "-s"));
-// Only reads and writes of the signed-in user's own items; a sandbox never deletes the real sign-in.
-const permitted = a => (a[0] === "find-generic-password" || a[0] === "add-generic-password") && flag(a, "-a") === forward.user;
+// A call names Claude Code when any word does; only the exact argument shapes Claude Code uses are forwarded,
+// so a repeated, attached or extra option (a second -s, -sOther, -A, -T) cannot reach another item or change access.
+const claude = a => forward !== null && a.some(w => w.includes("Claude Code"));
+const loginKeychain = forward && forward.home + "/Library/Keychains/login.keychain-db";
+function service(a) {
+  const options = a[0] === "find-generic-password" ? { "-a": true, "-s": true, "-w": false }
+    : a[0] === "add-generic-password" ? { "-U": false, "-a": true, "-s": true, "-X": true, "-w": true } : null;
+  if (!options) return null;
+  const seen = {};
+  for (let i = 1; i < a.length; i++) {
+    const w = a[i];
+    if (Object.hasOwn(options, w)) {
+      if (Object.hasOwn(seen, w)) return null;
+      if (!options[w]) { seen[w] = true; continue; }
+      if (i + 1 >= a.length) return null;
+      seen[w] = a[++i];
+    } else if (i === a.length - 1 && w === loginKeychain) continue;
+    else return null;
+  }
+  if (seen["-a"] !== forward.user || !services.has(seen["-s"])) return null;
+  if (a[0] === "add-generic-password" && (seen["-X"] === undefined) === (typeof seen["-w"] !== "string")) return null;
+  return seen["-s"];
+}
+// Evidence of forwarded and refused calls: the verb, a known service name and the exit code, never a value.
+function log(lines) { require("node:fs").appendFileSync(require("node:path").join(store, "forwarded.log"), lines.join("\\n") + "\\n", { mode: 0o600 }); }
+const named = a => service(a) ?? (services.has(flag(a, "-s")) ? flag(a, "-s") : "<other>");
 function real(args, a, input) {
   const r = require("node:child_process").spawnSync(forward.security, args, { input, stdio: [input === undefined ? "ignore" : "pipe", "inherit", "inherit"], env: { ...process.env, HOME: forward.home } });
   const code = r.status ?? 1;
-  // Evidence of what was forwarded: the verb, service and exit code, never a value.
-  require("node:fs").appendFileSync(require("node:path").join(store, "forwarded.log"), a.map(x => x[0] + " " + flag(x, "-s") + " -> " + code).join("\\n") + "\\n", { mode: 0o600 });
+  log(a.map(x => x[0] + " " + service(x) + " -> " + code));
   return code;
 }
-function refuse(a) { process.stderr.write("Live validation keychain stub refused " + a[0] + " for " + flag(a, "-s") + "\\n"); return 1; }
+function refuse(a) {
+  log(["refused " + String(a[0]).replace(/[^a-z-]/g, "") + " " + named(a)]);
+  process.stderr.write("Live validation keychain stub refused " + a[0] + "\\n");
+  // A refused read looks like a missing item (the paid API-key item, another folder's sign-in); writes fail.
+  return a[0] === "find-generic-password" ? 44 : 1;
+}
 function one(a) {
   const file = require("node:path").join(store, flag(a, "-s") + "." + flag(a, "-a").replaceAll("/", "_"));
   switch (a[0]) {
@@ -61,13 +88,13 @@ if (args[0] === "-i") {
   const input = readFileSync(0, "utf8"), lines = input.split("\\n").filter(Boolean), parsed = lines.map(words);
   if (parsed.some(claude)) {
     // Claude's own batch goes to the real Keychain whole; a batch that mixes in anything else is refused.
-    const bad = parsed.find(a => !claude(a) || !permitted(a));
+    const bad = parsed.find(a => service(a) === null);
     process.exit(bad ? refuse(bad) : real(["-i"], parsed, input));
   }
   for (const line of lines) { const code = one(line.split(" ")); if (code) process.exit(code); }
   process.exit(0);
 }
-if (claude(args)) process.exit(permitted(args) ? real(args, [args]) : refuse(args));
+if (claude(args)) process.exit(service(args) !== null ? real(args, [args]) : refuse(args));
 process.exit(one(args));
 `);
   chmodSync(join(bin, "security"), 0o755);
