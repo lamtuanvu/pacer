@@ -501,16 +501,10 @@ fn read_hold(ctx: &Ctx) -> Value {
     }
 }
 fn read_pause(ctx: &Ctx) -> Value {
-    let mut pause = read(ctx, "state/pause.json");
-    if !pause.is_object()
-        || pause.get("until").is_none()
-        || (!pause["until"].is_null() && !pause["until"].as_f64().is_some_and(|n| n > ctx.now))
-        || ["reason", "by"]
-            .iter()
-            .any(|k| pause.get(k).is_none() || !pause[k].is_null() && !pause[k].is_string())
-    {
+    // A corrupt file shows as a held pause (FIX12) rather than no pause.
+    let Some(mut pause) = pacer_engine::pause::read_pause(ctx) else {
         return Value::Null;
-    }
+    };
     for key in ["reason", "by"] {
         if let Some(s) = pause[key].as_str() {
             let mut s = s.to_owned();
