@@ -1,6 +1,6 @@
 //! Native `repo.list` (`listReposWithBranches` in `src/core/repos.ts`) and `repo.add`
-//! (`addRepo`) over the Rust repository registry. Registries the JavaScript reader treats
-//! differently stay forwarded.
+//! (`addRepo`) over the Rust repository registry. A registry file this crate cannot use is
+//! `invalid_input` naming the file, never a forward.
 #![allow(clippy::result_large_err)]
 use pacer_foundation::{
     Ctx,
@@ -9,9 +9,17 @@ use pacer_foundation::{
 use pacer_repos as repo_registry;
 use serde_json::{Map, Value, json};
 
-pub fn repo_list_stays_forwarded(ctx: &Ctx, op: &str) -> bool {
-    matches!(op, "repo.list" | "repo.add")
-        && repo_registry::registry_needs_core(&ctx.pacer_home, op == "repo.add")
+/// `invalid_input` naming `state/repos.json` when the registry cannot be used as it stands.
+pub(crate) fn registry_usable(ctx: &Ctx, writes: bool) -> Result<(), CoreError> {
+    if repo_registry::registry_needs_core(&ctx.pacer_home, writes) {
+        let file = ctx.pacer_home.join("state").join("repos.json");
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            format!("Cannot use the repository registry {}", file.display()),
+        )
+        .hint("Repair or move the file aside; pacer will start a new registry."));
+    }
+    Ok(())
 }
 
 pub(crate) fn received(value: Option<&Value>) -> &'static str {
@@ -59,6 +67,7 @@ pub fn repo_add(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         if let Some(issue) = issue {
             return Err(CoreError::new(Code::InvalidInput, format!("path: {issue}")));
         }
+        registry_usable(ctx, true)?;
         repo_registry::add_repo(ctx, map["path"].as_str().unwrap_or_default())
     })
 }
@@ -67,6 +76,7 @@ pub fn repo_add(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 pub fn repo_list(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         params_object(&params)?;
+        registry_usable(ctx, false)?;
         let repos = repo_registry::list_repos(ctx, false)?;
         let branches: Vec<Result<Vec<String>, CoreError>> = std::thread::scope(|scope| {
             let reads: Vec<_> = repos

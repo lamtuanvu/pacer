@@ -1,5 +1,5 @@
 import { Terminal } from "@xterm/headless";
-import { Screen } from "../../src/session/screen";
+import { Screen } from "./screen";
 import { loadGateCorpus, segments, type GateStream } from "./corpus";
 import { gateState, type GateState } from "./state";
 

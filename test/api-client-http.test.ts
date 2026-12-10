@@ -20,7 +20,7 @@ async function serve() {
 
 test("HttpClient calls ops and maps error bodies", async () => {
   const { client } = await serve();
-  expect((await client.hello()).protocol).toBe("2.8.0");
+  expect((await client.hello()).protocol).toBe("3.0.0");
   const r = await client.call<{ task_id: string }>("task.delegate", { goal: "g", repo: tmpDir() });
   expect(r.task_id).toMatch(/^t-/);
   const err = await client.call("task.get", { id: "missing" }).catch((e) => e);
@@ -76,7 +76,8 @@ test("HTTP snapshots read task states without supervision and report the server 
   }
   expect(starting(result.snapshot)).toBe(false);
   expect(result.snapshot.tasks.find(x => x.id === t.id)?.state).toBe("running");
-  expect(result.snapshot.budget?.generatedAt).toBe(ctx.now);
+  // The client types the legacy envelope; the v3 snapshot adds the planner view.
+  expect((result.snapshot as { planner?: { runner?: string } }).planner?.runner).toBe("claude-code");
 }, 10_000);
 
 test("SSE handles partial frames, comments and resume ids, and close stops reconnecting", async () => {

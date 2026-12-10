@@ -3,9 +3,9 @@ import { deriveItems, type RuleInput } from "../src/attention/rules";
 import { toNotify } from "../src/notify/decide";
 import { fakeCtx } from "./helpers";
 import { discoveryRuleInput } from "../src/discovery/prompts";
-import { buildRadioConfig, recordObservations, resetRadioForTests } from "../src/discovery/radio";
+import { resetRadioForTests } from "../src/discovery/radio";
 import { readState, updateState } from "../src/discovery/state";
-import { clearIdentityCache, ensureIdentity, setIdentityPlatformForTests } from "../src/identity/store";
+import { clearIdentityCache, setIdentityPlatformForTests } from "../src/identity/store";
 
 beforeEach(() => { clearIdentityCache(); setIdentityPlatformForTests("linux"); resetRadioForTests(); });
 const peer = "a".repeat(26);
@@ -56,19 +56,24 @@ test("desktop notifications carry only Pair and Later", () => {
   expect(n!.data.actions.map(a => a.label)).toEqual(["Pair", "Later"]);
 });
 
-test("the rule input lists prompted, unsilenced machines and the radio's unanswered network", async () => {
+// The Rust service records found machines; these tests seed the state file the way it does.
+const seed = (ctx: ReturnType<typeof fakeCtx>, id: string, name: string, now: number, over: object = {}) => updateState(ctx, s => {
+  s.enabled = true;
+  s.networks[K1] ??= { label: "home-wifi", advertise: null, discoveryId: "c".repeat(26), muted: false };
+  s.seen[id] = { discoveryId: id, name, version: "1", hints: "", network: K1, firstSeen: now, lastSeen: now, promptedAt: now, ...over };
+});
+
+test("the rule input lists prompted, unsilenced machines", async () => {
   const ctx = fakeCtx();
-  const name = (await ensureIdentity(ctx)).name;
-  await buildRadioConfig(ctx, { network: { key: K1, label: "home-wifi", iface: "en0" } });
   const now = Math.floor(Date.now() / 1000);
-  await recordObservations(ctx, [{ id: peer, name: "studio", v: "1", h: "" }, { id: "b".repeat(26), name: "other", v: "1", h: "" }], { now, network: { key: K1, label: "home-wifi", iface: "en0" } });
+  await seed(ctx, peer, "studio", now);
+  await seed(ctx, "b".repeat(26), "other", now);
   await updateState(ctx, s => { s.silenced["b".repeat(26)] = "forever"; });
   const input = discoveryRuleInput(ctx, now, { registry: { list: () => [] } })!;
   expect(input.canPair).toBe(false);
   expect(input.networksRev).toBe(readState(ctx).networksRev);
   expect(input.networksRev).not.toBe(readState(ctx).rev);
   expect(input.prompted).toEqual([{ discoveryId: peer, name: "studio", at: now }]);
-  expect(input.network).toEqual({ key: K1, label: "home-wifi", advertise: null, name });
   // Old prompts and muted networks raise nothing.
   expect(discoveryRuleInput(ctx, now + 8 * 86400)!.prompted).toEqual([]);
   await updateState(ctx, s => { s.networks[K1].muted = true; });
@@ -78,7 +83,7 @@ test("the rule input lists prompted, unsilenced machines and the radio's unanswe
 test("the rule input asks the plugin registry whether an enabled plugin contributes pairing", async () => {
   const ctx = fakeCtx();
   const now = Math.floor(Date.now() / 1000);
-  await recordObservations(ctx, [{ id: peer, name: "studio", v: "1", h: "" }], { now, network: { key: K1, label: "home-wifi", iface: "en0" } });
+  await seed(ctx, peer, "studio", now);
   const plugins = (list: { enabled: boolean; contributes: string[] }[]) => ({ list: () => list });
   expect(discoveryRuleInput(ctx, now, { registry: plugins([]) })!.canPair).toBe(false);
   expect(discoveryRuleInput(ctx, now, { registry: plugins([{ enabled: false, contributes: ["pairing"] }, { enabled: true, contributes: ["ui"] }]) })!.canPair).toBe(false);
@@ -87,9 +92,8 @@ test("the rule input asks the plugin registry whether an enabled plugin contribu
 
 test("the rule input is undefined when discovery is off", async () => {
   const ctx = fakeCtx();
-  await ensureIdentity(ctx);
-  await buildRadioConfig(ctx, { network: { key: K1, label: "home-wifi", iface: "en0" } });
-  expect(discoveryRuleInput(ctx, 1000)?.network).toMatchObject({ key: K1 });
+  await seed(ctx, peer, "studio", 1000);
+  expect(discoveryRuleInput(ctx, 1000)).toBeDefined();
   await updateState(ctx, s => { s.enabled = false; });
   expect(discoveryRuleInput(ctx, 1000)).toBeUndefined();
 });

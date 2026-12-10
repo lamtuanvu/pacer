@@ -1,15 +1,15 @@
 #!/usr/bin/env bun
 import { randomUUID } from "node:crypto";
-import { validSignerPins, type SignerPins } from "../../src/update/desktop/signer-requirement";
+import { validSignerPins, type SignerPins } from "../lib/signer-requirement";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   type Manifest, type NativePlugin, type Platform, type ReleaseAsset, type Target, TARGETS, assetFile, companionFile, formatSha256Sums,
   hostPlatform, hostTarget, parseLatest, sha256Hex,
-} from "../../src/update/manifest";
-import { signLocal } from "../../src/update/signing";
-import { compareVersions, isVersion } from "../../src/update/version";
-import { ASSISTANT_PACER_EXECUTABLE } from "../../src/plugins/native-bundled";
+} from "../lib/release-manifest";
+import { signLocal } from "../lib/local-signing";
+import { compareVersions, isVersion } from "../lib/release-manifest";
+import { ASSISTANT_PACER_EXECUTABLE } from "../lib/assistant-pacer-bin";
 import { assistantPacerFile, compileAssistantPacer, frontDoorCargoTargetDir } from "../lib/assistant-pacer-bin";
 
 export const BUILD_USAGE = "usage: bun run release [--host | --targets <os-arch,...>] [--write-only] [--desktop-production] [--out <dir>] [--version <x.y.z>]";

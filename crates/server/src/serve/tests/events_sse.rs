@@ -114,7 +114,7 @@ async fn native_events_stream_without_core_and_honors_forward_escape() {
 
 #[tokio::test]
 async fn default_event_tail_delivers_post_connect_external_append_within_bounded_tail() {
-    for version in [2, 3] {
+    for version in [3] {
         let home = tempfile::tempdir().unwrap();
         let (port, server) = listener(home.path(), false).await;
         let response = client()

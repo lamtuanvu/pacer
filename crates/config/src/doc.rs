@@ -560,6 +560,15 @@ fn parse(text: &str, unique_keys: bool) -> Result<Node> {
 pub fn parse_value(text: &str) -> Result<Value> {
     parse_yaml_value(text).map(|value| value.to_json())
 }
+/// The JavaScript-shaped tree of a YAML or JSON document with the `yaml` package's rule that a
+/// mapping may not repeat a key (the error text is that package's). Workflow files use it.
+pub fn parse_yaml_unique(text: &str) -> Result<crate::yaml_value::Value> {
+    parse(text, true).map(|node| {
+        let mut value = node.semantic_value();
+        value.normalize();
+        value
+    })
+}
 pub(crate) fn parse_yaml_value(text: &str) -> Result<crate::yaml_value::Value> {
     // Bun.YAML.parse accepts duplicate keys; only the YAML document editor refuses them.
     parse(text, false).map(|node| {

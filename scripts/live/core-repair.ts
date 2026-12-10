@@ -1,8 +1,8 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compileCommand, compileFrontDoor } from "../release/build";
-import { assetFile, companionFile, hostTarget, sha256Hex } from "../../src/update/manifest";
-import { findIdentity } from "../../src/update/signing";
+import { assetFile, companionFile, hostTarget, sha256Hex } from "../lib/release-manifest";
+import { findIdentity } from "../lib/local-signing";
 import { checkout, healthy, record, type Session } from "./core";
 import { updaterFixtureRoot } from "./updater";
 import { exercisePairInstall } from "./repair-pair";

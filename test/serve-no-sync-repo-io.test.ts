@@ -37,7 +37,7 @@ test("serve snapshot, replay and default pump never use synchronous repo I/O", a
     for (const name of ["execFileSync", "spawnSync"]) watch(cp, name);
     watch(Bun, "spawnSync");
     await liveSnapshot(ctx, { status: async () => st });
-    eventsSince(ctx, 0, 2); eventsSince(ctx, 0, 3);
+    eventsSince(ctx, 0);
     await pumpOnce(ctx, { ...defaultPumpDeps, status: async () => st });
     const hasRepo = (value: unknown): boolean => {
       if (typeof value === "string") return resolve(value) === root || resolve(value).startsWith(root + sep);

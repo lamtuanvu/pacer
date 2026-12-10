@@ -293,6 +293,28 @@ impl Sandbox {
         self.extra_env.push((key.into(), value.into()));
     }
 
+    /// Removes one variable set with `set_env`, for every process started afterwards.
+    pub fn unset_env(&mut self, key: &str) {
+        self.extra_env.retain(|(k, _)| k != key);
+    }
+
+    /// Installs an executable `script` named `name` on the sandbox `PATH`, ahead of the system tools.
+    pub fn stub_script(&self, name: &str, script: &str) {
+        write_script(&self.root.path().join("stubs").join(name), script);
+    }
+
+    /// The directory holding the sandbox `PATH` stubs.
+    pub fn stubs_dir(&self) -> PathBuf {
+        self.root.path().join("stubs")
+    }
+
+    /// A scratch directory inside the sandbox.
+    pub fn scratch(&self, name: &str) -> PathBuf {
+        let dir = self.root.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("cannot create {name}: {e}"));
+        dir
+    }
+
     pub fn mode(&self) -> Mode {
         self.mode
     }
@@ -334,6 +356,9 @@ impl Sandbox {
             ("PACER_CORE_ARGV".into(), core_argv.to_string()),
             ("PACER_DISCOVERY".into(), "off".into()),
             ("PACER_NO_SELF_REPAIR".into(), "1".into()),
+            // Nothing in a sandbox contacts the release host; a scenario that points
+            // PACER_RELEASE_BASE at a fixture sets this to "0".
+            ("PACER_NO_UPDATE_CHECK".into(), "1".into()),
             ("PACER_SERVE_ANNOUNCE".into(), "1".into()),
             ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
         ];
@@ -371,7 +396,7 @@ impl Sandbox {
     /// Declares that this scenario expects the core-off attempt `what` (an op, an effect or a
     /// route): the skip line for it no longer fails the sandbox on drop.
     ///
-    /// `what` must equal the whole text after the skip prefix (for example `workflow.list` or
+    /// `what` must equal the whole text after the skip prefix (for example `canvas.finding.list` or
     /// `_internal.host-read.parts`); it is never a substring match. An empty string panics, and an
     /// allowance that no skip line matched fails the sandbox on drop, so it cannot go stale.
     pub fn allow_core_reach(&mut self, what: &str) {
@@ -505,6 +530,18 @@ impl Sandbox {
         http::send(method, path, service.port, &service.token, None)
     }
 
+    /// Any authenticated request with extra headers and a binary body.
+    pub fn http_request(
+        &self,
+        service: &Service,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> HttpReply {
+        http::send_with((method, path, service.port, &service.token), headers, body)
+    }
+
     /// Opens `/v3/events`, optionally resuming after `since`.
     pub fn events(&self, service: &Service, since: Option<&str>) -> SseReader {
         let path = match since {
@@ -615,6 +652,21 @@ impl Sandbox {
                 who: Who::Wrapper, ..
             } => panic!("the attempt wrapper does not exist before S1.4"),
         }
+    }
+}
+
+#[cfg(feature = "test-seams")]
+impl Sandbox {
+    /// Moves the clock of every service of this sandbox forward by `secs` (a `test-seams`
+    /// build reads `<pacer home>/.test-clock-offset-s` on each request). Nothing is restarted.
+    pub fn advance_clock(&self, secs: f64) {
+        let file = self.pacer_home().join(".test-clock-offset-s");
+        let before = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| text.trim().parse::<f64>().ok())
+            .unwrap_or(0.0);
+        std::fs::write(&file, format!("{}", before + secs))
+            .unwrap_or_else(|e| panic!("cannot write {}: {e}", file.display()));
     }
 }
 

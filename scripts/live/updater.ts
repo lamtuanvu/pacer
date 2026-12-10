@@ -1,8 +1,8 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compileCommand } from "../release/build";
-import { assetFile, companionFile, hostTarget, sha256Hex } from "../../src/update/manifest";
-import { findIdentity } from "../../src/update/signing";
+import { assetFile, companionFile, hostTarget, sha256Hex } from "../lib/release-manifest";
+import { findIdentity } from "../lib/local-signing";
 import { checkout, healthy, liveRoot, record, shellQuote, validId, type Session } from "./core";
 
 const OLD = "0.0.1", NEXT = "0.0.2";

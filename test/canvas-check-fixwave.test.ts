@@ -72,7 +72,7 @@ test("I1: when a task's copy of a board goes away, the person's override on the 
   // The task's copy is put back: it equals base again and its view no longer lists the board.
   writeFileSync(join(real, "design", "a.html"), "FAIL base");
   expect((await get(ctx, id)).boards.some(b => b.view === view)).toBe(false);
-  const before = eventsSince(ctx, 0, 3).last;
+  const before = eventsSince(ctx, 0).last;
   await checkProject(ctx, id);
   expect(listFindings(ctx, id, { view })).toEqual([]);
   expect(checkRecord(ctx, id, view, "a")).toBeNull();
@@ -81,7 +81,7 @@ test("I1: when a task's copy of a board goes away, the person's override on the 
   expect(isOverridden(ctx, id, "base", "a", reportKey(ctx, id, "a").key)).toBe(true);
   expect((await status(ctx, id, "a")).status).toBe("ready");
   // No removal event for the base board's findings.
-  const events = eventsSince(ctx, before, 3).events.map(e => JSON.stringify(e));
+  const events = eventsSince(ctx, before).events.map(e => JSON.stringify(e));
   expect(events.filter(e => e.includes(`${id}/base/a`) && e.includes("removed"))).toEqual([]);
   void root;
 });

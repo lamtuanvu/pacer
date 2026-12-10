@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import { registerWork } from "../src/dispatch/work";
 import { apiTasks } from "../src/api/read-model/tasks";
-import { liveSnapshot, liveV2Snapshot } from "../src/api/events";
+import { liveSnapshot } from "../src/api/events";
 import { buildRustProbe, closeRustProbe, readModelCtx, rustRequest, rustSnapshot } from "./read-model-rust-helpers";
 
 const front = process.env.PACER_TEST_NATIVE_FRONT_DOOR;
@@ -26,24 +26,17 @@ const normalizeSnapshot=(value:any)=>{const copy=structuredClone(value);if(copy.
 const actions=(items:any[],ids:Record<string,string>)=>Object.fromEntries(Object.entries(ids).map(([name,id])=>[name,items.find(item=>item.taskId===id)?.actions[0]]));
 beforeAll(buildRustProbe,600_000);afterAll(closeRustProbe);
 
-test("Rust task reads and attention snapshots match TypeScript for managed and ordinary work, including v2 fallback",async()=>{
+test("Rust task reads and attention snapshots match TypeScript for managed and ordinary work",async()=>{
  const {ctx,ids,records}=fixture(),expectedTasks=apiTasks(ctx,records),actualTasks=await rustRequest(ctx,{op:"tasks",records}) as any[];
  expect(actualTasks).toEqual(expectedTasks);
  const options={status};
- const v3=await liveSnapshot(ctx,options),rust3=await rustSnapshot(ctx,v3,options,3) as typeof v3;
+ const v3=await liveSnapshot(ctx,options),rust3=await rustSnapshot(ctx,v3,options) as typeof v3;
  expect(selected(rust3.snapshot.attention,ids)).toEqual(selected(v3.snapshot.attention,ids));
  const v3actions=actions(v3.snapshot.attention,ids);
  expect(v3actions.retry).toMatchObject({op:"dispatch.retry",params:{id:ids.retry,expect_rev:2,requestId:`${ids.retry}.2.retry`}});
  expect(v3actions.limit).toMatchObject({op:"dispatch.retry",params:{id:ids.limit,expect_rev:2,requestId:`${ids.limit}.2.retry`}});
  expect(v3actions.answer).toMatchObject({op:"dispatch.answer",params:{id:ids.answer,expect_rev:2,requestId:`${ids.answer}.2.answer`}});
  expect(v3actions.ordinary).toMatchObject({op:"task.retry",params:{id:ids.ordinary}});
- const v2=await liveV2Snapshot(ctx,options),rust2=await rustSnapshot(ctx,v2,options,2) as typeof v2;
- expect(normalizeSnapshot(rust2)).toEqual(normalizeSnapshot(v2));
- expect(selected(rust2.snapshot.attention,ids)).toEqual(selected(v2.snapshot.attention,ids));
- expect(actions(v2.snapshot.attention,ids).answer).toMatchObject({op:"ui.open",params:{id:ids.answer,view:"task",tab:"answer"}});
- expect(actions(v2.snapshot.attention,ids).retry).toMatchObject({op:"ui.open",params:{id:ids.retry,view:"task"}});
- expect(actions(v2.snapshot.attention,ids).limit).toMatchObject({op:"ui.open",params:{id:ids.limit,view:"task"}});
- expect(actions(v2.snapshot.attention,ids).ordinary).toMatchObject({op:"task.retry",params:{id:ids.ordinary}});
 },120_000);
 
 async function exchange(home:string,forward:boolean){

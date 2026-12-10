@@ -4,9 +4,9 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
-### Deprecated
+### Removed
 
-- **Protocol 2 (`/v2`, and stdio `hello` without `protocol: 3`) is removed in 0.23.0.** Responses carry `Deprecation` and `Sunset` headers and a `successor-version` link to `/v3`, and `hello` reports `removedIn`. Move clients to `/v3`; v3 `hello` reports `previousRemovedIn`.
+- **Protocol 2 is gone.** Every `/v2` route answers `404 unknown_op` ("protocol 2 was removed; use /v3"), `/v3/hello` no longer carries `previous` or `previousRemovedIn`, and the `Deprecation`, `Sunset` and `successor-version` headers and the v2 reference document are removed. `pacer api --stdio` no longer defaults to protocol 2: it serves nothing until `hello {"protocol":3}`, refuses `hello` with protocol 2 or any other value with `invalid_input` naming v3, and refuses every other request before a successful `hello` the same way. The CLI, the app, the desktop shell and the bundled clients already use `/v3`; a client that still sends `/v2` or relies on the stdio default must move to `/v3` and send `hello` first.
 
 ### Changed
 

@@ -16,9 +16,10 @@ CI_TESTS = ("test/ci-selection.test.ts", "test/ci-sharding.test.ts", "test/ci-se
 def select(paths):
     result = dict.fromkeys(KEYS, False)
     for path in paths:
-        # These generated documents have freshness tests, unlike ordinary prose.
-        if re.fullmatch(r"docs/(?:plugin-)?protocol(?:-v\d+)?\.(?:md|json)", path):
-            result["bun"] = True
+        # The generated protocol documents, their JSON schemas and the templates are checked by
+        # `cargo xtask docs --check` and `gen --check` in the Rust job; the Bun tests read them too.
+        if re.fullmatch(r"docs/(?:plugin-)?protocol(?:-v\d+)?(?:\.schema)?\.(?:md|json)", path) or path.startswith("docs/templates/"):
+            result["bun"] = result["rust"] = True
         # The generated M2 ledger is checked by `ledger:doc --check` in the Bun job.
         elif path in ("docs/testing/m2-ledger.md", "scripts/ledger-doc.ts") or re.fullmatch(r"docs/testing/m2-ledger/[^/]+\.json", path):
             result["bun"] = True
