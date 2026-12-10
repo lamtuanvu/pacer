@@ -20,6 +20,7 @@ mod refusals;
 mod remove;
 mod subscription;
 mod telemetry;
+pub use telemetry::ensure_managed_claude_status_line;
 #[cfg(test)]
 mod tests;
 

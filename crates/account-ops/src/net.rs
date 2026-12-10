@@ -139,7 +139,7 @@ async fn list_models(ctx: &Ctx, input: ModelsInput) -> Result<Value, CoreError> 
 }
 
 /// What a bounded child produced.
-enum Ran {
+pub enum Ran {
     Exited {
         code: i32,
         stdout: String,
@@ -189,6 +189,18 @@ async fn drain<R: AsyncReadExt + Unpin>(reader: Option<R>) -> String {
 
 /// Run `argv` in `cwd` with exactly `env`, in its own process group, bounded in time and output.
 async fn run(argv: &[String], env: &Map<String, Value>, cwd: &Path, timeout: Duration) -> Ran {
+    run_with_stdin(argv, env, cwd, timeout, None).await
+}
+
+/// [`run`] with an optional prompt written to the child's stdin, which is then closed. Shared with
+/// the runner check's test task so one bounded child runner owns the process-group kill.
+pub async fn run_with_stdin(
+    argv: &[String],
+    env: &Map<String, Value>,
+    cwd: &Path,
+    timeout: Duration,
+    stdin: Option<&str>,
+) -> Ran {
     use std::os::unix::process::CommandExt as _;
     let Some((program, args)) = argv.split_first() else {
         return Ran::Failed;
@@ -199,7 +211,11 @@ async fn run(argv: &[String], env: &Map<String, Value>, cwd: &Path, timeout: Dur
         .env_clear()
         .envs(env.iter().filter_map(|(k, v)| Some((k, v.as_str()?))))
         .current_dir(cwd)
-        .stdin(Stdio::null())
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
@@ -209,6 +225,11 @@ async fn run(argv: &[String], env: &Map<String, Value>, cwd: &Path, timeout: Dur
         return Ran::Failed;
     };
     let mut group = Group(child.id());
+    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        use tokio::io::AsyncWriteExt as _;
+        // A child that exits without reading closes the pipe: that is its answer, not ours.
+        let _ = pipe.write_all(text.as_bytes()).await;
+    }
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let work = async {
         let (out, err) = tokio::join!(drain(stdout), drain(stderr));
@@ -400,6 +421,17 @@ pub async fn test_endpoint_with(
     name: &str,
     timeout: Duration,
 ) -> Result<Value, CoreError> {
+    test_endpoint_for(ctx, name, None, timeout).await
+}
+
+/// The test task of one OpenCode runner of the account (`runner.check`'s test step): its model,
+/// its endpoint state. `None` takes the account's first OpenCode runner, as `account.test` does.
+pub async fn test_endpoint_for(
+    ctx: &Ctx,
+    name: &str,
+    runner_id: Option<&str>,
+    timeout: Duration,
+) -> Result<Value, CoreError> {
     let account = account_of(ctx, name)?;
     let strategy = load_strategy(&ctx.pacer_home).map_err(|e| invalid(e.to_string()))?;
     let connection = account["connection"].is_object();
@@ -436,7 +468,11 @@ pub async fn test_endpoint_with(
         .as_object()
         .into_iter()
         .flat_map(|r| r.values())
-        .find(|r| r["account"] == name && r["agent"] == "opencode")
+        .find(|r| {
+            r["account"] == name
+                && r["agent"] == "opencode"
+                && runner_id.is_none_or(|id| r["id"] == id)
+        })
         .cloned()
         .ok_or_else(|| invalid("endpoint runner not configured"))?;
     // Unreachable defensive code: strategy validation rejects remote OpenCode

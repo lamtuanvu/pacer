@@ -109,7 +109,7 @@ fn parse_jsonc_object(text: &str) -> Option<Map<String, Value>> {
 }
 
 /// Whether the status line was added.
-pub(crate) fn ensure_managed_claude_status_line(ctx: &Ctx, account: &Value) -> bool {
+pub fn ensure_managed_claude_status_line(ctx: &Ctx, account: &Value) -> bool {
     if account["kind"] != "claude" || account["source"] != "pacer" {
         return false;
     }

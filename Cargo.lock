@@ -2258,6 +2258,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-runner-check"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "pacer-account-ops",
+ "pacer-config",
+ "pacer-endpoints",
+ "pacer-engine",
+ "pacer-exec",
+ "pacer-foundation",
+ "pacer-jobs",
+ "pacer-lifecycle",
+ "pacer-models",
+ "pacer-planners",
+ "pacer-status",
+ "rand 0.9.5",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "pacer-runtime"
 version = "0.0.0"
 dependencies = [
@@ -2326,6 +2348,7 @@ dependencies = [
  "pacer-plugin-runtime",
  "pacer-read-model",
  "pacer-redact",
+ "pacer-runner-check",
  "pacer-runtime",
  "pacer-session-ops",
  "pacer-sessions",

@@ -168,6 +168,10 @@ pub fn finish(ctx: &Ctx, op: &str, result: &Value) -> Result<(), CoreError> {
             ],
         ));
     }
+    // The interactive `runner.add` opens a terminal (or names the command) and edits nothing.
+    if op == "runner.add" && result.get("opened").is_some() {
+        return Ok(());
+    }
     match area(op) {
         Some(area) => publish(ctx, area),
         None => Ok(()),
