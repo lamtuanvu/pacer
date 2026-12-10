@@ -24,6 +24,8 @@ pub const CURSOR_EXCLUDED: &str = "cursor ACP not verified in this build";
 /// The env var opencode reads its inline config from. Today's launch sets
 /// `default_agent: build` and the model here (`src/exec/launch.ts:31-33`).
 pub const OPENCODE_CONFIG_ENV: &str = "OPENCODE_CONFIG_CONTENT";
+/// Turns opencode's question tool off (ask mode does the same).
+pub const OPENCODE_QUESTION_ENV: &str = "OPENCODE_ENABLE_QUESTION_TOOL";
 
 fn bad(what: &str, value: &str) -> AdapterError {
     AdapterError::Protocol(format!("acp {what} {value:?} is not acceptable"))
@@ -75,18 +77,46 @@ pub fn launch_argv(
     })
 }
 
-/// Extra env for the launch. Only opencode needs any: `default_agent: build`
-/// and the model, as today's launch sets them. No grant, token or key.
-pub fn launch_env(executor: &str, model: Option<&str>) -> BTreeMap<String, String> {
+/// The inline config opencode gets: the user's own JSON object (from the
+/// service's `OPENCODE_CONFIG_CONTENT`) with `default_agent: build` and the
+/// model laid over it, as `src/exec/launch.ts:22-33` does. Anything but a
+/// JSON object is refused. The user's `permission` rules survive.
+pub fn merge_opencode_config(
+    user: Option<&str>,
+    model: Option<&str>,
+) -> Result<String, AdapterError> {
+    let invalid =
+        || AdapterError::Protocol("Invalid OPENCODE_CONFIG_CONTENT: expected a JSON object".into());
+    let mut config = match user {
+        None => serde_json::json!({}),
+        Some(text) => serde_json::from_str::<serde_json::Value>(text).map_err(|_| invalid())?,
+    };
+    let object = config.as_object_mut().ok_or_else(invalid)?;
+    object.insert("default_agent".into(), "build".into());
+    if let Some(m) = model {
+        object.insert("model".into(), m.into());
+    }
+    Ok(config.to_string())
+}
+
+/// Extra env for the launch. Only opencode needs any: the merged inline
+/// config (`user_config` is the service's own `OPENCODE_CONFIG_CONTENT`,
+/// carried in `RunnerSpec.account_env`), and the question tool off, as ask
+/// mode sets it, so a question is final text (R41). No grant, token or key.
+pub fn launch_env(
+    executor: &str,
+    model: Option<&str>,
+    user_config: Option<&str>,
+) -> Result<BTreeMap<String, String>, AdapterError> {
     let mut env = BTreeMap::new();
     if executor == OPENCODE {
-        let mut config = serde_json::json!({"default_agent": "build"});
-        if let Some(m) = model {
-            config["model"] = m.into();
-        }
-        env.insert(OPENCODE_CONFIG_ENV.into(), config.to_string());
+        env.insert(
+            OPENCODE_CONFIG_ENV.into(),
+            merge_opencode_config(user_config, model)?,
+        );
+        env.insert(OPENCODE_QUESTION_ENV.into(), "false".into());
     }
-    env
+    Ok(env)
 }
 
 /// The working directory in an ACP argv (the value after `--cwd`).

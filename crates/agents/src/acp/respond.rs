@@ -90,7 +90,16 @@ pub fn permission_reply(id: &Value, params: &Value) -> Value {
 /// request with a usable id gets no answer.
 pub fn respond(msg: &Value, profile: &PermissionProfile, cancelling: bool) -> Option<Value> {
     let method = str_of(msg, "method")?;
-    let id = msg.get("id").filter(|id| usable_id(id))?;
+    let id = msg.get("id")?;
+    if !usable_id(id) {
+        // A request with an id pacer cannot echo as a string or integer
+        // (null, a float, an object): refused, never left hanging.
+        return Some(error(
+            id,
+            -32600,
+            "pacer answers string or integer ids only",
+        ));
+    }
     if method != PERMISSION_METHOD {
         // Drift (E14): fs and terminal are not offered; anything else is
         // unknown. A method-not-found error, never left hanging.
@@ -119,11 +128,19 @@ pub fn respond(msg: &Value, profile: &PermissionProfile, cancelling: bool) -> Op
 pub fn permission_summary(params: &Value) -> String {
     let call = params.get("toolCall").unwrap_or(&Value::Null);
     let kind = str_of(call, "kind").unwrap_or("unknown");
-    let title: String = str_of(call, "title")
-        .or_else(|| str_of(call, "toolCallId"))
-        .unwrap_or("")
-        .chars()
+    let title = clean(
+        str_of(call, "title")
+            .or_else(|| str_of(call, "toolCallId"))
+            .unwrap_or(""),
+    );
+    format!("{}: {title}", clean(kind))
+}
+
+/// Agent-supplied text for an event summary: control characters dropped,
+/// length capped.
+pub fn clean(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
         .take(TITLE_MAX)
-        .collect();
-    format!("{kind}: {title}")
+        .collect()
 }

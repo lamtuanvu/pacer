@@ -65,7 +65,8 @@ fn the_argv_table_for_opencode_and_grok() {
         config,
         json!({"default_agent": "build", "model": "prov/model-1"})
     );
-    assert_eq!(spec.env.len(), 1);
+    assert_eq!(spec.env.len(), 2);
+    assert_eq!(spec.env[OPENCODE_QUESTION_ENV], "false");
 
     let spec = launch(
         "grok",
@@ -307,9 +308,6 @@ fn an_unknown_request_gets_method_not_found_and_notifications_get_nothing() {
     for msg in [
         json!({"jsonrpc": "2.0", "method": "session/update", "params": {}}),
         json!({"jsonrpc": "2.0", "id": "w-1", "result": {}}),
-        json!({"jsonrpc": "2.0", "id": null, "method": "x"}),
-        json!({"jsonrpc": "2.0", "id": 1.5, "method": "x"}),
-        json!({"jsonrpc": "2.0", "id": {"a": 1}, "method": "session/request_permission"}),
         json!("text"),
     ] {
         assert!(respond(&msg, &auto, false).is_none(), "{msg}");
@@ -1016,4 +1014,120 @@ fn answer_never_selects_an_option() {
 #[test]
 fn the_registry_carries_the_acp_driver() {
     assert!(crate::registry().get(DRIVER_ID).is_some());
+}
+
+#[test]
+fn f1_the_users_inline_config_survives_the_merge() {
+    let user = r#"{"permission":{"bash":"deny"},"default_agent":"plan","model":"x/y","provider":{"p":{}}}"#;
+    let merged: Value =
+        serde_json::from_str(&merge_opencode_config(Some(user), Some("prov/m1")).unwrap()).unwrap();
+    assert_eq!(merged["permission"], json!({"bash": "deny"}));
+    assert_eq!(merged["provider"], json!({"p": {}}));
+    assert_eq!(merged["default_agent"], "build");
+    assert_eq!(merged["model"], "prov/m1");
+    // Without a runner model the user's own model stays.
+    let merged: Value =
+        serde_json::from_str(&merge_opencode_config(Some(user), None).unwrap()).unwrap();
+    assert_eq!(merged["model"], "x/y");
+    for bad in ["[]", "\"s\"", "null", "{", "5"] {
+        let err = merge_opencode_config(Some(bad), None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("expected a JSON object"), "{bad}: {err}");
+    }
+    // Through launch: the account env carries the service's value, and a bad
+    // one refuses the launch.
+    let mut r = runner("opencode", Some("prov/m1"));
+    r.account_env
+        .insert(OPENCODE_CONFIG_ENV.into(), user.into());
+    let spec = AcpDriver::default()
+        .launch(&task("/work"), &r, &plan(SessionSpec::New { id: None }))
+        .unwrap();
+    let got: Value = serde_json::from_str(&spec.env[OPENCODE_CONFIG_ENV]).unwrap();
+    assert_eq!(got["permission"], json!({"bash": "deny"}));
+    r.account_env
+        .insert(OPENCODE_CONFIG_ENV.into(), "[1]".into());
+    assert!(
+        AcpDriver::default()
+            .launch(&task("/work"), &r, &plan(SessionSpec::New { id: None }))
+            .is_err()
+    );
+}
+
+#[test]
+fn f2_any_end_after_a_cancel_is_interrupted() {
+    let f = fx();
+    let ends: [Value; 3] = [
+        json!({"jsonrpc": "2.0", "id": "w-3", "error": {"code": -32603, "message": "aborted"}}),
+        json!({"jsonrpc": "2.0", "id": "w-3", "result": {"stopReason": "end_turn"}}),
+        json!({"jsonrpc": "2.0", "id": "w-3", "result": {"stopReason": "refusal"}}),
+    ];
+    for end in ends {
+        let mut j = Journal::opened(&f);
+        j.out(f["turn_updates"][3].clone())
+            .input(rpc_notification(
+                "session/cancel",
+                json!({"sessionId": "ses_new_abc123"}),
+            ))
+            .out(end);
+        let (st, events) = j.fold();
+        assert_eq!(
+            turn_end(&events),
+            (TurnStatus::Interrupted, Some("answer to: ".into()))
+        );
+        assert_eq!(report(&st).as_deref(), Some("answer to: "));
+    }
+    // The flag does not leak into the next prompt.
+    let mut j = Journal::opened(&f);
+    j.input(rpc_notification(
+        "session/cancel",
+        json!({"sessionId": "s"}),
+    ))
+    .out(json!({"jsonrpc": "2.0", "id": "w-3", "result": {"stopReason": "cancelled"}}))
+    .input(prompt_request("w-4", "ses_new_abc123", "again"))
+    .out(json!({"jsonrpc": "2.0", "id": "w-4", "result": {"stopReason": "end_turn"}}));
+    assert_eq!(turn_end(&j.fold().1).0, TurnStatus::Completed);
+}
+
+#[test]
+fn f6_summaries_drop_control_characters_and_odd_ids_get_an_error() {
+    let f = fx();
+    let mut msg = f["permission_requests"]["shell"].clone();
+    msg["params"]["toolCall"]["title"] = json!("rm\u{1b}[31m -rf\n/\u{0}");
+    let mut j = Journal::opened(&f);
+    j.out(msg)
+        .out(json!({"jsonrpc": "2.0", "id": 4, "method": "fs\u{1b}[2J/x", "params": {}}));
+    let summaries: Vec<String> = j
+        .fold()
+        .1
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Request { summary, .. } => Some(summary.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(summaries.len(), 2);
+    for s in &summaries {
+        assert!(!s.chars().any(char::is_control), "{s:?}");
+    }
+    let auto = PermissionProfile::Autonomous;
+    for id in [json!(null), json!(1.5), json!({"a": 1})] {
+        let reply = respond(
+            &json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": {}}),
+            &auto,
+            false,
+        )
+        .unwrap();
+        assert_eq!(reply["error"]["code"], -32600, "{id}");
+        assert_eq!(reply["id"], id);
+    }
+    // A notification has no id key and gets nothing.
+    assert!(respond(&json!({"method": "x"}), &auto, false).is_none());
+}
+
+#[test]
+fn f8_the_cursor_message_is_pinned_to_the_text_s1_6_uses() {
+    // S1.6 (`routing/src/support.rs`, another branch) pins the same literal
+    // in `CURSOR_UNVERIFIED`; the join compares them.
+    assert_eq!(CURSOR_EXCLUDED, "cursor ACP not verified in this build");
 }

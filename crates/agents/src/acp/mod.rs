@@ -18,8 +18,8 @@ mod respond;
 mod tests;
 
 pub use argv::{
-    CURSOR, CURSOR_EXCLUDED, GROK, OPENCODE, OPENCODE_CONFIG_ENV, configured_model, cwd_of,
-    launch_argv, launch_env,
+    CURSOR, CURSOR_EXCLUDED, GROK, OPENCODE, OPENCODE_CONFIG_ENV, OPENCODE_QUESTION_ENV,
+    configured_model, cwd_of, launch_argv, launch_env, merge_opencode_config,
 };
 pub use decode::{Fold, fold_journal, report};
 pub use respond::{ALLOWED_KINDS, PERMISSION_METHOD, cancelled, permission_reply, respond};
@@ -246,7 +246,11 @@ impl AgentDriver for AcpDriver {
         }
         Ok(LaunchSpec {
             argv,
-            env: launch_env(&r.executor, model),
+            env: launch_env(
+                &r.executor,
+                model,
+                r.account_env.get(OPENCODE_CONFIG_ENV).map(String::as_str),
+            )?,
             profile: a.launch.profile.clone(),
             session: a.session.clone(),
         })

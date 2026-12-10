@@ -178,7 +178,7 @@ fn request(method: &str, id: &Value, msg: &Value, fold: &mut Fold) -> Vec<AgentE
             "drift",
             format!(
                 "drift: unsupported ACP request {}",
-                capped(method, super::respond::TITLE_MAX)
+                super::respond::clean(method)
             ),
         )
     };
@@ -342,7 +342,11 @@ fn prompt_result(msg: &Value, result: &Value, failed: bool, fold: &mut Fold) -> 
     let final_text = (!text.is_empty()).then_some(text.clone());
     fold.report = final_text.clone();
     let mut events = Vec::new();
-    let status = if failed {
+    let status = if fold.interrupted {
+        // After `session/cancel` any end of the prompt is the stop, whatever
+        // the agent answered (error or `end_turn` included).
+        TurnStatus::Interrupted
+    } else if failed {
         let detail = msg
             .get("error")
             .and_then(|e| str_of(e, "message"))
