@@ -211,6 +211,10 @@ pub async fn call_native(
     } else if op.name == "mode.hold" {
         engine_ops::mode_hold(ctx, params, broker_sync).await?
     } else if needs_usage_broker(op.name) {
+        // A missing, legacy or invalid strategy is the more useful answer, before any reading.
+        if matches!(op.name, "strategy.preview" | "runner.list") {
+            pacer_config::strategy::load_strategy(&ctx.pacer_home)?;
+        }
         let parts = broker_sync.ok_or_else(|| {
             CoreError::new(
                 pacer_foundation::api::Code::Unavailable,

@@ -78,9 +78,15 @@ fn s1_a_codex_rollout_at_half_the_weekly_window_gets_a_verdict() {
 fn s2_a_future_exhausted_mark_excludes_the_runner() {
     let sb = setup();
     rollout(&sb, 10.0);
+    // What `limits.report` leaves: the mark and its evidence record.
+    let until = now() + 3600.0;
     write(
         &sb.pacer_home().join("exhausted.json"),
-        &json!({"codex": now() + 3600.0}).to_string(),
+        &json!({"codex": until}).to_string(),
+    );
+    write(
+        &sb.pacer_home().join("state/exhausted-evidence.json"),
+        &json!({"codex": {"observedAt": now(), "until": until, "manual": true}}).to_string(),
     );
     let service = sb.serve();
     let status = result(&sb, &service, "routing.status", json!({}));
@@ -154,7 +160,10 @@ fn s7_a_corrupt_pause_file_holds_and_warns() {
 /// S8: `mode.hold` with 20 concurrent `snapshot.get`: every reply is JSON, none a 500.
 #[test]
 fn s8_mode_hold_with_concurrent_snapshots_answers_json() {
-    let sb = setup();
+    let mut sb = setup();
+    // `snapshot.get` still asks the core for the probes other slices own (tasks, setup, machine);
+    // core-off it answers `unavailable`, which is JSON. Only the status part is S1.5's.
+    sb.allow_core_reach("snapshot (core parts)");
     let service = sb.serve();
     let sb = &sb;
     let service = &service;
