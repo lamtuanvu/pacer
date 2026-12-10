@@ -40,7 +40,7 @@ import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, plannedPlace, proje
 import { pokeCanvas } from "../canvas/watch";
 import { forgetReports, requestReport, type ReportOptions } from "../canvas/report";
 import { dropFindings, FINDINGS_BLOCK, gateBoard, gateRefusal, listFindings, announceBoardFindings, markOverridden, projectCheckers, projectKinds, runChecks } from "../canvas/check";
-import { FINDING_SEVERITIES, forgetKinds, recordOverride, setChecksApply } from "../canvas/findings";
+import { FINDING_SEVERITIES, forgetKinds, recordOverride, rememberKind, setChecksApply } from "../canvas/findings";
 import { forgetShots, screenshotBoard } from "../canvas/screenshot";
 import { storedVerify } from "../canvas/findings";
 import { lastAttempt, latestShots, shotFile } from "../canvas/shots";
@@ -1143,6 +1143,9 @@ export const canvasOps: Record<string, OpDef> = {
         if (place) {
           const project = openProject(ctx, { ...place, name: p.title ?? plan.folder.replace(/\/$/, "").split("/").at(-1)! });
           linkRunProject(ctx, project.id, run.id);
+          // The project is the kind's from its start: its canvas.json exists only once a step writes it (in that step's worktree), and
+          // until then the canvas would say the kind's checks do not apply.
+          rememberKind(ctx, project.id, plan.kind.kind);
           projectId = project.id;
         }
       } catch (error) {

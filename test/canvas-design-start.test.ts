@@ -276,6 +276,9 @@ test("a folder pacer does not know yet is checked and registered as a task's rep
   expect(getRun(ctx, started.run_id)!.repo).toBe(realpathSync(fresh));
   const listed = await callOp(ctx, "canvas.project.list", {}, HUMAN) as { projects: { id: string; root: string }[] };
   expect(listed.projects.find(p => p.id === started.project_id)?.root).toBe(join(realpathSync(fresh), "design/pricing"));
+  // The project is a design project from the start, before any step has written its canvas.json: its checks apply.
+  const got = await callOp(ctx, "canvas.project.get", { id: started.project_id }, HUMAN) as { check_kinds: string[] };
+  expect(got.check_kinds).toEqual(["design"]);
 });
 
 test("a folder that is missing, a file or not a git repository is refused for the repository field, before Design is turned on or anything starts", async () => {
