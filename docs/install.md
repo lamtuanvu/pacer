@@ -159,6 +159,8 @@ curl -fsSL https://raw.githubusercontent.com/lamtuanvu/pacer/main/install.sh | s
 
 [install.sh](../install.sh) and `pacer update` default to GitHub: `releases/latest/download/latest.json` selects the version, and `releases/download/v<version>/<file>` serves its assets. Downloads follow at most five redirects, each to HTTPS.
 
+The installer fetches one executable, `pacer`, checks it against the release's `SHA256SUMS`, runs it with `--version` and swaps it in with a single rename; it never writes a `pacer-core`, and a `pacer-core` left by an older install is not read, run or changed. The checksum comes from the same origin as the binary, so it catches a corrupt download but not a compromised release host; `pacer update` verifies a signature over `SHA256SUMS` from then on. `sh install.sh --service` also runs `pacer service install`; it is refused when `HOME` is not the account's own home. The installer refuses a destination inside `/Applications/pacer.app`, and from a sandboxed `HOME` it refuses one inside the account's real `~/.local/bin` or `~/.pacer`.
+
 Verify a downloaded binary's build provenance before running it:
 
 ```sh

@@ -1,11 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { makeCtx } from "../../src/ctx";
-import { installPlanner } from "../../src/install";
-import { shellCommand } from "../../src/install/fsx";
-import { pacerArgv } from "../../src/install/self";
-import { binaryInFile, serviceBackend, servicePath } from "../../src/service";
+import { openOps } from "../lib/rust-ops";
 import { record, type Session } from "./core";
+
+/** How the planner hooks quote an argv into one command string (the installer's `shellCommand`). */
+const shq = (value: string): string => /^[A-Za-z0-9_\/.:=@%+-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
+const shellCommand = (argv: string[]): string => argv.map(shq).join(" ");
 
 /** Fixed fixture only. Manager capture is not evidence of a real installation. */
 export async function exerciseIntegrationSelection(
@@ -46,9 +46,20 @@ export async function exerciseIntegrationSelection(
   must(!existsSync(env.PACER_HOME) || (readdirSync(env.PACER_HOME).join(",") === "run" && readdirSync(join(env.PACER_HOME, "run")).join(",") === "core-version.json"), "Setup parser probe wrote more than the Core startup version marker");
   record(session, { kind: "note", behavior: "Rust forwarded setup parser", surface: "compiled CLI", verdict: "PASS", text: "Installed Rust front and sibling core returned identical setup usage refusal with no configuration beyond the optional Core startup version marker. This covers parser forwarding only, not successful onboarding." });
 
-  const ctx = makeCtx({ home, pacerHome: env.PACER_HOME, env, which: () => null,
-    run: async () => { throw Error("Unexpected installer subprocess"); } });
-  await installPlanner({ ctx, pacerArgv: pacerArgv(env), mcp: false, folder: codex }, "codex");
+  // The connect runs through the front door in-process (`pacer api --stdio`); it hands the file plan to the
+  // sibling core next to `front`, which is the pair under test, so the core is left on.
+  const ops = await openOps({ binary: front, home, env: { ...env, PACER_CORE: undefined } });
+  let failed = false;
+  try {
+    const preview = await ops.call("agent.preview", { agent: "codex" }) as { revision: string };
+    await ops.call("agent.connect", { agent: "codex", consent: true, preview_revision: preview.revision });
+    // Recording stubs shadow claude, codex, cursor and opencode on the op child's PATH; none may have started.
+    must(ops.spawnedAgents().length === 0, `agent.connect started an agent CLI: ${ops.spawnedAgents().join("; ")}`);
+  } catch (error) { failed = true; throw error; }
+  finally {
+    // Keep the first error: a close() failure (for example a recorded agent start) only surfaces when nothing else failed.
+    try { await ops.close(); } catch (error) { if (!failed) throw error; }
+  }
   const hooks = JSON.parse(readFileSync(join(codex, "hooks.json"), "utf8"));
   const actual = hooks.hooks.SessionStart[0].hooks[0].command;
   must(actual === shellCommand([front, "status", "--hook", "codex"]), "Generated planner hook did not select installed Rust front");
@@ -73,37 +84,10 @@ export async function exerciseIntegrationSelection(
     "Executor session received planner hook policy");
   record(session, { kind: "note", behavior: "Generated Rust planner hook execution", surface: "compiled CLI", verdict: "PASS", text: "Exact generated hook argv executed without a shell with fixed JSON stdin and disabled private strategy; rendered nontrivial policy matched direct Core. Executor-role control returned no planner output. No agent trust acceptance or delegated execution claimed." });
 
-  for (const platform of ["darwin", "linux"]) {
-    let captured = "", observed = false;
-    const calls: string[][] = [];
-    const serviceCtx = makeCtx({ ...ctx, run: async argv => {
-      calls.push([...argv]);
-      const expected = platform === "darwin" ? "launchctl" : "systemctl";
-      const path = servicePath(ctx, platform), target = "gui/501/com.pacer.serve";
-      const allowed = platform === "darwin" ? [
-        [expected, "print", target], [expected, "bootout", target],
-        [expected, "bootstrap", "gui/501", path],
-      ] : [
-        [expected, "--user", "show", "pacer-serve.service", "--property=Environment"],
-        [expected, "--user", "daemon-reload"],
-        [expected, "--user", "enable", "--now", "pacer-serve.service"],
-        [expected, "--user", "disable", "--now", "pacer-serve.service"],
-      ];
-      must(allowed.some(recipe => JSON.stringify(recipe) === JSON.stringify(argv)), "Unexpected manager recipe");
-      if (argv.includes("print") || argv.includes("show")) return { code: 1, stdout: "", stderr: "not found" };
-      if (argv.includes("bootstrap") || argv.includes("enable")) {
-        captured = readFileSync(servicePath(ctx, platform), "utf8");
-        observed = true;
-        return { code: 1, stdout: "", stderr: "fixed fixture activation refusal" };
-      }
-      return { code: 0, stdout: "", stderr: "" };
-    } });
-    let failure = "";
-    try { await serviceBackend(serviceCtx, { platform, uid: 501 }).install(); }
-    catch (error) { failure = (error as Error).message; }
-    must(observed && failure.includes("fixed fixture activation refusal"), "Service installer did not reach controlled activation refusal");
-    must(binaryInFile(captured, platform) === front, "Service installer did not select Rust PACER_BIN");
-    must(!existsSync(servicePath(ctx, platform)), "Failed fixture activation left registration behind");
-    record(session, { kind: "note", behavior: `Service PACER_BIN selection (${platform})`, surface: "actual installer/fixed manager capture", verdict: "PASS", text: `Actual installer generated Rust-front serve registration, reached captured activation, and rolled back on fixed refusal (${calls.length} captured manager calls). No manager process ran; loaded/healthy service is UNVERIFIED by this capture.` });
-  }
+  // The service-installer half drove the TypeScript service backend in-process with a fixed manager capture.
+  // The Rust front door can only reach launchctl/systemctl through `service.install` with a real manager on
+  // PATH, which this fixture must never allow, so the behavior is reported unverified rather than probed.
+  for (const platform of ["darwin", "linux"])
+    record(session, { kind: "note", behavior: `Service PACER_BIN selection (${platform})`, surface: "actual installer/fixed manager capture", verdict: "UNVERIFIED",
+      text: "No in-process fake service manager is reachable from the Rust front door; the fixture no longer drives the TypeScript service backend. Covered by the Rust crate tests (crates/install service_manager) only." });
 }

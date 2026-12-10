@@ -656,6 +656,13 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Generated types fresh
         run: cargo xtask gen --check
+      - name: Protocol docs fresh
+        run: cargo xtask docs --check
+      - name: App protocol types fresh
+        run: cargo xtask ts-types --out packages/view-model/src/wire/protocol.generated.ts --check
+      # The app compiles against the generated protocol types (and the shared packages), not src/.
+      - name: Compile the app
+        run: node_modules/.bin/tsc -p app
       - name: Crate sizes (CRATE-1, CRATE-3, CRATE-7)
         run: cargo xtask loc --check
       - name: Crate layers and heavy dependencies (CRATE-2, CRATE-4, CRATE-5, CRATE-6)

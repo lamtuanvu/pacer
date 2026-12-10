@@ -89,3 +89,17 @@ async fn probe_uses_fixed_outputs_and_falls_back_on_incomplete_probes() {
     assert_eq!(current_network().await, None);
     set_probe_outputs_for_tests(None);
 }
+
+#[test]
+fn a_network_name_is_cleaned_like_any_discovered_text() {
+    assert_eq!(
+        usable_ssid(Some("home\u{202e}-wifi\u{7}\n")).as_deref(),
+        Some("home-wifi")
+    );
+    assert_eq!(usable_ssid(Some("\u{202e}\u{7}")), None);
+    assert_eq!(usable_ssid(Some("<redacted>")), None);
+    assert_eq!(
+        usable_ssid(Some(&"w".repeat(100))).map(|s| s.len()),
+        Some(64)
+    );
+}

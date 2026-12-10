@@ -25,8 +25,8 @@ Restart a running MCP client after updating pacer. CLI commands always run the c
 `pacer api list --json`, `describe <op> --json`, and `call <op> --params-file <path|-> --json`
 discover and invoke v3 operations. Use filters to load only relevant descriptions.
 
-`pacer api --stdio` runs client protocol v2 by default (v3 through `hello {protocol:3}`) as newline-delimited JSON-RPC 2.0
-on stdin/stdout, without a daemon. The `--stdio` flag is required for the persistent JSON-RPC transport.
+`pacer api --stdio` runs client protocol 3 as newline-delimited JSON-RPC 2.0
+on stdin/stdout, without a daemon. Send `hello {protocol:3}` first: protocol 2 was removed, and until a hello succeeds every request fails with `invalid_input` naming v3. The `--stdio` flag is required for the persistent JSON-RPC transport.
 One-shot discovery and calls use `api list`, `api describe` and `api call` instead. `hello` returns the protocol and pacer versions,
 operation names and event types; `snapshot` returns the current snapshot with
 its sequence number. Every core operation is available by its registry name

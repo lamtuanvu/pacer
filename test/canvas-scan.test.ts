@@ -111,8 +111,8 @@ test("projectState rescans: a board edited with no poke shows its new hash and i
   expect(fresh.boards[0]!.hash).not.toBe(state.boards[0]!.hash);
   expect(fresh.boards[0]!.hash).toBe(createHash("sha256").update("<p>changed by an agent</p>").digest("hex"));
   const end = Date.now() + 2000;
-  while (Date.now() < end && !eventsSince(ctx, 0, 3).events.some(e => e.type === "canvas_board")) await Bun.sleep(20);
-  expect(eventsSince(ctx, 0, 3).events.some(e => e.type === "canvas_board")).toBe(true);
+  while (Date.now() < end && !eventsSince(ctx, 0).events.some(e => e.type === "canvas_board")) await Bun.sleep(20);
+  expect(eventsSince(ctx, 0).events.some(e => e.type === "canvas_board")).toBe(true);
 });
 
 test("a direct canvas.json edit moves rev exactly once", () => {

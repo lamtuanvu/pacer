@@ -2,7 +2,7 @@
 import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { assetFile, hostTarget, parseManifest, sha256Hex } from "../../src/update/manifest";
+import { assetFile, hostTarget, parseManifest, sha256Hex } from "../lib/release-manifest";
 import { CASES, runCase } from "../../conformance/run";
 
 export function validateM1Artifacts(dir: string): { version: string; front: string; core: string } {

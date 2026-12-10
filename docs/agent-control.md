@@ -34,8 +34,8 @@ Executor sessions cannot launch onward work through generic calls.
 Calls use v3. Without a service, locally supported operations may run in process.
 An explicit `PACER_PORT` requires that service; failures/refusals never retry
 locally. Sessions, attachments, connected page controls and desktop updates need
-a running service and their relevant workers. `api --stdio` keeps its v2 default
-and supports explicit v3 negotiation; see [the protocol](protocol.md).
+a running service and their relevant workers. `api --stdio` serves nothing until
+`hello {protocol:3}`; see [the protocol](protocol.md).
 
 ## Sessions and files
 

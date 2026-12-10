@@ -7,12 +7,13 @@ import { useTaskContext } from "../task-shared";
 import { Button } from "../../ds/Button";
 type LogHandlers = { open: () => void; log: (event: MessageEvent) => void; done: () => void; error: (error?: unknown) => void };
 type LogSource = { onopen: ((event: Event) => void) | null; onerror: ((event: Event) => void) | null; addEventListener(type: string, listener: (event: MessageEvent) => void): void; close(): void };
-/** Use the API client's negotiated hello, including its existing older-service fallback. */
+/** Follow the v3 log stream once the service's hello confirms protocol 3; an older service is an error, not a fallback. */
 export function followLog(api: Pick<BrowserApi,"hello">, id: string, handlers: LogHandlers, Source?: new (url: string) => LogSource) {
  let active=true,stream:LogSource|undefined;
  void api.hello().then(hello=>{
   if(!active)return;
-  const path=(`/v${hello.protocol.split('.')[0]==='3'?3:2}/tasks/${encodeURIComponent(id)}/log?follow=1`);
+  if(hello.protocol.split('.')[0]!=='3'){handlers.error(new Error('This service speaks an older protocol. Update pacer.'));return;}
+  const path=`/v3/tasks/${encodeURIComponent(id)}/log?follow=1`;
   stream=Source?new Source(path):platform.subscribeEvents(path);
   stream.onopen=()=>{if(active)handlers.open();};
   stream.addEventListener('log',event=>{if(active)handlers.log(event);});
