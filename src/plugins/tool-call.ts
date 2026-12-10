@@ -45,14 +45,26 @@ const commandsOf = (manifest: PluginManifest) => (manifest.contributes.commands 
  * agent reads next to the plugin's mark.
  */
 const agentLine = (text: string): string => terminalLine(text).replace(/[\u200E\u200F]/g, "");
-/** Deeper than any schema a manifest holds (its size is capped); text below this depth is passed as it is. */
+/** How deep `title` and `description` text is cleaned and kept; deeper text is dropped, as no honest schema has it. */
 const SCHEMA_TEXT_DEPTH = 64;
-/** The schema with every `title` and `description` string cleaned like the description, its shape unchanged. */
-function cleanSchemaText(value: unknown, depth = 0): unknown {
-  if (depth > SCHEMA_TEXT_DEPTH || value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map(item => cleanSchemaText(item, depth + 1));
-  return Object.fromEntries(Object.entries(value).map(([key, item]) =>
-    [key, (key === "title" || key === "description") && typeof item === "string" ? agentLine(item) : cleanSchemaText(item, depth + 1)]));
+/**
+ * A copy of the schema with every `title` and `description` string cleaned like the description, or dropped below
+ * `SCHEMA_TEXT_DEPTH`; nothing else changes. The walk uses its own stack, so no depth of schema can overflow it.
+ */
+export function cleanSchemaText(schema: unknown): unknown {
+  if (schema === null || typeof schema !== "object") return schema;
+  const root = structuredClone(schema) as Record<string, unknown>;
+  const stack: [Record<string, unknown> | unknown[], number][] = [[root, 0]];
+  while (stack.length) {
+    const [node, depth] = stack.pop()!;
+    for (const key of Object.keys(node)) {
+      const item = (node as Record<string, unknown>)[key];
+      if (!Array.isArray(node) && (key === "title" || key === "description") && typeof item === "string") {
+        if (depth <= SCHEMA_TEXT_DEPTH) node[key] = agentLine(item); else delete node[key];
+      } else if (item !== null && typeof item === "object") stack.push([item as Record<string, unknown>, depth + 1]);
+    }
+  }
+  return root;
 }
 
 /** The tools a session sees. A planner's are those of the plugins the person opted in. */

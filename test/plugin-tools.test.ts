@@ -10,7 +10,7 @@ import { plannerTools } from "../src/core/plugins";
 import { pluginRegistry } from "../src/plugins";
 import { droppedReplyId } from "../src/plugins/lines";
 import { readManifestFile } from "../src/plugins/manifest";
-import { callPluginTool, listedPluginTools, runPluginCommand } from "../src/plugins/tool-call";
+import { callPluginTool, cleanSchemaText, listedPluginTools, runPluginCommand } from "../src/plugins/tool-call";
 import { plannerToolPlugins, setPlannerTools } from "../src/plugins/tool-consent";
 import { createSession } from "../src/serve/app-auth";
 import { updateTask } from "../src/tasks/store";
@@ -419,4 +419,23 @@ test("the request a dropped line answered is found at either end, and only for a
   expect(droppedReplyId('{"jsonrpc":"2.0","result":{"x":{"id":9', '"id":9}}')).toBeUndefined();
   expect(droppedReplyId('{"jsonrpc":"2.0","id":7,"method":"capability.log","params":{"result":', "}}")).toBeUndefined();
   expect(droppedReplyId("xxxxxxxx", "xxxxxxxx")).toBeUndefined();
+});
+
+test("schema text past the depth limit is dropped, not passed on as the plugin wrote it", () => {
+  // 200 levels of `items`, each with a title and description an agent would see.
+  let deep: Record<string, unknown> = { type: "string", title: "leaf\nline", description: "\u001b[2Jleaf" };
+  for (let i = 0; i < 200; i++) deep = { type: "array", title: `t${i}\n`, description: `d${i}\u200f`, items: deep };
+  const cleaned = cleanSchemaText({ type: "object", properties: { list: deep } }) as Record<string, unknown>;
+  const texts: string[] = [];
+  let levels = 0;
+  for (let node = (cleaned.properties as Record<string, Record<string, unknown>>).list; node; node = node.items as Record<string, unknown>) {
+    levels++;
+    for (const key of ["title", "description"]) if (typeof node[key] === "string") texts.push(node[key] as string);
+    expect(node.type).toBeDefined();
+  }
+  expect(levels).toBe(201);
+  // The shallow levels keep cleaned text; the deep ones keep their shape and lose their text.
+  expect(texts.length).toBeGreaterThan(0);
+  expect(texts.length).toBeLessThan(2 * 201);
+  for (const text of texts) expect(text).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u200e\u200f]/);
 });
