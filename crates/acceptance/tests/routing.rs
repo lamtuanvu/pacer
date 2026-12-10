@@ -277,3 +277,53 @@ fn s4_a_project_policy_lists_the_runners_it_leaves_out() {
     let global = ok(&sb, &service, "routing.route", json!({}));
     assert!(global.get("policy").is_none(), "{global}");
 }
+
+/// R3 (preview side): the preview reads the same guards natively: a blocked runner is
+/// excluded "Blocked by you".
+#[test]
+fn r3_a_preview_excludes_blocked_runners() {
+    let sb = setup(TWO);
+    fs::write(
+        sb.pacer_home().join("blocked.json"),
+        json!({"codex": {"until": null, "reason": "Paused by user"}}).to_string(),
+    )
+    .unwrap();
+    let service = sb.serve();
+    let repo = sb.repo().to_string_lossy().into_owned();
+    let preview = ok(
+        &sb,
+        &service,
+        "dispatch.preview",
+        json!({"repo": repo, "goal": "add a test", "kind": "tests"}),
+    );
+    let reasons: Vec<(String, String)> = preview["excluded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["id"].as_str().unwrap_or_default().to_owned(),
+                e["reason"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    assert!(
+        reasons.contains(&("codex".to_owned(), "Blocked by you".to_owned())),
+        "{preview}"
+    );
+}
+
+/// `task.retry_options` marks a host runner like `route` does, with no forwarding: an unknown
+/// task is the native `unknown_task` error even with a host runner configured.
+#[test]
+fn retry_options_answer_natively_with_host_runners() {
+    let sb = setup(HOSTED);
+    let service = sb.serve();
+    let error = refused(
+        &sb,
+        &service,
+        "task.retry_options",
+        json!({"id": "t-20990101-000000-abcd"}),
+    );
+    assert_eq!(error["code"], "unknown_task", "{error}");
+}
