@@ -525,6 +525,23 @@ impl Sandbox {
         )
     }
 
+    /// `POST /v3/ops/<op>` presenting `token` instead of the service token.
+    pub fn http_with_token(
+        &self,
+        service: &Service,
+        token: &str,
+        op: &str,
+        params: Value,
+    ) -> HttpReply {
+        http::send(
+            "POST",
+            &format!("/v3/ops/{op}"),
+            service.port,
+            token,
+            Some(&params.to_string()),
+        )
+    }
+
     /// Any authenticated request.
     pub fn http_raw(&self, service: &Service, method: &str, path: &str) -> HttpReply {
         http::send(method, path, service.port, &service.token, None)

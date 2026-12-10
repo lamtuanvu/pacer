@@ -12,8 +12,9 @@
 //! The drain and every process effect are S1.9a and later; a task created here is `queued`.
 use crate::{
     AdmissionError, AdmissionState, DelegateAdmissionSnapshot, PolicyAmendment,
-    map_policy_amendment, prepare_delegate_admission,
+    map_policy_amendment,
     policy::{PolicyGate, PolicyPoint, PolicyRefusal},
+    prepare_delegate_admission,
 };
 use pacer_foundation::{
     Ctx,
@@ -109,6 +110,8 @@ impl From<LockError> for AdmitError {
     }
 }
 
+type AfterHook<'a> =
+    Box<dyn FnOnce(&mut AdmissionState, &Value) -> Result<(), AdmissionError> + 'a>;
 type Hook<'a> = Box<dyn FnOnce(&mut AdmissionState) -> Result<(), AdmissionError> + 'a>;
 
 /// One delegation. `raw` is either the public snake_case params or a full input with `brief`
@@ -127,7 +130,7 @@ pub struct DelegateRequest<'a> {
     /// Runs under the creation lock before the row is written; an error aborts with no task.
     pub before_create: Option<Hook<'a>>,
     /// Runs in the same locked section after the row is written (a retry links `retriedBy`).
-    pub after_create: Option<Box<dyn FnOnce(&mut AdmissionState, &Value) -> Result<(), AdmissionError> + 'a>>,
+    pub after_create: Option<AfterHook<'a>>,
 }
 
 impl DelegateRequest<'_> {
@@ -164,12 +167,16 @@ pub fn difficulty_warning() -> Value {
 }
 
 fn request_lock(request_id: &str) -> String {
-    format!("delegate-request-{:x}", Sha256::digest(request_id.as_bytes()))
+    format!(
+        "delegate-request-{:x}",
+        Sha256::digest(request_id.as_bytes())
+    )
 }
 
 fn brief_key(brief: &Value) -> String {
     let repo = brief["repo"].as_str().unwrap_or("");
-    let real = std::fs::canonicalize(repo).map_or_else(|_| repo.to_owned(), |p| p.display().to_string());
+    let real =
+        std::fs::canonicalize(repo).map_or_else(|_| repo.to_owned(), |p| p.display().to_string());
     json!([
         real,
         brief["goal"].as_str().unwrap_or("").trim(),
@@ -183,7 +190,10 @@ fn settled(task: &Value) -> bool {
 }
 
 /// The one task that holds this brief, if any. Stopping tasks and settled ones do not count.
-fn duplicate_of(state: &mut AdmissionState, brief: &Value) -> Result<Option<String>, AdmissionError> {
+fn duplicate_of(
+    state: &mut AdmissionState,
+    brief: &Value,
+) -> Result<Option<String>, AdmissionError> {
     let key = brief_key(brief);
     let live = state.tasks.list_active_and_recent(f64::MAX)?;
     Ok(live
@@ -218,7 +228,11 @@ fn refuse(refusal: PolicyRefusal) -> AdmitError {
     }
 }
 
-fn snapshot(host: &dyn AdmitHost, request: &DelegateRequest<'_>, repo: &str) -> Result<DelegateAdmissionSnapshot, AdmissionError> {
+fn snapshot(
+    host: &dyn AdmitHost,
+    request: &DelegateRequest<'_>,
+    repo: &str,
+) -> Result<DelegateAdmissionSnapshot, AdmissionError> {
     let strategy = host.strategy()?;
     let registered = host.registered(repo);
     let repo_ref = request.repo_ref.clone().or_else(|| registered.clone());
@@ -237,7 +251,11 @@ fn snapshot(host: &dyn AdmitHost, request: &DelegateRequest<'_>, repo: &str) -> 
     })
 }
 
-fn find_prior(state: &mut AdmissionState, request_id: &str, now: f64) -> Result<Option<Value>, AdmissionError> {
+fn find_prior(
+    state: &mut AdmissionState,
+    request_id: &str,
+    now: f64,
+) -> Result<Option<Value>, AdmissionError> {
     Ok(state
         .tasks
         .list_active_and_recent(now - REQUEST_WINDOW_S)?
@@ -320,12 +338,18 @@ fn admit_unkeyed(
             "interactive delegation is not available in this build yet".into(),
         ));
     }
-    if prepared_input.get("messaging").is_some_and(|m| !m.is_null()) {
+    if prepared_input
+        .get("messaging")
+        .is_some_and(|m| !m.is_null())
+    {
         return Err(AdmitError::Unavailable(
             "messaging overrides are not available in this build yet".into(),
         ));
     }
-    let repo = prepared_input["brief"]["repo"].as_str().unwrap_or("").to_owned();
+    let repo = prepared_input["brief"]["repo"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned();
     let refusal: RefCell<Option<AdmitError>> = RefCell::new(None);
     let gate = host.policy();
     let policy_notes: RefCell<Vec<String>> = RefCell::new(vec![]);
@@ -435,9 +459,12 @@ fn build_record(
         .cloned()
         .unwrap_or_else(|| json!("standard"));
     let brief_gave = input.get("difficulty").is_some_and(|d| !d.is_null())
-        || input.pointer("/dispatch/difficulty").is_some_and(|d| !d.is_null());
+        || input
+            .pointer("/dispatch/difficulty")
+            .is_some_and(|d| !d.is_null());
     let timeout = input["timeoutMin"].as_f64().unwrap_or(DEFAULT_TIMEOUT_MIN);
-    let mut placement = json!({"requested": input.get("worktree").cloned().unwrap_or_else(|| json!("auto"))});
+    let mut placement =
+        json!({"requested": input.get("worktree").cloned().unwrap_or_else(|| json!("auto"))});
     if let Some(reason) = input.get("worktree_reason").filter(|r| !r.is_null()) {
         placement["reason"] = reason.clone();
     }
@@ -486,6 +513,15 @@ fn build_record(
     }
     if let Some(group) = input.get("group").filter(|g| !g.is_null()) {
         task["group"] = group.clone();
+    }
+    // A retry reuses the previous checkout: the record names it, and the base it began from.
+    if let Some(path) = input["reuseWorktree"].as_str() {
+        task["worktree"] = json!(path);
+        for key in ["baseBranch", "baseSha"] {
+            if let Some(value) = input.get(key).filter(|v| !v.is_null()) {
+                task[key] = value.clone();
+            }
+        }
     }
     for (key, value) in &request.extra {
         task[key] = value.clone();

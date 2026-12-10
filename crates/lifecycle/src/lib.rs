@@ -90,6 +90,10 @@ pub mod policy;
 pub use mutation::MutationError;
 mod projects;
 pub use dismiss::{DismissError, dismiss_task, dismiss_tasks};
+pub use pacer_task_files::{
+    CommandGit, DiffFile, DiffOptions, GitRun, GitRunResult, TaskDiff, TaskDiffError, files_search,
+    progress_base, task_diff, task_diff_to_json,
+};
 pub use projects::{read_project_strategies, validate_project_strategies};
 pub use record_review::{RecordReviewError, TASK_KINDS, record_review_verdict};
 pub use record_stop::{RecordStopError, record_task_stop};
@@ -100,16 +104,10 @@ pub use run_spawn::{
     drain_launch_run_spawn_plan, guard_run_spawn_plan, resolve_launch_admission_lease,
     runner_log_path, self_command, supervisor_run_spawn_spec, validate_run_spawn_plan,
 };
-pub use pacer_task_files::{
-    CommandGit, DiffFile, DiffOptions, GitRun, GitRunResult, TaskDiff, TaskDiffError,
-    files_search, progress_base, task_diff, task_diff_to_json,
-};
 pub use wait_settled::task_wait_settled;
 
 // The P6e decision modules live in `pacer-decisions`; they are re-exported so
 // callers keep their paths.
 pub mod work_reads;
 use pacer_decisions::js;
-pub use pacer_decisions::{
-    Error, JsText, attention, clients, hosts, jobs, notify, runner_check,
-};
+pub use pacer_decisions::{Error, JsText, attention, clients, hosts, jobs, notify, runner_check};

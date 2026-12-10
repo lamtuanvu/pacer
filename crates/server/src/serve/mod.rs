@@ -991,7 +991,40 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
     // escape hatches still reach Core. The escape-hatch decisions stay with
     // the native handlers above; this is only their final hop.
     // `client.*` belongs to the person's own front door: a scoped grant is refused here, never forwarded.
-    if (auth == auth::AuthKind::Task || state.scoped_work) && path.starts_with("/v3/ops/client.") {
+    // The refusal comes after the grant is known to be live: a dead or unknown bearer is a 401
+    // (S5.3 finding 5), answered here when no core can, else left to the core.
+    if auth == auth::AuthKind::Task && path.starts_with("/v3/ops/") {
+        let bearer = req
+            .headers()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .unwrap_or("")
+            .to_owned();
+        let at = ctx.at_now();
+        let ports = crate::caller_role::StoreCaller {
+            ctx: &at,
+            cwd: std::path::PathBuf::new(),
+        };
+        let op = &path["/v3/ops/".len()..];
+        match crate::caller_role::http_grant_gate(
+            &ports,
+            &pacer_hooks::NoopGrant,
+            &bearer,
+            op,
+            &Value::Null,
+        ) {
+            None if pacer_foundation::core_off::is_off() => {
+                return native_json(
+                    StatusCode::UNAUTHORIZED,
+                    CoreError::new(Code::NotAllowed, "Expired or revoked grant").body(),
+                );
+            }
+            Some(Err(error)) if op.starts_with("client.") => return native_error(error),
+            _ => {}
+        }
+    }
+    if state.scoped_work && path.starts_with("/v3/ops/client.") {
         return native_error(CoreError::new(
             Code::NotAllowed,
             "client operations are not available to a scoped grant",

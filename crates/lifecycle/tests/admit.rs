@@ -10,11 +10,7 @@ use pacer_lifecycle::{
     },
 };
 use serde_json::{Value, json};
-use std::{
-    cell::Cell,
-    sync::Arc,
-    time::Instant,
-};
+use std::{cell::Cell, sync::Arc, time::Instant};
 
 struct Host {
     strategy: Value,
@@ -106,9 +102,18 @@ fn bind(f: &Fixture, params: Value) -> Value {
     params
 }
 
-fn run(f: &mut Fixture, host: &Host, params: Value) -> Result<pacer_lifecycle::admit::Admitted, AdmitError> {
+fn run(
+    f: &mut Fixture,
+    host: &Host,
+    params: Value,
+) -> Result<pacer_lifecycle::admit::Admitted, AdmitError> {
     let params = bind(f, params);
-    admit(&f.ctx, &mut f.state, host, DelegateRequest::new(params, f.repo.clone()))
+    admit(
+        &f.ctx,
+        &mut f.state,
+        host,
+        DelegateRequest::new(params, f.repo.clone()),
+    )
 }
 
 #[test]
@@ -120,9 +125,18 @@ fn creates_a_queued_task_and_warns_when_difficulty_is_missing() {
     assert!(out.task.get("queue").is_none());
     assert_eq!(out.warnings[0]["code"], "difficulty_missing");
     assert_eq!(out.task["difficultySource"], "unspecified");
-    let stored = f.state.read(out.task["id"].as_str().unwrap()).unwrap().unwrap();
+    let stored = f
+        .state
+        .read(out.task["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
     assert_eq!(stored["brief"]["goal"], "write docs");
-    let given = run(&mut f, &host, json!({"goal": "other", "repo": "$R", "difficulty": "simple"})).unwrap();
+    let given = run(
+        &mut f,
+        &host,
+        json!({"goal": "other", "repo": "$R", "difficulty": "simple"}),
+    )
+    .unwrap();
     assert!(given.warnings.is_empty());
 }
 
@@ -135,7 +149,12 @@ fn d2_d3_request_id_is_idempotent_for_the_same_brief_and_conflicts_otherwise() {
     let second = run(&mut f, &host, p).unwrap();
     assert!(second.replay);
     assert_eq!(first.task["id"], second.task["id"]);
-    let err = run(&mut f, &host, json!({"goal": "two", "repo": "$R", "request_id": "r1"})).unwrap_err();
+    let err = run(
+        &mut f,
+        &host,
+        json!({"goal": "two", "repo": "$R", "request_id": "r1"}),
+    )
+    .unwrap_err();
     match err {
         AdmitError::Conflict { message, hint } => {
             assert_eq!(message, "request_id was already used for a different brief");
@@ -145,7 +164,12 @@ fn d2_d3_request_id_is_idempotent_for_the_same_brief_and_conflicts_otherwise() {
     }
     // Outside the 600 s window the key is free again.
     f.ctx.now += 601.0;
-    let third = run(&mut f, &host, json!({"goal": "two", "repo": "$R", "request_id": "r1"})).unwrap();
+    let third = run(
+        &mut f,
+        &host,
+        json!({"goal": "two", "repo": "$R", "request_id": "r1"}),
+    )
+    .unwrap();
     assert!(!third.replay);
 }
 
@@ -153,11 +177,27 @@ fn d2_d3_request_id_is_idempotent_for_the_same_brief_and_conflicts_otherwise() {
 fn d4_unknown_executor_lists_the_configured_ones_and_creates_nothing() {
     let mut f = fixture();
     let host = Host::new();
-    let err = run(&mut f, &host, json!({"goal": "g", "repo": "$R", "executor": "nope"})).unwrap_err();
-    let AdmitError::Invalid { message, .. } = err else { panic!("{err:?}") };
-    assert!(message.contains("unknown executor \"nope\" (configured:"), "{message}");
+    let err = run(
+        &mut f,
+        &host,
+        json!({"goal": "g", "repo": "$R", "executor": "nope"}),
+    )
+    .unwrap_err();
+    let AdmitError::Invalid { message, .. } = err else {
+        panic!("{err:?}")
+    };
+    assert!(
+        message.contains("unknown executor \"nope\" (configured:"),
+        "{message}"
+    );
     assert!(message.contains("codex"), "{message}");
-    assert!(f.state.tasks.list_active_and_recent(f64::MAX).unwrap().is_empty());
+    assert!(
+        f.state
+            .tasks
+            .list_active_and_recent(f64::MAX)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -167,9 +207,21 @@ fn d5_d6_duplicate_brief_conflicts_unless_forced_or_stopping() {
     let p = bind(&f, json!({"goal": "same brief", "repo": "$R"}));
     let first = run(&mut f, &host, p.clone()).unwrap();
     let err = run(&mut f, &host, p.clone()).unwrap_err();
-    let AdmitError::Conflict { message, .. } = err else { panic!("{err:?}") };
-    assert!(message.starts_with("same brief is already active in "), "{message}");
-    assert_eq!(f.state.tasks.list_active_and_recent(f64::MAX).unwrap().len(), 1);
+    let AdmitError::Conflict { message, .. } = err else {
+        panic!("{err:?}")
+    };
+    assert!(
+        message.starts_with("same brief is already active in "),
+        "{message}"
+    );
+    assert_eq!(
+        f.state
+            .tasks
+            .list_active_and_recent(f64::MAX)
+            .unwrap()
+            .len(),
+        1
+    );
     let forced = admit(&f.ctx, &mut f.state, &host, {
         let mut r = DelegateRequest::new(p.clone(), f.repo.clone());
         r.force = true;
@@ -211,8 +263,13 @@ fn d9_strict_policy_with_an_unverified_repo_is_invalid_input() {
     host.projects = json!({"version": 1, "projects": {"github.com/acme/app": {"executors": ["codex#default@local"], "rev": 1}}});
     host.unverified = true;
     let err = run(&mut f, &host, json!({"goal": "g", "repo": "$R"})).unwrap_err();
-    let AdmitError::Invalid { message, .. } = err else { panic!("{err:?}") };
-    assert!(message.starts_with("Cannot establish repository identity"), "{message}");
+    let AdmitError::Invalid { message, .. } = err else {
+        panic!("{err:?}")
+    };
+    assert!(
+        message.starts_with("Cannot establish repository identity"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -220,10 +277,25 @@ fn d10_policy_forbidding_the_executor_is_not_allowed() {
     let mut f = fixture();
     let mut host = Host::new();
     host.projects = json!({"version": 1, "projects": {"github.com/acme/app": {"executors": ["codex#default@local"], "rev": 1}}});
-    let err = run(&mut f, &host, json!({"goal": "g", "repo": "$R", "executor": "claude"})).unwrap_err();
-    let AdmitError::NotAllowed { message, .. } = err else { panic!("{err:?}") };
-    assert_eq!(message, "claude is forbidden by project policy for github.com/acme/app");
-    run(&mut f, &host, json!({"goal": "g", "repo": "$R", "executor": "codex"})).unwrap();
+    let err = run(
+        &mut f,
+        &host,
+        json!({"goal": "g", "repo": "$R", "executor": "claude"}),
+    )
+    .unwrap_err();
+    let AdmitError::NotAllowed { message, .. } = err else {
+        panic!("{err:?}")
+    };
+    assert_eq!(
+        message,
+        "claude is forbidden by project policy for github.com/acme/app"
+    );
+    run(
+        &mut f,
+        &host,
+        json!({"goal": "g", "repo": "$R", "executor": "codex"}),
+    )
+    .unwrap();
 }
 
 struct Veto;
@@ -252,8 +324,17 @@ fn d13_closed_mode_with_an_installed_policy_is_unavailable_and_open_mode_warns()
         vec![],
     );
     let err = run(&mut f, &host, json!({"goal": "g", "repo": "$R"})).unwrap_err();
-    assert_eq!(err, AdmitError::Unavailable("policy plugin unavailable in this build".into()));
-    assert!(f.state.tasks.list_active_and_recent(f64::MAX).unwrap().is_empty());
+    assert_eq!(
+        err,
+        AdmitError::Unavailable("policy plugin unavailable in this build".into())
+    );
+    assert!(
+        f.state
+            .tasks
+            .list_active_and_recent(f64::MAX)
+            .unwrap()
+            .is_empty()
+    );
     host.gate.snapshot.mode = Some(PolicyMode::Open);
     let out = run(&mut f, &host, json!({"goal": "g", "repo": "$R"})).unwrap();
     assert_eq!(out.policy_warnings.len(), 1);
@@ -267,7 +348,9 @@ fn d13_closed_mode_with_an_installed_policy_is_unavailable_and_open_mode_warns()
         vec![Arc::new(Veto)],
     );
     let err = run(&mut f, &host, json!({"goal": "h", "repo": "$R"})).unwrap_err();
-    let AdmitError::NotAllowed { message, hint } = err else { panic!("{err:?}") };
+    let AdmitError::NotAllowed { message, hint } = err else {
+        panic!("{err:?}")
+    };
     assert_eq!(message, "no work today");
     assert_eq!(hint.as_deref(), Some("plugin vetoer"));
 }
@@ -284,7 +367,12 @@ fn a_repo_that_changes_during_admission_conflicts() {
         fn mode(&self) -> PolicyMode {
             PolicyMode::Open
         }
-        fn decide(&self, _: PolicyPoint, i: &Value, _: Instant) -> Result<PolicyReceipt, AdapterError> {
+        fn decide(
+            &self,
+            _: PolicyPoint,
+            i: &Value,
+            _: Instant,
+        ) -> Result<PolicyReceipt, AdapterError> {
             // The old directory keeps its inode alive, so the new one cannot reuse it.
             std::fs::rename(&self.0, format!("{}.old", self.0)).unwrap();
             std::fs::create_dir(&self.0).unwrap();
@@ -292,11 +380,23 @@ fn a_repo_that_changes_during_admission_conflicts() {
         }
     }
     host.gate = PolicyGate::new(
-        PolicySnapshot { mode: Some(PolicyMode::Open), installed: vec!["swap".into()], unavailable: vec![] },
+        PolicySnapshot {
+            mode: Some(PolicyMode::Open),
+            installed: vec!["swap".into()],
+            unavailable: vec![],
+        },
         vec![Arc::new(Swap(f.repo.clone()))],
     );
     let err = run(&mut f, &host, json!({"goal": "g", "repo": "$R"})).unwrap_err();
-    let AdmitError::Conflict { message, .. } = &err else { panic!("{err:?}") };
+    let AdmitError::Conflict { message, .. } = &err else {
+        panic!("{err:?}")
+    };
     assert!(message.contains("Repository changed"), "{message}");
-    assert!(f.state.tasks.list_active_and_recent(f64::MAX).unwrap().is_empty());
+    assert!(
+        f.state
+            .tasks
+            .list_active_and_recent(f64::MAX)
+            .unwrap()
+            .is_empty()
+    );
 }

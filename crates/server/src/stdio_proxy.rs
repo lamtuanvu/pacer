@@ -267,6 +267,26 @@ async fn forward_input<
             }
             continue;
         }
+        // The caller-role table (R28b, FIX21), once, for every operation this door answers or
+        // forwards. A scoped session with the core on is judged by the core.
+        if protocol == 3
+            && valid
+            && native_id
+            && (pacer_foundation::core_off::is_off() || !scoped_work)
+            && let Some(request) = request.as_ref()
+            && let Some(name) = method
+            && let Err(error) = crate::caller_role::door_check(
+                &ctx.at_now(),
+                &std::env::vars().collect(),
+                name,
+                &request.get("params").cloned().unwrap_or(Value::Null),
+            )
+        {
+            if let Some(id) = request.get("id") {
+                write_line(out, &rpc_line(id, Err::<Value, _>(error))?).await?;
+            }
+            continue;
+        }
         // Plugin ops decode with the JavaScript-compatible codec, which also
         // reads lines serde refuses (lone surrogates, nesting past 128).
         if protocol == 3

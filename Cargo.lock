@@ -2228,6 +2228,7 @@ dependencies = [
  "pacer-dispatch-ops",
  "pacer-engine",
  "pacer-foundation",
+ "pacer-hooks",
  "pacer-install",
  "pacer-issues",
  "pacer-lifecycle",
