@@ -710,7 +710,6 @@
  "test/notify-level.test.ts": 0.1,
  "test/onboarding-try.test.ts": 0.86,
  "test/onboarding-wave1.test.ts": 1.97,
- "test/op-catalog-parity.test.ts": 0.02,
  "test/opencode-spend-status.test.ts": 3.03,
  "test/orca-backend.test.ts": 7.0,
  "test/orca-cleanup.test.ts": 0.05,

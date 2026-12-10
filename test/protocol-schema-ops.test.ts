@@ -1,11 +1,8 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { z } from "zod";
 import { OPS, opNames } from "../src/api/ops";
-import { OP_SCHEMAS, opJsonSchemas, type OpName } from "@pacer/protocol-schema/client/ops";
+import { OP_SCHEMAS, type OpName } from "@pacer/protocol-schema/client/ops";
 import { PROTOCOL_VERSION, PREVIOUS } from "@pacer/protocol-schema/client/protocol";
-import { clientProtocolSchema } from "../scripts/protocol-doc";
 
 const ABSOLUTE_PATH_OPS = new Set(["canvas.project.open", "canvas.project.create", "canvas.project.export"]);
 
@@ -21,11 +18,6 @@ test("every registered op has exactly one package schema, and the registry uses 
       expect(OPS[name]!.params).toBe(schema.params);
     }
   }
-});
-
-test("docs/protocol.schema.json is byte-identical to the package's output", () => {
-  expect(readFileSync(join(import.meta.dir, "..", "docs", "protocol.schema.json"), "utf8")).toBe(JSON.stringify(clientProtocolSchema(), null, 2) + "\n");
-  for (const [name, entry] of Object.entries(opJsonSchemas())) expect(entry.params).toEqual(z.toJSONSchema(OPS[name]!.params));
 });
 
 test("protocol versions come from the package", () => {

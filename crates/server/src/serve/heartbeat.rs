@@ -25,6 +25,8 @@ pub struct Heartbeat {
     origin: Instant,
     /// Milliseconds after `origin` of the last answered probe.
     last: AtomicU64,
+    /// The background-loop scheduler, whose health `/health` reports as `runtime`.
+    runtime: std::sync::OnceLock<pacer_runtime::Runtime>,
 }
 impl Default for Heartbeat {
     fn default() -> Self {
@@ -37,7 +39,12 @@ impl Heartbeat {
         Self {
             origin: Instant::now(),
             last: AtomicU64::new(0),
+            runtime: std::sync::OnceLock::new(),
         }
+    }
+    /// Reports `runtime`'s loop health in `/health` from now on. The first call wins.
+    pub fn attach_runtime(&self, runtime: pacer_runtime::Runtime) {
+        let _ = self.runtime.set(runtime);
     }
     pub fn beat(&self) {
         let ms = u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -56,16 +63,16 @@ impl Heartbeat {
         } else {
             StatusCode::SERVICE_UNAVAILABLE
         };
-        (
-            status,
-            [("x-pacer", "1")],
-            axum::Json(serde_json::json!({
-                "ok": ok,
-                "pid": std::process::id(),
-                "backendLagS": lag.as_secs_f64(),
-            })),
-        )
-            .into_response()
+        let mut body = serde_json::json!({
+            "ok": ok,
+            "pid": std::process::id(),
+            "backendLagS": lag.as_secs_f64(),
+        });
+        // A copy of in-memory health: reading it never waits for a loop.
+        if let Some(runtime) = self.runtime.get() {
+            body["runtime"] = runtime.health_value();
+        }
+        (status, [("x-pacer", "1")], axum::Json(body)).into_response()
     }
 }
 

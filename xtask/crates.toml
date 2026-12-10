@@ -189,3 +189,34 @@ layer = 7
 
 [crates.pacer-acceptance]
 layer = "tool"
+
+# S1 "core loop" crates (design §3.1), listed together by S1.3; each arrives with its sub-slice.
+# None may depend on the TypeScript core bridge or the plugin runtime. Layers fit the existing
+# numbering: pacer-agents sits one above pacer-exec because it implements exec's AgentDriver.
+[crates.pacer-exec]
+layer = 5
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
+[crates.pacer-agents]
+layer = 6
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
+[crates.pacer-routing]
+layer = 6
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
+[crates.pacer-runner]
+layer = 7
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
+[crates.pacer-cleanup]
+layer = 7
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
+[crates.pacer-events]
+layer = 7
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
+[crates.pacer-runtime]
+layer = 8
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]

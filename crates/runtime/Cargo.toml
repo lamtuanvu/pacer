@@ -1,0 +1,28 @@
+[package]
+name = "pacer-runtime"
+version = "0.0.0"
+description = "The service's one supervised scheduler: background loops, their health, the runtime lease and shutdown."
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Fault-injection loops for the acceptance harness. Never part of a release build.
+test-seams = []
+
+[dependencies]
+nix = { version = "0.31", features = ["fs"] }
+pacer-foundation = { path = "../foundation" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

@@ -55,8 +55,8 @@ test("optional call metadata adds bounded correlation without requiring old peer
 
 // Correlation must appear in the canonical artifact consumed by Rust generation.
 test("canonical schema includes additive correlation metadata", async () => {
-  const { pluginProtocolSchema } = await import("../scripts/plugin-protocol-doc");
-  const schema = pluginProtocolSchema() as { $defs: Record<string, any> };
+  const { readFileSync } = await import("node:fs");
+  const schema = JSON.parse(readFileSync(new URL("../docs/plugin-protocol.schema.json", import.meta.url), "utf8")) as { $defs: Record<string, any> };
   expect(schema.$defs["callMetadata"]).toBeDefined();
   expect(schema.$defs["callMetadata"].properties.capabilityCall.maxLength).toBe(256);
 });

@@ -10,6 +10,10 @@ pub const CATALOG: &str = "crates/server/src/op_catalog.json";
 pub const SCHEMA: &str = "docs/protocol.schema.json";
 /// The client protocol version. Rust owns it; the schema file must carry exactly this value.
 pub const PROTOCOL_VERSION: &str = "3.0.0";
+/// The compatibility protocol served beside v3 until `V2_REMOVAL_RELEASE`.
+pub const PREVIOUS_VERSION: &str = "2.8.0";
+/// The pacer release that removes the v2 compatibility API.
+pub const V2_REMOVAL_RELEASE: &str = "0.23.0";
 const DRAFT: &str = "https://json-schema.org/draft/2020-12/schema";
 
 /// `account.usage.check` becomes `AccountUsageCheck`; the bundle names it `AccountUsageCheckParams`.

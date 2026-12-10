@@ -105,8 +105,30 @@ pub fn standalone(defs: &Map<String, Value>, owner: &str) -> Result<Value, Strin
     Ok(Value::Object(out))
 }
 
+/// Version numbers the templates take by name, so a bump is one edit in `catalog.rs` or the
+/// plugin schema file, never in prose.
+struct Vars {
+    plugin_version: String,
+}
+
+impl Vars {
+    fn apply(&self, line: &str) -> String {
+        [
+            ("{{protocol_version}}", crate::catalog::PROTOCOL_VERSION),
+            ("{{previous_version}}", crate::catalog::PREVIOUS_VERSION),
+            ("{{v2_removal_release}}", crate::catalog::V2_REMOVAL_RELEASE),
+            ("{{plugin_version}}", self.plugin_version.as_str()),
+        ]
+        .iter()
+        .fold(line.to_string(), |text, (name, value)| {
+            text.replace(name, value)
+        })
+    }
+}
+
 fn render_template(
     template: &str,
+    vars: &Vars,
     ops: Option<&Map<String, Value>>,
     plugin: Option<(&Map<String, Value>, &Value)>,
 ) -> Result<String, String> {
@@ -117,7 +139,15 @@ fn render_template(
             .strip_prefix("{{")
             .and_then(|d| d.strip_suffix("}}"))
         else {
-            out.push_str(line);
+            let text = vars.apply(line);
+            if let Some(at) = text.find("{{") {
+                let rest = &text[at..];
+                return Err(format!(
+                    "template has an unknown placeholder: {}",
+                    rest.split("}}").next().unwrap_or(rest)
+                ));
+            }
+            out.push_str(&text);
             continue;
         };
         let nl = &line[directive.len()..];
@@ -157,10 +187,17 @@ pub fn render_all(root: &Path) -> Result<Vec<String>, String> {
         .and_then(Value::as_object)
         .ok_or("plugin schema has no $defs")?;
     let ui = read_json(root, "docs/templates/plugin-ui.schemas.json")?;
+    let vars = Vars {
+        plugin_version: schema
+            .get("version")
+            .and_then(Value::as_str)
+            .ok_or("plugin schema has no version")?
+            .to_string(),
+    };
     Ok(vec![
-        render_template(&read(OUTPUTS[0].0)?, Some(&v3), None)?,
-        render_template(&read(OUTPUTS[1].0)?, Some(&v2), None)?,
-        render_template(&read(OUTPUTS[2].0)?, None, Some((defs, &ui)))?,
+        render_template(&read(OUTPUTS[0].0)?, &vars, Some(&v3), None)?,
+        render_template(&read(OUTPUTS[1].0)?, &vars, Some(&v2), None)?,
+        render_template(&read(OUTPUTS[2].0)?, &vars, None, Some((defs, &ui)))?,
     ])
 }
 
