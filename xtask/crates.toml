@@ -222,5 +222,5 @@ layer = 8
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 
 [crates.pacer-jobs]
-layer = 9
+layer = 7
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]

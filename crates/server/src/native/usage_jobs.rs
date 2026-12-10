@@ -2,6 +2,8 @@
 //! (S1.J). `account.usage.check` is a job on the generic engine; `limits.refresh` answers after
 //! the reads, as `src/api/ops.ts` does. Both read through the service's status runtime, so the
 //! broker's memo and last-good merge stay in one place.
+#![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
+
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},

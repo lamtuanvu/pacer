@@ -21,6 +21,7 @@ mod events_sse_tests;
 #[path = "tests/fallthrough.rs"]
 mod fallthrough_tests;
 pub mod heartbeat;
+mod jobs_loop;
 mod js_trim;
 #[cfg(test)]
 #[path = "tests/listener.rs"]

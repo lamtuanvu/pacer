@@ -20,7 +20,7 @@ pub(super) fn start(ctx: &Ctx, core_off: bool, status: Option<StatusParts>) -> R
         // Core-on, the TypeScript service owns the job files (and `update.apply`'s restart handover).
         let engine = pacer_jobs::engine(ctx);
         engine.set_daemon(true);
-        let looop = pacer_jobs::JobsLoop {
+        let looop = super::jobs_loop::JobsLoop {
             ctx: ctx.clone(),
             engine,
         };

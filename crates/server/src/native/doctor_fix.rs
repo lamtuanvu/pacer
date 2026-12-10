@@ -3,6 +3,8 @@
 //! up to the delegation is native. The delegation is `task.delegate` and the stale-report rerun is
 //! `doctor.run`; neither is native until S1.8/S1.9a and the doctor port, so those two steps are
 //! injected and answer a typed `unavailable` in the service for now.
+#![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
+
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},

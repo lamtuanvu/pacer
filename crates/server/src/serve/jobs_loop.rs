@@ -1,13 +1,13 @@
-//! The `jobs` loop on the `pacer-runtime` contract.
-use crate::{JobEngine, store};
+//! The `jobs` loop (S1.J) on the `pacer-runtime` contract.
 use pacer_foundation::Ctx;
+use pacer_jobs::{JobEngine, store};
 use pacer_runtime::{Loop, LoopError, LoopName, Schedule, TickCx, TickReport};
 use std::{sync::Arc, time::Duration};
 
 /// Every 2 s: fail jobs whose owner died, and remove finished jobs older than a day.
-pub struct JobsLoop {
-    pub ctx: Ctx,
-    pub engine: Arc<JobEngine>,
+pub(super) struct JobsLoop {
+    pub(super) ctx: Ctx,
+    pub(super) engine: Arc<JobEngine>,
 }
 
 impl Loop for JobsLoop {
