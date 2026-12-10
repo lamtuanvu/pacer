@@ -325,7 +325,67 @@ fn create_with_record(file: &PathBuf, record: &[u8]) -> io::Result<()> {
     drop(f);
     let linked = written.and_then(|()| fs::hard_link(&tmp, file));
     let _ = fs::remove_file(&tmp);
-    linked
+    match linked {
+        // A filesystem without hard links (FAT, some network and FUSE mounts) refuses `link`
+        // with EPERM or ENOTSUP. This call falls back to creating the lock in place, as before
+        // the temp-file scheme: `create_new` still decides who holds it, but a waiter may read
+        // the file before the record is written (an empty file is taken over only after the
+        // stale age, see `take_over`).
+        Err(e) if no_hard_links(&e) => create_in_place(file, record),
+        other => other,
+    }
+}
+
+fn no_hard_links(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::Unsupported
+        || e.kind() == io::ErrorKind::PermissionDenied
+        || matches!(e.raw_os_error(), Some(1 | 45 | 95))
+}
+
+fn create_in_place(file: &PathBuf, record: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options.open(file)?;
+    if let Err(e) = f.write_all(record).and_then(|()| f.flush()) {
+        drop(f);
+        let _ = fs::remove_file(file);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Best effort: removes temp files of the naming pattern above that a crashed process left
+/// behind, once they are over an hour old.
+fn sweep_temps(file: &std::path::Path) {
+    let Some(dir) = file.parent() else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some((_, tail)) = name.rsplit_once(".lock.tmp") else {
+            continue;
+        };
+        if tail.is_empty() || !tail.chars().all(|c| c.is_ascii_digit() || c == '-') {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|m| m.elapsed().ok())
+            .is_some_and(|age| age > Duration::from_secs(3600));
+        if old {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 fn try_acquire(
@@ -394,6 +454,7 @@ pub fn with_lock<T>(
     f: impl FnOnce() -> T,
 ) -> Result<T, LockError> {
     let file = lock_path(ctx, name)?;
+    sweep_temps(&file);
     let start = Instant::now();
     let mut cache = None;
     let mut last_note = Duration::ZERO;
@@ -418,6 +479,7 @@ pub async fn with_lock_async<T, F: std::future::Future<Output = T>>(
     f: impl FnOnce() -> F,
 ) -> Result<T, LockError> {
     let file = lock_path(ctx, name)?;
+    sweep_temps(&file);
     let start = Instant::now();
     let mut cache = None;
     let mut last_note = Duration::ZERO;
@@ -677,6 +739,50 @@ mod tests {
             .filter(|n| n.contains(".tmp"))
             .collect();
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn stale_temp_files_of_the_naming_pattern_are_swept_and_others_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = ctx(&dir);
+        let orca = c.pacer_home.join("orca");
+        std::fs::create_dir_all(&orca).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(7200);
+        for (name, aged) in [
+            ("a.lock.tmp12-0", true),
+            ("b.lock.tmp13-1", false),
+            ("c.lock.tmpx", true),
+            ("d.txt", true),
+        ] {
+            let f = std::fs::File::create(orca.join(name)).unwrap();
+            if aged {
+                f.set_modified(old).unwrap();
+            }
+        }
+        with_lock(&c, "sw", quick(), || {}).unwrap();
+        let mut left: Vec<_> = std::fs::read_dir(&orca)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["b.lock.tmp13-1", "c.lock.tmpx", "d.txt"]);
+    }
+
+    #[test]
+    fn a_filesystem_without_hard_links_falls_back_to_creating_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("x.lock");
+        create_in_place(&f, b"1\tx\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "1\tx\n");
+        assert_eq!(
+            create_in_place(&f, b"2\ty\n").unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert!(no_hard_links(&io::Error::from_raw_os_error(1)));
+        assert!(!no_hard_links(&io::Error::from(
+            io::ErrorKind::AlreadyExists
+        )));
     }
 
     #[test]

@@ -204,7 +204,9 @@ fn no_lease(sb: &Sandbox) {
         sb.wait_until(WAIT, || pacer_admission::lease_count(&sb.pacer_home())
             .unwrap()
             == 0),
-        "a lease outlived the task"
+        "a lease outlived the task: {} lease(s) left\n{}",
+        pacer_admission::lease_count(&sb.pacer_home()).unwrap_or(0),
+        service_logs(sb)
     );
 }
 
@@ -361,6 +363,81 @@ fn v3_stop_interrupts_first_then_settles_stopped_with_everything_gone() {
     assert!(sb.group_processes(child).is_empty(), "agent still there");
     assert_eq!(starts(&log), 1, "{t}");
     no_lease(&sb);
+    drop(service);
+    quiet(&sb);
+}
+
+/// The stop lands after the turn went out but before the agent's `system/init` is folded: the
+/// reply has no session yet, and the task still settles `stopped` with everything gone.
+#[test]
+fn v3_a_stop_before_init_replies_without_a_session_and_still_settles_stopped() {
+    let sb = setup(&[]);
+    let scenario = Scenario {
+        turns: vec![vec![Act::WaitInterrupt, Act::text("stopped")]],
+        init_delay_ms: 4000,
+        ..Scenario::default()
+    };
+    let log = claude(&sb, &scenario);
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let dir = run_dir(&sb, &id);
+    assert!(
+        sb.wait_until(WAIT, || fs::read_to_string(dir.join("protocol.jsonl"))
+            .is_ok_and(|j| j.contains("\"user\""))),
+        "the turn was never sent"
+    );
+    let wrapper = pid_of(&dir, "pid").unwrap();
+    let reply = sb.http(&service, "task.stop", json!({"id": id}));
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let attempt = &reply.json()["result"]["current_attempt"];
+    assert!(attempt["harness_session"].is_null(), "{}", reply.body);
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "stopped", "{t}");
+    assert_group_gone(&sb, wrapper, "wrapper");
+    assert_eq!(starts(&log), 1, "{t}");
+    no_lease(&sb);
+    drop(service);
+    quiet(&sb);
+}
+
+/// A lease release that fails is retried, and the failure is logged: two injected failures are
+/// followed by a release that works.
+#[test]
+fn l1_a_failed_lease_release_is_retried() {
+    let sb = setup(&[("PACER_TEST_FINISH_FAILS", "2")]);
+    let log = claude(&sb, &Scenario::default());
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "done", "{t}");
+    no_lease(&sb);
+    assert_eq!(starts(&log), 1, "{t}");
+    drop(service);
+    quiet(&sb);
+}
+
+/// Every try fails (more injected failures than tries): the error is logged with the task and
+/// the lease, and the supervise pass frees the lease of the finished task.
+#[test]
+fn l2_a_lease_left_by_a_finished_task_is_freed_by_the_sweep_and_the_error_is_logged() {
+    let sb = setup(&[("PACER_TEST_FINISH_FAILS", "5")]);
+    let log = claude(&sb, &Scenario::default());
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "done", "{t}");
+    no_lease(&sb);
+    let logs = service_logs(&sb);
+    assert!(
+        logs.contains("failed after 5 tries: injected release failure")
+            && logs.contains(&format!("of task {id}")),
+        "the release failure was not logged: {logs}"
+    );
+    assert!(
+        logs.contains(&format!("left by task {id}")),
+        "the sweep did not say it freed the lease: {logs}"
+    );
+    assert_eq!(starts(&log), 1, "{t}");
     drop(service);
     quiet(&sb);
 }

@@ -280,7 +280,8 @@ fn no_progress_after(inner: &Inner, ctx: &Ctx) -> Option<Duration> {
 /// A progress write only stamps the attempt it belongs to, and only while it is running: a late
 /// write cannot touch a finished task or the next attempt.
 fn is_this_attempt(t: &Value, attempt: usize) -> bool {
-    t["state"] == "running" && t["run"]["attempt"].as_u64() == Some(attempt as u64)
+    // A record without `run.attempt` is attempt 1, as recovery reads it.
+    t["state"] == "running" && t["run"]["attempt"].as_u64().unwrap_or(1) == attempt as u64
 }
 
 /// `progress.phase` (FIX14) on the record, which `current_attempt` and the attention rules read.

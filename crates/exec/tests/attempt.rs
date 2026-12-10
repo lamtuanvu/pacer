@@ -313,6 +313,14 @@ fn n14_recovery_bound_leaves_a_group_born_after_the_wrapper_files() {
     fx.wait_file("started");
     let pgid = fx.child_pgid().unwrap();
     let child = fx.child().unwrap();
+    wait_until("the background tool runs", Duration::from_secs(10), || {
+        pacer_exec::procs::table().is_some_and(|rows| {
+            rows.iter()
+                .filter(|p| p.pgid == pgid && !p.is_dead())
+                .count()
+                >= 2
+        })
+    });
     killpg(Pid::from_raw(wrapper), Signal::SIGKILL).unwrap();
     wait_until("the wrapper is reaped", Duration::from_secs(5), || {
         !fx.reaper.poll().is_empty()

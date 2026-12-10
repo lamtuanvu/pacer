@@ -121,6 +121,8 @@ pub struct Scenario {
     pub exit_code: i32,
     /// Answer `initialize` with an error.
     pub refuse_initialize: bool,
+    /// Wait this long after the first user message before `system/init`.
+    pub init_delay_ms: u64,
 }
 
 impl Default for Scenario {
@@ -135,6 +137,7 @@ impl Default for Scenario {
             hang: false,
             exit_code: 0,
             refuse_initialize: false,
+            init_delay_ms: 0,
         }
     }
 }
@@ -167,6 +170,7 @@ impl Scenario {
             "hang": self.hang,
             "exit": self.exit_code,
             "refuse_initialize": self.refuse_initialize,
+            "init_delay_ms": self.init_delay_ms,
         })
     }
 }
@@ -273,6 +277,9 @@ impl Stub {
     }
 
     fn init(&mut self) {
+        if let Some(ms) = self.scenario["init_delay_ms"].as_u64().filter(|m| *m > 0) {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
         let mut init = json!({
             "type": "system", "subtype": "init", "cwd": self.cwd, "session_id": self.session,
             "tools": ["Bash", "Read", "Write", "Edit", "AskUserQuestion"], "mcp_servers": [],

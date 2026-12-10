@@ -202,3 +202,29 @@ pub fn release_orca_terminal(
 pub fn lease_count(home: &Path) -> Result<usize, AdmissionError> {
     Ok(inspect(home, |state, _| Ok(state.leases.len()))?.unwrap_or(0))
 }
+
+/// The ids of the tasks that hold a `task` lease, for the supervise pass.
+pub fn task_lease_ids(home: &Path) -> Result<Vec<String>, AdmissionError> {
+    Ok(inspect(home, |state, _| {
+        Ok(state
+            .leases
+            .iter()
+            .filter(|l| l.blocker.kind == crate::BlockerKind::Task)
+            .map(|l| String::from_utf16_lossy(&l.blocker.id))
+            .collect())
+    })?
+    .unwrap_or_default())
+}
+
+/// Drops every `task` lease of `task_id`: the caller has proved the task is over. Returns how
+/// many it dropped.
+pub fn release_task_leases(home: &Path, task_id: &str) -> Result<usize, AdmissionError> {
+    mutate(home, |state, _| {
+        let before = state.leases.len();
+        state.leases.retain(|l| {
+            l.blocker.kind != crate::BlockerKind::Task
+                || String::from_utf16_lossy(&l.blocker.id) != task_id
+        });
+        Ok(before - state.leases.len())
+    })
+}

@@ -24,6 +24,7 @@ mod work;
 pub use error::AdmissionError;
 pub use update::{
     HolderIdentity, Reservation, admission_reserved, enrolled_work_processes, has_reservation,
-    lease_count, reconcile, release_orca_terminal, release_reservation, reserve_idle,
+    lease_count, reconcile, release_orca_terminal, release_reservation, release_task_leases,
+    reserve_idle, task_lease_ids,
 };
 pub use work::{Blocker, BlockerKind, WorkLease, begin_blocker};

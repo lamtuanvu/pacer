@@ -160,7 +160,7 @@ impl AttemptRunner {
             .map_err(|e| LaunchError(format!("{e:?}")))
             .and_then(|()| self.launch(ctx, task, lease.id()));
         if started.is_err() {
-            let _ = lease.finish();
+            release(ctx, &lease, &id);
         }
         started.map(|_| ())
     }
@@ -181,14 +181,15 @@ impl AttemptRunner {
             start,
         } = attached;
         let (inner, ctx, task) = (self.inner.clone(), ctx.clone(), task.clone());
+        let ready_id = ready.id.clone();
         std::thread::Builder::new()
             .name(format!("attempt-{}", ready.id))
             .spawn(move || {
                 let _guard = guard;
-                if track::run(inner, ctx, task, ready, client, start)
+                if track::run(inner, ctx.clone(), task, ready, client, start)
                     && let Some(held) = held
                 {
-                    let _ = held.finish();
+                    release(&ctx, &held, &ready_id);
                 }
             })
             .map(|_| ())
@@ -232,10 +233,59 @@ impl Launcher for AttemptRunner {
                 // The claimed lease is freed whether or not the record could be written (R1-N2):
                 // the drain requeues a task it could not settle, and a lease left Active would
                 // outlive it until this process exits.
-                let _ = held.finish();
+                release(ctx, &held, task["id"].as_str().unwrap_or(""));
                 settled.map_err(LaunchError)?;
                 Ok(None)
             }
         }
     }
+}
+
+/// Tries to free a lease: the slot of a finished task stays taken until the lease is gone.
+const RELEASE_TRIES: u32 = 5;
+
+/// Frees `lease`, retrying with a growing pause (1, 2, 3 and 4 s) when the admission store is
+/// busy or refuses. The last error is logged with the task and the lease, never dropped; the
+/// supervise pass frees a lease that is still left after a terminal task (`sweep_leases`).
+pub(crate) fn release(ctx: &Ctx, lease: &WorkLease, task: &str) {
+    let mut last = String::new();
+    for attempt in 1..=RELEASE_TRIES {
+        match finish_once(ctx, lease) {
+            Ok(()) => return,
+            Err(e) => last = e,
+        }
+        if attempt < RELEASE_TRIES {
+            std::thread::sleep(std::time::Duration::from_secs(u64::from(attempt)));
+        }
+    }
+    eprintln!(
+        "pacer: releasing lease {} of task {task} failed after {RELEASE_TRIES} tries: {last}",
+        lease.id()
+    );
+}
+
+/// Test seam: `PACER_TEST_FINISH_FAILS=N` makes the first N releases of this process fail.
+#[cfg(feature = "test-seams")]
+fn finish_once(ctx: &Ctx, lease: &WorkLease) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static LEFT: std::sync::OnceLock<AtomicU32> = std::sync::OnceLock::new();
+    let left = LEFT.get_or_init(|| {
+        AtomicU32::new(
+            ctx.env
+                .get("PACER_TEST_FINISH_FAILS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
+        )
+    });
+    if left
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+        .is_ok()
+    {
+        return Err("injected release failure".into());
+    }
+    lease.finish().map_err(|e| format!("{e:?}"))
+}
+#[cfg(not(feature = "test-seams"))]
+fn finish_once(_: &Ctx, lease: &WorkLease) -> Result<(), String> {
+    lease.finish().map_err(|e| format!("{e:?}"))
 }
