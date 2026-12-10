@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -16,7 +16,7 @@ import { issueWorkGrant, registerWork } from "../src/dispatch/work";
 import { startServer } from "../src/serve/http";
 
 const HUMAN = { participant: "human" };
-const CANVAS_TOOLS = ["canvas_project_open", "canvas_project_create", "canvas_get", "canvas_board_set", "canvas_board_screenshot", "canvas_attach", "canvas_comments_list", "canvas_comments_wait", "canvas_comment_reply", "canvas_comment_addressed"];
+const CANVAS_TOOLS = ["canvas_project_open", "canvas_project_create", "canvas_get", "canvas_board_set", "canvas_board_add", "canvas_board_screenshot", "canvas_attach", "canvas_comments_list", "canvas_comments_wait", "canvas_comment_reply", "canvas_comment_addressed"];
 const entry = (id: string) => ({ id, file: `${id}.html`, title: id, x: 0, y: 0, w: 400, h: 300, status: "draft" });
 const at = { board: "a", view: "base", file: "a.html", selector: "h1", boardX: 1, boardY: 2 };
 
@@ -46,6 +46,20 @@ async function setup() {
   };
   return { ctx, client, call, id, root, comment };
 }
+
+test("a planner adds a board with canvas_board_add, and an invalid status never reaches canvas.json", async () => {
+  const { call, id, root } = await setup();
+  writeFileSync(join(root, "b.html"), "<h1>b</h1>");
+  const rev = (await call("canvas_get", { id })).structuredContent.project.rev as number;
+  const added = await call("canvas_board_add", { id, board: "b", file: "b.html", title: "Second", variant_of: "a", expect_rev: rev });
+  expect(added.isError).toBeFalsy();
+  expect(added.structuredContent.boards.find((b: { id: string }) => b.id === "b")).toMatchObject({ title: "Second", variantOf: "a", status: "draft", x: 480, y: 0 });
+  for (const status of ["approved", "in-review"]) {
+    const refused = await call("canvas_board_add", { id, board: "c", file: "b.html", title: "C", status, expect_rev: added.structuredContent.project.rev });
+    expect(refused.isError).toBe(true);
+  }
+  expect(JSON.parse(readFileSync(join(root, "canvas.json"), "utf8")).boards.map((b: { id: string }) => b.id)).toEqual(["a", "b"]);
+});
 
 test("planner and grant sessions list the canvas tools", async () => {
   const { client } = await setup();

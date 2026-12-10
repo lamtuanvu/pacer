@@ -194,6 +194,7 @@ pub const V3_ONLY_OPS: &[&str] = &[
     "canvas.board.list",
     "canvas.board.get",
     "canvas.board.set",
+    "canvas.board.add",
     "canvas.board.remove",
     "canvas.board.revisions",
     "canvas.board.restore",

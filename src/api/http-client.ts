@@ -4,7 +4,7 @@ import { PLUGIN_RUN_OPS, PLUGIN_RUN_TIMEOUT_MS } from "./plugin-call-names";
 import type { ApiErrorBody, ApiEvent } from "./protocol";
 
 /** Operations that wait for a board to render, longer than the usual timeout allows. A check waits for a report and then for the plugins; checking every board of a project takes several of those. */
-const RENDER_OPS = new Set(["canvas.board.report", "canvas.board.screenshot", "canvas.board.set"]), RENDER_TIMEOUT_MS = 30_000, CHECK_RUN_TIMEOUT_MS = 180_000, URL_REPORT_TIMEOUT_MS = 90_000;
+const RENDER_OPS = new Set(["canvas.board.report", "canvas.board.screenshot", "canvas.board.set", "canvas.board.add"]), RENDER_TIMEOUT_MS = 30_000, CHECK_RUN_TIMEOUT_MS = 180_000, URL_REPORT_TIMEOUT_MS = 90_000;
 const atLeastMs = (op: string) => op === "canvas.check.run" ? CHECK_RUN_TIMEOUT_MS : op === "canvas.url.report" ? URL_REPORT_TIMEOUT_MS : RENDER_OPS.has(op) ? RENDER_TIMEOUT_MS : PLUGIN_RUN_OPS.includes(op) ? PLUGIN_RUN_TIMEOUT_MS : 0;
 
 export class HttpClient implements ApiClient {

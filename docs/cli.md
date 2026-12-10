@@ -257,6 +257,7 @@ pacer canvas create <path> --name <name>
 pacer canvas show <id>
 pacer canvas boards <id>
 pacer canvas board get <id> <board> [--view <view>]
+pacer canvas board add <id> <board> <file> --title <t> [--status draft|ready] [--viewport phone|tablet|desktop] [--variant-of <board>] [--section <s>] [--x <n> --y <n> --w <n> --h <n>]
 pacer canvas board set <id> <board> [--title <t>] [--status draft|ready|approved [--override-findings]] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none]
 pacer canvas board remove <id> <board>
 pacer canvas findings <id> [--board <b>] [--view <view>] [--severity block|warn|info]
@@ -287,6 +288,15 @@ pacer canvas start <kind> --brief <text> [--repo <path>] [--title <t>] [--input 
 `show` prints one line per board: id, status, view, problem (`-` when none) and title.
 Writes read the project's current revision first and send it as `expect_rev`, so a
 concurrent change returns `conflict`. Setting `approved` is for the person.
+
+`board add` puts a board file you already wrote into the index, so nobody edits `canvas.json`
+by hand. The file is a path inside the project folder, from the current folder or relative to
+the project. A board id already in the index is refused with `conflict`. The status is `draft`
+unless you pass `--status ready`, which is gated on the findings as `board set` is: while a
+blocking finding is open the board is added as a `draft` and the command says why. Without
+`--x`, `--y`, `--w` and `--h` the board is sized for its viewport (desktop when none) and placed
+to the right of the board it is a variant of, or on a new row below the others. Agents and the
+person can add boards; executors only in their own worktree.
 
 `findings` lists what check plugins found about each board's current content, one line per
 finding: id, severity (`block`, `warn` or `info`), board and view, the plugin and rule, the

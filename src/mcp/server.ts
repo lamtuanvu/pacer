@@ -393,7 +393,7 @@ export function createMcpServer(getCtx: () => Ctx, opts: { spawnRunner?: SpawnRu
 
   // The request's own signal reaches the operation, so a wait stops when the client goes away.
   registerCanvasTools(server, async (op, params, signal) => {
-    const viaService = op === "canvas.board.screenshot" || op === "canvas.check.run" || (op === "canvas.board.set" && (params.status === "ready" || params.status === "approved"));
+    const viaService = op === "canvas.board.screenshot" || op === "canvas.check.run" || ((op === "canvas.board.set" || op === "canvas.board.add") && (params.status === "ready" || params.status === "approved"));
     // A planner-delegated executor (no work grant) runs canvas operations in its own process, under its scope (ruling P3-R9):
     // it sets `ready` from the findings the service stored, never runs checks or a plugin host here, and takes a screenshot here.
     if (viaService && inProcessExecutor(getCtx()) && op === "canvas.check.run") {

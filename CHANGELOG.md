@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- Design canvas: `pacer canvas board add <id> <board> <file> --title <t> [--status draft|ready] [--viewport …] [--variant-of …]` (operation `canvas.board.add`, MCP `canvas_board_add`) adds a board for an HTML file in the project folder, sized for its viewport and placed beside the board it is a variant of, so agents no longer edit `canvas.json` by hand; only draft or ready can be given, and ready is gated on the findings as `board set` is. The design skill and the variant prompt use it.
+
 ### Fixed
 
 - `pacer x` reads standard input only when asked with `--stdin` (`pacer x --stdin <plugin> <command>`), so an agent's `pacer x pacer-design …`, whose shell leaves standard input an open pipe, no longer waits forever and returns as soon as it prints its result.

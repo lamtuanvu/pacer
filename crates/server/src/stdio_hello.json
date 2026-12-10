@@ -160,6 +160,7 @@
       "attention.dismiss",
       "attention.snooze",
       "canvas.attach",
+      "canvas.board.add",
       "canvas.board.get",
       "canvas.board.list",
       "canvas.board.remove",

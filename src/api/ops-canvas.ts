@@ -611,6 +611,110 @@ const boardSet = z.object({
   variant_of: boardId.nullable().optional(),
   override_findings: z.boolean().optional(),
 });
+const boardAdd = z.object({
+  id: projectId,
+  board: boardId,
+  expect_rev: expectRev,
+  file: z.string().min(1).max(1024),
+  title: z.string().min(1).max(256),
+  status: z.enum(["draft", "ready"]).optional(),
+  x: z.number().finite().optional(),
+  y: z.number().finite().optional(),
+  w: z.number().finite().positive().optional(),
+  h: z.number().finite().positive().optional(),
+  section: z.string().max(128).optional(),
+  viewport: z.enum(["phone", "tablet", "desktop"]).optional(),
+  variant_of: boardId.optional(),
+});
+
+/** canvas.board.set: one board's index entry, gated on its findings for ready and approved. */
+async function setBoard(ctx: Ctx, p: z.infer<typeof boardSet>, deps: OpDeps): Promise<ProjectState> {
+    const access = requireProjectFiles(ctx, p.id);
+    const { project, root } = access;
+    assertCanvasCall(ctx, "canvas.board.set", p, deps);
+    const gated = p.status === "ready" || p.status === "approved";
+    if (p.override_findings !== undefined && !gated) throw new CoreError("invalid_input", "override_findings applies when the status is set to ready or approved");
+    const index = currentIndex(ctx, project, root, p.expect_rev);
+    const entry = { ...findEntry(index, p.board) };
+    // The content the person approves, and the content the findings are checked against, read before the index is written.
+    let contentHash: string | null = null;
+    if (gated) {
+      let read: ReturnType<typeof readBoardFile> | null = null;
+      try { read = readBoardFile(root, entry.file); } catch { if (p.status === "approved") throw new CoreError("invalid_input", `${entry.file} cannot be read, so it cannot be approved`); }
+      if (read && "tooLarge" in read && p.status === "approved") throw new CoreError("too_large", `${entry.file} is larger than ${BOARD_FILE_LIMIT} bytes and cannot be approved`);
+      if (read && "hash" in read) contentHash = read.hash;
+    }
+    // Nothing to wait for unless a check plugin applies to this project.
+    const gate = contentHash === null ? null : await gateBoard(ctx, p.id, p.board, access.view, contentHash, { run: deps.inService === true });
+    if (gate && gate.blocks.length && !gate.overridden && p.override_findings !== true) {
+      throw new CoreError("conflict", gateRefusal(p.board, p.status, gate.blocks), refusalHint(ctx, deps, p.id, p.board, gate.blocks.length, gate.unrendered), { reason: FINDINGS_BLOCK });
+    }
+    if (p.title !== undefined) entry.title = p.title;
+    if (p.x !== undefined) entry.x = p.x;
+    if (p.y !== undefined) entry.y = p.y;
+    if (p.w !== undefined) entry.w = p.w;
+    if (p.h !== undefined) entry.h = p.h;
+    if (p.status !== undefined) entry.status = p.status;
+    if (p.section !== undefined) { if (p.section === null) delete entry.section; else entry.section = p.section; }
+    if (p.viewport !== undefined) { if (p.viewport === null) delete entry.viewport; else entry.viewport = p.viewport; }
+    if (p.variant_of !== undefined) { if (p.variant_of === null) delete entry.variantOf; else entry.variantOf = p.variant_of; }
+    const next = validIndex({ ...index, boards: index.boards.map(b => (b.id === p.board ? entry : b)) });
+    writeProjectIndex(ctx, p.id, p.expect_rev, next, root, { base: access.view === BASE_VIEW });
+    if (gate && gate.blocks.length && p.override_findings === true && gate.key !== null) { recordOverride(ctx, p.id, access.view, p.board, gate.key); await announceBoardFindings(ctx, p.id, access.view, p.board); }
+    if (access.view === BASE_VIEW) {
+      if (p.status === "approved" && contentHash !== null) recordApproval(ctx, p.id, p.board, contentHash);
+      else if (p.status !== undefined) clearApproval(ctx, p.id, p.board);
+    }
+    return settled(ctx, access, p.id);
+}
+
+/** The default board height for a viewport; the width is the viewport's. */
+const BOARD_HEIGHTS = { phone: 812, tablet: 1024, desktop: 900 } as const;
+const BOARD_GAP = 80, ROW_GAP = 120;
+
+/** Where a new board goes: right of the row of the board it is a variant of, else on a new row below every board. */
+function placeBoard(index: CanvasIndex, variantOf: string | undefined): { x: number; y: number } {
+  const base = variantOf === undefined ? undefined : index.boards.find(b => b.id === variantOf);
+  if (base) {
+    const row = index.boards.filter(b => b.y === base.y);
+    return { x: Math.max(...row.map(b => b.x + b.w)) + BOARD_GAP, y: base.y };
+  }
+  if (!index.boards.length) return { x: 0, y: 0 };
+  return { x: Math.min(...index.boards.map(b => b.x)), y: Math.max(...index.boards.map(b => b.y + b.h)) + ROW_GAP };
+}
+
+/** canvas.board.add: a new index entry for a board file the caller wrote, so nobody edits canvas.json by hand. */
+async function addBoard(ctx: Ctx, p: z.infer<typeof boardAdd>, deps: OpDeps): Promise<ProjectState> {
+  const access = requireProjectFiles(ctx, p.id);
+  const { project, root } = access;
+  assertCanvasCall(ctx, "canvas.board.add", p, deps);
+  const index = currentIndex(ctx, project, root, p.expect_rev);
+  if (index.boards.some(b => b.id === p.board)) throw new CoreError("conflict", `board ${p.board} is already in the index`, `Change it with pacer canvas board set ${p.id} ${p.board}, or add it under another id.`);
+  if (p.variant_of !== undefined && !index.boards.some(b => b.id === p.variant_of)) throw new CoreError("invalid_input", `variant_of must name a board in the index: ${p.variant_of}`);
+  if (!p.file.toLowerCase().endsWith(".html")) throw new CoreError("invalid_input", "the board file must end in .html");
+  try { readBoardFile(root, p.file); } catch (error) {
+    if (error instanceof CoreError && error.code === "not_found") throw new CoreError("invalid_input", `${p.file} is not in the project folder; write the board file first, then add it`);
+    throw error;
+  }
+  const viewport = p.viewport ?? "desktop";
+  const at = placeBoard(index, p.variant_of);
+  const entry: BoardEntry = {
+    id: p.board, file: p.file, title: p.title,
+    x: p.x ?? at.x, y: p.y ?? at.y, w: p.w ?? VIEWPORT_WIDTHS[viewport], h: p.h ?? BOARD_HEIGHTS[viewport],
+    ...(p.section !== undefined ? { section: p.section } : {}),
+    ...(p.viewport !== undefined ? { viewport: p.viewport } : {}),
+    status: "draft",
+    ...(p.variant_of !== undefined ? { variantOf: p.variant_of } : {}),
+  };
+  const written = writeProjectIndex(ctx, p.id, p.expect_rev, validIndex({ ...index, boards: [...index.boards, entry] }), root, { base: access.view === BASE_VIEW });
+  if (p.status !== "ready") return settled(ctx, access, p.id);
+  try {
+    return await setBoard(ctx, { id: p.id, board: p.board, expect_rev: written.rev, status: "ready" }, deps);
+  } catch (error) {
+    if (error instanceof CoreError) throw new CoreError(error.code, `board ${p.board} was added as a draft, but it cannot be ready yet: ${error.message}`, error.hint, error.data);
+    throw error;
+  }
+}
 
 /** A comparison picture's PNG as base64, for a client that shows it from memory (the desktop page cannot load the service's address); null when missing or too large. */
 /** The most picture bytes one canvas.board.get answers with (before base64): one picture, or both while they fit together. */
@@ -804,45 +908,12 @@ export const canvasOps: Record<string, OpDef> = {
   "canvas.board.set": op({
     description: "Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant and records the person's approval of the board's current content; any other status clears it. Status ready or approved is refused with conflict while a check plugin's blocking finding is open for the board's content; the person can pass override_findings (agent callers get not_allowed), which is kept for that content only. The board is checked first when it was not checked since it last changed.",
     params: boardSet,
-    handler: async (ctx, p, deps) => {
-      const access = requireProjectFiles(ctx, p.id);
-      const { project, root } = access;
-      assertCanvasCall(ctx, "canvas.board.set", p, deps);
-      const gated = p.status === "ready" || p.status === "approved";
-      if (p.override_findings !== undefined && !gated) throw new CoreError("invalid_input", "override_findings applies when the status is set to ready or approved");
-      const index = currentIndex(ctx, project, root, p.expect_rev);
-      const entry = { ...findEntry(index, p.board) };
-      // The content the person approves, and the content the findings are checked against, read before the index is written.
-      let contentHash: string | null = null;
-      if (gated) {
-        let read: ReturnType<typeof readBoardFile> | null = null;
-        try { read = readBoardFile(root, entry.file); } catch { if (p.status === "approved") throw new CoreError("invalid_input", `${entry.file} cannot be read, so it cannot be approved`); }
-        if (read && "tooLarge" in read && p.status === "approved") throw new CoreError("too_large", `${entry.file} is larger than ${BOARD_FILE_LIMIT} bytes and cannot be approved`);
-        if (read && "hash" in read) contentHash = read.hash;
-      }
-      // Nothing to wait for unless a check plugin applies to this project.
-      const gate = contentHash === null ? null : await gateBoard(ctx, p.id, p.board, access.view, contentHash, { run: deps.inService === true });
-      if (gate && gate.blocks.length && !gate.overridden && p.override_findings !== true) {
-        throw new CoreError("conflict", gateRefusal(p.board, p.status, gate.blocks), refusalHint(ctx, deps, p.id, p.board, gate.blocks.length, gate.unrendered), { reason: FINDINGS_BLOCK });
-      }
-      if (p.title !== undefined) entry.title = p.title;
-      if (p.x !== undefined) entry.x = p.x;
-      if (p.y !== undefined) entry.y = p.y;
-      if (p.w !== undefined) entry.w = p.w;
-      if (p.h !== undefined) entry.h = p.h;
-      if (p.status !== undefined) entry.status = p.status;
-      if (p.section !== undefined) { if (p.section === null) delete entry.section; else entry.section = p.section; }
-      if (p.viewport !== undefined) { if (p.viewport === null) delete entry.viewport; else entry.viewport = p.viewport; }
-      if (p.variant_of !== undefined) { if (p.variant_of === null) delete entry.variantOf; else entry.variantOf = p.variant_of; }
-      const next = validIndex({ ...index, boards: index.boards.map(b => (b.id === p.board ? entry : b)) });
-      writeProjectIndex(ctx, p.id, p.expect_rev, next, root, { base: access.view === BASE_VIEW });
-      if (gate && gate.blocks.length && p.override_findings === true && gate.key !== null) { recordOverride(ctx, p.id, access.view, p.board, gate.key); await announceBoardFindings(ctx, p.id, access.view, p.board); }
-      if (access.view === BASE_VIEW) {
-        if (p.status === "approved" && contentHash !== null) recordApproval(ctx, p.id, p.board, contentHash);
-        else if (p.status !== undefined) clearApproval(ctx, p.id, p.board);
-      }
-      return settled(ctx, access, p.id);
-    },
+    handler: (ctx, p, deps) => setBoard(ctx, p, deps),
+  }),
+  "canvas.board.add": op({
+    description: "Add a board to the index for an HTML file already in the project folder (file is relative to it). Takes expect_rev; a stale revision returns conflict, and a board id already in the index returns conflict. title is required; status is draft (the default) or ready; viewport, section and variant_of are optional. Without x, y, w and h the board is sized for its viewport (desktop when none) and placed to the right of the board it is a variant of, else on a new row below the others. Status ready is set after the board is added, as canvas.board.set does: while a check plugin's blocking finding is open it returns conflict and the board stays a draft. Returns the project state.",
+    params: boardAdd,
+    handler: (ctx, p, deps) => addBoard(ctx, p, deps),
   }),
   "canvas.board.remove": op({
     description: "Remove a board from the index; its file stays. Boards that were variants of it lose variant_of. Takes expect_rev.",

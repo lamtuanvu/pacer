@@ -1387,6 +1387,83 @@
       "additionalProperties": false
     }
   },
+  "canvas.board.add": {
+    "description": "Add a board to the index for an HTML file already in the project folder (file is relative to it). Takes expect_rev; a stale revision returns conflict, and a board id already in the index returns conflict. title is required; status is draft (the default) or ready; viewport, section and variant_of are optional. Without x, y, w and h the board is sized for its viewport (desktop when none) and placed to the right of the board it is a variant of, else on a new row below the others. Status ready is set after the board is added, as canvas.board.set does: while a check plugin's blocking finding is open it returns conflict and the board stays a draft. Returns the project state.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "expect_rev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "ready"
+          ]
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "h": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "section": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "viewport": {
+          "type": "string",
+          "enum": [
+            "phone",
+            "tablet",
+            "desktop"
+          ]
+        },
+        "variant_of": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        }
+      },
+      "required": [
+        "id",
+        "board",
+        "expect_rev",
+        "file",
+        "title"
+      ],
+      "additionalProperties": false
+    }
+  },
   "canvas.board.get": {
     "description": "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one. When a built screen was compared with the board, with `pictures`, also the pictures' PNG bytes in base64 (`compared.pictures`), for a client that cannot load them from the picture route: pictures set to built or board sends that one; `true` sends both while together they fit in 8 MB, and names one left out in `compared.pictures.next` to ask for alone; a picture that is missing or over 8 MB is null; also `attempt` (the last verify that failed before a result: address, reason code, time, and the limit when time ran out) and `compared`: the latest result (its differences, each with the selector, property, expected and actual), whether the board changed since, and the ids of the two pictures (served at /v3/canvas/<project>/shots/<id>).",
     "params": {

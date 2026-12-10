@@ -15,7 +15,7 @@ Do not rely on `--help` for the canvas commands. The lines below spell out every
 - Open an existing project folder: `pacer canvas open <folder>`, MCP `canvas_project_open`.
 - Start a new one in a folder with no `canvas.json`: `pacer canvas create <folder> --name <name>`, MCP `canvas_project_create`.
 - A project is checked only when its `canvas.json` names the design kind. After `canvas create`, open `canvas.json` and add `"kind": "design"` next to `"name"`; keep every other field. (`system-init`, step 2, adds it when it is missing, so a project that went through it already has it.) Without the kind the canvas says "Checks don't apply to this project" and nothing is checked, so do not skip this.
-- The result carries the project id (`cnv_...`). Read the state again whenever you need it: `pacer canvas show <id>`, MCP `canvas_get`. Its `rev` is the `expect_rev` the MCP `canvas_board_set` takes.
+- The result carries the project id (`cnv_...`). Read the state again whenever you need it: `pacer canvas show <id>`, MCP `canvas_get`. Its `rev` is the `expect_rev` the MCP `canvas_board_set` and `canvas_board_add` take.
 - Attach, so the person's comments reach you: `pacer canvas attach <id>`, MCP `canvas_attach`. It prints a lease. Keep the lease to yourself and pass it to every wait, reply and comment listing. A lease lapses after 60 seconds without renewal. When your work between waits runs longer, renew it: `pacer canvas attach <id> --lease <lease>`, MCP `canvas_attach` with `lease`.
 
 ## 2. Read the design system, or create one first
@@ -26,7 +26,9 @@ Do not rely on `--help` for the canvas commands. The lines below spell out every
 
 ## 3. Explore two or three variants
 
-For an open design question, draw two or three variants as separate boards rather than one. Mark each as a variant of the first with `--variant-of`: `pacer canvas board set <id> <board> --variant-of <first-board>`, MCP `canvas_board_set` with `variant_of`. Give each a title the person can tell apart: `pacer canvas board set <id> <board> --title <title>`, MCP `canvas_board_set` with `title`. When the request is narrow ("fix the spacing on this card"), one board is right.
+Add every board with a command, never by editing the `boards` list in `canvas.json`: write the board's HTML file in the project folder, then `pacer canvas board add <id> <board> <file> --title <title>`, MCP `canvas_board_add` with `file` and `title`. It sizes and places the board for you and starts it as a draft. Change a board later with `board set`.
+
+For an open design question, draw two or three variants as separate boards rather than one. Add each with `--variant-of <first-board>` (MCP `canvas_board_add` with `variant_of`), or mark an existing board with `pacer canvas board set <id> <board> --variant-of <first-board>`, MCP `canvas_board_set` with `variant_of`. Give each a title the person can tell apart; change one with `pacer canvas board set <id> <board> --title <title>`, MCP `canvas_board_set` with `title`. When the request is narrow ("fix the spacing on this card"), one board is right.
 
 ## 4. Board rules
 
@@ -35,7 +37,7 @@ For an open design question, draw two or three variants as separate boards rathe
 - Colours, type, spacing, radii and shadows come from the tokens, through `system/tokens.css` (`<link rel="stylesheet" href="system/tokens.css">`). Do not write raw values the system has a token for.
 - Build with the components in `system/components/`: copy their markup and link their stylesheets rather than restyling the same thing.
 - Design the empty, loading and error states too, as extra boards or variants, when the screen has them.
-- Set a viewport when the screen is for one size: `pacer canvas board set <id> <board> --viewport phone`, MCP `canvas_board_set` with `viewport` (phone, tablet or desktop).
+- Set a viewport when the screen is for one size: `--viewport phone` when you add the board, or `pacer canvas board set <id> <board> --viewport phone`, MCP `canvas_board_set` with `viewport` (phone, tablet or desktop).
 
 ## 5. Check your own work
 

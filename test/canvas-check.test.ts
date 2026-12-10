@@ -126,6 +126,17 @@ test("the findings gate says so in data.reason; a stale revision does not", asyn
   expect((stale as { data?: unknown }).data).toBeUndefined();
 }, 60_000);
 
+test("board add with ready keeps the board a draft while a blocking finding is open, and says so", async () => {
+  const { ctx, id, root } = await setup({ a: "<p>ok</p>" });
+  writeFileSync(join(root, "bad.html"), "FAIL");
+  const rev = (await get(ctx, id)).project.rev;
+  const gate = await callOp(ctx, "canvas.board.add", { id, board: "bad", file: "bad.html", title: "Bad", status: "ready", expect_rev: rev }, { inService: true }).catch(e => e);
+  expect(gate).toMatchObject({ code: "conflict", data: { reason: "findings_block" } });
+  expect((gate as Error).message).toContain("board bad was added as a draft");
+  const index = readIndexFile(root);
+  expect(index.ok && index.index.boards.find(b => b.id === "bad")).toMatchObject({ status: "draft" });
+}, 60_000);
+
 test("ready and approved wait for blocking findings: the count is named, an agent cannot override", async () => {
   const { ctx, id, root } = await setup({ a: "FAIL" });
   await check(ctx, id, "a");
