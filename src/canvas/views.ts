@@ -7,12 +7,18 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { listTasksWhere, taskStoreVersion } from "../tasks/store";
 import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
-import { addCheckout, baseEverSeen, canvasDatabase, listCheckouts, listViews, removeCheckout, setProjectRoot, type ProjectRow, type ViewRow } from "./store";
+import { runWorktreePath } from "../supervisor/worktree";
+import { getRun, workflowSchemaPresent } from "../workflow/store";
+import { addCheckout, baseEverSeen, canvasDatabase, listCheckouts, listViews, removeCheckout, runsOfProject, setProjectRoot, type ProjectRow, type ViewRow } from "./store";
 
 export const BASE_VIEW = "base";
 export const taskView = (taskId: string): string => `task:${taskId}`;
 /** A plain extra view: the project's folder in another checkout no task owns, named after that checkout. */
 export const checkoutView = (name: string): string => `checkout:${name}`;
+/** A live run's own worktree (its run branch), where the work the person accepted is merged: a plain extra view named after the run. */
+export const runView = (runId: string): string => checkoutView(`run-${runId}`);
+/** The run a run view shows, or null for any other view. */
+export const runOfView = (view: string): string | null => /^checkout:run-(run_[a-z2-7]{10})$/.exec(view)?.[1] ?? null;
 /** Every view name: `base`, `task:<task id>` or `checkout:<name>`. */
 export const VIEW_PATTERN = /^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$/;
 
@@ -250,6 +256,13 @@ export function discoverViews(ctx: Ctx, project: ProjectRow): ViewRow[] {
     seen.add(t.id);
     views.push({ projectId: project.id, view, root, taskId: t.id, state });
   }
+  // A live run of the project merges the work the person accepts (a chosen variant, an accepted revision) into its run branch, whose
+  // worktree no task owns. While the run goes on that copy is a view, so the chosen boards stay on the canvas between its steps.
+  for (const { runId, worktree } of liveRunWorktrees(ctx, project)) {
+    const root = join(worktree, project.relPath);
+    if (gitCommonDir(worktree) !== common || !isDirectory(root)) continue;
+    views.push({ projectId: project.id, view: runView(runId), root, taskId: null, state: "ok" });
+  }
   // Folders opened from other checkouts that no task owns: shown while they exist.
   const taken = new Set(views.map(v => realOr(v.root)));
   for (const c of listCheckouts(ctx, project.id)) {
@@ -258,6 +271,21 @@ export function discoverViews(ctx: Ctx, project: ProjectRow): ViewRow[] {
     views.push({ projectId: project.id, view: checkoutView(c.name), root: c.root, taskId: null, state: "ok" });
   }
   return views.sort((a, b) => (a.view === BASE_VIEW ? -1 : b.view === BASE_VIEW ? 1 : a.view.localeCompare(b.view)));
+}
+
+/** The worktrees of the project's live runs (canvas.kind.start links a run to its project) that exist on disk. */
+function liveRunWorktrees(ctx: Ctx, project: ProjectRow): { runId: string; worktree: string }[] {
+  if (!workflowSchemaPresent(ctx)) return [];
+  const out: { runId: string; worktree: string }[] = [];
+  for (const runId of runsOfProject(ctx, project.id)) {
+    const run = getRun(ctx, runId);
+    if (!run || !["running", "waiting"].includes(run.status)) continue;
+    const runTop = gitToplevel(realOr(run.repo));
+    const tops = [...new Set([project.repo, runTop].filter((t): t is string => !!t))];
+    const worktree = tops.map(top => runWorktreePath(ctx, top, runId)).find(isDirectory);
+    if (worktree) out.push({ runId, worktree });
+  }
+  return out;
 }
 
 /** Executor names by task id, for the task views of one discovery. */

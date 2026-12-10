@@ -15,6 +15,9 @@ export function taskWorktreePath(ctx: Ctx, top: string, taskId: string): string 
   return join(taskWorktreesDir(ctx), tag, taskId);
 }
 
+/** A workflow run's own worktree (its run branch checked out), where accepted step work is merged: <pacerHome>/worktrees/<repo tag>/run-<run id>. */
+export const runWorktreePath = (ctx: Ctx, top: string, runId: string): string => taskWorktreePath(ctx, top, `run-${runId}`);
+
 const firstLine = (s: string) => s.trim().split("\n")[0] ?? "";
 
 export async function createTaskWorktree(ctx: Ctx, info: RepoInfo, taskId: string, base: string): Promise<TaskWorktree | { error: string }> {

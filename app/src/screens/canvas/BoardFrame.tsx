@@ -45,16 +45,20 @@ export const authorLabel = (author: string | undefined): string => !author || au
 export const taskOf = (view: string): string | null => view.startsWith("task:") ? view.slice(5) : null;
 /** The checkout a plain extra view comes from (`checkout:<name>`), or null. */
 export const checkoutOf = (view: string): string | null => view.startsWith("checkout:") ? view.slice(9) : null;
+/** The run whose own worktree a view is (`checkout:run-<run id>`, the work the person accepted), or null. */
+export const runViewOf = (view: string): string | null => /^checkout:run-(run_[a-z2-7]{10})$/.exec(view)?.[1] ?? null;
+/** "the run run_…" for a run's own view, "checkout <name>" for another checkout, else null. */
+const checkoutWords = (view: string): string | null => runViewOf(view) ? `the run ${runViewOf(view)}` : checkoutOf(view) ? `checkout ${checkoutOf(view)}` : null;
 /** Where an incoming board comes from, in words: the agent and task, or the other checkout. */
 export function originWords(board: Pick<BoardState, "view" | "author">): string {
-  const task = taskOf(board.view), checkout = checkoutOf(board.view);
-  return task ? `${authorLabel(board.author)} · task ${task}` : checkout ? `checkout ${checkout}` : authorLabel(board.author);
+  const task = taskOf(board.view), checkout = checkoutWords(board.view);
+  return task ? `${authorLabel(board.author)} · task ${task}` : checkout ?? authorLabel(board.author);
 }
 
 /** The board's accessible name: title, origin, status and problem in words (selection is the control's pressed state). */
 export function boardLabel(board: BoardState, baseTitle?: string, finding?: HeaderCount | null, build?: HeaderCount | null): string {
   const parts = [board.title || board.id];
-  if (board.incoming) parts.push(`incoming from ${checkoutOf(board.view) ? `checkout ${checkoutOf(board.view)}` : authorLabel(board.author)}`);
+  if (board.incoming) parts.push(`incoming from ${checkoutWords(board.view) ?? authorLabel(board.author)}`);
   parts.push(STATUS_WORDS[board.status]?.label ?? board.status);
   if (board.status_note) parts.push(board.status_note);
   if (board.variantOf && baseTitle) parts.push(`variant of ${baseTitle}`);

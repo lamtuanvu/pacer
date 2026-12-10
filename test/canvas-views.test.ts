@@ -144,3 +144,50 @@ test("a task view whose canvas.json breaks says so and keeps its own last good e
   expect(state.boards.filter(b => b.view === view).map(b => b.id).sort()).toEqual(["a", "c"]);
   expect(state.views.find(v => v.view === "base")!.indexError).toBeNull();
 });
+
+test("a live run's own worktree is a view, so the boards the person accepted stay on the canvas between steps", async () => {
+  const { insertRun, getRun, updateRun } = await import("../src/workflow/store");
+  const { linkRunProject } = await import("../src/canvas/store");
+  const { runWorktreePath } = await import("../src/supervisor/worktree");
+  const { runView, runOfView } = await import("../src/canvas/views");
+  const ctx = fakeCtx();
+  const base = tmpDir();
+  const repo = join(base, "repo");
+  mkdirSync(join(repo, "src"), { recursive: true });
+  writeFileSync(join(repo, "src", "x.ts"), "x");
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", "init");
+  // The design run's project has no folder in the main checkout yet: its boards live on the run branch.
+  const project = openProject(ctx, { root: join(repo, REL), repo, relPath: REL, name: "App" });
+  const run = insertRun(ctx, { workflow: "pacer-design/design", version: 1, repo, brief: "B", title: "Design" });
+  linkRunProject(ctx, project.id, run.id);
+  const runWt = runWorktreePath(ctx, repo, run.id);
+  mkdirSync(join(runWt, ".."), { recursive: true });
+  git(repo, "worktree", "add", "-q", "-b", `pacer/run-${run.id}`, runWt);
+  mkdirSync(join(runWt, REL), { recursive: true });
+  writeFileSync(join(runWt, REL, "canvas.json"), index([entry("a")]));
+  writeFileSync(join(runWt, REL, "a.html"), "<p>variant a, chosen</p>");
+
+  const view = runView(run.id);
+  expect(runOfView(view)).toBe(run.id);
+  expect(discoverViews(ctx, project).map(v => v.view)).toEqual(["base", view]);
+  let { state } = scanProject(ctx, project.id);
+  expect(state.boards.map(b => `${b.view}/${b.id}`)).toEqual([`${view}/a`]);
+  expect(state.boards[0]).toMatchObject({ incoming: true, author: "run" });
+
+  // The next step's worktree starts from the run branch: its identical copy is the one shown, so comments reach that agent.
+  const stepWt = join(base, "step");
+  git(runWt, "add", ".");
+  git(runWt, "commit", "-q", "-m", "chosen");
+  git(repo, "worktree", "add", "-q", "-b", "step", stepWt, `pacer/run-${run.id}`);
+  const created = createTask(ctx, { brief: { goal: "critique", repo }, kind: null, requestedExecutor: null, timeoutS: 600 });
+  const task = updateTask(ctx, created.id, t => { t.state = "running"; t.executor = "codex"; t.worktree = stepWt; });
+  ({ state } = scanProject(ctx, project.id));
+  expect(state.boards.map(b => `${b.view}/${b.id}`)).toEqual([`task:${task.id}/a`]);
+
+  // Once the run has ended, its worktree is no view.
+  updateTask(ctx, task.id, t => { t.state = "done"; t.review = { accepted: true, kind: null, note: null, at: ctx.now }; t.resolved = "reviewed"; });
+  updateRun(ctx, run.id, getRun(ctx, run.id)!.rev, { status: "done" });
+  expect(discoverViews(ctx, project).map(v => v.view)).toEqual(["base"]);
+});
