@@ -577,3 +577,91 @@ test("desktop: New design is a centred dialog, not a full-height sheet", async (
   await fire(button(root, /^New design$/), "click");
   expect(cls(must(all(root).find(n => n.tagName === "dialog"), "dialog"))).not.toContain("pc-dialog--fill");
 });
+
+test("phone: the View button is a disclosure: aria-expanded and aria-controls, no aria-haspopup", async () => {
+  const { root } = await open({}, { narrow: true });
+  const view = button(root, /^View$/);
+  expect(attr(view, "aria-haspopup")).toBeNull();
+  expect(attr(view, "aria-controls")).toBeNull();
+  await fire(view, "click");
+  expect(attr(button(root, /^View$/), "aria-controls")).toBe("cv-view-menu");
+  expect(attr(button(root, /^View$/), "aria-expanded")).toBe("true");
+});
+
+test("phone: the View menu closes on a press outside it and when focus Tabs out, but not while focus moves inside it", async () => {
+  dom = null;
+  const heard: Record<string, ((e: unknown) => void)[]> = {};
+  const listen = (type: string, fn: (e: unknown) => void) => { (heard[type] ??= []).push(fn); };
+  const { root } = await (async () => { const o = await open({}, { narrow: true }); return o; })();
+  (dom!.doc as unknown as Record<string, unknown>).addEventListener = listen;
+  const menuOpen = () => all(root).some(n => attr(n, "id") === "cv-view-menu");
+  const wrapper = () => must(all(root).find(n => cls(n).includes("cv-viewmenu") && !cls(n).includes("__")), "wrapper");
+  // The test DOM has no layout or containment: give the wrapper `contains` over its own subtree.
+  const wrap = wrapper() as unknown as { contains: (n: unknown) => boolean };
+  wrap.contains = n => n === wrap || all(wrap).includes(n as Node);
+  // Focus moving to a control inside the menu keeps it open.
+  await fire(button(root, /^View$/), "click");
+  expect(menuOpen()).toBe(true);
+  const inside = must(all(root).find(n => attr(n, "id") === "cv-view-menu"), "menu");
+  await fire(wrapper(), "focusout", { relatedTarget: inside });
+  expect(menuOpen()).toBe(true);
+  // Focus Tabs to a known element outside: it closes (and does not steal focus back).
+  await fire(wrapper(), "focusout", { relatedTarget: button(root, /^New design$/) });
+  expect(menuOpen()).toBe(false);
+  // A pointer press outside closes it; one inside does not. (The listener is on the document, in the capture phase.)
+  await fire(button(root, /^View$/), "click");
+  expect(menuOpen()).toBe(true);
+  const press = (target: unknown) => act(async () => { for (const fn of heard["pointerdown"] ?? []) fn({ type: "pointerdown", target }); await tick(); });
+  await press(must(all(root).find(n => attr(n, "id") === "cv-view-menu"), "reopened menu"));
+  expect(menuOpen()).toBe(true);
+  await press(button(root, /^New design$/));
+  expect(menuOpen()).toBe(false);
+});
+
+test("phone: the New design sheet is modal and traps Tab: from the last control it wraps to the first, backwards the other way", async () => {
+  const { root } = await open({}, { narrow: true });
+  await fire(button(root, /^New design$/), "click");
+  const dialog = must(all(root).find(n => n.tagName === "dialog"), "dialog");
+  expect(attr(dialog, "aria-modal")).toBe("true");
+  const controls = all(dialog).filter(n => ["button", "textarea", "input"].includes(n.tagName) && attr(n, "disabled") === null && attr(n, "tabindex") !== "-1");
+  const first = controls[0]!, last = controls.at(-1)!;
+  const focused: string[] = [];
+  // What a browser gives the focus cycle: the focusable controls, whether they are shown, and the active element.
+  for (const c of controls) Object.assign(c, { matches: () => false, closest: () => null, getClientRects: () => [1] });
+  Object.assign(dialog, { querySelectorAll: () => controls, ownerDocument: dom!.doc });
+  for (const c of controls) (c as unknown as { focus: () => void }).focus = () => { focused.push(c === first ? "first" : c === last ? "last" : "middle"); (dom!.doc as unknown as { activeElement: unknown }).activeElement = c; };
+  (dom!.doc as unknown as { activeElement: unknown }).activeElement = last;
+  const forward = await fire(dialog, "keydown", { key: "Tab", shiftKey: false });
+  expect(forward.defaultPrevented).toBe(true);
+  expect(focused.at(-1)).toBe("first");
+  (dom!.doc as unknown as { activeElement: unknown }).activeElement = first;
+  await fire(dialog, "keydown", { key: "Tab", shiftKey: true });
+  expect(focused.at(-1)).toBe("last");
+});
+
+test("phone: tab order through the New design sheet is the form, then the footer (Cancel, then Start)", async () => {
+  const { root } = await open({}, { narrow: true });
+  await fire(button(root, /^New design$/), "click");
+  const dialog = must(all(root).find(n => n.tagName === "dialog"), "dialog");
+  const order = all(dialog).filter(n => ["button", "textarea", "input"].includes(n.tagName) && attr(n, "tabindex") !== "-1").map(n => cls(n).includes("pc-btn--primary") ? "start" : n.tagName === "textarea" ? "brief" : /^Cancel$/.test(text(n).trim()) ? "cancel" : attr(n, "aria-label") === "Close" ? "close" : "other");
+  expect(order[0]).toBe("close");
+  expect(order.indexOf("brief")).toBeLessThan(order.indexOf("cancel"));
+  expect(order.indexOf("cancel")).toBe(order.indexOf("start") - 1);
+  expect(order.at(-1)).toBe("start");
+});
+
+// The phone layout's sizes are CSS: asserted from the source, since the test DOM has no layout.
+test("phone CSS: board headers and their title buttons are 44 px, the panel reserves 72 px, a fit leaves room for the header", async () => {
+  const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
+  const tokens = require("node:fs").readFileSync("app/src/ds/tokens.css", "utf8") as string;
+  expect(tokens).toMatch(/--size-44:\s*44px/);
+  expect(tokens).toMatch(/--size-72:\s*72px/);
+  const phone = css.slice(css.indexOf("Canvas on a phone (board CanvasPhone)"));
+  const block = phone.slice(phone.indexOf("@media (width <= 767px)"));
+  expect(block).toMatch(/\.cv-board__head \{[^}]*height: var\(--size-44\)/);
+  expect(block).toMatch(/\.cv-board \.cv-board__head > button\.pc-btn \{[^}]*min-height: var\(--size-44\)[^}]*min-width: var\(--size-44\)/);
+  expect(block).toMatch(/\.cv-inline-panel \{[^}]*padding-bottom: var\(--size-72\)/);
+  const { LABEL_ROOM, LABEL_ROOM_PHONE } = await import("../app/src/screens/canvas/canvas-layout");
+  expect(LABEL_ROOM_PHONE).toBeGreaterThanOrEqual(44);
+  expect(LABEL_ROOM_PHONE).toBeGreaterThan(LABEL_ROOM);
+});

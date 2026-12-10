@@ -447,6 +447,36 @@ test("phone: Escape closes the Build sheet and returns to the Boards tab", async
   expect(attr(tab(root, /^Build/), "aria-selected")).toBe("false");
 });
 
+test("phone: Escape on a picked difference unpicks it and does not close the Build sheet", async () => {
+  const { root } = await open(compared(), { narrow: true, compared: COMPARED() });
+  await build(root);
+  const row = () => must(all(root).find(n => n.tagName === "button" && /button\.btn-primary/.test(attr(n, "aria-label") ?? "") ), "difference row");
+  await fire(row(), "click");
+  expect(attr(row(), "aria-pressed")).toBe("true");
+  // Escape on the row: it handles the key (preventDefault), so the sheet's own Escape handler, which skips a handled key, stays out.
+  const ev = await fire(row(), "keydown", { key: "Escape" });
+  expect(ev.defaultPrevented).toBe(true);
+  expect(attr(row(), "aria-pressed")).toBe("false");
+  expect(sheet(root)).toBeDefined();
+  // A key the row did not handle closes the sheet; one it handled does not.
+  await fire(must(sheet(root), "sheet"), "keydown", { key: "Escape", defaultPrevented: true });
+  expect(sheet(root)).toBeDefined();
+  await fire(must(sheet(root), "sheet"), "keydown", { key: "Escape" });
+  expect(sheet(root)).toBeUndefined();
+});
+
+test("phone: tab order through the Build sheet is the close button, the result, then the footer (Copy verify command)", async () => {
+  const { root } = await open(compared(), { narrow: true, compared: COMPARED() });
+  await build(root);
+  const stops = all(must(sheet(root), "sheet")).filter(n => n.tagName === "button" && attr(n, "tabindex") !== "-1").map(n => (attr(n, "aria-label") ?? text(n)).trim());
+  expect(stops[0]).toBe("Close Build");
+  expect(stops.at(-1)).toBe("Copy verify command");
+  // The differences (the result) come between the close button and the footer.
+  const diff = stops.findIndex(x => /button\.btn-primary/.test(x));
+  expect(diff).toBeGreaterThan(0);
+  expect(diff).toBeLessThan(stops.length - 1);
+});
+
 test("phone: Build this again sits in the sheet footer for an approved board with an outdated handoff", async () => {
   const { root } = await open(project(approved({ handoff: { ...HANDOFF, stale: true } })), { narrow: true });
   await build(root);
