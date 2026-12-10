@@ -146,10 +146,10 @@ Linux desktop builds remain unsigned manual workflow artifacts.
 
 | Feed | Read by |
 | --- | --- |
-| `stable.json`, `nightly.json` | The previous updater, in versions up to 0.22.x. Frozen on the last 0.23.x release. |
+| `stable.json`, `nightly.json` | The previous updater, in versions up to 0.22.x. Frozen on 0.24.0. |
 | `stable-2.json`, `nightly-2.json` | The app's own updater ([ADR 0034](decisions/0034-desktop-updates-never-blocked.md), [desktop updates](desktop-updates.md)). Every release advances them. |
 
-The 0.23.x releases were the bridge: they had the app's own updater and still
+The 0.23.x and 0.24.0 releases were the bridge: they had the app's own updater and still
 carried the previous updater's code, so that older versions could install them,
 and they wrote both generations. Later releases no longer have that code
 ([ADR 0036](decisions/0036-service-ownership-without-helper.md)), and publication

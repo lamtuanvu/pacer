@@ -133,9 +133,9 @@ update or to start the service. To recover:
 4. Open the app. It removes the old updater's leftover files and background jobs
    and registers the service again.
 
-Releases after the 0.23.x bridge line no longer carry the previous updater. An old
+Releases after 0.24.0 no longer carry the previous updater. An old
 version's updater reads the first-generation feeds (`stable.json`, `nightly.json`),
-which stay on the last 0.23.x release, so it installs that release, and that
+which stay on 0.24.0, so it installs that release, and that
 release then updates itself from `stable-2.json` or `nightly-2.json`
 ([distribution](distribution.md#signed-macos-desktop-updates)).
 
