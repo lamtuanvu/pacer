@@ -106,3 +106,16 @@ fn a_retry_holds_every_ancestor_clean_lock_while_it_runs() {
     // Released afterwards.
     assert!(pacer_cleanup::with_clean_locks(&fx.ctx, &ids, || ()).is_ok());
 }
+
+#[test]
+fn a_cyclic_retry_chain_ends_the_lock_walk() {
+    let fx = Fx::new();
+    let (a, b, c) = (id(1), id(2), id(3));
+    let (wa, wb, wc) = (fx.worktree(&a), fx.worktree(&b), fx.worktree(&c));
+    // a -> b -> c -> a, and c -> b would also loop.
+    fx.task(&a, &wa, json!({"retryOf": b}));
+    fx.task(&b, &wb, json!({"retryOf": c}));
+    fx.task(&c, &wc, json!({"retryOf": a}));
+    let ids = pacer_cleanup::retry_lock_ids(&fx.ctx, &a);
+    assert_eq!(ids, vec![a, b, c]);
+}

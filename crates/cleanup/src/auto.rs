@@ -97,11 +97,13 @@ pub fn auto_clean_task(ctx: &Ctx, task_id: &str) {
 pub fn retry_lock_ids(ctx: &Ctx, task_id: &str) -> Vec<String> {
     let mut ids = std::collections::BTreeSet::from([task_id.to_owned()]);
     if let Ok(mut store) = TaskStore::open(&ctx.pacer_home) {
+        let mut seen = std::collections::HashSet::new();
         let mut next = store.read(task_id).ok().flatten();
         while let Some(task) = next {
-            if !ids.insert(id(&task).to_owned()) && id(&task) != task_id {
+            if !seen.insert(id(&task).to_owned()) {
                 break;
             }
+            ids.insert(id(&task).to_owned());
             next = task
                 .get("retryOf")
                 .and_then(Value::as_str)

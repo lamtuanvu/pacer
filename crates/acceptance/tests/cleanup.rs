@@ -138,9 +138,7 @@ fn w1_and_k1_dismiss_removes_a_clean_worktree_and_keeps_a_dirty_one() {
 
 #[test]
 fn the_service_sweeps_and_archives_k1_k2_p7() {
-    let mut sb = sandbox("  auto_clean: true\n");
-    // Reads of other ops go through the plugin registry, which notes a core link it cannot make.
-    sb.allow_core_reach("plugin core link");
+    let sb = sandbox("  auto_clean: true\n");
     let review = json!({"review": {"at": now() - 60.0}, "resolved": "reviewed"});
     let clean = seed(&sb, 1, review.clone());
     let dirty = seed(&sb, 2, review);
