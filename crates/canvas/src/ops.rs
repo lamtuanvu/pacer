@@ -233,11 +233,24 @@ fn handle(ctx: &Ctx, op: &str, p: Value) -> Result<Value, CoreError> {
                     && !matches!(p["status"].as_str(), Some("ready" | "approved"))
                 {
                     return Err(invalid(
-                        "override_findings applies when status is ready or approved",
+                        "override_findings applies when the status is set to ready or approved",
                     ));
                 }
                 let approved = if p["status"] == "approved" {
-                    Some(files::hash(&files::read(&root, &file, files::BOARD_LIMIT)?))
+                    let bytes = files::read(&root, &file, files::BOARD_LIMIT).map_err(|error| {
+                        if error.code == Code::TooLarge {
+                            err(
+                                Code::TooLarge,
+                                format!(
+                                    "{file} is larger than {} bytes and cannot be approved",
+                                    files::BOARD_LIMIT
+                                ),
+                            )
+                        } else {
+                            invalid(format!("{file} cannot be read, so it cannot be approved"))
+                        }
+                    })?;
+                    Some(files::hash(&bytes))
                 } else {
                     None
                 };

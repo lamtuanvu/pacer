@@ -87,6 +87,12 @@ mod tests {
     use serde_json::json;
 
     struct HoldA;
+    struct HoldB;
+    impl RepoHolds for HoldB {
+        fn hold(&self, _: &Ctx, key: &str) -> Option<String> {
+            (key == "github.com/b/held").then(|| "second workflow holds this repository".to_owned())
+        }
+    }
     impl RepoHolds for HoldA {
         fn hold(&self, _: &Ctx, key: &str) -> Option<String> {
             (key == "github.com/a/held").then(|| "a workflow holds this repository".to_owned())
@@ -96,6 +102,7 @@ mod tests {
     #[tokio::test]
     async fn a_held_repository_is_a_conflict_and_the_registry_is_untouched() {
         set_repo_holds(Box::new(HoldA));
+        set_repo_holds(Box::new(HoldB));
         let dir = tempfile::tempdir().unwrap();
         let ctx = Ctx::with(
             dir.path().into(),
@@ -108,6 +115,12 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code, Code::Conflict);
         assert_eq!(error.message, "a workflow holds this repository");
+        assert!(!dir.path().join("state").exists());
+        let second = repo_remove(&ctx, json!({"key": "github.com/b/held"}))
+            .await
+            .unwrap_err();
+        assert_eq!(second.code, Code::Conflict);
+        assert_eq!(second.message, "second workflow holds this repository");
         assert!(!dir.path().join("state").exists());
         let free = repo_remove(&ctx, json!({"key": "github.com/a/free"}))
             .await

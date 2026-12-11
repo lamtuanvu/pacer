@@ -659,3 +659,433 @@ async fn export_rechecks_new_target_and_refuses_dangling_listed_board() {
     );
     assert!(!out.exists());
 }
+
+#[test]
+fn export_file_cap_counts_index_without_assets_directory() {
+    let f = Fixture::new();
+    let mut boards = Vec::new();
+    for n in 0..9_999 {
+        let file = format!("b{n}.html");
+        fs::write(f.root.join(&file), "board").unwrap();
+        let mut board = entry("draft");
+        board["id"] = json!(format!("b{n}"));
+        board["file"] = json!(file);
+        boards.push(board);
+    }
+    assert!(!f.root.join("system").exists());
+    files::write_index(&f.root, &json!({"v":1,"name":"Cap","boards":boards})).unwrap();
+    let out = f._dir.path().join("allowed");
+    let result = files::export(&f.ctx, "cap", &f.root, &out, None).unwrap();
+    assert_eq!(result["files"], 10_001); // comments.json is written after the capped sources.
+    let mut board = entry("draft");
+    board["id"] = json!("last");
+    board["file"] = json!("last.html");
+    fs::write(f.root.join("last.html"), "last").unwrap();
+    boards.push(board);
+    files::write_index(&f.root, &json!({"v":1,"name":"Cap","boards":boards})).unwrap();
+    let out = f._dir.path().join("refused");
+    let error = files::export(&f.ctx, "cap", &f.root, &out, None).unwrap_err();
+    assert_eq!(error.code, Code::TooLarge);
+    assert_eq!(error.message, "export is limited to 10000 files");
+    assert!(!out.exists());
+}
+
+#[tokio::test]
+async fn literal_unix_backslash_filename_scans_and_reads() {
+    let f = Fixture::new();
+    let name = r"one\draft.html";
+    let mut board = entry("draft");
+    board["file"] = json!(name);
+    files::write_index(&f.root, &json!({"v":1,"name":"Design","boards":[board]})).unwrap();
+    fs::write(f.root.join(name), b"literal backslash").unwrap();
+    let state = f.open().await;
+    assert_eq!(
+        state["boards"][0]["hash"],
+        files::hash(b"literal backslash")
+    );
+    assert_eq!(
+        files::read(&f.root, name, 100).unwrap(),
+        b"literal backslash"
+    );
+    let anchor = jail::root(&f.root).unwrap();
+    for bad in ["../outside", "/absolute", "nul\0.html", "a/../one.html"] {
+        assert!(jail::read(&anchor, bad).is_err(), "{bad:?}");
+    }
+    symlink(&f.root, f.root.join("link")).unwrap();
+    assert!(jail::read(&anchor, &format!("link/{name}")).is_err());
+}
+
+#[tokio::test]
+async fn canvas_hold_discovery_failure_refuses_removal() {
+    canvas_hold_failure(true).await;
+}
+#[tokio::test]
+async fn canvas_hold_database_failure_refuses_removal() {
+    canvas_hold_failure(false).await;
+}
+async fn canvas_hold_failure(discovery: bool) {
+    watch::register_holds();
+    let f = Fixture::new();
+    f.index("draft");
+    let s = f.open().await;
+    let db = store::db(&f.ctx).unwrap();
+    if discovery {
+        // Opening the DB succeeds; the checkout discovery query fails.
+        db.execute(
+            "UPDATE canvas_projects SET common_dir=?,rel_path='' WHERE id=?",
+            rusqlite::params![f.root.to_str(), id(&s)],
+        )
+        .unwrap();
+        db.execute_batch("DROP TABLE canvas_checkouts; CREATE TABLE canvas_checkouts(dummy TEXT)")
+            .unwrap();
+    }
+    drop(db);
+    if !discovery {
+        fs::rename(
+            f.ctx.pacer_home.join("state/tasks.db"),
+            f.ctx.pacer_home.join("state/saved.db"),
+        )
+        .unwrap();
+        fs::create_dir(f.ctx.pacer_home.join("state/tasks.db")).unwrap();
+    }
+    let before = fs::read(f.ctx.pacer_home.join("state/repos.json")).ok();
+    let error =
+        pacer_config_ops::repo_ops::repo_remove(&f.ctx, json!({"key":"github.com/fail/closed"}))
+            .await
+            .unwrap_err();
+    assert_eq!(error.code, Code::Conflict);
+    assert_eq!(error.message, "cannot verify canvas repository holds");
+    assert_eq!(
+        fs::read(f.ctx.pacer_home.join("state/repos.json")).ok(),
+        before
+    );
+}
+
+#[tokio::test]
+async fn failed_project_scan_does_not_block_another_projects_publication() {
+    project_failure_isolation(true).await;
+}
+#[tokio::test]
+async fn failed_project_scan_does_not_block_another_projects_list() {
+    project_failure_isolation(false).await;
+}
+async fn project_failure_isolation(poll: bool) {
+    let f = Fixture::new();
+    f.index("draft");
+    fs::write(f.root.join("one.html"), "A").unwrap();
+    let a = f.open().await;
+    let b_root = f._dir.path().join("project-b");
+    fs::create_dir(&b_root).unwrap();
+    files::write_index(&b_root, &files::index(&f.root).unwrap()).unwrap();
+    fs::write(b_root.join("one.html"), "B").unwrap();
+    let mut later = f.ctx.clone();
+    later.now += 1.0;
+    let b = ops::project_open(&later, json!({"path":b_root}))
+        .await
+        .unwrap();
+    let db = store::db(&f.ctx).unwrap();
+    db.execute_batch(&format!("CREATE TRIGGER fail_a BEFORE DELETE ON canvas_views WHEN OLD.project_id='{}' BEGIN SELECT RAISE(FAIL,'fixture scan A failure'); END", id(&a))).unwrap();
+    assert!(scan::state(&f.ctx, id(&a)).is_err());
+    fs::write(b_root.join("one.html"), "B edited").unwrap();
+    if poll {
+        watch::CanvasLoop::new(later.clone()).poll(&later).unwrap();
+    } else {
+        let listed = ops::project_list(&later, json!({})).await.unwrap();
+        assert_eq!(listed["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["projects"][0]["id"], id(&b));
+    }
+    let events = fs::read_to_string(f.ctx.pacer_home.join("link/outbox.jsonl")).unwrap();
+    let published: Vec<Value> = events
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(
+        published
+            .iter()
+            .filter(|e| e["envelope"]["data"]["value"]["hash"] == files::hash(b"B edited"))
+            .count(),
+        1
+    );
+    let listed = ops::project_list(&later, json!({})).await.unwrap();
+    assert_eq!(listed["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["projects"][0]["id"], id(&b));
+}
+
+#[test]
+fn bump_serializes_expectation_without_the_canvas_file_lock() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static WAIT_A: AtomicBool = AtomicBool::new(false);
+    static WAIT_B: AtomicBool = AtomicBool::new(false);
+    fn busy(wait: &AtomicBool, n: i32) -> bool {
+        wait.store(true, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        n < 10_000
+    }
+    let f = Fixture::new();
+    f.index("draft");
+    let db = store::db(&f.ctx).unwrap();
+    let id = project::open(&f.ctx, &db, &f.root, None).unwrap();
+    let expected = store::project(&db, &id).unwrap()["rev"].as_i64().unwrap();
+    // A shared reader keeps either autocommit UPDATEs or the first IMMEDIATE
+    // transaction's COMMIT waiting, until both writers have reached contention.
+    db.execute_batch("PRAGMA journal_mode=DELETE; BEGIN; SELECT * FROM canvas_projects;")
+        .unwrap();
+    let path = f.ctx.pacer_home.join("state/tasks.db");
+    let results = std::thread::scope(|scope| {
+        let handles: Vec<_> = [true, false]
+            .into_iter()
+            .map(|first| {
+                let path = &path;
+                let id = &id;
+                scope.spawn(move || {
+                    let mut writer = rusqlite::Connection::open(path).unwrap();
+                    writer
+                        .busy_handler(Some(if first {
+                            |n| busy(&WAIT_A, n)
+                        } else {
+                            |n| busy(&WAIT_B, n)
+                        }))
+                        .unwrap();
+                    store::bump(&writer, id, Some(expected))
+                })
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        while !(WAIT_A.load(Ordering::SeqCst) && WAIT_B.load(Ordering::SeqCst))
+            && start.elapsed().as_secs() < 5
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        db.execute_batch("COMMIT").unwrap();
+        let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert!(WAIT_A.load(Ordering::SeqCst) && WAIT_B.load(Ordering::SeqCst));
+        results
+    });
+    assert_eq!(
+        results.iter().filter(|r| r.is_ok()).count(),
+        1,
+        "{results:?}"
+    );
+    assert_eq!(
+        results.into_iter().find_map(Result::err).unwrap().code,
+        Code::Conflict
+    );
+    assert_eq!(store::project(&db, &id).unwrap()["rev"], expected + 1);
+}
+
+#[test]
+fn parsed_index_and_written_bytes_keep_typescript_key_order() {
+    let f = Fixture::new();
+    let raw = br#"{"system":{"sourceHash":"hash","source":"src","extra":0},"kind":"design","assets":"system","sections":[{"title":"Section","id":"s","extra":0}],"boards":[{"variantOf":"one","status":"draft","viewport":"phone","section":"s","h":600,"w":400,"y":0,"x":0,"title":"Two","file":"two.html","id":"two"},{"status":"draft","h":600,"w":400,"y":0,"x":0,"title":"One","file":"one.html","id":"one"}],"name":"Design","v":1}"#;
+    let parsed = schema::parse(raw).unwrap();
+    let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(
+        keys(&parsed),
+        [
+            "v", "name", "boards", "sections", "assets", "kind", "system"
+        ]
+    );
+    assert_eq!(
+        keys(&parsed["boards"][0]),
+        [
+            "id",
+            "file",
+            "title",
+            "x",
+            "y",
+            "w",
+            "h",
+            "section",
+            "viewport",
+            "status",
+            "variantOf"
+        ]
+    );
+    assert_eq!(keys(&parsed["sections"][0]), ["id", "title"]);
+    assert_eq!(keys(&parsed["system"]), ["source", "sourceHash"]);
+    let hash = files::write_index(&f.root, &parsed).unwrap();
+    let mut expected = serde_json::to_vec_pretty(&parsed).unwrap();
+    expected.push(b'\n');
+    assert_eq!(fs::read(f.root.join("canvas.json")).unwrap(), expected);
+    assert_eq!(hash, files::hash(&expected));
+}
+
+#[tokio::test]
+async fn views_use_locale_order_instead_of_byte_order() {
+    let f = Fixture::new();
+    f.index("draft");
+    let s = f.open().await;
+    let db = store::db(&f.ctx).unwrap();
+    db.execute(
+        "UPDATE canvas_projects SET common_dir=?,rel_path='' WHERE id=?",
+        rusqlite::params![f.root.to_str(), id(&s)],
+    )
+    .unwrap();
+    for (n, name) in ["Z", "a", "A", "a-b", "a_b"].into_iter().enumerate() {
+        let path = f._dir.path().join(format!("checkout-{n}"));
+        fs::create_dir(&path).unwrap();
+        db.execute(
+            "INSERT INTO canvas_checkouts(project_id,root,name) VALUES(?,?,?)",
+            rusqlite::params![id(&s), path.to_str(), name],
+        )
+        .unwrap();
+    }
+    let views = views::discover(&f.ctx, &db, &store::project(&db, id(&s)).unwrap()).unwrap();
+    let names: Vec<_> = views.iter().map(|v| v["view"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "base",
+            "checkout:a",
+            "checkout:A",
+            "checkout:a_b",
+            "checkout:a-b",
+            "checkout:Z"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn copied_authority_and_scope_refusals_match_typescript_exactly() {
+    let f = Fixture::new();
+    f.index("draft");
+    let s = f.open().await;
+    for (params, message) in [
+        (
+            json!({"status":"approved"}),
+            "Setting a board's status to approved is for the person; agent callers cannot approve.",
+        ),
+        (
+            json!({"status":"ready","override_findings":true}),
+            "Overriding a board's blocking findings is for the person; agent callers fix them instead.",
+        ),
+    ] {
+        let mut p = json!({"id":id(&s),"board":"one","expect_rev":rev(&s)});
+        p.as_object_mut()
+            .unwrap()
+            .extend(params.as_object().unwrap().clone());
+        let error = ops::board_set(&f.ctx, p).await.unwrap_err();
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (Code::NotAllowed, message)
+        );
+    }
+    let error = ops::project_set(&f.ctx, json!({"id":id(&s),"send_mode":"batch"}))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.code, error.message.as_str()),
+        (
+            Code::NotAllowed,
+            "Canvas project settings are for the person."
+        )
+    );
+    let mut executor = f.ctx.clone();
+    executor.env.insert("PACER_ROLE".into(), "executor".into());
+    for op in [ops::project_close, ops::board_remove, ops::board_restore] {
+        let error = op(
+            &executor,
+            json!({"id":id(&s),"board":"one","hash":"a".repeat(64),"expect_rev":rev(&s)}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (
+                Code::NotAllowed,
+                "PACER_ROLE=executor: closing a canvas project and removing or restoring a board are for the person and the planner."
+            )
+        );
+    }
+    let error = project::scope(&executor).unwrap_err();
+    assert_eq!(
+        (error.code, error.message.as_str()),
+        (
+            Code::NotAllowed,
+            "PACER_ROLE=executor: canvas projects are limited to your own worktree, and it is unknown."
+        )
+    );
+    let tid = "t-20261211-100000-bbbb";
+    pacer_store::TaskStore::open(&f.ctx.pacer_home).unwrap().insert(&json!({"id":tid,"rev":1,"state":"done","createdAt":1.0,"brief":{"goal":"fixture","repo":f.root},"attempts":[],"worktree":f.root,"executor":"fixture"}),1.0).unwrap();
+    executor.env.insert("PACER_TASK_ID".into(), tid.into());
+    let error = project::allowed(&executor, f._dir.path()).unwrap_err();
+    assert_eq!(
+        (error.code, error.message.as_str()),
+        (
+            Code::NotAllowed,
+            "PACER_ROLE=executor: canvas projects and exports are limited to paths inside your own worktree."
+        )
+    );
+}
+
+#[tokio::test]
+async fn approval_missing_board_refusal_matches_typescript() {
+    approval_content_refusal(false).await;
+}
+#[tokio::test]
+async fn approval_oversize_board_refusal_matches_typescript() {
+    approval_content_refusal(true).await;
+}
+async fn approval_content_refusal(oversize: bool) {
+    let mut f = Fixture::new();
+    f.index("draft");
+    f.ctx
+        .env
+        .insert("PACER_INTERNAL_MSG_CALLER_AUTH".into(), "app".into());
+    if oversize {
+        fs::File::create(f.root.join("one.html"))
+            .unwrap()
+            .set_len(files::BOARD_LIMIT as u64 + 1)
+            .unwrap();
+    }
+    let s = f.open().await;
+    let before = fs::read(f.root.join("canvas.json")).unwrap();
+    let error = ops::board_set(
+        &f.ctx,
+        json!({"id":id(&s),"board":"one","status":"approved","expect_rev":rev(&s)}),
+    )
+    .await
+    .unwrap_err();
+    let (code, message) = if oversize {
+        (
+            Code::TooLarge,
+            format!(
+                "one.html is larger than {} bytes and cannot be approved",
+                files::BOARD_LIMIT
+            ),
+        )
+    } else {
+        (
+            Code::InvalidInput,
+            "one.html cannot be read, so it cannot be approved".to_owned(),
+        )
+    };
+    assert_eq!((error.code, error.message), (code, message));
+    assert_eq!(fs::read(f.root.join("canvas.json")).unwrap(), before);
+    assert_eq!(
+        store::project(&store::db(&f.ctx).unwrap(), id(&s)).unwrap()["rev"],
+        rev(&s)
+    );
+}
+#[tokio::test]
+async fn override_without_gated_status_refusal_matches_typescript() {
+    let mut f = Fixture::new();
+    f.index("draft");
+    f.ctx
+        .env
+        .insert("PACER_INTERNAL_MSG_CALLER_AUTH".into(), "app".into());
+    let s = f.open().await;
+    for status in [json!("draft"), Value::Null] {
+        let mut p =
+            json!({"id":id(&s),"board":"one","expect_rev":rev(&s),"override_findings":false});
+        if !status.is_null() {
+            p["status"] = status;
+        }
+        let error = ops::board_set(&f.ctx, p).await.unwrap_err();
+        assert_eq!(error.code, Code::InvalidInput);
+        assert_eq!(
+            error.message,
+            "override_findings applies when the status is set to ready or approved"
+        );
+    }
+}

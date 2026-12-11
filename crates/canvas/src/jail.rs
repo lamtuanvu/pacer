@@ -107,11 +107,7 @@ pub(crate) fn parent(
     rel: &str,
     create: Option<u32>,
 ) -> Result<(File, OsString), CoreError> {
-    if rel.is_empty()
-        || rel.contains('\\')
-        || rel.contains('\0')
-        || rel.as_bytes().get(1) == Some(&b':')
-    {
+    if rel.is_empty() || rel.contains('\0') || rel.as_bytes().get(1) == Some(&b':') {
         return Err(invalid("invalid project path"));
     }
     let components = parts(Path::new(rel))?;

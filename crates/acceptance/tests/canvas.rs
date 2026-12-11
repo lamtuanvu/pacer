@@ -503,3 +503,82 @@ fn c1_core_on_forwards_all_thirteen_operations_over_http_and_stdio() {
         assert_eq!(response["result"]["method"], op);
     }
 }
+
+#[test]
+fn c11_literal_unix_filename_and_exact_approval_refusals() {
+    let sb = off();
+    let s = sb.serve();
+    let root = root(&sb);
+    index(&root);
+    let name = r"one\draft.html";
+    let mut idx: Value =
+        serde_json::from_slice(&fs::read(root.join("canvas.json")).unwrap()).unwrap();
+    idx["boards"][0]["file"] = json!(name);
+    fs::write(root.join("canvas.json"), idx.to_string()).unwrap();
+    fs::write(root.join(name), b"literal filename").unwrap();
+    let state = open(&sb, &s, &root);
+    let board = ok(
+        &sb,
+        &s,
+        "canvas.board.get",
+        json!({"id":id(&state),"board":"one"}),
+    );
+    assert_eq!(
+        board["hash"],
+        format!("{:x}", Sha256::digest(b"literal filename"))
+    );
+    person(
+        &sb,
+        &s,
+        "canvas.project.set",
+        json!({"id":id(&state),"send_mode":"batch"}),
+    );
+    fs::remove_file(root.join(name)).unwrap();
+    for (status, override_findings, code, message) in [
+        (
+            "approved",
+            None,
+            "invalid_input",
+            format!("{name} cannot be read, so it cannot be approved"),
+        ),
+        (
+            "approved",
+            None,
+            "too_large",
+            format!("{name} is larger than 5242880 bytes and cannot be approved"),
+        ),
+        (
+            "draft",
+            Some(false),
+            "invalid_input",
+            "override_findings applies when the status is set to ready or approved".to_owned(),
+        ),
+    ] {
+        if code == "too_large" {
+            fs::File::create(root.join(name))
+                .unwrap()
+                .set_len(5 * 1024 * 1024 + 1)
+                .unwrap();
+        }
+        let state = open(&sb, &s, &root);
+        let mut p = json!({"id":id(&state),"board":"one","status":status,"expect_rev":rev(&state)});
+        if let Some(value) = override_findings {
+            p["override_findings"] = json!(value);
+        }
+        let body = p.to_string();
+        let token = "ab".repeat(32);
+        let reply = sb.http_request(
+            &s,
+            "POST",
+            "/v3/ops/canvas.board.set",
+            &[
+                ("content-type", "application/json"),
+                ("x-pacer-session", &token),
+            ],
+            Some(body.as_bytes()),
+        );
+        assert!(reply.status >= 400, "{}", reply.body);
+        assert_eq!(reply.json()["error"]["code"], code);
+        assert_eq!(reply.json()["error"]["message"], message);
+    }
+}

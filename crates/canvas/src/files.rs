@@ -196,12 +196,15 @@ pub(crate) fn export_prepared(
             }
         }
         if paths.len() > 10_000 {
-            return Err(err(Code::TooLarge, "export exceeds 10000 files"));
+            return Err(err(Code::TooLarge, "export is limited to 10000 files"));
         }
         Ok(())
     }
     if resolve(&root, assets).is_ok() {
         walk(&root, assets, &mut paths, &mut Default::default())?;
+    }
+    if paths.len() > 10_000 {
+        return Err(err(Code::TooLarge, "export is limited to 10000 files"));
     }
     // Validate before creating the output. Re-read when copying, keeping memory bounded.
     let source = crate::jail::root(&root)?;
