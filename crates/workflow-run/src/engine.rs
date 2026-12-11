@@ -32,6 +32,13 @@ pub struct Effects {
     pub roots: Vec<(String, String)>,
     /// Runs whose entity changed.
     pub runs: Vec<String>,
+    /// `choose_workflow` rows started: their choices are checked after commit.
+    pub choices: Vec<StepKey>,
+    /// Runs whose failure (`failingRuns`) or stop (`stoppingRuns`) is cascading through their
+    /// children in this transaction: a child's end then settles the parent's choose step
+    /// quietly.
+    pub failing: Vec<String>,
+    pub stopping: Vec<String>,
 }
 
 impl Effects {
@@ -44,6 +51,7 @@ impl Effects {
         self.delegate.extend(other.delegate);
         self.stop.extend(other.stop);
         self.roots.extend(other.roots);
+        self.choices.extend(other.choices);
         for run in other.runs {
             self.publish(&run);
         }
@@ -67,8 +75,6 @@ pub fn load_def(db: &Connection, run: &RunRow) -> Result<Option<WorkflowDef>, Co
     Ok(row.and_then(|r| WorkflowDef::from_json(&r.def).ok()))
 }
 
-/// Step types this engine starts. Fan-out, `choose_workflow`, `generate` and the
-/// orchestrator role are later pieces (S6.W3, W4, W5).
 /// A busy database or a lock another writer holds (the admission's request-id lock times out
 /// while a slow delegation of the same row runs): the row is retried on the next pass.
 pub fn transient(error: &CoreError) -> bool {
@@ -87,10 +93,10 @@ pub fn missing_definition(run_id: &str) -> CoreError {
     )
 }
 
+/// Step types this engine does not start yet: `generate` and the orchestrator role are later
+/// pieces (S6.W4, W5).
 pub fn unsupported_step(step: &StepDef) -> Option<&'static str> {
     match step {
-        StepDef::Fanout(_) => Some("fanout"),
-        StepDef::ChooseWorkflow(_) => Some("choose_workflow"),
         StepDef::Generate(_) => Some("generate"),
         StepDef::Agent(a) if a.role == Some(AgentRole::Orchestrator) => Some("orchestrator"),
         _ => None,
@@ -188,8 +194,9 @@ pub fn can_auto_decide(root: &RunRow, step_id: &str, step: &HumanStep) -> bool {
 // ---- run status writes -------------------------------------------------------------------
 
 /// A status write inside the transaction (`patchRun` without the rev check): terminal runs
-/// stay terminal, a terminal status withdraws the run's open questions and settles its root.
-fn set_status(
+/// stay terminal, a terminal status withdraws the run's open questions, settles its root and,
+/// for a chosen child, the parent's choose step.
+pub fn set_status(
     tx: &Transaction<'_>,
     run_id: &str,
     status: &str,
@@ -215,6 +222,9 @@ fn set_status(
         if let Some(root) = &updated.root_task_id {
             fx.roots.push((root.clone(), status.to_owned()));
         }
+        fx.publish(run_id);
+        crate::choose::settle_parent_tx(tx, &updated, now, fx)?;
+        return Ok(Some(updated));
     }
     fx.publish(run_id);
     Ok(Some(updated))
@@ -270,6 +280,7 @@ pub fn fail_run_tx(
     if run.is_terminal() {
         return Ok(());
     }
+    fx.failing.push(run_id.to_owned());
     for child in live_children(tx, run_id)? {
         fail_run_tx(tx, &child, reason, None, now, fx)?;
     }
@@ -308,6 +319,7 @@ pub fn stop_run_tx(
     now: f64,
     fx: &mut Effects,
 ) -> Result<(), CoreError> {
+    fx.stopping.push(run_id.to_owned());
     for child in live_children(tx, run_id)? {
         stop_run_tx(tx, &child, now, fx)?;
     }
@@ -332,8 +344,9 @@ pub fn stop_run_tx(
 
 // ---- starting steps ----------------------------------------------------------------------
 
-/// Writes one new step instance (`startStep` for agent, human and end steps) inside the
-/// transaction. An agent row is `running` with no task: the caller delegates it after commit.
+/// Writes one new step instance (`startStep`) inside the transaction. An agent row (and every
+/// branch row of a fan-out) is `running` with no task: the caller delegates it after commit. A
+/// human or `choose_workflow` row waits.
 #[allow(clippy::too_many_arguments)]
 pub fn start_step_tx(
     tx: &Transaction<'_>,
@@ -389,6 +402,11 @@ pub fn start_step_tx(
             fx.publish(&run.id);
             Ok(())
         }
+        StepDef::Fanout(fanout) => {
+            crate::fanout::start_tx(tx, &run.id, step_id, fanout, attempt, trigger, now, fx)?;
+            mark_running(tx, &run.id, now, fx)
+        }
+        StepDef::ChooseWorkflow(_) => crate::choose::start_tx(tx, run, &key, trigger, now, fx),
         StepDef::Agent(_) if unsupported_step(step).is_none() => {
             db::insert_step(tx, &key, "running", now, trigger)?;
             db::touch_meaningful(tx, &run.id, now)?;
@@ -561,14 +579,27 @@ fn busy_elsewhere(
     run: &RunRow,
     settled: &StepRow,
 ) -> Result<bool, CoreError> {
-    for row in db::steps_of_run(tx, &run.id)? {
+    let rows = db::steps_of_run(tx, &run.id)?;
+    for row in &rows {
         if row.key == settled.key {
             continue;
         }
-        if row.status == "running" || row.status == "waiting" {
-            return Ok(true);
+        // A fan-out attempt's branch rows are covered by its join row once it resolved.
+        let branch_open = !row.key.branch.is_empty() && !crate::fanout::joined(&rows, row);
+        let held = crate::fanout::is_held(row) && row.advanced_at.is_none();
+        if row.status == "running" || row.status == "waiting" || held {
+            if row.key.branch.is_empty() || branch_open {
+                return Ok(true);
+            }
+            continue;
         }
         if row.status != "done" || row.advanced_at.is_some() {
+            continue;
+        }
+        if !row.key.branch.is_empty() {
+            if branch_open {
+                return Ok(true);
+            }
             continue;
         }
         let sibling = matched_edges(def, &run.brief, &row.key.step_id, row.result.as_ref());
@@ -656,6 +687,11 @@ pub fn settle_task_tx(
         return Ok(true);
     }
     let row = db::get_step(tx, &step.key)?.ok_or_else(|| internal("step row vanished"))?;
+    if let Some(StepDef::Fanout(fanout)) = def.steps.get(&row.key.step_id) {
+        // A branch settles through its join, never through its own edges or a failure wake.
+        crate::fanout::join_tx(tx, &def, &row, fanout, now, fx)?;
+        return Ok(true);
+    }
     if !done {
         // `handleStepFailure`: wake the orchestrator and wait for retry or skip. The row is
         // marked advanced in the same transaction (TypeScript's tick did it on its next pass).
@@ -750,9 +786,12 @@ pub fn record_step_result(
 
 // ---- delegation --------------------------------------------------------------------------
 
-/// `stepTitle`: `<run title> · <step>`, at most 60 characters.
-fn step_title(run: &RunRow, step_id: &str) -> String {
-    let text = format!("{} · {step_id}", run.title);
+/// `stepTitle`: `<run title> · <step>[ · <branch>]`, at most 60 characters.
+fn step_title(run: &RunRow, step_id: &str, branch: Option<&str>) -> String {
+    let text = match branch {
+        Some(b) => format!("{} · {step_id} · {b}", run.title),
+        None => format!("{} · {step_id}", run.title),
+    };
     let units: Vec<u16> = text.encode_utf16().collect();
     if units.len() <= 60 {
         return text;
@@ -760,7 +799,8 @@ fn step_title(run: &RunRow, step_id: &str) -> String {
     String::from_utf16_lossy(&units[..60])
 }
 
-/// `stepResults`: the newest result of each step, for prompt rendering.
+/// `stepResults`: the result that speaks for each step (a fan-out's join over its branches),
+/// for prompt rendering.
 fn step_results(
     db: &Connection,
     run_id: &str,
@@ -772,7 +812,7 @@ fn step_results(
         }
         let newer = latest
             .get(&row.key.step_id)
-            .is_none_or(|prior| row.key.attempt >= prior.key.attempt);
+            .is_none_or(|prior| crate::model::speaks_for(&row, prior));
         if newer {
             latest.insert(row.key.step_id.clone(), row);
         }
@@ -809,10 +849,11 @@ fn step_input(
     key: &StepKey,
     step: &AgentStep,
 ) -> Result<Value, CoreError> {
+    let branch = Some(key.branch.as_str()).filter(|b| !b.is_empty());
     let scope = RenderScope {
         brief: run.brief.clone(),
         steps: step_results(db, &run.id)?,
-        branch: None,
+        branch: branch.map(str::to_owned),
         run_id: run.id.clone(),
         step_id: key.step_id.clone(),
     };
@@ -820,7 +861,7 @@ fn step_input(
     let mut input = json!({
         "goal": prompt,
         "repo": run.repo,
-        "title": step_title(run, &key.step_id),
+        "title": step_title(run, &key.step_id, branch),
         "request_id": step_request_id(key),
         "interactive": false,
     });
@@ -870,13 +911,30 @@ pub fn delegate_row(
             let Some(def) = load_def(db, &run)? else {
                 return Err(missing_definition(&run.id));
             };
-            let Some(StepDef::Agent(step)) = def.steps.get(&key.step_id) else {
-                return Ok(fx);
+            let step = match def.steps.get(&key.step_id) {
+                Some(StepDef::Agent(step)) if step.role != Some(AgentRole::Orchestrator) => {
+                    step.clone()
+                }
+                Some(StepDef::Fanout(fanout)) if !key.branch.is_empty() => {
+                    // A branch whose attempt already joined (a join `any` that resolved while an
+                    // earlier branch settled inside its own delegation) is not delegated.
+                    let rows = db::steps_of_run(db, &run.id)?;
+                    if crate::fanout::joined(&rows, &row) {
+                        let patch = StepPatch {
+                            status: "stopped".into(),
+                            error: Some("join resolved while delegating".into()),
+                            ended_at: Some(ctx.now),
+                            ..StepPatch::default()
+                        };
+                        db::set_step_from(db, key, "running", &patch, ctx.now)?;
+                        fx.publish(&run.id);
+                        return Ok(fx);
+                    }
+                    crate::fanout::each_step(&fanout.each)
+                }
+                _ => return Ok(fx),
             };
-            if step.role == Some(AgentRole::Orchestrator) {
-                return Ok(fx);
-            }
-            let input = step_input(db, &run, key, step)?;
+            let input = step_input(db, &run, key, &step)?;
             let work_parent = if run.step_mode.as_deref() == Some("work_node") {
                 Some(crate::root::ensure_root(ctx, db, tasks, &run)?)
             } else {
@@ -960,9 +1018,20 @@ pub fn apply(ctx: &Ctx, db: &mut Connection, tasks: &dyn StepTasks, mut fx: Effe
         for (root, status) in std::mem::take(&mut fx.roots) {
             crate::root::settle_root(ctx, &root, &status);
         }
+        let choices = std::mem::take(&mut fx.choices);
+        if !choices.is_empty() {
+            let host = crate::deps::plugin_host(ctx);
+            for key in choices {
+                fx.absorb(crate::choose::check_choices(ctx, db, &host, &key));
+            }
+        }
         let pending = std::mem::take(&mut fx.delegate);
         if pending.is_empty() {
-            break;
+            if fx.stop.is_empty() && fx.roots.is_empty() && fx.choices.is_empty() {
+                break;
+            }
+            published.append(&mut fx.runs);
+            continue;
         }
         for key in pending {
             match delegate_row(ctx, db, tasks, &key) {
@@ -1104,10 +1173,11 @@ pub fn answer_tx(
     Ok(())
 }
 
-/// `MAX_STEP_RETRIES`.
-pub const MAX_STEP_RETRIES: usize = 3;
+pub use crate::fanout::MAX_STEP_RETRIES;
+use crate::fanout::{actions, retries_spent};
 
-/// Failed rows of the step with no later attempt (`openFailedSteps`).
+/// `openFailedSteps`: failed rows of the step with no later attempt of the same branch,
+/// earliest first (start time, then branch name).
 fn open_failed(rows: &[StepRow], step_id: &str) -> Vec<StepRow> {
     let mut open: Vec<StepRow> = rows
         .iter()
@@ -1129,25 +1199,8 @@ fn open_failed(rows: &[StepRow], step_id: &str) -> Vec<StepRow> {
     open
 }
 
-/// `realRetriesSpent`: failed rows of the step that were really retried.
-fn retries_spent(rows: &[StepRow], failed: &StepRow) -> bool {
-    rows.iter()
-        .filter(|s| {
-            s.key.step_id == failed.key.step_id
-                && s.key.branch == failed.key.branch
-                && s.status == "failed"
-                && s.advanced_at.is_some()
-                && rows.iter().any(|later| {
-                    later.key.step_id == s.key.step_id
-                        && later.key.branch == s.key.branch
-                        && later.key.attempt > s.key.attempt
-                })
-        })
-        .count()
-        >= MAX_STEP_RETRIES
-}
-
-/// What a skip or retry did, for the reply and the decision log.
+/// What a skip or retry did, for the reply and the decision log: `dismiss` (an ordinary failed
+/// fan-out branch), `skip` or `retry`.
 pub struct Acted {
     pub mode: &'static str,
     pub row: StepRow,
@@ -1173,7 +1226,40 @@ fn escape_name(name: &str) -> String {
     out
 }
 
-/// `failedStepForAction` for an unbranched step.
+/// `failedStepName`.
+fn failed_name(row: &StepRow) -> String {
+    row.branch().map_or_else(
+        || row.key.step_id.clone(),
+        |b| format!("{}/{}", row.key.step_id, escape_name(b)),
+    )
+}
+
+/// `refuseUnlessAction`: the reason `retry` or `skip` is not open for this row.
+fn refuse_unless(rows: &[StepRow], row: &StepRow, retry: bool) -> Result<(), CoreError> {
+    let (can_retry, can_skip) = actions(rows, row);
+    if (retry && can_retry) || (!retry && can_skip) {
+        return Ok(());
+    }
+    if !row.key.branch.is_empty() && crate::fanout::joined(rows, row) {
+        return Err(conflict(format!(
+            "conflict: step {} already joined",
+            row.key.step_id
+        )));
+    }
+    if retry && retries_spent(rows, row) {
+        return Err(not_allowed(format!(
+            "step {} has reached the retry limit ({MAX_STEP_RETRIES})",
+            failed_name(row)
+        )));
+    }
+    Err(conflict(format!(
+        "conflict: step {} is not actionable",
+        failed_name(row)
+    )))
+}
+
+/// `failedStepForAction`: the named branch, or the only open failure the action may take.
+/// Several open actionable branches without a name are refused with how to choose.
 fn failed_for_action(
     rows: &[StepRow],
     run_id: &str,
@@ -1187,29 +1273,50 @@ fn failed_for_action(
             "conflict: step {step_id} of {run_id} is not failed"
         )));
     }
-    let row = match branch {
-        Some(b) => open
-            .iter()
-            .find(|s| s.key.branch == b)
-            .cloned()
-            .ok_or_else(|| {
-                conflict(format!(
-                    "conflict: step {step_id}/{} of {run_id} is not failed",
-                    escape_name(b)
-                ))
-            })?,
-        None => open[0].clone(),
-    };
-    if retry && retries_spent(rows, &row) {
-        let name = row.branch().map_or_else(
-            || step_id.to_owned(),
-            |b| format!("{step_id}/{}", escape_name(b)),
-        );
-        return Err(not_allowed(format!(
-            "step {name} has reached the retry limit ({MAX_STEP_RETRIES})"
-        )));
+    if let Some(b) = branch {
+        let row = open.iter().find(|s| s.key.branch == b).ok_or_else(|| {
+            conflict(format!(
+                "conflict: step {step_id}/{} of {run_id} is not failed",
+                escape_name(b)
+            ))
+        })?;
+        refuse_unless(rows, row, retry)?;
+        return Ok(row.clone());
     }
-    Ok(row)
+    let actionable: Vec<&StepRow> = open
+        .iter()
+        .filter(|r| {
+            let (a, b) = actions(rows, r);
+            a || b
+        })
+        .collect();
+    if actionable.len() > 1 {
+        let names: Vec<String> = actionable
+            .iter()
+            .map(|s| escape_name(s.branch().unwrap_or("(main)")))
+            .collect();
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            format!(
+                "step {step_id} has several open failures ({}); pass --branch to choose one",
+                names.join(", ")
+            ),
+        ));
+    }
+    let eligible = open.iter().find(|r| {
+        let (a, b) = actions(rows, r);
+        if retry { a } else { b }
+    });
+    match eligible {
+        Some(row) => Ok(row.clone()),
+        None => {
+            let named = actionable.first().copied().unwrap_or(&open[0]);
+            refuse_unless(rows, named, retry)?;
+            Err(conflict(format!(
+                "conflict: step {step_id} of {run_id} is not actionable"
+            )))
+        }
+    }
 }
 
 /// `claimFailedStep`: the person's rev check, the row still open, the step's wake-ups and
@@ -1241,7 +1348,10 @@ fn claim_failed(
     Ok(())
 }
 
-/// `skipFailedStep` and `retryFailedStep` for agent and human steps.
+/// `skipFailedStep` and `retryFailedStep`. A retried fan-out branch starts a new attempt of that
+/// branch only; an ordinary failed branch is only dismissed by a skip (it stays failed, its join
+/// is unchanged and nothing starts), while a held (review-rejected) branch is skipped as done and
+/// goes through its join. Any other failure is skipped as done and advances.
 #[allow(clippy::too_many_arguments)]
 pub fn skip_or_retry_tx(
     tx: &Transaction<'_>,
@@ -1281,22 +1391,42 @@ pub fn skip_or_retry_tx(
             },
         ));
     };
-    if !def.steps.contains_key(step_id) && retry {
-        return Err(CoreError::new(
-            Code::NotFound,
-            format!("unknown step {step_id}"),
-        ));
-    }
+    let fanout = match def.steps.get(step_id) {
+        Some(StepDef::Fanout(f)) if !row.key.branch.is_empty() => Some(f),
+        _ => None,
+    };
     if retry {
+        if !def.steps.contains_key(step_id) {
+            return Err(CoreError::new(
+                Code::NotFound,
+                format!("unknown step {step_id}"),
+            ));
+        }
         if let Some(paused) = run.paused() {
             return Err(not_allowed(format!("run {run_id} is paused ({paused})")));
         }
         claim_failed(tx, &row, expect_rev, now, fx)?;
         db::mark_advanced(tx, &row.key, now)?;
         let attempt = db::next_attempt(tx, run_id, step_id)?;
-        let fresh = db::require_run(tx, run_id)?;
-        start_step_tx(tx, &fresh, &def, step_id, attempt, None, now, fx)?;
+        if fanout.is_some() {
+            // Only this branch starts again; the rest of the fan-out stays as it is.
+            let key = crate::fanout::insert_retry(tx, &row, attempt, now)?;
+            db::touch_meaningful(tx, run_id, now)?;
+            fx.delegate.push(key);
+        } else {
+            let fresh = db::require_run(tx, run_id)?;
+            start_step_tx(tx, &fresh, &def, step_id, attempt, None, now, fx)?;
+        }
         return Ok(Acted { mode: "retry", row });
+    }
+    if fanout.is_some() && !crate::fanout::is_held(&row) {
+        claim_failed(tx, &row, expect_rev, now, fx)?;
+        db::mark_advanced(tx, &row.key, now)?;
+        let dismissed = db::get_step(tx, &row.key)?.ok_or_else(|| internal("step row vanished"))?;
+        return Ok(Acted {
+            mode: "dismiss",
+            row: dismissed,
+        });
     }
     let mut result = match &row.result {
         Some(Value::Object(prior)) => prior.clone(),
@@ -1317,6 +1447,14 @@ pub fn skip_or_retry_tx(
         )));
     }
     let done = db::get_step(tx, &row.key)?.ok_or_else(|| internal("step row vanished"))?;
+    if let Some(fanout) = fanout {
+        // A held branch goes through its join; never through one branch row's edges.
+        crate::fanout::join_tx(tx, &def, &done, fanout, now, fx)?;
+        return Ok(Acted {
+            mode: "skip",
+            row: done,
+        });
+    }
     // The skipped row was marked advanced when it failed; its edges fire now.
     tx.execute(
         "UPDATE workflow_steps SET advanced_at = NULL WHERE run_id = ? AND step_id = ? AND attempt = ? AND branch = ?",
@@ -1332,4 +1470,4 @@ pub fn skip_or_retry_tx(
 
 #[cfg(test)]
 #[path = "engine_tests.rs"]
-mod tests;
+pub(crate) mod tests;

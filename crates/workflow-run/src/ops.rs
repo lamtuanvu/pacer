@@ -1,7 +1,8 @@
 //! `run.start`, `run.get`, `run.list`, `run.answer`, `run.stop`, `step.result`, `step.skip`
 //! and `step.retry` with the core off (`src/api/ops-workflow.ts`). The caller checks are the
 //! TypeScript ones; what a run grant may do belongs to the run grant piece (S6.W6), so a run
-//! grant or orchestrator caller is refused here until then.
+//! grant or orchestrator caller is refused here until then, except for `run.choose` (S6.W3),
+//! which only a live run grant of the run's tree may call.
 use crate::params::{self, Shape};
 use crate::{deps, service};
 use pacer_foundation::{
@@ -10,7 +11,7 @@ use pacer_foundation::{
 };
 use serde_json::{Map, Value};
 
-pub const RUN_OPS: [&str; 8] = [
+pub const RUN_OPS: [&str; 9] = [
     "run.start",
     "run.get",
     "run.list",
@@ -19,6 +20,7 @@ pub const RUN_OPS: [&str; 8] = [
     "step.result",
     "step.skip",
     "step.retry",
+    "run.choose",
 ];
 
 /// The refusal an executor or orchestrator session gets for workflow management.
@@ -334,6 +336,31 @@ fn skip_or_retry(ctx: &Ctx, params: Value, retry: bool) -> OpFuture<'_> {
     })
 }
 
+/// `run.choose`: only a live run grant whose root run is this run's root.
+fn choose(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::CHOOSE, &params)?;
+        let (id, step) = (owned(&p, "id"), owned(&p, "step"));
+        let (workflow, reason) = (owned(&p, "workflow"), owned(&p, "reason"));
+        blocking(ctx, move |ctx| {
+            let refused = || refuse("run.choose requires a live run grant for this run");
+            let bearer = ctx.env.get("PACER_RUN_GRANT").cloned().unwrap_or_default();
+            let db = crate::db::open(&ctx)?;
+            let Some(granted) = crate::choose::verify_run_grant(&db, &bearer, ctx.now) else {
+                return Err(refused());
+            };
+            if crate::db::root_run_id(&db, &id)? != granted {
+                return Err(refused());
+            }
+            drop(db);
+            let tasks = deps::step_tasks()?;
+            let host = deps::plugin_host(&ctx);
+            service::choose(&ctx, tasks.as_ref(), &host, &id, &step, &workflow, &reason)
+        })
+        .await
+    })
+}
+
 fn skip(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     skip_or_retry(ctx, params, false)
 }
@@ -342,7 +369,7 @@ fn retry(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     skip_or_retry(ctx, params, true)
 }
 
-pub const OPS: [NativeOp; 8] = [
+pub const OPS: [NativeOp; 9] = [
     NativeOp {
         name: "run.start",
         call: start,
@@ -374,6 +401,10 @@ pub const OPS: [NativeOp; 8] = [
     NativeOp {
         name: "step.retry",
         call: retry,
+    },
+    NativeOp {
+        name: "run.choose",
+        call: choose,
     },
 ];
 

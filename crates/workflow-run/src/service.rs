@@ -1,6 +1,6 @@
 //! The run operations' bodies, synchronous (the ops run them on a blocking thread): each
 //! opens the store, makes its transition in one transaction and applies the effects.
-use crate::db::{self, RunPatch};
+use crate::db;
 use crate::deps::StepTasks;
 use crate::engine::{self, Effects, apply, load_def, unsupported_step};
 use crate::model::{RunRow, StepRow, new_id};
@@ -26,6 +26,19 @@ pub struct StartInput {
     pub priority: Option<String>,
     pub publish: Option<String>,
     pub origin: Option<String>,
+}
+
+/// A `choose_workflow` child (`startRun`'s `child` options): it runs under the root's planner
+/// and orchestrator, inherits the parent's step mode, priority and origin, and has no budget of
+/// its own.
+#[derive(Debug, Clone)]
+pub struct ChildStart {
+    pub parent: RunRow,
+    pub parent_step: String,
+    pub planner: Option<String>,
+    pub orchestrator_task_id: Option<String>,
+    pub session_id: Option<String>,
+    pub publish_draft: bool,
 }
 
 const UNRESOLVED_PROJECT_KEY: &str = "unresolved";
@@ -68,24 +81,47 @@ fn next_letter(used: &HashSet<String>) -> String {
         .unwrap_or_else(|| "A".into())
 }
 
-/// `insertRun`: a running run at rev 1 with the next free letter.
+/// `insertRun`: a running run at rev 1 with the next free letter; a root run gets the turn
+/// budget, a child the parent's links and the root's planner.
 fn insert_run(
     tx: &Connection,
     def: &WorkflowDef,
     input: &StartInput,
+    child: Option<&ChildStart>,
     project_key: &str,
     now: f64,
 ) -> Result<String, CoreError> {
     let id = new_id("run_");
-    let budget = def.policy.as_ref().and_then(|p| p.budget.as_ref());
-    let budget = json!({
-        "orchestrator_turns": budget.and_then(|b| b.orchestrator_turns).unwrap_or(60),
-        "message_turns": budget.and_then(|b| b.message_turns).unwrap_or(20),
-    });
-    let spent = json!({"orchestrator_turns": 0, "message_turns": 0});
+    let (budget, spent) = if child.is_some() {
+        (None, None)
+    } else {
+        let budget = def.policy.as_ref().and_then(|p| p.budget.as_ref());
+        let budget = json!({
+            "orchestrator_turns": budget.and_then(|b| b.orchestrator_turns).unwrap_or(60),
+            "message_turns": budget.and_then(|b| b.message_turns).unwrap_or(20),
+        });
+        let spent = json!({"orchestrator_turns": 0, "message_turns": 0});
+        (Some(budget.to_string()), Some(spent.to_string()))
+    };
+    let parent = child.map(|c| &c.parent);
+    let step_mode = parent
+        .and_then(|p| p.step_mode.clone())
+        .unwrap_or_else(|| "work_node".into());
+    let priority = match parent {
+        Some(p) => p.priority().to_owned(),
+        None => input.priority.clone().unwrap_or_else(|| "normal".into()),
+    };
+    let origin = match parent {
+        Some(p) => p.origin.clone(),
+        None => input.origin.clone(),
+    };
+    let publish = match child {
+        Some(c) => c.publish_draft.then(|| "draft".to_owned()),
+        None => input.publish.clone(),
+    };
     let letter = next_letter(&db::used_letters(tx)?);
     tx.execute(
-        "INSERT INTO workflow_runs(id, workflow, version, repo, brief, title, status, reason, loops, rev, created_at, updated_at, parent_run_id, parent_step, planner, orchestrator_task_id, session_id, budget, spent, step_mode, root_task_id, priority, paused_reason, letter, meaningful_at, entry_lease_until, entry_owner, entry_seed, entry_start_attempts, origin, project_key, publish_opt_in) VALUES (?, ?, ?, ?, ?, ?, 'running', NULL, '{}', 1, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, 'work_node', NULL, ?, NULL, ?, ?, NULL, NULL, NULL, 0, ?, ?, ?)",
+        "INSERT INTO workflow_runs(id, workflow, version, repo, brief, title, status, reason, loops, rev, created_at, updated_at, parent_run_id, parent_step, planner, orchestrator_task_id, session_id, budget, spent, step_mode, root_task_id, priority, paused_reason, letter, meaningful_at, entry_lease_until, entry_owner, entry_seed, entry_start_attempts, origin, project_key, publish_opt_in) VALUES (?, ?, ?, ?, ?, ?, 'running', NULL, '{}', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, ?, NULL, NULL, NULL, 0, ?, ?, ?)",
         params![
             id,
             def.id,
@@ -95,23 +131,27 @@ fn insert_run(
             input.title.clone().unwrap_or_else(|| def.id.clone()),
             now,
             now,
-            budget.to_string(),
-            spent.to_string(),
-            input.priority.clone().unwrap_or_else(|| "normal".into()),
+            parent.map(|p| p.id.clone()),
+            child.map(|c| c.parent_step.clone()),
+            child.and_then(|c| c.planner.clone()),
+            child.and_then(|c| c.orchestrator_task_id.clone()),
+            child.and_then(|c| c.session_id.clone()),
+            budget,
+            spent,
+            step_mode,
+            priority,
             letter,
             now,
-            input.origin,
+            origin,
             project_key,
-            input.publish,
+            publish,
         ],
     )
     .map_err(internal)?;
     Ok(id)
 }
 
-/// `startRun` for a root run: the start gate, the run row and its entry step in one
-/// transaction, then the entry's task. A delegation that fails ends the run with
-/// `start failed: <reason>` and is the reply.
+/// `startRun` for a root run (`run.start`); `auto` runs the `workflows.router` definition.
 pub fn start_run(
     ctx: &Ctx,
     tasks: &dyn StepTasks,
@@ -119,11 +159,35 @@ pub fn start_run(
     input: &StartInput,
 ) -> Result<Value, CoreError> {
     if input.workflow == "auto" {
-        return Err(CoreError::new(
-            Code::Unavailable,
-            "run.start auto: the workflow router is not available in this release yet",
-        ));
+        let router = crate::choose::router_id(ctx)?;
+        let installed = pacer_workflow::defs::with_store(ctx, |db| {
+            pacer_workflow::plugin_store::row_by_ref(db, &router)
+        })?;
+        if installed.is_none() {
+            return Err(CoreError::new(
+                Code::NotFound,
+                format!("workflows.router '{router}' is not installed (run.start auto)"),
+            ));
+        }
+        let routed = StartInput {
+            workflow: router,
+            ..input.clone()
+        };
+        return start(ctx, tasks, host, &routed, None).map(|run| run.to_value());
     }
+    start(ctx, tasks, host, input, None).map(|run| run.to_value())
+}
+
+/// `startRun`: the start gate, the run row and its entry step in one transaction, then the
+/// entry's task. A delegation that fails ends the run with `start failed: <reason>` and is the
+/// reply. A child run passes the same gate (only generated children, S6.W4, skip it).
+pub fn start(
+    ctx: &Ctx,
+    tasks: &dyn StepTasks,
+    host: &Host,
+    input: &StartInput,
+    child: Option<&ChildStart>,
+) -> Result<RunRow, CoreError> {
     assert_definition_startable(ctx, host, &input.workflow)?;
     let mut db = db::open(ctx)?;
     let def = pacer_workflow::plugin_store::row_by_ref(&db, &input.workflow)?
@@ -153,15 +217,11 @@ pub fn start_run(
     let now = ctx.now;
     let (run_id, fx) = db::immediate(&mut db, |tx| {
         let mut fx = Effects::default();
-        let run_id = insert_run(tx, &def, input, &project_key, now)?;
+        let run_id = insert_run(tx, &def, input, child, &project_key, now)?;
         fx.publish(&run_id);
         let run = db::require_run(tx, &run_id)?;
         if matches!(def.steps.get(&def.entry), Some(StepDef::End {})) {
-            tx.execute(
-                "UPDATE workflow_runs SET status = 'done', rev = rev + 1, updated_at = ?, meaningful_at = ? WHERE id = ?",
-                params![now, now, run_id],
-            )
-            .map_err(internal)?;
+            engine::set_status(tx, &run_id, "done", None, None, now, &mut fx)?;
         } else {
             engine::start_step_tx(tx, &run, &def, &def.entry, 1, None, now, &mut fx)?;
         }
@@ -203,7 +263,21 @@ pub fn start_run(
             return Err(error);
         }
     }
-    Ok(db::require_run(&db, &run_id)?.to_value())
+    db::require_run(&db, &run_id)
+}
+
+/// `run.choose`: the child run the step chose.
+#[allow(clippy::too_many_arguments)]
+pub fn choose(
+    ctx: &Ctx,
+    tasks: &dyn StepTasks,
+    host: &Host,
+    run_id: &str,
+    step_id: &str,
+    workflow: &str,
+    reason: &str,
+) -> Result<Value, CoreError> {
+    crate::choose::choose(ctx, tasks, host, run_id, step_id, workflow, reason).map(|r| r.to_value())
 }
 
 /// `run.answer`.
@@ -444,17 +518,7 @@ pub fn start_missing_entry(
             return Ok(fx);
         }
         if matches!(def.steps.get(&def.entry), Some(StepDef::End {})) {
-            db::patch_run(
-                tx,
-                &run.id,
-                None,
-                &RunPatch {
-                    status: Some("done".into()),
-                    ..RunPatch::default()
-                },
-                ctx.now,
-            )?;
-            fx.publish(&run.id);
+            engine::set_status(tx, &run.id, "done", None, None, ctx.now, &mut fx)?;
             return Ok(fx);
         }
         if def
