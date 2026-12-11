@@ -1,5 +1,6 @@
 /** How the service runs a plugin's MCP tools and commands for a caller it has identified (`src/api/ops-plugin-tools.ts`). */
 import { CoreError, PluginReportedError } from "../core/errors";
+import { stepByTaskLineage } from "../workflow/store";
 import { readTask } from "../tasks/store";
 import type { Ctx } from "../types";
 import { CallAdmission } from "./admission";
@@ -134,7 +135,15 @@ async function callResources(ctx: Ctx, manifest: PluginManifest, caller: PluginC
     for (const note of notes) appendPluginLog(ctx, manifest.id, "canvas", note);
     // The project the call names also brings the service's reports and approvals of it (read only copies that end with the call).
     // `canvasResources` has already refused a project the caller may not reach, an executor's included.
-    if (typeof project === "string" && resources) return hostGrant(ctx, project, resources, boards?.length ? { boards } : {});
+    if (typeof project === "string" && resources) {
+      // canvasResources validated the explicit choice and granted that worktree. Only an identified
+      // executor or a deliberately selected run/step supplies evidence to a build's publication gate.
+      const taskId = caller.kind === "executor" ? caller.taskId
+        : typeof choice.view === "string" && choice.view.startsWith("task:") ? choice.view.slice(5) : undefined;
+      const sourceRunId = taskId ? stepByTaskLineage(ctx, taskId)?.runId
+        : choice.view === undefined && typeof choice.run === "string" ? choice.run : undefined;
+      return hostGrant(ctx, project, resources, { boards, sourceRunId });
+    }
     return { resources, dispose: () => {} };
   }
   return { resources: withTrees(ctx, requests), dispose: () => {} };

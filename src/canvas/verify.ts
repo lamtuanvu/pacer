@@ -90,10 +90,10 @@ export function storeBuiltReport(ctx: Ctx, projectId: string, report: LayoutRepo
 }
 
 /** Records a comparison for a board in a view (see `resultView`) and tells subscribers (one board event). */
-export async function recordComparison(ctx: Ctx, projectId: string, view: string, boardId: string, result: StoredVerifyResult, pictures?: RunPictures): Promise<void> {
+export async function recordComparison(ctx: Ctx, projectId: string, view: string, boardId: string, result: StoredVerifyResult, pictures?: RunPictures, sourceRunId?: string): Promise<void> {
   const state = projectState(ctx, projectId);
   if (!state.boards.some(b => b.id === boardId && (b.view === view || b.view === BASE_VIEW))) throw new CoreError("not_found", `unknown board ${boardId}`);
-  const stored = recordVerify(ctx, projectId, view, boardId, result);
+  const stored = recordVerify(ctx, projectId, view, boardId, result, sourceRunId);
   // The pictures are tied to this result by its time: a result recorded without a run's pictures shows none.
   if (pictures) registerShots(ctx, projectId, view, boardId, pictures, stored.at);
   await pokeCanvas(ctx, projectId);

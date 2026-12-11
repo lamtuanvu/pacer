@@ -1399,7 +1399,7 @@ export async function startPendingEntries(
 
 export async function startRun(
   ctx: Ctx,
-  input: { workflow: string; repo: string; brief: string; title?: string; priority?: RunPriority; publish?: "draft"; origin?: string; seed?: RunSeed },
+  input: { workflow: string; repo: string; brief: string; title?: string; priority?: RunPriority; publish?: "draft"; origin?: string; seed?: RunSeed; onInsert?: (run: RunRow) => void },
   spawn?: SpawnRunner,
   deps: EngineDeps = defaultEngineDeps,
   child?: {
@@ -1509,7 +1509,13 @@ export async function startRun(
     } : {}),
   });
   let run: RunRow;
-  try { run = insert(); }
+  try {
+    run = input.onInsert ? workflowDatabase(ctx).transaction(() => {
+      const row = insert();
+      input.onInsert!(row);
+      return row;
+    }).immediate() : insert();
+  }
   catch (error) { if (seeded) await dropSeededBranch(ctx, input.repo, runBranchName(seeded.id)); throw error; }
   finally { if (seeded) seedingDone(ctx, seeded.id); }
   if (child ? child.publishOptIn === "draft" : input.publish === "draft") setPublishOptIn(ctx, run.id, "draft");

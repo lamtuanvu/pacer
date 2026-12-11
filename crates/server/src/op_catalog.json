@@ -2376,7 +2376,7 @@
     }
   },
   "canvas.project.get": {
-    "description": "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note. The person also gets run, the design run started for the project: runId, step, status, openQuestion, revisionPending, failedBranches, boardsByBranch and boardTitles (the title of each of those boards, by board id); and builds, the latest build run of each board (board, runId, workflow, status, the board content it was started for as hash, and at).",
+    "description": "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note. The person also gets run, the design run started for the project: runId, step, status, openQuestion, revisionPending, failedBranches, boardsByBranch and boardTitles (the title of each of those boards, by board id); and builds, the latest build run of each board, followed by any older build still running for another revision (board, runId, workflow, status, the board content it was started for as hash, and at).",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",

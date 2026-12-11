@@ -18,6 +18,7 @@ export interface HostGrant { resources: CallResources | undefined; dir: string |
 export interface HostGrantOptions {
   /** The boards the call names; when none, the boards a person approved. */
   boards?: readonly string[];
+  sourceRunId?: string;
 }
 
 /** Most the reports of one call may weigh together. */
@@ -64,6 +65,6 @@ export async function hostGrant(ctx: Ctx, projectId: string, resources: CallReso
     // for the report of a built screen (`capability.canvas.urlReport`), which the host writes there; it goes with the call.
     const granted = withTrees(ctx, [{ name: "reports", root: `${made.dir}/reports`, mode: "read" }, { name: "approvals", root: `${made.dir}/approvals`, mode: "read" }, { name: "built", root: `${made.dir}/built`, mode: "read" }], resources);
     const where = callView(ctx, projectId, granted);
-    return { resources: granted && where ? { ...granted, canvas: { project: projectId, built: `${made.dir}/built`, ...where } } : granted, dir: made.dir, dispose: made.dispose };
+    return { resources: granted && where ? { ...granted, canvas: { project: projectId, built: `${made.dir}/built`, ...where, ...(options.sourceRunId ? { sourceRunId: options.sourceRunId } : {}) } } : granted, dir: made.dir, dispose: made.dispose };
   } catch (error) { made.dispose(); throw error; }
 }

@@ -20,8 +20,7 @@ import { projectKind } from "./check";
 import { listKinds } from "./kinds";
 import { projectState, type ProjectState } from "./scan";
 import { rememberedKinds } from "./findings";
-import { buildsOfRun, listBuilds, runsOfProject } from "./store";
-import { latestVerifyOf } from "./findings";
+import { buildsOfRun, canvasDatabase, runsOfProject } from "./store";
 import type { ProjectRow } from "./store";
 import { PLUGIN_ID } from "../plugins/tools-protocol";
 import { BASE_VIEW, gitToplevel, runOfView, runView } from "./views";
@@ -252,17 +251,23 @@ export function existingBuildRun(ctx: Ctx, plan: Pick<BuildPlan, "workflow" | "r
 }
 
 /**
- * A board whose content a build run is still building: the service's record of each board's latest build, of this content, by a run that has
+ * A board whose content a build run is still building: the service's record of this board and content, by a run that has
  * not ended. A second build of it is refused, whatever the request (another workflow, more boards), so two runs never build one design.
  */
 export function liveBuildOf(ctx: Ctx, projectId: string, plan: Pick<BuildPlan, "hashes">): { board: string; runId: string } | undefined {
-  const live = new Set(liveRuns(ctx).map(run => run.id));
-  return listBuilds(ctx, projectId).find(row => plan.hashes[row.board] === row.hash && live.has(row.runId));
+  const query = canvasDatabase(ctx).query<{ board: string; runId: string }, [string, string, string]>(
+    `SELECT b.board, b.run_id AS runId FROM canvas_build_boards b JOIN workflow_runs r ON r.id = b.run_id
+     WHERE b.project_id = ? AND b.board = ? AND b.hash = ? AND r.status IN ('running','waiting') LIMIT 1`);
+  for (const [board, hash] of Object.entries(plan.hashes)) {
+    const busy = query.get(projectId, board, hash);
+    if (busy) return busy;
+  }
+  return undefined;
 }
 
 /**
  * "The run checks its work" (Build tab): a build run that a canvas build started is not published until a verify of each board's handed-off
- * content, made since the build started, has passed (no differences). Called at the run's publish approval, before the answer is claimed, so
+ * content by this build or one of its descendants has passed (no differences). Checked before push and before approval is claimed, so
  * the question stays open: the person (or the planner) runs the check with --run, or answers revise. Without a passing result the refusal says
  * plainly which board was not checked or how it differs. A run no canvas build started is not held.
  */
@@ -271,9 +276,8 @@ export function assertBuildVerified(ctx: Ctx, runId: string): void {
   if (!builds.length) return;
   const parts: string[] = [];
   for (const b of builds) {
-    const verify = latestVerifyOf(ctx, b.projectId, b.board, b.hash, b.at);
-    if (!verify) parts.push(`board ${b.board} has not been checked against the built screen (no verify of the content that was handed off)`);
-    else if (verify.mismatches > 0) parts.push(`board ${b.board} differs from the built screen in ${verify.mismatches} ${verify.mismatches === 1 ? "place" : "places"}`);
+    if (b.mismatches === null) parts.push(`board ${b.board} has not been checked against the built screen (no verify of the content that was handed off)`);
+    else if (b.mismatches > 0) parts.push(`board ${b.board} differs from the built screen in ${b.mismatches} ${b.mismatches === 1 ? "place" : "places"}`);
   }
   if (!parts.length) return;
   const root = builds[0]!.runId;

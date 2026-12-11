@@ -29,6 +29,8 @@ import { listTasks, updateTask } from "../src/tasks/store";
 import { registerWork } from "../src/dispatch/work";
 import { callPluginTool, runPluginCommand } from "../src/plugins/tool-call";
 import { recordVerify, storedVerify } from "../src/canvas/findings";
+import { buildsOfRun, canvasDatabase, listBuilds, recordBuild, resetCanvasSchemaReadyForTests } from "../src/canvas/store";
+import { assertBuildVerified, liveBuildOf } from "../src/canvas/build";
 import { projectState } from "../src/canvas/scan";
 import { fakeBrowser } from "./fixtures/fake-browser";
 
@@ -282,21 +284,55 @@ test("Q8: a build run is not published until a verify of each board's handed-off
     await callOp(ctx, "workflow.add", { source: PUBLISH_FLOW });
     const out = await build(ctx, id, {}) as any;
     const runId = out.run.id as string;
-    await Bun.sleep(5);
     const answer = () => callOp(ctx, "run.answer", { id: runId, step: "approve_publish", answer: "approve", expect_rev: getRun(ctx, runId)!.rev }, { ...stub(), ...HUMAN });
     await until(() => getRun(ctx, runId)?.status === "waiting");
     const none = await code(answer());
     expect(none).toMatchObject({ code: "conflict", message: expect.stringContaining("board home has not been checked against the built screen") });
     expect(none.hint).toContain("--run " + runId);
     const result = (mismatches: unknown[]) => ({ board: "home", hash: sha(HTML), url: "http://127.0.0.1:5173/", matched: 2, extraElements: 0, at: 1, mismatches });
-    recordVerify(ctx, id, "base", "home", result([{ key: "k1", selector: "#go", kind: "missing" }]) as never);
+    // A comparison in the person's checkout displays normally but cannot release a build.
+    recordVerify(ctx, id, "base", "home", result([]) as never);
+    expect(await code(answer())).toMatchObject({ code: "conflict" });
+    recordVerify(ctx, id, "base", "home", result([{ key: "k1", selector: "#go", kind: "missing" }]) as never, runId);
     expect(await code(answer())).toMatchObject({ code: "conflict", message: expect.stringContaining("board home differs from the built screen in 1 place") });
     expect(getRun(ctx, runId)!.status).toBe("waiting");
-    recordVerify(ctx, id, "base", "home", result([]) as never);
+    recordVerify(ctx, id, "base", "home", result([]) as never, runId);
     // A passing verify of the handed-off content lets the approval through.
     expect(await answer()).toBeTruthy();
   } finally { await shutdownPlugins(ctx); }
 }, 120_000);
+
+test("a second revision keeps the first live build's membership, duplicate guard and verification independent", async () => {
+  const { ctx, id, repo } = await world();
+  try {
+    const { run } = await build(ctx, id, {}) as { run: { id: string } };
+    const { insertRun } = await import("../src/workflow/store");
+    const other = insertRun(ctx, { workflow: "pacer-dev/feature", version: 1, brief: "second revision", repo });
+    const before = sha(HTML), after = sha(HTML + "<p>new</p>");
+    recordBuild(ctx, id, "home", other.id, after);
+    expect(listBuilds(ctx, id).map(b => b.runId)).toEqual([other.id, run.id]);
+    expect(liveBuildOf(ctx, id, { hashes: { home: before } })?.runId).toBe(run.id);
+    expect(() => assertBuildVerified(ctx, run.id)).toThrow("has not been checked");
+    const result = { board: "home", url: "http://127.0.0.1:5173/", matched: 2, extraElements: 0, at: 1, mismatches: [] };
+    recordVerify(ctx, id, "base", "home", { ...result, hash: before }, other.id);
+    expect(() => assertBuildVerified(ctx, run.id)).toThrow("has not been checked");
+    expect(() => assertBuildVerified(ctx, other.id)).toThrow("has not been checked");
+    recordVerify(ctx, id, "base", "home", { ...result, hash: after }, other.id);
+    expect(() => assertBuildVerified(ctx, other.id)).not.toThrow();
+    expect(() => assertBuildVerified(ctx, run.id)).toThrow("has not been checked");
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("an existing build retains its original board membership after schema upgrade and requires scoped verification", async () => {
+  const { ctx, id } = await world();
+  try {
+    const { run } = await build(ctx, id, {}) as { run: { id: string } };
+    canvasDatabase(ctx).exec("DROP TABLE canvas_build_boards");
+    resetCanvasSchemaReadyForTests();
+    expect(buildsOfRun(ctx, run.id)).toMatchObject([{ projectId: id, board: "home", hash: sha(HTML), mismatches: null }]);
+    expect(() => assertBuildVerified(ctx, run.id)).toThrow("has not been checked");
+  } finally { await shutdownPlugins(ctx); }
+});
 
 test("Q8: a run that no canvas build started publishes as before, with no verify", async () => {
   const { ctx, repo } = await world({ flow: false });
@@ -427,6 +463,7 @@ test("approve, build: the step's real worktree holds the handoff, and verify the
     const done = await callPluginTool(ctx, "pacer-design", "verify", { project: id, board: "home", url: "http://127.0.0.1:5173/" }, caller);
     expect(done.isError, done.content[0]!.text).toBe(false);
     expect(storedVerify(ctx, id, "base", "home")).toMatchObject({ hash: sha(HTML), from: `task:${step.id}` });
+    expect(() => assertBuildVerified(ctx, out.run.id)).not.toThrow();
     expect(gitOut(repo, "status", "--porcelain")).toBe("");
   } finally { await shutdownPlugins(ctx); }
 });
@@ -458,6 +495,7 @@ test("the person or a planner verifies a build in the run's worktree with --run,
     const done = await callPluginTool(ctx, "pacer-design", "verify", { ...input, run }, { kind: "user" });
     expect(done.isError, done.content[0]!.text).toBe(false);
     expect(storedVerify(ctx, id, "base", "home")).toMatchObject({ hash: sha(HTML), from: `task:${step.id}` });
+    expect(() => assertBuildVerified(ctx, run)).not.toThrow();
     // The command form takes the same flag.
     const cmd = await runPluginCommand(ctx, "pacer-design", "verify", ["--project", id, "--board", "home", "--url", "http://127.0.0.1:5173/", "--run", run], undefined, { kind: "user" });
     expect(cmd.exitCode, cmd.stderr).toBe(0);
@@ -514,7 +552,10 @@ test("a seeded run is never runnable without its seed: the first step's delegati
   const { ctx, id, repo } = await world();
   const seen: string[] = [];
   const delegate: OpDeps["delegate"] = async (c, input: DelegateInput) => {
-    if (input.brief.base) seen.push(gitOut(repo, "ls-tree", "-r", "--name-only", input.brief.base, "design/handoff"));
+    if (input.brief.base) {
+      seen.push(gitOut(repo, "ls-tree", "-r", "--name-only", input.brief.base, "design/handoff"));
+      expect(listBuilds(ctx, id)).toMatchObject([{ board: "home", hash: sha(HTML) }]);
+    }
     return stub().delegate!(c, input);
   };
   try {
@@ -679,7 +720,7 @@ test("S3: a build step's board the canvas saw before the build was recorded is r
     writeFileSync(join(workdir, "design", "boards", "home.html"), HTML + "<p>built</p>");
     const builds = listBuilds(ctx, id);
     // The window between the run's first step and the build's record: the step's view is an ordinary view.
-    canvasDatabase(ctx).query("DELETE FROM canvas_builds WHERE project_id = ?").run(id);
+    canvasDatabase(ctx).query("DELETE FROM canvas_build_boards WHERE project_id = ?").run(id);
     const before = scanEvents(scanProject(ctx, id));
     const key = `${id}/task:${step.id}/home`;
     expect(before.some(e => e.type === "entity" && e.data.id === key && !("removed" in e.data))).toBe(true);

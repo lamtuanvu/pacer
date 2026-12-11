@@ -480,6 +480,8 @@ export async function publishRun(ctx: Ctx, runId: string, input: PublishInput): 
     const repoSlug = await originRepoSlug(ctx, wt);
     const stored = await assertPushablePr(ctx, live, via, wt, pathEnv, ghBin, repoSlug);
 
+    const { canvasInUse } = await import("../canvas/store");
+    if (canvasInUse(ctx)) (await import("../canvas/build")).assertBuildVerified(ctx, live.id);
     const pushed = await ctx.run(
       ["git", "-C", wt, "push", "origin", `refs/heads/${live.branch}:refs/heads/${live.branch}`],
       120_000,

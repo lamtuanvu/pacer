@@ -49,7 +49,7 @@ import { VIEWPORT_WIDTHS } from "../canvas/report-schema";
 import { agentThread, exportThreads } from "../canvas/comments";
 import { listAttachments, publicAttachment } from "../canvas/attach";
 import { reviewContext, runOfProject, type ReviewContext } from "../canvas/run-link";
-import { getDefinition, getRun, stepByTaskLineage, workflowSchemaPresent } from "../workflow/store";
+import { getDefinition, getRun, type RunRow, stepByTaskLineage, workflowSchemaPresent } from "../workflow/store";
 import { appendActivity } from "../activity/log";
 import { existingBuildRun, liveBuildOf, oneBuildAtATime, planBuild, BUILD_BOARDS_MAX } from "../canvas/build";
 import { startRun } from "../workflow/engine";
@@ -921,7 +921,7 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.project.get": op({
-    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note. The person also gets run, the design run started for the project: runId, step, status, openQuestion, revisionPending, failedBranches, boardsByBranch and boardTitles (the title of each of those boards, by board id); and builds, the latest build run of each board (board, runId, workflow, status, the board content it was started for as hash, and at).",
+    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note. The person also gets run, the design run started for the project: runId, step, status, openQuestion, revisionPending, failedBranches, boardsByBranch and boardTitles (the title of each of those boards, by board id); and builds, the latest build run of each board, followed by any older build still running for another revision (board, runId, workflow, status, the board content it was started for as hash, and at).",
     params: z.object({ id: projectId }),
     handler: (ctx, p, deps) => {
       const access = requireProject(ctx, p.id);
@@ -1187,11 +1187,10 @@ export const canvasOps: Record<string, OpDef> = {
         const busy = liveBuildOf(ctx, p.id, plan);
         if (busy) throw new CoreError("conflict", `board ${busy.board} is already being built: its build run ${busy.runId} has not ended`, "Follow that run; build again once it has ended.", { board: busy.board, run_id: busy.runId });
         // The canvas shows each board's build run, also after a reload, so Build this is not offered twice for one content.
-        const remember = (runId: string) => { for (const board of plan.boards) recordBuild(ctx, p.id, board, runId, plan.hashes[board]!); };
+        const onInsert = (run: RunRow) => { for (const board of plan.boards) recordBuild(ctx, p.id, board, run.id, plan.hashes[board]!); };
         const { deps: engine, spawn } = engineDeps(deps);
         const seed = { message: `design: hand off ${plan.boards.join(", ")} for the build run`, files: plan.files, base: plan.base, tree: plan.design };
-        const run = await startRun(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, title: plan.title, origin: "human", seed }, spawn, engine);
-        remember(run.id);
+        const run = await startRun(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, title: plan.title, origin: "human", seed, onInsert }, spawn, engine);
         return { run, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
       });
     },

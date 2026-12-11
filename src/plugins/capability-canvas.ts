@@ -117,7 +117,7 @@ async function verifyRecord(authority: CallAuthority, ctx: CallAuthority["ctx"],
   const place = resultView(ctx, canvas.project, canvas.view, board);
   const labels = Object.fromEntries(result.mismatches.flatMap(m => { const label = seen.labels.get(m.key); return label === undefined ? [] : [[m.key, label]]; }));
   const stored = { ...(result as VerifyResult), hash: seen.boardHash, ...(place.from ? { from: place.from } : {}), ...(Object.keys(labels).length ? { labels } : {}) };
-  await recordComparison(ctx, canvas.project, place.view, board, stored, seen.pictures);
+  await recordComparison(ctx, canvas.project, place.view, board, stored, seen.pictures, canvas.sourceRunId);
   return { ok: true };
 }
 
