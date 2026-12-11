@@ -293,6 +293,9 @@ fn reconcile_orphans(
 pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
     let mut db = db::open(ctx)?;
     let mut report = TickReport::default();
+    if let Err(error) = crate::choose::reconcile_claims(&mut db, ctx.now) {
+        eprintln!("workflow: choose claims not reconciled: {}", error.message);
+    }
     // An orphan the store cannot read now must not hold back the settlements.
     let orphans = reconcile_orphans(ctx, &mut db, tasks, &mut report);
     if let Err(error) = &orphans {
@@ -411,6 +414,7 @@ fn ended_run_leftovers(db: &Connection, now: f64) -> Result<Leftovers, CoreError
 pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
     let mut db = db::open(ctx)?;
     let mut report = TickReport::default();
+    crate::choose::reconcile_claims(&mut db, ctx.now)?;
     let (stale, roots) = ended_run_leftovers(&db, ctx.now)?;
     apply(
         ctx,

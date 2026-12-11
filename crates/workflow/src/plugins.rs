@@ -735,6 +735,20 @@ pub fn assert_plugin_allows_start(
 /// definition whose plugin is live again has its stale disabled flag cleared. (The run
 /// engine, S6.W2, calls this before it creates a run.)
 pub fn assert_definition_startable(ctx: &Ctx, host: &Host, def_ref: &str) -> Result<(), CoreError> {
+    definition_startable(ctx, host, def_ref, true)
+}
+
+/// Check a candidate without changing its stored disabled flag.
+pub fn probe_definition_startable(ctx: &Ctx, host: &Host, def_ref: &str) -> Result<(), CoreError> {
+    definition_startable(ctx, host, def_ref, false)
+}
+
+fn definition_startable(
+    ctx: &Ctx,
+    host: &Host,
+    def_ref: &str,
+    apply: bool,
+) -> Result<(), CoreError> {
     let row = defs::with_store(ctx, |db| plugin_store::row_by_ref(db, def_ref))?
         .ok_or_else(|| CoreError::new(Code::NotFound, format!("unknown workflow '{def_ref}'")))?;
     let shown = format!("{}@{}", row.id, row.version);
@@ -743,7 +757,8 @@ pub fn assert_definition_startable(ctx: &Ctx, host: &Host, def_ref: &str) -> Res
     }
     if parse_origin(&row.origin).is_some() {
         assert_plugin_allows_start(ctx, host, &row.origin, &row.id)?;
-        if row.disabled
+        if apply
+            && row.disabled
             && let Some((plugin_id, _)) = parse_origin(&row.origin)
         {
             let _ = defs::with_store(ctx, |db| {

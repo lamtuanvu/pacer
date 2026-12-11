@@ -203,3 +203,38 @@ async fn run_start_refuses_an_invalid_definition_before_a_run_exists() {
     assert!(no_runs(&fx));
     fx.host.shutdown().await;
 }
+
+#[tokio::test]
+async fn reaching_a_choose_step_does_not_enable_a_disabled_plugin_definition() {
+    let fx = Fx::new();
+    let good = flow("fx-flows/good", 1, "inline prompt");
+    fx.install(
+        "fx-flows",
+        &["good"],
+        &[page("good", 1, &good, json!({}), None)],
+    );
+    fx.grant("fx-flows", &["good"]);
+    fx.sync("fx-flows").await;
+    let source = "id: picker\nversion: 1\nsteps:\n  choose:\n    type: choose_workflow\n    from: [fx-flows/good]\n  done:\n    type: end\nedges:\n  - [choose, done]\n";
+    let checked = pacer_workflow::validate::check_source(source);
+    defs::with_store(&fx.ctx, |db| {
+        defs::add_definition(db, checked.def.as_ref().unwrap(), source, 1.0)?;
+        pacer_workflow::plugin_store::set_plugin_disabled(db, "fx-flows", true)
+    })
+    .unwrap();
+    let input = pacer_workflow_run::service::StartInput {
+        workflow: "picker".into(),
+        repo: fx.ctx.home.to_string_lossy().into_owned(),
+        brief: "brief".into(),
+        ..Default::default()
+    };
+    pacer_workflow_run::service::start_run(&fx.ctx, &NoTasks, &fx.host, &input).unwrap();
+    let disabled = defs::with_store(&fx.ctx, |db| {
+        pacer_workflow::plugin_store::row_by_ref(db, "fx-flows/good")
+    })
+    .unwrap()
+    .unwrap()
+    .disabled;
+    assert!(disabled);
+    fx.host.shutdown().await;
+}

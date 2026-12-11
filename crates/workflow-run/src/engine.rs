@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 
 /// The engine's work outside the transaction that decided it.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct Effects {
     /// Agent rows written `running` with no task yet: delegate them.
     pub delegate: Vec<StepKey>,
@@ -223,11 +223,42 @@ pub fn set_status(
             fx.roots.push((root.clone(), status.to_owned()));
         }
         fx.publish(run_id);
-        crate::choose::settle_parent_tx(tx, &updated, now, fx)?;
+        // Isolate a deterministic parent error from the child's terminal write. Database
+        // errors still abort the outer transaction; recovery can retry it safely.
+        isolate_parent_settlement(tx, run_id, fx, |tx, fx| {
+            crate::choose::settle_parent_tx(tx, &updated, now, fx)
+        })?;
         return Ok(Some(updated));
     }
     fx.publish(run_id);
     Ok(Some(updated))
+}
+
+pub(crate) fn isolate_parent_settlement(
+    tx: &Transaction<'_>,
+    run_id: &str,
+    fx: &mut Effects,
+    settle: impl FnOnce(&Transaction<'_>, &mut Effects) -> Result<(), CoreError>,
+) -> Result<(), CoreError> {
+    tx.execute_batch("SAVEPOINT parent_settlement")
+        .map_err(internal)?;
+    let before = fx.clone();
+    match settle(tx, fx) {
+        Ok(()) => tx
+            .execute_batch("RELEASE parent_settlement")
+            .map_err(internal)?,
+        Err(error) if error.code != Code::Internal && error.code != Code::Unavailable => {
+            tx.execute_batch("ROLLBACK TO parent_settlement; RELEASE parent_settlement")
+                .map_err(internal)?;
+            *fx = before;
+            eprintln!(
+                "workflow: parent settlement for {run_id} deferred: {}",
+                error.message
+            );
+        }
+        Err(error) => return Err(error),
+    }
+    Ok(())
 }
 
 fn mark_waiting(

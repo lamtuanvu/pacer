@@ -321,6 +321,41 @@ fn workflow_auto_runs_the_router_and_run_choose_starts_a_child_under_it() {
         "{}",
         refused.body
     );
+    let other = start(&sb, &service, "auto");
+    let other_id = other["id"].as_str().unwrap();
+    let token = grant(&sb, other_id);
+    let refused = sb.http_with_token(&service, &token, "run.choose", choice.clone());
+    assert_ne!(refused.status, 200, "{}", refused.body);
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute("UPDATE work_grants SET revoked = 1 WHERE kind = 'run'", [])
+        .unwrap();
+    let refused = sb.http_with_token(&service, &token, "run.choose", choice.clone());
+    assert_ne!(refused.status, 200, "{}", refused.body);
+    let work = format!("pwg_{}", "d4".repeat(32));
+    use sha2::{Digest, Sha256};
+    let hash = hex::encode(Sha256::digest(work.as_bytes()));
+    let task = "t-20261211-120000-abcd";
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    store.create(&json!({"id": task, "rev": 1, "createdAt": 1, "title": "fixture", "kind": "debug", "brief": {"goal": "fixture", "repo": sb.repo()}, "state": "queued", "attempts": []}), 1.0).unwrap();
+    store
+        .update_current(task, 2.0, |record| {
+            record["state"] = json!("running");
+            Ok(())
+        })
+        .unwrap();
+    drop(store);
+    db.execute("INSERT INTO work_grants(hash, task_id, attempt, expires, revoked, kind, conversation_id) VALUES (?, ?, 1, 4e12, 0, 'work', '')", rusqlite::params![hash, task]).unwrap();
+    let refused = sb.http_with_token(&service, &work, "run.choose", choice.clone());
+    assert_ne!(refused.status, 200, "{}", refused.body);
+    assert!(
+        refused
+            .body
+            .contains("Operation is not allowed by this work grant"),
+        "{}",
+        refused.body
+    );
+    drop(db);
     let token = grant(&sb, &id);
     let reply = sb.http_with_token(&service, &token, "run.choose", choice);
     assert_eq!(reply.status, 200, "{}", reply.body);
@@ -365,11 +400,30 @@ fn a_choose_step_without_a_valid_choice_fails_and_a_disabled_choice_is_refused()
         json!({"source": picker("missing/one")}),
     );
     let failed = start(&sb, &service, "pick");
-    assert_eq!(failed["status"], "failed", "{failed}");
-    assert_eq!(
-        failed["reason"], "no valid choice for step choose: unknown workflow 'missing/one'",
-        "{failed}"
+    assert_eq!(failed["status"], "waiting", "{failed}");
+    let failed_id = failed["id"].as_str().unwrap();
+    let before = get(&sb, &service, failed_id);
+    assert_eq!(rows(&before, "choose")[0]["status"], "failed", "{before}");
+    ok(
+        &sb,
+        &service,
+        "step.retry",
+        json!({"id": failed_id, "step": "choose", "expect_rev": before["run"]["rev"]}),
     );
+    let retried = get(&sb, &service, failed_id);
+    assert!(
+        rows(&retried, "choose")
+            .iter()
+            .any(|row| row["attempt"] == 2 && row["status"] == "failed"),
+        "{retried}"
+    );
+    ok(
+        &sb,
+        &service,
+        "step.skip",
+        json!({"id": failed_id, "step": "choose", "expect_rev": retried["run"]["rev"]}),
+    );
+    assert_eq!(get(&sb, &service, failed_id)["run"]["status"], "done");
     // A choice the start gate refuses is refused with the gate's reason; the step still waits.
     ok(&sb, &service, "workflow.add", json!({"source": CHILD}));
     let second = picker("child").replace("version: 1", "version: 2");

@@ -413,17 +413,19 @@ fn a_child_failure_waits_for_retry_and_a_stop_of_the_parent_stops_the_child() {
 }
 
 #[test]
-fn a_choose_step_with_no_valid_choice_fails_the_run_with_a_reason() {
+fn a_choose_step_with_no_valid_choice_fails_the_step_with_a_reason() {
     let fx = Fx::new();
     fx.add(&picker("missing/one"));
     let started = fx.start("pick").unwrap();
-    assert_eq!(started["status"], "failed", "{started}");
-    assert_eq!(
-        started["reason"],
-        "no valid choice for step choose: unknown workflow 'missing/one'"
-    );
-    let step = fx.step(&run_id(&started), "choose");
+    assert_eq!(started["status"], "waiting", "{started}");
+    let id = run_id(&started);
+    let step = fx.step(&id, "choose");
+    assert_eq!(waking(&fx, &id, "step_failed"), 1);
     assert_eq!(step.status, "failed");
+    assert_eq!(
+        step.error.as_deref(),
+        Some("no valid choice for step choose: unknown workflow 'missing/one'")
+    );
 }
 
 #[test]
@@ -479,4 +481,231 @@ fn workflow_auto_starts_the_configured_router() {
         e.message,
         "workflows.router 'nope/router' is not installed (run.start auto)"
     );
+}
+
+#[test]
+fn stale_choose_claims_are_released_or_stamped_on_periodic_and_startup_passes() {
+    let fx = Fx::new();
+    fx.add(CHILD);
+    fx.add(&picker("child"));
+    let id = run_id(&fx.start("pick").unwrap());
+    let conn = fx.conn();
+    conn.execute(
+        "UPDATE workflow_steps SET result = ? WHERE run_id = ? AND step_id = 'choose'",
+        rusqlite::params![
+            json!({"choosing": true, "choosingAt": fx.ctx.now - 61.0}).to_string(),
+            id
+        ],
+    )
+    .unwrap();
+    drop(conn);
+    fx.tick();
+    assert!(fx.step(&id, "choose").result.is_none());
+    let host = fx.host();
+    let child = choose::choose(&fx.ctx, &fx.tasks, &host, &id, "choose", "child", "r").unwrap();
+    let conn = fx.conn();
+    conn.execute(
+        "UPDATE workflow_steps SET result = ? WHERE run_id = ? AND step_id = 'choose'",
+        rusqlite::params![
+            json!({"choosing": true, "choosingAt": fx.ctx.now - 61.0, "workflow": "child"})
+                .to_string(),
+            id
+        ],
+    )
+    .unwrap();
+    drop(conn);
+    tick::startup(&fx.ctx, &fx.tasks).unwrap();
+    assert_eq!(
+        fx.step(&id, "choose").result.unwrap()["childRunId"],
+        child.id
+    );
+}
+
+#[test]
+fn choosing_in_a_paused_tree_does_not_claim_the_step() {
+    let fx = Fx::new();
+    fx.add(CHILD);
+    fx.add(&picker("child"));
+    let id = run_id(&fx.start("pick").unwrap());
+    fx.conn()
+        .execute(
+            "UPDATE workflow_runs SET paused_reason = 'person' WHERE id = ?",
+            [&id],
+        )
+        .unwrap();
+    let host = fx.host();
+    let error = choose::choose(&fx.ctx, &fx.tasks, &host, &id, "choose", "child", "r").unwrap_err();
+    assert!(error.message.contains("paused"), "{}", error.message);
+    assert!(fx.step(&id, "choose").result.is_none());
+}
+
+#[test]
+fn branch_retry_limit_is_scoped_to_the_fanout_visit() {
+    let fx = Fx::new();
+    fx.add(&fan("all", "x, y"));
+    let id = run_id(&fx.start("fan").unwrap());
+    let mut base = branch(&fx, &id, "x");
+    base.status = "failed".into();
+    base.advanced_at = Some(fx.ctx.now);
+    let mut rows = Vec::new();
+    for attempt in 1..=4 {
+        let mut row = base.clone();
+        row.key.attempt = attempt;
+        row.trigger = Some(format!("retry:1:{id}/f/x#{attempt}"));
+        rows.push(row);
+    }
+    assert!(crate::fanout::retries_spent(&rows, rows.last().unwrap()));
+    let mut second = base;
+    second.key.attempt = 5;
+    second.trigger = Some(format!("retry:2:{id}/f/x#5"));
+    rows.push(second.clone());
+    assert!(!crate::fanout::retries_spent(&rows, &second));
+}
+
+#[test]
+fn missing_choice_can_be_retried_and_skipped() {
+    let fx = Fx::new();
+    fx.add(&picker("missing/one"));
+    let id = run_id(&fx.start("pick").unwrap());
+    let rev = fx.run(&id).rev;
+    service::skip_or_retry(&fx.ctx, &fx.tasks, &id, "choose", None, rev, true).unwrap();
+    let step = fx.step(&id, "choose");
+    assert_eq!((step.key.attempt, step.status.as_str()), (2, "failed"));
+    let rev = fx.run(&id).rev;
+    service::skip_or_retry(&fx.ctx, &fx.tasks, &id, "choose", None, rev, false).unwrap();
+    assert_eq!(fx.run(&id).status, "done");
+}
+
+#[test]
+fn paused_intermediate_ancestor_refuses_choice() {
+    let fx = Fx::new();
+    fx.add(CHILD);
+    fx.add(&picker("child, pick"));
+    let root = run_id(&fx.start("pick").unwrap());
+    let host = fx.host();
+    let middle = choose::choose(&fx.ctx, &fx.tasks, &host, &root, "choose", "pick", "r").unwrap();
+    let leaf =
+        choose::choose(&fx.ctx, &fx.tasks, &host, &middle.id, "choose", "pick", "r").unwrap();
+    fx.conn()
+        .execute(
+            "UPDATE workflow_runs SET paused_reason = 'person' WHERE id = ?",
+            [&middle.id],
+        )
+        .unwrap();
+    let error =
+        choose::choose(&fx.ctx, &fx.tasks, &host, &leaf.id, "choose", "child", "r").unwrap_err();
+    assert!(error.message.contains("paused"), "{}", error.message);
+    assert!(fx.step(&leaf.id, "choose").result.is_none());
+}
+
+#[test]
+fn concurrent_join_transactions_advance_once() {
+    let fx = Fx::new();
+    fx.add(&fan("any", "x, y"));
+    let id = run_id(&fx.start("fan").unwrap());
+    fx.conn().execute("UPDATE workflow_steps SET status = 'done', result = '{}' WHERE run_id = ? AND branch IN ('x', 'y')", [&id]).unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for name in ["x", "y"] {
+            let barrier = &barrier;
+            let fx = &fx;
+            let id = &id;
+            scope.spawn(move || {
+                let mut conn = fx.conn();
+                barrier.wait();
+                db::immediate(&mut conn, |tx| {
+                    let run = db::require_run(tx, id)?;
+                    let def = crate::engine::load_def(tx, &run)?.unwrap();
+                    let row = db::steps_of_run(tx, id)?
+                        .into_iter()
+                        .find(|r| r.key.branch == name)
+                        .unwrap();
+                    let Some(pacer_workflow::schema::StepDef::Fanout(fanout)) = def.steps.get("f")
+                    else {
+                        panic!("not fanout")
+                    };
+                    crate::fanout::join_tx(
+                        tx,
+                        &def,
+                        &row,
+                        fanout,
+                        1000.0,
+                        &mut crate::engine::Effects::default(),
+                    )
+                })
+                .unwrap();
+            });
+        }
+    });
+    assert_eq!(joins(&fx, &id).len(), 1);
+    assert_eq!(
+        fx.steps(&id)
+            .iter()
+            .filter(|s| s.key.step_id == "after")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn failed_claim_release_is_recovered_by_stale_claim_pass() {
+    let fx = Fx::new();
+    fx.add(CHILD);
+    fx.add(&picker("child"));
+    let id = run_id(&fx.start("pick").unwrap());
+    let conn = fx.conn();
+    conn.execute_batch("CREATE TRIGGER disable_child_after_claim AFTER UPDATE OF result ON workflow_steps WHEN NEW.result IS NOT NULL AND json_extract(NEW.result, '$.choosing') = 1 BEGIN UPDATE workflow_defs SET disabled = 1 WHERE id = 'child'; END; CREATE TRIGGER refuse_claim_release BEFORE UPDATE OF result ON workflow_steps WHEN OLD.result IS NOT NULL AND json_extract(OLD.result, '$.choosing') = 1 AND NEW.result IS NULL BEGIN SELECT RAISE(FAIL, 'injected release failure'); END;").unwrap();
+    drop(conn);
+    let error =
+        choose::choose(&fx.ctx, &fx.tasks, &fx.host(), &id, "choose", "child", "r").unwrap_err();
+    assert!(error.message.contains("disabled"), "{}", error.message);
+    assert_eq!(fx.step(&id, "choose").result.unwrap()["choosing"], true);
+    let mut conn = fx.conn();
+    conn.execute_batch(
+        "DROP TRIGGER refuse_claim_release; DROP TRIGGER disable_child_after_claim;",
+    )
+    .unwrap();
+    choose::reconcile_claims(&mut conn, fx.ctx.now + 61.0).unwrap();
+    assert!(fx.step(&id, "choose").result.is_none());
+}
+
+#[test]
+fn non_database_parent_settlement_error_keeps_child_terminal_write() {
+    let fx = Fx::new();
+    fx.add(CHILD);
+    fx.add(&picker("child"));
+    let parent = run_id(&fx.start("pick").unwrap());
+    let child = choose::choose(
+        &fx.ctx,
+        &fx.tasks,
+        &fx.host(),
+        &parent,
+        "choose",
+        "child",
+        "r",
+    )
+    .unwrap();
+    let mut conn = fx.conn();
+    let mut effects = crate::engine::Effects::default();
+    db::immediate(&mut conn, |tx| {
+        tx.execute(
+            "UPDATE workflow_runs SET status = 'done' WHERE id = ?",
+            [&child.id],
+        )
+        .unwrap();
+        crate::engine::isolate_parent_settlement(tx, &child.id, &mut effects, |tx, _| {
+            tx.execute(
+                "UPDATE workflow_steps SET status = 'done' WHERE run_id = ? AND step_id = 'choose'",
+                [&parent],
+            )
+            .unwrap();
+            Err(CoreError::new(
+                Code::InvalidInput,
+                "injected parent failure",
+            ))
+        })
+    })
+    .unwrap();
+    assert_eq!(fx.run(&child.id).status, "done");
+    assert_eq!(fx.step(&parent, "choose").status, "waiting");
 }

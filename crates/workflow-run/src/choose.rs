@@ -15,7 +15,7 @@ use pacer_foundation::{
 };
 use pacer_plugin_registry::Host;
 use pacer_workflow::defs::internal;
-use pacer_workflow::plugins::assert_definition_startable;
+use pacer_workflow::plugins::{assert_definition_startable, probe_definition_startable};
 use pacer_workflow::schema::StepDef;
 use rusqlite::{Connection, Transaction, params};
 use serde_json::{Map, Value, json};
@@ -145,8 +145,7 @@ fn candidates(ctx: &Ctx, step_from: Option<&Vec<String>>) -> Result<Vec<String>,
 }
 
 /// After a choose step starts: when none of its choices is installed and passes the start gate,
-/// the step fails and the run with it, with every refusal in the reason, instead of waiting for
-/// a choice that cannot be made.
+/// the step fails with every refusal in the reason, and the run waits for retry or skip.
 pub fn check_choices(ctx: &Ctx, db: &mut Connection, host: &Host, key: &StepKey) -> Effects {
     let checked = (|| -> Result<Effects, CoreError> {
         let run = db::require_run(db, &key.run_id)?;
@@ -163,7 +162,7 @@ pub fn check_choices(ctx: &Ctx, db: &mut Connection, host: &Host, key: &StepKey)
         };
         let mut refusals = vec![];
         for workflow in candidates(ctx, step.from.as_ref())? {
-            match assert_definition_startable(ctx, host, &workflow) {
+            match probe_definition_startable(ctx, host, &workflow) {
                 Ok(()) => return Ok(Effects::default()),
                 Err(e) => refusals.push(e.message),
             }
@@ -189,7 +188,8 @@ pub fn check_choices(ctx: &Ctx, db: &mut Connection, host: &Host, key: &StepKey)
             if db::set_step_from(tx, key, "waiting", &patch, ctx.now)? {
                 let root = db::root_run_id(tx, &key.run_id)?;
                 db::complete_wakeup(tx, &root, "orchestrator_step", &step_wake_ref(key), ctx.now)?;
-                engine::fail_run_tx(tx, &key.run_id, &reason, None, ctx.now, &mut fx)?;
+                db::enqueue_wakeup(tx, &root, "step_failed", &step_wake_ref(key), ctx.now)?;
+                fx.publish(&key.run_id);
             }
             Ok(fx)
         })
@@ -251,6 +251,14 @@ pub fn choose(
     // The chosen definition passes the live gate before anything is claimed.
     assert_definition_startable(ctx, host, workflow)?;
     let row = db::immediate(&mut db, |tx| {
+        let mut ancestor = Some(run_id.to_owned());
+        while let Some(id) = ancestor {
+            let current = db::require_run(tx, &id)?;
+            if current.paused().is_some() {
+                return Err(conflict(format!("conflict: run tree is paused at {id}")));
+            }
+            ancestor = current.parent_run_id;
+        }
         let Some(latest) = latest_waiting(db::steps_of_run(tx, run_id)?, step_id) else {
             return Err(conflict(format!(
                 "conflict: step {step_id} is not waiting for a choice"
@@ -294,14 +302,19 @@ pub fn choose(
         Ok(child) => child,
         Err(error) => {
             // Release only while the step still waits on this claim.
-            let _ = db::immediate(&mut db, |tx| {
+            if let Err(release_error) = db::immediate(&mut db, |tx| {
                 if db::get_step(tx, &row.key)?
                     .is_some_and(|fresh| fresh.status == "waiting" && choosing(&fresh))
                 {
                     set_result(tx, &row.key, None)?;
                 }
                 Ok(())
-            });
+            }) {
+                eprintln!(
+                    "workflow: could not release choose claim for {run_id}/{step_id}: {}",
+                    release_error.message
+                );
+            }
             return Err(error);
         }
     };
@@ -463,4 +476,45 @@ pub fn ended_children(db: &Connection) -> Result<Vec<RunRow>, CoreError> {
         .map_err(internal)?
         .collect::<Result<_, _>>()
         .map_err(internal)
+}
+
+/// Repair claims left by a crash between choosing and stamping the child.
+pub fn reconcile_claims(db: &mut Connection, now: f64) -> Result<(), CoreError> {
+    db::immediate(db, |tx| {
+        for run in db::live_runs(tx)? {
+            for row in db::steps_of_run(tx, &run.id)? {
+                if row.status != "waiting" || !choosing(&row) {
+                    continue;
+                }
+                let Some(at) = row
+                    .result
+                    .as_ref()
+                    .and_then(|v| v.get("choosingAt"))
+                    .and_then(Value::as_f64)
+                else {
+                    continue;
+                };
+                if now - at < 60.0 {
+                    continue;
+                }
+                use rusqlite::OptionalExtension;
+                let child: Option<String> = tx.query_row(
+                    "SELECT id FROM workflow_runs WHERE parent_run_id = ? AND parent_step = ? AND created_at >= ? ORDER BY created_at DESC LIMIT 1",
+                    params![run.id, row.key.step_id, at], |r| r.get(0),
+                ).optional().map_err(internal)?;
+                if let Some(id) = child {
+                    let mut result = row.result.unwrap_or_default();
+                    if let Some(object) = result.as_object_mut() {
+                        object.remove("choosing");
+                        object.remove("choosingAt");
+                        object.insert("childRunId".into(), json!(id));
+                    }
+                    set_result(tx, &row.key, Some(&result))?;
+                } else {
+                    set_result(tx, &row.key, None)?;
+                }
+            }
+        }
+        Ok(())
+    })
 }
