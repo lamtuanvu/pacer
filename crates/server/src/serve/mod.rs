@@ -1319,10 +1319,11 @@ pub async fn run_serve(
     };
     #[cfg(target_os = "macos")]
     let _native_socket_watch = native.as_ref().map(|native| native.spawn_socket_watch());
-    // With the core off the service answers the helper's control socket itself (S4.12).
+    // With the core off the service answers the desktop's and the helper's control socket
+    // itself and runs native desktop updates (S4.12, S4.11).
     #[cfg(target_os = "macos")]
     let _native_channel = if core_off {
-        native_channel::start(&ctx.pacer_home, port, _version)
+        native_channel::start(&ctx, port, _version)
     } else {
         None
     };

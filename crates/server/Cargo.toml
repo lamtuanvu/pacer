@@ -32,6 +32,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 pacer-config = { path = "../config" }
 pacer-engine = { path = "../engine" }
 pacer-events = { path = "../events" }
+pacer-desktop-update = { path = "../desktop-update" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-hooks = { path = "../hooks" }
 rusqlite = { version = "0.41", features = ["bundled"] }

@@ -285,9 +285,11 @@ impl Run<'_> {
         options: &mut Options<'_>,
     ) -> Result<AdapterFrame, AdapterError> {
         let deadline = Instant::now() + options.timeout;
-        // A recovery command may resume a mutation the helper's own journal authorised.
+        // A recovery command may resume a mutation the helper's own journal authorised. The
+        // process is marked kept before the write, so no later panic or drop can stop it (R1).
         if self.command.command.recovers() {
             self.handoff = Handoff::Uncertain;
+            process.handed_off();
         }
         frame::write_value(input, &self.command.to_value())
             .map_err(|_| self.error(Failure::Closed, None))?;
@@ -322,7 +324,7 @@ impl Run<'_> {
                 events.recv_timeout(POLL)
             };
             match event {
-                Ok(Event::Frame(value)) => self.accept(&value, input, options)?,
+                Ok(Event::Frame(value)) => self.accept(&value, input, process, options)?,
                 Ok(Event::Eof) => {
                     if self.terminal.is_none() {
                         return Err(self.error(Failure::Closed, None));
@@ -376,6 +378,7 @@ impl Run<'_> {
         &mut self,
         value: &serde_json::Value,
         input: &mut Box<dyn Write + Send>,
+        process: &mut dyn HelperProcess,
         options: &mut Options<'_>,
     ) -> Result<(), AdapterError> {
         let expected = self.sequence;
@@ -457,7 +460,7 @@ impl Run<'_> {
                     journal_sha256: journal_sha256.clone(),
                 };
                 self.prepared = Some(prepared.clone());
-                return self.authorize(&prepared, input, options);
+                return self.authorize(&prepared, input, process, options);
             }
             FrameKind::Authorized {
                 reservation_id,
@@ -521,6 +524,7 @@ impl Run<'_> {
         &mut self,
         prepared: &Prepared,
         input: &mut Box<dyn Write + Send>,
+        process: &mut dyn HelperProcess,
         options: &mut Options<'_>,
     ) -> Result<(), AdapterError> {
         let allowed = options
@@ -542,8 +546,11 @@ impl Run<'_> {
         };
         let bytes = frame::encode(&continuation).map_err(|_| self.error(Failure::Closed, None))?;
         // From here a partial write may have reached the helper: only recovery can resolve it.
+        // The process is marked kept before the first byte goes out, so a panic in a caller
+        // callback can never unwind into a drop guard that kills a mid-install helper (R1).
         self.handoff = Handoff::Uncertain;
         self.phase = Phase::Authorizing;
+        process.handed_off();
         input
             .write_all(&bytes)
             .and_then(|()| input.flush())

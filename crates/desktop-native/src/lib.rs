@@ -28,7 +28,7 @@ pub mod journal;
 pub mod peer;
 pub mod pipe;
 pub mod spawn;
-mod validate;
+pub mod validate;
 
 /// Code-signing identifiers of one build flavour (`ota/trust_config.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

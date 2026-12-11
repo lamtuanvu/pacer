@@ -1736,6 +1736,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-desktop-update"
+version = "0.0.0"
+dependencies = [
+ "nix 0.31.3",
+ "pacer-admission",
+ "pacer-desktop-native",
+ "pacer-foundation",
+ "pacer-store",
+ "pacer-update",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "pacer-discovery-ops"
 version = "0.0.0"
 dependencies = [
@@ -2369,6 +2388,7 @@ dependencies = [
  "pacer-core-bridge",
  "pacer-desktop-capture",
  "pacer-desktop-native",
+ "pacer-desktop-update",
  "pacer-discovery-ops",
  "pacer-dispatch-ops",
  "pacer-engine",

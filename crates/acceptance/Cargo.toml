@@ -60,6 +60,16 @@ path = "src/bin/stub_acp.rs"
 name = "pacer-stub-codex"
 path = "src/bin/stub_codex.rs"
 
+# S4.11: a desktop that registers on the native socket, and an update helper that answers
+# check and download from a feed served on 127.0.0.1. Copied into a temporary fixture bundle.
+[[bin]]
+name = "pacer-stub-desktop"
+path = "src/bin/stub_desktop.rs"
+
+[[bin]]
+name = "pacer-stub-update-helper"
+path = "src/bin/stub_update_helper.rs"
+
 # `pacer _attempt` / `_attempt-exec` with the protocol drivers registered, so
 # driver scenarios run the real wrapper without the whole CLI.
 [[bin]]

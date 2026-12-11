@@ -134,7 +134,8 @@ fn a_helper_registers_on_a_private_socket_and_unknown_requests_fail_closed() {
         frame::read_value(&mut stream).unwrap().unwrap(),
         json!({"schema":1,"kind":"alive","sequence":1})
     );
-    // No update authority exists yet (S4.11): a helper request closes the session.
+    // A helper context for an installation the update authority does not know closes the
+    // session.
     let binding = json!({"schema":1,"commandId":"c-1","installationId":"inst","transactionId":null,"revision":1,"nonce":"a".repeat(64)});
     frame::write_value(&mut stream, &json!({"schema":1,"kind":"helper-context","sessionId":session,"sequence":2,"binding":binding})).unwrap();
     assert!(closed(&mut stream));
@@ -174,17 +175,20 @@ fn a_peer_outside_the_pinned_requirement_is_refused_and_logged_once() {
 }
 
 #[test]
-fn a_desktop_hello_is_refused_until_the_update_authority_exists() {
+fn a_desktop_outside_an_app_bundle_is_refused_by_the_update_authority() {
+    // S4.11: the authority admits only `<bundle>.app/Contents/MacOS/pacer`; this test binary
+    // passes the executable pin but is no desktop bundle.
     let ch = start(&own_exe());
     for _ in 0..2 {
         let (mut stream, challenge) = connect(&ch.path);
         frame::write_value(&mut stream, &hello(&challenge, "desktop")).unwrap();
         assert!(closed(&mut stream));
     }
-    assert!(ch.sb.wait_until(Duration::from_secs(5), || refusals(
-        &ch.sb,
-        "desktop sessions unavailable"
-    ) == 1));
+    assert!(
+        ch.sb
+            .wait_until(Duration::from_secs(5), || refusals(&ch.sb, "verifyPeer")
+                == 1)
+    );
 }
 
 #[test]

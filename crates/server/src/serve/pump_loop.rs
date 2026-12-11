@@ -31,7 +31,10 @@ impl ServeInputs {
             policy: Value::Null,
             machine: json!({}),
             service: json!({}),
-            desktop_updates: Vec::new(),
+            // `desktopUpdateStatuses`: the native runtime's statuses, when one is registered.
+            desktop_updates: pacer_desktop_update::ops::runtime(&ctx.pacer_home)
+                .map(|runtime| runtime.list_statuses())
+                .unwrap_or_default(),
             service_installed: false,
             can_pair: false,
             sessions: SessionProbe::default(),

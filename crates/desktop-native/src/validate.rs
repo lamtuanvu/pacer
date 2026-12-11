@@ -1,10 +1,10 @@
 //! Field grammar shared by the pipe and socket messages (`ota/wire.rs`, `adapter.ts`).
 use serde_json::Value;
 
-pub(crate) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+pub const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 /// `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`.
-pub(crate) fn identifier(value: &str) -> bool {
+pub fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value.as_bytes()[0].is_ascii_alphanumeric()
@@ -14,28 +14,28 @@ pub(crate) fn identifier(value: &str) -> bool {
 }
 
 /// Lowercase hex SHA-256.
-pub(crate) fn hash(value: &str) -> bool {
+pub fn hash(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-pub(crate) fn integer(value: u64) -> bool {
+pub fn integer(value: u64) -> bool {
     value <= MAX_SAFE_INTEGER
 }
 
 /// Length in UTF-16 units, as JavaScript and the helper count text.
-pub(crate) fn text_len(value: &str) -> usize {
+pub fn text_len(value: &str) -> usize {
     value.encode_utf16().count()
 }
 
-pub(crate) fn absolute_path(value: &str) -> bool {
+pub fn absolute_path(value: &str) -> bool {
     value.starts_with('/') && !value.contains('\0') && text_len(value) <= 4096
 }
 
 /// The service's `isVersion` grammar, as the helper's `version`.
-pub(crate) fn version(value: &str) -> bool {
+pub fn version(value: &str) -> bool {
     let identifiers = |s: &str| {
         !s.is_empty()
             && s.split('.').all(|part| {
@@ -64,14 +64,14 @@ pub(crate) fn version(value: &str) -> bool {
 }
 
 /// Every key of `value` (an object) is in `allowed`.
-pub(crate) fn only_keys(value: &Value, allowed: &[&str]) -> bool {
+pub fn only_keys(value: &Value, allowed: &[&str]) -> bool {
     value
         .as_object()
         .is_some_and(|object| object.keys().all(|key| allowed.contains(&key.as_str())))
 }
 
 /// A fresh 32-byte random nonce as lowercase hex.
-pub(crate) fn random_nonce() -> std::io::Result<String> {
+pub fn random_nonce() -> std::io::Result<String> {
     let mut bytes = [0_u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| std::io::Error::other("random source unavailable"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())

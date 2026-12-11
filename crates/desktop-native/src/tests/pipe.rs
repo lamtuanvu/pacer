@@ -398,3 +398,89 @@ fn the_reservation_is_released_only_before_the_handoff() {
         Some(false)
     );
 }
+
+/// Records the moment the pipe declared the hand-off uncertain (review R1).
+struct HandoffProcess {
+    exit: Arc<AtomicI32>,
+    handed: Arc<AtomicBool>,
+}
+impl HelperProcess for HandoffProcess {
+    fn try_exit(&mut self) -> std::io::Result<Option<i32>> {
+        let code = self.exit.load(Ordering::SeqCst);
+        Ok((code != i32::MIN).then_some(code))
+    }
+    fn abort(&mut self) {}
+    fn handed_off(&mut self) {
+        self.handed.store(true, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn the_process_is_marked_handed_off_before_the_authorisation_is_written() {
+    let command = install();
+    let (service_in, mut helper_in) = UnixStream::pair().unwrap_or_else(|_| unreachable!());
+    let (mut helper_out, service_out) = UnixStream::pair().unwrap_or_else(|_| unreachable!());
+    let exit = Arc::new(AtomicI32::new(i32::MIN));
+    let handed = Arc::new(AtomicBool::new(false));
+    let binding = command.binding.clone();
+    let (code, seen) = (exit.clone(), handed.clone());
+    let helper = std::thread::spawn(move || {
+        let _ = helper_in.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = frame::read_value(&mut helper_in);
+        send(&mut helper_out, &hello_frame(&binding));
+        send(&mut helper_out, &prepared(&binding, "prepared", 1));
+        let continuation = read_continuation(&mut helper_in);
+        // The flag must already be set when the authorisation bytes arrive.
+        let marked = seen.load(Ordering::SeqCst);
+        drop(helper_out);
+        code.store(0, Ordering::SeqCst);
+        (continuation.is_some(), marked)
+    });
+    let pipe = HelperPipe {
+        identity: identity(),
+        input: Box::new(service_in),
+        output: Box::new(service_out),
+        process: Box::new(HandoffProcess {
+            exit,
+            handed: handed.clone(),
+        }),
+    };
+    let mut options = Options::for_command(&command.command);
+    options.timeout = Duration::from_secs(5);
+    let mut grant = |_: &Prepared| true;
+    options.authorize = Some(&mut grant);
+    let result = run(pipe, &command, &IDS, options);
+    let (received, marked) = helper.join().unwrap_or((false, false));
+    assert!(received && marked);
+    assert_eq!(result.err().map(|e| e.handoff), Some(Handoff::Uncertain));
+
+    // A recovery command is a hand-off from its first byte.
+    let mut recover = install();
+    recover.command = crate::adapter::Command::Recover;
+    let (service_in, mut helper_in) = UnixStream::pair().unwrap_or_else(|_| unreachable!());
+    let (helper_out, service_out) = UnixStream::pair().unwrap_or_else(|_| unreachable!());
+    let exit = Arc::new(AtomicI32::new(i32::MIN));
+    let handed = Arc::new(AtomicBool::new(false));
+    let code = exit.clone();
+    let helper = std::thread::spawn(move || {
+        let _ = helper_in.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = frame::read_value(&mut helper_in);
+        drop(helper_out);
+        code.store(1, Ordering::SeqCst);
+    });
+    let pipe = HelperPipe {
+        identity: identity(),
+        input: Box::new(service_in),
+        output: Box::new(service_out),
+        process: Box::new(HandoffProcess {
+            exit,
+            handed: handed.clone(),
+        }),
+    };
+    let mut options = Options::for_command(&recover.command);
+    options.timeout = Duration::from_secs(5);
+    let result = run(pipe, &recover, &IDS, options);
+    let _ = helper.join();
+    assert!(handed.load(Ordering::SeqCst));
+    assert_eq!(result.err().map(|e| e.handoff), Some(Handoff::Uncertain));
+}

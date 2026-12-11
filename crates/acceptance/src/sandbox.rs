@@ -325,6 +325,10 @@ impl Sandbox {
     pub fn mode(&self) -> Mode {
         self.mode
     }
+    /// The pacer binary every scenario runs (a service registration names it).
+    pub fn pacer_bin(&self) -> &std::path::Path {
+        &self.pacer
+    }
     pub fn home(&self) -> PathBuf {
         self.root.path().join("home")
     }

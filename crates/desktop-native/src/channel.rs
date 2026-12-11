@@ -111,6 +111,10 @@ pub trait Authority: Send + Sync {
     ) -> Result<Reply, Refusal> {
         Err(Refusal("request unavailable"))
     }
+    /// A connection completed its hello and was sent `registered`.
+    fn registered(&self, _session: &Session) {}
+    /// A connection ended, registered or not.
+    fn closed(&self, _connection: u64) {}
 }
 
 /// Refuses every desktop and helper request.
@@ -250,6 +254,7 @@ impl Channel {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
         lock(&self.sessions).remove(&id);
+        self.authority.closed(id);
         // Dropping the senders fails every effect still waiting on this connection.
         lock(&self.effects).retain(|_, pending| pending.connection != id);
         self.active.fetch_sub(1, Ordering::SeqCst);
@@ -519,6 +524,9 @@ impl Channel {
                 writer: writer.clone(),
             },
         );
+        // Before the frame goes out, so the peer's first request finds the authority's state;
+        // a failed write ends the connection, which reports `closed`.
+        self.authority.registered(&session);
         if !Self::write(&writer, &registered) {
             lock(&self.sessions).remove(&id);
             return None;

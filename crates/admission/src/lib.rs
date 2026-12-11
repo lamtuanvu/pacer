@@ -34,6 +34,16 @@ pub use update::{
 };
 pub use work::{Blocker, BlockerKind, WorkLease, begin_work, claim, finish};
 
+/// Runs `action` inside the desktop coordinator transaction without changing admission state
+/// (`withDesktopCoordinator`): the desktop update record's compare-and-swap writes serialise
+/// with every admission writer. Refused while a desktop service adoption is pending.
+pub fn coordinate<T>(
+    home: &std::path::Path,
+    action: impl FnOnce() -> T,
+) -> Result<T, AdmissionError> {
+    store::coordinate(home, action)
+}
+
 /// Public identity of `pid` as `(pid, bootId, birth)`, the incarnation the desktop helper and
 /// the native channel compare (`src/update/desktop/process-identity.ts`). `None` when the
 /// lookup fails, which proves nothing about the process.
