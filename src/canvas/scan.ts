@@ -20,7 +20,7 @@ import {
   bumpProject, canvasDatabase, getProject, listApprovals, listViews, recordRevision, saveViewIndex, setIndexHash, upsertView,
   viewIndex, type ProjectRow, type ViewRow,
 } from "./store";
-import { BASE_VIEW, checkoutBranch, discoverViews, isDirectory, runCopy, runOfView, settleBaseRoot, viewAuthors } from "./views";
+import { BASE_VIEW, buildStepView, checkoutBranch, discoverViews, isDirectory, runCopy, runOfView, settleBaseRoot, viewAuthors } from "./views";
 
 export interface BoardState extends BoardEntry {
   view: string;
@@ -287,8 +287,10 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
   const ordered = [...views.filter(v => !copies.get(v.view)),
     ...views.filter(v => copies.get(v.view)).sort((a, b) => copies.get(b.view)!.rank - copies.get(a.view)!.rank)];
   const shownOfRun = new Set<string>();
+  // A build step's worktree is not shown: its boards are the design the build started from, never new work on the canvas.
+  const hidden = new Set(views.filter(v => buildStepView(ctx, v)).map(v => v.view));
   for (const view of ordered) {
-    if (view.view === BASE_VIEW || view.state !== "ok") continue;
+    if (view.view === BASE_VIEW || view.state !== "ok" || hidden.has(view.view)) continue;
     const isRun = runOfView(view.view) !== null, copy = copies.get(view.view);
     const author = authors.get(view.view) ?? (view.taskId ? "task" : isRun ? "run" : "checkout");
     const index = readIndex(view.root);
@@ -324,7 +326,8 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
   syncViews(ctx, projectId, views);
 
   const branch = base.state === "ok" ? checkoutBranch(base.root) : null;
-  const state: ProjectState = { project, views, boards, sections: indexSections, branch };
+  // The stored views keep a build step's (its agent and `verify --run` read it); the project's state, which the canvas shows, does not.
+  const state: ProjectState = { project, views: views.filter(v => !hidden.has(v.view)), boards, sections: indexSections, branch };
   const boardKeys = new Map(boards.map(b => [boardKey(b), JSON.stringify(b)]));
   const projectKey = JSON.stringify([project.name, project.root, project.rev, project.indexError, project.sendMode, indexBoards, indexSections, branch, views]);
   const changedBoards = [...boardKeys].filter(([k, v]) => diffBase?.boardKeys.get(k) !== v).map(([k]) => k);

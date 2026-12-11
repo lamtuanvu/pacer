@@ -17,7 +17,7 @@ import { createSeededBranch, runBranchName, SEED_NOTE_MAX_AGE_MS } from "../src/
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import { reportKey, reportPath } from "../src/canvas/report";
-import { recordApproval } from "../src/canvas/store";
+import { listViews, recordApproval } from "../src/canvas/store";
 import { el, report } from "./fixtures/design/check-helpers";
 import { realRun, tmpDir } from "./helpers";
 import { fakeCtx } from "./install-plugin-fixtures";
@@ -343,8 +343,11 @@ test("approve, build: the step's real worktree holds the handoff, and verify the
     const wt = await createTaskWorktree(ctx, info, step.id, base.sha);
     if ("error" in wt) throw Error(wt.error);
     updateTask(ctx, step.id, t => { t.state = "running"; t.worktree = realpathSync(wt.path); });
-    // The service's scan finds the step's worktree as the task's view of the project.
-    expect(projectState(ctx, id).views.map(v => v.view)).toContain(`task:${step.id}`);
+    // The service's scan finds the step's worktree as the task's view of the project, for its agent and verify; the canvas never shows it.
+    const state = projectState(ctx, id);
+    expect(listViews(ctx, id).map(v => v.view)).toContain(`task:${step.id}`);
+    expect(state.views.map(v => v.view)).not.toContain(`task:${step.id}`);
+    expect(state.boards.filter(b => b.view === `task:${step.id}`)).toEqual([]);
     for (const file of out.handoff as string[]) expect(existsSync(join(wt.workdir, file)), file).toBe(true);
     registerWork(ctx, step.id, { allowDelegation: true });
     const caller = { kind: "executor" as const, taskId: step.id, workdir: realpathSync(wt.workdir) };
@@ -553,7 +556,8 @@ test("a build run is never the project's design run: with its step's worktree a 
   try {
     // A build's step at work: its worktree holds the project folder, so it is a view of the project and its task touches it.
     const { run: buildRun, step } = await builtStep(ctx, id, repo);
-    expect(projectState(ctx, id).views.map(v => v.view)).toContain(`task:${step.id}`);
+    projectState(ctx, id);
+    expect(listViews(ctx, id).map(v => v.view)).toContain(`task:${step.id}`);
     expect(getRun(ctx, buildRun)!.status).not.toBe("done");
     // Without a design run, the project has none: never the build.
     expect(runOfProject(ctx, id)).toBeNull();

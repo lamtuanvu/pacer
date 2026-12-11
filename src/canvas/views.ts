@@ -9,7 +9,7 @@ import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
 import { runWorktreePath } from "../supervisor/worktree";
 import { getRun, stepByTaskLineage, workflowSchemaPresent } from "../workflow/store";
-import { addCheckout, baseEverSeen, canvasDatabase, listCheckouts, listViews, removeCheckout, runsOfProject, setProjectRoot, type ProjectRow, type ViewRow } from "./store";
+import { addCheckout, baseEverSeen, canvasDatabase, isBuildRun, listCheckouts, listViews, removeCheckout, runsOfProject, setProjectRoot, type ProjectRow, type ViewRow } from "./store";
 
 export const BASE_VIEW = "base";
 export const taskView = (taskId: string): string => `task:${taskId}`;
@@ -307,6 +307,16 @@ export function runCopy(ctx: Ctx, view: Pick<ViewRow, "view" | "taskId">): { run
   if (!step || step.branch !== undefined) return null;
   const atWork = step.status === "running" || step.status === "waiting";
   return { runId: step.runId, rank: atWork ? 2 + step.startedAt / 1e12 : step.startedAt / 1e12 };
+}
+
+/**
+ * A view of a build run's step (a run canvas.kind.build started): its worktree carries the design only as the build's input. The canvas never
+ * shows it (the Build tab owns that run); it stays a view for the build's own agent and for `verify --run`, which read the step's worktree.
+ */
+export function buildStepView(ctx: Ctx, view: Pick<ViewRow, "taskId">): boolean {
+  if (!view.taskId || !workflowSchemaPresent(ctx)) return false;
+  const step = stepByTaskLineage(ctx, view.taskId);
+  return !!step && isBuildRun(ctx, step.runId);
 }
 
 /** Executor names by task id, for the task views of one discovery. */
