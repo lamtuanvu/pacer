@@ -2,7 +2,6 @@ import type { Ctx } from "../../types";
 import { isEngineOwnedKind } from "../../tasks/engine-owned";
 import { readTasksByIds } from "../../tasks/store";
 import { isActionableFailedStep } from "../../workflow/review";
-import { getRun, stepsOfRun } from "../../workflow/store";
 import { resolveRunLetters } from "../../workflow/letters";
 import {
   liveRuns,
@@ -84,6 +83,8 @@ export function waitsOn(
   openPerson: boolean,
   openOrch: boolean,
   kinds: Map<string, string | null>,
+  /** Steps of every live run: a child run is live exactly when it is in here. */
+  liveSteps: ReadonlyMap<string, StepRow[]>,
 ): SnapshotWaitsOn {
   if (openPerson) return "you";
   const latest = latestSteps(steps);
@@ -91,8 +92,7 @@ export function waitsOn(
   const childWorks = (s: StepRow): boolean => {
     const id = (s.result as { childRunId?: unknown } | null | undefined)?.childRunId;
     if (typeof id !== "string") return false;
-    const child = getRun(ctx, id);
-    return !!child && (child.status === "running" || child.status === "waiting") && stepsOfRun(ctx, id).some(c => c.status === "running");
+    return !!liveSteps.get(id)?.some(c => c.status === "running");
   };
   const waitingNoTask = latest.some(s => s.status === "waiting" && !s.taskId && !childWorks(s));
   const planWorking = latest.some(s => s.status === "waiting" && childWorks(s));
@@ -212,7 +212,7 @@ export function composeSnapshotRuns(ctx: Ctx): SnapshotRun[] {
       status: run.status,
       priority,
       ...(run.pausedReason ? { paused_reason: run.pausedReason } : {}),
-      waits_on: waitsOn(ctx, run, steps, openPerson, orchByRun.has(run.id), kinds),
+      waits_on: waitsOn(ctx, run, steps, openPerson, orchByRun.has(run.id), kinds, stepsByRun),
       steps: countRunSteps(steps, kinds),
       orchestrator: entity.orchestrator,
     };
