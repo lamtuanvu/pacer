@@ -206,6 +206,17 @@ fn s1_s3_s4_s6_native_pty_stale_end_large_prompt_and_restart_resume() {
     fs::write(dir.join("go"), "").unwrap();
     assert!(sb.wait_until(Duration::from_secs(10), || task(&sb, id)["state"] == "done"));
     let ended = task(&sb, id);
+    assert_eq!(ended["conversation"]["endReason"], "agent_exit");
+    // TypeScript conversation rows have no accountKey.
+    let ended = TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .update(id, ended["rev"].as_i64().unwrap(), 1_000_000_000.0, |row| {
+            row["conversation"]
+                .as_object_mut()
+                .unwrap()
+                .remove("accountKey");
+        })
+        .unwrap();
     let resumed = result(
         &sb,
         &service,
@@ -263,7 +274,22 @@ fn s5_s7_file_boundaries_refuse_escape_and_symlinks() {
         "acceptance\n"
     );
     assert_eq!(fs::read_to_string(outside).unwrap(), "private");
-    fs::write(dir.join("go"), "").unwrap();
+    let missing = sb.http(
+        &service,
+        "session.attachment.prepare",
+        json!({"id":id,"attachmentId":"123e4567-e89b-12d3-a456-426614174000"}),
+    );
+    assert_ne!(missing.status, 200);
+    let current = task(&sb, id);
+    let stopped = result(
+        &sb,
+        &service,
+        "session.end",
+        json!({"id":id,"expect_rev":current["rev"]}),
+    );
+    assert_eq!(stopped["state"], "stopped");
+    assert_eq!(stopped["conversation"]["endReason"], "user");
+    assert!(sb.wait_until(Duration::from_secs(10), || dir.join("exit").exists()));
 }
 #[test]
 fn s2_executor_cannot_create_a_conversation() {
@@ -277,4 +303,119 @@ fn s2_executor_cannot_create_a_conversation() {
         "{}",
         reply.body
     );
+}
+
+#[test]
+fn new_workspace_retains_branch_and_end_preserves_settled_state() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let draft = result(&sb, &service, "session.draft.create", json!({}));
+    let base = std::process::Command::new("git")
+        .args([
+            "-C",
+            sb.repo().to_str().unwrap(),
+            "branch",
+            "--show-current",
+        ])
+        .output()
+        .unwrap();
+    let base = String::from_utf8(base.stdout).unwrap();
+    let created = result(
+        &sb,
+        &service,
+        "session.create",
+        json!({"request_id":"new-tree", "draftId":draft["id"], "request":"work", "repo":sb.repo(), "executor":"claude-code", "workspace":{"mode":"new", "base":base.trim()}, "attachments":[]}),
+    );
+    let id = created["task_id"].as_str().unwrap();
+    let record = task(&sb, id);
+    let dir = PathBuf::from(record["run"]["dir"].as_str().unwrap());
+    let _guard = HostGuard(dir.clone());
+    assert_eq!(record["brief"]["repo"], json!(sb.repo()));
+    let branch = format!("pacer/{id}");
+    assert!(
+        std::process::Command::new("git")
+            .args([
+                "-C",
+                sb.repo().to_str().unwrap(),
+                "show-ref",
+                "--verify",
+                &format!("refs/heads/{branch}")
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let tree = PathBuf::from(record["worktree"].as_str().unwrap());
+    fs::write(tree.join("new-file"), "committed work").unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["-C", tree.to_str().unwrap(), "add", "new-file"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        std::process::Command::new("git")
+            .args([
+                "-C",
+                tree.to_str().unwrap(),
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-m",
+                "test work"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let diff = std::process::Command::new("git")
+        .args([
+            "-C",
+            sb.repo().to_str().unwrap(),
+            "diff",
+            "--name-only",
+            &format!("{}...{branch}", base.trim()),
+        ])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8(diff.stdout).unwrap().contains("new-file"));
+    fs::write(dir.join("go"), "").unwrap();
+    assert!(sb.wait_until(Duration::from_secs(10), || task(&sb, id)["state"] == "done"));
+    assert!(
+        std::process::Command::new("git")
+            .args([
+                "-C",
+                sb.repo().to_str().unwrap(),
+                "worktree",
+                "remove",
+                tree.to_str().unwrap()
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        std::process::Command::new("git")
+            .args([
+                "-C",
+                sb.repo().to_str().unwrap(),
+                "show",
+                &format!("{branch}:new-file")
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let done = task(&sb, id);
+    let ended = result(
+        &sb,
+        &service,
+        "session.end",
+        json!({"id":id,"expect_rev":done["rev"]}),
+    );
+    assert_eq!(ended["state"], "done");
+    assert_eq!(ended["conversation"]["endReason"], "user");
 }

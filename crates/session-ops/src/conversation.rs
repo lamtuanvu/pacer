@@ -227,6 +227,7 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
     let id = format!("t-{timestamp}-{:04x}", rand::random::<u16>());
     let repo = Path::new(text(&prepared["repo"], "path"));
     let mut base = None;
+    let mut created_tree = None;
     let cwd = if params["workspace"]["mode"] == "current" {
         let chosen = std::fs::canonicalize(text(&params["workspace"], "path"))
             .map_err(|_| invalid("Choose an existing checkout of this repository"))?;
@@ -278,27 +279,66 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             return Err(invalid("Base branch cannot be resolved"));
         }
         base = Some(sha.to_string());
-        let tag = format!("repo-{:x}", Sha256::digest(text(&prepared["repo"], "key")));
-        let cwd = ctx.pacer_home.join("worktrees").join(&tag[..13]).join(&id);
-        std::fs::create_dir_all(cwd.parent().ok_or_else(|| invalid("Invalid worktree"))?)
+        let source = Path::new(text(params, "repo"));
+        let source = if source.is_absolute() { source } else { repo };
+        let top_text = preparation::git(ctx, source, &["rev-parse", "--show-toplevel"]).await?;
+        let top = std::fs::canonicalize(top_text.trim()).map_err(internal)?;
+        let source = std::fs::canonicalize(source).map_err(internal)?;
+        let sub = source.strip_prefix(&top).map_err(internal)?;
+        let name = top.file_name().unwrap_or_default().to_string_lossy();
+        let name: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let digest = format!("{:x}", sha1::Sha1::digest(top.to_string_lossy().as_bytes()));
+        let tree = ctx
+            .pacer_home
+            .join("worktrees")
+            .join(format!("{}-{}", name, &digest[..8]))
+            .join(&id);
+        std::fs::create_dir_all(tree.parent().ok_or_else(|| invalid("Invalid worktree"))?)
             .map_err(internal)?;
+        // Resolve the account before creating any worktree.
+        preparation::executor(ctx, text(params, "executor"), source.as_path())?;
         preparation::git(
             ctx,
-            repo,
+            &top,
             &[
                 "worktree",
                 "add",
-                "--detach",
-                &cwd.display().to_string(),
+                "-q",
+                "-b",
+                &format!("pacer/{id}"),
+                &tree.display().to_string(),
                 sha,
             ],
         )
         .await?;
-        cwd
+        created_tree = Some((top, tree.clone()));
+        tree.join(sub)
     };
-    let executor = preparation::executor(ctx, text(params, "executor"), &cwd)?;
+    let executor = match preparation::executor(ctx, text(params, "executor"), &cwd) {
+        Ok(executor) => executor,
+        Err(error) => {
+            if let Some((top, tree)) = &created_tree {
+                cleanup_created_tree(ctx, top, tree, &id).await;
+            }
+            return Err(error);
+        }
+    };
+    let source_repo = if Path::new(text(params, "repo")).is_absolute() {
+        text(params, "repo")
+    } else {
+        text(&prepared["repo"], "path")
+    };
     let mut record = json!({"id":id,"rev":1,"state":"queued","createdAt":ctx.now,"updatedAt":ctx.now,"attempts":[],
-        "brief":{"goal":params["request"],"repo":cwd},"kind":null,"requestedExecutor":params["executor"],"timeoutS":3600,
+        "brief":{"goal":params["request"],"repo":source_repo},"kind":null,"requestedExecutor":params["executor"],"timeoutS":3600,
         "interactionMode":"conversation","conversation":{"activity":"starting"},"sessionDraftId":draft,"requestId":params["request_id"],
         "source":"ui","repo":prepared["repo"],"placement":{"requested":params["workspace"]["mode"],"mode":params["workspace"]["mode"]},"worktree":cwd,"backend":"direct"});
     if let Some(base) = base {
@@ -306,8 +346,26 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         record["baseSha"] = json!(base);
         record["baseBranch"] = params["workspace"]["base"].clone();
     }
-    conversations::create(&mut store, &record, &hash, &ids, ctx.now).map_err(store_error)?;
+    if let Err(error) = conversations::create(&mut store, &record, &hash, &ids, ctx.now) {
+        if let Some((top, tree)) = &created_tree {
+            cleanup_created_tree(ctx, top, tree, &id).await;
+        }
+        return Err(store_error(error));
+    }
     launch_record(ctx, &mut store, record, executor, None).await
+}
+
+async fn cleanup_created_tree(ctx: &Ctx, top: &Path, tree: &Path, id: &str) {
+    if preparation::git(
+        ctx,
+        top,
+        &["worktree", "remove", "--force", &tree.display().to_string()],
+    )
+    .await
+    .is_ok()
+    {
+        let _ = preparation::git(ctx, top, &["branch", "-D", &format!("pacer/{id}")]).await;
+    }
 }
 
 async fn launch_record(
@@ -378,7 +436,9 @@ async fn end_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
     // A stale caller cannot stop a session whose revision changed after read.
     let stopped = store
         .update(id, record["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
-            t["state"] = json!("stopped");
+            if t["state"] == "queued" || t["state"] == "running" {
+                t["state"] = json!("stopped");
+            }
             t["conversation"]["activity"] = json!("ended");
             t["conversation"]["endReason"] = json!("user");
         })
@@ -421,17 +481,30 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         })
         .filter(|s| !s.is_empty())
         .ok_or_else(|| refused("The agent did not report a resumable session identity"))?;
+    let prepared = preparation::prepare(
+        ctx,
+        &json!({"repo":record["brief"]["repo"], "executor":record["requestedExecutor"]}),
+    )
+    .await?;
+    if !prepared["executors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|e| {
+            e["id"] == record["requestedExecutor"]
+                && e["available"] == true
+                && e["capabilities"]["resume"] == true
+        })
+    {
+        return Err(refused(
+            "Choose an available interactive executor with resume support",
+        ));
+    }
     let executor = preparation::executor(
         ctx,
         text(&record, "requestedExecutor"),
         Path::new(text(&record, "worktree")),
     )?;
-    if record["conversation"]["accountKey"] != executor.account_key {
-        return Err(CoreError::new(
-            Code::Conflict,
-            "The session account changed; restore it before resuming",
-        ));
-    }
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
     let queued = store
         .transition(
@@ -476,25 +549,53 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
     for record in store
         .list(&pacer_store::TaskFilter {
-            states: Some(&["running"]),
+            states: Some(&["running", "stopped"]),
             ..Default::default()
         })
         .map_err(internal)?
     {
-        if record["interactionMode"] != "conversation" || record["state"] != "running" {
+        if record["interactionMode"] != "conversation" {
             continue;
         }
         let Some(dir) = record.pointer("/run/dir").and_then(Value::as_str) else {
             continue;
         };
         let run = read_run(Path::new(dir));
+        if record["state"] == "stopped" {
+            if record["conversation"]["endReason"] == "user" && run.alive {
+                let dir = std::path::PathBuf::from(dir);
+                std::thread::spawn(move || {
+                    if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    {
+                        let _ = runtime.block_on(stop_run(&dir, 5000));
+                    }
+                });
+            }
+            continue;
+        }
         let reported_identity = std::fs::read_to_string(Path::new(dir).join("agent-session-id"))
             .ok()
             .filter(|id| pacer_sessions::params::valid_session_id(id));
         let identity_changed = reported_identity
             .as_ref()
             .is_some_and(|id| record["conversation"]["agentSessionId"].as_str() != Some(id));
-        let ended = run.exit.is_some() || !run.alive;
+        // A failed ps probe does not establish that the process has died.
+        #[cfg(unix)]
+        let dead = run
+            .pid
+            .and_then(|pid| i32::try_from(pid).ok())
+            .filter(|pid| *pid > 1)
+            .is_some_and(|pid| {
+                matches!(
+                    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
+                    Err(nix::errno::Errno::ESRCH)
+                )
+            });
+        #[cfg(not(unix))]
+        let dead = false;
+        let ended = run.exit.is_some() || dead;
         let activity = if ended {
             "ended"
         } else {
@@ -515,7 +616,7 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
             if ended {
                 let success = run.exit == Some(0);
                 t["state"] = json!(if success {"done"} else {"failed"});
-                t["conversation"]["endReason"] = json!(if success {"exit"} else {"failure"});
+                t["conversation"]["endReason"] = json!(if success {"agent_exit"} else {"failure"});
                 t["result"] = json!({"status":if success {"done"} else {"failed"},"executor":record["requestedExecutor"],"model":null,"files":"","report":"Conversation ended","backend":"direct"});
                 if let Some(t) = t.as_object_mut() { t.remove("runnerPid"); }
             }

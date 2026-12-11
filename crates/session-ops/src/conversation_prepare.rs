@@ -39,11 +39,7 @@ pub(crate) async fn command(
 }
 
 pub(crate) async fn git(ctx: &Ctx, repo: &Path, args: &[&str]) -> Result<String, CoreError> {
-    let mut argv = vec![
-        "/usr/bin/git".into(),
-        "-C".into(),
-        repo.display().to_string(),
-    ];
+    let mut argv = vec!["git".into(), "-C".into(), repo.display().to_string()];
     argv.extend(args.iter().map(|s| s.to_string()));
     command(
         &argv,
@@ -170,10 +166,7 @@ pub(crate) fn executor(ctx: &Ctx, id: &str, workspace: &Path) -> Result<Executor
             .ok_or_else(|| refused(format!("{bin} is not available on PATH")))?
             .display()
             .to_string();
-    let account_key = format!(
-        "{:x}",
-        Sha256::digest(json!([agent, account, account_env]).to_string())
-    );
+    let account_key = format!("{:x}", Sha256::digest(json!([agent, account]).to_string()));
     Ok(Executor {
         agent: agent.into(),
         binary,

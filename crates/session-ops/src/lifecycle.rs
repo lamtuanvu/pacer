@@ -108,6 +108,54 @@ fn strict(op: &str) -> Option<&'static [&'static str]> {
 /// oversized attachment lists, whose issues Zod interleaves. An assistant grant is answered by
 /// Core's authorization.
 pub fn session_lifecycle_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
+    let executor_identity = ctx
+        .env
+        .get("PACER_ROLE")
+        .is_some_and(|role| role == "executor" || role == "orchestrator")
+        || [
+            "PACER_WORK_GRANT",
+            "PACER_RUN_GRANT",
+            "PACER_ASSISTANT_GRANT",
+            "PACER_ENFORCEMENT_TOKEN",
+        ]
+        .iter()
+        .any(|key| ctx.env.get(*key).is_some_and(|value| !value.is_empty()));
+    if !executor_identity
+        && matches!(op, "session.create" | "session.resume")
+        && let Ok(strategy) = pacer_config::strategy::load_strategy(&ctx.pacer_home)
+    {
+        let policy = strategy["plugins"]["policy"]["mode"] == "closed"
+            || strategy["plugins"]["installed"]
+                .as_object()
+                .into_iter()
+                .flat_map(|m| m.iter())
+                .any(|(id, grant)| {
+                    grant["policy"] == true
+                        && !strategy["plugins"]["disabled"]
+                            .as_array()
+                            .is_some_and(|disabled| disabled.iter().any(|v| v == id))
+                });
+        let selected = if op == "session.create" {
+            params["executor"].as_str().map(str::to_owned)
+        } else {
+            params["id"]
+                .as_str()
+                .and_then(|id| read_task(ctx, id))
+                .flatten()
+                .and_then(|t| t["requestedExecutor"].as_str().map(str::to_owned))
+        };
+        let adapted = selected
+            .as_deref()
+            .and_then(|id| pacer_lifecycle::resolve_runner(&strategy, id))
+            .is_some_and(|runner| {
+                let account = &strategy["accounts"][runner["account"].as_str().unwrap_or_default()];
+                account.get("connection").is_some_and(|v| !v.is_null())
+                    || account["source"] == "orca"
+            });
+        if policy || adapted {
+            return true;
+        }
+    }
     if super::conversation::owns(op) {
         return false;
     }
