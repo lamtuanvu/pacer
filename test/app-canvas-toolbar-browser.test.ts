@@ -110,3 +110,18 @@ browserTest("F2: Escape in the New design folder menu closes the menu, not the d
     await dialog.waitFor({ state: "hidden" });
   } finally { await browser.close(); }
 }, 60_000);
+
+browserTest("F8: Open a design folder puts focus in its Folder field, not on Close", async () => {
+  const built = await bundle();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.route("http://pacer.test/**", route => route.fulfill({ contentType: "text/html", body: '<!doctype html><title>canvas</title><div id="app"></div>' }));
+    await page.goto("http://pacer.test/#/canvas");
+    await page.evaluate(css => { document.head.insertAdjacentHTML("beforeend", `<style>${css}</style>`); }, built.css);
+    await page.evaluate(async code => { const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); await import(url); URL.revokeObjectURL(url); }, built.source);
+    await page.getByRole("button", { name: "Open a design folder…" }).click();
+    await page.getByRole("dialog", { name: "Open a design folder" }).waitFor();
+    await page.waitForFunction(() => (document.activeElement as HTMLInputElement | null)?.placeholder === "/path/to/design/project", undefined, { timeout: 3000 });
+  } finally { await browser.close(); }
+}, 60_000);

@@ -18,7 +18,7 @@ export function OpenFolderForm({ onOpen, autoFocus = false }: { onOpen: (path: s
   };
   return <form className="cv-open-folder" onSubmit={submit}>
     <label className="cv-open-folder__field"><span className="cv-label">Folder</span>
-      <TextInput value={path} onInput={e => setPath((e.currentTarget as HTMLInputElement).value)} placeholder="/path/to/design/project" aria-describedby={error ? "cv-open-folder-error" : undefined} autoFocus={autoFocus} spellcheck={false} />
+      <TextInput value={path} onInput={e => setPath((e.currentTarget as HTMLInputElement).value)} placeholder="/path/to/design/project" aria-describedby={error ? "cv-open-folder-error" : undefined} autoFocus={autoFocus} {...(autoFocus ? { "data-autofocus": "" } : {})} spellcheck={false} />
     </label>
     <Button type="submit" size="sm" busy={busy}>Open folder</Button>
     {error && <span id="cv-open-folder-error" className="cv-error" role="alert">{error}</span>}
