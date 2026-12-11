@@ -5,7 +5,7 @@
  */
 import { neverDelivered } from "./words";
 import type { RunDecision, RunDetail, RunQuestion, RunStepRow } from "../dashboard/screens/types";
-import { buildRunTree, stepAwaitsReview, stepTypeOf, type TreeLine } from "./run-tree";
+import { buildRunTree, liveChildWork, stepAwaitsReview, stepTypeOf, type ChildSteps, type TreeLine } from "./run-tree";
 import { stepMarkerFor, type StepMarker } from "./runs";
 import { fanoutAttempt, latestFanoutRows } from "../workflow/fanout";
 
@@ -118,7 +118,7 @@ function branchProgress(lines: TreeLine[], fanoutIndex: number): { done: number;
 }
 
 /** The step strip: engine order, one chip per root step. Fan-outs carry branch progress. */
-export function stripSteps(detail: RunDetail, questions: BoardQuestion[]): StripStep[] {
+export function stripSteps(detail: RunDetail, questions: BoardQuestion[], children?: ChildSteps): StripStep[] {
   const open = questions.filter(q => (q.status === undefined || q.status === "open") && (q.answerer === undefined || q.answerer === "person"));
   const lines = buildRunTree(detail, open as RunQuestion[]);
   const out: StripStep[] = [];
@@ -129,9 +129,13 @@ export function stripSteps(detail: RunDetail, questions: BoardQuestion[]): Strip
     const progress = type === "fanout" || (next && next.depth > 0 && !next.id.startsWith("graph:"))
       ? branchProgress(lines, i)
       : undefined;
+    // A plan whose child run is working is running, not waiting: the child's steps are what runs.
+    const row = detail.steps.find(r => r.stepId === line.stepId && r.attempt === line.attempt && !r.branch);
+    const working = !line.waitsOnYou && !line.awaitsReview && row ? liveChildWork(row, children) : null;
+    const status = working ? "running" : line.status;
     out.push({
       id: line.id, stepId: line.stepId, attempt: line.attempt, label: line.label, ...(type ? { type } : {}),
-      status: line.status, marker: stepMarkerFor({ status: line.status, waitsOnYou: line.waitsOnYou }),
+      status, marker: stepMarkerFor({ status, waitsOnYou: line.waitsOnYou }),
       waitsOnYou: line.waitsOnYou, attempts: line.attempts, ...(line.awaitsReview ? { awaitsReview: true } : {}),
       ...(progress && progress.total ? { progress } : {}),
       ...(line.taskId ? { taskId: line.taskId } : {}),
@@ -448,6 +452,19 @@ export function pickSpecArtifact(artifacts: ArtifactMeta[], requested?: string |
   const specs = artifacts.filter(a => /spec|design|brief/i.test(`${a.label} ${a.name}`));
   const pool = specs.length ? specs : artifacts;
   return pool[pool.length - 1];
+}
+
+/** The spec a finished step holds in its result (`result.spec`, markdown): the newest one, so the board shows it once the planner is done. */
+export function finishedSpecText(steps: readonly RunStepRow[]): string | undefined {
+  // Only a step's latest attempt counts: a re-run brainstorm does not keep showing its old spec.
+  const latest = new Map<string, RunStepRow>();
+  for (const s of steps) { const prev = latest.get(s.stepId); if (!prev || s.attempt >= prev.attempt) latest.set(s.stepId, s); }
+  let best: RunStepRow | undefined;
+  for (const s of latest.values()) {
+    if (s.status !== "done" || !isObj(s.result) || typeof s.result.spec !== "string" || !s.result.spec.trim()) continue;
+    if (!best || (s.endedAt ?? s.startedAt) >= (best.endedAt ?? best.startedAt)) best = s;
+  }
+  return best && isObj(best.result) ? (best.result.spec as string) : undefined;
 }
 
 /** The planner needs the person's eye when the engine reports it blocked or retrying (structured state, not wording). */

@@ -83,10 +83,19 @@ export function waitsOn(
   openPerson: boolean,
   openOrch: boolean,
   kinds: Map<string, string | null>,
+  /** Steps of every live run: a child run is live exactly when it is in here. */
+  liveSteps: ReadonlyMap<string, StepRow[]>,
 ): SnapshotWaitsOn {
   if (openPerson) return "you";
   const latest = latestSteps(steps);
-  const waitingNoTask = latest.some(s => s.status === "waiting" && !s.taskId);
+  // A generate step waiting on its child run is executor work, not a wait on the planner, while steps of that live child run.
+  const childWorks = (s: StepRow): boolean => {
+    const id = (s.result as { childRunId?: unknown } | null | undefined)?.childRunId;
+    if (typeof id !== "string") return false;
+    return !!liveSteps.get(id)?.some(c => c.status === "running");
+  };
+  const waitingNoTask = latest.some(s => s.status === "waiting" && !s.taskId && !childWorks(s));
+  const planWorking = latest.some(s => s.status === "waiting" && childWorks(s));
   const orch = run.orchestratorState;
   if (openOrch || orch === "turn" || orch === "retrying" || orch === "blocked" || waitingNoTask) {
     return "planner";
@@ -99,7 +108,7 @@ export function waitsOn(
   ) {
     return "you";
   }
-  if (latest.some(s => (s.status === "running" || s.status === "waiting") && s.taskId && isCountedStep(s, kinds))) {
+  if (planWorking || latest.some(s => (s.status === "running" || s.status === "waiting") && s.taskId && isCountedStep(s, kinds))) {
     return "executors";
   }
   return "nothing";
@@ -203,7 +212,7 @@ export function composeSnapshotRuns(ctx: Ctx): SnapshotRun[] {
       status: run.status,
       priority,
       ...(run.pausedReason ? { paused_reason: run.pausedReason } : {}),
-      waits_on: waitsOn(ctx, run, steps, openPerson, orchByRun.has(run.id), kinds),
+      waits_on: waitsOn(ctx, run, steps, openPerson, orchByRun.has(run.id), kinds, stepsByRun),
       steps: countRunSteps(steps, kinds),
       orchestrator: entity.orchestrator,
     };

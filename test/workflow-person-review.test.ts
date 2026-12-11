@@ -19,6 +19,7 @@ import { parseWorkflow } from "../src/workflow/parse";
 import { PERSON_REVIEW_REFUSAL } from "../src/workflow/person-review";
 import { issueRunGrant } from "../src/workflow/run-grant";
 import { addDefinition, getRun, stepsOfRun, workflowDatabase } from "../src/workflow/store";
+import { deriveWorkflowAttention } from "../src/workflow/attention";
 import { advanceRuns } from "../src/workflow/tick";
 import { insertTurn, openWakeups } from "../src/workflow/wakeups";
 import { fakeCtx, gitRepo, realRun, tmpDir } from "./helpers";
@@ -42,7 +43,7 @@ const ttyBefore = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
 afterEach(() => { if (ttyBefore) Object.defineProperty(process.stdin, "isTTY", ttyBefore); else delete (process.stdin as { isTTY?: boolean }).isTTY; });
 const terminal = (isTTY: boolean) => Object.defineProperty(process.stdin, "isTTY", { value: isTTY, configurable: true });
 
-async function parked() {
+async function parked(joinWords = "join: settled") {
   const home = tmpDir();
   const ctx = fakeCtx({ run: realRun, home, pacerHome: join(home, ".pacer"), now: Math.floor(Date.now() / 1000), which: () => "/usr/bin/fake" });
   workflowDatabase(ctx);
@@ -62,9 +63,10 @@ async function parked() {
   };
   const deps: EngineDeps = { delegate, stopTask: (c, id) => { updateTask(c, id, t => { t.state = "stopped"; }); } };
   const tick = async () => { ctx.now += 6; await advanceRuns(ctx, () => 4242, deps, { skipDefaultPacing: true, pacingMode: "normal" }); };
-  const { def, errors } = parseWorkflow(SOURCE);
+  const source = SOURCE.replace("join: settled", joinWords);
+  const { def, errors } = parseWorkflow(source);
   expect(errors).toEqual([]);
-  addDefinition(ctx, def!, SOURCE);
+  addDefinition(ctx, def!, source);
   const run = await startRun(ctx, { workflow: "t/person-review", repo, brief: "a site" }, undefined, deps);
   const taskOf = (branch: string) => stepsOfRun(ctx, run.id).find(s => s.stepId === "variants" && s.branch === branch)!.taskId!;
   const [a, b] = [taskOf("a"), taskOf("b")];
@@ -211,4 +213,29 @@ test("an ordinary code step is still the orchestrator's to review", async () => 
   addDefinition(w.ctx, def!, plain);
   workflowDatabase(w.ctx).query("UPDATE workflow_runs SET workflow = 't/plain-review' WHERE id = ?").run(step.runId);
   expect(() => authorizeWorkOperation(w.orchestrator, "task.review", { id: w.a, verdict: "accept", expect_rev: 1 })).not.toThrow();
+});
+
+test("rejecting a variant the person is not choosing says so plainly; the run goes on with the one they accept", async () => {
+  const w = await parked();
+  await w.finish(w.a);
+  const item = deriveWorkflowAttention(w.ctx).find(i => i.id === `run_review:${w.a}`)!;
+  const reject = item.actions.find(a => a.label === "Reject")!;
+  expect(reject.confirm).toBe("This variant is not used. It is not merged, and the run goes on with the variant you accept.");
+  expect(reject.confirm).not.toContain("the step fails");
+});
+
+test("the not-used wording is only for a settled join with another variant left; otherwise the generic reject words stay", async () => {
+  const GENERIC = "Reject these changes? They are not merged and the step fails.";
+  // The last variant left: rejecting it leaves nothing chosen.
+  const w = await parked();
+  await w.finish(w.a);
+  await callOp(w.ctx, "task.review", { id: w.b, verdict: "reject", expect_rev: readTask(w.ctx, w.b)!.rev }, { appAuthenticated: true });
+  await w.tick();
+  const last = deriveWorkflowAttention(w.ctx).find(i => i.id === `run_review:${w.a}`)!;
+  expect(last.actions.find(a => a.label === "Reject")!.confirm).toBe(GENERIC);
+  // A join that is not settled holds the rejected branch: the run does not go on.
+  const w2 = await parked("join: all");
+  await w2.finish(w2.a);
+  const held = deriveWorkflowAttention(w2.ctx).find(i => i.id === `run_review:${w2.a}`)!;
+  expect(held.actions.find(a => a.label === "Reject")!.confirm).toBe(GENERIC);
 });

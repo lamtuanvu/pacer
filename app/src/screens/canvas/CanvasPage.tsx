@@ -619,8 +619,8 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
 
   // On a phone (board CanvasPhone) the toolbar is one row: the project, New design and a View menu that holds the rest.
   const stageTools = !!state && !compare && stageShown;
-  const kindItem = state && offKind && enable !== "cancelled" ? { title: offKind.title, on: false, onClick: () => setEnable("open") }
-    : state && onKind ? { title: onKind.title, on: true, onClick: () => setDisabling(true) } : null;
+  const kindItem = state && !state.read_only && offKind && enable !== "cancelled" ? { title: offKind.title, on: false, onClick: () => setEnable("open") }
+    : state && onKind && !state.read_only ? { title: onKind.title, on: true, onClick: () => setDisabling(true) } : null;
   const phoneToolbar = <div className="cv-toolbar cv-toolbar--phone" role="group" aria-label="Canvas tools">
     <ProjectPicker projects={projects} error={listError} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
     {canStart && !!projectId && <Button ref={newButton} variant="primary" size="sm" className="cv-new-design" onClick={openNew} title="New design (a person starts it)">
@@ -634,14 +634,14 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
       show={current && builtShots && !compare ? { value: showBuilt ? "compare" : "boards", onChange: v => setShowBuilt(v === "compare") } : null} />}
   </div>;
   const captionText = `· base checkout${incoming ? `, ${incoming} incoming${incomingFromTasks ? ` from ${incoming === 1 ? "a task" : "tasks"}` : ""}` : ""}`;
-  const desktopToolbar = <div className="cv-toolbar" role="group" aria-label="Canvas tools">
+  const desktopToolbar = <div className={state && current && builtShots && !compare ? "cv-toolbar cv-toolbar--built" : "cv-toolbar"} role="group" aria-label="Canvas tools">
     <ProjectPicker projects={projects} error={listError} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
     {state && <code className="cv-mono cv-muted cv-toolbar__where" title={state.project.relPath ?? state.project.root}>{state.project.relPath ?? state.project.root}</code>}
     {state && <><span className="cv-sep" aria-hidden="true" />
       <span className="cv-toolbar__view"><span className="cv-label">View</span><code className="cv-mono cv-strong">{state.branch ?? "base"}</code>
         {baseView?.state === "missing" ? <Pill tone="bad">Missing</Pill> : <span className="cv-cap cv-toolbar__caption" title={captionText}>{captionText}</span>}</span></>}
-    {state && offKind && enable !== "cancelled" && <Button ref={turnOn} size="sm" onClick={() => setEnable("open")}>Turn on {offKind.title}</Button>}
-    {state && onKind && <span className="cv-toolbar__wide"><Button ref={turnOff} size="sm" variant="quiet" onClick={() => setDisabling(true)}>Turn off {onKind.title}</Button></span>}
+    {state && !state.read_only && offKind && enable !== "cancelled" && <Button ref={turnOn} size="sm" onClick={() => setEnable("open")}>Turn on {offKind.title}</Button>}
+    {state && onKind && !state.read_only && <span className="cv-toolbar__wide"><Button ref={turnOff} size="sm" variant="quiet" onClick={() => setDisabling(true)}>Turn off {onKind.title}</Button></span>}
     <span className="cv-grow" />
     {state && !compare && stageShown && <>
       <div className="cv-toolbar__group" role="group" aria-label="Zoom">

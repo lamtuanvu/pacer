@@ -174,6 +174,19 @@ test("a build run the service lists for the board shows as running after a reloa
   expect(attr(must(all(root).find(n => n.tagName === "a" && text(n) === "Open run"), "run link"), "href")).toContain("run_abcdefghij");
 });
 
+test("while the board's build run is running the header reads Handed off beside the Build run line, with no Not built yet and no future-tense steps", async () => {
+  const p = { ...project(), builds: [{ board: "sign-in-a", runId: "run_abcdefghij", hash: HASH, at: 1, workflow: "pacer-dev/feature", status: "running" }] };
+  const { root } = await open(p);
+  await build(root);
+  expect(text(root)).toContain("Handed off");
+  expect(text(root)).toContain("Build run");
+  expect(text(root)).toContain("Running");
+  expect(text(root)).not.toContain("Not built yet");
+  expect(text(root)).not.toContain("A person can build it");
+  expect(text(root)).not.toContain("Hands the board off");
+  expect(hasButton(root, /^Build this/)).toBe(false);
+});
+
 test("a build run that ended without building shows how it ended and offers Build this again", async () => {
   const p = { ...project(), builds: [{ board: "sign-in-a", runId: "run_abcdefghij", hash: HASH, at: 1, workflow: "pacer-dev/feature", status: "failed" }] };
   const { root } = await open(p);
