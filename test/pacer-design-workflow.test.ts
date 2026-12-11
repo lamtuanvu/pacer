@@ -51,8 +51,8 @@ const assertValid = (source: string) => {
 test("the template has the planned step ids and edges, and uses only the frame's step types", () => {
   const def = assertValid(designYaml);
   expect(def).toMatchObject({ id: "pacer-design/design", version: 1, entry: "system" });
-  expect(Object.keys(def.steps)).toEqual(["system", "variants", "critique", "review", "revise", "approve_publish", "open_pr", "done"]);
-  expect(Object.values(def.steps).map(step => step.type)).toEqual(["agent", "fanout", "agent", "human", "agent", "human", "agent", "end"]);
+  expect(Object.keys(def.steps)).toEqual(["system", "variants", "critique", "review", "revise", "done"]);
+  expect(Object.values(def.steps).map(step => step.type)).toEqual(["agent", "fanout", "agent", "human", "agent", "end"]);
   expect(def.steps.system).toMatchObject({ kind: "docs", result: { required: ["project", "system"] } });
   expect(def.steps.variants).toMatchObject({ branches: ["a", "b"], join: "settled", each: { kind: "feature", result: { required: ["boards"] } } });
   expect(def.steps.critique).toMatchObject({ role: "reviewer", kind: "research", code: false, result: { required: ["scores", "issues"] } });
@@ -62,9 +62,8 @@ test("the template has the planned step ids and edges, and uses only the frame's
   expect(def.steps.review).toMatchObject({ decision: "must", question: { kind: "approve_revise", link: { canvas: "{{steps.system.result.project}}" } } });
   expect(def.edges.map(e => [e.from, e.to, e.when, e.maxLoops])).toEqual([
     ["system", "variants", undefined, undefined], ["variants", "critique", undefined, undefined], ["critique", "review", undefined, undefined],
-    ["review", "approve_publish", "result.answer == 'approve'", undefined], ["review", "revise", "result.answer == 'revise'", 5], ["revise", "review", undefined, 5],
-    ["approve_publish", "open_pr", "result.answer == 'approve'", undefined], ["approve_publish", "review", "result.answer == 'revise'", 2],
-    ["open_pr", "done", "result.published == true", undefined], ["open_pr", "approve_publish", "not (result.published == true)", 3],
+    // The person's approve ends the run: no publish gate, no pull request of its own; the approved design is built from the run.
+    ["review", "done", "result.answer == 'approve'", undefined], ["review", "revise", "result.answer == 'revise'", 5], ["revise", "review", undefined, 5],
   ]);
   // The frame learns no design word: kinds are the frame's own, agents are not named.
   for (const step of Object.values(def.steps)) if (step.type === "agent") expect((KINDS as readonly string[]).includes(step.kind ?? "research")).toBe(true);
@@ -91,7 +90,7 @@ test("the three variant counts are three definitions of one template, and each i
 
 test("every prompt a step references exists, carries the data-marker rules, and none names an agent or model", () => {
   const referenced = new Set(PAGES.flatMap(page => promptPathsOf(assertValid(page.source))));
-  expect([...referenced].sort()).toEqual(["prompts/critique.md", "prompts/open-pr.md", "prompts/revise.md", "prompts/system.md", "prompts/variant.md"]);
+  expect([...referenced].sort()).toEqual(["prompts/critique.md", "prompts/revise.md", "prompts/system.md", "prompts/variant.md"]);
   expect(Object.keys(PROMPTS).sort()).toEqual([...referenced].sort());
   for (const [path, text] of Object.entries(PROMPTS)) {
     expect(text, path).toContain("Data-marker rule");
@@ -194,15 +193,16 @@ test("I1: variant boards are not linked to each other: the prompt has no --varia
   expect(parseIndex(JSON.stringify(index({}))).ok).toBe(true);
 });
 
-test("P3-R33: variants are code steps that wait unmerged for the person; the run lands its branch through the publish gate, never merges variants itself", () => {
+test("P3-R33: variants are code steps that wait unmerged for the person; the run publishes nothing, its design is built from the run", () => {
   for (const page of PAGES) {
     const def = assertValid(page.source);
     const variants = def.steps.variants as { each: Parameters<typeof isCodeStep>[0] };
     expect(isCodeStep(variants.each)).toBe(true);
-    expect(def.steps.approve_publish).toMatchObject({ type: "human", decision: "must", approves: "publish" });
-    expect(def.steps.open_pr).toMatchObject({ role: "orchestrator", result: { required: ["published"] } });
+    expect(def.steps.approve_publish).toBeUndefined();
+    expect(def.steps.open_pr).toBeUndefined();
+    expect(Object.values(def.steps).some(step => step.type === "human" && (step as { approves?: string }).approves === "publish")).toBe(false);
   }
-  expect(PROMPTS["prompts/open-pr.md"]).toContain("pacer run publish");
+  expect(PROMPTS["prompts/open-pr.md"]).toBeUndefined();
 });
 
 test("the join of the variants is settled, and the critique and revise prompts read what it reports", () => {

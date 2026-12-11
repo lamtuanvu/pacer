@@ -1,8 +1,6 @@
 // The design workflow as the host reads it (`workflow.definitions`): one template with the default two variants and, because the frame has
 // no per-branch condition and a definition cannot see a run's input, two more definitions that differ only in their branch list.
 import dataMarkersMd from "../pacer-dev/prompts/data-markers.md" with { type: "text" };
-import openPrMd from "../pacer-dev/prompts/open-pr.md" with { type: "text" };
-import questionsMd from "../pacer-dev/prompts/questions.md" with { type: "text" };
 import reviseMd from "./prompts/revise.md" with { type: "text" };
 import systemMd from "./prompts/system.md" with { type: "text" };
 import variantMd from "./prompts/variant.md" with { type: "text" };
@@ -14,7 +12,7 @@ export type WorkflowPage = { name: string; version: number; source: string; prom
 /** The prompt files by their path in the workflow source; each opens with the data-marker rules every prompt carries. */
 export const PROMPTS: Record<string, string> = Object.fromEntries(Object.entries<string>({
   "prompts/system.md": systemMd, "prompts/variant.md": variantMd, "prompts/critique.md": critiqueMd, "prompts/revise.md": reviseMd
-}).map(([path, body]) => [path, `${dataMarkersMd}\n\n${body}`]).concat([["prompts/open-pr.md", `${dataMarkersMd}\n\n${questionsMd}\n\n${openPrMd}`]]));
+}).map(([path, body]) => [path, `${dataMarkersMd}\n\n${body}`]));
 
 /** Variant counts the person can start: the definition name for each. */
 export const VARIANT_DEFINITIONS = { 1: "design-single", 2: "design", 3: "design-three" } as const;

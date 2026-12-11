@@ -44,28 +44,14 @@ steps:
     review: person
     prompt: prompts/revise.md
     result: { required: [boards] }
-  approve_publish:
-    type: human
-    decision: must
-    approves: publish
-    question:
-      text: Approve publishing this run (push and open a PR)?
-      kind: approve_revise
-  open_pr:
-    type: agent
-    role: orchestrator
-    prompt: prompts/open-pr.md
-    result: { required: [published] }
   done:
     type: end
 edges:
   - [system, variants]
   - [variants, critique]
   - [critique, review]
-  - [review, approve_publish, "result.answer == 'approve'"]
+  # The person's approve ends the run: the approved boards stay on the run's branch, and the canvas builds them from there (canvas.kind.build).
+  # A design run publishes nothing itself: the build run's branch carries the design together with the code.
+  - [review, done, "result.answer == 'approve'"]
   - [review, revise, "result.answer == 'revise'", { max_loops: 5 }]
   - [revise, review, { max_loops: 5 }]
-  - [approve_publish, open_pr, "result.answer == 'approve'"]
-  - [approve_publish, review, "result.answer == 'revise'", { max_loops: 2 }]
-  - [open_pr, done, "result.published == true"]
-  - [open_pr, approve_publish, "not (result.published == true)", { max_loops: 3 }]
