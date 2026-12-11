@@ -28,7 +28,7 @@ import { isPublishHoldStep, PUBLISH_HOLD_PREFACE, publishHolds, unpublishedAppro
 import { readTask, taskDatabase } from "../tasks/store";
 import { isBudgetBlocked, parseBudget, parseSpent } from "./budget";
 import { resolveRunLetters } from "./letters";
-import { canSendBack, failedBranchActions, mergeConflictFor, removedWorktree, reviewDueTask } from "./review";
+import { canSendBack, failedBranchActions, mergeConflictFor, removedWorktree, personReviewedStep, reviewDueTask } from "./review";
 import { claimedWakeups, hasOpenWakeup, liveTurn, stepWakeRef } from "./wakeups";
 import type { WorkflowDef } from "./schema";
 
@@ -522,6 +522,8 @@ function reviewItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): Atten
       ...(extra.confirm ? { confirm: extra.confirm } : {}),
     });
     const sendable = !!conflict && canSendBack(ctx, task);
+    // A fan-out branch only the person reviews is a variant they choose between: rejecting one just leaves it out.
+    const chosenBetween = step.branch !== undefined && !!personReviewedStep(ctx, task.id);
     const branch = branchOwner(ctx, run).branch;
     const gone = removedWorktree(task);
     const own = gone ? `pacer/${basename(gone)}` : "", dir = `../resolve-${task.id}`;
@@ -558,7 +560,9 @@ function reviewItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): Atten
           }),
           ...(sendable ? {} : { style: "primary" as const }),
         },
-        { ...verdict("Reject", "reject", { confirm: "Reject these changes? They are not merged and the step fails." }), style: "danger" },
+        { ...verdict("Reject", "reject", { confirm: chosenBetween
+          ? "This variant is not used. It is not merged, and the run goes on with the variant you accept."
+          : "Reject these changes? They are not merged and the step fails." }), style: "danger" },
       ],
       unblocks: "run",
       run: attentionRunRef(root, letters),

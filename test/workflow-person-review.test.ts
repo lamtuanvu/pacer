@@ -19,6 +19,7 @@ import { parseWorkflow } from "../src/workflow/parse";
 import { PERSON_REVIEW_REFUSAL } from "../src/workflow/person-review";
 import { issueRunGrant } from "../src/workflow/run-grant";
 import { addDefinition, getRun, stepsOfRun, workflowDatabase } from "../src/workflow/store";
+import { deriveWorkflowAttention } from "../src/workflow/attention";
 import { advanceRuns } from "../src/workflow/tick";
 import { insertTurn, openWakeups } from "../src/workflow/wakeups";
 import { fakeCtx, gitRepo, realRun, tmpDir } from "./helpers";
@@ -211,4 +212,13 @@ test("an ordinary code step is still the orchestrator's to review", async () => 
   addDefinition(w.ctx, def!, plain);
   workflowDatabase(w.ctx).query("UPDATE workflow_runs SET workflow = 't/plain-review' WHERE id = ?").run(step.runId);
   expect(() => authorizeWorkOperation(w.orchestrator, "task.review", { id: w.a, verdict: "accept", expect_rev: 1 })).not.toThrow();
+});
+
+test("rejecting a variant the person is not choosing says so plainly; the run goes on with the one they accept", async () => {
+  const w = await parked();
+  await w.finish(w.a);
+  const item = deriveWorkflowAttention(w.ctx).find(i => i.id === `run_review:${w.a}`)!;
+  const reject = item.actions.find(a => a.label === "Reject")!;
+  expect(reject.confirm).toBe("This variant is not used. It is not merged, and the run goes on with the variant you accept.");
+  expect(reject.confirm).not.toContain("the step fails");
 });
