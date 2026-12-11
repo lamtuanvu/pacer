@@ -20,7 +20,7 @@ const boards = [
   boardState("sign-in-a", { title: "Sign in · A", status: "approved", ...(built ? { verify } : {}) } as never),
   boardState("pricing", { title: "Pricing", x: 1280, status: "ready" }),
 ];
-const project = { ...projectState({ boards }), check_kinds: ["design"], builds: [] };
+const project = { ...projectState({ boards }), branch: query.get("branch"), check_kinds: ["design"], builds: [] };
 if (query.get("project")) project.project = { ...project.project, name: query.get("project")! };
 const KIND = { kind: "design", title: "Design", plugin: "pacer-design", state: "ready", enabled: true, tools: [], commands: [], skills: [], handoffTool: "handoff", startWorkflow: "pacer-design/new-design" };
 const compared = { result: { board: "sign-in-a", hash: HASH, url: "http://127.0.0.1:5173/", matched: 5, extraElements: 0, at: 1, mismatches: [], labels: {} },

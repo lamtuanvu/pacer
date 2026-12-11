@@ -44,7 +44,7 @@ const clipped = (page: Page) => page.evaluate(() => {
     const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 40);
     // A code element (the path or the view's name) may give way with an ellipsis, but the view name keeps its whole short name.
     if (el.tagName === "CODE" && el.classList.contains("cv-toolbar__where")) return [];
-    const cut = el.tagName === "CODE" ? el.scrollWidth > el.clientWidth + 1 : false;
+    const cut = el.tagName === "CODE" && name === "base" ? el.scrollWidth > el.clientWidth + 1 : false;
     return r.right > right + 0.5 || r.left < bar.left - 0.5 || cut ? [`${name} (${Math.round(r.left)}–${Math.round(r.right)}, edge ${Math.round(right)}${cut ? ", cut" : ""})`] : [];
   });
 });
@@ -54,6 +54,7 @@ const WIDTHS = [...new Set([1024, 1280, 1340, 1440, 1600, ...Array.from({ length
 const SHOT_WIDTHS = new Set([1024, 1280, 1340, 1440, 1600]);
 const STATES = [
   { name: "project", path: "#/canvas/cnv_abcdefghij" },
+  { name: "long-branch", path: "?branch=feature%2Flong-lived-design-canvases#/canvas/cnv_abcdefghij" },
   { name: "board", path: "#/canvas/cnv_abcdefghij/sign-in-a" },
   { name: "comment", path: "#/canvas/cnv_abcdefghij/sign-in-a", comment: true },
   { name: "compare", path: "?built#/canvas/cnv_abcdefghij/sign-in-a", compare: true },

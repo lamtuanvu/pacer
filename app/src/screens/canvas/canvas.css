@@ -16,7 +16,7 @@
 /* Toolbar */
 .cv-toolbar { display: flex; align-items: center; gap: var(--space-2); min-height: var(--size-40); padding: 0 var(--space-2\.5) 0 var(--space-3); border-bottom: 1px solid var(--line); background: var(--surface-card); flex-shrink: 0; flex-wrap: nowrap; }
 .cv-toolbar__where { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-/* The view's parts are the row's own items (display: contents): its label and name keep their size and only the caption gives way. */
+/* The view's parts are the row's own items (display: contents): the label stays visible while long text can shrink. */
 .cv-toolbar__view { display: contents; white-space: nowrap; }
 .cv-toolbar__caption { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 /* One row, as the board draws it: the path and the view caption give way (ellipsis); the controls keep their size, with New design at the far right. */
@@ -29,7 +29,7 @@
 /* The view's name is never cut while there is room (F7): a branch name longer than its cap ends in an ellipsis, with the full name in its title.
    The picker keeps a readable floor. */
 .cv-toolbar__view > .cv-label { flex-shrink: 0; }
-.cv-toolbar__view > code { flex-shrink: 0; max-width: var(--size-200); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-toolbar__view > code { flex-shrink: 1; min-width: 4ch; max-width: var(--size-200); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-toolbar > .cv-picker { min-width: var(--size-120); }
 /* Steps by the toolbar's own width (the panel takes some of the window, and is resized): below the first the folder path goes; below the
    second Turn off, Comment, theme and viewport move into the View menu, as on a phone, so New design is always in view (board Canvas,
