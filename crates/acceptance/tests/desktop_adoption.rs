@@ -1,165 +1,251 @@
-#![allow(clippy::unwrap_used)]
-//! S4.13 core-off transaction acceptance at the public runtime/helper seam. The service
-//! runtime and admission/record/grant/reconnect validators are real; the helper, native peer
-//! verifier and service manager are recording fakes. No OS job or process is launched here.
-//! These are NOT signed desktop/OS manager end-to-end evidence (that surface is UNVERIFIED).
-#[path = "../../desktop-update/tests/support/mod.rs"]
-mod support;
-use pacer_desktop_update::adopt::{self, store};
+#![cfg(feature = "desktop-adoption-fixture")]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! Real authority, helper pipe, admission and runtime; only process metadata, effect transport
+//! and the helper's manager/desktop effects are fakes. No executable is launched.
+mod adoption_protocol;
+use adoption_protocol::*;
+use pacer_desktop_update::{
+    adopt::{native, store},
+    deps::Native,
+};
 use serde_json::json;
 use std::{fs, sync::atomic::Ordering};
-use support::*;
 
 #[test]
-fn cli_owned_registration_adopts_only_after_idle_and_preserves_running_attempts() {
+fn adoption_waits_for_running_attempt_and_launch_then_uses_real_grant_and_readiness() {
     let w = World::new();
-    let attempts = fs::read(&w.attempts).unwrap();
-    let original = value(&w.manager.registration);
+    let task = w.state.context.pacer_home.join("tasks/task.json");
+    fs::create_dir_all(task.parent().unwrap()).unwrap();
+    let running =
+        json!({"id":"task","state":"running","brief":{"goal":"g","repo":"r"},"attempts":[]});
+    fs::write(&task, running.to_string()).unwrap();
     let lease = pacer_admission::begin_work(
-        w.home.path(),
+        &w.state.context.pacer_home,
         pacer_admission::Blocker {
             kind: pacer_admission::BlockerKind::Launch,
-            id: "launch-1".into(),
-            label: "launch in flight".into(),
+            id: "launch".into(),
+            label: "launch".into(),
         },
     )
     .unwrap();
+    let attempt = pacer_admission::begin_work(
+        &w.state.context.pacer_home,
+        pacer_admission::Blocker {
+            kind: pacer_admission::BlockerKind::Task,
+            id: "task#1".into(),
+            label: "running attempt".into(),
+        },
+    )
+    .unwrap();
+    assert!(attempt.claim().unwrap());
     let r = w.begin();
     w.tick();
     assert_eq!(w.record().phase, "waiting");
-    assert!(w.manager.calls.lock().unwrap().is_empty());
+    assert!(w.record().blockers.iter().any(|b| b["kind"] == "task"));
+    assert!(w.state.calls.lock().unwrap().is_empty());
+    assert_eq!(fs::read_to_string(&task).unwrap(), running.to_string());
+    let mut done = running;
+    done["state"] = json!("done");
+    fs::write(&task, done.to_string()).unwrap();
+    w.tick();
+    assert_eq!(w.record().phase, "waiting");
+    assert!(w.state.calls.lock().unwrap().is_empty());
     lease.finish_unlaunched().unwrap();
     w.tick();
-    assert_eq!(w.record().phase, "committed");
+    assert_eq!(w.record().phase, "waiting");
+    assert!(w.record().blockers.iter().any(|b| b["id"] == "task#1"));
+    assert!(w.state.calls.lock().unwrap().is_empty());
+    // The real claimed lease remains live until its owner explicitly finishes it.
+    assert!(!attempt.claim().unwrap());
+    attempt.finish().unwrap();
+    w.tick();
+    w.assert_terminal("committed", &r);
     assert_eq!(
-        w.record().resulting_installation_id.as_deref(),
-        Some(MANAGED)
+        *w.state.calls.lock().unwrap(),
+        ["switch:managed", "launch:managed"]
     );
-    let registration = value(&w.manager.registration);
-    assert_eq!(registration["argv"][0], r.authority.new_service_executable);
-    assert_eq!(registration["env"], original["env"]);
-    assert_eq!(
-        registration["argv"].as_array().unwrap()[1..],
-        original["argv"].as_array().unwrap()[1..]
+    assert_eq!(fs::read_to_string(task).unwrap(), done.to_string());
+    assert!(
+        w.state
+            .protocol
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|k| k == "adoption-readiness")
     );
-    assert_eq!(value(&w.manager.owner)["owner"], "desktop");
-    assert_eq!(fs::read(&w.attempts).unwrap(), attempts);
-    assert!(w.manager.healthy.load(Ordering::SeqCst));
-    assert_eq!(
-        *w.manager.calls.lock().unwrap(),
-        [
-            format!("switch:{}", r.authority.new_service_executable),
-            "launch:managed".into()
-        ]
+    assert!(
+        w.state
+            .effects
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, k, _)| k == "adoption-reconnect")
     );
-    assert!(!pacer_admission::has_reservation(w.home.path(), &r.transaction_id).unwrap());
 }
 
 #[test]
-fn wrong_native_confirmation_path_refuses_without_manager_effects() {
+fn failed_managed_job_restores_original_registration_and_owner() {
     let w = World::new();
-    let registration = fs::read(&w.manager.registration).unwrap();
-    let owner = fs::read(&w.manager.owner).unwrap();
-    w.native
-        .source
-        .lock()
-        .unwrap()
-        .new_service_executable
-        .push_str("-wrong");
-    assert!(w.runtime.adopt(&w.request("adopt", 0)).is_err());
-    assert!(store::list(w.home.path()).unwrap().is_empty());
-    assert_eq!(fs::read(&w.manager.registration).unwrap(), registration);
-    assert_eq!(fs::read(&w.manager.owner).unwrap(), owner);
-    assert!(w.manager.calls.lock().unwrap().is_empty());
-}
-
-#[test]
-fn a_failed_new_job_restores_old_registration_job_and_owner() {
-    let w = World::new();
-    let registration = fs::read(&w.manager.registration).unwrap();
-    let owner = fs::read(&w.manager.owner).unwrap();
-    w.manager.fail_new.store(true, Ordering::SeqCst);
+    w.state.fail_new.store(true, Ordering::SeqCst);
+    let owner = fs::read(&w.state.owner).unwrap();
     let r = w.begin();
     w.tick();
-    assert_eq!(w.record().phase, "restored");
-    assert_eq!(fs::read(&w.manager.registration).unwrap(), registration);
-    assert_eq!(fs::read(&w.manager.owner).unwrap(), owner);
-    assert!(w.manager.healthy.load(Ordering::SeqCst));
+    w.assert_terminal("restored", &r);
+    assert_eq!(fs::read(&w.state.owner).unwrap(), owner);
     assert_eq!(
-        *w.manager.calls.lock().unwrap(),
+        *w.state.calls.lock().unwrap(),
         [
-            format!("switch:{}", r.authority.new_service_executable),
-            "launch:managed".into(),
-            format!("switch:{}", r.authority.old_service_executable),
-            "launch:original".into()
+            "switch:managed",
+            "launch:managed",
+            "switch:original",
+            "launch:original"
         ]
     );
-    assert!(!pacer_admission::has_reservation(w.home.path(), &r.transaction_id).unwrap());
 }
 
 #[test]
-fn adopt_cancel_before_reservation_changes_no_registration_job_or_owner() {
+fn cancel_before_reservation_has_no_helper_or_manager_effects() {
     let w = World::new();
-    let registration = fs::read(&w.manager.registration).unwrap();
-    let owner = fs::read(&w.manager.owner).unwrap();
     let r = w.begin();
     w.runtime.cancel(&w.request("cancel", r.revision)).unwrap();
     w.tick();
     assert_eq!(w.record().phase, "cancelled");
-    assert_eq!(fs::read(&w.manager.registration).unwrap(), registration);
-    assert_eq!(fs::read(&w.manager.owner).unwrap(), owner);
-    assert!(w.manager.calls.lock().unwrap().is_empty());
-    assert!(w.helper.requests.lock().unwrap().is_empty());
+    assert!(w.state.calls.lock().unwrap().is_empty());
+    assert!(w.state.protocol.lock().unwrap().is_empty());
 }
 
 #[test]
-fn a_crash_after_the_registration_swap_recovers_a_complete_original_registration() {
+fn changed_registration_is_refused_by_production_native_authority() {
+    let w = World::new();
+    let old = fs::read(&w.state.owner).unwrap();
+    fs::write(w.state.registration(), b"invalid registration").unwrap();
+    assert!(w.runtime.adopt(&w.request("adopt", 0)).is_err());
+    assert!(store::list(&w.state.context.pacer_home).unwrap().is_empty());
+    assert_eq!(fs::read(&w.state.owner).unwrap(), old);
+    assert!(w.state.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn reboot_recovers_from_managed_registration_with_all_fresh_identities() {
+    reboot(false);
+}
+#[test]
+fn reboot_recovers_from_already_restored_registration_with_all_fresh_identities() {
+    reboot(true);
+}
+fn reboot(restored: bool) {
     let mut w = World::new();
-    let old = fs::read(&w.manager.registration).unwrap();
-    let owner = fs::read(&w.manager.owner).unwrap();
-    w.helper.crash.store(true, Ordering::SeqCst);
+    w.state.crash.store(true, Ordering::SeqCst);
     let r = w.begin();
     w.tick();
     assert_eq!(w.record().phase, "recovery-failed");
-    // The seam stops after an atomic full registration write, before launching its job.
-    assert_eq!(
-        value(&w.manager.registration)["argv"][0],
-        r.authority.new_service_executable
+    let previous_helper = w.helper.clone();
+    let previous_helper_process = w.state.helper_process.lock().unwrap().clone();
+    let previous_authority = w.state.authority();
+    let previous = previous_authority.sessions()[0].clone();
+    if restored {
+        w.state.switch(false);
+    }
+    w.reboot();
+    assert!(!std::sync::Arc::ptr_eq(&previous_helper, &w.helper));
+    assert_ne!(
+        previous_helper_process,
+        *w.state.helper_process.lock().unwrap()
     );
-    assert!(pacer_admission::has_reservation(w.home.path(), &r.transaction_id).unwrap());
-    w.restart();
+    let authority = w.state.authority();
+    assert!(!std::sync::Arc::ptr_eq(&previous_authority, &authority));
+    let fresh = authority.sessions()[0].clone();
+    assert_ne!(fresh.desktop, previous.desktop);
+    assert_ne!(fresh.service, previous.service);
+    assert_ne!(fresh.boot_id, previous.boot_id);
+    assert_ne!(fresh.session_id, previous.session_id);
+    assert_eq!(fresh.installation, r.authority.target);
+    authority.reverify(&fresh).unwrap();
+    assert!(authority.inspect_adoption(&fresh).is_err());
     w.tick();
-    assert_eq!(w.record().phase, "restored");
-    assert_eq!(fs::read(&w.manager.registration).unwrap(), old);
-    assert_eq!(fs::read(&w.manager.owner).unwrap(), owner);
-    assert!(w.manager.healthy.load(Ordering::SeqCst));
-    assert_eq!(
-        *w.helper.requests.lock().unwrap(),
-        ["adopt", "recover-adoption"]
+    w.assert_terminal("restored", &r);
+    let tx = native::read(&w.state.context.pacer_home, &w.id, &r.transaction_id, true).unwrap();
+    assert_eq!(tx.journal["recoveryReconnects"][0]["bootId"], "boot-2");
+    assert_ne!(
+        tx.journal["recoveryReconnects"][0]["desktop"],
+        json!(previous.desktop)
     );
-    assert!(!pacer_admission::has_reservation(w.home.path(), &r.transaction_id).unwrap());
-    assert!(adopt::native::read(w.home.path(), ID, &r.transaction_id, true).is_ok());
+    assert!(
+        w.state
+            .protocol
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|k| k == "adoption-recovery-context")
+    );
+    assert_eq!(w.helper.generation, 2);
 }
 
 #[test]
-fn desktop_owner_reclaims_an_attached_cli_registration_through_the_same_transaction() {
+fn forged_readiness_cannot_complete_the_production_outcome() {
     let w = World::new();
-    let source = w.native.source.lock().unwrap().clone();
-    // Stale desktop ownership is a reclaim precondition, not another wire request shape.
-    private(&w.manager.owner,&serde_json::to_vec(&json!({"schema":1,"owner":"desktop","executable":source.new_service_executable,"at":1})).unwrap());
+    w.state.bad_proof.store(true, Ordering::SeqCst);
     let r = w.begin();
     w.tick();
-    assert_eq!(w.record().phase, "committed");
-    assert_eq!(
-        value(&w.manager.registration)["argv"][0],
-        source.new_service_executable
-    );
-    assert_eq!(value(&w.manager.owner)["owner"], "desktop");
-    assert_eq!(*w.helper.requests.lock().unwrap(), ["adopt"]);
+    assert_eq!(w.record().phase, "recovery-failed");
     assert!(
-        w.helper
-            .dir(&r)
-            .join("service-adoption-grant.json")
-            .is_file()
+        pacer_admission::has_reservation(&w.state.context.pacer_home, &r.transaction_id).unwrap()
+    );
+}
+
+#[test]
+fn stale_desktop_owner_reclaims_attached_service_with_the_real_owner_precondition() {
+    let w = World::new();
+    let r = w.state.set_desktop_owner();
+    assert_eq!(r.owner, pacer_install::owner::Owner::Desktop);
+    assert!(w.state.cli_owner_refused());
+    let r = w.begin();
+    w.tick();
+    w.assert_terminal("committed", &r);
+    assert!(!w.state.bundled_owner_refused());
+    assert_eq!(
+        *w.state.calls.lock().unwrap(),
+        ["switch:managed", "launch:managed"]
+    );
+}
+
+#[test]
+fn prepared_digest_mismatch_refuses_the_real_grant_before_manager_effects() {
+    let w = World::new();
+    w.state.bad_digest.store(true, Ordering::SeqCst);
+    let r = w.begin();
+    w.tick();
+    assert_eq!(w.record().phase, "cancelled");
+    assert!(w.state.calls.lock().unwrap().is_empty());
+    assert!(
+        !pacer_admission::has_reservation(&w.state.context.pacer_home, &r.transaction_id).unwrap()
+    );
+}
+
+#[test]
+fn reboot_session_reverification_requires_the_durable_grant() {
+    let mut w = World::new();
+    w.state.crash.store(true, Ordering::SeqCst);
+    let r = w.begin();
+    w.tick();
+    w.reboot();
+    let a = w.state.authority();
+    let s = a.sessions()[0].clone();
+    a.reverify(&s).unwrap();
+    let grant = w
+        .state
+        .context
+        .pacer_home
+        .join("desktop-updates/native")
+        .join(&w.id)
+        .join(&r.transaction_id)
+        .join("service-adoption-grant.json");
+    fs::remove_file(grant).unwrap();
+    assert!(a.reverify(&s).is_err());
+    let calls = w.state.calls.lock().unwrap().clone();
+    assert!(w.runtime.tick().is_err());
+    assert_eq!(*w.state.calls.lock().unwrap(), calls);
+    assert!(
+        pacer_admission::has_reservation(&w.state.context.pacer_home, &r.transaction_id).unwrap()
     );
 }

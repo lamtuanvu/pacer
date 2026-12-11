@@ -379,3 +379,27 @@ fn a_disconnected_desktop_cancels_the_active_helper_before_handoff() {
     assert!(w.manager.calls.lock().unwrap().is_empty());
     assert!(!pacer_admission::has_reservation(w.home.path(), &r.transaction_id).unwrap());
 }
+
+#[test]
+fn replacement_session_does_not_mask_original_session_loss() {
+    let w = World::new();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+    *w.helper.pause.lock().unwrap() = Some((started_tx, resume_rx));
+    let r = w.begin();
+    w.runtime.tick().unwrap();
+    started_rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    {
+        let mut sessions = w.native.sessions.lock().unwrap();
+        sessions[0].session_id = "replacement".into();
+        sessions[0].desktop = process(99);
+    }
+    w.runtime.tick().unwrap();
+    resume_tx.send(()).unwrap();
+    assert!(w.runtime.settled(std::time::Duration::from_secs(10)));
+    assert_eq!(w.record().phase, "cancelled");
+    assert!(w.manager.calls.lock().unwrap().is_empty());
+    assert!(!pacer_admission::has_reservation(w.home.path(), &r.transaction_id).unwrap());
+}

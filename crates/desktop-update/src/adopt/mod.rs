@@ -37,7 +37,7 @@ pub struct Runtime {
     adapter: Option<Arc<dyn Adapter>>,
     gate: Arc<dyn Gate>,
     clock: Arc<dyn Clock>,
-    active: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    active: Mutex<HashMap<String, (Session, Arc<AtomicBool>)>>,
     jobs: (Mutex<usize>, Condvar),
     stopped: AtomicBool,
     turn: Mutex<()>,
@@ -174,8 +174,8 @@ impl Runtime {
                     && s.installation.app_path == v.authority.target.app_path
                     && s.installation.pacer_home == v.authority.target.pacer_home
             });
-            if let Some(cancel) = lock(&self.active).get(&v.transaction_id) {
-                if session.is_none() {
+            if let Some((original, cancel)) = lock(&self.active).get(&v.transaction_id) {
+                if !self.live(original) {
                     cancel.store(true, Ordering::SeqCst);
                 }
                 continue;
@@ -222,7 +222,7 @@ impl Runtime {
     }
     fn launch(self: &Arc<Self>, v: Record, s: Session, recovery: bool) -> Result<(), CoreError> {
         let cancel = Arc::new(AtomicBool::new(false));
-        lock(&self.active).insert(v.transaction_id.clone(), cancel.clone());
+        lock(&self.active).insert(v.transaction_id.clone(), (s.clone(), cancel.clone()));
         *lock(&self.jobs.0) += 1;
         let job = Job {
             runtime: self.clone(),
@@ -378,7 +378,7 @@ impl Runtime {
     }
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
-        for c in lock(&self.active).values() {
+        for (_, c) in lock(&self.active).values() {
             c.store(true, Ordering::SeqCst);
         }
     }

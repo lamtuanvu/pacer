@@ -31,6 +31,7 @@ struct Pending {
     installation: Installation,
     ticket: Option<Value>,
     adoption: Option<Value>,
+    recovery_installation_id: Option<String>,
     at: Instant,
 }
 
@@ -42,6 +43,7 @@ struct Connection {
     installation: Option<Installation>,
     ticket: Option<Value>,
     adoption: Option<Value>,
+    recovery_installation_id: Option<String>,
     ready: bool,
     proof: Option<Value>,
     adoption_proof: Option<Value>,
@@ -64,10 +66,18 @@ pub struct Config {
     pub service_launch: Option<ServiceLaunch>,
 }
 
+#[cfg(feature = "test-seams")]
+pub type EffectTransport =
+    dyn Fn(u64, &str, Option<&Binding>, Option<&Value>) -> Result<(), Refusal> + Send + Sync;
+
 pub struct Authority {
     config: Config,
+    #[cfg(feature = "test-seams")]
+    effects: Option<Arc<EffectTransport>>,
     pending: Mutex<HashMap<String, Pending>>,
     connections: Mutex<HashMap<u64, Connection>>,
+    process_details:
+        Arc<dyn Fn(u32) -> Option<pacer_desktop_native::peer::ProcessDetails> + Send + Sync>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -88,9 +98,46 @@ impl Authority {
     pub fn new(config: Config) -> Arc<Self> {
         Arc::new(Self {
             config,
+            #[cfg(feature = "test-seams")]
+            effects: None,
+            process_details: Arc::new(process_details),
             pending: Mutex::new(HashMap::new()),
             connections: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Inject only process metadata, below the production authority protocol.
+    #[cfg(feature = "test-seams")]
+    pub fn with_process_reader(
+        config: Config,
+        reader: Arc<
+            dyn Fn(u32) -> Option<pacer_desktop_native::peer::ProcessDetails> + Send + Sync,
+        >,
+        effects: Arc<EffectTransport>,
+    ) -> Arc<Self> {
+        let mut authority = Self::new(config);
+        if let Some(inner) = Arc::get_mut(&mut authority) {
+            inner.process_details = reader;
+            inner.effects = Some(effects);
+        }
+        authority
+    }
+
+    pub(super) fn adoption_effect(
+        &self,
+        channel: &Channel,
+        id: u64,
+        kind: &'static str,
+        binding: Option<&Binding>,
+        plan: Option<&Value>,
+    ) -> Result<(), CoreError> {
+        #[cfg(feature = "test-seams")]
+        if let Some(effects) = &self.effects {
+            return effects(id, kind, binding, plan).map_err(|_| denied());
+        }
+        channel
+            .effect_with_plan(id, kind, binding, plan)
+            .map_err(|_| denied())
     }
 
     fn pacer_home(&self) -> &Path {
@@ -115,10 +162,10 @@ impl Authority {
 
     /// The desktop is still the same signed incarnation (pid re-read around the check).
     fn verify_desktop(&self, process: &ProcessIdentity) -> Result<(), CoreError> {
-        let before = process_details(process.pid).ok_or_else(denied)?;
+        let before = (self.process_details)(process.pid).ok_or_else(denied)?;
         if before.identity != *process
             || !self.config.code.check_process(&before, None, Role::Desktop)
-            || process_details(process.pid).as_ref() != Some(&before)
+            || (self.process_details)(process.pid).as_ref() != Some(&before)
         {
             return Err(denied());
         }
@@ -137,7 +184,12 @@ impl Authority {
             return Err(denied());
         }
         if connection.published.is_none() {
-            let installation = if let Some(plan) = &connection.adoption {
+            let installation = if let Some(id) = &connection.recovery_installation_id {
+                self.recovery_adoption(id, &connection.process)?
+                    .source()
+                    .target
+                    .clone()
+            } else if let Some(plan) = &connection.adoption {
                 crate::adopt::store::read(
                     self.pacer_home(),
                     plan["installationId"].as_str().ok_or_else(denied)?,
@@ -535,6 +587,33 @@ impl Authority {
         if hello.version != installation.version {
             return Err(Refusal("version mismatch"));
         }
+        let mut recovery_installation_id = None;
+        if hello.ticket.is_none() && hello.adoption.is_none() {
+            let records: Vec<_> = crate::adopt::store::list(self.pacer_home())
+                .map_err(refuse)?
+                .into_iter()
+                .filter(|r| {
+                    r.pending()
+                        && r.authority.target.app_path == installation.app_path
+                        && r.authority.boot_id != peer.process.boot_id
+                })
+                .collect();
+            if records.len() > 1 {
+                return Err(Refusal("pending adoption count > 1"));
+            }
+            if let Some(record) = records.first() {
+                let tx = self
+                    .recovery_adoption(&record.installation_id, &peer.process)
+                    .map_err(refuse)?;
+                let mut actual = installation.clone();
+                actual.id.clone_from(&tx.source().target.id);
+                actual.ownership = tx.source().target.ownership;
+                if actual != tx.source().target {
+                    return Err(Refusal("adoption/ticket verification"));
+                }
+                recovery_installation_id = Some(record.installation_id.clone());
+            }
+        }
         let mut session_id = uuid::Uuid::new_v4().to_string();
         if let Some(plan) = &hello.adoption {
             let (_, selected) = crate::adopt::native::verify_launch(
@@ -582,6 +661,7 @@ impl Authority {
                 installation,
                 ticket: hello.ticket.clone(),
                 adoption: hello.adoption.clone(),
+                recovery_installation_id,
                 at: Instant::now(),
             },
         );
@@ -611,9 +691,15 @@ impl channel::Authority for Authority {
         } else {
             None
         };
-        let (installation, ticket, adoption) = pending.map_or((None, None, None), |p| {
-            (Some(p.installation), p.ticket, p.adoption)
-        });
+        let (installation, ticket, adoption, recovery_installation_id) =
+            pending.map_or((None, None, None, None), |p| {
+                (
+                    Some(p.installation),
+                    p.ticket,
+                    p.adoption,
+                    p.recovery_installation_id,
+                )
+            });
         let maintenance = ticket
             .as_ref()
             .and_then(|t| t["transactionId"].as_str().map(str::to_owned));
@@ -625,6 +711,7 @@ impl channel::Authority for Authority {
                 session_id: session.session_id.clone(),
                 client_id: session.client_id.clone(),
                 installation,
+                recovery_installation_id,
                 adoption,
                 ticket,
                 ready: false,
@@ -706,6 +793,15 @@ impl Native for Authority {
             if actual != installation || session.installation != tx.source().target {
                 return Err(denied());
             }
+        } else if let Some(recovery_id) = lock(&self.connections)
+            .get(&id)
+            .and_then(|c| c.recovery_installation_id.clone())
+        {
+            let tx = self.recovery_adoption(&recovery_id, &process)?;
+            if session.installation != tx.source().target {
+                return Err(denied());
+            }
+            installation::verify(&self.config.context, &installation.ok_or_else(denied)?)?;
         } else if let Some(ticket) = ticket {
             let tx = native_tx::verify_launch(self.pacer_home(), &ticket, &process)?;
             let installation = installation.ok_or_else(denied)?;

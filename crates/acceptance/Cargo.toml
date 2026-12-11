@@ -10,7 +10,10 @@ rust-version.workspace = true
 [features]
 # Fault-injection seams (`Sandbox::seam`) and the attempt wrapper stand-in that
 # carries the protocol drivers. Never part of a release build.
-test-seams = ["dep:pacer-exec", "dep:pacer-agents"]
+test-seams = ["dep:pacer-exec", "dep:pacer-agents", "pacer-desktop-update/test-seams"]
+
+# In-process adoption protocol fixture; no fixture executable is launched.
+desktop-adoption-fixture = ["test-seams", "pacer-desktop-update/ota-fixture"]
 
 [dependencies]
 serde_json.workspace = true

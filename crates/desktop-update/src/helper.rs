@@ -138,6 +138,111 @@ impl Adapter for NativeAdapter {
     }
 
     fn run(&self, request: &AdapterRequest, hooks: Hooks<'_>) -> Result<AdapterFrame, Failure> {
+        let cancel = hooks.cancel;
+        self.run_inner(request, hooks, &|_, target| {
+            self.open_pipe(request, target, cancel)
+        })
+    }
+}
+
+impl NativeAdapter {
+    fn open_pipe(
+        &self,
+        request: &AdapterRequest,
+        target: &Installation,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<pipe::HelperPipe, Failure> {
+        let installation_id = request.installation_id();
+        let unavailable = || Failure::new(Reason::Unavailable);
+        let (helper, staged, identity) = if matches!(
+            request,
+            AdapterRequest::Adopt { .. } | AdapterRequest::RecoverAdoption { .. }
+        ) {
+            let record = crate::adopt::store::read(&self.context.pacer_home, installation_id)
+                .map_err(|_| unavailable())?
+                .ok_or_else(unavailable)?;
+            let prepared = self
+                .context
+                .pacer_home
+                .join("desktop-updates/native")
+                .join(installation_id)
+                .join(&record.transaction_id)
+                .join("adoption-prepared.json");
+            if record.phase != "reserved" || prepared.exists() {
+                let tx = crate::adopt::native::read(
+                    &self.context.pacer_home,
+                    installation_id,
+                    &record.transaction_id,
+                    false,
+                )
+                .or_else(|_| {
+                    crate::adopt::native::read(
+                        &self.context.pacer_home,
+                        installation_id,
+                        &record.transaction_id,
+                        true,
+                    )
+                })
+                .map_err(|_| Failure::new(Reason::Integrity))?;
+                let sha = tx.manifest["recoveryJob"]["helper"]["sha256"]
+                    .as_str()
+                    .ok_or_else(unavailable)?;
+                let path = journal::recovery_helper(&tx.dir, sha)
+                    .map_err(|_| Failure::new(Reason::Integrity))?;
+                let target = &record.authority.target;
+                (
+                    path,
+                    None,
+                    HelperIdentity {
+                        version: target.version.clone(),
+                        bundle_id: target.bundle_id.clone(),
+                        arch: target.arch,
+                    },
+                )
+            } else {
+                let identity = helper_identity(&self.context, &record.authority.target)
+                    .ok_or_else(unavailable)?;
+                let staged = spawn::stage(
+                    &self.context.pacer_home,
+                    installation_id,
+                    Path::new(&record.authority.target.app_path),
+                    self.code.as_ref(),
+                )
+                .map_err(|e| spawn_failure(&e))?;
+                (staged.helper.clone(), Some(staged), identity)
+            }
+        } else {
+            self.helper(installation_id, target)?
+        };
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            if let Some(staged) = staged {
+                let _ = std::fs::remove_dir_all(&staged.directory);
+            }
+            return Err(Failure::new(Reason::Cancelled));
+        }
+        let (helper_pipe, _process) =
+            spawn::spawn(&helper, staged, &self.service, identity, self.code.as_ref())
+                .map_err(|e| spawn_failure(&e))?;
+        Ok(helper_pipe)
+    }
+
+    /// Substitute only the spawned helper transport; command, grant and frame handling stay real.
+    #[cfg(feature = "test-seams")]
+    pub fn run_with_pipe(
+        &self,
+        request: &AdapterRequest,
+        hooks: Hooks<'_>,
+        open: &dyn Fn(&AdapterCommand, &Installation) -> Result<pipe::HelperPipe, Failure>,
+    ) -> Result<AdapterFrame, Failure> {
+        self.run_inner(request, hooks, open)
+    }
+
+    fn run_inner(
+        &self,
+        request: &AdapterRequest,
+        hooks: Hooks<'_>,
+        open: &dyn Fn(&AdapterCommand, &Installation) -> Result<pipe::HelperPipe, Failure>,
+    ) -> Result<AdapterFrame, Failure> {
         let installation_id = request.installation_id();
         let unavailable = || Failure::new(Reason::Unavailable);
         let cancelled = || hooks.cancel.load(std::sync::atomic::Ordering::SeqCst);
@@ -223,75 +328,10 @@ impl Adapter for NativeAdapter {
         if !command.valid(&IDENTIFIERS) {
             return Err(Failure::new(Reason::Protocol));
         }
-        let (helper, staged, identity) = if matches!(
-            request,
-            AdapterRequest::Adopt { .. } | AdapterRequest::RecoverAdoption { .. }
-        ) {
-            let record = crate::adopt::store::read(&self.context.pacer_home, installation_id)
-                .map_err(|_| unavailable())?
-                .ok_or_else(unavailable)?;
-            let prepared = self
-                .context
-                .pacer_home
-                .join("desktop-updates/native")
-                .join(installation_id)
-                .join(&record.transaction_id)
-                .join("adoption-prepared.json");
-            if record.phase != "reserved" || prepared.exists() {
-                let tx = crate::adopt::native::read(
-                    &self.context.pacer_home,
-                    installation_id,
-                    &record.transaction_id,
-                    false,
-                )
-                .or_else(|_| {
-                    crate::adopt::native::read(
-                        &self.context.pacer_home,
-                        installation_id,
-                        &record.transaction_id,
-                        true,
-                    )
-                })
-                .map_err(|_| Failure::new(Reason::Integrity))?;
-                let sha = tx.manifest["recoveryJob"]["helper"]["sha256"]
-                    .as_str()
-                    .ok_or_else(unavailable)?;
-                let path = journal::recovery_helper(&tx.dir, sha)
-                    .map_err(|_| Failure::new(Reason::Integrity))?;
-                let target = &record.authority.target;
-                (
-                    path,
-                    None,
-                    HelperIdentity {
-                        version: target.version.clone(),
-                        bundle_id: target.bundle_id.clone(),
-                        arch: target.arch,
-                    },
-                )
-            } else {
-                let identity = helper_identity(&self.context, &record.authority.target)
-                    .ok_or_else(unavailable)?;
-                let staged = spawn::stage(
-                    &self.context.pacer_home,
-                    installation_id,
-                    Path::new(&record.authority.target.app_path),
-                    self.code.as_ref(),
-                )
-                .map_err(|e| spawn_failure(&e))?;
-                (staged.helper.clone(), Some(staged), identity)
-            }
-        } else {
-            self.helper(installation_id, &session.installation)?
-        };
         if cancelled() {
-            if let Some(staged) = staged {
-                let _ = std::fs::remove_dir_all(&staged.directory);
-            }
             return Err(Failure::new(Reason::Cancelled));
         }
-        let (helper_pipe, _process) =
-            spawn::spawn(&helper, staged, &self.service, identity, self.code.as_ref())
-                .map_err(|e| spawn_failure(&e))?;
+        let helper_pipe = open(&command, &session.installation)?;
         let Hooks {
             cancel,
             on_progress,

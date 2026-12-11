@@ -2,6 +2,25 @@
 use super::*;
 use crate::adopt::{native, store};
 impl Authority {
+    pub(super) fn recovery_adoption(
+        &self,
+        id: &str,
+        desktop: &ProcessIdentity,
+    ) -> Result<native::Transaction, CoreError> {
+        let record = store::read(self.pacer_home(), id)?.ok_or_else(denied)?;
+        if !record.pending()
+            || record.authority.boot_id == desktop.boot_id
+            || desktop.boot_id != self.config.service.boot_id
+        {
+            return Err(denied());
+        }
+        let tx = native::read(self.pacer_home(), id, &record.transaction_id, false)?;
+        if tx.authorization.is_none() || !self.has_reservation(&record.transaction_id) {
+            return Err(denied());
+        }
+        Ok(tx)
+    }
+
     pub(super) fn inspect_adoption_authority(
         &self,
         s: &Session,
@@ -12,6 +31,7 @@ impl Authority {
         if s.installation.ownership != Ownership::Attached
             || c.adoption.is_some()
             || c.ticket.is_some()
+            || c.recovery_installation_id.is_some()
         {
             return Err(denied());
         }
@@ -109,6 +129,7 @@ impl Authority {
         let mut cs = lock(&self.connections);
         let c = cs.get_mut(&id).ok_or_else(denied)?;
         c.adoption = None;
+        c.recovery_installation_id = None;
         c.maintenance = None;
         c.published = None;
         self.publish(c)?;
@@ -266,9 +287,7 @@ impl Authority {
                     })
                     .map(|(id, _)| *id)
                     .ok_or_else(denied)?;
-                channel
-                    .effect_with_plan(id, "adoption-reconnect", None, Some(&plan))
-                    .map_err(|_| denied())?;
+                self.adoption_effect(channel, id, "adoption-reconnect", None, Some(&plan))?;
                 self.set_maintenance(id, Some(txid.into()));
             }
             "adoption-observe-launch" => {
@@ -355,9 +374,7 @@ impl Authority {
                     if let Some((id, installation)) = desktop {
                         let mut binding = b.clone();
                         binding.installation_id = installation.ok_or_else(denied)?.id;
-                        channel
-                            .effect(id, "resume", Some(&binding))
-                            .map_err(|_| denied())?;
+                        self.adoption_effect(channel, id, "resume", Some(&binding), None)?;
                         self.set_maintenance(id, None);
                     }
                 } else {
