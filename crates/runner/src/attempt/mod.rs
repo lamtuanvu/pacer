@@ -10,7 +10,7 @@ mod usage;
 pub(crate) use prepare::Ready;
 
 use crate::drain::{DrainHost, LaunchError, Launcher};
-use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_blocker};
+use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_work};
 use pacer_exec::{login_env::LoginEnv, procs::Reaper};
 use pacer_foundation::Ctx;
 use serde_json::Value;
@@ -24,6 +24,9 @@ use std::{
 pub struct AttemptConfig {
     /// The `pacer` executable that runs `_attempt <dir>`.
     pub exe: PathBuf,
+    /// This service's pacer version, recorded on the task as `runnerPacer` when its wrapper
+    /// starts: the wrapper keeps running that code across an update (`service.work`).
+    pub version: String,
 }
 
 pub(crate) struct Inner {
@@ -146,7 +149,7 @@ impl AttemptRunner {
     /// wrapper (R45): a fresh lease, then the same launch the drain makes.
     pub(crate) fn launch_reserved(&self, ctx: &Ctx, task: &Value) -> Result<(), LaunchError> {
         let id = task["id"].as_str().unwrap_or("").to_owned();
-        let lease = begin_blocker(
+        let lease = begin_work(
             &self.inner.home,
             Blocker {
                 kind: BlockerKind::Task,

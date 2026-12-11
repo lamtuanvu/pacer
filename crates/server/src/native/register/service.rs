@@ -29,11 +29,11 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "service.handover",
-            call: handover::handover_effect_stub,
+            call: handover::service_handover,
         },
         NativeOp {
             name: "service.work",
-            call: handover::handover_effect_stub,
+            call: handover::service_work,
         },
         NativeOp {
             name: "onboarding.try",

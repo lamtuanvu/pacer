@@ -1499,6 +1499,7 @@ dependencies = [
  "pacer-js-json",
  "rusqlite",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "uuid",
 ]
@@ -2578,10 +2579,12 @@ name = "pacer-update"
 version = "0.0.0"
 dependencies = [
  "nix 0.31.3",
+ "pacer-admission",
  "pacer-config",
  "pacer-foundation",
  "pacer-install",
  "pacer-messaging-ops",
+ "pacer-sessions",
  "pacer-store",
  "ryu-js",
  "serde_json",

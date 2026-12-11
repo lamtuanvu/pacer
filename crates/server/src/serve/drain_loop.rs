@@ -140,7 +140,10 @@ pub(super) fn runner_for(ctx: &Ctx, host: Arc<dyn DrainHost>) -> Option<AttemptR
     let exe = std::env::current_exe().unwrap_or_else(|_| "pacer".into());
     Some(AttemptRunner::new(
         ctx.pacer_home.clone(),
-        pacer_runner::attempt::AttemptConfig { exe },
+        pacer_runner::attempt::AttemptConfig {
+            exe,
+            version: env!("PACER_BUILD_VERSION").to_owned(),
+        },
         host,
         pacer_exec::login_env::LoginEnv::new(),
     ))

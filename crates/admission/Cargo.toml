@@ -11,7 +11,7 @@ pacer-js-json = { path = "../js-json" }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
-nix = { version = "0.31", features = ["user"] }
+nix = { version = "0.31", features = ["signal", "user"] }
 thiserror.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -19,6 +19,7 @@ libproc = "0.14"
 
 [dev-dependencies]
 libc = "0.2"
+tempfile = "3"
 
 [lints]
 workspace = true

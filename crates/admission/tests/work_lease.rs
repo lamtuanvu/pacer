@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_blocker};
+use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_work};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -99,7 +99,7 @@ fn explicit_blocker_is_stored_exactly_and_begin_keeps_session() {
         BlockerKind::Launch,
         BlockerKind::Operation,
     ] {
-        let lease = begin_blocker(
+        let lease = begin_work(
             &home.0,
             Blocker {
                 kind,
@@ -403,7 +403,7 @@ fn mark_survivor_sets_class_survivor_only_for_owned_local_process_lease() {
 #[test]
 fn operation_blocker_begin_and_claim() {
     let home = Home::new();
-    let lease = begin_blocker(
+    let lease = begin_work(
         &home.0,
         Blocker {
             kind: BlockerKind::Operation,

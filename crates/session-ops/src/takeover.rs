@@ -2,7 +2,7 @@
 #![allow(clippy::result_large_err)]
 
 use crate::opener::{RunOutcome, TerminalDeps};
-use pacer_admission::{Blocker, BlockerKind, begin_blocker};
+use pacer_admission::{Blocker, BlockerKind, begin_work};
 use pacer_config::strategy::load_strategy;
 use pacer_foundation::{
     Ctx,
@@ -324,7 +324,7 @@ pub async fn takeover_task(
             "invalid session task id",
         ));
     }
-    let _blocker = begin_blocker(
+    let _blocker = begin_work(
         &ctx.pacer_home,
         Blocker {
             kind: BlockerKind::Operation,

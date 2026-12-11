@@ -1,7 +1,7 @@
 //! Recovery of one native attempt: gather the facts, decide ([`super::plan`]), act.
 use super::{Facts, Plan, Report, STOP_DEADLINE_S, decide};
 use crate::attempt::{Attached, AttemptRunner, Ready, settle, store, track};
-use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_blocker};
+use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_work};
 use pacer_exec::{
     client::AttemptClient,
     driver::{AgentDriver, DriverState},
@@ -152,7 +152,7 @@ fn offline_seen(runner: &AttemptRunner, ready: &Ready, driver: &dyn AgentDriver)
 /// A lease for an attempt whose original lease belonged to an earlier service life. It is the
 /// same guard the launch holds: the desktop updater cannot swap the binary under the attempt.
 fn lease_for(home: &Path, id: &str, dir: &Path) -> Option<WorkLease> {
-    let lease = begin_blocker(
+    let lease = begin_work(
         home,
         Blocker {
             kind: BlockerKind::Task,
@@ -242,6 +242,7 @@ pub(super) fn task(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut
                 report.kept.push(id);
                 return;
             }
+            track::close_receipt(&dir);
             archive_dir(&dir, ctx.now);
             match plan {
                 Plan::StoppedBeforeRun => {
@@ -348,6 +349,7 @@ fn attach(
     let exited = dir.join("exit").exists();
     if client.is_none() && !exited {
         if track::ensure_stopped(inner, &ready) && track::stop_agent_group(inner, dir, ready.pid) {
+            track::close_receipt(dir);
             drop(guard);
             let Some(_g) = inner.claim_active(&id) else {
                 return;
@@ -436,6 +438,9 @@ fn settle_gone(
         track::stuck(inner, ctx, &ready);
         report.kept.push(id);
         return;
+    }
+    if plan != Plan::Unverified {
+        track::close_receipt(dir);
     }
     let Some(driver) = pacer_agents::registry().get(&ready.driver) else {
         report.kept.push(id);

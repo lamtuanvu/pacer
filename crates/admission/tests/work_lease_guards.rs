@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_blocker};
+use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_work};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -179,12 +179,12 @@ fn empty_blocker_is_rejected_before_any_new_or_existing_admission_write() {
         label: "invalid".into(),
     };
     let fresh = Home::new();
-    assert!(begin_blocker(&fresh.0, invalid()).is_err());
+    assert!(begin_work(&fresh.0, invalid()).is_err());
     assert_eq!(fs::read_dir(&fresh.0).unwrap().count(), 0);
     let existing = Home::new();
     WorkLease::begin(&existing.0, "task", "kept").unwrap();
     let before = fs::read(existing.database()).unwrap();
-    assert!(begin_blocker(&existing.0, invalid()).is_err());
+    assert!(begin_work(&existing.0, invalid()).is_err());
     assert_eq!(fs::read(existing.database()).unwrap(), before);
 }
 

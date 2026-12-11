@@ -35,7 +35,6 @@ use pacer_config_ops::host_read_ops;
 pub(crate) use pacer_core_bridge::host_mut_sync;
 pub(crate) use pacer_core_bridge::host_read_sync;
 use pacer_task_ops::attention_ops;
-pub(crate) mod handover_sync;
 pub(crate) mod install_apply_sync;
 pub(crate) mod onboarding_sync;
 pub(crate) use pacer_machine_ops::client_ops;
@@ -155,7 +154,6 @@ pub async fn call_native(
     task_stop_effects: Option<pacer_foundation::api::OpFuture<'_>>,
     task_review_probe: Option<Value>,
     task_review_effects: Option<pacer_foundation::api::OpFuture<'_>>,
-    _handover_bridge: Option<&mut dyn pacer_update::handover::HandoverBridge>,
 ) -> Result<Value, CoreError> {
     let mut host_read_bridge = host_read_sync;
     if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {

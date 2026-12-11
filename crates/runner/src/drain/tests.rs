@@ -577,10 +577,10 @@ fn a_launch_that_fails_requeues_with_the_wait_it_had_and_stops_the_tick() {
 fn a_desktop_update_reservation_stops_the_drain() {
     let f = Fixture::new();
     f.create(A, 1.0, |_| {});
-    pacer_admission::reserve_idle(f.dir.path(), "update-1", &[]).unwrap();
+    pacer_admission::reserve(f.dir.path(), "update-1", &[]).unwrap();
     assert_eq!(f.tick(10.0), Report::default());
     assert_eq!(f.task(A)["state"], "queued");
-    pacer_admission::release_reservation(f.dir.path(), "update-1").unwrap();
+    pacer_admission::release(f.dir.path(), "update-1").unwrap();
     assert_eq!(f.tick(11.0).launched, [A]);
 }
 
@@ -875,7 +875,7 @@ fn two_reservations_race_for_one_slot_without_the_drain_lock() {
             f.recorder.clone(),
         );
         let lease = |id: &str| {
-            begin_blocker(
+            begin_work(
                 f.dir.path(),
                 Blocker {
                     kind: BlockerKind::Task,
@@ -913,4 +913,107 @@ fn two_reservations_race_for_one_slot_without_the_drain_lock() {
             "round {round}"
         );
     }
+}
+
+/// R46 (S1.10 review RR5-B1 follow-up): an attempt settled as an unverified stop keeps its work
+/// lease while a process of the run still lives, on every supervise tick, and loses it only once
+/// that process is gone. The lease's holder (an earlier service life) is dead; the agent named
+/// by the native wrapper's `child` record is not. Gated on `test-seams` so the leaked-socket
+/// sweep runs under this test's own runtime directory, never the shared one.
+#[cfg(feature = "test-seams")]
+#[test]
+fn r46_an_unverified_stop_with_a_live_process_keeps_its_lease_across_supervise_ticks() {
+    struct Agent(std::process::Child);
+    impl Drop for Agent {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let f = Fixture::new();
+    let home = f.dir.path().to_path_buf();
+    let runtime = home.join("rt/pacer");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let mut env = std::collections::HashMap::new();
+    env.insert(
+        "PACER_RUNTIME_DIR".to_owned(),
+        runtime.display().to_string(),
+    );
+    let ctx = Ctx::with(home.clone(), home.clone(), env, 2_000.0);
+    // The settled record R46 leaves: stopped, with an unverified exit receipt and no `run`.
+    let task = json!({"id": A, "rev": 3, "brief": {"repo": "/repo", "goal": "work"},
+        "state": "stopped", "createdAt": 1.0, "attempts": [{"attempt": 1, "exitCode": 143, "startedAt": 1_000.0, "endedAt": 1_900.0}],
+        "timeoutS": 60, "requestedExecutor": null,
+        "executorExitReceipt": {"unverified": true, "code": 143}});
+    pacer_store::TaskStore::open(&home)
+        .unwrap()
+        .insert(&task, 1_900.0)
+        .unwrap();
+    let dir = home.join("runs").join(A).join("1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let wrapper = gone.id();
+    gone.wait().unwrap();
+    let agent = Agent(
+        std::process::Command::new("/bin/sleep")
+            .arg("120")
+            .spawn()
+            .unwrap(),
+    );
+    std::fs::write(dir.join("pid"), wrapper.to_string()).unwrap();
+    std::fs::write(
+        dir.join("child"),
+        json!({"pid": agent.0.id(), "pgid": agent.0.id(), "birth": "0:0", "at": 1}).to_string(),
+    )
+    .unwrap();
+    // The lease the earlier service life held: its own process is gone (same boot).
+    let seed = begin_work(
+        &home,
+        Blocker {
+            kind: BlockerKind::Task,
+            id: "seed".into(),
+            label: "seed".into(),
+        },
+    )
+    .unwrap();
+    seed.finish().unwrap();
+    let (_, boot, birth) = pacer_admission::WorkLease::current_process_identity().unwrap();
+    let state = json!({"schema": 1, "reservation": null, "leases": [{
+        "id": "6f1c2f0e-8f7a-4c1b-9a43-2b1d7e0c5a11",
+        "blocker": {"kind": "task", "id": A, "label": format!("Task {A}")},
+        "owner": "2d3c4b5a-6978-4a1b-8c2d-3e4f5a6b7c8d",
+        "process": {"pid": wrapper, "bootId": boot, "birth": birth},
+        "state": "active", "runDir": dir.display().to_string()}]});
+    rusqlite::Connection::open(home.join("desktop-updates/admission.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE admission SET state=? WHERE id=1",
+            [state.to_string()],
+        )
+        .unwrap();
+    let runner = crate::attempt::AttemptRunner::new(
+        home.clone(),
+        crate::attempt::AttemptConfig {
+            exe: "/nonexistent/pacer".into(),
+            version: "0.0.0-test".into(),
+        },
+        f.host.clone(),
+        pacer_exec::login_env::LoginEnv::new(),
+    );
+    for _ in 0..3 {
+        runner.supervise(&ctx);
+        assert_eq!(
+            pacer_admission::lease_count(&home).unwrap(),
+            1,
+            "R46: the lease of an unverified stop stays while its agent lives"
+        );
+        assert!(
+            !pacer_admission::reserve(&home, "tx-r46", &[])
+                .unwrap()
+                .reserved
+        );
+    }
+    drop(agent);
+    runner.supervise(&ctx);
+    assert_eq!(pacer_admission::lease_count(&home).unwrap(), 0);
 }

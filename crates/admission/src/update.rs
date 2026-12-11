@@ -1,6 +1,6 @@
 //! The update lease: one reservation per desktop update transaction. It is
 //! granted only while no work lease exists and refused while one does, and work
-//! leases are refused while it is held (see `begin_blocker`). The two sides
+//! leases are refused while it is held (see `begin_work`). The two sides
 //! exclude each other inside one SQLite transaction on the same row.
 use crate::{
     error::AdmissionError,
@@ -57,13 +57,16 @@ fn public_blocker(lease: &crate::state::Lease) -> Blocker {
     }
 }
 
-/// Reserves the swap for `transaction_id` when nothing is running. Dead local
-/// leases are pruned first, so a crashed holder (kill -9) stops blocking;
-/// a pending lease of a live parent still blocks. `external` carries blockers
-/// the caller derives from stored tasks, runs and operations.
+/// Reserves the swap for `transaction_id` when nothing is running (`reserveIdle`, D2 as
+/// TypeScript decides it). Dead local leases are pruned first, so a crashed holder (kill -9)
+/// stops blocking; a pending lease of a live parent still blocks. Every remaining lease, every
+/// stored blocker ([`crate::stored_blockers`]: running task records, unfinished run directories,
+/// running operations) and every `external` blocker (Orca terminals the caller could not prove
+/// closed) refuses the reservation and is returned.
 ///
-/// Survivor leases (ADR 2026-11-25) are not honoured: every lease blocks.
-pub fn reserve_idle(
+/// Survivor leases (ADR 2026-11-25) and the pause/force fallback are not honoured: every lease
+/// blocks.
+pub fn reserve(
     home: &Path,
     transaction_id: &str,
     external: &[Blocker],
@@ -71,6 +74,8 @@ pub fn reserve_idle(
     check_identifier(transaction_id)?;
     mutate(home, |state, fence_reserved| {
         prune_dead(state);
+        let stored = crate::blockers::stored_blockers(home)
+            .map_err(|_| AdmissionError::Invalid("desktop update blockers"))?;
         if fence_reserved {
             return Err(AdmissionError::Reserved);
         }
@@ -85,6 +90,7 @@ pub fn reserve_idle(
             .leases
             .iter()
             .map(public_blocker)
+            .chain(stored)
             .chain(external.iter().cloned())
             .collect();
         if !blockers.is_empty() {
@@ -104,7 +110,7 @@ pub fn reserve_idle(
 
 /// Releases the reservation. A different holder's reservation is a conflict;
 /// releasing when none is held is a no-op.
-pub fn release_reservation(home: &Path, transaction_id: &str) -> Result<(), AdmissionError> {
+pub fn release(home: &Path, transaction_id: &str) -> Result<(), AdmissionError> {
     check_identifier(transaction_id)?;
     mutate(home, |state, _| {
         if state

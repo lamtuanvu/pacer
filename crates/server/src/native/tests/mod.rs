@@ -292,7 +292,6 @@ async fn install_apply_bridge_names_reach_core_endpoints() {
     for bridge in [
         "service.effects",
         "update.effects",
-        "handover.effects",
         "onboarding.effects",
         "host.effects",
     ] {
@@ -310,7 +309,6 @@ fn install_apply_bridges_wait_like_the_forwarded_path() {
     use crate::native::core_bridge_sync::deadline;
     assert_eq!(deadline("service.effects"), None);
     assert_eq!(deadline("update.effects"), None);
-    assert_eq!(deadline("handover.effects"), None);
     assert_eq!(deadline("onboarding.effects"), None);
     assert_eq!(deadline("host.effects"), None);
     assert_eq!(
@@ -320,17 +318,14 @@ fn install_apply_bridges_wait_like_the_forwarded_path() {
 }
 
 #[test]
-fn service_handover_and_work_are_native_with_a_core_effects_bridge() {
-    // service.handover and service.work answer refusals natively and run the
-    // reference operation through the handover effects bridge; work-grant callers
-    // forward. The stores they read live on the TS side.
+fn service_handover_and_work_are_native_without_a_core_bridge() {
+    // S4.10: service.handover and service.work are answered natively (no handover effects
+    // bridge); work-grant callers still forward, as Core checks their scope.
     for name in ["service.handover", "service.work"] {
         assert!(registry("").get(name).is_some(), "{name}");
         assert!(super::service_registry("").get(name).is_some(), "{name}");
         assert!(registry(name).get(name).is_none(), "{name}");
-        assert!(super::handover_sync::uses_effects(name), "{name}");
     }
-    assert!(!super::handover_sync::uses_effects("service.status"));
     let ctx = |env: &[(&str, &str)]| {
         let env = env
             .iter()
@@ -340,8 +335,8 @@ fn service_handover_and_work_are_native_with_a_core_effects_bridge() {
     };
     let grant = ctx(&[("PACER_WORK_GRANT", "g")]);
     let params = serde_json::json!({});
-    assert!(super::handover_sync::stays_forwarded(&grant));
-    assert!(!super::handover_sync::stays_forwarded(&ctx(&[])));
+    assert!(pacer_update::handover::stays_forwarded(&grant));
+    assert!(!pacer_update::handover::stays_forwarded(&ctx(&[])));
     assert!(!super::service_agent_stays_forwarded(
         &ctx(&[]),
         "service.handover",

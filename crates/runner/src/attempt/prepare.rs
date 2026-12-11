@@ -481,6 +481,9 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         t["run"]["startedAt"] = json!(started_at);
         t["run"]["mode"] = json!(placed.mode.as_str());
         t["run"]["executor"] = json!(executor);
+        if !inner.cfg.version.is_empty() {
+            t["runnerPacer"] = json!(inner.cfg.version);
+        }
         if !placed.note.is_empty() {
             t["runNote"] = json!(placed.note);
         }

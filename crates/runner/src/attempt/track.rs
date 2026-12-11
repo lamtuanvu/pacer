@@ -119,6 +119,7 @@ pub(crate) fn run(
     if exit.is_none() {
         seen.lost = read(&ready.dir, "exit").trim().parse::<i32>().is_err();
     }
+    close_receipt(&ready.dir);
     // A stop that landed before the agent was given any work: no executor ran (FIX16).
     if seen.stopped && !journal_has_turn(&ready.dir) {
         return super::settle::settle_stopped_without_run(
@@ -137,6 +138,26 @@ pub(crate) fn run(
         (!f.is_empty()).then_some(f)
     });
     super::settle::settle(&inner, &ctx, &task, &ready, seen, code, failure.as_deref())
+}
+
+/// Called once the wrapper and the agent's group are confirmed gone: a wrapper that ended
+/// without writing its `exit` receipt (killed, or lost) leaves the run looking unfinished to a
+/// desktop update's stored blockers (D2), so the receipt TypeScript's `stopRun` writes in that
+/// case (137) is written. A real receipt is never replaced. Never called for an unverified
+/// stop (R46): that run stays unfinished and keeps blocking.
+pub(crate) fn close_receipt(dir: &Path) {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    if !dir.is_dir() {
+        return;
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(dir.join("exit"))
+    {
+        let _ = file.write_all(b"137");
+    }
 }
 
 /// The attempt could not be confirmed stopped; the task keeps its slot. The activity line is
@@ -603,6 +624,7 @@ pub(crate) fn handle(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     #[test]
@@ -615,5 +637,28 @@ mod tests {
         assert!(!is_this_attempt(&done, 2));
         let queued = json!({"state": "queued"});
         assert!(!is_this_attempt(&queued, 1));
+    }
+
+    #[test]
+    fn a_confirmed_stop_closes_the_receipt_without_replacing_a_real_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let killed = tmp.path().join("killed");
+        std::fs::create_dir(&killed).unwrap();
+        close_receipt(&killed);
+        assert_eq!(std::fs::read_to_string(killed.join("exit")).unwrap(), "137");
+        let mode = std::fs::metadata(killed.join("exit"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let finished = tmp.path().join("finished");
+        std::fs::create_dir(&finished).unwrap();
+        std::fs::write(finished.join("exit"), "0").unwrap();
+        close_receipt(&finished);
+        assert_eq!(std::fs::read_to_string(finished.join("exit")).unwrap(), "0");
+        // A run directory that is gone stays gone.
+        close_receipt(&tmp.path().join("archived"));
+        assert!(!tmp.path().join("archived").exists());
     }
 }

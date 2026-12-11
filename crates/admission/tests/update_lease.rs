@@ -1,8 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use pacer_admission::{
-    AdmissionError, Blocker, BlockerKind, WorkLease, admission_reserved, begin_blocker,
-    enrolled_work_processes, has_reservation, lease_count, release_orca_terminal,
-    release_reservation, reserve_idle,
+    AdmissionError, Blocker, BlockerKind, WorkLease, admission_reserved, begin_work,
+    enrolled_work_processes, has_reservation, lease_count, release, release_orca_terminal, reserve,
 };
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc, thread};
@@ -87,7 +86,7 @@ fn two_acquirers_both_get_distinct_leases() {
         .map(|i| {
             let home = Arc::clone(&home);
             thread::spawn(move || {
-                begin_blocker(&home.0, task(&format!("t{i}")))
+                begin_work(&home.0, task(&format!("t{i}")))
                     .unwrap()
                     .id()
                     .to_owned()
@@ -105,15 +104,12 @@ fn two_acquirers_both_get_distinct_leases() {
 #[test]
 fn two_reservers_exactly_one_wins() {
     let home = Arc::new(Home::new());
-    begin_blocker(&home.0, task("seed"))
-        .unwrap()
-        .finish()
-        .unwrap();
+    begin_work(&home.0, task("seed")).unwrap().finish().unwrap();
     let handles: Vec<_> = ["tx-a", "tx-b"]
         .into_iter()
         .map(|tx| {
             let home = Arc::clone(&home);
-            thread::spawn(move || reserve_idle(&home.0, tx, &[]))
+            thread::spawn(move || reserve(&home.0, tx, &[]))
         })
         .collect();
     let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
@@ -133,48 +129,45 @@ fn two_reservers_exactly_one_wins() {
 #[test]
 fn reservation_is_idempotent_for_its_own_transaction() {
     let home = Home::new();
-    assert!(reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
-    assert!(reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
+    assert!(reserve(&home.0, "tx-1", &[]).unwrap().reserved);
+    assert!(reserve(&home.0, "tx-1", &[]).unwrap().reserved);
     assert!(admission_reserved(&home.0));
     assert!(!has_reservation(&home.0, "tx-2").unwrap());
-    assert_eq!(
-        release_reservation(&home.0, "tx-2"),
-        Err(AdmissionError::Conflict)
-    );
-    release_reservation(&home.0, "tx-1").unwrap();
+    assert_eq!(release(&home.0, "tx-2"), Err(AdmissionError::Conflict));
+    release(&home.0, "tx-1").unwrap();
     assert!(!admission_reserved(&home.0));
-    release_reservation(&home.0, "tx-1").unwrap();
+    release(&home.0, "tx-1").unwrap();
 }
 
 #[test]
 fn update_and_work_exclude_each_other() {
     let home = Home::new();
-    let lease = begin_blocker(&home.0, task("a")).unwrap();
-    let denied = reserve_idle(&home.0, "tx-1", &[]).unwrap();
+    let lease = begin_work(&home.0, task("a")).unwrap();
+    let denied = reserve(&home.0, "tx-1", &[]).unwrap();
     assert!(!denied.reserved);
     assert_eq!(denied.blockers, vec![task("a")]);
     assert!(home.state()["reservation"].is_null());
     lease.finish().unwrap();
 
-    let external = reserve_idle(&home.0, "tx-1", &[task("stored")]).unwrap();
+    let external = reserve(&home.0, "tx-1", &[task("stored")]).unwrap();
     assert!(!external.reserved);
     assert_eq!(external.blockers, vec![task("stored")]);
 
-    assert!(reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
+    assert!(reserve(&home.0, "tx-1", &[]).unwrap().reserved);
     assert_eq!(
-        begin_blocker(&home.0, task("b")).err(),
+        begin_work(&home.0, task("b")).err(),
         Some(AdmissionError::Reserved)
     );
     assert_eq!(lease_count(&home.0).unwrap(), 0);
-    release_reservation(&home.0, "tx-1").unwrap();
-    let after = begin_blocker(&home.0, task("b")).unwrap();
+    release(&home.0, "tx-1").unwrap();
+    let after = begin_work(&home.0, task("b")).unwrap();
     assert!(after.claim().unwrap());
 }
 
 #[test]
 fn claim_is_refused_while_reserved() {
     let home = Home::new();
-    let lease = begin_blocker(&home.0, task("a")).unwrap();
+    let lease = begin_work(&home.0, task("a")).unwrap();
     let state = home.state();
     // A foreign reservation on a state that still holds a lease must not let work claim.
     let mut forged = state;
@@ -188,15 +181,11 @@ fn reserve_validates_identifier() {
     let home = Home::new();
     for bad in ["", "-x", "a b", "a/b", &"x".repeat(129)] {
         assert!(matches!(
-            reserve_idle(&home.0, bad, &[]),
+            reserve(&home.0, bad, &[]),
             Err(AdmissionError::Invalid(_))
         ));
     }
-    assert!(
-        reserve_idle(&home.0, &"x".repeat(128), &[])
-            .unwrap()
-            .reserved
-    );
+    assert!(reserve(&home.0, &"x".repeat(128), &[]).unwrap().reserved);
 }
 
 fn lease_json(id: &str, process: Value, state: &str, extra: Value) -> Value {
@@ -234,7 +223,7 @@ fn crashed_holder_lease_expires_and_live_holder_blocks() {
         lease_json(&reused, reuse, "active", json!({})),
         lease_json(&rebooted, other_boot, "active", json!({})),
     ]}));
-    let outcome = reserve_idle(&home.0, "tx-1", &[]).unwrap();
+    let outcome = reserve(&home.0, "tx-1", &[]).unwrap();
     assert!(!outcome.reserved);
     assert_eq!(outcome.blockers.len(), 1);
     assert_eq!(outcome.blockers[0].id, live);
@@ -253,48 +242,45 @@ fn pending_lease_without_identity_is_never_reclaimed() {
     home.ts_fixture(&json!({"schema":1,"reservation":null,"leases":[
         lease_json(&fixture_id(), Value::Null, "pending", json!({})),
     ]}));
-    assert!(!reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
-    assert!(!reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
+    assert!(!reserve(&home.0, "tx-1", &[]).unwrap().reserved);
+    assert!(!reserve(&home.0, "tx-1", &[]).unwrap().reserved);
     assert_eq!(lease_count(&home.0).unwrap(), 1);
 }
 
 #[test]
 fn begin_records_owner_identity_so_a_crashed_holder_expires() {
     let home = Home::new();
-    let lease = begin_blocker(&home.0, task("a")).unwrap();
+    let lease = begin_work(&home.0, task("a")).unwrap();
     let mut state = home.state();
     assert_eq!(
         state["leases"][0]["process"]["pid"],
         u64::from(std::process::id())
     );
     // The live parent keeps its pending lease.
-    assert!(!reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
+    assert!(!reserve(&home.0, "tx-1", &[]).unwrap().reserved);
     // The holder dies before claiming.
     state["leases"][0]["process"]["pid"] = json!(dead_pid());
     home.write_state(&state);
-    assert!(reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
+    assert!(reserve(&home.0, "tx-1", &[]).unwrap().reserved);
     drop(lease);
 }
 
 #[test]
 fn contention_is_busy_not_denied() {
     let home = Home::new();
-    begin_blocker(&home.0, task("a")).unwrap();
+    begin_work(&home.0, task("a")).unwrap();
     let hold = rusqlite::Connection::open(home.db()).unwrap();
     hold.execute_batch("BEGIN IMMEDIATE").unwrap();
-    assert_eq!(
-        reserve_idle(&home.0, "tx-1", &[]),
-        Err(AdmissionError::Busy)
-    );
+    assert_eq!(reserve(&home.0, "tx-1", &[]), Err(AdmissionError::Busy));
     hold.execute_batch("ROLLBACK").unwrap();
-    assert!(!reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
+    assert!(!reserve(&home.0, "tx-1", &[]).unwrap().reserved);
 }
 
 #[test]
 fn missing_home_is_created_recursively_and_hard_links_are_refused() {
     let home = Home::new();
     let nested = home.0.join("a/b/pacer-home");
-    let lease = begin_blocker(&nested, task("a")).unwrap();
+    let lease = begin_work(&nested, task("a")).unwrap();
     let db = nested.join("desktop-updates/admission.sqlite");
     assert_eq!(
         fs::metadata(&db).unwrap().permissions().mode() & 0o777,
@@ -326,7 +312,7 @@ fn lease_whose_run_dir_vanished_or_finished_expires() {
         lease_json(&finished, own.clone(), "active", json!({"runDir": finished_dir})),
         lease_json(&running, own, "active", json!({"runDir": running_dir})),
     ]}));
-    let outcome = reserve_idle(&home.0, "tx-1", &[]).unwrap();
+    let outcome = reserve(&home.0, "tx-1", &[]).unwrap();
     assert_eq!(outcome.blockers.len(), 1);
     assert_eq!(outcome.blockers[0].id, running);
 }
@@ -345,9 +331,9 @@ fn dead_owner_with_live_run_child_keeps_the_lease() {
     home.ts_fixture(&json!({"schema":1,"reservation":null,"leases":[
         lease_json(&id, gone, "active", json!({"runDir": dir})),
     ]}));
-    assert!(!reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
+    assert!(!reserve(&home.0, "tx-1", &[]).unwrap().reserved);
     fs::remove_file(dir.join("child")).unwrap();
-    assert!(reserve_idle(&home.0, "tx-1", &[]).unwrap().reserved);
+    assert!(reserve(&home.0, "tx-1", &[]).unwrap().reserved);
 }
 
 #[test]
@@ -360,10 +346,7 @@ fn orca_and_remote_leases_are_never_pruned_by_liveness() {
         lease_json(&orca, gone.clone(), "active", json!({"orca": {"dispatchId":"d","terminal":"t1","incarnationId":"i1"}})),
         lease_json(&remote, gone, "active", json!({"remote": {"host":"h","dir":"/r"}})),
     ]}));
-    assert_eq!(
-        reserve_idle(&home.0, "tx-1", &[]).unwrap().blockers.len(),
-        2
-    );
+    assert_eq!(reserve(&home.0, "tx-1", &[]).unwrap().blockers.len(), 2);
     assert_eq!(
         release_orca_terminal(&home.0, "t1", Some("other")).unwrap(),
         0
@@ -402,14 +385,14 @@ fn reads_a_typescript_written_database_and_keeps_its_shape() {
     assert!(!has_reservation(&home.0, "other").unwrap());
     assert!(admission_reserved(&home.0));
     assert_eq!(
-        begin_blocker(&home.0, task("a")).err(),
+        begin_work(&home.0, task("a")).err(),
         Some(AdmissionError::Reserved)
     );
     assert_eq!(
-        reserve_idle(&home.0, "other", &[]),
+        reserve(&home.0, "other", &[]),
         Err(AdmissionError::Conflict)
     );
-    release_reservation(&home.0, "transaction-one").unwrap();
+    release(&home.0, "transaction-one").unwrap();
     let state = home.state();
     assert_eq!(state["schema"], 1);
     assert!(state["reservation"].is_null());
@@ -425,7 +408,7 @@ fn reads_a_typescript_written_database_and_keeps_its_shape() {
 #[test]
 fn rust_written_database_has_the_ts_schema_and_modes() {
     let home = Home::new();
-    let lease = begin_blocker(&home.0, task("a")).unwrap();
+    let lease = begin_work(&home.0, task("a")).unwrap();
     lease.claim().unwrap();
     let db = rusqlite::Connection::open(home.db()).unwrap();
     let sql: String = db

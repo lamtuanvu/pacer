@@ -519,17 +519,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 Err(error) => native_error(error),
             };
         }
-        if crate::native::handover_sync::uses_effects(op.name) {
-            crate::native::msg_write_sync::trace(op.name, None);
-            let mut effects = crate::native::handover_sync::HttpEffects {
-                target: state.core.target().await,
-            };
-            let result = crate::native::handover_sync::call(&ctx, op.name, params, &mut effects);
-            return match result.await {
-                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
-                Err(error) => native_error(error),
-            };
-        }
         if crate::native::onboarding_sync::uses_effects(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
             let mut effects = crate::native::onboarding_sync::HttpEffects {
@@ -869,7 +858,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 task_stop_effects,
                 task_review_probe_cache,
                 task_review_effects,
-                None,
             )
             .await
         };
