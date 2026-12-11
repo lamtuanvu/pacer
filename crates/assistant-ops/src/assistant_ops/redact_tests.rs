@@ -99,3 +99,37 @@ fn ordinary_text_streams_word_by_word() {
     assert_eq!(stream.push("ld and"), "world ");
     assert_eq!(stream.flush(), "and");
 }
+
+#[test]
+fn a_dotted_home_is_replaced_whole_before_any_pattern_runs() {
+    for home in ["/Users/jane.doe", "/home/j.smith"] {
+        let r = Redactor::new(vec![], home.into());
+        for text in [
+            format!("{home}/code/project-alpha-2024-backend-service/src"),
+            format!("{home}/src/billing-service-v2-migration-tools"),
+        ] {
+            let out = r.text(&text);
+            // The path below the home may still be redacted as a token; the home itself is never left in part.
+            assert!(out.starts_with('~'), "{home}: {out}");
+            let user = home.rsplit('/').next().unwrap();
+            let first = user.split('.').next().unwrap();
+            assert!(
+                !out.contains(user) && !out.contains(&format!("/{first}.")),
+                "{home}: {out}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_home_holding_a_key_shaped_segment_still_becomes_the_tilde() {
+    let home = "/var/folders/vb/yyq3dgkj6tdgcy7dm6cv_gkr0000gn/T/.tmpV749HW/home";
+    let r = Redactor::new(vec![], home.into());
+    assert_eq!(r.text(&format!("open {home}/work now")), "open ~/work now");
+    // Streamed, too.
+    let mut stream = StreamRedactor::new(r);
+    let text = format!("open {home}/work now");
+    let (a, b) = text.split_at(20);
+    let all = format!("{}{}{}", stream.push(a), stream.push(b), stream.flush());
+    assert_eq!(all, "open ~/work now");
+}

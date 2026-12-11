@@ -111,6 +111,11 @@ impl Redactor {
         for secret in &self.secrets {
             out = out.replace(secret.as_str(), REDACTED);
         }
+        // The home path goes before the patterns: a pattern that swallows part of it (a dotted user name breaks the
+        // token class) would otherwise leave the rest of the home in clear (RUST-7: TypeScript runs it last).
+        if self.home.chars().count() > 1 {
+            out = out.replace(&self.home, "~");
+        }
         if let Some(p) = patterns() {
             out = p.pem.replace_all(&out, REDACTED).into_owned();
             out = p
@@ -139,9 +144,6 @@ impl Redactor {
                     }
                 })
                 .into_owned();
-        }
-        if self.home.chars().count() > 1 {
-            out = out.replace(&self.home, "~");
         }
         out
     }

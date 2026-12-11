@@ -92,6 +92,9 @@ async fn read_key(ctx: &Ctx, name: &str, source: &str) -> Option<String> {
 }
 
 /// Every configured endpoint key pacer can read, plus the service token. Never log the result.
+///
+/// A key file written with a trailing newline or spaces also gives its trimmed value, so the key matches exactly as
+/// it is sent (RUST-7: TypeScript matches only the raw file text).
 pub async fn configured_secrets(ctx: &Ctx, strategy: &Value) -> Vec<String> {
     let mut out = Vec::new();
     for (name, account) in entries(strategy.get("accounts")) {
@@ -103,7 +106,16 @@ pub async fn configured_secrets(ctx: &Ctx, strategy: &Value) -> Vec<String> {
             continue;
         }
         let source = account["connection"]["key"].as_str().unwrap_or("");
-        out.extend(read_key(ctx, name, source).await);
+        let Some(key) = read_key(ctx, name, source).await else {
+            continue;
+        };
+        if source == "file" {
+            let trimmed = key.trim_end();
+            if !trimmed.is_empty() && trimmed.len() != key.len() {
+                out.push(trimmed.to_owned());
+            }
+        }
+        out.push(key);
     }
     if let Ok(token) = std::fs::read_to_string(ctx.pacer_home.join("token")) {
         let token = token.trim().to_owned();
@@ -175,7 +187,7 @@ mod tests {
         );
         let ctx = ctx(dir.path(), &[("EP_KEY", "env-secret-value")]);
         std::fs::create_dir_all(ctx.pacer_home.join("secrets")).unwrap();
-        std::fs::write(ctx.pacer_home.join("secrets/file-ep.key"), "file-secret").unwrap();
+        std::fs::write(ctx.pacer_home.join("secrets/file-ep.key"), "file-secret\n").unwrap();
         std::fs::write(ctx.pacer_home.join("token"), "service-token\n").unwrap();
         let mut keys = configured_secrets(&ctx, &strategy()).await;
         keys.sort();
@@ -184,6 +196,7 @@ mod tests {
             [
                 "env-secret-value",
                 "file-secret",
+                "file-secret\n",
                 "kc-secret-value",
                 "service-token"
             ]
@@ -212,7 +225,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         stub_security(dir.path(), "#!/bin/sh\necho 'plain words key'\n");
         let mut ctx = ctx(dir.path(), &[]);
-        // A plain home: a temp path's random segment is itself key-shaped and redacted before the home is.
+        // A plain home keeps the expected text short; a temp home is covered in redact_tests.
         ctx.home = "/home/person".into();
         std::fs::create_dir_all(&ctx.pacer_home).unwrap();
         std::fs::write(
@@ -230,6 +243,28 @@ mod tests {
         assert_eq!(
             redactor.text(&format!("use plain words key in {home}/x")),
             "use [redacted] in ~/x"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_key_file_with_a_trailing_newline_is_matched_exactly() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = ctx(dir.path(), &[]);
+        ctx.home = "/home/person".into();
+        std::fs::create_dir_all(ctx.pacer_home.join("secrets")).unwrap();
+        std::fs::write(
+            ctx.pacer_home.join("secrets/file-ep.key"),
+            "zq-file-key-value \n",
+        )
+        .unwrap();
+        let strategy =
+            json!({"accounts": {"file-ep": {"kind": "endpoint", "connection": {"key": "file"}}}});
+        let keys = configured_secrets(&ctx, &strategy).await;
+        assert!(keys.contains(&"zq-file-key-value".to_owned()), "{keys:?}");
+        let redactor = Redactor::new(keys, "/home/person".into());
+        assert_eq!(
+            redactor.text("use zq-file-key-value here"),
+            "use [redacted] here"
         );
     }
 }

@@ -184,9 +184,9 @@ impl TurnTools {
                 None => CardResult::Note("A proposed action was dropped: it was malformed.".into()),
             };
             let mut state = self.lock();
-            state
-                .tool_log
-                .push(json!({"name": name, "op": proposal.map(|(op, ..)| op)}));
+            state.tool_log.push(
+                json!({"name": name, "op": proposal.map(|(op, ..)| self.redactor.text(&op))}),
+            );
             return Ok(match card {
                 CardResult::Card(card) => {
                     state.cards.push(card);
@@ -225,7 +225,12 @@ impl TurnTools {
         Ok(ToolOutcome {
             content: format!(
                 "<data tool=\"{}\">\n{}\n</data>",
-                self.redactor.text(name),
+                // Only a known tool's name is shown; the model's own text never reaches the tag.
+                super::tools::TOOL_NAMES
+                    .iter()
+                    .find(|known| **known == name)
+                    .copied()
+                    .unwrap_or("unknown"),
                 out.content
             ),
             ok: out.ok,
@@ -293,10 +298,18 @@ impl OpenTurn {
                 open.remove(&self.tools.turn_id);
             }
         }
-        if let Ok(mut store) = TaskStore::open(&self.tools.pacer_home)
-            && let Ok(db) = store.connection()
-        {
-            let _ = grants::revoke(db, &self.tools.turn_id);
+        // A grant that is not revoked stays live until its deadline: say so, never silently.
+        let revoked = TaskStore::open(&self.tools.pacer_home)
+            .map_err(|e| e.to_string())
+            .and_then(|mut store| {
+                let db = store.connection().map_err(|e| e.to_string())?;
+                grants::revoke(db, &self.tools.turn_id).map_err(|e| e.to_string())
+            });
+        if let Err(error) = revoked {
+            eprintln!(
+                "pacer: assistant turn {}: its grant was not revoked: {error}",
+                self.tools.turn_id
+            );
         }
     }
 }

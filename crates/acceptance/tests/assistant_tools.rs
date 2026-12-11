@@ -285,11 +285,11 @@ mod live_turn {
             token.trim().is_empty() || !seen.contains(token.trim()),
             "the service token reached the model"
         );
-        // The title is shown, with every key and the home path replaced. (The sandbox's temporary home has a
-        // key-shaped segment, so the pattern pass redacts it before the home becomes `~`, as in TypeScript.)
+        // The title is shown, with every key and the home path replaced; the home becomes `~` even though the
+        // sandbox's temporary home has a key-shaped segment.
         let got = content(&turn.call("task_get", json!({"id": id})));
         assert!(
-            got.contains("\"title\":\"deploy [redacted] [redacted] [redacted] from "),
+            got.contains("\"title\":\"deploy [redacted] [redacted] [redacted] from ~/work\""),
             "{got}"
         );
         assert!(!got.contains(&home) && !got.contains("goal"), "{got}");

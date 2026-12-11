@@ -660,9 +660,10 @@ pub async fn run_read_tool(
         ok: false,
     };
     if !TOOL_NAMES.contains(&name) {
-        return fail(stringify(
+        // The name is the model's: redacted, and escaped so it can never close a data block.
+        return fail(escape_markup(&stringify(
             &json!({"error": format!("Unknown tool {}.", redactor.text(name))}),
-        ));
+        )));
     }
     let Some(params) = parse_args(name, args) else {
         return fail(stringify(&json!({"error": "Invalid tool arguments."})));
