@@ -31,16 +31,16 @@ pub fn scope(ctx: &Ctx) -> Result<Option<(String, PathBuf)>, CoreError> {
     let tid = ctx
         .env
         .get("PACER_TASK_ID")
-        .ok_or_else(|| err(Code::NotAllowed, "executor canvas worktree is unknown"))?;
+        .ok_or_else(|| err(Code::NotAllowed, "PACER_ROLE=executor: canvas projects are limited to your own worktree, and it is unknown."))?;
     let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).map_err(internal)?;
     let task = store
         .read(tid)
         .map_err(internal)?
-        .ok_or_else(|| err(Code::NotAllowed, "executor task is unknown"))?;
+        .ok_or_else(|| err(Code::NotAllowed, "PACER_ROLE=executor: canvas projects are limited to your own worktree, and it is unknown."))?;
     let work = task["worktree"]
         .as_str()
         .and_then(|s| Path::new(s).canonicalize().ok())
-        .ok_or_else(|| err(Code::NotAllowed, "executor canvas worktree is unknown"))?;
+        .ok_or_else(|| err(Code::NotAllowed, "PACER_ROLE=executor: canvas projects are limited to your own worktree, and it is unknown."))?;
     Ok(Some((tid.clone(), work)))
 }
 pub fn allowed(ctx: &Ctx, path: &Path) -> Result<(), CoreError> {
@@ -49,7 +49,7 @@ pub fn allowed(ctx: &Ctx, path: &Path) -> Result<(), CoreError> {
     {
         return Err(err(
             Code::NotAllowed,
-            "canvas path is outside your own worktree",
+            "PACER_ROLE=executor: canvas projects and exports are limited to paths inside your own worktree.",
         ));
     }
     Ok(())
@@ -75,7 +75,7 @@ pub fn access(ctx: &Ctx, p: &Value) -> Result<(PathBuf, String, Option<String>),
     }
     Err(err(
         Code::NotAllowed,
-        "canvas path is outside your own worktree",
+        "PACER_ROLE=executor: canvas projects and exports are limited to paths inside your own worktree.",
     ))
 }
 pub fn visible(task: Option<&str>, view: &str) -> bool {

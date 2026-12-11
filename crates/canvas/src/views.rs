@@ -201,7 +201,12 @@ pub fn discover(ctx: &Ctx, db: &Connection, p: &Value) -> Result<Vec<Value>, Cor
             views.push(row(&format!("checkout:{name}"), path, None));
         }
     }
-    views[1..].sort_by(|a, b| a["view"].as_str().cmp(&b["view"].as_str()));
+    views[1..].sort_by(|a, b| {
+        pacer_js_json::js_semantics::locale_compare(
+            a["view"].as_str().unwrap_or_default(),
+            b["view"].as_str().unwrap_or_default(),
+        )
+    });
     Ok(views)
 }
 pub fn settle(db: &Connection, p: &Value) -> Result<Value, CoreError> {

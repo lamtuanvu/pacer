@@ -6,7 +6,7 @@ use pacer_foundation::{
     api::{Code, CoreError, OpFuture},
 };
 use serde_json::Value;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 use crate::host_read_ops::{invalid, object, type_name};
 
@@ -17,15 +17,24 @@ pub trait RepoHolds: Send + Sync {
     fn hold(&self, ctx: &Ctx, key: &str) -> Option<String>;
 }
 
-static HOLDS: OnceLock<Box<dyn RepoHolds>> = OnceLock::new();
+static HOLDS: OnceLock<RwLock<Vec<Box<dyn RepoHolds>>>> = OnceLock::new();
 
-/// Registers the hold check once; later calls are ignored.
+/// Registers a repository hold check.
 pub fn set_repo_holds(holds: Box<dyn RepoHolds>) {
-    let _ = HOLDS.set(holds);
+    HOLDS
+        .get_or_init(Default::default)
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(holds);
 }
 
 fn held(ctx: &Ctx, key: &str) -> Option<String> {
-    HOLDS.get()?.hold(ctx, key)
+    HOLDS
+        .get()?
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find_map(|holder| holder.hold(ctx, key))
 }
 
 fn unusable_registry(ctx: &Ctx) -> CoreError {

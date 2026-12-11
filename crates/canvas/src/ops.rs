@@ -30,7 +30,7 @@ fn forbidden_executor(ctx: &Ctx, op: &str) -> Result<(), CoreError> {
     {
         return Err(err(
             Code::NotAllowed,
-            "closing a canvas project and removing or restoring a board are for the person and planner",
+            "PACER_ROLE=executor: closing a canvas project and removing or restoring a board are for the person and the planner.",
         ));
     }
     Ok(())
@@ -121,9 +121,13 @@ fn handle(ctx: &Ctx, op: &str, p: Value) -> Result<Value, CoreError> {
         let db = store::db(ctx)?;
         let mut projects = Vec::new();
         for id in store::ids(&db)? {
-            let row = store::project(&db, &id)?;
-            if project::access(ctx, &row).is_ok() {
-                projects.push(project::summary(&scan::state(ctx, &id)?));
+            let result = store::project(&db, &id).and_then(|row| {
+                project::access(ctx, &row)?;
+                scan::state(ctx, &id)
+            });
+            match result {
+                Ok(state) => projects.push(project::summary(&state)),
+                Err(error) => eprintln!("canvas project {id}: {error}"),
             }
         }
         return Ok(json!({"projects":projects}));
@@ -191,7 +195,13 @@ fn handle(ctx: &Ctx, op: &str, p: Value) -> Result<Value, CoreError> {
     {
         return Err(err(
             Code::NotAllowed,
-            "canvas settings, approval and finding overrides are for the person",
+            if op == "canvas.project.set" {
+                "Canvas project settings are for the person."
+            } else if p["status"] == "approved" {
+                "Setting a board's status to approved is for the person; agent callers cannot approve."
+            } else {
+                "Overriding a board's blocking findings is for the person; agent callers fix them instead."
+            },
         ));
     }
     locked(ctx, || {

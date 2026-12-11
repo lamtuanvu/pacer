@@ -100,7 +100,7 @@ pub fn validate(raw: Value) -> Result<Value, CoreError> {
             return Err(invalid("variantOf must name a different existing board"));
         }
     }
-    let mut out = pick(&raw, &["v", "name", "assets", "kind"]);
+    let mut out = pick(&raw, &["v", "name"]);
     out["boards"] = json!(clean);
     if raw.get("assets").is_some_and(|v| !v.is_string()) {
         return Err(invalid("assets must be a string"));
@@ -123,6 +123,11 @@ pub fn validate(raw: Value) -> Result<Value, CoreError> {
             clean.push(pick(s, &["id", "title"]));
         }
         out["sections"] = json!(clean);
+    }
+    for key in ["assets", "kind"] {
+        if let Some(value) = raw.get(key) {
+            out[key] = value.clone();
+        }
     }
     if let Some(system) = raw.get("system") {
         if !system.is_object() {

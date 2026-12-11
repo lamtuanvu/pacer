@@ -10,6 +10,7 @@ rust-version.workspace = true
 test-seams = ["pacer-foundation/test-seams"]
 
 [dependencies]
+pacer-js-json = { path = "../js-json" }
 pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-store = { path = "../store" }
 pacer-canvas-protocol = { path = "../canvas-protocol" }

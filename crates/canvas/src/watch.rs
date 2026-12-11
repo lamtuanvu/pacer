@@ -71,13 +71,15 @@ impl CanvasLoop {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.watcher.is_none() {
             let events = self.events.clone();
-            state.watcher =
-                notify::RecommendedWatcher::new(move |result: notify::Result<notify::Event>| {
+            state.watcher = notify::RecommendedWatcher::new(
+                move |result: notify::Result<notify::Event>| {
                     if result.is_ok() {
                         *events.lock().unwrap_or_else(|e| e.into_inner()) = true;
                     }
-                },notify::Config::default().with_follow_symlinks(false))
-                .ok();
+                },
+                notify::Config::default().with_follow_symlinks(false),
+            )
+            .ok();
         }
         let dirty = std::mem::take(&mut *self.events.lock().unwrap_or_else(|e| e.into_inner()));
         #[cfg(feature = "test-seams")]
@@ -99,7 +101,13 @@ impl CanvasLoop {
         let db = store::db(ctx)?;
         let mut roots = HashSet::new();
         for id in store::ids(&db)? {
-            let s = scan::state(ctx, &id)?;
+            let s = match scan::state(ctx, &id) {
+                Ok(s) => s,
+                Err(error) => {
+                    eprintln!("canvas scan {id}: {error}");
+                    continue;
+                }
+            };
             for v in s["views"].as_array().into_iter().flatten() {
                 if let Some(root) = v["root"].as_str() {
                     let path = PathBuf::from(root);
@@ -139,10 +147,24 @@ impl Loop for CanvasLoop {
 pub struct CanvasHolds;
 impl pacer_config_ops::repo_ops::RepoHolds for CanvasHolds {
     fn hold(&self, ctx: &Ctx, key: &str) -> Option<String> {
-        let db = store::db(ctx).ok()?;
-        for id in store::ids(&db).ok()? {
-            let p = store::project(&db, &id).ok()?;
-            let views = crate::views::discover(ctx, &db, &p).ok()?;
+        let fail = || Some("cannot verify canvas repository holds".to_owned());
+        let db = match store::db(ctx) {
+            Ok(db) => db,
+            Err(_) => return fail(),
+        };
+        let ids = match store::ids(&db) {
+            Ok(ids) => ids,
+            Err(_) => return fail(),
+        };
+        for id in ids {
+            let p = match store::project(&db, &id) {
+                Ok(p) => p,
+                Err(_) => return fail(),
+            };
+            let views = match crate::views::discover(ctx, &db, &p) {
+                Ok(v) => v,
+                Err(_) => return fail(),
+            };
             if views.iter().any(|v| !v["taskId"].is_null())
                 && let Some(repo) = p["repo"].as_str()
                 && pacer_repos::repo_key_for(&ctx.pacer_home, repo) == key
@@ -154,5 +176,6 @@ impl pacer_config_ops::repo_ops::RepoHolds for CanvasHolds {
     }
 }
 pub fn register_holds() {
-    pacer_config_ops::repo_ops::set_repo_holds(Box::new(CanvasHolds));
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    REGISTER.call_once(|| pacer_config_ops::repo_ops::set_repo_holds(Box::new(CanvasHolds)));
 }

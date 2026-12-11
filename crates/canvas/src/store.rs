@@ -66,10 +66,12 @@ pub fn expect(project: &Value, rev: Option<i64>) -> Result<(), CoreError> {
     Ok(())
 }
 pub fn bump(db: &Connection, id: &str, rev: Option<i64>) -> Result<(), CoreError> {
-    expect(&project(db, id)?, rev)?;
-    db.execute("UPDATE canvas_projects SET rev=rev+1 WHERE id=?", [id])
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(internal)?;
-    Ok(())
+    expect(&project(&tx, id)?, rev)?;
+    tx.execute("UPDATE canvas_projects SET rev=rev+1 WHERE id=?", [id])
+        .map_err(internal)?;
+    tx.commit().map_err(internal)
 }
 pub fn cached_index(db: &Connection, id: &str, view: &str) -> Option<Value> {
     let text: String = db

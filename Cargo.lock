@@ -1669,6 +1669,7 @@ dependencies = [
  "pacer-canvas-protocol",
  "pacer-config-ops",
  "pacer-foundation",
+ "pacer-js-json",
  "pacer-repos",
  "pacer-runtime",
  "pacer-store",

@@ -126,7 +126,7 @@ pub fn write_index(root: &Path, value: &serde_json::Value) -> Result<String, Cor
     Ok(hash(&bytes))
 }
 
-/// Export preflights all sources through the jail. Unsent comments are never copied.
+/// Export preflights all sources through the jail.
 pub fn export(
     ctx: &pacer_foundation::Ctx,
     id: &str,
@@ -181,7 +181,7 @@ pub fn export(
                 }
                 walk(root, &next, paths, seen)?;
             }
-        } else {
+        } else if path.is_file() {
             paths.entry(rel.to_owned()).or_insert(ASSET_LIMIT);
         }
         if paths.len() > 10_000 {
@@ -193,12 +193,23 @@ pub fn export(
         walk(&root, assets, &mut paths, &mut Default::default())?;
     }
     // Validate before creating the output. Re-read when copying, keeping memory bounded.
-    paths.retain(|rel, _| root.join(rel).exists());
+    paths.retain(|rel, _| fs::symlink_metadata(root.join(rel)).is_ok());
     for (rel, limit) in &paths {
         read(&root, rel, *limit)?;
     }
-    mkdir(&out)?;
-    fn create(out: &Path, rel: &str, bytes: &[u8]) -> Result<(), CoreError> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o755)
+        .create(&out)
+        .map_err(internal)?;
+    if out.canonicalize().map_err(internal)? != out || out.starts_with(&root) {
+        return Err(err(Code::Conflict, "export target changed"));
+    }
+    crate::project::allowed(ctx, &out)?;
+    if fs::read_dir(&out).map_err(internal)?.next().is_some() {
+        return Err(err(Code::Conflict, "export target must be empty"));
+    }
+    fn create(out: &Path, rel: &str, bytes: &[u8], mode: u32) -> Result<(), CoreError> {
         if out.canonicalize().map_err(internal)? != out {
             return Err(err(Code::Conflict, "export target changed"));
         }
@@ -211,7 +222,7 @@ pub fn export(
             dir.push(part);
             if !dir.exists() {
                 DirBuilder::new()
-                    .mode(0o700)
+                    .mode(0o755)
                     .create(&dir)
                     .map_err(internal)?;
             }
@@ -223,7 +234,7 @@ pub fn export(
             .write(true)
             .create_new(true)
             .custom_flags(libc::O_NOFOLLOW)
-            .mode(0o600)
+            .mode(mode)
             .open(dest)
             .map_err(internal)?;
         file.write_all(bytes).map_err(internal)?;
@@ -231,20 +242,21 @@ pub fn export(
     }
     for (rel, limit) in &paths {
         let bytes = read(&root, rel, *limit)?;
-        create(&out, rel, &bytes)?;
+        create(&out, rel, &bytes, 0o644)?;
     }
     // C3 owns comment export. Existing sent comments are projected from the shared tables.
     let db = crate::store::db(ctx)?;
-    let comments = export_comments(&db, id, task)?;
+    let comments = export_comments(&db, id, task, crate::project::person(ctx))?;
     let mut bytes = serde_json::to_vec_pretty(&comments).map_err(internal)?;
     bytes.push(b'\n');
-    create(&out, "comments.json", &bytes)?;
+    create(&out, "comments.json", &bytes, 0o600)?;
     Ok(json!({"out":out,"files":paths.len()+1}))
 }
 fn export_comments(
     db: &rusqlite::Connection,
     id: &str,
     task: Option<&str>,
+    person: bool,
 ) -> Result<serde_json::Value, CoreError> {
     use serde_json::{Value, json};
     fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
@@ -282,20 +294,31 @@ fn export_comments(
             if !crate::project::visible(task, anchor["view"].as_str().unwrap_or_default()) {
                 continue;
             }
-            let mut st=db.prepare("SELECT * FROM canvas_comments WHERE thread_id=? AND (author<>'human' OR sent=1) ORDER BY seq").map_err(internal)?;
+            let mut st = db
+                .prepare("SELECT * FROM canvas_comments WHERE thread_id=? ORDER BY seq")
+                .map_err(internal)?;
             let mut comments = Vec::new();
+            let mut removed = false;
             for c in st.query_map([tid], row).map_err(internal)? {
                 let c = c.map_err(internal)?;
+                if c["author"] == "human" && c["sent"] != 1 && !person {
+                    removed = true;
+                    continue;
+                }
                 let mut comment = json!({"id":c["id"],"threadId":tid,"author":c["author"],"text":c["text"],"at":c["at"]});
                 if !c["revision"].is_null() {
                     comment["revision"] = c["revision"].clone();
                 }
                 if c["author"] == "human" && c["delivered"] != 1 {
-                    comment["undelivered"] = true.into();
+                    comment[if c["sent"] == 1 {
+                        "undelivered"
+                    } else {
+                        "unsent"
+                    }] = true.into();
                 }
                 comments.push(comment);
             }
-            if comments.is_empty() {
+            if removed && !comments.iter().any(|c| c["author"] == "human") {
                 continue;
             }
             let mut thread = json!({"id":tid,"projectId":id,"anchor":anchor,"state":raw["state"],"delivery":raw["delivery"],"rev":raw["rev"],"createdAt":raw["created_at"],"updatedAt":raw["updated_at"],"comments":comments});
