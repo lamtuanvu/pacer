@@ -748,7 +748,15 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
                 }
                 "waiting" => {
                     counts["waiting"] = json!(counts["waiting"].as_i64().unwrap_or(0) + 1);
-                    if step.task_id.is_none() {
+                    // A generate step waiting on its child run is executor work while steps of that run are running.
+                    let child_works = step.child_run_id.as_ref().is_some_and(|child| {
+                        steps_by_run
+                            .get(child)
+                            .is_some_and(|rows| rows.iter().any(|r| r.status == "running"))
+                    });
+                    if child_works {
+                        executor_work = true;
+                    } else if step.task_id.is_none() {
                         waiting_no_task = true;
                     } else {
                         executor_work = true;

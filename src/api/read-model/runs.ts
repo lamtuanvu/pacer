@@ -2,6 +2,7 @@ import type { Ctx } from "../../types";
 import { isEngineOwnedKind } from "../../tasks/engine-owned";
 import { readTasksByIds } from "../../tasks/store";
 import { isActionableFailedStep } from "../../workflow/review";
+import { getRun, stepsOfRun } from "../../workflow/store";
 import { resolveRunLetters } from "../../workflow/letters";
 import {
   liveRuns,
@@ -86,7 +87,15 @@ export function waitsOn(
 ): SnapshotWaitsOn {
   if (openPerson) return "you";
   const latest = latestSteps(steps);
-  const waitingNoTask = latest.some(s => s.status === "waiting" && !s.taskId);
+  // A generate step waiting on its child run is executor work, not a wait on the planner, while steps of that live child run.
+  const childWorks = (s: StepRow): boolean => {
+    const id = (s.result as { childRunId?: unknown } | null | undefined)?.childRunId;
+    if (typeof id !== "string") return false;
+    const child = getRun(ctx, id);
+    return !!child && (child.status === "running" || child.status === "waiting") && stepsOfRun(ctx, id).some(c => c.status === "running");
+  };
+  const waitingNoTask = latest.some(s => s.status === "waiting" && !s.taskId && !childWorks(s));
+  const planWorking = latest.some(s => s.status === "waiting" && childWorks(s));
   const orch = run.orchestratorState;
   if (openOrch || orch === "turn" || orch === "retrying" || orch === "blocked" || waitingNoTask) {
     return "planner";
@@ -99,7 +108,7 @@ export function waitsOn(
   ) {
     return "you";
   }
-  if (latest.some(s => (s.status === "running" || s.status === "waiting") && s.taskId && isCountedStep(s, kinds))) {
+  if (planWorking || latest.some(s => (s.status === "running" || s.status === "waiting") && s.taskId && isCountedStep(s, kinds))) {
     return "executors";
   }
   return "nothing";

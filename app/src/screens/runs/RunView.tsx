@@ -119,7 +119,7 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
   const openQuestions = (view?.questions ?? []).filter(isOpenForPerson);
   const runAttention = (state.snapshot?.attention ?? []).filter((item: { run?: { id: string } }) => item.run?.id === runId);
   const childWorking = !!view && view.input.detail.steps.some(r => liveChildWork(r, view.input.children) !== null);
-  const waits = runWaitsOn({ id: runId, status: rawStatus.label === "Waiting" ? "waiting" : undefined, waitsOn: snapRun?.waits_on }, state.snapshot?.attention, openQuestions.length > 0, childWorking);
+  const waits = runWaitsOn({ id: runId, status: rawStatus.label === "Waiting" ? "waiting" : undefined, waitsOn: snapRun?.waits_on }, state.snapshot?.attention, openQuestions.length > 0);
   // A plan whose child run is working is running; the run waits only where a question or review says so.
   const status = waits === "executors" && childWorking && rawStatus.label === "Waiting" ? runStatus("running") : rawStatus;
   const orch = isObj(run?.orchestrator) ? run!.orchestrator as { state?: string; planner?: string; reason?: string; next_wake_at?: number } : undefined;

@@ -77,15 +77,13 @@ const needsPerson = (item: NonNullable<RunItems>[number]) =>
 /**
  * What a run waits on, for every surface: an open question for the person, then a review, then anything else only
  * the person can move (a failed step, a blocked planner, a conflict, a spent budget), then the service's own word.
- * `childWorking` is a generate step's child run having steps running. `openQuestion` is the screen's own reading of the run's questions; without it the attention items speak.
+ * `openQuestion` is the screen's own reading of the run's questions; without it the attention items speak.
  */
-export function runWaitsOn(run: { id: string; status?: string; waitsOn?: string }, attention: RunItems, openQuestion = false, childWorking = false): string {
+export function runWaitsOn(run: { id: string; status?: string; waitsOn?: string }, attention: RunItems, openQuestion = false): string {
   const own = (attention ?? []).filter(item => item.run?.id === run.id);
   if (openQuestion || own.some(item => item.kind === "question" && item.question)) return "you";
   if (awaitsVerdict(run.id, attention)) return "review";
   if (own.some(needsPerson)) return "you";
-  // A plan's child run is working: nothing waits on the person unless a question or review above says so.
-  if (childWorking) return "executors";
   if (run.waitsOn && run.waitsOn !== "nothing") return run.waitsOn;
   if (run.status === "waiting") return "orchestrator";
   return run.waitsOn ?? "-";
