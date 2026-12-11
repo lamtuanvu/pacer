@@ -57,6 +57,7 @@ import { type SuperviseEnd, supervise } from "../supervisor/supervise";
 import { receiveQuestion, transferBack, transferred } from "../remote/transfer";
 import { taskWorktreePath, taskWorktreesDir, createTaskWorktree, resolveWorktreeBase } from "../supervisor/worktree";
 import { gitFingerprint, idleSeconds, nextProgress } from "../supervisor/progress";
+import { claudeStreamReport } from "./stream-report";
 import { STRICT_INTERACTIVE_REASON, strictClaudeLaunch } from "../dispatch/enforcement";
 
 export const REPORT_CHARS = 4000;
@@ -391,7 +392,7 @@ export async function finishRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, ru
   const asked = end.kind === "asked" ? readTask(ctx, task.id)?.question?.text : undefined;
   let report = interactive
     ? completed ? signal!.summary : asked !== undefined ? `Asked: ${asked}` : end.kind === "limit" ? `Usage limit reached:\n${sessionLimitExcerpt(cfg.id, sessionLimitText(run.dir)) ?? ""}` : end.kind === "provider" ? `Provider kept retrying: ${retryReason}` : `Interactive session ${end.kind} without an explicit completion report${signal ? `\n\n${signal.summary}` : ""}`
-    : tail(exec.stdout.trim() || exec.stderr.trim(), REPORT_CHARS);
+    : tail(claudeStreamReport(exec.stdout) ?? (exec.stdout.trim() || exec.stderr.trim()), REPORT_CHARS);
   if (interactive && !completed && end.kind === "exited" && end.code !== 0) {
     // An agent that dies at start-up (a rejected flag, a broken install) leaves only its terminal output.
     const line = lastErrorLine(`${sessionLimitText(run.dir)}\n${out.stderr}`);
