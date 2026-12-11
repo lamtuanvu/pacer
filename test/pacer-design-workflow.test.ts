@@ -50,7 +50,7 @@ const assertValid = (source: string) => {
 
 test("the template has the planned step ids and edges, and uses only the frame's step types", () => {
   const def = assertValid(designYaml);
-  expect(def).toMatchObject({ id: "pacer-design/design", version: 1, entry: "system" });
+  expect(def).toMatchObject({ id: "pacer-design/design", version: 2, entry: "system" });
   expect(Object.keys(def.steps)).toEqual(["system", "variants", "critique", "review", "revise", "done"]);
   expect(Object.values(def.steps).map(step => step.type)).toEqual(["agent", "fanout", "agent", "human", "agent", "end"]);
   expect(def.steps.system).toMatchObject({ kind: "docs", result: { required: ["project", "system"] } });
@@ -158,8 +158,8 @@ test("a prompt page chain reaches every definition once and then ends", () => {
 
 test("the plugin handler serves the pages", async () => {
   const handler = handlers["workflow.definitions"] as unknown as (params: unknown) => Promise<{ workflows: { name: string }[]; next?: string }>;
-  expect(await handler({})).toMatchObject({ workflows: [{ name: "design" }], next: "design-single@1" });
-  expect(await handler({ after: "design-three@1" })).toMatchObject({ workflows: [{ name: "design-three" }] });
+  expect(await handler({})).toMatchObject({ workflows: [{ name: "design" }], next: "design-single@2" });
+  expect(await handler({ after: "design-three@2" })).toMatchObject({ workflows: [{ name: "design-three" }] });
 });
 
 test("the frame lists and starts the definitions only while Design is on", async () => {
@@ -171,17 +171,17 @@ test("the frame lists and starts the definitions only while Design is on", async
   expect(ids().filter(d => !d.disabled)).toEqual([]);
   // Nothing was ever stored while Design is off, so a start finds no such workflow.
   expect(ids()).toEqual([]);
-  expect(await codeOf(callOp(ctx, "run.start", { workflow: "pacer-design/design@1", repo: ctx.home, brief: "x" }, HUMAN))).toBe("not_found");
+  expect(await codeOf(callOp(ctx, "run.start", { workflow: "pacer-design/design@2", repo: ctx.home, brief: "x" }, HUMAN))).toBe("not_found");
 
   await callOp(ctx, "canvas.kind.enable", { kind: "design" }, HUMAN);
   await syncPluginWorkflows(ctx, "pacer-design");
-  expect(ids().map(d => `${d.id}@${d.version}`).sort()).toEqual(["pacer-design/design-single@1", "pacer-design/design-three@1", "pacer-design/design@1"]);
+  expect(ids().map(d => `${d.id}@${d.version}`).sort()).toEqual(["pacer-design/design-single@2", "pacer-design/design-three@2", "pacer-design/design@2"]);
   for (const d of ids()) { expect(d.disabled, d.id).toBe(false); expect(d.origin).toBe(`plugin:pacer-design@${manifest.version}`); }
 
   await callOp(ctx, "canvas.kind.disable", { kind: "design" }, HUMAN);
-  expect(isDefinitionDisabled(ctx, "pacer-design/design@1")).toBe(true);
+  expect(isDefinitionDisabled(ctx, "pacer-design/design@2")).toBe(true);
   // The definition exists but the plugin gate refuses the start.
-  expect(await codeOf(callOp(ctx, "run.start", { workflow: "pacer-design/design@1", repo: ctx.home, brief: "x" }, HUMAN))).toBe("not_allowed");
+  expect(await codeOf(callOp(ctx, "run.start", { workflow: "pacer-design/design@2", repo: ctx.home, brief: "x" }, HUMAN))).toBe("not_allowed");
   expect(pluginRegistry(ctx).list(ctx).find(p => p.id === "pacer-design")).toMatchObject({ enabled: false });
 });
 
@@ -215,4 +215,24 @@ test("the join of the variants is settled, and the critique and revise prompts r
   expect(PROMPTS["prompts/variant.md"]).toMatch(/resume this same task/);
   expect(PROMPTS["prompts/revise.md"]).toContain("{{steps.review.result}}");
   expect(PROMPTS["prompts/revise.md"]).toMatch(/run.s branch/);
+});
+
+test("B1: a home that synced the released 7-step design@1 gets the 5-step design@2 on its next sync; a run started on v1 keeps v1", async () => {
+  const { addDefinition, getDefinition, insertRun } = await import("../src/workflow/store");
+  const { parseWorkflow } = await import("../src/workflow/parse");
+  const v1 = await Bun.file(join(import.meta.dir, "fixtures/design/design-v1.yaml")).text();
+  const ctx = home();
+  await installPlanner({ ctx, pacerArgv: PACER }, "codex");
+  await callOp(ctx, "canvas.kind.enable", { kind: "design" }, HUMAN);
+  // What a home that ran the released plugin holds: design@1 with the publish gate, and a run still on it.
+  const { def: old } = parseWorkflow(v1);
+  addDefinition(ctx, old!, v1, { origin: "plugin:pacer-design@0.1.0" });
+  const pinned = insertRun(ctx, { workflow: "pacer-design/design", version: 1, repo: ctx.home, brief: "B", title: "Old run" });
+  await syncPluginWorkflows(ctx, "pacer-design");
+  const latest = getDefinition(ctx, "pacer-design/design")!;
+  expect(latest.version).toBe(2);
+  expect(Object.keys(latest.steps)).toEqual(["system", "variants", "critique", "review", "revise", "done"]);
+  // The run started on v1 still reads its own definition.
+  expect(pinned.version).toBe(1);
+  expect(Object.keys(getDefinition(ctx, "pacer-design/design@1")!.steps)).toContain("open_pr");
 });

@@ -30,9 +30,9 @@ export function withBranches(source: string, name: string, title: string, branch
 
 /** Stable page order; one workflow per reply, `next` is the following page's `name@version`. */
 export const PAGES: WorkflowPage[] = [
-  { name: "design", version: 1, source: designYaml, prompts: PROMPTS },
-  { name: "design-single", version: 1, source: withBranches(designYaml, "design-single", "Design, one variant", ["a"]), prompts: PROMPTS },
-  { name: "design-three", version: 1, source: withBranches(designYaml, "design-three", "Design, three variants", ["a", "b", "c"]), prompts: PROMPTS },
+  { name: "design", version: 2, source: designYaml, prompts: PROMPTS },
+  { name: "design-single", version: 2, source: withBranches(designYaml, "design-single", "Design, one variant", ["a"]), prompts: PROMPTS },
+  { name: "design-three", version: 2, source: withBranches(designYaml, "design-three", "Design, three variants", ["a", "b", "c"]), prompts: PROMPTS },
 ];
 
 const keyOf = (page: WorkflowPage): string => `${page.name}@${page.version}`;

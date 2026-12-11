@@ -1,5 +1,5 @@
 id: pacer-design/design
-version: 1
+version: 2
 title: Design
 inputs: { brief: string }
 steps:
