@@ -139,7 +139,9 @@ export function VerifyPanel(p: VerifyPanelProps) {
         : view.why === "problem" ? "This board's file cannot be read, so there is nothing to build from."
           : `This board is ${STATUS_WORDS[view.why].label.toLowerCase()}. A person builds from it once they approve it.`;
     body = <div className="cv-verify__main">
-      <div className="cv-fsum"><strong>Not built yet</strong><span className="cv-cap">{why}</span></div>
+      {live
+        ? <div className="cv-fsum"><strong>Build running</strong><span className="cv-cap">The build run is working on this board. Its result shows here when it finishes.</span></div>
+        : <div className="cv-fsum"><strong>Not built yet</strong><span className="cv-cap">{why}</span></div>}
       {runLine}
       {view.why === "approved" && !p.canBuild && <div className="cv-notice cv-notice--info cv-notice--wide" role="status"><Glyph d={SEVERITY_WORDS.info.glyph} /><span className="cv-notice__text"><span>Building from a board needs a design plugin that is turned on and offers a handoff.</span></span></div>}
       {view.why === "approved" && p.canBuild && p.human && <ol className="cv-steps">
