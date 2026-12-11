@@ -24,6 +24,7 @@ while IFS= read -r line; do
       reply "$id" "{\"id\":\"$PACER_PLUGIN_ID\",\"version\":\"1.0.0\",\"protocol\":\"$PACER_PLUGIN_PROTOCOL\",\"contributes\":[]}";;
     *'"method":"workflow.definitions"'*)
       [ "$mode" = die ] && exit 3
+      [ "$mode" = slow ] && sleep 1
       [ "$mode" = garbage ] && { reply "$id" '{"nope":1}'; continue; }
       after=$(printf '%s' "$line" | grep -o '"after":"[^"]*"' | cut -d'"' -f4)
       reply "$id" "$(cat "page-${after:-0}.json")";;
@@ -584,4 +585,103 @@ fn a_reply_over_the_cap_does_not_fit() {
     assert!(plugins::reply_fits(&json!({"workflows": []})));
     let big = json!({"workflows": [{"source": "x".repeat(plugins::REPLY_MAX_BYTES)}]});
     assert!(!plugins::reply_fits(&big));
+}
+
+fn seed_typescript_home(fx: &Fx) {
+    defs::with_store(&fx.ctx, |_| Ok(())).unwrap();
+    let db = rusqlite::Connection::open(fx.ctx.pacer_home.join("state/tasks.db")).unwrap();
+    db.execute(
+        "UPDATE workflow_defs SET origin = 'plugin:pacer-dev@0.1.0', disabled = 1, invalid = 1 WHERE origin = 'bundled'",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO workflow_defs(id, version, source, def, added_at, origin, disabled, invalid) VALUES ('pacer-dev/old', 1, 'x', '{}', 1, 'plugin:pacer-dev@0.1.0', 1, 0)",
+        [],
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn built_ins_start_before_any_sync_and_with_a_failing_registry() {
+    for broken in [false, true] {
+        let fx = Fx::new();
+        seed_typescript_home(&fx);
+        if broken {
+            // The registry cannot even list plugins.
+            fs::write(
+                fx.ctx.pacer_home.join("strategy.yaml"),
+                "plugins: [not, a, map\n",
+            )
+            .unwrap();
+        }
+        // No sync, no reconcile: the first store open adopts the rows.
+        let rows = fx.rows();
+        let feature = rows
+            .iter()
+            .find(|r| r["id"] == "pacer-dev/feature")
+            .expect("a bundled workflow");
+        assert_eq!(feature["origin"], "bundled", "{feature}");
+        assert_eq!(feature["disabled"], false);
+        assert_eq!(
+            feature["invalid"], false,
+            "an identical text is valid again"
+        );
+        plugins::assert_definition_startable(&fx.ctx, &fx.host, "pacer-dev/feature").unwrap();
+        // An older version the bundled set no longer carries stays put.
+        let old = fx.row("pacer-dev/old").unwrap();
+        assert_eq!(old["origin"], "plugin:pacer-dev@0.1.0");
+        fx.host.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn adopting_twice_changes_nothing_the_second_time() {
+    let fx = Fx::new();
+    seed_typescript_home(&fx);
+    let bundled = |rows: Vec<Value>| -> Vec<Value> {
+        rows.into_iter()
+            .filter(|r| r["origin"] == "bundled")
+            .collect()
+    };
+    let first = bundled(fx.rows());
+    plugins::reconcile_flags(&fx.ctx, &fx.host).await.unwrap();
+    let again = defs::with_store(&fx.ctx, |db| plugin_store::adopt_legacy_bundled(db)).unwrap();
+    assert_eq!(again, 0);
+    let second = bundled(fx.rows());
+    assert_eq!(first, second);
+    assert_eq!(second.len(), 5, "{second:?}");
+    fx.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_disable_during_a_slow_sync_wins() {
+    let fx = Fx::new();
+    let v1 = flow("fx-flows/good", 1, "one");
+    let dir = fx.install(
+        "fx-flows",
+        &["good"],
+        &[page("good", 1, &v1, json!({}), None)],
+    );
+    fx.grant("fx-flows", &["good"]);
+    fx.sync("fx-flows").await;
+    assert_eq!(fx.row("fx-flows/good").unwrap()["disabled"], false);
+    // A second version arrives slowly; the plugin is disabled while the page is in flight.
+    let v2 = flow("fx-flows/good", 2, "two");
+    fs::write(
+        dir.join("page-0.json"),
+        page("good", 2, &v2, json!({}), None).to_string(),
+    )
+    .unwrap();
+    fs::write(dir.join("mode"), "slow").unwrap();
+    let (ctx, host) = (fx.ctx.clone(), Arc::clone(&fx.host));
+    let task = tokio::spawn(async move { plugins::sync_plugin(&ctx, &host, "fx-flows").await });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    fx.disable("fx-flows");
+    plugins::disable_plugin(&fx.ctx, "fx-flows").await.unwrap();
+    task.await.unwrap();
+    for row in fx.rows().iter().filter(|r| r["id"] == "fx-flows/good") {
+        assert_eq!(row["disabled"], true, "{row}");
+    }
+    fx.host.shutdown().await;
 }

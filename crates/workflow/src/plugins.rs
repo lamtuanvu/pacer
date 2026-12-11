@@ -289,15 +289,46 @@ fn now_ctx(ctx: &Ctx) -> Ctx {
     }
 }
 
-/// Runs one store job off the async threads.
+/// Waits between retries of a store job that found the database busy.
+pub const BUSY_RETRY_MS: [u64; 4] = [25, 100, 400, 1600];
+
+fn is_busy(error: &CoreError) -> bool {
+    let text = error.message.to_lowercase();
+    text.contains("locked") || text.contains("busy")
+}
+
+/// Runs one store job off the async threads. A busy database is retried with a bounded
+/// backoff (TypeScript: 25, 100, 400, 1600 ms); the job may therefore run more than once
+/// and must be repeatable.
 async fn store_job<T: Send + 'static>(
     ctx: &Ctx,
-    job: impl FnOnce(&mut rusqlite::Connection, f64) -> Result<T, CoreError> + Send + 'static,
+    job: impl Fn(&mut rusqlite::Connection, f64) -> Result<T, CoreError> + Send + 'static,
 ) -> Result<T, CoreError> {
     let ctx = now_ctx(ctx);
-    tokio::task::spawn_blocking(move || defs::with_store(&ctx, |db| job(db, ctx.now)))
-        .await
-        .map_err(internal)?
+    tokio::task::spawn_blocking(move || {
+        let mut attempt = 0;
+        loop {
+            match defs::with_store(&ctx, |db| job(db, ctx.now)) {
+                Err(e) if is_busy(&e) && attempt < BUSY_RETRY_MS.len() => {
+                    std::thread::sleep(Duration::from_millis(BUSY_RETRY_MS[attempt]));
+                    attempt += 1;
+                }
+                Err(e) if is_busy(&e) => {
+                    return Err(CoreError::new(
+                        e.code,
+                        format!(
+                            "gave up after {} retries, database is busy: {}",
+                            BUSY_RETRY_MS.len(),
+                            e.message
+                        ),
+                    ));
+                }
+                other => return other,
+            }
+        }
+    })
+    .await
+    .map_err(internal)?
 }
 
 fn entry_of(ctx: &Ctx, host: &Host, plugin_id: &str) -> Result<Option<Entry>, CoreError> {
@@ -317,6 +348,31 @@ pub enum SyncOutcome {
 /// definition is a diagnostic in the plugin's log and is not stored; the others on the same
 /// and later pages are. Never an error to the caller: failures are diagnostics.
 pub async fn sync_plugin(ctx: &Ctx, host: &Host, plugin_id: &str) -> SyncOutcome {
+    let outcome = sync_pages(ctx, host, plugin_id).await;
+    if outcome == SyncOutcome::Done {
+        // A disable or remove that landed while pages were in flight must win over the
+        // `disabled = 0` the stores above wrote: settle the flag from the live state.
+        let disabled = match entry_of(ctx, host, plugin_id) {
+            Ok(entry) => should_be_disabled(entry.as_ref()),
+            Err(_) => return outcome,
+        };
+        let id = plugin_id.to_owned();
+        if let Err(e) = store_job(ctx, move |db, _| {
+            plugin_store::set_plugin_disabled(db, &id, disabled).map(|_| ())
+        })
+        .await
+        {
+            note(
+                host,
+                plugin_id,
+                &format!("workflow flag not settled: {}", e.message),
+            );
+        }
+    }
+    outcome
+}
+
+async fn sync_pages(ctx: &Ctx, host: &Host, plugin_id: &str) -> SyncOutcome {
     let entry = match entry_of(ctx, host, plugin_id) {
         Ok(Some(entry)) => entry,
         Ok(None) => return SyncOutcome::Skipped,
@@ -353,7 +409,7 @@ pub async fn sync_plugin(ctx: &Ctx, host: &Host, plugin_id: &str) -> SyncOutcome
         note(
             host,
             plugin_id,
-            &format!("workflow sync deferred: {}", e.message),
+            &format!("workflow sync stopped: {}", e.message),
         );
         return SyncOutcome::Done;
     }
@@ -483,7 +539,7 @@ pub async fn sync_plugin(ctx: &Ctx, host: &Host, plugin_id: &str) -> SyncOutcome
                 note(
                     host,
                     plugin_id,
-                    &format!("workflow sync deferred: {}", e.message),
+                    &format!("workflow sync stopped: {}", e.message),
                 );
                 return SyncOutcome::Done;
             }
@@ -677,4 +733,17 @@ pub fn assert_definition_startable(ctx: &Ctx, host: &Host, def_ref: &str) -> Res
         return Err(not_allowed(format!("workflow '{shown}' is disabled")));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_database_is_told_from_other_failures() {
+        let busy = |m: &str| is_busy(&CoreError::new(Code::Internal, m.to_owned()));
+        assert!(busy("database is locked"));
+        assert!(busy("SQLITE_BUSY: the database file is busy"));
+        assert!(!busy("no such table: workflow_defs"));
+    }
 }

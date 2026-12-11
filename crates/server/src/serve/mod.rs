@@ -1422,6 +1422,7 @@ pub async fn run_serve(
     if let Some(sync) = &workflow_sync {
         sync.abort();
     }
+    state.plugins.abort_workflow_tasks();
     probe.abort();
     // Withdraw the advert with goodbye packets before the core stops.
     pacer_discovery_ops::handover::set_pairing_handler(None);

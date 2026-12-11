@@ -108,6 +108,8 @@ pub struct Service {
     reads: PublicOperations,
     epochs: tokio::sync::Mutex<Epochs>,
     actions: Arc<Mutex<HashSet<String>>>,
+    /// Workflow syncs an enable started; aborted at shutdown.
+    workflow_tasks: Arc<Mutex<tokio::task::JoinSet<()>>>,
     rpc: ProcessRpc,
     /// The Rust registry (S2.11), set when there is no TypeScript core. Every plugin
     /// operation is then answered here, with no Core link; the surfaces S2.14 owns
@@ -116,6 +118,43 @@ pub struct Service {
 }
 
 impl Service {
+    /// Stops the workflow syncs a plugin enable started (service shutdown).
+    pub fn abort_workflow_tasks(&self) {
+        self.workflow_tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .abort_all();
+    }
+
+    /// `plugin.enable` pages the plugin's workflows in the background (its answer does not
+    /// wait for the plugin); `plugin.disable` and `plugin.remove` disable them at once.
+    async fn workflow_follow(
+        &self,
+        ctx: &Ctx,
+        host: &Arc<pacer_plugin_registry::Host>,
+        op: &str,
+        plugin: String,
+    ) {
+        match op {
+            "plugin.enable" => {
+                let (ctx, host, op) = (ctx.clone(), Arc::clone(host), op.to_owned());
+                let mut tasks = self
+                    .workflow_tasks
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                while tasks.try_join_next().is_some() {}
+                tasks.spawn(async move {
+                    pacer_workflow::plugins::after_plugin_operation(&ctx, &host, &op, &plugin)
+                        .await;
+                });
+            }
+            "plugin.disable" | "plugin.remove" => {
+                pacer_workflow::plugins::after_plugin_operation(ctx, host, op, &plugin).await;
+            }
+            _ => {}
+        }
+    }
+
     /// Plugin operations answered by the Rust registry (core off).
     pub fn with_registry(host: Arc<pacer_plugin_registry::Host>) -> Self {
         Self {
@@ -141,7 +180,7 @@ impl Service {
             if result.is_ok()
                 && let Some(plugin) = plugin
             {
-                workflow_follow(ctx, host, op, plugin).await;
+                self.workflow_follow(ctx, host, op, plugin).await;
             }
             result
         } else {
@@ -562,25 +601,3 @@ impl MutationRuntime for Owner {
 
 #[cfg(test)]
 mod tests;
-
-/// `plugin.enable` pages the plugin's workflows in the background (its answer does not wait
-/// for the plugin); `plugin.disable` and `plugin.remove` disable them at once.
-async fn workflow_follow(
-    ctx: &Ctx,
-    host: &Arc<pacer_plugin_registry::Host>,
-    op: &str,
-    plugin: String,
-) {
-    match op {
-        "plugin.enable" => {
-            let (ctx, host, op) = (ctx.clone(), Arc::clone(host), op.to_owned());
-            tokio::spawn(async move {
-                pacer_workflow::plugins::after_plugin_operation(&ctx, &host, &op, &plugin).await;
-            });
-        }
-        "plugin.disable" | "plugin.remove" => {
-            pacer_workflow::plugins::after_plugin_operation(ctx, host, op, &plugin).await;
-        }
-        _ => {}
-    }
-}

@@ -269,12 +269,26 @@ pub fn plugin_ids_with_definitions(db: &Connection) -> Result<Vec<String>, CoreE
 /// plugin sync never treats them as a missing plugin's definitions; the next store open
 /// refreshes any whose text differs. Returns how many rows moved.
 pub fn adopt_legacy_bundled(db: &Connection) -> Result<usize, CoreError> {
+    // A read first: a home with nothing to adopt takes no write lock at every store open.
+    let pending: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM workflow_defs WHERE origin LIKE 'plugin:pacer-dev@%'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    if pending == 0 {
+        return Ok(0);
+    }
     let mut moved = 0;
     for item in crate::bundled::definitions() {
+        // `invalid` is cleared only when the stored text is the bundled text, which
+        // validates (the TypeScript rule: an invalid mark follows the text, and a changed
+        // text is rewritten by `ensure_bundled`, which clears it).
         moved += db
             .execute(
-                "UPDATE workflow_defs SET origin = ?, disabled = 0 WHERE id = ? AND version = ? AND origin LIKE 'plugin:pacer-dev@%'",
-                params![crate::bundled::ORIGIN, item.id, item.version],
+                "UPDATE workflow_defs SET origin = ?, disabled = 0, invalid = CASE WHEN source = ? THEN 0 ELSE invalid END WHERE id = ? AND version = ? AND origin LIKE 'plugin:pacer-dev@%'",
+                params![crate::bundled::ORIGIN, item.source, item.id, item.version],
             )
             .map_err(internal)?;
     }
