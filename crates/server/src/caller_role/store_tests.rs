@@ -54,7 +54,7 @@ impl World {
                  CREATE TABLE work_grants(hash TEXT PRIMARY KEY, task_id TEXT NOT NULL, attempt INTEGER NOT NULL, expires REAL NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'work', conversation_id TEXT NOT NULL DEFAULT '');
                  CREATE TABLE enforcement_tokens(hash TEXT PRIMARY KEY, task_id TEXT NOT NULL, attempt INTEGER NOT NULL, expires REAL NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
                  CREATE TABLE workflow_runs(id TEXT PRIMARY KEY, status TEXT);
-                 CREATE TABLE workflow_turns(id TEXT PRIMARY KEY, run_id TEXT, task_id TEXT);",
+                 CREATE TABLE workflow_turns(id TEXT PRIMARY KEY, run_id TEXT, task_id TEXT, status TEXT DEFAULT 'running', deadline REAL DEFAULT 9e15);",
             )
             .unwrap();
         let world = Self { _home: home, ctx };
@@ -265,7 +265,7 @@ fn a_run_grant_dies_with_its_run_and_must_match_the_task_identity() {
     let ended = hex_token("prg_", 2);
     w.sql("INSERT INTO workflow_runs VALUES('r-live','running'),('r-done','done')");
     w.sql(&format!(
-        "INSERT INTO workflow_turns VALUES('turn-1','r-live','{STEP}'),('turn-2','r-done','{STEP}')"
+        "INSERT INTO workflow_turns(id,run_id,task_id) VALUES('turn-1','r-live','{STEP}'),('turn-2','r-done','{STEP}')"
     ));
     w.grant(&live, "turn-1", 0, NOW + 60.0, 0, "run", "r-live");
     w.grant(&ended, "turn-2", 0, NOW + 60.0, 0, "run", "r-done");

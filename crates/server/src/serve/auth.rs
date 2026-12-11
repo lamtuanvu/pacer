@@ -219,7 +219,8 @@ pub fn classify<B>(req: &Request<B>, port: u16, token: &str, ctx: &Ctx) -> Decis
         if req.method() == "POST"
             && ((bearer.starts_with("pwg_") || bearer.starts_with("prg_"))
                 && path.starts_with("/v3/ops/")
-                || bearer.starts_with("pet_") && path == "/v3/ops/dispatch.enforcement.denied"
+                || bearer.starts_with("pet_") && (path == "/v3/ops/dispatch.enforcement.denied"
+                    || path.strip_prefix("/v3/ops/").is_some_and(|op| crate::caller_role::STEP_SELF_OPS.contains(&op) || pacer_workflow_run::participant::is_read(op)))
                 || bearer.starts_with("pag_") && path == "/v3/ops/assistant.tool")
         {
             return Decision::Forward {

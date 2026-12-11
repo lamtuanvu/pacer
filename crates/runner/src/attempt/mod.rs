@@ -1,5 +1,6 @@
 //! The attempt runner (S1.9b): write-ahead steps 2 to 5, the tracker that folds the agent's
 //! protocol, and the outcome. It is the drain's [`Launcher`].
+pub mod credentials;
 mod prepare;
 mod prompt;
 pub(crate) mod settle;

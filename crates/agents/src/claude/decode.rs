@@ -431,6 +431,28 @@ fn result(msg: &Value, fold: &mut Fold) -> Vec<AgentEvent> {
         });
     }
     let is_error = msg.get("is_error").and_then(Value::as_bool) == Some(true);
+    if is_error {
+        for error in msg["errors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            let line = error
+                .trim()
+                .strip_prefix("Error:")
+                .unwrap_or(error.trim())
+                .trim();
+            if let Some(named) = line.strip_prefix("No conversation found with session ID") {
+                let id = named.trim_start_matches(':').trim().trim_end_matches('.');
+                if !id.is_empty() && !id.chars().any(char::is_whitespace) {
+                    events.push(AgentEvent::ResumeRefused {
+                        session_id: id.into(),
+                    });
+                }
+            }
+        }
+    }
     let subtype = str_of(msg, "subtype").unwrap_or("");
     let errored = is_error || (!subtype.is_empty() && subtype != "success");
     let own = (!fold.text.is_empty()).then(|| fold.text.clone());

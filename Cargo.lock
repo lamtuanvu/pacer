@@ -2706,6 +2706,7 @@ dependencies = [
  "pacer-plugin-ops",
  "pacer-plugin-registry",
  "pacer-repos",
+ "pacer-runner",
  "pacer-store",
  "pacer-workflow",
  "rand 0.9.5",

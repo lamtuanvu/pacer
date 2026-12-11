@@ -1,0 +1,169 @@
+//! Durable planner handover. Untrusted values are fenced with a fresh nonce; whole
+//! blocks, rather than open fences, are dropped at the total UTF-8 limit.
+use crate::{db, model::RunRow};
+use pacer_foundation::api::CoreError;
+use pacer_workflow::{defs::internal, template::data_preamble};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+
+const TRUNCATED: &str = "…[truncated]";
+fn cap(s: &str, bytes: usize) -> String {
+    if s.len() <= bytes {
+        return s.into();
+    }
+    let mut end = bytes.saturating_sub(TRUNCATED.len());
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{TRUNCATED}", &s[..end])
+}
+fn fence(nonce: &str, label: &str, body: &str) -> String {
+    format!(
+        "--- data {nonce} {label} ---\n{}\n--- end data {nonce} ---",
+        cap(body, 8192)
+    )
+}
+fn lines(rows: Vec<String>) -> String {
+    if rows.is_empty() {
+        "(none)".into()
+    } else {
+        rows.join("\n")
+    }
+}
+
+pub fn handover(conn: &Connection, run: &RunRow) -> Result<String, CoreError> {
+    let nonce = format!("{:016x}", rand::random::<u64>());
+    let steps = db::steps_of_run(conn, &run.id)?;
+    let def = crate::engine::load_def(conn, run)?;
+    let mut blocks = Vec::new();
+    let mut wakes = conn.prepare("SELECT cause, ref FROM workflow_wakeups WHERE run_id = ? AND done_at IS NULL ORDER BY created_at, ref").map_err(internal)?;
+    let wakeups = wakes
+        .query_map([&run.id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    for (cause, reference) in &wakeups {
+        let payload = json!({"cause":cause,"ref":reference,"runId":run.id});
+        blocks.push(fence(
+            &nonce,
+            &format!("wake-up {cause} {reference}"),
+            &payload.to_string(),
+        ));
+    }
+    blocks.push(fence(
+        &nonce,
+        "run summary",
+        &format!(
+            "run: {}\nworkflow: {}@{}\nstatus: {}\ntitle: {}{}",
+            run.id,
+            run.workflow,
+            run.version,
+            run.status,
+            run.title,
+            run.reason
+                .as_ref()
+                .map(|r| format!("\nreason: {r}"))
+                .unwrap_or_default()
+        ),
+    ));
+    if let Some(summary) = &run.summary {
+        blocks.push(fence(&nonce, "since you last looked", summary));
+    }
+    blocks.push(fence(&nonce, "from the brief", &run.brief));
+    blocks.push(fence(&nonce, "definition", &def.as_ref().map(|d| json!({"id":d.id,"version":d.version,"entry":d.entry,"steps":d.steps.keys().collect::<Vec<_>>()})).unwrap_or(json!("(missing)")).to_string()));
+    blocks.push(fence(
+        &nonce,
+        "step results",
+        &lines(
+            steps
+                .iter()
+                .filter(|s| s.status == "done")
+                .map(|s| {
+                    format!(
+                        "- {}/{}#{}: {}",
+                        s.key.run_id,
+                        s.key.step_id,
+                        s.key.attempt,
+                        s.result.as_ref().unwrap_or(&Value::Null)
+                    )
+                })
+                .collect(),
+        ),
+    ));
+    let mut stmt = conn.prepare("SELECT step_id, kind, choice, reason FROM workflow_decisions WHERE run_id = ? ORDER BY at, rowid").map_err(internal)?;
+    let decisions = stmt
+        .query_map([&run.id], |r| {
+            Ok(format!(
+                "- {}: {} → {} ({})",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?
+            ))
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    blocks.push(fence(&nonce, "decisions", &lines(decisions)));
+    blocks.push(fence(
+        &nonce,
+        "open questions",
+        &lines(
+            steps
+                .iter()
+                .filter(|s| s.status == "waiting")
+                .map(|s| format!("- {}/{}#{}", s.key.run_id, s.key.step_id, s.key.attempt))
+                .collect(),
+        ),
+    ));
+    blocks.push(fence(
+        &nonce,
+        "failed steps",
+        &lines(
+            steps
+                .iter()
+                .filter(|s| s.status == "failed")
+                .map(|s| {
+                    format!(
+                        "- {}/{}#{}{}",
+                        s.key.run_id,
+                        s.key.step_id,
+                        s.key.attempt,
+                        s.error
+                            .as_ref()
+                            .map(|e| format!(" error={e}"))
+                            .unwrap_or_default()
+                    )
+                })
+                .collect(),
+        ),
+    ));
+    blocks.push(fence(
+        &nonce,
+        "open wake-ups",
+        &lines(
+            wakeups
+                .iter()
+                .map(|(cause, reference)| format!("- {cause} {reference}"))
+                .collect(),
+        ),
+    ));
+    let lead = "You are taking over as orchestrator for this pacer workflow run. Act only through engine operations under your PACER_RUN_GRANT.\nThis is a planner handover. Prior decisions and results are below.\nUnfenced sections titled 'Orchestrator step', 'choose_workflow' or 'generate' are the steps to perform; end each with pacer step result, run choose/decide, or run submit-graph as applicable.\nCommands (replace <owningRunId> with the run id from each step line / open block):\n  pacer run decide <owningRunId> <step> <choice> --reason <text>\n  pacer run decide --json '{\"id\":\"<owningRunId>\",\"kind\":\"summary\",\"summary\":\"…\"}'\n  pacer run choose <owningRunId> <step> <workflow> --reason <text>\n  pacer run submit-graph --file <path> --id <owningRunId> --step <step>\n  pacer step skip <owningRunId> <step> [--branch <name>]\n  pacer step retry <owningRunId> <step> [--branch <name>]\n  pacer step result --json '<object>'\n  pacer answer q_<id> \"<answer>\" [--note <text>] [--expect-rev <n>]\n  pacer question escalate <id> --suggested <text> --reason <text> [--expect-rev <n>]\n  pacer ask --type <kind> [--option ...] [--recommend] [--blocks] [--artifact] --step <id> [--attempt <n>] \"<text>\"\n  pacer review <taskId> --accept|--reject  /  pacer stop <taskId>\nThis turn is headless. After asking a question that blocks a step or branch (pacer ask blocks the step unless you pass --blocks nothing), do not wait or poll for the answer and do not report that step's result: finish any work that does not depend on it, then end your turn. The answer starts a new turn that carries it.";
+    let mut out = format!("{}\n\n{lead}\n\n", data_preamble(&nonce));
+    let marker = format!("{TRUNCATED} omitted blocks to fit budget\n\n");
+    let mut dropped = false;
+    for block in blocks {
+        if out.len() + block.len() + 2 + marker.len() > 32768 {
+            dropped = true;
+            continue;
+        }
+        out.push_str(&block);
+        out.push_str("\n\n");
+    }
+    if dropped {
+        out.push_str(&marker);
+    }
+    Ok(out.trim_end().into())
+}

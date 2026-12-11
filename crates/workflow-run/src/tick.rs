@@ -291,6 +291,9 @@ fn reconcile_orphans(
 
 /// One pass of the 1 s loop.
 pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
+    if let Err(error) = crate::planner::reconcile(ctx, tasks) {
+        eprintln!("workflow: planner launch pending: {}", error.message);
+    }
     let mut db = db::open(ctx)?;
     let mut report = TickReport::default();
     // An orphan the store cannot read now must not hold back the settlements.

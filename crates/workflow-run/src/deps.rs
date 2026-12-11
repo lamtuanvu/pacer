@@ -39,6 +39,7 @@ fn host_slot() -> &'static RwLock<Option<Arc<Host>>> {
 
 /// Installs the delegation path (the server's admission host). Replaces an earlier one.
 pub fn install_step_tasks(tasks: Arc<dyn StepTasks>) {
+    pacer_runner::attempt::credentials::install(Arc::new(crate::planner::Credentials));
     if let Ok(mut slot) = tasks_slot().write() {
         *slot = Some(tasks);
     }

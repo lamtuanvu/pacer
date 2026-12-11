@@ -39,3 +39,102 @@ fn expired_revoked_unknown_and_malformed_run_credentials_get_403() {
         assert_eq!(reply.status, 403, "{}", reply.body);
     }
 }
+
+fn runs(sb: &Sandbox, service: &pacer_acceptance::Service) -> (String, String) {
+    let source = "id: scoped-grant\nversion: 1\nentry: q\nsteps:\n  q:\n    type: human\n    decision: must\n    question:\n      text: Continue?\n      kind: yes_no\n  done:\n    type: end\nedges:\n  - [q, done]\n";
+    assert_eq!(
+        sb.http(service, "workflow.add", json!({"source":source}))
+            .status,
+        200
+    );
+    let start = || {
+        let r = sb.http(
+            service,
+            "run.start",
+            json!({"workflow":"scoped-grant","repo":sb.repo(),"brief":"wait"}),
+        );
+        assert_eq!(r.status, 200, "{}", r.body);
+        r.json()["result"]["id"].as_str().unwrap().to_owned()
+    };
+    (start(), start())
+}
+
+fn live_token(db: &rusqlite::Connection, run: &str) -> String {
+    let token = format!("prg_{}", "d".repeat(64));
+    db.execute("INSERT INTO workflow_turns(id, run_id, planner, status, started_at, deadline) VALUES ('scope-turn', ?, 'claude-code', 'running', 1, 9.0e15)", [run]).unwrap();
+    db.execute("INSERT INTO work_grants(hash,task_id,attempt,expires,kind,conversation_id) VALUES (?,'scope-turn',0,9.0e15,'run',?)", rusqlite::params![format!("{:x}", Sha256::digest(token.as_bytes())), run]).unwrap();
+    token
+}
+
+#[test]
+fn live_run_grant_reviews_only_its_own_tree_and_cannot_retry_over_http_and_stdio() {
+    let mut sb = Sandbox::new(Opts::core_off());
+    let service = sb.serve();
+    let (own, foreign) = runs(&sb, &service);
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    let token = live_token(&db, &own);
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    let ids = ["t-20261211-000000-aabb", "t-20261211-000001-aacc"];
+    for (run, id) in [(&own, ids[0]), (&foreign, ids[1])] {
+        store.insert(&json!({"id":id,"rev":1,"state":"done","kind":"debug","brief":{"repo":sb.repo(),"goal":"review"},"createdAt":1,"attempts":[],"result":{"status":"done","report":"ok","files":""}}), 1.0).unwrap();
+        db.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,task_id,status,started_at,advanced_at) VALUES (?,'review',1,'',?,'done',1,1)", rusqlite::params![run,id]).unwrap();
+    }
+    for (id, verdict) in [(ids[1], "accept"), (ids[0], "retry")] {
+        let r = sb.http_with_token(
+            &service,
+            &token,
+            "task.review",
+            json!({"id":id,"verdict":verdict,"executor":"codex"}),
+        );
+        assert_eq!(r.status, 403, "{}", r.body);
+    }
+    sb.set_env("PACER_RUN_GRANT", &token);
+    sb.set_env("PACER_ROLE", "orchestrator");
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol":3}));
+    let refused = rpc.call("task.review", json!({"id":ids[1],"verdict":"accept"}));
+    assert!(refused.get("error").is_some(), "{refused}");
+    let r = sb.http_with_token(
+        &service,
+        &token,
+        "task.review",
+        json!({"id":ids[0],"verdict":"accept"}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(!sb.marker_present());
+}
+
+#[test]
+fn participants_fail_closed_on_unresolved_foreign_project_and_only_people_get_decisions() {
+    let mut sb = Sandbox::new(Opts::core_off());
+    let service = sb.serve();
+    let (own, foreign) = runs(&sb, &service);
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    let token = live_token(&db, &own);
+    db.execute("UPDATE workflow_runs SET project_key = 'unresolved'", [])
+        .unwrap();
+    db.execute("INSERT INTO workflow_decisions(id,run_id,step_id,attempt,actor,kind,choice,reason,at) VALUES ('d',?,'q',1,'person','test','yes','because',1)", [&own]).unwrap();
+    let person = sb.http(&service, "run.get", json!({"id":own})).json();
+    assert_eq!(person["result"]["decisions"].as_array().unwrap().len(), 1);
+    let grant = sb.http_with_token(&service, &token, "run.get", json!({"id":own}));
+    assert_eq!(grant.status, 200, "{}", grant.body);
+    assert!(grant.json()["result"].get("decisions").is_none());
+    // Ambient participant at the stdio door: stored tree identity, never a cwd project guess.
+    db.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,task_id,status,started_at,advanced_at) VALUES (?,'worker',1,'','worker','done',1,1)", [&own]).unwrap();
+    sb.set_env("PACER_ROLE", "executor");
+    sb.set_env("PACER_TASK_ID", "worker");
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol":3}));
+    let own_read = rpc.call("run.get", json!({"id":own}));
+    assert!(own_read.get("error").is_none(), "{own_read}");
+    assert!(own_read["result"].get("decisions").is_none());
+    let refused = rpc.call("run.get", json!({"id":foreign}));
+    assert!(
+        refused
+            .to_string()
+            .contains("project identity is unresolved"),
+        "{refused}"
+    );
+    assert!(refused.to_string().contains("unknown run"), "{refused}");
+    assert!(!sb.marker_present());
+}

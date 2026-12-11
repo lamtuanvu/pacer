@@ -87,7 +87,7 @@ pub(super) fn route(input: &Inputs<'_>) -> Result<Routed, Refusal> {
         statuses: &statuses,
         kind: input.kind,
         selection: input.selection,
-        include_planner: input.allow_delegation,
+        include_planner: input.allow_delegation || input.task["kind"] == "orchestrate",
         target_tier: tier,
     });
     let mut ranked = ranking;
@@ -110,7 +110,7 @@ pub(super) fn route(input: &Inputs<'_>) -> Result<Routed, Refusal> {
         });
         qualified = Some(tool.qualified.clone());
     }
-    if pins_request(request, qualified.as_deref())
+    if (input.task["kind"] == "orchestrate" || pins_request(request, qualified.as_deref()))
         && let Some(id) = request
     {
         candidates.retain(|c| c == id);

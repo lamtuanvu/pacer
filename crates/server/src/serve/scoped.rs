@@ -77,11 +77,28 @@ pub(super) async fn handle(
         Some(Ok(())) => {}
     }
     let mut scoped = at;
-    let slot = if bearer.starts_with("pet_") {
+    let slot = if bearer.starts_with("prg_") {
+        "PACER_RUN_GRANT"
+    } else if bearer.starts_with("pag_") {
+        "PACER_ASSISTANT_GRANT"
+    } else if bearer.starts_with("pet_") {
         "PACER_ENFORCEMENT_TOKEN"
     } else {
         "PACER_WORK_GRANT"
     };
+    // HTTP has no ambient task identity. Bind attempt credentials to their verified task.
+    let ports = crate::caller_role::StoreCaller {
+        ctx: &scoped,
+        cwd: Default::default(),
+    };
+    if let Some(identity) = crate::caller_role::Ports::bearer(&ports, &bearer) {
+        if !identity.task_id.is_empty() {
+            scoped.env.insert("PACER_TASK_ID".into(), identity.task_id);
+        }
+        if identity.kind != crate::caller_role::BearerKind::Run {
+            scoped.env.insert("PACER_ROLE".into(), "executor".into());
+        }
+    }
     scoped.env.insert(slot.to_owned(), bearer);
     match (op.call)(&scoped, params).await {
         Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result": result})),

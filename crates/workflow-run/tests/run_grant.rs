@@ -153,3 +153,70 @@ fn decisions_are_returned_only_to_the_person_even_if_requested() {
             .is_none()
     );
 }
+
+#[test]
+fn refusal_recovery_replays_one_handover_after_admission_crashes() {
+    use pacer_foundation::api::CoreError;
+    use pacer_workflow_run::{StepDelegation, StepTasks};
+    use serde_json::Value;
+    use std::sync::Mutex;
+    struct Tasks(Mutex<(Option<Value>, bool, usize)>);
+    impl StepTasks for Tasks {
+        fn delegate(&self, _: &Ctx, r: StepDelegation) -> Result<Value, CoreError> {
+            let mut state = self.0.lock().unwrap();
+            let admitted = if let Some(task) = &state.0 {
+                assert_eq!(task["requestId"], r.input["request_id"]);
+                task.clone()
+            } else {
+                state.2 += 1;
+                let task = json!({"id":"fallback-task","requestId":r.input["request_id"],"input":r.input,"extra":r.extra});
+                state.0 = Some(task.clone());
+                task
+            };
+            if state.1 {
+                state.1 = false;
+                return Err(CoreError::new(Code::Internal, "crash after admission"));
+            }
+            Ok(admitted)
+        }
+        fn stop(&self, _: &Ctx, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn new_task_id(&self, _: &Ctx) -> String {
+            "unused".into()
+        }
+    }
+    let (_temp, ctx, conn) = fixture();
+    let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).unwrap();
+    store.insert(&json!({"id":"orch","rev":1,"state":"failed","brief":{"repo":"acme/test","goal":"resume"},"createdAt":100,"attempts":[],"result":{"resumeRejected":true},"orchestratorSession":{"id":"old","resume":true}}),100.0).unwrap();
+    let tasks = Tasks(Mutex::new((None, true, 0)));
+    assert!(planner::reconcile(&ctx, &tasks).is_err());
+    let before: String = conn
+        .query_row(
+            "SELECT session_id FROM workflow_turns WHERE id='turn'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    planner::reconcile(&ctx, &tasks).unwrap();
+    let (id, session): (String, String) = conn
+        .query_row(
+            "SELECT task_id, session_id FROM workflow_turns WHERE id='turn'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(id, "fallback-task");
+    assert_eq!(session, before);
+    let state = tasks.0.lock().unwrap();
+    assert_eq!(state.2, 1);
+    let task = state.0.as_ref().unwrap();
+    assert_eq!(task["extra"]["orchestratorSession"]["resume"], false);
+    assert_ne!(task["extra"]["orchestratorSession"]["id"], "old");
+    assert!(
+        task["input"]["goal"]
+            .as_str()
+            .unwrap()
+            .contains("planner handover")
+    );
+}

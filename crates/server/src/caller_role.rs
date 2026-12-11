@@ -207,6 +207,9 @@ pub trait Ports {
     fn step_of(&self, _id: &str) -> Option<StepRef> {
         None
     }
+    fn run_operation(&self, _token: &str, _op: &str, _params: &Value) -> Result<(), CoreError> {
+        Ok(())
+    }
     /// `assertCanvasCall` for an executor session (S6.C).
     fn canvas(&self, _op: &str, _params: &Value) -> Result<(), CoreError> {
         Ok(())
@@ -359,7 +362,8 @@ impl Caller<'_> {
         else {
             return Err(refuse("Expired or revoked run grant"));
         };
-        self.mismatch(&bearer)
+        self.mismatch(&bearer)?;
+        self.ports.run_operation(token, op, params)
     }
 
     fn mismatch(&self, bearer: &Bearer) -> Result<(), CoreError> {
@@ -379,7 +383,9 @@ impl Caller<'_> {
             return Err(refuse("Expired or revoked work grant"));
         };
         self.mismatch(&bearer)?;
-        if is_run_read_op(op) && self.ports.run_participant() {
+        if is_run_read_op(op)
+            && (self.ports.run_participant() || self.ports.step_of(&bearer.task_id).is_some())
+        {
             return Ok(());
         }
         if op == "dispatch.enforcement.denied" {
@@ -440,7 +446,11 @@ impl Caller<'_> {
         };
         self.mismatch(&bearer)?;
         if is_run_read_op(op) {
-            return if enforcement_participant_read(self.env, op, self.ports.run_participant()) {
+            return if enforcement_participant_read(
+                self.env,
+                op,
+                self.ports.run_participant() || self.ports.step_of(&bearer.task_id).is_some(),
+            ) {
                 Ok(())
             } else {
                 Err(refuse(
@@ -624,6 +634,21 @@ impl StoreCaller<'_> {
 }
 
 impl Ports for StoreCaller<'_> {
+    fn run_participant(&self) -> bool {
+        self.db().is_some_and(|db| {
+            pacer_workflow_run::participant::caller(self.ctx, &db)
+                .ok()
+                .flatten()
+                .is_some()
+        })
+    }
+
+    fn run_operation(&self, token: &str, op: &str, params: &Value) -> Result<(), CoreError> {
+        let mut ctx = self.ctx.clone();
+        ctx.env.insert("PACER_RUN_GRANT".into(), token.into());
+        pacer_workflow_run::grant::authorize(&ctx, op, params).map(|_| ())
+    }
+
     fn executor_session(&self) -> bool {
         let providers = || {
             pacer_config::strategy::load_strategy(&self.ctx.pacer_home)
@@ -662,6 +687,16 @@ impl Ports for StoreCaller<'_> {
         }
         let hash = format!("{:x}", Sha256::digest(token.as_bytes()));
         let db = self.db()?;
+        if kind == BearerKind::Run {
+            let grant = pacer_workflow_run::grant::verify(&db, token, self.ctx.now).ok()??;
+            return Some(Bearer {
+                kind,
+                task_id: pacer_workflow_run::grant::task_id(&db, &grant)
+                    .ok()?
+                    .unwrap_or_default(),
+                scope_id: grant.run_id,
+            });
+        }
         if kind == BearerKind::Enforcement {
             // `authorizeEnforcementToken`: its own table, a running task on this attempt, strict.
             let (task, attempt, expires, revoked): (String, i64, f64, i64) = db
@@ -702,33 +737,6 @@ impl Ports for StoreCaller<'_> {
         }
         if kind == BearerKind::Work && !self.running_attempt(&task, attempt) {
             return None;
-        }
-        if kind == BearerKind::Run {
-            // `verifyRunGrant`: a run that is done, failed or stopped no longer holds a grant.
-            let status: Option<String> = db
-                .query_row(
-                    "SELECT status FROM workflow_runs WHERE id=?1",
-                    [&scope],
-                    |r| r.get(0),
-                )
-                .ok();
-            if status.is_none_or(|s| matches!(s.as_str(), "done" | "failed" | "stopped")) {
-                return None;
-            }
-            // The task identity is the orchestrator turn's task, not the turn id.
-            let turn_task: Option<String> = db
-                .query_row(
-                    "SELECT task_id FROM workflow_turns WHERE id=?1",
-                    [&task],
-                    |r| r.get(0),
-                )
-                .ok()
-                .flatten();
-            return Some(Bearer {
-                kind,
-                task_id: turn_task.unwrap_or_default(),
-                scope_id: scope,
-            });
         }
         Some(Bearer {
             kind,
@@ -834,6 +842,14 @@ pub fn http_grant_gate(
         None => return None,
     };
     env.insert(name.to_owned(), bearer.to_owned());
+    if let Some(identity) = &live {
+        if !identity.task_id.is_empty() {
+            env.insert("PACER_TASK_ID".into(), identity.task_id.clone());
+        }
+        if identity.kind != BearerKind::Run {
+            env.insert("PACER_ROLE".into(), "executor".into());
+        }
+    }
     if op.starts_with("client.") {
         return Some(Err(refuse(
             "client operations are not available to a scoped grant",

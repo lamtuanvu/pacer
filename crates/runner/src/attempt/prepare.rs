@@ -419,7 +419,15 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
     }
     let session = match resumed {
         Some((s, _)) => SessionSpec::Resume { id: s.to_owned() },
-        None => SessionSpec::New { id: None },
+        None => SessionSpec::New {
+            id: (driver_id == pacer_agents::claude::DRIVER_ID)
+                .then(|| {
+                    task["orchestratorSession"]["id"]
+                        .as_str()
+                        .map(str::to_owned)
+                })
+                .flatten(),
+        },
     };
     let spec = driver
         .launch(
@@ -453,6 +461,10 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         }
     }
     env.extend(spec.env.clone());
+    env.remove("PACER_ENFORCEMENT_TOKEN");
+    env.extend(
+        super::credentials::issue(ctx, task, attempt).map_err(|e| refuse(e, 1, model.clone()))?,
+    );
     // The brief is the first turn (service side); keep a copy for the tracker.
     let file = Launch {
         driver: driver_id.to_owned(),

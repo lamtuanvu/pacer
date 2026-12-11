@@ -223,6 +223,15 @@ pub(crate) fn settle(
                 "report": format!("{head}{note}{report}"), "backend": "direct",
                 "worktree": r.workdir.to_string_lossy(), "code": code,
             });
+            t["result"]["resumeRejected"] = json!(
+                !limit
+                    && !seen.timed_out
+                    && code != 0
+                    && seen
+                        .resume_refused
+                        .as_deref()
+                        .is_some_and(|id| task["harnessResume"].as_str() == Some(id))
+            );
             t["state"] = json!(status);
             if let Some(m) = t.as_object_mut() {
                 for k in ["run", "executor", "runnerPid", "queue", "fallbackPending"] {
@@ -236,6 +245,13 @@ pub(crate) fn settle(
         *usage_record.borrow_mut() = record;
     };
     let after = |db: &rusqlite::Connection, task: &Value| {
+        pacer_lifecycle::work_grants::revoke_work_grants(db, &r.id)
+            .map_err(|e| pacer_store::StoreError::Admission(e.message))?;
+        db.execute(
+            "UPDATE enforcement_tokens SET revoked=1 WHERE task_id=?",
+            [&r.id],
+        )
+        .map_err(|e| pacer_store::StoreError::Admission(e.to_string()))?;
         usage::upsert(
             db,
             task,

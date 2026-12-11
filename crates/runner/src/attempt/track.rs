@@ -29,6 +29,7 @@ pub(crate) struct Seen {
     pub final_text: Option<String>,
     pub limit_category: Option<String>,
     pub session: Option<String>,
+    pub resume_refused: Option<String>,
     pub model: Option<String>,
     pub open: Vec<String>,
     pub timed_out: bool,
@@ -541,6 +542,9 @@ pub(crate) fn handle(
     // already waited, so a restart cannot reset it (N4).
     let ago = Duration::from_secs_f64((now - line_at).clamp(0.0, 1.0e9));
     match event {
+        AgentEvent::ResumeRefused { session_id } => {
+            seen.resume_refused = Some(session_id.clone());
+        }
         AgentEvent::SessionStarted { id, model, .. } => {
             seen.session = Some(id.clone());
             seen.model = model.clone();

@@ -120,12 +120,7 @@ pub fn launch(
         return Err(CoreError::new(Code::Conflict, "Run has ended"));
     }
     let goal = if choice.handover {
-        format!(
-            "You are taking over as orchestrator for this pacer workflow run. Act only through engine operations under your PACER_RUN_GRANT.\n<untrusted_run_data>\n{}\n</untrusted_run_data>\n{prompt}",
-            serde_json::to_string(&run.entity_value())
-                .map_err(internal)?
-                .replace('<', "\\u003c")
-        )
+        crate::planner_prompt::handover(&conn, &run)?
     } else {
         prompt.to_owned()
     };
@@ -138,11 +133,19 @@ pub fn launch(
         extra.insert("harnessResume".into(), json!(choice.id));
         extra.insert("resumeTurn".into(), json!({"text": goal}));
     }
-    tasks.delegate(ctx, StepDelegation {
-        input: json!({"request_id": format!("workflow/{run_id}/{turn}/{}", if choice.handover {"handover"} else {"turn"}), "kind":"orchestrate", "title":run.title, "repo":run.repo, "goal":goal, "executor":planner,  "interactive":false, "dispatch":{"allowDelegation":false}}),
+    let task = tasks.delegate(ctx, StepDelegation {
+        input: json!({"request_id": format!("workflow/{run_id}/{turn}/{}", if choice.handover {"handover"} else {"turn"}), "kind":"orchestrate", "title":run.title, "repo":run.repo, "goal":goal, "executor":planner,  "interactive":false, "placement":"current", "dispatch":{"allowDelegation":false}}),
         work_parent: run.root_task_id,
         extra,
-    })
+    })?;
+    let id = task["id"]
+        .as_str()
+        .ok_or_else(|| CoreError::new(Code::Internal, "Planner admission returned no task"))?;
+    let attached = conn.execute("UPDATE workflow_turns SET task_id = ?, session_id = ?, status = 'running', reason = ? WHERE id = ? AND status IN ('starting', 'running')", params![id, choice.id, if choice.handover { "handover" } else { "launch" }, turn]).map_err(internal)?;
+    if attached == 0 || db::require_run(&conn, &run_id)?.is_terminal() {
+        tasks.stop(ctx, id)?;
+    }
+    Ok(task)
 }
 
 /// Settlement is atomic with grant revocation. Ended turns cannot retain a live bearer.
@@ -157,4 +160,159 @@ pub fn settle(db: &mut Connection, turn: &str, status: &str, now: f64) -> Result
         tx.execute("UPDATE workflow_turns SET status = ?, ended_at = ? WHERE id = ? AND status IN ('starting', 'running')", params![status, now, turn]).map_err(internal)?;
         grant::revoke_turn(tx, turn)
     })
+}
+
+/// The attempt runner is the sole issuer at launch, after its environment scrub.
+pub struct Credentials;
+impl pacer_runner::attempt::credentials::WorkflowCredentials for Credentials {
+    fn issue(&self, ctx: &Ctx, task: &Value) -> Result<Option<String>, CoreError> {
+        let conn = db::open(ctx)?;
+        let row: Option<(String, String, f64)> = conn.query_row(
+            "SELECT id, run_id, deadline FROM workflow_turns WHERE task_id = ? AND status IN ('starting', 'running')",
+            [task["id"].as_str().unwrap_or_default()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(internal)?;
+        let Some((turn, run, deadline)) = row else {
+            return Ok(None);
+        };
+        if db::require_run(&conn, &run)?.is_terminal() {
+            return Err(grant::denied("Run has ended"));
+        }
+        grant::issue(&conn, &run, &turn, deadline, ctx.now).map(Some)
+    }
+}
+
+/// Repairs launches using the same request id, including the claim/admission crash window.
+/// W5 owns turn creation; this function owns only the launch of already-created turns.
+pub fn reconcile(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<(), CoreError> {
+    let mut conn = db::open(ctx)?;
+    let turns = {
+        let mut stmt = conn.prepare("SELECT id, run_id, planner, session_id, task_id, reason FROM workflow_turns WHERE (status = 'starting' OR task_id IS NOT NULL OR reason IN ('resume_refused', 'handover_pending')) AND status IN ('starting', 'running') ORDER BY started_at").map_err(internal)?;
+        stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+            ))
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?
+    };
+    for (turn, run_id, planner, assigned, task_id, reason) in turns {
+        let run = db::require_run(&conn, &run_id)?;
+        if run.is_terminal() {
+            grant::revoke_turn(&conn, &turn)?;
+            continue;
+        }
+        let task = task_id
+            .as_deref()
+            .map(|id| db::read_task(&conn, id))
+            .transpose()?
+            .flatten();
+        let pending = reason.as_deref() == Some("handover_pending");
+        if !pending && let Some(task) = &task {
+            let terminal = matches!(
+                task["state"].as_str(),
+                Some("done" | "failed" | "partial" | "stopped" | "limit")
+            );
+            if !terminal {
+                continue;
+            }
+            let refused = matches!(task["state"].as_str(), Some("failed" | "partial"))
+                && task["result"]["resumeRejected"] == true
+                && task["orchestratorSession"]["resume"] == true;
+            if refused {
+                if let Some(id) = assigned.as_deref() {
+                    claim_handover(
+                        &mut conn,
+                        &turn,
+                        &PlannerEvent::ResumeRefused {
+                            session_id: id.into(),
+                        },
+                    )?;
+                }
+            } else {
+                // Only a proven fresh assigned session reported by the launched attempt owns the id.
+                if task["state"] == "done"
+                    && planner.starts_with("claude-code")
+                    && task["orchestratorSession"]["resume"] == false
+                    && task["orchestratorSession"]["id"] == task["harnessSession"]
+                    && task["harnessSession"].as_str().is_some_and(valid_session)
+                    && task["attempts"].as_array().is_some_and(|a| !a.is_empty())
+                {
+                    conn.execute("UPDATE workflow_runs SET session_id = ?, orchestrator_task_id = ? WHERE id = ?", params![task["harnessSession"].as_str(), task_id, run_id]).map_err(internal)?;
+                }
+                settle(
+                    &mut conn,
+                    &turn,
+                    if task["state"] == "done" {
+                        "done"
+                    } else {
+                        "failed"
+                    },
+                    ctx.now,
+                )?;
+                continue;
+            }
+        }
+        let row: (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT session_id, reason FROM workflow_turns WHERE id = ?",
+                [&turn],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(internal)?;
+        let fallback = matches!(
+            row.1.as_deref(),
+            Some("resume_refused" | "handover_pending")
+        );
+        let choice = if fallback {
+            let fresh = if row.1.as_deref() == Some("handover_pending") {
+                row.0.unwrap_or_else(|| crate::model::new_id("session"))
+            } else {
+                crate::model::new_id("session")
+            };
+            conn.execute("UPDATE workflow_turns SET session_id = ?, reason = 'handover_pending' WHERE id = ?", params![fresh, turn]).map_err(internal)?;
+            SessionChoice {
+                id: fresh,
+                resume: false,
+                handover: true,
+                retire: assigned.clone(),
+                fallback_reason: None,
+            }
+        } else {
+            let prior: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM workflow_turns WHERE run_id = ? AND id != ?)",
+                    params![run_id, turn],
+                    |r| r.get(0),
+                )
+                .map_err(internal)?;
+            let owner: Option<String> = conn.query_row("SELECT planner FROM workflow_turns WHERE run_id = ? AND status = 'done' ORDER BY started_at DESC LIMIT 1", [&run_id], |r| r.get(0)).optional().map_err(internal)?;
+            choose_session(
+                run.pending_planner.is_some() || owner.as_deref().is_some_and(|o| o != planner),
+                run.session_id.as_deref(),
+                planner.starts_with("claude-code"),
+                run.session_id.is_some(),
+                prior,
+                assigned.unwrap_or_else(|| crate::model::new_id("session")),
+            )
+        };
+        // Persist the fresh assignment before admission, so replay cannot change it.
+        conn.execute(
+            "UPDATE workflow_turns SET session_id = ? WHERE id = ?",
+            params![choice.id, turn],
+        )
+        .map_err(internal)?;
+        launch(
+            ctx,
+            tasks,
+            &turn,
+            &choice,
+            &format!("Continue workflow run {} using engine operations.", run.id),
+        )?;
+    }
+    Ok(())
 }

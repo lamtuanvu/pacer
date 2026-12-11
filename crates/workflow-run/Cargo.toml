@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+pacer-runner = { path = "../runner" }
 pacer-config = { path = "../config" }
 pacer-foundation = { path = "../foundation" }
 pacer-hooks = { path = "../hooks" }

@@ -13,11 +13,12 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 /// Names that are removed outright.
-const DENY: [&str; 12] = [
+const DENY: [&str; 13] = [
     "PACER_AUTH_TOKEN",
     "PACER_HOST_SOCKET",
     "PACER_HOST_SOCKET_KEY",
     "PACER_RUN_GRANT",
+    "PACER_ENFORCEMENT_TOKEN",
     "PACER_WORK_GRANT",
     "PACER_ASSISTANT_GRANT",
     "PACER_REPORT_TOKEN",
@@ -189,6 +190,7 @@ mod tests {
             "PACER_AUTH_TOKEN",
             "PACER_HOST_SOCKET",
             "PACER_RUN_GRANT",
+            "PACER_ENFORCEMENT_TOKEN",
             "PACER_REPORT_TOKEN",
             "PACER_RUN_DIR",
             "PACER_TRANSCRIPT_REPORT",

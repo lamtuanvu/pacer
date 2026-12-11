@@ -75,7 +75,7 @@ pub fn verify(db: &Connection, token: &str, now: f64) -> Result<Option<RunGrant>
     }) {
         return Ok(None);
     }
-    db.query_row("SELECT g.conversation_id, g.task_id FROM work_grants g JOIN workflow_runs r ON r.id = g.conversation_id WHERE g.hash = ? AND g.kind = 'run' AND g.revoked = 0 AND g.expires > ? AND r.status NOT IN ('done', 'failed', 'stopped')", params![token_hash(token), now], |r| Ok(RunGrant { run_id: r.get(0)?, turn_id: r.get(1)? })).optional().map_err(internal)
+    db.query_row("SELECT g.conversation_id, g.task_id FROM work_grants g JOIN workflow_runs r ON r.id = g.conversation_id JOIN workflow_turns t ON t.id = g.task_id AND t.run_id = r.id AND t.status IN ('starting', 'running') AND t.deadline > ?2 WHERE g.hash = ?1 AND g.kind = 'run' AND g.revoked = 0 AND g.expires > ?2 AND r.status NOT IN ('done', 'failed', 'stopped')", params![token_hash(token), now], |r| Ok(RunGrant { run_id: r.get(0)?, turn_id: r.get(1)? })).optional().map_err(internal)
 }
 
 pub fn revoke_turn(db: &Connection, turn: &str) -> Result<(), CoreError> {

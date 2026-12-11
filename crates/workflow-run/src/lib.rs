@@ -18,6 +18,7 @@ pub mod ops;
 pub mod params;
 pub mod participant;
 pub mod planner;
+mod planner_prompt;
 pub mod root;
 pub mod service;
 pub mod tick;
