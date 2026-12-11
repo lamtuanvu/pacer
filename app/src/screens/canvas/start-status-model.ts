@@ -20,7 +20,7 @@ export interface Placeholder {
   agent?: string;
 }
 export interface StartStatus {
-  /** "2 agents drawing", "1 agent setting up the design system", "Starting the run". */
+  /** "2 agents drawing", "1 agent setting up the design system", "The design system waits for review", "Starting the run". */
   headline: string;
   executors: string[];
   /** The run's start in Unix seconds (the run row's createdAt), to count the elapsed time from. */
@@ -123,6 +123,13 @@ function readStatus(input: StartStatusInput): StartStatus | null {
     };
   }
   const setup = before.filter(r => !["done", "failed"].includes(r.status)).at(-1);
+  // The design system's agent finished; its changes wait for a review (the person's or the planner's): no agent is at work on it.
+  if (!rows.length && setup && stepAwaitsReview(setup)) {
+    return {
+      headline: "The design system waits for review", executors: [], since: input.createdAt, placeholders, stoppable: true,
+      next: `Next: once its changes are accepted (by you or the planner), ${plural(n, "agent draws the variant", "agents draw a variant each")}.`,
+    };
+  }
   if (!rows.length && setup && !placed(setup)) {
     return {
       headline: "Waiting for an agent to set up the design system", executors: [], since: input.createdAt, placeholders, stoppable: true,

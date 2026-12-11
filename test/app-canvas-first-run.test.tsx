@@ -151,6 +151,15 @@ test("a variant that finished with no board says so plainly, never that its boar
   expect(coming.placeholders.find(p => p.branch === "b")?.state).toBe("arriving");
 });
 
+test("Q6: while the design system's work waits for review, the status line says so: no agent is setting it up any more", () => {
+  const input = (steps: StartStatusInput["steps"]): StartStatusInput => ({ runStatus: "waiting", createdAt: 100, steps, definition: def, executorOf: id => ({ t1: "Codex" })[id], hasBoard: () => false });
+  const waiting = startStatus(input([row("system", "waiting", { taskId: "t1", result: { project: "design/x" } })]))!;
+  expect(waiting.headline).toBe("The design system waits for review");
+  expect(waiting.executors).toEqual([]);
+  expect(waiting.next).toBe("Next: once its changes are accepted (by you or the planner), 2 agents draw a variant each.");
+  expect(waiting.headline).not.toContain("setting up");
+});
+
 test("the status line's reading: setting up, drawing, arriving, and gone once every board is in or the run moved on", () => {
   const input = (steps: StartStatusInput["steps"], over: Partial<StartStatusInput> = {}): StartStatusInput => ({ runStatus: "running", createdAt: 100, steps, definition: def, executorOf: id => ({ t1: "Codex", ta: "Claude Code", tb: "Codex" })[id], hasBoard: () => false, ...over });
   const setup = startStatus(input([row("system", "running", { taskId: "t1" })]))!;
