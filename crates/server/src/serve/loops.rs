@@ -53,6 +53,7 @@ fn register(
         // rebuild belong to the TypeScript worker while the core runs.
         loops.push(Arc::new(StatusLoop(parts.clone())));
         if core_off {
+            loops.push(Arc::new(super::broker_loop::BrokerLoop(parts.clone())));
             loops.push(Arc::new(UsageLoop(parts.clone())));
             loops.push(Arc::new(ObservationsLoop(parts.clone())));
             loops.push(Arc::new(ActivityLoop(parts)));

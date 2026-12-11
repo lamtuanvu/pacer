@@ -7,6 +7,7 @@ pub mod app_pages;
 mod app_pages_tests;
 pub mod attachment_routes;
 pub mod auth;
+mod broker_loop;
 pub mod capture_routes;
 mod certify_loop;
 mod cleanup_loops;

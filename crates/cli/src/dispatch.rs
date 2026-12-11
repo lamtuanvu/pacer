@@ -188,6 +188,24 @@ fn run_core_off(
     exe: &std::path::Path,
     version: &str,
 ) -> i32 {
+    if let [msg, hook, stop, flag, planner] = args
+        && msg == "msg"
+        && hook == "hook"
+        && stop == "stop"
+        && flag == "--planner"
+        && ["claude-code", "codex"].contains(&planner.as_str())
+    {
+        use std::io::Read;
+        let mut input = String::new();
+        let _ = std::io::stdin()
+            .take(1024 * 1024)
+            .read_to_string(&mut input);
+        let output = pacer_server::messaging_hook::stop(planner, &input);
+        if !output.is_empty() {
+            println!("{output}");
+        }
+        return 0;
+    }
     // The installation owner decides first: a desktop-owned install defers `update` and
     // `service install|uninstall`, `--release-ownership` hands it back, `uninstall --all`
     // removes what was recorded.
