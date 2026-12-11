@@ -514,7 +514,7 @@ test("a failed branch gets a slot that says Failed, and a row in the Boards list
 });
 
 test("a variant the person rejected is not chosen, never failed: a neutral slot and row named by its board, and the strip says the person chose a (frame 04)", async () => {
-  const project = { ...projectState({ boards: [boardState("sign-in-a", { title: "Sign in · A" })] }), check_kinds: ["design"], run: { runId: "run_1", step: "critique", status: "running", openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: { a: ["sign-in-a"], b: ["sign-in-b"] }, boardTitles: { "sign-in-a": "Sign in · A", "sign-in-b": "Sign in · B" } } };
+  const project = { ...projectState({ boards: [boardState("sign-in-a", { title: "Sign in · A" })] }), check_kinds: ["design"], run: { runId: "run_1", step: "critique", status: "running", openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: { a: ["sign-in-a"], b: ["sign-in-b"] }, boardTitles: { "sign-in-a": "Sign in", "sign-in-b": "Sign in" } } };
   const steps = [row("system", "done"), row("variants", "done", { branch: "a", taskId: "tsk_a" }), row("variants", "failed", { branch: "b", taskId: "tsk_b", error: "review rejected" }), row("variants", "done"), row("critique", "running")].map(r => ({ ...r, runId: "run_1" }));
   const { root } = await open({ "run.get": () => ({ run: RUN, steps, definition: def, questions: [] }), "run.list": () => [] }, { project });
   await until(() => text(root).includes("You chose variant A") && all(root).some(n => attr(n, "data-not-chosen-branch") === "b"), 3000);

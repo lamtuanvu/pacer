@@ -349,7 +349,11 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   // A branch of this project's run that failed and wrote no board gets a slot after the boards that did arrive. A variant the person did not
   // choose gets a neutral slot named by its board while the run goes on (board CanvasNewDesign frame 04).
   const letterOf = (branch: string) => branch.length === 1 ? branch.toUpperCase() : branch;
-  const titleOf = (branch: string) => { const id = state?.run?.boardsByBranch[branch]?.[0]; return (id && state?.run?.boardTitles?.[id]) || `Variant ${letterOf(branch)}`; };
+  // Variants usually share a board title: the slot names the variant too, "Sign in · B", as frame 04 does.
+  const titleOf = (branch: string) => {
+    const id = state?.run?.boardsByBranch[branch]?.[0], title = id ? state?.run?.boardTitles?.[id] : undefined, suffix = ` · ${letterOf(branch)}`;
+    return title ? (title.endsWith(suffix) ? title : `${title}${suffix}`) : `Variant ${letterOf(branch)}`;
+  };
   const failedBranches: { branch: string; taskId?: string; notChosen?: { title: string; chose: string } }[] = state?.run && runModel ? [
     ...runModel.failedBranches,
     ...runModel.notChosen.map(n => ({ ...n, notChosen: { title: titleOf(n.branch), chose: runModel.chose.map(letterOf).join(", ") } })),
