@@ -795,17 +795,17 @@ impl Ports for StoreCaller<'_> {
 /// `questionStaysOnStep`: no run, and nothing that differs from the worker's own step row.
 fn question_stays_on_step(step: &StepRef, params: &Value) -> bool {
     let differs = |key: &str, own: Value| params.get(key).is_some_and(|v| *v != own);
+    // An unbranched step has no branch at all (TS `undefined`): any `branch` key, `null`
+    // included, differs from it.
+    let branch_ok = if step.branch.is_empty() {
+        params.get("branch").is_none()
+    } else {
+        !differs("branch", Value::from(step.branch.clone()))
+    };
     params.get("runId").is_none()
         && !differs("stepId", Value::from(step.step_id.clone()))
         && !differs("attempt", Value::from(step.attempt))
-        && !differs(
-            "branch",
-            if step.branch.is_empty() {
-                Value::Null
-            } else {
-                Value::from(step.branch.clone())
-            },
-        )
+        && branch_ok
 }
 
 /// The HTTP door's gate for a scoped bearer. It is advisory until S1.14: the door acts on

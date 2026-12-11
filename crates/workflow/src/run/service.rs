@@ -184,6 +184,12 @@ pub fn start_run(
     };
     match delegated {
         Ok(more) => apply(ctx, &mut db, tasks, more),
+        // A busy store or a lock another writer holds: the entry row stays without a task and
+        // the loop's orphan pass delegates it, as `apply` does for later steps.
+        Err(error) if engine::transient(&error) => eprintln!(
+            "workflow: entry of {run_id} left for the next pass: {}",
+            error.message
+        ),
         Err(error) => {
             let reason = format!("start failed: {}", error.message);
             let failed = db::immediate(&mut db, |tx| {

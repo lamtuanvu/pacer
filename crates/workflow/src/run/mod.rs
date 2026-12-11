@@ -18,5 +18,7 @@ pub mod root;
 pub mod service;
 pub mod tick;
 
-pub use deps::{StepDelegation, StepTasks, install_plugin_host, install_step_tasks};
+pub use deps::{
+    StepDelegation, StepTasks, install_plugin_host, install_step_tasks, mark_service_process,
+};
 pub use ops::{RUN_OPS, run_ops_stay_forwarded};

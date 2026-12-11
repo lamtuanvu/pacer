@@ -19,6 +19,8 @@ pub struct TickReport {
     pub delegated: usize,
     pub rescanned: bool,
     pub failed_runs: usize,
+    /// Rows a busy store or lock left for a later pass (start-up reruns until none is left).
+    pub deferred: usize,
 }
 
 const CHANGE_BATCH: i64 = 500;
@@ -26,6 +28,36 @@ const CHANGE_BATCH: i64 = 500;
 const ORPHAN_GRACE_S: f64 = 2.0;
 
 use super::engine::transient;
+use super::model::StepKey;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex};
+
+/// Orphan rows whose delegation hit a busy store or a lock another writer holds: when each may
+/// be tried again. A row held by a hung lock owner costs one lock wait per backoff interval
+/// (2 s doubling to 60 s), not one per pass. Process memory only: a restart tries at once.
+type Backoff = HashMap<(PathBuf, StepKey), (f64, u32)>;
+static ORPHAN_BACKOFF: LazyLock<Mutex<Backoff>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+const BACKOFF_MAX_S: f64 = 60.0;
+
+#[cfg(test)]
+pub(crate) static BUSY_RUNS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(vec![]));
+
+/// A test seam: the start-up passes find run `run_id` busy.
+fn busy_seam(run_id: &str) -> Option<CoreError> {
+    #[cfg(test)]
+    if BUSY_RUNS
+        .lock()
+        .is_ok_and(|runs| runs.iter().any(|r| r == run_id))
+    {
+        return Some(CoreError::new(
+            pacer_foundation::api::Code::Internal,
+            "database is locked",
+        ));
+    }
+    let _ = run_id;
+    None
+}
 
 /// One row's transaction result: applied, left for the next pass (transient), or its run
 /// failed with `engine error: <reason>`. Never stops the pass.
@@ -40,6 +72,7 @@ fn row_outcome(
     match outcome {
         Ok(fx) => apply(ctx, db, tasks, fx),
         Err(error) if transient(&error) => {
+            report.deferred += 1;
             eprintln!(
                 "workflow: run {run_id} left for the next pass: {}",
                 error.message
@@ -213,7 +246,28 @@ fn reconcile_orphans(
         if !live || ctx.now - row.started_at < ORPHAN_GRACE_S {
             continue;
         }
-        match engine::delegate_row(ctx, db, tasks, &row.key) {
+        let slot = (ctx.pacer_home.clone(), row.key.clone());
+        let waiting = ORPHAN_BACKOFF
+            .lock()
+            .ok()
+            .and_then(|b| b.get(&slot).copied());
+        if waiting.is_some_and(|(next, _)| ctx.now < next) {
+            continue;
+        }
+        let outcome = engine::delegate_row(ctx, db, tasks, &row.key);
+        if let Ok(mut backoff) = ORPHAN_BACKOFF.lock() {
+            match &outcome {
+                Err(error) if transient(error) => {
+                    let tries = waiting.map_or(0, |(_, n)| n) + 1;
+                    let delay = 2f64.powi(tries.min(6) as i32).min(BACKOFF_MAX_S);
+                    backoff.insert(slot, (ctx.now + delay, tries));
+                }
+                _ => {
+                    backoff.remove(&slot);
+                }
+            }
+        }
+        match outcome {
             Ok(fx) => {
                 apply(ctx, db, tasks, fx);
                 if db::get_step(db, &row.key)?.is_some_and(|s| s.task_id.is_some()) {
@@ -375,6 +429,7 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
         let shape = match legacy_shape(&db, &run) {
             Ok(shape) => shape,
             Err(error) => {
+                report.deferred += 1;
                 eprintln!("workflow: run {} shape not read: {}", run.id, error.message);
                 continue;
             }
@@ -405,6 +460,10 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
             .map_err(internal)?
     };
     for row in lost {
+        if let Some(busy) = busy_seam(&row.key.run_id) {
+            row_outcome(ctx, &mut db, tasks, &row.key.run_id, Err(busy), &mut report);
+            continue;
+        }
         let outcome = db::immediate(&mut db, |tx| {
             let mut fx = Effects::default();
             let cause = if row.error.as_deref() == Some("no step result") {
@@ -439,6 +498,10 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
         row_outcome(ctx, &mut db, tasks, &row.key.run_id, outcome, &mut report);
     }
     for row in db::unadvanced_done_steps(&db)? {
+        if let Some(busy) = busy_seam(&row.key.run_id) {
+            row_outcome(ctx, &mut db, tasks, &row.key.run_id, Err(busy), &mut report);
+            continue;
+        }
         let outcome = db::immediate(&mut db, |tx| {
             let mut fx = Effects::default();
             let Some(fresh) = db::get_step(tx, &row.key)? else {
@@ -472,6 +535,7 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
     };
     for task_id in settled {
         if let Err(error) = settle_one(ctx, &mut db, tasks, &task_id, &mut report) {
+            report.deferred += 1;
             eprintln!(
                 "workflow: task {task_id} left for the next pass: {}",
                 error.message
@@ -507,5 +571,17 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
     report.delegated += rest.delegated;
     report.rescanned |= rest.rescanned;
     report.failed_runs += rest.failed_runs;
+    // A row left for later is not covered by `tick` (its change is already behind the cursor,
+    // or it is not an orphan): the loop runs the whole reconcile again next second. Every pass
+    // re-reads its row's state, so a rerun redoes nothing.
+    if report.deferred > 0 {
+        return Err(CoreError::new(
+            pacer_foundation::api::Code::Unavailable,
+            format!(
+                "workflow start-up left {} row(s) for its next run",
+                report.deferred
+            ),
+        ));
+    }
     Ok(report)
 }

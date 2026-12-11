@@ -1358,6 +1358,8 @@ pub async fn run_serve(
         cfg.require_gate = true;
         pacer_plugin_registry::Host::serving(cfg)
     });
+    // Run operations here answer HTTP callers: no caller directory to resolve a path against.
+    pacer_workflow::run::mark_service_process();
     if let Some(registry) = &plugin_registry {
         // The run start gate reads live plugin state from the serving registry (S6.W2).
         pacer_workflow::run::install_plugin_host(registry.clone());

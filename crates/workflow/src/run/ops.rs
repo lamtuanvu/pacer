@@ -186,14 +186,33 @@ pub fn absolute_repo(repo: &str, cwd: &std::path::Path) -> String {
         .into_owned()
 }
 
+/// `run.start`'s repository. The stdio door runs in the caller's directory, so a relative
+/// path resolves there ([`absolute_repo`]). The service answers HTTP callers whose directory
+/// it does not know: a relative path (`.`-prefixed, or a directory from the service's own
+/// directory) is refused instead of silently naming a directory the caller did not mean.
+pub fn start_repo(repo: &str, cwd: &std::path::Path, service: bool) -> Result<String, CoreError> {
+    let relative = !std::path::Path::new(repo).is_absolute()
+        && (repo.starts_with('.') || cwd.join(repo).is_dir());
+    if service && relative {
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            format!(
+                "repo '{repo}' is a relative path; give the repository's absolute path (the service does not know the caller's directory)"
+            ),
+        ));
+    }
+    Ok(absolute_repo(repo, cwd))
+}
+
 fn start(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = checked(params::START, &params)?;
         person(ctx)?;
         let cwd = std::env::current_dir().unwrap_or_default();
+        let repo = start_repo(&owned(&p, "repo"), &cwd, deps::is_service_process())?;
         let input = service::StartInput {
             workflow: owned(&p, "workflow"),
-            repo: absolute_repo(&owned(&p, "repo"), &cwd),
+            repo,
             brief: owned(&p, "brief"),
             title: params::text(&p, "title").map(str::to_owned),
             priority: params::text(&p, "priority").map(str::to_owned),
@@ -375,5 +394,30 @@ mod tests {
         assert_eq!(absolute_repo(&own, &cwd.join("elsewhere")), own);
         // Not a directory from here: a project key, kept as given.
         assert_eq!(absolute_repo("acme/widgets", &cwd), "acme/widgets");
+    }
+
+    #[test]
+    fn the_stdio_door_resolves_a_relative_repo_and_the_service_refuses_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(cwd.join("checkout")).unwrap();
+        let own = cwd.join("checkout").to_string_lossy().into_owned();
+        // The stdio door: the caller's directory.
+        assert_eq!(
+            super::start_repo(".", &cwd.join("checkout"), false).unwrap(),
+            own
+        );
+        assert_eq!(super::start_repo("checkout", &cwd, false).unwrap(), own);
+        // The service (HTTP door): no caller directory.
+        for relative in [".", "./checkout", "../x", "checkout"] {
+            let e = super::start_repo(relative, &cwd, true).unwrap_err();
+            assert_eq!(e.code, pacer_foundation::api::Code::InvalidInput);
+            assert!(e.message.contains("is a relative path"), "{}", e.message);
+        }
+        assert_eq!(super::start_repo(&own, &cwd, true).unwrap(), own);
+        assert_eq!(
+            super::start_repo("acme/widgets", &cwd, true).unwrap(),
+            "acme/widgets"
+        );
     }
 }

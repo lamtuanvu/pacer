@@ -513,3 +513,62 @@ fn a_step_worker_reports_on_its_own_step_with_its_attempt_credential() {
         "Operation is not allowed by this work grant"
     );
 }
+
+#[test]
+fn a_step_credential_never_widens_a_run_grant_an_assistant_grant_or_the_orchestrator() {
+    let (fake, own, _) = step_fake();
+    let base = [
+        ("PACER_ROLE", "executor"),
+        ("PACER_TASK_ID", "t-step-a"),
+        ("PACER_WORK_GRANT", own.as_str()),
+    ];
+    let with = |extra: &[(&str, &str)]| {
+        let mut pairs: Vec<(&str, &str)> = base.to_vec();
+        pairs.extend_from_slice(extra);
+        env(&pairs)
+    };
+    // `branch: null` is not the unbranched step's branch.
+    assert_eq!(
+        refused(check(
+            &fake,
+            &with(&[]),
+            "question.ask",
+            json!({"branch": null})
+        )),
+        "A step worker may ask only about its own step"
+    );
+    let run_grant = token("prg_");
+    assert_eq!(
+        refused(check(
+            &fake,
+            &with(&[("PACER_RUN_GRANT", &run_grant)]),
+            "step.result",
+            json!({"result": {}})
+        )),
+        "Expired or revoked run grant"
+    );
+    let assistant = token("pag_");
+    assert_eq!(
+        refused(check(
+            &fake,
+            &with(&[("PACER_ASSISTANT_GRANT", &assistant)]),
+            "step.result",
+            json!({"result": {}})
+        )),
+        "Expired or revoked assistant grant"
+    );
+    let orchestrator = env(&[
+        ("PACER_ROLE", "orchestrator"),
+        ("PACER_TASK_ID", "t-step-a"),
+        ("PACER_WORK_GRANT", own.as_str()),
+    ]);
+    assert_eq!(
+        refused(check(
+            &fake,
+            &orchestrator,
+            "step.result",
+            json!({"result": {}})
+        )),
+        "PACER_ROLE=orchestrator requires a live PACER_RUN_GRANT"
+    );
+}

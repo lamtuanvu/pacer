@@ -936,3 +936,49 @@ fn a_busy_orphan_is_retried_next_pass_and_does_not_hold_back_settlements() {
     assert!(fx.step(&slow, "b").task_id.is_some());
     assert!(fx.step(&other, "b").task_id.is_some());
 }
+
+#[test]
+fn a_busy_row_at_start_up_is_retried_until_it_advances() {
+    let mut fx = Fx::new();
+    fx.add(LINEAR);
+    let busy = run_id(&fx.start("lin").unwrap());
+    let free = run_id(&fx.start("lin").unwrap());
+    let conn = fx.conn();
+    for run in [&busy, &free] {
+        let a = fx.step(run, "a");
+        conn.execute(
+            "UPDATE workflow_steps SET status = 'done', result = '{}', advanced_at = NULL WHERE task_id = ?",
+            [a.task_id.as_ref().unwrap()],
+        )
+        .unwrap();
+    }
+    fx.at(1100.0);
+    tick::BUSY_RUNS.lock().unwrap().push(busy.clone());
+    let first = tick::startup(&fx.ctx, &fx.tasks).unwrap_err();
+    assert!(first.message.contains("left 1 row(s)"), "{}", first.message);
+    // The other run advanced in the same pass; the busy one is untouched, not failed.
+    assert!(fx.step(&free, "b").task_id.is_some());
+    assert_eq!(fx.run(&busy).status, "running");
+    assert!(fx.steps(&busy).iter().all(|s| s.key.step_id == "a"));
+    // The lock clears: the loop's next start-up run advances it and succeeds.
+    tick::BUSY_RUNS.lock().unwrap().retain(|r| *r != busy);
+    fx.at(1101.0);
+    tick::startup(&fx.ctx, &fx.tasks).unwrap();
+    assert!(fx.step(&busy, "b").task_id.is_some());
+    assert_eq!(fx.steps(&free).len(), 2, "nothing ran twice");
+}
+
+#[test]
+fn a_busy_entry_delegation_leaves_the_run_running_for_the_orphan_pass() {
+    let mut fx = Fx::new();
+    fx.add(LINEAR);
+    *fx.tasks.refuse.lock().unwrap() = Some("database is locked".into());
+    let run = fx.start("lin").unwrap();
+    let id = run_id(&run);
+    assert_eq!(run["status"], "running");
+    assert!(fx.step(&id, "a").task_id.is_none());
+    *fx.tasks.refuse.lock().unwrap() = None;
+    fx.at(1010.0);
+    fx.tick();
+    assert!(fx.step(&id, "a").task_id.is_some());
+}

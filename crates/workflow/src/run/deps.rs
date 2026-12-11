@@ -72,3 +72,15 @@ pub(crate) fn plugin_host(ctx: &Ctx) -> Arc<Host> {
     }
     Host::disk_only(HostConfig::from_ctx(ctx, None, false))
 }
+
+static SERVICE_PROCESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Marks this process as the service (`pacer serve`): its run operations answer HTTP callers,
+/// whose working directory it does not know.
+pub fn mark_service_process() {
+    SERVICE_PROCESS.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn is_service_process() -> bool {
+    SERVICE_PROCESS.load(std::sync::atomic::Ordering::SeqCst)
+}
