@@ -623,7 +623,8 @@ test("boards a design run left approved on its own copy are built from that copy
   const { linkRunProject } = await import("../src/canvas/store");
   const { runWorktreePath } = await import("../src/supervisor/worktree");
   const { runView } = await import("../src/canvas/views");
-  const { ctx, id, folder, repo } = await world({ approve: false });
+  const browser = fakeBrowser("ok", shown, { w: 1440, h: 900 });
+  const { ctx, id, folder, repo } = await world({ approve: false, browser: browser.path });
   try {
     // The design run's branch holds the approved design; the person's checkout has an older one.
     const RUN_HTML = "<!doctype html><title>Home</title><h1>Welcome back</h1><p>from the run</p>";
@@ -649,8 +650,27 @@ test("boards a design run left approved on its own copy are built from that copy
     await callOp(ctx, "canvas.check.run", { id, board: "home", view }, HUMAN);
     expect(projectState(ctx, id).boards.find(b => b.view === view && b.id === "home")).toMatchObject({ status: "approved" });
     const statusBefore = gitOut(repo, "status", "--porcelain");
-    const out = await build(ctx, id, {}) as any;
-    const branch = getRun(ctx, out.run.id)!.branch!;
+    const built = await builtStep(ctx, id, repo);
+    expect(buildsOfRun(ctx, built.run)[0]?.sourceView).toBe(view);
+    // The legacy schema kept the latest build and its design-run approval, but not the source view.
+    canvasDatabase(ctx).exec("DROP TABLE canvas_build_boards");
+    resetCanvasSchemaReadyForTests();
+    expect(buildsOfRun(ctx, built.run)[0]?.sourceView).toBe(view);
+    const input = { project: id, board: "home", run: built.run, url: "http://127.0.0.1:5173/" };
+    ctx.env.PACER_CANVAS_BROWSER = fakeBrowser("refused").path;
+    const failed = await callPluginTool(ctx, "pacer-design", "verify", input, { kind: "user" });
+    expect(failed.isError).toBe(true);
+    expect(await callOp(ctx, "canvas.board.get", { id, board: "home", view }, HUMAN)).toMatchObject({ attempt: { url: input.url } });
+    ctx.env.PACER_CANVAS_BROWSER = browser.path;
+    const checked = await callPluginTool(ctx, "pacer-design", "verify", input, { kind: "user" });
+    expect(checked.isError, checked.content[0]?.text).toBe(false);
+    expect(() => assertBuildVerified(ctx, built.run)).not.toThrow();
+    const visible = await callOp(ctx, "canvas.board.get", { id, board: "home", view, pictures: true }, HUMAN);
+    expect(visible).toMatchObject({ compared: { stale: false, result: { hash: sha(RUN_HTML), from: `task:${built.step.id}` },
+      pictures: { board: expect.any(String), built: expect.any(String) } } });
+    expect(visible).not.toHaveProperty("attempt");
+    expect(await callOp(ctx, "canvas.board.get", { id, board: "home" }, HUMAN)).not.toHaveProperty("compared");
+    const branch = getRun(ctx, built.run)!.branch!;
     // The build's branch carries the run's design and the handoff of it.
     expect(gitOut(repo, "show", `${branch}:design/boards/home.html`)).toBe(RUN_HTML);
     expect(JSON.parse(gitOut(repo, "show", `${branch}:design/handoff/home.accept.json`))).toMatchObject({ board: "home", hash: sha(RUN_HTML) });
@@ -663,7 +683,7 @@ test("boards a design run left approved on its own copy are built from that copy
     // A board the run's copy has but nobody approved is still refused.
     expect(await code(build(ctx, id, { boards: ["other"] }))).toMatchObject({ code: "conflict", message: expect.stringContaining("not approved") });
   } finally { await shutdownPlugins(ctx); }
-});
+}, 120_000);
 
 test("a build run is never the project's design run: with its step's worktree a view of the project, the canvas's run is still the design run (or none)", async () => {
   const { insertRun, updateRun } = await import("../src/workflow/store");

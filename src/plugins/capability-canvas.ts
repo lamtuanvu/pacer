@@ -60,9 +60,9 @@ type UrlInput = { board: string; url: string; viewport: { w: number; h: number }
 type ResultInput = { board: string; hash: string; url: string; matched: number; extraElements: number; omitted?: number; mismatches: { key: string; kind: string }[] };
 
 /** What the person sees under Build when a verify fails before a result: the address, the reason code, and the limit when time ran out. */
-function noteFailure(ctx: CallAuthority["ctx"], canvas: Canvas, input: UrlInput, error: CoreError): void {
+function noteFailure(ctx: CallAuthority["ctx"], canvas: Canvas, input: UrlInput, hash: string, error: CoreError): void {
   const unavailable = error.code === "unavailable", timeout = unavailable && error.message === "timeout";
-  const place = resultView(ctx, canvas.project, canvas.view, input.board);
+  const place = resultView(ctx, canvas.project, canvas.view, input.board, canvas.sourceRunId, hash);
   recordAttempt(ctx, canvas.project, place.view, input.board, {
     url: input.url,
     code: unavailable ? error.message : error.code,
@@ -83,7 +83,7 @@ async function urlReport(authority: CallAuthority, ctx: CallAuthority["ctx"], ca
   try { built = await builtReport(ctx, canvas.project, input.board, input, where, { run: true }); }
   catch (error) {
     if (error instanceof CoreError && error.code !== "conflict" && !ctx.operation?.signal?.aborted) {
-      try { noteFailure(ctx, canvas, input, error); await pokeCanvas(ctx, canvas.project); } catch { /* the failure itself is what the caller gets */ }
+      try { noteFailure(ctx, canvas, input, now, error); await pokeCanvas(ctx, canvas.project); } catch { /* the failure itself is what the caller gets */ }
     }
     throw error;
   }
@@ -114,7 +114,7 @@ async function verifyRecord(authority: CallAuthority, ctx: CallAuthority["ctx"],
   if (nowBoard !== seen.boardHash || nowAccept.hash !== seen.acceptHash || nowAccept.for !== nowBoard) throw new CoreError("conflict", "Handoff is out of date; run handoff again");
   if (result.hash !== seen.boardHash) throw new CoreError("not_allowed", "the result's hash is not the board's content that was reported");
   if (!fitsReport(result, seen)) throw new CoreError("not_allowed", "the result does not fit the report and the handoff's points");
-  const place = resultView(ctx, canvas.project, canvas.view, board);
+  const place = resultView(ctx, canvas.project, canvas.view, board, canvas.sourceRunId, seen.boardHash);
   const labels = Object.fromEntries(result.mismatches.flatMap(m => { const label = seen.labels.get(m.key); return label === undefined ? [] : [[m.key, label]]; }));
   const stored = { ...(result as VerifyResult), hash: seen.boardHash, ...(place.from ? { from: place.from } : {}), ...(Object.keys(labels).length ? { labels } : {}) };
   await recordComparison(ctx, canvas.project, place.view, board, stored, seen.pictures, canvas.sourceRunId);

@@ -1187,7 +1187,7 @@ export const canvasOps: Record<string, OpDef> = {
         const busy = liveBuildOf(ctx, p.id, plan);
         if (busy) throw new CoreError("conflict", `board ${busy.board} is already being built: its build run ${busy.runId} has not ended`, "Follow that run; build again once it has ended.", { board: busy.board, run_id: busy.runId });
         // The canvas shows each board's build run, also after a reload, so Build this is not offered twice for one content.
-        const onInsert = (run: RunRow) => { for (const board of plan.boards) recordBuild(ctx, p.id, board, run.id, plan.hashes[board]!); };
+        const onInsert = (run: RunRow) => { for (const board of plan.boards) recordBuild(ctx, p.id, board, run.id, plan.hashes[board]!, plan.sourceView); };
         const { deps: engine, spawn } = engineDeps(deps);
         const seed = { message: `design: hand off ${plan.boards.join(", ")} for the build run`, files: plan.files, base: plan.base, tree: plan.design };
         const run = await startRun(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, title: plan.title, origin: "human", seed, onInsert }, spawn, engine);

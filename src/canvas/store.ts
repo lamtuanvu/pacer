@@ -80,7 +80,7 @@ export function canvasDatabase(ctx: Ctx): Database {
       -- Durable membership and host-owned verification of each board for each build.
       CREATE TABLE IF NOT EXISTS canvas_build_boards(
         run_id TEXT NOT NULL, project_id TEXT NOT NULL, board TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL,
-        mismatches INTEGER NULL, PRIMARY KEY(run_id, project_id, board));
+        mismatches INTEGER NULL, source_view TEXT, PRIMARY KEY(run_id, project_id, board));
       CREATE INDEX IF NOT EXISTS canvas_build_boards_project ON canvas_build_boards(project_id, board, hash);
       CREATE TABLE IF NOT EXISTS canvas_view_index(
         project_id TEXT NOT NULL, view TEXT NOT NULL, files TEXT NOT NULL, PRIMARY KEY(project_id, view));
@@ -131,8 +131,20 @@ export function canvasDatabase(ctx: Ctx): Database {
         project_id TEXT NOT NULL, view TEXT NOT NULL, board TEXT NOT NULL, key TEXT NOT NULL, signature TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL,
         PRIMARY KEY(project_id, view, board));
     `);
+    const buildColumns = db.query<{ name: string }, []>("PRAGMA table_info(canvas_build_boards)").all();
+    const addSourceView = !buildColumns.some(c => c.name === "source_view");
+    if (addSourceView) db.exec("ALTER TABLE canvas_build_boards ADD COLUMN source_view TEXT");
     if (backfillBuilds) db.exec(`INSERT INTO canvas_build_boards(run_id, project_id, board, hash, at)
       SELECT run_id, project_id, board, hash, at FROM canvas_builds`);
+    // Earlier builds did not record their source view. Recover an unambiguous run approval
+    // that existed at handoff only when the base board had no matching approval.
+    if (backfillBuilds || addSourceView) db.exec(`
+      UPDATE canvas_build_boards AS b SET source_view = (
+        SELECT min(a.view) FROM canvas_run_approvals a
+        WHERE a.project_id = b.project_id AND a.board = b.board AND a.hash = b.hash AND a.at <= b.at
+        HAVING count(*) = 1)
+      WHERE NOT EXISTS (SELECT 1 FROM canvas_approvals a
+        WHERE a.project_id = b.project_id AND a.board = b.board AND a.hash = b.hash AND a.at <= b.at)`);
     const columns = db.query<{ name: string }, []>("PRAGMA table_info(canvas_projects)").all().map(c => c.name);
     if (!columns.includes("index_hash")) db.exec("ALTER TABLE canvas_projects ADD COLUMN index_hash TEXT NULL");
     if (!columns.includes("common_dir")) db.exec("ALTER TABLE canvas_projects ADD COLUMN common_dir TEXT NULL");
@@ -306,12 +318,12 @@ export function listApprovals(ctx: Ctx, projectId: string): Map<string, string> 
 
 /** The latest build run started for a board (base view), and the content it was started for. */
 export interface BuildRow { board: string; runId: string; hash: string; at: number }
-export function recordBuild(ctx: Ctx, projectId: string, board: string, runId: string, hash: string): void {
+export function recordBuild(ctx: Ctx, projectId: string, board: string, runId: string, hash: string, sourceView = "base"): void {
   const db = canvasDatabase(ctx);
   const at = Date.now();
   db.transaction(() => {
-    db.query("INSERT INTO canvas_build_boards(run_id, project_id, board, hash, at) VALUES(?,?,?,?,?)")
-      .run(runId, projectId, board, hash, at);
+    db.query("INSERT INTO canvas_build_boards(run_id, project_id, board, hash, at, source_view) VALUES(?,?,?,?,?,?)")
+      .run(runId, projectId, board, hash, at, sourceView);
     db.query(
       `INSERT INTO canvas_builds(project_id, board, run_id, hash, at) VALUES(?,?,?,?,?)
        ON CONFLICT(project_id, board) DO UPDATE SET run_id = excluded.run_id, hash = excluded.hash, at = excluded.at`,
@@ -324,12 +336,12 @@ export function isBuildRun(ctx: Ctx, runId: string): boolean {
 }
 
 /** Each handed-off board of the nearest canvas build in the run's ancestry. */
-export function buildsOfRun(ctx: Ctx, runId: string): (BuildRow & { projectId: string; mismatches: number | null })[] {
+export function buildsOfRun(ctx: Ctx, runId: string): (BuildRow & { projectId: string; sourceView: string | null; mismatches: number | null })[] {
   const db = canvasDatabase(ctx);
   const seen = new Set<string>();
   for (let id: string | undefined = runId; id && !seen.has(id); id = getRun(ctx, id)?.parentRunId) {
-    const rows = db.query<BuildRow & { projectId: string; mismatches: number | null }, [string]>(
-      "SELECT project_id AS projectId, board, run_id AS runId, hash, at, mismatches FROM canvas_build_boards WHERE run_id = ? ORDER BY project_id, board").all(id);
+    const rows = db.query<BuildRow & { projectId: string; sourceView: string | null; mismatches: number | null }, [string]>(
+      "SELECT project_id AS projectId, board, run_id AS runId, hash, at, source_view AS sourceView, mismatches FROM canvas_build_boards WHERE run_id = ? ORDER BY project_id, board").all(id);
     if (rows.length) return rows;
     seen.add(id);
   }

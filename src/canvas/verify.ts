@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { CoreError } from "../core/errors";
 import type { Ctx } from "../types";
+import { buildsOfRun } from "./store";
 import { recordVerify } from "./findings";
 import type { LayoutReport } from "./report";
 import { readBoardFile } from "./files";
@@ -100,12 +101,19 @@ export async function recordComparison(ctx: Ctx, projectId: string, view: string
 }
 
 /**
- * Where the result of a verify made in `view` belongs. A board the caller's view changed (it shows as that view's own board) is the
+ * A build comparison belongs to the approved board the build handed off, including a design run's own copy.
+ * Other comparisons follow the caller's view. A board the caller's view changed (it shows as that view's own board) is the
  * view's work and keeps its result. A board the view left as base has it shows only as the base board: the agent compared its built
  * screen with that board, so the result is the base board's, noted with the view it came from. Recording it under the view would
  * leave it on a board nobody sees, and the check schedule would sweep it as a gone board.
  */
-export function resultView(ctx: Ctx, projectId: string, view: string, boardId: string): { view: string; from?: string } {
+export function resultView(ctx: Ctx, projectId: string, view: string, boardId: string, sourceRunId: string | undefined, hash: string): { view: string; from?: string } {
+  if (sourceRunId) {
+    const build = buildsOfRun(ctx, sourceRunId).find(b => b.projectId === projectId && b.board === boardId && b.hash === hash);
+    if (build?.sourceView && projectState(ctx, projectId).boards.some(b => b.id === boardId && b.view === build.sourceView)) {
+      return { view: build.sourceView, ...(view !== BASE_VIEW && view !== build.sourceView ? { from: view } : {}) };
+    }
+  }
   if (view === BASE_VIEW) return { view };
   const own = projectState(ctx, projectId).boards.some(b => b.view === view && b.id === boardId);
   return own ? { view } : { view: BASE_VIEW, from: view };
