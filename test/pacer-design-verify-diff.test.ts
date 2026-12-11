@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { acceptFile } from "../plugins/pacer-design/handoff/accept";
 import { selectPoints } from "../plugins/pacer-design/handoff/select";
-import { capMismatches, diffPoints } from "../plugins/pacer-design/verify/diff";
+import { capMismatches, diffPoints, extraElementNames } from "../plugins/pacer-design/verify/diff";
 import { matchPoints } from "../plugins/pacer-design/verify/match";
 import { el, report, tokens } from "./fixtures/design/check-helpers";
 
@@ -168,4 +168,21 @@ test("every point has a readable label: role or tag and its text (or accessible 
   const long = selectPoints(report([el({ selector: "#p", tag: "p", text: "x".repeat(200) })]), tokens)[0]!;
   expect(long.label!.length).toBeLessThanOrEqual(60);
   expect(e2eAccept.points.find(p => p.tag === "button")!.role).toBe("button");
+});
+
+test("the built screen's extra elements are named, not only counted: role or tag, name or text, selector", () => {
+  const extra = [
+    el({ selector: "#help", tag: "a", text: "Need   help?", role: "link", name: "Need help?" }),
+    el({ selector: "footer > p", tag: "p", text: "© 2026" }),
+    el({ selector: "#spacer", tag: "div", text: "" }),
+  ];
+  const r = diffPoints(accept, built({}, extra));
+  expect(r.extraElements).toBe(3);
+  const named = extraElementNames(accept, built({}, extra));
+  expect(named).toEqual({ names: ['link "Need help?" (#help)', 'p "© 2026" (footer > p)', "div (#spacer)"], more: 0 });
+  expect(extraElementNames(accept, built()).names).toEqual([]);
+  // A long list names the first ones and says how many more.
+  const many = Array.from({ length: 25 }, (_, i) => el({ selector: `#x${i}`, tag: "span", text: `x${i}` }));
+  expect(extraElementNames(accept, built({}, many), 20)).toMatchObject({ more: 5 });
+  expect(extraElementNames(accept, built({}, many), 20).names).toHaveLength(20);
 });

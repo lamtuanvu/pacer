@@ -17,7 +17,7 @@ import { createSeededBranch, runBranchName, SEED_NOTE_MAX_AGE_MS } from "../src/
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import { reportKey, reportPath } from "../src/canvas/report";
-import { recordApproval } from "../src/canvas/store";
+import { listViews, recordApproval } from "../src/canvas/store";
 import { el, report } from "./fixtures/design/check-helpers";
 import { realRun, tmpDir } from "./helpers";
 import { fakeCtx } from "./install-plugin-fixtures";
@@ -343,8 +343,17 @@ test("approve, build: the step's real worktree holds the handoff, and verify the
     const wt = await createTaskWorktree(ctx, info, step.id, base.sha);
     if ("error" in wt) throw Error(wt.error);
     updateTask(ctx, step.id, t => { t.state = "running"; t.worktree = realpathSync(wt.path); });
-    // The service's scan finds the step's worktree as the task's view of the project.
-    expect(projectState(ctx, id).views.map(v => v.view)).toContain(`task:${step.id}`);
+    // The service's scan finds the step's worktree as the task's view of the project, for its agent and verify; the canvas never shows it:
+    // not in the person's read of the project, and not in the events the canvas gets.
+    const state = projectState(ctx, id);
+    expect(state.views.map(v => v.view)).toContain(`task:${step.id}`);
+    expect(state.hiddenViews).toEqual([`task:${step.id}`]);
+    const shown = await callOp(ctx, "canvas.project.get", { id }, HUMAN) as { views: { view: string }[]; boards: { view: string }[]; hiddenViews?: unknown };
+    expect(shown.views.map(v => v.view)).not.toContain(`task:${step.id}`);
+    expect(shown.boards.filter(b => b.view === `task:${step.id}`)).toEqual([]);
+    expect(shown.hiddenViews).toBeUndefined();
+    const { scanEvents, scanProject } = await import("../src/canvas/scan");
+    expect(JSON.stringify(scanEvents(scanProject(ctx, id)))).not.toContain(`task:${step.id}`);
     for (const file of out.handoff as string[]) expect(existsSync(join(wt.workdir, file)), file).toBe(true);
     registerWork(ctx, step.id, { allowDelegation: true });
     const caller = { kind: "executor" as const, taskId: step.id, workdir: realpathSync(wt.workdir) };
@@ -500,3 +509,115 @@ test("C6/M2: a note whose branch cannot be removed is kept for the next start; a
   } finally { await shutdownPlugins(ctx); }
 });
 
+
+test("boards a design run left approved on its own copy are built from that copy: the build branch carries the run's design, the person's checkout is not read or changed", async () => {
+  const { insertRun, updateRun } = await import("../src/workflow/store");
+  const { linkRunProject } = await import("../src/canvas/store");
+  const { runWorktreePath } = await import("../src/supervisor/worktree");
+  const { runView } = await import("../src/canvas/views");
+  const { ctx, id, folder, repo } = await world({ approve: false });
+  try {
+    // The design run's branch holds the approved design; the person's checkout has an older one.
+    const RUN_HTML = "<!doctype html><title>Home</title><h1>Welcome back</h1><p>from the run</p>";
+    const run = insertRun(ctx, { workflow: "pacer-design/design", version: 1, repo, brief: "B", title: "Design" });
+    git(repo, "branch", `pacer/run-${run.id}`);
+    const wt = runWorktreePath(ctx, repo, run.id);
+    mkdirSync(dirname(wt), { recursive: true });
+    git(repo, "worktree", "add", "-q", wt, `pacer/run-${run.id}`);
+    writeFileSync(join(wt, "design", "boards", "home.html"), RUN_HTML);
+    git(wt, "commit", "-qam", "approved design");
+    linkRunProject(ctx, id, run.id);
+    updateRun(ctx, run.id, getRun(ctx, run.id)!.rev, { status: "done" });
+    const view = runView(run.id);
+    // The person approved it at the run's review: the service's record, and the run copy's reports and check.
+    const { recordRunApproval, listApprovals } = await import("../src/canvas/store");
+    recordRunApproval(ctx, id, view, "home", sha(RUN_HTML));
+    for (const theme of ["light", "dark"]) {
+      const now = reportKey(ctx, id, "home", view);
+      const path = reportPath(ctx, id, "home", now.key, { w: 1440, h: 900 }, theme);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, JSON.stringify(report(shown, { board: "home", hash: now.board.hash, theme } as any)));
+    }
+    await callOp(ctx, "canvas.check.run", { id, board: "home", view }, HUMAN);
+    expect(projectState(ctx, id).boards.find(b => b.view === view && b.id === "home")).toMatchObject({ status: "approved" });
+    const statusBefore = gitOut(repo, "status", "--porcelain");
+    const out = await build(ctx, id, {}) as any;
+    const branch = getRun(ctx, out.run.id)!.branch!;
+    // The build's branch carries the run's design and the handoff of it.
+    expect(gitOut(repo, "show", `${branch}:design/boards/home.html`)).toBe(RUN_HTML);
+    expect(JSON.parse(gitOut(repo, "show", `${branch}:design/handoff/home.accept.json`))).toMatchObject({ board: "home", hash: sha(RUN_HTML) });
+    // The person's checkout, branch and index are as they were.
+    expect(readFileSync(join(folder, "boards", "home.html"), "utf8")).toBe(HTML);
+    expect(gitOut(repo, "status", "--porcelain")).toBe(statusBefore);
+    expect(gitOut(repo, "rev-list", "--count", "main")).toBe("1");
+    // The run's approval never became the base view's.
+    expect(listApprovals(ctx, id).has("home")).toBe(false);
+    // A board the run's copy has but nobody approved is still refused.
+    expect(await code(build(ctx, id, { boards: ["other"] }))).toMatchObject({ code: "conflict", message: expect.stringContaining("not approved") });
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("a build run is never the project's design run: with its step's worktree a view of the project, the canvas's run is still the design run (or none)", async () => {
+  const { insertRun, updateRun } = await import("../src/workflow/store");
+  const { linkRunProject } = await import("../src/canvas/store");
+  const { runOfProject } = await import("../src/canvas/run-link");
+  const { ctx, id, repo } = await world();
+  try {
+    // A build's step at work: its worktree holds the project folder, so it is a view of the project and its task touches it.
+    const { run: buildRun, step } = await builtStep(ctx, id, repo);
+    projectState(ctx, id);
+    expect(listViews(ctx, id).map(v => v.view)).toContain(`task:${step.id}`);
+    expect(getRun(ctx, buildRun)!.status).not.toBe("done");
+    // Without a design run, the project has none: never the build.
+    expect(runOfProject(ctx, id)).toBeNull();
+    expect((await callOp(ctx, "canvas.project.get", { id }, HUMAN) as any).run).toBeNull();
+    // The project's design run, ended done: it is the project's run, not the live build.
+    const design = insertRun(ctx, { workflow: "pacer-design/design", version: 1, repo, brief: "B", title: "Design" });
+    linkRunProject(ctx, id, design.id);
+    updateRun(ctx, design.id, getRun(ctx, design.id)!.rev, { status: "done" });
+    expect(runOfProject(ctx, id)?.runId).toBe(design.id);
+    expect((await callOp(ctx, "canvas.project.get", { id }, HUMAN) as any).run).toMatchObject({ runId: design.id, status: "done" });
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("a build step's verify gets the board's picture beside the built screen: its copy of the board is base's, so the picture is base's board at that size", async () => {
+  const fake = fakeBrowser("ok", shown, { w: 1440, h: 900 });
+  const { ctx, id, repo } = await world({ browser: fake.path });
+  try {
+    const { step, workdir } = await builtStep(ctx, id, repo);
+    registerWork(ctx, step.id, { allowDelegation: true });
+    const caller = { kind: "executor" as const, taskId: step.id, workdir };
+    const done = await callPluginTool(ctx, "pacer-design", "verify", { project: id, board: "home", url: "http://127.0.0.1:5173/" }, caller);
+    expect(done.isError, done.content[0]!.text).toBe(false);
+    const out = JSON.parse(done.content.map(c => c.text).join("\n")) as { screenshots: { built: string | null; board: string | null }; notes: string[]; extras: string[] };
+    // The built screen's elements beyond the points are named, not only counted.
+    expect(Array.isArray(out.extras)).toBe(true);
+    expect(out.notes.filter(n => /no picture of the board/.test(n))).toEqual([]);
+    expect(out.screenshots.board).not.toBeNull();
+    expect(existsSync(out.screenshots.board!)).toBe(true);
+    expect(out.screenshots.built).not.toBeNull();
+    // The canvas's compare shows both: the result the step recorded on the board keeps both pictures.
+    const got = await callOp(ctx, "canvas.board.get", { id, board: "home" }, HUMAN) as { compared?: { shots: { built: string | null; board: string | null } | null } };
+    expect(got.compared?.shots?.built).toBeTruthy();
+    expect(got.compared?.shots?.board).toBeTruthy();
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("S3: a build step's board the canvas saw before the build was recorded is removed from it once the build is known", async () => {
+  const { canvasDatabase, listBuilds, recordBuild } = await import("../src/canvas/store");
+  const { scanEvents, scanProject } = await import("../src/canvas/scan");
+  const { ctx, id, repo } = await world();
+  try {
+    const { run, step, workdir } = await builtStep(ctx, id, repo);
+    writeFileSync(join(workdir, "design", "boards", "home.html"), HTML + "<p>built</p>");
+    const builds = listBuilds(ctx, id);
+    // The window between the run's first step and the build's record: the step's view is an ordinary view.
+    canvasDatabase(ctx).query("DELETE FROM canvas_builds WHERE project_id = ?").run(id);
+    const before = scanEvents(scanProject(ctx, id));
+    const key = `${id}/task:${step.id}/home`;
+    expect(before.some(e => e.type === "entity" && e.data.id === key && !("removed" in e.data))).toBe(true);
+    for (const b of builds) recordBuild(ctx, id, b.board, run, b.hash);
+    const after = scanEvents(scanProject(ctx, id));
+    expect(after.some(e => e.type === "entity" && e.data.id === key && (e.data as { removed?: boolean }).removed === true)).toBe(true);
+  } finally { await shutdownPlugins(ctx); }
+});

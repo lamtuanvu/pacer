@@ -376,7 +376,7 @@ export const workflowOps: Record<string, OpDef> = {
           runId: p.id, stepId: p.step, answer: p.answer, note: noteArg, expectRev: p.expect_rev,
         }, engine, spawn);
       }
-      return answerHumanStep(ctx, p.id, p.step, p.answer, p.expect_rev, engine, spawn, noteArg);
+      return answerHumanStep(ctx, p.id, p.step, p.answer, p.expect_rev, engine, spawn, noteArg, { inService: deps.inService === true });
     },
   }),
   "run.stop": op({
@@ -1013,6 +1013,7 @@ export const workflowOps: Record<string, OpDef> = {
       }, {
         spawnRunner: spawn,
         ...(deps.delegate ? { engineDeps: engine } : {}),
+        inService: deps.inService === true,
       });
     },
   }),

@@ -3,8 +3,8 @@
 // run go through one integration worktree under the task worktrees directory,
 // serialized by withMergeLock. Spec: "Run branch beyond the happy path".
 import { variantAcceptRefusal } from "../canvas/run-link";
-import { createHash, randomBytes } from "node:crypto";
-import { basename, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { writeJsonAtomic } from "../fsutil";
 import { appendActivity } from "../activity/log";
@@ -13,7 +13,7 @@ import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
 import { withLock } from "../core/lock";
 import { gitInfo, realpathSafe } from "../core/git";
-import { removeTaskWorktree, resolveWorktreeBase, taskWorktreesDir, worktreeDirty } from "../supervisor/worktree";
+import { removeTaskWorktree, resolveWorktreeBase, runWorktreePath, worktreeDirty } from "../supervisor/worktree";
 import { createTask, readTask, updateTask } from "../tasks/store";
 import type { TaskRecord } from "../tasks/types";
 import { isCodeStep } from "./schema";
@@ -243,11 +243,7 @@ export async function dropOrphanSeededBranches(ctx: Ctx, stored: (runId: string)
   }
 }
 
-function integrationPath(ctx: Ctx, top: string, runId: string): string {
-  const real = realpathSafe(top);
-  const tag = `${basename(real).replace(/[^A-Za-z0-9._-]/g, "_")}-${createHash("sha1").update(real).digest("hex").slice(0, 8)}`;
-  return join(taskWorktreesDir(ctx), tag, `run-${runId}`);
-}
+const integrationPath = (ctx: Ctx, top: string, runId: string): string => runWorktreePath(ctx, top, runId);
 
 async function integrationWorktreeUnlocked(ctx: Ctx, run: RunRow): Promise<string> {
   const ensured = await ensureRunBranchUnlocked(ctx, run);

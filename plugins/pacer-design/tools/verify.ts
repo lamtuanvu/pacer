@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { PluginError, type HostClient } from "@pacer/plugin";
 import { readReport } from "../checks";
 import { parseAccept, staleBy } from "../handoff/accept";
-import { capMismatches, describeMismatches, diffPoints, type VerifyResult } from "../verify/diff";
+import { capMismatches, describeMismatches, diffPoints, extraElementNames, type VerifyResult } from "../verify/diff";
 import { folder, projectAccess, ToolError } from "./access";
 import { readIndex } from "./check";
 
@@ -11,7 +11,9 @@ const BOARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MISMATCHES_MAX = 500;
 const URL_MAX = 2048;
 
-export interface VerifyOutput { result: VerifyResult; differences: string[]; screenshots: { built: string | null; board: string | null }; notes: string[] }
+export interface VerifyOutput { result: VerifyResult; differences: string[];
+  /** The built screen's elements no acceptance point matched (result.extraElements counts them), by name; not differences, only what else is there. */
+  extras: string[]; screenshots: { built: string | null; board: string | null }; notes: string[] }
 
 /**
  * No handoff in the folder verify reads. After `pacer canvas build` this is expected in the person's checkout: the build commits its
@@ -71,5 +73,7 @@ export async function verify(input: { project?: unknown; board?: unknown; url?: 
   try { await host.call("capability.canvas.verifyRecord", { board, result }); }
   catch (error) { throw hostFailure(error); }
   if (made.boardScreenshot === null) notes.push(`no picture of the board was made: ${made.boardScreenshotWhy ?? "the host's browser could not show it"}`);
-  return { result, differences: describeMismatches(accept, result.mismatches), screenshots: { built: made.screenshot, board: made.boardScreenshot }, notes };
+  const extras = extraElementNames(accept, built);
+  if (extras.more) notes.push(`${result.extraElements} elements of the built screen match no acceptance point; ${extras.names.length} are named in extras`);
+  return { result, differences: describeMismatches(accept, result.mismatches), extras: extras.names, screenshots: { built: made.screenshot, board: made.boardScreenshot }, notes };
 }

@@ -139,6 +139,18 @@ test("Start opens the run's project at once: a placeholder per variant, and a st
   await until(() => text(must(all(root).find(n => attr(n, "data-start-status") === "run_1"), "line")).includes("1 agent drawing"), 3000);
 });
 
+test("a variant that finished with no board says so plainly, never that its board is on its way", () => {
+  const input = (steps: StartStatusInput["steps"]): StartStatusInput => ({ runStatus: "waiting", createdAt: 100, steps, definition: def, executorOf: () => "Claude Code", hasBoard: id => id === "ta" });
+  // Variant A's board is in; variant B's agent reported `boards: []` and waits for the person's verdict.
+  const m = startStatus(input([row("system", "done"), row("variants", "waiting", { branch: "a", taskId: "ta", result: { boards: ["x-a"] } }), row("variants", "waiting", { branch: "b", taskId: "tb", result: { boards: [] } })]))!;
+  expect(m.placeholders.map(p => [p.branch, p.state, p.caption])).toEqual([["b", "waiting", "Variant B finished without a board. Open the run to send it back or reject it."]]);
+  expect(m.next).toBe("Variant B finished without a board. Open the run to send it back or reject it.");
+  expect(m.placeholders.some(p => /on its way/.test(p.caption))).toBe(false);
+  // A variant that reported boards still arrives.
+  const coming = startStatus(input([row("system", "done"), row("variants", "done", { branch: "b", taskId: "tb", result: { boards: ["x-b"] } })]))!;
+  expect(coming.placeholders.find(p => p.branch === "b")?.state).toBe("arriving");
+});
+
 test("the status line's reading: setting up, drawing, arriving, and gone once every board is in or the run moved on", () => {
   const input = (steps: StartStatusInput["steps"], over: Partial<StartStatusInput> = {}): StartStatusInput => ({ runStatus: "running", createdAt: 100, steps, definition: def, executorOf: id => ({ t1: "Codex", ta: "Claude Code", tb: "Codex" })[id], hasBoard: () => false, ...over });
   const setup = startStatus(input([row("system", "running", { taskId: "t1" })]))!;

@@ -94,7 +94,7 @@ function ThreadRow(props: ThreadProps & { thread: Numbered }) {
 
 export function ThreadPanel(props: ThreadProps) {
   const { comments: c, selected } = props;
-  const status = agentStatus(c.attachments, selected?.view ?? "base", c.now, c.authorOf);
+  const status = agentStatus(c.attachments, selected?.view ?? "base", c.now, c.authorOf, c.stepOver);
   const held = c.openId && c.heldGroup ? { id: c.openId, group: c.heldGroup } : undefined;
   const shown = c.threads.filter(t => matches(t, c.filter) || t.id === c.openId);
   const groups = groupThreads(shown, held).filter(x => x.id !== "resolved" || c.filter !== "open" || x.threads.some(t => t.id === c.openId));

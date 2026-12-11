@@ -148,9 +148,7 @@ export function resumedForFollowUp(ctx: Ctx, row: StepRow): boolean {
   return !!task && !TERMINAL_STATES.includes(task.state);
 }
 
-/** Error prefix of a step the review gate failed: a verdict, or its task ending
- *  badly while it waited for one. */
-export const REVIEW_REJECTED = "review rejected";
+export { REVIEW_REJECTED } from "./fanout";
 
 /** A fan-out branch the review gate failed. It holds its join until the branch is
  *  retried or skipped, instead of failing the fan-out outright. */

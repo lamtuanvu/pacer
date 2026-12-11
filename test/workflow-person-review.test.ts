@@ -22,6 +22,8 @@ import { addDefinition, getRun, stepsOfRun, workflowDatabase } from "../src/work
 import { deriveWorkflowAttention } from "../src/workflow/attention";
 import { advanceRuns } from "../src/workflow/tick";
 import { insertTurn, openWakeups } from "../src/workflow/wakeups";
+import { runWaitsOn } from "../src/view-model/run-gate";
+import { waitsOnLabel } from "../src/view-model/runs";
 import { fakeCtx, gitRepo, realRun, tmpDir } from "./helpers";
 
 const SOURCE = `id: t/person-review
@@ -111,6 +113,19 @@ test("a review: person step parks for the person: no review_due wake-up reaches 
   expect([w.stepOf("a").status, w.stepOf("b").status]).toEqual(["waiting", "waiting"]);
   expect(openWakeups(w.ctx, w.run.id).filter(x => x.cause === "review_due")).toEqual([]);
   expect(getRun(w.ctx, w.run.id)!.status).toBe("waiting");
+});
+
+test("a run whose review: person step waits for its verdict waits on you, not on you or the planner", async () => {
+  const w = await parked();
+  await w.finish(w.a);
+  const items = deriveWorkflowAttention(w.ctx).filter(i => i.run?.id === w.run.id && i.gate?.kind === "step_review");
+  expect(items).toHaveLength(2);
+  expect(items.every(i => i.gate?.reviewer === "person")).toBe(true);
+  const waits = runWaitsOn({ id: w.run.id, status: "waiting" }, items);
+  expect(waits).toBe("you");
+  expect(waitsOnLabel(waits)).toBe("You");
+  // A step the planner may review too still reads as a review.
+  expect(runWaitsOn({ id: w.run.id, status: "waiting" }, items.map(i => ({ ...i, gate: { kind: "step_review" as const } })))).toBe("review");
 });
 
 test("the orchestrator's run grant cannot accept, reject, send back or skip a variant", async () => {

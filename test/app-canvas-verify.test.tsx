@@ -133,6 +133,22 @@ test("an approved board offers Build this to a person, and it calls canvas.kind.
   expect(attr(must(all(root).find(n => n.tagName === "a" && text(n) === "Open run"), "run link"), "href")).toContain("run_abcdefghij");
 });
 
+test("a design run's approved board, on the run's copy after the run, offers Build this; any other incoming board does not", async () => {
+  const runBoard = approved({ view: "checkout:run-run_abcdefghij", incoming: true, author: "claude-code" });
+  const { root, calls } = await open({ ...projectState({ boards: [runBoard] }), check_kinds: ["design"] });
+  // The run's copy is the chosen design, not a change coming in: no Incoming pill on its board (frame 05).
+  expect(all(boardEl(root, "checkout:run-run_abcdefghij/sign-in-a")).some(n => /cv-incoming/.test(attr(n, "class") ?? ""))).toBe(false);
+  await build(root);
+  expect(text(root)).toContain("This board is approved. A person can build it.");
+  await fire(button(root, /^Build this$/), "click");
+  expect(calls.filter(c => c.op === "canvas.kind.build").map(c => c.params)).toEqual([{ id: PROJECT_ID, boards: ["sign-in-a"] }]);
+  await unmount(dom!); dom!.restore(); dom = null;
+  const task = await open({ ...projectState({ boards: [approved({ view: "task:tsk_1", incoming: true })] }), check_kinds: ["design"] });
+  await build(task.root);
+  expect(hasButton(task.root, /Build this/)).toBe(false);
+  expect(text(task.root)).toContain("An incoming board is built once it reaches the base view.");
+});
+
 test("a draft board, or a service that cannot build, offers no Build this", async () => {
   const draft = await open(project(approved({ status: "draft" })));
   await build(draft.root);
@@ -527,4 +543,18 @@ test("desktop: Build stays a panel tab, no sheet", async () => {
   const { root } = await open(compared(), { compared: COMPARED() });
   await build(root);
   expect(sheet(root)).toBeUndefined();
+});
+
+test("when only four tabs fit, Build stays beside Boards, Findings and Comments; System and Revisions wait in +N (board CanvasNewDesign frame 05)", async () => {
+  const { renderToString } = await import("preact-render-to-string");
+  const { PanelTabs } = await import("../app/src/ds/PanelTabs");
+  const { canvasPanelTabs } = await import("../app/src/screens/canvas/SidePanel");
+  const tabs = canvasPanelTabs({ boards: 1, design: true, build: true, comments: 0, findings: 0 });
+  // The strip's order is unchanged.
+  expect(tabs.map(t => t.id)).toEqual(["boards", "findings", "system", "build", "revisions", "comments"]);
+  const html = renderToString(<PanelTabs id="cv-panel" label="Canvas panel" compact value="boards" onChange={() => {}} tabs={tabs} maxVisible={4} />);
+  const strip = html.slice(0, html.indexOf("more tabs"));
+  for (const label of ["Boards", "Findings", "Build", "Comments"]) expect(strip).toContain(`>${label}<`);
+  for (const label of ["System", "Revisions"]) expect(strip).not.toContain(`>${label}<`);
+  expect(html).toContain("+2 more tabs");
 });

@@ -7,6 +7,8 @@ import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
 import { gitInfo } from "../core/git";
 import { removeTaskWorktree } from "../supervisor/worktree";
+import { canvasInUse, listRunApprovals, projectsOfRun, runHasProject, runsOfProject } from "../canvas/store";
+import { runView } from "../canvas/views";
 import {
   clearRunBranch, clearRunConflict, getRun, runsSharingBranch, stepsOfRun, type RunRow,
 } from "./store";
@@ -77,15 +79,42 @@ export async function deleteMergedTaskBranches(ctx: Ctx, run: RunRow): Promise<s
   return deleted;
 }
 
-/** Terminal settle: drop the integration worktree and merged task branches; keep the run branch. */
+/** A design run that ended done keeps its worktree: it holds the design the person approved, which the canvas shows and builds from.
+ *  `pacer run cleanup` removes it like any other. */
+const keepsDesign = (ctx: Ctx, run: RunRow): boolean => run.status === "done" && canvasInUse(ctx) && runHasProject(ctx, run.id);
+
+/** Terminal settle: drop the integration worktree (a done design run's stays) and merged task branches; keep the run branch. */
 export async function settleRunGitOnTerminal(
   ctx: Ctx, run: RunRow, o: { timeoutMs?: number } = {},
 ): Promise<void> {
   if (!run.branch) return;
+  const keeps = keepsDesign(ctx, getRun(ctx, run.id) ?? run);
   await withMergeLock(ctx, run.id, async () => {
-    await removeIntegrationWorktree(ctx, run);
+    if (!keeps) await removeIntegrationWorktree(ctx, run);
     await deleteMergedTaskBranches(ctx, run);
   }, { timeoutMs: o.timeoutMs });
+  if (keeps) await pruneOlderDesigns(ctx, run, o);
+}
+
+/**
+ * A design run that ended done with an approved design replaces its project's previous one: the worktrees of the project's other done design runs
+ * are removed (their branches stay). Only when this run's worktree is there and the person's review approved at least one of its boards: a run
+ * that approved nothing leaves the previous design, and its Build this, where they are. Never this run's, never a live run's.
+ */
+export async function pruneOlderDesigns(ctx: Ctx, run: RunRow, o: { timeoutMs?: number } = {}): Promise<string[]> {
+  const pruned: string[] = [];
+  const info = await gitInfo(ctx.run, run.repo);
+  if ("error" in info || !existsSync(integrationWorktreePath(ctx, info.top, run.id))) return pruned;
+  for (const projectId of projectsOfRun(ctx, run.id)) {
+    if (!listRunApprovals(ctx, projectId, runView(run.id)).size) continue;
+    for (const otherId of runsOfProject(ctx, projectId)) {
+      const other = otherId === run.id ? null : getRun(ctx, otherId);
+      if (!other || other.status !== "done" || !other.branch) continue;
+      await withMergeLock(ctx, other.id, () => removeIntegrationWorktree(ctx, other), { timeoutMs: o.timeoutMs });
+      pruned.push(other.id);
+    }
+  }
+  return pruned;
 }
 
 export type CleanupInput = { deleteBranch: boolean; expectRev: number };

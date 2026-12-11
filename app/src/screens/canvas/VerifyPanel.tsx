@@ -10,7 +10,7 @@ import { BoardStatusBlock } from "./FindingsPanel";
 import { Glyph } from "./Glyph";
 import { SEVERITY_WORDS } from "./findings-model";
 import type { Attempt, Compared } from "../../data/canvas";
-import { attemptWords, buildView, byWords, clock, diffLabel, diffRows, diffWord, differences, foundCount, fromWords, size, type Diff } from "./verify-model";
+import { attemptWords, buildView, byWords, clock, diffLabel, diffRows, diffWord, differences, foundCount, fromDesignRun, fromWords, size, type Diff } from "./verify-model";
 
 const WARN = SEVERITY_WORDS.warn.glyph;
 const EYE = "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM9 12a3 3 0 1 0 6 0 3 3 0 0 0-6 0";
@@ -124,7 +124,7 @@ export function VerifyPanel(p: VerifyPanelProps) {
   };
   // A build run still going for this content is shown instead of a second Build this.
   const live = !!p.started && LIVE_RUN.has(p.started.status) && (p.started.hash === undefined || p.started.hash === board.hash);
-  const offer = board.status === "approved" && !board.incoming && !board.problem && p.human && p.canBuild && (view.kind === "none" || view.kind === "stale") && !live;
+  const offer = board.status === "approved" && (!board.incoming || fromDesignRun(board.view)) && !board.problem && p.human && p.canBuild && (view.kind === "none" || view.kind === "stale") && !live;
   const again = view.kind === "stale";
   const command = `pacer canvas build ${p.projectId} ${board.id}`;
   const runState = p.started ? RUN_WORDS[p.started.status] ?? { label: p.started.status, tone: "neutral" as const } : null;

@@ -2080,7 +2080,9 @@ export async function joinFanout(ctx: Ctx, run: RunRow, def: WorkflowDef, settle
     branches,
     done: done.length,
     failed: failed.length,
-    ...(stepDef.join === "settled" ? { failedBranches: failed.map(r => r.branch!).sort() } : {}),
+    // Under `settled`, failedBranches lists every branch the join goes on without; rejectedBranches the ones among them the review rejected
+    // (a design variant the person did not choose), which are a decision, not a failure.
+    ...(stepDef.join === "settled" ? { failedBranches: failed.map(r => r.branch!).sort(), rejectedBranches: failed.filter(r => r.error === REVIEW_REJECTED).map(r => r.branch!).sort() } : {}),
     ...(verdict !== undefined ? { verdict } : {}),
   };
   // One yield before the join row: a concurrent join of the same attempt (the
@@ -2626,6 +2628,8 @@ export async function answerHumanStep(
   deps: EngineDeps = defaultEngineDeps,
   spawn?: SpawnRunner,
   note?: string,
+  /** The answer came through the running service, which may check a design's boards before refusing an approve. */
+  opts: { inService?: boolean } = {},
 ): Promise<RunRow> {
   if (typeof given !== "string" || given.length < 1) throw new CoreError("invalid_input", "answer must be a non-empty string");
   const run = getRun(ctx, runId);
@@ -2662,6 +2666,15 @@ export async function answerHumanStep(
     );
     if (openQs.some(q => q.chain.includes("orchestrator"))) {
       throw new CoreError("not_allowed", "Only the person can answer this question");
+    }
+  }
+  // A review linked to a canvas project (a design run): approving is refused while a board the run drew is blocked, or not yet checked for its
+  // content, as approving on the canvas is. Checked before the claim, so the review stays open and can be answered revise.
+  if (answer === "approve" && answered.question.kind === "approve_revise") {
+    const canvas = listQuestions(ctx, runId, "open").find(q => q.askerKind === "human_step" && q.stepId === stepId && q.attempt === row.attempt && q.link?.canvas)?.link?.canvas;
+    if (canvas) {
+      const { canvasInUse } = await import("../canvas/store");
+      if (canvasInUse(ctx)) await (await import("../canvas/run-link")).assertRunApprovable(ctx, canvas, runId, { check: opts.inService === true });
     }
   }
   // Publishing gate (D5/R2-F6): tip is read BEFORE the claim; grant callers refused

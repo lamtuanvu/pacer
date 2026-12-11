@@ -23,6 +23,23 @@ import { findBrowser } from "./browser-find";
 import { pruneOldest, reportKey, unavailable, type ReportOptions } from "./report";
 import { forgetStored, pruneBytes } from "./stored";
 import { BASE_VIEW } from "./views";
+import { readBoardFile } from "./files";
+import { projectState } from "./scan";
+import { listViews } from "./store";
+
+/**
+ * The view a board's picture is made in: the one asked for, or base when that view holds the board exactly as base has it. A step that started
+ * from a branch holding the design (a build's) has the same file; the scan lists it once, under base, so it has no board of its own in that view.
+ */
+export function pictureView(ctx: Ctx, projectId: string, board: string, view: string): string {
+  if (view === BASE_VIEW) return view;
+  const state = projectState(ctx, projectId);
+  if (state.boards.some(b => b.view === view && b.id === board)) return view;
+  const base = state.boards.find(b => b.view === BASE_VIEW && b.id === board);
+  const root = listViews(ctx, projectId).find(v => v.view === view && v.state === "ok")?.root;
+  if (!base?.hash || !root) return view;
+  try { const read = readBoardFile(root, base.file); return "hash" in read && read.hash === base.hash ? BASE_VIEW : view; } catch { return view; }
+}
 
 export const SCREENSHOT_TIMEOUT_MS = 20000;
 /** Browsers running at once; other screenshots wait inside their own deadline. */
@@ -361,7 +378,8 @@ function store(pacerHome: string, path: string, bytes: Buffer): void {
  */
 export async function screenshotBoard(ctx: Ctx, projectId: string, board: string, opts: ReportOptions, deps: ScreenshotDeps = {}): Promise<Screenshot> {
   const deadline = Date.now() + (deps.timeoutMs ?? SCREENSHOT_TIMEOUT_MS);
-  const { viewport: { w, h }, theme, view = BASE_VIEW } = opts;
+  const { viewport: { w, h }, theme } = opts;
+  const view = pictureView(ctx, projectId, board, opts.view ?? BASE_VIEW);
   const now = reportKey(ctx, projectId, board, view);
   const path = join(shotsDir(ctx.pacerHome), projectId, board, `${now.key}-${w}x${h}-${theme}.png`);
   const shot: Screenshot = { path, width: w, height: h };

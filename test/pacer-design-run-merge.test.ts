@@ -73,7 +73,7 @@ function world() {
     const path = await checkout(taskId);
     mkdirSync(join(path, "design"), { recursive: true });
     // Every variant edits the same index, as the canvas does.
-    writeFileSync(join(path, "design/canvas.json"), JSON.stringify({ v: 1, name: "Site", boards: [{ id: `home-${branch}`, file: `home-${branch}.html` }] }, null, 2));
+    writeFileSync(join(path, "design/canvas.json"), JSON.stringify({ v: 1, name: "Site", boards: [{ id: `home-${branch}`, file: `home-${branch}.html`, title: branch, x: 0, y: 0, w: 1, h: 1, status: "ready" }] }, null, 2));
     writeFileSync(join(path, `design/home-${branch}.html`), `<html>${branch}</html>`);
     git(path, "add", "-A");
     git(path, "commit", "-q", "-m", `variant ${branch}`);
@@ -143,7 +143,8 @@ test("the chosen variant reaches the run branch through accept; a second accept 
   expect(stepOf("b").status).toBe("failed");
   expect(listQuestions(w.ctx, run.id, "open")[0]?.stepId).toBe("review");
   const joined = stepsOfRun(w.ctx, run.id).find(s => s.stepId === "variants" && s.branch === undefined)!;
-  expect(joined.result).toMatchObject({ failedBranches: ["b"], done: 1 });
+  // The join names the variant the person did not choose as rejected, so the critique reads it as their decision, not a failure.
+  expect(joined.result).toMatchObject({ failedBranches: ["b"], rejectedBranches: ["b"], done: 1 });
   await expect(skipFailedStep(w.ctx, { runId: run.id, stepId: "variants", branch: "b" }, undefined, w.deps)).rejects.toThrow();
   expect(w.show(runBranch, "design/home-b.html")).toBeNull();
   expect(JSON.parse(w.show(runBranch, "design/canvas.json")!).boards.map((x: { id: string }) => x.id)).toEqual(["home-a"]);
@@ -225,4 +226,131 @@ test("P3-R33: a reject before the choice settles that branch only; the join wait
   await tasks.review(w.ctx, a, { verdict: "reject" });
   await w.tick();
   expect(getRun(w.ctx, run.id)!.status).toBe("failed");
+});
+
+test("the person's approve ends the design run done and approves the run's boards as they are: the canvas shows them approved on the run's copy after the run, and the person's checkout is untouched", async () => {
+  const { awaitTerminalSettle } = await import("../src/workflow/engine");
+  const { listApprovals, listRunApprovals } = await import("../src/canvas/store");
+  const { projectState } = await import("../src/canvas/scan");
+  const { runView } = await import("../src/canvas/views");
+  const { runWorktreePath } = await import("../src/supervisor/worktree");
+  const { existsSync } = await import("node:fs");
+  const { w, project, run, runBranch, choose } = await bothParked();
+  await choose();
+  const q = listQuestions(w.ctx, run.id, "open")[0]!;
+  expect(q.stepId).toBe("review");
+  expect(listRunApprovals(w.ctx, project.id, runView(run.id)).size).toBe(0);
+  await answerQuestion(w.ctx, { id: q.id, answer: "approve", expectRev: q.rev }, { spawnRunner: () => 4242, engineDeps: w.deps });
+  await w.tick();
+  expect(getRun(w.ctx, run.id)!.status).toBe("done");
+  await awaitTerminalSettle(run.id);
+  // One approval, of the chosen board's content on the run branch.
+  const sha = createHash("sha256").update("<html>a</html>").digest("hex");
+  expect(w.show(runBranch, "design/home-a.html")).toBe("<html>a</html>");
+  // The run's approval is of its copy; the person's base approvals are never touched (S1).
+  expect([...listRunApprovals(w.ctx, project.id, runView(run.id))]).toEqual([["home-a", sha]]);
+  expect([...listApprovals(w.ctx, project.id)]).toEqual([]);
+  // The run's copy outlives the run: its approved boards stay on the canvas, approved, from the run's view.
+  expect(existsSync(runWorktreePath(w.ctx, w.repo, run.id))).toBe(true);
+  const state = projectState(w.ctx, project.id);
+  expect(state.boards.map(b => [b.view, b.id, b.status])).toEqual([[runView(run.id), "home-a", "approved"]]);
+  // Nothing reached the person's branch or checkout.
+  expect(w.show("main", "design/home-a.html")).toBeNull();
+  expect(existsSync(join(w.repo, "design/home-a.html"))).toBe(false);
+});
+
+
+test("B2/S1: the approve at review passes the findings gate and approves only the run's own boards; a blocked board stays unapproved and the person is told", async () => {
+  const { linkRunProject, listApprovals, listRunApprovals, recordApproval } = await import("../src/canvas/store");
+  const { replaceFindings, withIds } = await import("../src/canvas/findings");
+  const { readActivity } = await import("../src/activity/log");
+  const { runView, discoverViews } = await import("../src/canvas/views");
+  const { approveRunBoards } = await import("../src/canvas/run-link");
+  const { w, project, run, runBranch, choose } = await bothParked();
+  await choose();
+  const view = runView(run.id);
+  linkRunProject(w.ctx, project.id, run.id);
+  const wt = discoverViews(w.ctx, project).find(v => v.view === view)!.root;
+  // The run's copy also carries a board the repository already had, which no task of the run drew, and a board identical to base.
+  writeFileSync(join(wt, "legacy.html"), "<html>legacy</html>");
+  const index = JSON.parse(readFileSync(join(wt, "canvas.json"), "utf8"));
+  index.boards.push({ id: "legacy", file: "legacy.html", title: "Legacy", x: 0, y: 0, w: 1, h: 1, status: "ready" });
+  writeFileSync(join(wt, "canvas.json"), JSON.stringify(index));
+  // The person's own approval of a base board with the same id as the run's board stays as it is.
+  recordApproval(w.ctx, project.id, "home-a", "f".repeat(64));
+  // A blocking finding is open on the chosen board's content on the run's copy.
+  const sha = createHash("sha256").update("<html>a</html>").digest("hex");
+  replaceFindings(w.ctx, project.id, view, "home-a", withIds(project.id, view, "home-a", sha, [{ plugin: "fx", rule: "fx.contrast", severity: "block", message: "Text contrast is too low" }]));
+  expect(approveRunBoards(w.ctx, project.id, run.id)).toEqual({ approved: [], blocked: ["home-a"] });
+  expect(listRunApprovals(w.ctx, project.id, view).size).toBe(0);
+  expect(readActivity(w.ctx).entries.map(e => e.text).join("\n")).toMatch(/board home-a is not: blocking findings are open/);
+  // Once nothing blocks, only the run's own board is approved; the base approval is untouched.
+  replaceFindings(w.ctx, project.id, view, "home-a", []);
+  expect(approveRunBoards(w.ctx, project.id, run.id)).toEqual({ approved: ["home-a"], blocked: [] });
+  expect([...listRunApprovals(w.ctx, project.id, view)]).toEqual([["home-a", sha]]);
+  expect(listApprovals(w.ctx, project.id).get("home-a")).toBe("f".repeat(64));
+  expect(w.show(runBranch, "design/home-a.html")).toBe("<html>a</html>");
+});
+
+const refusal = async (p: Promise<unknown>) => { try { await p; } catch (e) { return e as { code: string; message: string; hint?: string; data?: { reason?: string } }; } throw new Error("the answer was not refused"); };
+
+test("R1/R2: the review's approve is refused while a board the run drew has a blocking finding in its author's view; the review stays open and revise still works", async () => {
+  const { replaceFindings, withIds } = await import("../src/canvas/findings");
+  const { w, project, run, a, choose } = await bothParked();
+  await choose();
+  const sha = createHash("sha256").update("<html>a</html>").digest("hex");
+  // The variant's check, filed under its task's view, found a blocking problem in this very content.
+  replaceFindings(w.ctx, project.id, `task:${a}`, "home-a", withIds(project.id, `task:${a}`, "home-a", sha, [{ plugin: "fx", rule: "fx.contrast", severity: "block", message: "Text contrast is too low" }]));
+  const q = listQuestions(w.ctx, run.id, "open")[0]!;
+  const refused = await refusal(answerQuestion(w.ctx, { id: q.id, answer: "approve", expectRev: q.rev }, { spawnRunner: () => 4242, engineDeps: w.deps }));
+  expect(refused).toMatchObject({ code: "conflict", data: { reason: "findings_block" } });
+  expect(refused.message).toBe("The design cannot be approved yet: board home-a has 1 blocking finding.");
+  expect(refused.hint).toContain("answer revise");
+  // Nothing was recorded: the review is open and the run waits for it.
+  expect(listQuestions(w.ctx, run.id, "open")[0]).toMatchObject({ id: q.id, stepId: "review" });
+  expect(getRun(w.ctx, run.id)!.status).toBe("waiting");
+  await answerQuestion(w.ctx, { id: q.id, answer: "revise", note: "Fix the contrast", expectRev: q.rev }, { spawnRunner: () => 4242, engineDeps: w.deps });
+  expect(stepsOfRun(w.ctx, run.id).some(s => s.stepId === "revise")).toBe(true);
+});
+
+test("R1: with a check plugin on the project, a board not yet checked on the run's copy holds the approve; once checked for its content it goes through", async () => {
+  const { installChecker, enableChecker } = await import("./fixtures/canvas-check-plugins");
+  const { rememberKind, recordCheck } = await import("../src/canvas/findings");
+  const { checkSignature, projectCheckers } = await import("../src/canvas/check");
+  const { reportKey } = await import("../src/canvas/report");
+  const { listRunApprovals } = await import("../src/canvas/store");
+  const { runView } = await import("../src/canvas/views");
+  const { shutdownPlugins } = await import("../src/plugins");
+  const { w, project, run, choose } = await bothParked();
+  try {
+    installChecker(w.ctx, "fx-check-a");
+    await enableChecker(w.ctx, "fx-check-a");
+    rememberKind(w.ctx, project.id, "fx-kind");
+    await choose();
+    const q = listQuestions(w.ctx, run.id, "open")[0]!;
+    const { assertRunApprovable } = await import("../src/canvas/run-link");
+    // N6: an answer outside the service never starts a check in its own process; the service's does, for a bounded time.
+    const checkModule = await import("../src/canvas/check");
+    const { spyOn } = await import("bun:test");
+    const spy = spyOn(checkModule, "runChecks");
+    try {
+      await refusal(assertRunApprovable(w.ctx, project.id, run.id, { waitMs: 200 }));
+      expect(spy).not.toHaveBeenCalled();
+      await refusal(assertRunApprovable(w.ctx, project.id, run.id, { check: true, waitMs: 200 }));
+      expect(spy).toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+    // No page renders boards here, so the service cannot check them itself: refused, in words.
+    const held = await refusal(assertRunApprovable(w.ctx, project.id, run.id, { check: true, waitMs: 200 }));
+    expect(held.message).toBe("The design cannot be approved yet: board home-a is still being checked, try again in a moment.");
+    expect(listQuestions(w.ctx, run.id, "open")[0]?.id).toBe(q.id);
+    // The check of the run's copy, for its content now, lets it through.
+    const view = runView(run.id), sha = createHash("sha256").update("<html>a</html>").digest("hex");
+    recordCheck(w.ctx, project.id, view, "home-a", { key: reportKey(w.ctx, project.id, "home-a", view).key, signature: checkSignature(projectCheckers(w.ctx, project.id)), hash: sha });
+    const { replaceFindings } = await import("../src/canvas/findings");
+    replaceFindings(w.ctx, project.id, view, "home-a", []);
+    await answerQuestion(w.ctx, { id: q.id, answer: "approve", expectRev: q.rev }, { spawnRunner: () => 4242, engineDeps: w.deps });
+    await w.tick();
+    expect(getRun(w.ctx, run.id)!.status).toBe("done");
+    expect([...listRunApprovals(w.ctx, project.id, view)]).toEqual([["home-a", sha]]);
+  } finally { await shutdownPlugins(w.ctx); }
 });

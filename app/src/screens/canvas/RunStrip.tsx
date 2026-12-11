@@ -44,7 +44,9 @@ export function RunStrip({ runId, query, name, onModel, showOpenRun = true, hidd
   const model = useMemo(() => run && detail ? stripModel({
     steps: detail.steps as never, definition: detail.definition as never, questions: detail.questions as RunQuestionView[],
     waitOf, children: detail.children as never, runStatus: String(run.status ?? "running"), ...(typeof run.reason === "string" ? { runReason: run.reason } : {}), paused: typeof run.pausedReason === "string" && run.pausedReason !== "",
-  }) : null, [detail, run, waitOf]);
+    // Without the link to the run the strip is on the run's own page: its sentence says to act here.
+    onRunPage: !showOpenRun,
+  }) : null, [detail, run, waitOf, showOpenRun]);
   useEffect(() => { onModel?.(model); }, [model]);
   useEffect(() => () => onModel?.(null), []);
   const title = run?.title || name || "Design run";

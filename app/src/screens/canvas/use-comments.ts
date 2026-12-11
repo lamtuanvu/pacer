@@ -47,7 +47,9 @@ export interface Pick { key: string; hit: ElementHit | null }
 export interface Composing extends Pick { anchor: Anchor; point: Point; whole: boolean }
 export type Comments = ReturnType<typeof useComments>;
 
-export function useComments({ store, app, boards, view, stageRef, select, showPanel, panBy, enabled }: {
+export function useComments({ store, app, boards, view, stageRef, select, showPanel, panBy, enabled, stepsOver = [] }: {
+  /** Tasks of the design run's steps that are over: their views take no more comments. */
+  stepsOver?: readonly string[];
   store: CanvasStore;
   app: StoreState;
   boards: LaidOutBoard[];
@@ -374,7 +376,7 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
   const composedBoard = composing && boards.find(b => b.key === composing.key);
   return {
     enabled, store, threads, threadsError, attachments, refused, projectId, sendMode: state?.project.sendMode ?? "batch", now, announce, say: setAnnounce, once, busy, saveError, away, bringBack, returns, writing, heldGroup,
-    on, setMode, filter, setFilter, openId, openThread, byBoard, geometry, changed, retexted, reasonFor, starting, authorOf, plan: sendPlan(threads, attachments),
+    on, setMode, filter, setFilter, openId, openThread, byBoard, geometry, changed, retexted, reasonFor, starting, authorOf, stepOver: (task: string) => stepsOver.includes(task), plan: sendPlan(threads, attachments),
     composing, composedBoard, closeComposer, save, place, placeBoard, point, unpoint: () => setHover(null), enter, endPick, onKey, reveal, attach, highlight,
     /** What is outlined on its board: the element, or the whole board; a bare point has only its pin. */
     outline: composing ? (composing.hit || composing.whole ? composing : null) : picking ?? hover,

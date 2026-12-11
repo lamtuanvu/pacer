@@ -2,6 +2,10 @@
 // A retried branch has a later attempt number than the fan-out it belongs to; its
 // trigger records that fan-out. Pure, so clients share it with the engine.
 
+/** The error of a step whose work the review rejected (a person's or planner's reject verdict). A task that ended badly while it
+ *  waited for its verdict fails with `review: task <state>` instead. Here, beside the fan-out reading, so clients share it. */
+export const REVIEW_REJECTED = "review rejected";
+
 export type FanoutRow = { attempt: number; branch?: string; trigger?: string };
 
 /** The fan-out attempt a row belongs to: its own, or for a retried branch the one
