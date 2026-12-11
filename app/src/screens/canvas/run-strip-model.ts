@@ -124,7 +124,7 @@ export function stripModel(input: StripInput): StripModel {
     if (row.status === "done" && (result?.published === false || (id === "open_pr" && input.runStatus === "failed" && result?.published !== true))) { chips.push(chipOf(id, "failed", "not published")); continue; }
     // A plan (generate step) waiting on its child run reads as running while that child has steps running.
     const working = liveChildWork(row, input.children);
-    if (working) { chips.push(chipOf(id, "running", working.join(", "))); continue; }
+    if (working) { chips.push(chipOf(id, "running", `${working.length} ${working.length === 1 ? "step" : "steps"} running`)); continue; }
     chips.push(chipOf(id, row.status === "running" ? "running" : row.status === "waiting" ? "waiting" : row.status === "done" ? "done"
       : row.status === "failed" ? "failed" : row.status === "stopped" ? "stopped" : "not-started"));
   }
@@ -195,7 +195,7 @@ function sentence(c: { chips: StripChip[]; now: StripChip | null; index: number;
     const busy = latestFanoutRows(row).filter(r => !["done", "failed"].includes(r.status) && !stepAwaitsReview(r)).map(r => r.branch!);
     return `${where}: ${/^\d+ of \d+/.exec(now.detail ?? "")?.[0] ?? ""} branches done.${busy.length ? ` Branch${busy.length > 1 ? "es" : ""} ${busy.join(", ")} ${busy.length > 1 ? "are" : "is"} still drawing.` : ""}`;
   }
-  if (now.state === "running" && now.detail && input.definition?.steps[now.id]?.type === "generate") return `${where}: running. Its steps now: ${now.detail}.`;
+  if (now.state === "running" && now.detail && input.definition?.steps[now.id]?.type === "generate") return `${where}: running. Its plan has ${now.detail}.`;
   if (now.state === "failed") return `${where} failed. Open the run to see why, then retry the step or stop the run.`;
   if (!terminalRun(input) && (now.state === "done" || now.state === "answered" || now.state === "settled" || now.state === "skipped")) return `${where}: done. The next step has not started yet.`;
   return `${where}: ${now.state === "needs-you" ? "waiting on you" : now.state === "running" ? "running" : now.word.toLowerCase()}.`;

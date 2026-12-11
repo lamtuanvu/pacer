@@ -6,12 +6,12 @@ import { liveChildWork } from "../src/view-model/run-tree";
 import { stripModel } from "../app/src/screens/canvas/run-strip-model";
 
 const plan = { runId: "run_p", stepId: "plan", attempt: 1, status: "waiting", result: { childRunId: "gen/run_p/plan/a1/v1" }, startedAt: 1 };
-const children = { "gen/run_p/plan/a1/v1": { steps: [{ stepId: "build", status: "running" }, { stepId: "spec", status: "done" }] } };
+const children = { "gen/run_p/plan/a1/v1": { steps: [{ stepId: "t2_api_routes", status: "running" }, { stepId: "spec", status: "done" }] } };
 const idle = { "gen/run_p/plan/a1/v1": { steps: [{ stepId: "build", status: "done" }] } };
 const detail = { run: { id: "run_p" }, steps: [plan], graphs: [] } as unknown as RunDetail;
 
 test("liveChildWork names the child's running steps, and is null when nothing there runs or the step is not a waiting plan", () => {
-  expect(liveChildWork(plan, children)).toEqual(["build"]);
+  expect(liveChildWork(plan, children)).toEqual(["t2_api_routes"]);
   expect(liveChildWork(plan, idle)).toBeNull();
   expect(liveChildWork(plan, undefined)).toBeNull();
   expect(liveChildWork({ ...plan, status: "done" }, children)).toBeNull();
@@ -26,7 +26,8 @@ test("the Overview step reads running while the plan's child runs, and Waiting a
 test("the canvas strip says Running with what runs for a plan whose child works", () => {
   const def = { entry: "plan", edges: [{ from: "plan", to: "done" }], steps: { plan: { type: "generate" }, done: { type: "end" } } };
   const m = stripModel({ steps: [plan], definition: def, questions: [], runStatus: "waiting", children: children as never });
-  expect(m.chips[0]).toMatchObject({ state: "running", word: "Running", detail: "build" });
-  expect(m.sentence).toBe("Step 1 of 1, Plan: running. Its steps now: build.");
+  expect(m.chips[0]).toMatchObject({ state: "running", word: "Running", detail: "1 step running" });
+  expect(JSON.stringify(m)).not.toContain("t2_api_routes");
+  expect(m.sentence).toBe("Step 1 of 1, Plan: running. Its plan has 1 step running.");
   expect(stripModel({ steps: [plan], definition: def, questions: [], runStatus: "waiting" }).chips[0]!.state).toBe("waiting");
 });

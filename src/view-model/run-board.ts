@@ -456,8 +456,11 @@ export function pickSpecArtifact(artifacts: ArtifactMeta[], requested?: string |
 
 /** The spec a finished step holds in its result (`result.spec`, markdown): the newest one, so the board shows it once the planner is done. */
 export function finishedSpecText(steps: readonly RunStepRow[]): string | undefined {
+  // Only a step's latest attempt counts: a re-run brainstorm does not keep showing its old spec.
+  const latest = new Map<string, RunStepRow>();
+  for (const s of steps) { const prev = latest.get(s.stepId); if (!prev || s.attempt >= prev.attempt) latest.set(s.stepId, s); }
   let best: RunStepRow | undefined;
-  for (const s of steps) {
+  for (const s of latest.values()) {
     if (s.status !== "done" || !isObj(s.result) || typeof s.result.spec !== "string" || !s.result.spec.trim()) continue;
     if (!best || (s.endedAt ?? s.startedAt) >= (best.endedAt ?? best.startedAt)) best = s;
   }

@@ -7,13 +7,15 @@ import { TaskContext } from "../app/src/screens/task-shared";
 import { finishedSpecText } from "../src/view-model/run-board";
 import { domText, installDom, mount, tick, unmount, until } from "./app-setup-health-dom";
 
-const step = (stepId: string, status: string, result: unknown, endedAt = 10) => ({ runId: "run_1", stepId, attempt: 1, status, result, startedAt: 1, endedAt });
+const step = (stepId: string, status: string, result: unknown, endedAt = 10, attempt = 1) => ({ runId: "run_1", stepId, attempt, status, result, startedAt: 1, endedAt });
 
 test("the finished step's spec comes from its result; a running step or a result without one gives none", () => {
   expect(finishedSpecText([step("brainstorm", "done", { spec: "# Spec\n\nDo it." })])).toBe("# Spec\n\nDo it.");
   expect(finishedSpecText([step("brainstorm", "running", { spec: "# early" })])).toBeUndefined();
   expect(finishedSpecText([step("brainstorm", "done", { notes: "x" }), step("plan", "done", { spec: "  " })])).toBeUndefined();
   expect(finishedSpecText([step("a", "done", { spec: "old" }, 5), step("b", "done", { spec: "new" }, 9)])).toBe("new");
+  // A re-run's latest attempt decides: while it runs the old spec is not shown.
+  expect(finishedSpecText([step("brainstorm", "done", { spec: "old" }, 5, 1), step("brainstorm", "running", undefined, 9, 2)])).toBeUndefined();
 });
 
 test("a finished brainstorm shows its spec in the Spec panel and never says the session is starting", async () => {
