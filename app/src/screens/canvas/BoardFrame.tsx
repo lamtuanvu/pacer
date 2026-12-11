@@ -142,7 +142,9 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
   const title = board.title || board.id;
   const originText = board.incoming ? `${originWords(board)}${board.variantOf && baseTitle ? ` · variant of ${baseTitle}` : ""}` : "";
   const src = previewSrc(previewBase, board, undefined, origin);
-  const show = headerParts(frameWidth * zoom, !!board.incoming);
+  // A design run's own copy is the design the person chose, not a change waiting to come in: its board carries no Incoming pill (frame 05).
+  const parts = headerParts(frameWidth * zoom, !!board.incoming);
+  const show = runViewOf(board.view) ? { ...parts, incomingPill: false } : parts;
   const both = !!finding && !!build;
   // One pill gets the whole room; two share it. The finding pill shows only when both fit in full; otherwise the build state
   // (the one to act on) keeps the place, in full if the room for one allows, and the findings stay in the name.

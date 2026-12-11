@@ -313,6 +313,9 @@
 .cv-failed__text { align-items: flex-start; justify-content: center; gap: var(--space-1\.5); padding: var(--space-2); min-width: 0; text-align: left; background: var(--bad-bg); color: var(--bad-fg); }
 .cv-failed__text > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-failed__text strong { display: inline-flex; align-items: center; gap: var(--space-1\.5); }
+/* A variant the person did not choose (board CanvasNewDesign frame 04): neutral and dashed, never the failure colours. */
+.cv-failed--none .cv-board__box { border: 1px dashed var(--line); }
+.cv-failed--none .cv-failed__text { background: var(--surface-lane); color: var(--ink-secondary); }
 
 /* The New design dialog. */
 .cv-note { display: flex; flex-direction: column; gap: var(--space-half); padding: var(--space-2) var(--space-2\.5); border-radius: var(--radius-sm); background: var(--surface-card); }
@@ -328,6 +331,8 @@
 }
 .cv-failed-row { display: flex; align-items: center; gap: var(--space-2); min-height: var(--size-44); box-sizing: border-box; padding: var(--space-1\.5) var(--space-2); border: 1px solid var(--bad-line); border-radius: var(--radius-sm); background: var(--bad-bg); color: var(--bad-fg); }
 .cv-failed-row .cv-cap { color: var(--bad-fg); }
+.cv-failed-row--none { border: 1px dashed var(--line); background: var(--surface-lane); color: var(--ink-secondary); }
+.cv-failed-row--none .cv-cap { color: var(--ink-secondary); }
 .cv-link-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
 .cv-run svg:not(.cv-sizer) { width: var(--size-16); height: var(--size-16); fill: none; stroke: currentColor; stroke-width: var(--stroke-icon); stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 /* Build tab, built-versus-board compare (board CanvasVerify) */

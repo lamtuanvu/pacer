@@ -346,8 +346,14 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
 
   // Camera: fit once per project when its boards arrive; the person's view is kept after that.
   const stageRef = useRef<HTMLElement>(null);
-  // A branch of this project's run that failed and wrote no board gets a slot after the boards that did arrive.
-  const failedBranches = state?.run && runModel ? runModel.failedBranches : [];
+  // A branch of this project's run that failed and wrote no board gets a slot after the boards that did arrive. A variant the person did not
+  // choose gets a neutral slot named by its board while the run goes on (board CanvasNewDesign frame 04).
+  const letterOf = (branch: string) => branch.length === 1 ? branch.toUpperCase() : branch;
+  const titleOf = (branch: string) => { const id = state?.run?.boardsByBranch[branch]?.[0]; return (id && state?.run?.boardTitles?.[id]) || `Variant ${letterOf(branch)}`; };
+  const failedBranches: { branch: string; taskId?: string; notChosen?: { title: string; chose: string } }[] = state?.run && runModel ? [
+    ...runModel.failedBranches,
+    ...runModel.notChosen.map(n => ({ ...n, notChosen: { title: titleOf(n.branch), chose: runModel.chose.map(letterOf).join(", ") } })),
+  ].sort((a, b) => a.branch.localeCompare(b.branch)) : [];
   const tasks = app.snapshot?.tasks;
   const executorOf = useMemo(() => (taskId: string) => { const t = (tasks ?? []).find(x => x.id === taskId) as { executor?: string } | undefined; return t?.executor ? executorLabel(t.executor) : undefined; }, [tasks]);
   const waitOf = useMemo(() => (taskId: string) => { const t = (tasks ?? []).find(x => x.id === taskId) as { queue?: { detail?: string } | null } | undefined; return t?.queue?.detail; }, [tasks]);
@@ -357,7 +363,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   type Box = { x: number; y: number; w: number; h: number; incoming?: boolean };
   const slotsFor = (laid: readonly Box[]): FailedSlot[] => {
     const slotRef = laid.filter(b => b.incoming).at(-1) ?? laid.at(-1);
-    return slotRef ? failedBranches.map((f, i) => ({ branch: f.branch, x: Math.max(...laid.map(b => b.x + b.w)) + 80 + i * (slotRef.w + 80), y: slotRef.y, w: slotRef.w, h: slotRef.h, ...(agentOf(f.taskId) ? { agent: agentOf(f.taskId)! } : {}) })) : [];
+    return slotRef ? failedBranches.map((f, i) => ({ branch: f.branch, x: Math.max(...laid.map(b => b.x + b.w)) + 80 + i * (slotRef.w + 80), y: slotRef.y, w: slotRef.w, h: slotRef.h, ...(agentOf(f.taskId) ? { agent: agentOf(f.taskId)! } : {}), ...(f.notChosen ? { notChosen: f.notChosen } : {}) })) : [];
   };
   // A placeholder per variant still being drawn: after the boards there are, or a row of desktop-sized frames on an empty canvas.
   const drawingCount = state ? startModel?.placeholders.length ?? 0 : 0;
@@ -612,7 +618,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const panel = state && <CanvasSidePanel comments={comments} boards={boards} sections={sections} selected={current} onSelect={select} tab={tab} onTab={setTab}
     revisions={revisions} revisionsError={revisionsError} onStatus={s => void setStatus(s)} busy={busy}
     onCompare={(older, newer) => setCompare({ older, newer })} onRestore={r => void restore(r)} compareRef={compareButton}
-    design={design && !state.read_only} failed={failedBranches.map(f => ({ branch: f.branch, ...(agentOf(f.taskId) ? { agent: agentOf(f.taskId)! } : {}) }))} findings={currentFindings} findingsError={findingsError} checksNote={noChecks ? (state?.project.indexError ? "unreadable" : "kind") : undefined} status={{ human: true, message: statusShown ? statusFail : null, onOverride: () => void override(), ...(state.read_only ? { readOnly: true } : {}) }}
+    design={design && !state.read_only} failed={failedBranches.map(f => ({ branch: f.branch, ...(agentOf(f.taskId) ? { agent: agentOf(f.taskId)! } : {}), ...(f.notChosen ? { notChosen: { title: f.notChosen.title } } : {}) }))} findings={currentFindings} findingsError={findingsError} checksNote={noChecks ? (state?.project.indexError ? "unreadable" : "kind") : undefined} status={{ human: true, message: statusShown ? statusFail : null, onOverride: () => void override(), ...(state.read_only ? { readOnly: true } : {}) }}
     onHighlight={comments.highlight} onRegenerate={regenerate} say={setSaid}
     build={state.read_only ? undefined : buildProps}
     system={{ projectId: state.project.id, rev: systemRev, read: store.readSystem, create: () => store.initSystem("create"), previewBase: state.preview_base, origin }} />;

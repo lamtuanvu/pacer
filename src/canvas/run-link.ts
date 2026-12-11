@@ -78,9 +78,9 @@ export function runBranchOf(ctx: Ctx, projectId: string): string | null {
   return run ? branchOwner(ctx, run).branch ?? null : null;
 }
 
-/** The board ids a view's last good index lists. */
-function boardsOfView(ctx: Ctx, projectId: string, view: string): { id: string; file: string }[] {
-  return viewIndex(ctx, projectId, view)?.boards.map(b => ({ id: b.id, file: b.file })) ?? [];
+/** The board ids a view's last good index lists, with their titles. */
+function boardsOfView(ctx: Ctx, projectId: string, view: string): { id: string; file: string; title: string }[] {
+  return viewIndex(ctx, projectId, view)?.boards.map(b => ({ id: b.id, file: b.file, title: b.title })) ?? [];
 }
 
 /** The task whose view last wrote the board: the author of its newest recorded revision made in a task view. Null for a board only ever written in other views. */
@@ -109,9 +109,11 @@ export interface ReviewContext {
   failedBranches: string[];
   /** The boards each fan-out branch wrote, by branch name. */
   boardsByBranch: Record<string, string[]>;
+  /** The title of each board in boardsByBranch, by board id: a variant the person did not choose is named by its board on the canvas. */
+  boardTitles?: Record<string, string>;
 }
 
-const EMPTY: ReviewContext = { openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: {} };
+const EMPTY: ReviewContext = { openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: {}, boardTitles: {} };
 
 /** The fan-out rows of the run: the latest attempt of every branch of every fan-out step. */
 function branchRows(ctx: Ctx, runId: string): StepRow[] {
@@ -124,24 +126,25 @@ function branchRows(ctx: Ctx, runId: string): StepRow[] {
 /** What a person reviewing the project needs to know about its run: the open question, which branch failed, and who wrote what. */
 export function reviewContext(ctx: Ctx, projectId: string): ReviewContext {
   const link = runOfProject(ctx, projectId);
-  if (!link) return { ...EMPTY, boardsByBranch: {} };
+  if (!link) return { ...EMPTY, boardsByBranch: {}, boardTitles: {} };
   const open = linkedQuestions(ctx, link.runId, projectId).find(q => q.status === "open");
   const rows = branchRows(ctx, link.runId);
   const failedBranches = rows.filter(r => r.status === "failed" && r.error !== REVIEW_REJECTED).map(r => r.branch!);
-  const boardsByBranch: Record<string, string[]> = {};
+  const boardsByBranch: Record<string, string[]> = {}, boardTitles: Record<string, string> = {};
   const seen = new Set<string>();
   for (const view of knownViews(ctx, projectId)) {
-    for (const { id } of boardsOfView(ctx, projectId, view)) {
+    for (const { id, title } of boardsOfView(ctx, projectId, view)) {
       if (seen.has(id)) continue;
       seen.add(id);
       const author = authorTaskOf(ctx, projectId, id);
       const step = author ? stepByTaskLineage(ctx, author) : null;
       if (step?.runId !== link.runId || step.branch === undefined) continue;
       (boardsByBranch[step.branch] ??= []).push(id);
+      boardTitles[id] = title;
     }
   }
   for (const branch of Object.keys(boardsByBranch)) boardsByBranch[branch]!.sort();
-  return { openQuestion: open?.id ?? null, revisionPending: revisionPending(ctx, projectId), failedBranches: [...new Set(failedBranches)].sort(), boardsByBranch };
+  return { openQuestion: open?.id ?? null, revisionPending: revisionPending(ctx, projectId), failedBranches: [...new Set(failedBranches)].sort(), boardsByBranch, boardTitles };
 }
 
 /**

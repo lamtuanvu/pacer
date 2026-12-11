@@ -220,7 +220,7 @@ test("a failed branch is named by the project read, and the other branch's board
   // join settled: the review opens with the boards that exist and names the failed branch.
   expect(getRun(w.ctx, w.runId)?.status).toBe("waiting");
   const context = reviewContext(w.ctx, w.projectId);
-  expect(context).toEqual({ openQuestion: expect.stringMatching(/^q_/), revisionPending: false, failedBranches: ["b"], boardsByBranch: { a: ["home-a"], b: ["home-b"] } });
+  expect(context).toEqual({ openQuestion: expect.stringMatching(/^q_/), revisionPending: false, failedBranches: ["b"], boardsByBranch: { a: ["home-a"], b: ["home-b"] }, boardTitles: { "home-a": "Home a", "home-b": "Home b" } });
   const got = await callOp(w.ctx, "canvas.project.get", { id: w.projectId }, { participant: "human" }) as { run: { runId: string; step: string; failedBranches: string[]; boardsByBranch: Record<string, string[]> } | null };
   expect(got.run).toMatchObject({ runId: w.runId, status: "waiting", failedBranches: ["b"], boardsByBranch: { a: ["home-a"], b: ["home-b"] } });
 });
@@ -236,7 +236,7 @@ test("the project read gives the run to the person only, and null for a project 
   expect(person.run).toMatchObject({ runId: w.runId, openQuestion: expect.stringMatching(/^q_/), failedBranches: [] });
   const stranger = openProject(w.ctx, { root: join(w.ctx.home, "other"), repo: null, relPath: null, name: "Other" });
   expect(((await callOp(w.ctx, "canvas.project.get", { id: stranger.id }, { participant: "human" })) as { run: unknown }).run).toBeNull();
-  expect(reviewContext(w.ctx, stranger.id)).toEqual({ openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: {} });
+  expect(reviewContext(w.ctx, stranger.id)).toEqual({ openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: {}, boardTitles: {} });
 });
 
 test("I2: after the revision, a comment on a closed author's board never goes to the read-only critique that follows", async () => {

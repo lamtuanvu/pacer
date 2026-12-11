@@ -134,8 +134,10 @@ test("an approved board offers Build this to a person, and it calls canvas.kind.
 });
 
 test("a design run's approved board, on the run's copy after the run, offers Build this; any other incoming board does not", async () => {
-  const runBoard = approved({ view: "checkout:run-run_abcdefghij", incoming: true, author: "run" });
+  const runBoard = approved({ view: "checkout:run-run_abcdefghij", incoming: true, author: "claude-code" });
   const { root, calls } = await open({ ...projectState({ boards: [runBoard] }), check_kinds: ["design"] });
+  // The run's copy is the chosen design, not a change coming in: no Incoming pill on its board (frame 05).
+  expect(all(boardEl(root, "checkout:run-run_abcdefghij/sign-in-a")).some(n => /cv-incoming/.test(attr(n, "class") ?? ""))).toBe(false);
   await build(root);
   expect(text(root)).toContain("This board is approved. A person can build it.");
   await fire(button(root, /^Build this$/), "click");

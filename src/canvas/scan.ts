@@ -17,7 +17,7 @@ import { readGate, verifySummaries, type Gate, type VerifySummary } from "./find
 import { keyer } from "./report-key";
 import { parseIndex, type BoardEntry, type CanvasIndex } from "./schema";
 import {
-  bumpProject, canvasDatabase, getProject, listApprovals, listViews, recordRevision, saveViewIndex, setIndexHash, upsertView,
+  bumpProject, canvasDatabase, getProject, listApprovals, listRevisions, listViews, recordRevision, saveViewIndex, setIndexHash, upsertView,
   viewIndex, type ProjectRow, type ViewRow,
 } from "./store";
 import { BASE_VIEW, buildStepView, checkoutBranch, discoverViews, isDirectory, runCopy, runOfView, settleBaseRoot, viewAuthors } from "./views";
@@ -326,7 +326,9 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
       if ("hash" in r ? same?.hash === r.hash : same?.problem === "too_large") continue;
       if ("hash" in r) {
         record(view.view, entry.file, r, view.taskId ? author : "file");
-        boards.push({ ...entry, view: view.view, hash: r.hash, incoming: true, author, ...shownStatus(entry, view.view, r.hash, approvals, gate), ...verifyOf(view.view, entry.id, r.hash) });
+        // A board on a run's own copy is the work of the agent that drew this content in its task's view, as the revision log says.
+        const by = isRun ? listRevisions(ctx, projectId, entry.file).filter(x => x.view.startsWith("task:") && x.hash === r.hash).at(-1)?.author ?? author : author;
+        boards.push({ ...entry, view: view.view, hash: r.hash, incoming: true, author: by, ...shownStatus(entry, view.view, r.hash, approvals, gate), ...verifyOf(view.view, entry.id, r.hash) });
       } else {
         boards.push({ ...entry, view: view.view, hash: null, problem: r.problem, incoming: true, author, ...shownStatus(entry, view.view, null, approvals, gate) });
       }

@@ -175,6 +175,14 @@ test("a live run's own worktree is a view, so the boards the person accepted sta
   let { state } = scanProject(ctx, project.id);
   expect(state.boards.map(b => `${b.view}/${b.id}`)).toEqual([`${view}/a`]);
   expect(state.boards[0]).toMatchObject({ incoming: true, author: "run" });
+  // Once the log knows the agent that drew this content in its task's view, the run's copy names it (frame 05: the board's agent, not "the run").
+  {
+    const { recordRevision } = await import("../src/canvas/store");
+    const { createHash } = await import("node:crypto");
+    const html = "<p>variant a, chosen</p>";
+    recordRevision(ctx, { projectId: project.id, view: "task:tsk_varianta", file: "a.html", hash: createHash("sha256").update(html).digest("hex"), author: "claude-code", at: ctx.now }, new TextEncoder().encode(html));
+    expect(scanProject(ctx, project.id).state.boards[0]).toMatchObject({ view, author: "claude-code" });
+  }
 
   // The next step's worktree starts from the run branch: its identical copy is the one shown, so comments reach that agent.
   const stepWt = join(base, "step");

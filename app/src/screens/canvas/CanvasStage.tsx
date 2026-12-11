@@ -53,7 +53,12 @@ export function sectionAnchors(boards: LaidOutBoard[], titles: Map<string, strin
 }
 
 /** A branch that failed and wrote no board: its slot sits where the board would have, in canvas units. */
-export interface FailedSlot { branch: string; x: number; y: number; w: number; h: number; agent?: string }
+export interface FailedSlot { branch: string; x: number; y: number; w: number; h: number; agent?: string;
+  /** A variant the person did not choose (board CanvasNewDesign frame 04): a neutral slot, named by its board, never a failure. */
+  notChosen?: { title: string; chose: string } }
+/** What a variant the person did not choose says on the canvas. */
+export const notChosenWords = (chose: string): string => `You chose variant ${chose}, so the run went on without this one.`;
+
 /** A variant of a new run that is still being drawn (board CanvasStart): its placeholder sits where its board will arrive. */
 export interface DrawingSlot { branch: string; title: string; caption: string; state: "waiting" | "drawing" | "arriving"; x: number; y: number; w: number; h: number; agent?: string }
 const DRAWING_WORDS: Record<DrawingSlot["state"], { label: string; tone: "info" | "neutral" }> = { drawing: { label: "Drawing", tone: "info" }, waiting: { label: "Waiting", tone: "neutral" }, arriving: { label: "Arriving", tone: "info" } };
@@ -106,7 +111,14 @@ export function CanvasStage({ boards, failed = [], drawing = [], previewBase, or
           <span className="cv-drawing__caption cv-cap" title={d.caption}>{d.caption}</span>
         </div>
       </div>)}
-      {failed.map(f => <div key={f.branch} className="cv-board cv-failed" data-failed-branch={f.branch} style={{ transform: `translate(${f.x * view.k}px, ${f.y * view.k}px)` }}>
+      {failed.map(f => f.notChosen ? <div key={f.branch} className="cv-board cv-failed cv-failed--none" data-not-chosen-branch={f.branch} role="group"
+        aria-label={`${f.notChosen.title}${f.agent ? `, ${f.agent}` : ""}, not chosen`} style={{ transform: `translate(${f.x * view.k}px, ${f.y * view.k}px)` }}>
+        <div className="cv-board__head"><span className="cv-board__title">{f.notChosen.title}</span>{f.agent && <Pill tone="neutral">{f.agent}</Pill>}<span className="cv-grow" /><Pill tone="neutral">Not chosen</Pill></div>
+        <div className="cv-board__box cv-failed__box">
+          <svg className="cv-sizer" aria-hidden="true" width={Math.max(1, f.w * view.k)} height={Math.max(1, f.h * view.k)} />
+          <div className="cv-placeholder cv-failed__text"><strong>Not chosen</strong><span title={notChosenWords(f.notChosen.chose)}>{notChosenWords(f.notChosen.chose)}</span></div>
+        </div>
+      </div> : <div key={f.branch} className="cv-board cv-failed" data-failed-branch={f.branch} style={{ transform: `translate(${f.x * view.k}px, ${f.y * view.k}px)` }}>
         <div className="cv-board__head"><span className="cv-board__title">Branch {f.branch}</span>{f.agent && <span className="cv-cap">{f.agent}</span>}<span className="cv-grow" /><Pill tone="bad">Failed</Pill></div>
         <div className="cv-board__box cv-failed__box">
           <svg className="cv-sizer" aria-hidden="true" width={Math.max(1, f.w * view.k)} height={Math.max(1, f.h * view.k)} />

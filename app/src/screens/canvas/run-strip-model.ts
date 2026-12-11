@@ -18,6 +18,9 @@ export interface StripModel {
   sentence: string;
   status: { label: string; tone: ChipTone };
   failedBranches: { branch: string; taskId?: string }[];
+  /** While the run goes on: the variants the person did not choose (their work was rejected), and the ones they chose, for the neutral slot. */
+  notChosen: { branch: string; taskId?: string }[];
+  chose: string[];
   /** While the run goes on: the tasks of its steps that are over (not fan-out branches), which take no more comments. */
   stepsOver: string[];
 }
@@ -89,6 +92,7 @@ export function stripModel(input: StripInput): StripModel {
   const survivors = new Map<string, string[]>();
   // The branches the person chose, by fan-out step, when the others were rejected: a variant not chosen is a decision, never a failure.
   const chosen = new Map<string, string[]>();
+  const notChosen: StripModel["notChosen"] = [];
   for (const id of ids) {
     const rows = input.steps.filter(r => r.stepId === id);
     if (!rows.length) { chips.push(chipOf(id, "not-started")); continue; }
@@ -102,6 +106,7 @@ export function stripModel(input: StripInput): StripModel {
       const failed = branchRows.filter(r => r.status === "failed" && !rejected.includes(r));
       const active = branchRows.filter(r => !reported.includes(r) && !failed.includes(r) && !rejected.includes(r));
       for (const r of failed) failedBranches.push({ branch: r.branch!, ...(r.taskId ? { taskId: r.taskId } : {}) });
+      for (const r of rejected) notChosen.push({ branch: r.branch!, ...(r.taskId ? { taskId: r.taskId } : {}) });
       survivors.set(id, reported.map(r => r.branch!));
       const failNote = failed.length ? ` · ${failedWords(failed.map(r => r.branch!))}` : "";
       // Every branch has reported and some wait for the person's accept or reject before the fan-out joins.
@@ -163,7 +168,10 @@ export function stripModel(input: StripInput): StripModel {
     const row = rows.length ? rows.reduce((a, b) => b.attempt >= a.attempt ? b : a) : null;
     return row && row.status === "done" ? [row.taskId!] : [];
   });
-  return { chips, now, status, failedBranches, stepsOver, sentence: sentence({ chips, now, index, total, input, failedBranches, survivors, chosen, status }) };
+  // Once the run has ended its approved boards are what the canvas shows; a variant set aside is no longer named there.
+  const ended = ["done", "failed", "stopped"].includes(input.runStatus);
+  const chose = [...chosen.values()].flat();
+  return { chips, now, status, failedBranches, notChosen: ended || !chose.length ? [] : notChosen, chose, stepsOver, sentence: sentence({ chips, now, index, total, input, failedBranches, survivors, chosen, status }) };
 }
 
 /** A run's failure reason in a sentence: the engine's `cannot publish: ` prefix dropped, a capital and a full stop added. */

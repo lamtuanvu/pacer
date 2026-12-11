@@ -513,16 +513,42 @@ test("a failed branch gets a slot that says Failed, and a row in the Boards list
   expect(all(root).some(n => attr(n, "data-step") === "variants" && /Settled · branch b failed/.test(text(n)))).toBe(true);
 });
 
-test("a variant the person rejected is not chosen, never failed: no slot, no Failed row, and the strip says the person chose a", async () => {
-  const project = { ...projectState({ boards: [boardState("sign-in-a", { title: "Sign in · A" })] }), check_kinds: ["design"], run: { runId: "run_1", step: "critique", status: "running", openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: { a: ["sign-in-a"], b: ["sign-in-b"] } } };
+test("a variant the person rejected is not chosen, never failed: a neutral slot and row named by its board, and the strip says the person chose a (frame 04)", async () => {
+  const project = { ...projectState({ boards: [boardState("sign-in-a", { title: "Sign in · A" })] }), check_kinds: ["design"], run: { runId: "run_1", step: "critique", status: "running", openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: { a: ["sign-in-a"], b: ["sign-in-b"] }, boardTitles: { "sign-in-a": "Sign in · A", "sign-in-b": "Sign in · B" } } };
   const steps = [row("system", "done"), row("variants", "done", { branch: "a", taskId: "tsk_a" }), row("variants", "failed", { branch: "b", taskId: "tsk_b", error: "review rejected" }), row("variants", "done"), row("critique", "running")].map(r => ({ ...r, runId: "run_1" }));
   const { root } = await open({ "run.get": () => ({ run: RUN, steps, definition: def, questions: [] }), "run.list": () => [] }, { project });
-  await until(() => text(root).includes("You chose variant A"), 3000);
+  await until(() => text(root).includes("You chose variant A") && all(root).some(n => attr(n, "data-not-chosen-branch") === "b"), 3000);
   expect(text(root)).toContain("You chose variant A, so the run went on to Critique.");
   expect(all(root).some(n => attr(n, "data-step") === "variants" && /Done · you chose a/.test(text(n)))).toBe(true);
-  expect(all(root).some(n => attr(n, "data-failed-branch") === "b")).toBe(false);
-  expect(all(root).some(n => attr(n, "data-failed-row") === "b")).toBe(false);
+  // The slot is neutral and named by the variant's board: Not chosen, never Failed.
+  const slot = must(all(root).find(n => attr(n, "data-not-chosen-branch") === "b"), "not chosen slot");
+  expect(attr(slot, "class")).toContain("cv-failed--none");
+  expect(attr(slot, "aria-label")).toBe("Sign in · B, not chosen");
+  expect(text(slot).replace(/\s+/g, " ")).toContain("Sign in · B");
+  expect(text(slot)).toContain("Not chosen");
+  expect(text(slot)).toContain("You chose variant A, so the run went on without this one.");
+  const rowEl = must(all(root).find(n => attr(n, "data-not-chosen-row") === "b"), "not chosen row");
+  expect(text(rowEl)).toContain("Sign in · B");
+  expect(text(rowEl)).toContain("not chosen, not used");
+  expect(text(rowEl)).toContain("Not chosen");
+  expect(all(root).some(n => attr(n, "data-failed-branch") === "b" || attr(n, "data-failed-row") === "b")).toBe(false);
   expect(text(root)).not.toContain("failed");
+});
+
+test("once the run is done the variant set aside is no longer named; the strip reads as frame 05: review answered, revision skipped", () => {
+  const steps = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "failed", { branch: "b", error: "review rejected" }), row("variants", "done"), row("critique", "done"), row("review", "done")];
+  // The design workflow as it is now: the person's approve ends the run.
+  const design = { entry: "system", edges: [["system", "variants"], ["variants", "critique"], ["critique", "review"], ["review", "done"], ["review", "revise"], ["revise", "review"]].map(([from, to]) => ({ from: from!, to: to! })),
+    steps: { system: { type: "agent" }, variants: { type: "fanout", branches: ["a", "b"] }, critique: { type: "agent" }, review: { type: "human" }, revise: { type: "agent" }, done: { type: "end" } } };
+  const m = read(steps, { definition: design, runStatus: "done", questions: [{ stepId: "review", status: "answered", answer: "approve", answerer: "person" }] });
+  expect(m.notChosen).toEqual([]);
+  expect(m.chips.map(c => [c.label, `${c.word}${c.detail ? ` ${c.detail}` : ""}`])).toEqual([
+    ["Design system", "Done"], ["Variants", "Done you chose a"], ["Critique", "Done"], ["Your review", "Answered: approve"], ["Revision", "Skipped"],
+  ]);
+  expect(chip(m, "review").now).toBe(true);
+  expect(m.sentence).toBe("Done. You approved the design; build its boards from the canvas's Build tab.");
+  // While it ran, the variant set aside was named.
+  expect(read(steps.slice(0, 5).concat(row("review", "waiting")), { definition: design, runStatus: "waiting" }).notChosen).toEqual([{ branch: "b" }]);
 });
 
 test("the strip reads a rejected variant as a choice; a real failure beside it keeps its failure words", () => {
