@@ -287,7 +287,9 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         && let Some(name) = req.uri().path().strip_prefix("/v3/ops/")
         && let Some(op) = state.registry.get(name)
     {
-        let ctx = if crate::native::msg_ops::is_msg_caller_op(op.name) {
+        let ctx = if crate::native::msg_ops::is_msg_caller_op(op.name)
+            || op.name.starts_with("canvas.")
+        {
             let human_session = auth == auth::AuthKind::Bearer
                 && header_value(req.headers(), "x-pacer-session").is_some_and(|session| {
                     session.len() == 64

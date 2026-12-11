@@ -22,6 +22,10 @@ pub(super) fn start(
         Some(health_path(&ctx.pacer_home, core_off)),
     );
     let runtime = Runtime::new(opts);
+    let mut loops = loops;
+    if core_off {
+        loops.push(Arc::new(pacer_canvas::watch::CanvasLoop::new(ctx.clone())));
+    }
     register(&runtime, loops, status, core_off);
     if let Err(error) = runtime.start() {
         eprintln!("pacer: background loops did not start: {error}");

@@ -47,6 +47,7 @@ Layers from bottom (0) to top. Budgets are the planned size at the end of M3; CR
 | 0 | `pacer-task-protocol` (`crates/task-protocol`) | Generated task operation types (`task.*` client ops) from the client schema; CRATE-3 area split | ≤ 10,000 generated | none at runtime |
 | 0 | `pacer-plugin-decision-protocol` (`crates/plugin-decision-protocol`) | Generated plugin `decision.*` method types from the plugin schema; CRATE-3 area split; re-exported through `pacer_plugin::types` | ≤ 10,000 generated | none |
 | 0 | `pacer-plugin-agent-session-protocol` (`crates/plugin-agent-session-protocol`) | Generated plugin `agentSession.*` method types from the plugin schema; CRATE-3 area split; re-exported through `pacer_plugin::types` | ≤ 10,000 generated | none |
+| 9 | `pacer-canvas` (`crates/canvas`) | Canvas projects, boards, jailed files, revisions and scan watcher; above runtime (8), below server (10) | ≤ 5,000 | none |
 | 0 | `pacer-canvas-protocol` (`crates/canvas-protocol`) | Generated design canvas operation types (`canvas.*` client ops) from the client schema; CRATE-3 area split | ≤ 10,000 generated | none at runtime |
 | 0 | `pacer-assistant-protocol` (`crates/assistant-protocol`) | Generated assistant operation types from the client schema; CRATE-3 area split | ≤ 10,000 generated | none at runtime |
 | 0 | `pacer-plugin-protocol` (`crates/plugin-protocol`) | Generated plugin-protocol types (manifest, handshake, observation, UI, diagnostic, capability); entry crate of the plugin protocol, whose definitions win name clashes in `pacer_plugin::types` | ≤ 10,000 generated | none |
@@ -99,9 +100,9 @@ Layers from bottom (0) to top. Budgets are the planned size at the end of M3; CR
 | 8 | `pacer-task-ops` (`crates/task-ops`) | Native task, session, snapshot and shared job operation handlers (reads, list, detail, review, stop, dismiss, diff, wait, `job.*`) | ≤ 2,500 | none |
 | 8 | `pacer-tui` (`crates/tui`) | Dashboard (an API client: ARCH-1) | 1,000–1,200 | `ratatui`, `crossterm` |
 | 8 | `pacer-bundled` (`crates/bundled`) | Table of bundled plugins (manifest text and entry function), from M3 plan 1 | ≤ 300 | none (depends on `plugins-rs/*`) |
-| 9 | `pacer-server` (`crates/server`) | Op registry assembly, HTTP, SSE, WebSocket, stdio, MCP, bridge, embedded app assets | 2,000–2,500 | `axum`, `hyper`, `rmcp` |
-| 10 | `pacer-cli` (`crates/cli`) | Commands, renderers, status line, core exec and self-repair (M1–M2) | 3,000–3,500 | `clap` |
-| 11 | `pacer` (`crates/pacer`) | Binary | ≤ 500 | none |
+| 10 | `pacer-server` (`crates/server`) | Op registry assembly, HTTP, SSE, WebSocket, stdio, MCP, bridge, embedded app assets | 2,000–2,500 | `axum`, `hyper`, `rmcp` |
+| 11 | `pacer-cli` (`crates/cli`) | Commands, renderers, status line, core exec and self-repair (M1–M2) | 3,000–3,500 | `clap` |
+| 12 | `pacer` (`crates/pacer`) | Binary | ≤ 500 | none |
 | SDK | `pacer-plugin` (`crates/plugin-sdk`) | Rust plugin SDK; features `testing`, `install`, `exec`, `wasm`; depends on the plugin protocol crates (`pacer-plugin-protocol`, `pacer-plugin-decision-protocol`, `pacer-plugin-agent-session-protocol`) only; `pacer_plugin::types` re-exports all three | 1,200 core, 3,500–4,000 with features | `wit-bindgen` (feature `wasm`) |
 | SDK | `pacer-fixtures` (`crates/fixtures`) | Conformance fixture plugins | 300–400 | none |
 | Plugins | `plugins-rs/<id>` | One bundled plugin each | 100–2,500 each | per plugin, listed in `xtask/crates.toml` |

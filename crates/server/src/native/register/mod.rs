@@ -7,6 +7,7 @@
 
 pub(crate) mod account;
 pub(crate) mod assistant;
+pub(crate) mod canvas;
 pub(crate) mod client;
 pub(crate) mod config;
 pub(crate) mod desktop;
@@ -51,6 +52,7 @@ pub(crate) fn native_ops() -> &'static [NativeOp] {
         push_all(&mut ops, account::ops());
         push_all(&mut ops, assistant::ops());
         push_all(&mut ops, client::ops());
+        push_all(&mut ops, canvas::ops());
         push_all(&mut ops, config::ops());
         push_all(&mut ops, desktop::ops());
         push_all(&mut ops, discovery::ops());

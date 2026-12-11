@@ -1,0 +1,408 @@
+//! Native canvas operations; schemas validate wire params before file/store work.
+use crate::{err, files, internal, invalid, locked, project, scan, store};
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError, OpFuture, params},
+};
+use rusqlite::params as sql;
+use serde_json::{Value, json};
+
+fn text<'a>(p: &'a Value, key: &str) -> &'a str {
+    p[key].as_str().unwrap_or_default()
+}
+fn url(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+fn forbidden_executor(ctx: &Ctx, op: &str) -> Result<(), CoreError> {
+    if project::executor(ctx)
+        && matches!(
+            op,
+            "canvas.project.close" | "canvas.board.remove" | "canvas.board.restore"
+        )
+    {
+        return Err(err(
+            Code::NotAllowed,
+            "closing a canvas project and removing or restoring a board are for the person and planner",
+        ));
+    }
+    Ok(())
+}
+fn board<'a>(state: &'a Value, p: &Value, default: &str) -> Result<&'a Value, CoreError> {
+    let wanted = p["view"].as_str().unwrap_or(default);
+    state["boards"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|b| b["id"] == p["board"] && b["view"] == wanted)
+        .or_else(|| {
+            if p.get("view").is_none() {
+                state["boards"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|b| b["id"] == p["board"] && b["view"] == "base")
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| err(Code::NotFound, "unknown board"))
+}
+fn handle(ctx: &Ctx, op: &str, p: Value) -> Result<Value, CoreError> {
+    forbidden_executor(ctx, op)?;
+    if op == "canvas.project.open" || op == "canvas.project.create" {
+        let path = project::require_absolute(text(&p, "path"))?;
+        project::allowed(ctx, path)?;
+        let id = locked(ctx, || {
+            if op.ends_with("create") {
+                files::mkdir(&files::ancestor(path)?)?;
+            }
+            let root = path
+                .canonicalize()
+                .map_err(|_| err(Code::NotFound, "project folder not found"))?;
+            if !root.is_dir() {
+                return Err(invalid("project path must be a folder"));
+            }
+            project::allowed(ctx, &root)?;
+            if op.ends_with("create") && std::fs::symlink_metadata(root.join("canvas.json")).is_ok()
+            {
+                return Err(err(
+                    Code::Conflict,
+                    "this folder already has a canvas.json; open it instead",
+                ));
+            }
+            if op.ends_with("open")
+                && files::read(&root, "canvas.json", files::BOARD_LIMIT)
+                    .is_err_and(|e| e.code == Code::NotFound)
+            {
+                return Err(err(
+                    Code::NotFound,
+                    "this folder has no canvas.json; create it first",
+                ));
+            }
+            let db = store::db(ctx)?;
+            let id = project::open(
+                ctx,
+                &db,
+                &root,
+                if op.ends_with("create") {
+                    Some(text(&p, "name"))
+                } else {
+                    None
+                },
+            )?;
+            if op.ends_with("create") {
+                let project = store::project(&db, &id)?;
+                project::write_index(
+                    &db,
+                    &id,
+                    project["rev"].as_i64(),
+                    &root,
+                    project["root"].as_str() == root.to_str(),
+                    &json!({"v":1,"name":p["name"],"boards":[]}),
+                )?;
+            }
+            Ok(id)
+        })?;
+        crate::watch::changed();
+        let state = scan::state(ctx, &id)?;
+        let db = store::db(ctx)?;
+        let (_, _, task) = project::access(ctx, &store::project(&db, &id)?)?;
+        return Ok(project::scoped(state, task.as_deref()));
+    }
+    if op == "canvas.project.list" {
+        let db = store::db(ctx)?;
+        let mut projects = Vec::new();
+        for id in store::ids(&db)? {
+            let row = store::project(&db, &id)?;
+            if project::access(ctx, &row).is_ok() {
+                projects.push(project::summary(&scan::state(ctx, &id)?));
+            }
+        }
+        return Ok(json!({"projects":projects}));
+    }
+    let id = text(&p, "id");
+    let state = scan::state(ctx, id)?;
+    let (root, view, task) = project::access(ctx, &state["project"])?;
+    let state = project::scoped(state, task.as_deref());
+    match op {
+        "canvas.project.get" => {
+            let mut state = state;
+            state["attachments"] = json!([]);
+            state["preview_base"] = json!(format!(
+                "/canvas-preview/{}/",
+                state["project"]["token"].as_str().unwrap_or_default()
+            ));
+            return Ok(state);
+        }
+        "canvas.project.close" => {
+            scan::close(ctx, id)?;
+            return Ok(json!({"closed":true}));
+        }
+        "canvas.board.list" => return Ok(json!({"boards":state["boards"]})),
+        "canvas.board.get" => {
+            let mut b = board(&state, &p, &view)?.clone();
+            b["preview_url"] = json!(format!(
+                "/canvas-preview/{}/{}/{}",
+                state["project"]["token"].as_str().unwrap_or_default(),
+                url(text(&b, "view")),
+                text(&b, "file")
+                    .split(['/', '\\'])
+                    .map(url)
+                    .collect::<Vec<_>>()
+                    .join("/")
+            ));
+            return Ok(b);
+        }
+        "canvas.board.revisions" => {
+            let b = board(&state, &p, "base")?;
+            let db = store::db(ctx)?;
+            let rows = store::revisions(&db, id, text(b, "file"), p["view"].as_str())?
+                .into_iter()
+                .filter(|r| {
+                    project::visible(task.as_deref(), text(r, "view"))
+                        && state["views"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .any(|v| v["view"] == r["view"])
+                })
+                .collect::<Vec<_>>();
+            return Ok(json!({"revisions":rows}));
+        }
+        "canvas.project.export" => {
+            let out = project::require_absolute(text(&p, "out"))?;
+            project::allowed(ctx, out)?;
+            return files::export(ctx, id, &root, out, task.as_deref());
+        }
+        _ => {}
+    }
+    if (op == "canvas.project.set"
+        || (op == "canvas.board.set"
+            && (p["status"] == "approved" || p["override_findings"] == true)))
+        && !project::person(ctx)
+    {
+        return Err(err(
+            Code::NotAllowed,
+            "canvas settings, approval and finding overrides are for the person",
+        ));
+    }
+    locked(ctx, || {
+        let db = store::db(ctx)?;
+        let project = store::project(&db, id)?;
+        let (root, view, _) = project::access(ctx, &project)?;
+        if op == "canvas.project.set" {
+            if let Some(mode) = p["send_mode"].as_str() {
+                db.execute(
+                    "UPDATE canvas_projects SET send_mode=? WHERE id=?",
+                    sql![mode, id],
+                )
+                .map_err(internal)?;
+            }
+            return Ok(());
+        }
+        // Rescan while holding the mutation lock so an external index edit wins expect_rev.
+        let fresh = scan::scan(ctx, &db, id)?;
+        store::expect(&fresh["project"], p["expect_rev"].as_i64())?;
+        let mut index = files::index(&root)?;
+        let pos = index["boards"]
+            .as_array()
+            .and_then(|bs| bs.iter().position(|b| b["id"] == p["board"]))
+            .ok_or_else(|| err(Code::NotFound, "unknown board"))?;
+        let file = text(&index["boards"][pos], "file").to_owned();
+        match op {
+            "canvas.board.set" => {
+                if p.get("override_findings").is_some()
+                    && !matches!(p["status"].as_str(), Some("ready" | "approved"))
+                {
+                    return Err(invalid(
+                        "override_findings applies when status is ready or approved",
+                    ));
+                }
+                let approved = if p["status"] == "approved" {
+                    Some(files::hash(&files::read(&root, &file, files::BOARD_LIMIT)?))
+                } else {
+                    None
+                };
+                let b = &mut index["boards"][pos];
+                for key in ["title", "x", "y", "w", "h", "status"] {
+                    if let Some(value) = p.get(key) {
+                        b[key] = value.clone();
+                    }
+                }
+                for (key, wire) in [
+                    ("section", "section"),
+                    ("viewport", "viewport"),
+                    ("variantOf", "variant_of"),
+                ] {
+                    if let Some(value) = p.get(wire) {
+                        if value.is_null() {
+                            b.as_object_mut().map(|b| b.remove(key));
+                        } else {
+                            b[key] = value.clone();
+                        }
+                    }
+                }
+                index = crate::schema::validate(index)?;
+                project::write_index(
+                    &db,
+                    id,
+                    p["expect_rev"].as_i64(),
+                    &root,
+                    view == "base",
+                    &index,
+                )?;
+                if view == "base" {
+                    if let Some(hash) = approved {
+                        db.execute("INSERT INTO canvas_approvals(project_id,board,hash,at) VALUES(?,?,?,?) ON CONFLICT(project_id,board) DO UPDATE SET hash=excluded.hash,at=excluded.at",sql![id,text(&p,"board"),hash,ctx.now*1000.0]).map_err(internal)?;
+                    } else if p.get("status").is_some() {
+                        db.execute(
+                            "DELETE FROM canvas_approvals WHERE project_id=? AND board=?",
+                            sql![id, text(&p, "board")],
+                        )
+                        .map_err(internal)?;
+                    }
+                }
+            }
+            "canvas.board.remove" => {
+                index["boards"].as_array_mut().map(|bs| bs.remove(pos));
+                for b in index["boards"].as_array_mut().into_iter().flatten() {
+                    if b["variantOf"] == p["board"] {
+                        b.as_object_mut().map(|b| b.remove("variantOf"));
+                    }
+                }
+                project::write_index(
+                    &db,
+                    id,
+                    p["expect_rev"].as_i64(),
+                    &root,
+                    view == "base",
+                    &index,
+                )?;
+                db.execute(
+                    "DELETE FROM canvas_approvals WHERE project_id=? AND board=?",
+                    sql![id, text(&p, "board")],
+                )
+                .map_err(internal)?;
+            }
+            "canvas.board.restore" => {
+                let hash = text(&p, "hash");
+                if !store::revisions(&db, id, &file, Some("base"))?
+                    .iter()
+                    .any(|r| r["hash"] == hash)
+                {
+                    return Err(err(Code::NotFound, "no base revision with that hash"));
+                }
+                let bytes = store::blob(ctx, hash)
+                    .ok_or_else(|| err(Code::NotFound, "revision content is missing or damaged"))?;
+                let dest = files::resolve(&root, &file)?;
+                store::bump(&db, id, p["expect_rev"].as_i64())?;
+                files::atomic(&dest, &bytes)?;
+                store::revision(ctx, &db, id, &view, &file, &bytes, "restore")?;
+            }
+            _ => return Err(invalid("unknown canvas operation")),
+        }
+        Ok(())
+    })?;
+    Ok(project::scoped(scan::state(ctx, id)?, task.as_deref()))
+}
+fn clean_params(op: &str, mut value: Value) -> Result<Value, CoreError> {
+    let suffix = op.strip_prefix("canvas.").unwrap_or_default();
+    let fields: &[&str] = match suffix {
+        "project.open" => &["path"],
+        "project.create" => &["path", "name"],
+        "project.list" => &[],
+        "project.set" => &["id", "send_mode", "forget_check_kinds"],
+        "project.export" => &["id", "out"],
+        "board.get" | "board.revisions" => &["id", "board", "view"],
+        "board.list" => &["id"],
+        "board.set" => &[
+            "id",
+            "board",
+            "expect_rev",
+            "title",
+            "x",
+            "y",
+            "w",
+            "h",
+            "section",
+            "status",
+            "viewport",
+            "variant_of",
+            "override_findings",
+        ],
+        "board.remove" => &["id", "board", "expect_rev"],
+        "board.restore" => &["id", "board", "hash", "expect_rev"],
+        _ => &["id"],
+    };
+    if let Some(map) = value.as_object_mut() {
+        map.retain(|k, _| fields.contains(&k.as_str()));
+    }
+    if value
+        .get("expect_rev")
+        .is_some_and(|v| v.as_i64().is_none_or(|n| n < 0))
+    {
+        return Err(invalid("expect_rev must be a nonnegative integer"));
+    }
+    for key in ["w", "h"] {
+        if value
+            .get(key)
+            .is_some_and(|v| v.as_f64().is_none_or(|n| n <= 0.0 || !n.is_finite()))
+        {
+            return Err(invalid(format!("{key} must be positive")));
+        }
+    }
+    Ok(value)
+}
+macro_rules! op {
+    ($name:ident,$wire:literal,$ty:ident) => {
+        pub fn $name(ctx: &Ctx, value: Value) -> OpFuture<'_> {
+            Box::pin(async move {
+                let value = if value.is_null() { json!({}) } else { value };
+                let value = clean_params($wire, value)?;
+                let _: pacer_canvas_protocol::$ty = params(value.clone())?;
+                handle(ctx, $wire, value)
+            })
+        }
+    };
+}
+op!(project_open, "canvas.project.open", CanvasProjectOpenParams);
+op!(
+    project_create,
+    "canvas.project.create",
+    CanvasProjectCreateParams
+);
+op!(
+    project_close,
+    "canvas.project.close",
+    CanvasProjectCloseParams
+);
+op!(project_get, "canvas.project.get", CanvasProjectGetParams);
+op!(project_list, "canvas.project.list", CanvasProjectListParams);
+op!(project_set, "canvas.project.set", CanvasProjectSetParams);
+op!(
+    project_export,
+    "canvas.project.export",
+    CanvasProjectExportParams
+);
+op!(board_get, "canvas.board.get", CanvasBoardGetParams);
+op!(board_list, "canvas.board.list", CanvasBoardListParams);
+op!(board_set, "canvas.board.set", CanvasBoardSetParams);
+op!(board_remove, "canvas.board.remove", CanvasBoardRemoveParams);
+op!(
+    board_revisions,
+    "canvas.board.revisions",
+    CanvasBoardRevisionsParams
+);
+op!(
+    board_restore,
+    "canvas.board.restore",
+    CanvasBoardRestoreParams
+);

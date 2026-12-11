@@ -122,13 +122,13 @@ layer = 8
 layer = 8
 heavy = ["axum", "hyper"]
 [crates.pacer-server]
-layer = 9
+layer = 10
 heavy = ["axum", "hyper"]
 [crates.pacer-cli]
-layer = 10
+layer = 11
 heavy = ["clap"]
 [crates.pacer]
-layer = 11
+layer = 12
 binary = true
 [crates.pacer-plugin]
 layer = "sdk"
@@ -238,3 +238,6 @@ forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 [crates.pacer-runtime]
 layer = 8
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
+[crates.pacer-canvas]
+layer = 9
