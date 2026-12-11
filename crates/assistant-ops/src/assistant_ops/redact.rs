@@ -84,6 +84,13 @@ impl Redactor {
         Self { secrets, home }
     }
 
+    /// This redactor with one more secret.
+    pub fn with_secret(&self, secret: &str) -> Self {
+        let mut secrets = self.secrets.clone();
+        secrets.push(secret.to_owned());
+        Self::new(secrets, self.home.clone())
+    }
+
     /// Every string in `value`, redacted; keys and every other value unchanged.
     pub fn json(&self, value: &Value) -> Value {
         match value {

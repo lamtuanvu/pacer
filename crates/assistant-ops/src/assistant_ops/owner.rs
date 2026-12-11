@@ -3,59 +3,101 @@
 //! text: `<pbi_start_tvsec>:<pbi_start_tvusec>` on macOS, `<boot id>:<start ticks>` on Linux.
 use pacer_store::assistant::turns::Owner;
 
+/// What a lookup of a process found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Lookup {
+    /// It runs, and started at this identity.
+    Started(String),
+    /// Provably gone: no such process, or a zombie.
+    Gone,
+    /// The platform would not say (no permission, an unreadable or unexpected record).
+    Unknown,
+}
+
 /// This process as a turn's owner, or none when the platform cannot say (its turns are then judged by age alone).
 pub fn own() -> Option<Owner> {
     let pid = std::process::id();
-    start_of(pid).map(|start| Owner {
-        pid: i64::from(pid),
-        start,
-    })
+    match start_of(pid) {
+        Lookup::Started(start) => Some(Owner {
+            pid: i64::from(pid),
+            start,
+        }),
+        _ => None,
+    }
 }
 
-/// Whether the process `pid` exists and started at `start`. A lookup that fails says it is gone: the turn then
-/// waits for nothing, and is settled.
+/// Whether the owner `pid` started at `start` may still run: false only when it is provably gone (no such process,
+/// a zombie, or another process with a different start). A lookup that fails for any other reason (a sandbox that
+/// denies it, say) proves nothing, so the turn keeps its slot and only the age rule can settle it.
 pub fn alive(pid: i64, start: &str) -> bool {
-    u32::try_from(pid)
-        .ok()
-        .filter(|p| *p > 0)
-        .and_then(start_of)
-        .is_some_and(|now| now == start)
+    let Some(pid) = u32::try_from(pid).ok().filter(|p| *p > 0) else {
+        return false;
+    };
+    judge(&start_of(pid), start)
+}
+
+fn judge(found: &Lookup, start: &str) -> bool {
+    match found {
+        Lookup::Started(now) => now == start,
+        Lookup::Gone => false,
+        Lookup::Unknown => true,
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn start_of(pid: u32) -> Option<String> {
+fn start_of(pid: u32) -> Lookup {
     use libproc::{bsd_info::BSDInfo, proc_pid::pidinfo};
-    let info = pidinfo::<BSDInfo>(i32::try_from(pid).ok()?, 0).ok()?;
-    // A zombie (SZOMB) has exited: it owns nothing.
-    if info.pbi_pid != pid || info.pbi_status == 5 || info.pbi_start_tvsec == 0 {
-        return None;
+    let Ok(raw) = i32::try_from(pid) else {
+        return Lookup::Gone;
+    };
+    match pidinfo::<BSDInfo>(raw, 0) {
+        // A zombie (SZOMB) has exited: it owns nothing.
+        Ok(info) if info.pbi_pid != pid || info.pbi_status == 5 => Lookup::Gone,
+        Ok(info) if info.pbi_start_tvsec == 0 => Lookup::Unknown,
+        Ok(info) => Lookup::Started(format!(
+            "{}:{}",
+            info.pbi_start_tvsec, info.pbi_start_tvusec
+        )),
+        // The info call failed: only "no such process" from a signal probe says gone.
+        Err(_) => match nix::sys::signal::kill(nix::unistd::Pid::from_raw(raw), None) {
+            Err(nix::errno::Errno::ESRCH) => Lookup::Gone,
+            _ => Lookup::Unknown,
+        },
     }
-    Some(format!(
-        "{}:{}",
-        info.pbi_start_tvsec, info.pbi_start_tvusec
-    ))
 }
 
 #[cfg(target_os = "linux")]
-fn start_of(pid: u32) -> Option<String> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let rest = stat.get(stat.rfind(')')? + 2..)?;
+fn start_of(pid: u32) -> Lookup {
+    let stat = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Lookup::Gone,
+        Err(_) => return Lookup::Unknown,
+    };
+    let Some(rest) = stat.rfind(')').and_then(|at| stat.get(at + 2..)) else {
+        return Lookup::Unknown;
+    };
     let mut fields = rest.split(' ');
     // Field 3 is the state; a zombie owns nothing. Field 22 is the start time in ticks since boot.
-    if fields.next()? == "Z" {
-        return None;
+    match fields.next() {
+        Some("Z") => return Lookup::Gone,
+        None => return Lookup::Unknown,
+        _ => {}
     }
-    let ticks = fields.nth(18)?;
-    if ticks.is_empty() || !ticks.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
+    let Some(ticks) = fields
+        .nth(18)
+        .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+    else {
+        return Lookup::Unknown;
+    };
+    match std::fs::read_to_string("/proc/sys/kernel/random/boot_id") {
+        Ok(boot) => Lookup::Started(format!("{}:{ticks}", boot.trim())),
+        Err(_) => Lookup::Unknown,
     }
-    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
-    Some(format!("{}:{ticks}", boot.trim()))
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn start_of(_pid: u32) -> Option<String> {
-    None
+fn start_of(_pid: u32) -> Lookup {
+    Lookup::Unknown
 }
 
 #[cfg(test)]
@@ -81,8 +123,17 @@ mod tests {
         let pid = child.id();
         let start = start_of(pid);
         child.wait().unwrap();
-        if let Some(start) = start {
+        if let Lookup::Started(start) = start {
             assert!(!alive(i64::from(pid), &start));
         }
+    }
+
+    #[test]
+    fn only_a_definite_answer_says_gone_and_an_unknown_lookup_keeps_the_owner() {
+        assert!(judge(&Lookup::Started("1:2".into()), "1:2"));
+        assert!(!judge(&Lookup::Started("1:3".into()), "1:2"));
+        assert!(!judge(&Lookup::Gone, "1:2"));
+        // A denied or unreadable lookup proves nothing: the age rule decides.
+        assert!(judge(&Lookup::Unknown, "1:2"));
     }
 }

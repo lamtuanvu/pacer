@@ -1076,8 +1076,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         && auth != auth::AuthKind::Task
         && !state.scoped_work
         && let Some(turn_id) = stream_turn(path)
-        && (state.core_off
-            || pacer_assistant_ops::assistant_ops::engine::subscribe(turn_id).is_some())
+        && (state.core_off || pacer_assistant_ops::assistant_ops::engine::is_live(turn_id))
     {
         if req.method() != axum::http::Method::GET {
             return (StatusCode::METHOD_NOT_ALLOWED, "method not allowed\n").into_response();
@@ -1144,15 +1143,13 @@ fn still_core_route(path: &str) -> bool {
         || path.starts_with("/v3/desktop/capture/")
         || path.starts_with("/v3/canvas/report/")
 }
-/// `/v2/assistant/turns/<id>/stream` (and its /v3 spelling): answered here for a
-/// turn this process runs, and for every turn with the core off; a turn the core
-/// runs (the executor backend until S6.A4) still streams from Core. This mirrors
-/// the TS regex after its `/v3/` → `/v2/` rewrite: `[A-Za-z0-9_-]{1,128}` for the
-/// turn id.
+/// `/v3/assistant/turns/<id>/stream`: answered here for a turn this process
+/// runs, and for every turn with the core off; a turn the core runs (the
+/// executor backend until S6.A4) still streams from Core. The turn id matches
+/// the TS regex, `[A-Za-z0-9_-]{1,128}`. The `/v2` spelling is not served here
+/// (spec drop A-4): it goes to Core like every `/v2` path, which answers 404.
 fn is_assistant_stream(path: &str) -> bool {
-    let rest = path
-        .strip_prefix("/v3/assistant/turns/")
-        .or_else(|| path.strip_prefix("/v2/assistant/turns/"));
+    let rest = path.strip_prefix("/v3/assistant/turns/");
     rest.is_some_and(|rest| {
         let Some((id, suffix)) = rest.split_once("/stream") else {
             return false;
@@ -1166,8 +1163,7 @@ fn is_assistant_stream(path: &str) -> bool {
 }
 /// The turn id of an assistant stream path.
 fn stream_turn(path: &str) -> Option<&str> {
-    path.strip_prefix("/v3/assistant/turns/")
-        .or_else(|| path.strip_prefix("/v2/assistant/turns/"))?
+    path.strip_prefix("/v3/assistant/turns/")?
         .strip_suffix("/stream")
 }
 /// The `PACER_FORWARD_OPS=http.events` and `http.task_log_follow` escapes skip

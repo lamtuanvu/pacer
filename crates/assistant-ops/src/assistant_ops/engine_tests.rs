@@ -4,6 +4,43 @@ use super::super::backend::BoxFuture;
 use super::*;
 use std::sync::atomic::AtomicUsize;
 
+/// The runtime, the slots and the stop flag are process-wide: the engine tests run one at a time.
+static ENGINE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static PREPARE_DELAY: Mutex<Option<Duration>> = Mutex::new(None);
+
+/// How long `prepare` waits before it starts (a test drops an ask partway through).
+pub(super) fn prepare_delay() -> Option<Duration> {
+    *PREPARE_DELAY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn install_stub(stub: Arc<Stub>) {
+    install(Runtime {
+        reads: Arc::new(Budget),
+        cards: Arc::new(StoreCards),
+        pacer: stub,
+        executor: None,
+    });
+}
+
+fn stub(hang: bool) -> Arc<Stub> {
+    Arc::new(Stub {
+        hang,
+        calls: AtomicUsize::new(0),
+    })
+}
+
+async fn wait_thinking(turn_id: &str) {
+    for _ in 0..500 {
+        if live::get(turn_id)
+            .is_some_and(|l| l.subscribe().replay.iter().any(|f| f["status"] == THINKING))
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the backend call never started");
+}
+
 fn ctx(dir: &std::path::Path) -> Ctx {
     Ctx::with(
         dir.to_path_buf(),
@@ -90,9 +127,9 @@ async fn wait_done(turn_id: &str) -> Vec<Value> {
     frames
 }
 
-// One test drives both cases: the runtime and the slots are process-wide.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_streams_runs_its_tool_stores_its_journal_and_a_cancel_stops_the_next() {
+    let _engine = ENGINE.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx(dir.path());
     set_up(&ctx);
@@ -207,4 +244,113 @@ fn the_system_text_names_the_day_and_the_scope() {
         text.ends_with("Today is 1970-01-01. Scope: dispatch, last 7 days."),
         "{text}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ask_dropped_while_it_is_prepared_frees_the_slot() {
+    let _engine = ENGINE.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(dir.path());
+    set_up(&ctx);
+    let stub = stub(false);
+    install_stub(stub.clone());
+    *PREPARE_DELAY.lock().unwrap() = Some(Duration::from_secs(5));
+    let dropped = tokio::time::timeout(
+        Duration::from_millis(100),
+        assistant_ask(
+            &ctx,
+            json!({"text": "q", "scope": {"kind": "dispatch"}, "requestId": "d1"}),
+        ),
+    )
+    .await;
+    *PREPARE_DELAY.lock().unwrap() = None;
+    assert!(dropped.is_err(), "the ask should still be preparing");
+    assert!(busy(&ctx).is_none(), "the dropped ask still holds the slot");
+    let started = assistant_ask(
+        &ctx,
+        json!({"text": "q", "scope": {"kind": "dispatch"}, "requestId": "d2"}),
+    )
+    .await
+    .unwrap();
+    let frames = wait_done(started["turnId"].as_str().unwrap()).await;
+    assert_eq!(frames.last().unwrap()["done"], json!({"state": "done"}));
+    assert_eq!(stub.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_repeats_of_one_request_start_one_turn() {
+    let _engine = ENGINE.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(dir.path());
+    set_up(&ctx);
+    let stub = stub(false);
+    install_stub(stub.clone());
+    let ask = json!({"text": "q", "scope": {"kind": "dispatch"}, "requestId": "same"});
+    let (a, b, c) = tokio::join!(
+        assistant_ask(&ctx, ask.clone()),
+        assistant_ask(&ctx, ask.clone()),
+        assistant_ask(&ctx, ask.clone())
+    );
+    let a = a.unwrap();
+    assert_eq!(b.unwrap(), a);
+    assert_eq!(c.unwrap(), a);
+    wait_done(a["turnId"].as_str().unwrap()).await;
+    assert_eq!(stub.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_past_its_cap_ends_with_an_error() {
+    let _engine = ENGINE.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(dir.path());
+    set_up(&ctx);
+    install_stub(stub(true));
+    CAP_MS.store(300, Ordering::SeqCst);
+    let started = assistant_ask(
+        &ctx,
+        json!({"text": "q", "scope": {"kind": "dispatch"}, "requestId": "cap"}),
+    )
+    .await;
+    let at = Instant::now();
+    let turn_id = started.unwrap()["turnId"].as_str().unwrap().to_owned();
+    let frames = wait_done(&turn_id).await;
+    CAP_MS.store(TURN_CAP.as_millis() as u64, Ordering::SeqCst);
+    assert!(at.elapsed() < Duration::from_secs(3));
+    assert_eq!(frames.last().unwrap()["done"]["state"], "error");
+    let view = with_db(&ctx, |db| store::turn(db, &turn_id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(view["state"], "error");
+    assert_eq!(view["error"], "The model did not answer in time.");
+    assert!(busy(&ctx).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shutdown_stores_a_running_turn_as_interrupted() {
+    let _engine = ENGINE.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(dir.path());
+    set_up(&ctx);
+    install_stub(stub(true));
+    let started = assistant_ask(
+        &ctx,
+        json!({"text": "q", "scope": {"kind": "dispatch"}, "requestId": "stop"}),
+    )
+    .await
+    .unwrap();
+    let turn_id = started["turnId"].as_str().unwrap().to_owned();
+    wait_thinking(&turn_id).await;
+    let at = Instant::now();
+    // Other tests' bare lives (no turn behind them) never close, so the stop is timed by this turn's end.
+    let stopping = tokio::spawn(shutdown(Duration::from_secs(2)));
+    let frames = wait_done(&turn_id).await;
+    assert!(at.elapsed() < Duration::from_secs(2));
+    stopping.await.unwrap();
+    STOPPING.store(false, Ordering::SeqCst);
+    assert_eq!(frames.last().unwrap()["done"]["state"], "error");
+    let view = with_db(&ctx, |db| store::turn(db, &turn_id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(view["state"], "error");
+    assert_eq!(view["error"], store::INTERRUPTED);
 }

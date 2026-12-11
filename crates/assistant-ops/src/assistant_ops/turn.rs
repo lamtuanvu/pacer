@@ -5,7 +5,7 @@ use super::params::{Params, parse};
 use super::unavailable;
 use pacer_foundation::{
     Ctx,
-    api::{CoreError, OpFuture},
+    api::{Code, CoreError, OpFuture},
 };
 use serde_json::{Value, json};
 
@@ -55,6 +55,20 @@ fn request(_ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError> {
     Ok(json!({"op": op, "params": params}))
 }
 
+/// The answer for a bridged ask or summary while a question already runs in this home (this process's slot, or a
+/// live turn in the store): the core checks only its own slot, so two questions could otherwise run at once.
+pub fn busy_reply(ctx: &Ctx, op: &str) -> Option<Result<Value, CoreError>> {
+    if !matches!(op, "assistant.ask" | "assistant.summarise") {
+        return None;
+    }
+    let reason = super::engine::busy(ctx)?;
+    Some(if op == "assistant.ask" {
+        Err(CoreError::new(Code::Conflict, reason))
+    } else {
+        Ok(json!({"summarised": false, "reason": reason}))
+    })
+}
+
 /// Run `op` through the door's Core bridge.
 pub fn call<'a>(
     ctx: &'a Ctx,
@@ -64,6 +78,9 @@ pub fn call<'a>(
 ) -> OpFuture<'a> {
     Box::pin(async move {
         let request = request(ctx, op, params)?;
+        if let Some(reply) = busy_reply(ctx, op) {
+            return reply;
+        }
         bridge.call(request).await
     })
 }

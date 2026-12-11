@@ -6,9 +6,12 @@
 //! A turn records its owner (pid and start identity) so another process never mistakes it for its own, and so a
 //! turn whose service stopped is settled as interrupted. A turn is cut off well before the store's backstop
 //! ([`TURN_CAP`] against `INTERRUPTED_AFTER_S`), so a live turn is never settled under its owner.
-use super::backend::{Backend, Call, Delta, Fact, Limits, Outcome, Role, ToolFuture, TurnIo};
+use super::backend::{
+    Backend, Call, Delta, Fact, Limits, Outcome, Role, Secret, ToolFuture, TurnIo,
+};
 use super::digest::{self, DigestInput, Mention};
 use super::live::{self, Live, clip_for_app, item};
+use super::redact::Redactor;
 use super::summarise::{self, Fullness, SUMMARY_STATUS};
 use super::tools::{ReadOps, Scope};
 use super::turn_tools::{self, OpenTurn, ToolLine, ToolState, TurnSpec, TurnTools};
@@ -44,8 +47,14 @@ use tokio_util::sync::CancellationToken;
 
 /// `ASSISTANT_MAX_DEADLINE_MS`: the most one backend call may take.
 pub const MAX_DEADLINE_MS: i64 = 120_000;
-/// The most a whole turn may take (a summary and the question's own call), kept under the store's backstop.
+/// The most a whole turn may take from its row's start (a summary and the question's own call), kept under the
+/// store's 300 s backstop.
 pub const TURN_CAP: Duration = Duration::from_secs(280);
+static CAP_MS: AtomicU64 = AtomicU64::new(280_000);
+
+fn turn_cap() -> Duration {
+    Duration::from_millis(CAP_MS.load(Ordering::SeqCst))
+}
 const THINKING: &str = "Thinking…";
 const STILL_ANSWERING: &str =
     "The assistant is still answering. Wait for it, or cancel the answer.";
@@ -140,6 +149,57 @@ fn taken(slot: &Slot) -> &'static str {
         Slot::Summary { .. } => SUMMARISING,
         _ => STILL_ANSWERING,
     }
+}
+
+/// An ask's hold on the slot while it is prepared. Dropped before it becomes a turn (the caller went away, or the
+/// ask was refused), it frees the slot.
+struct Reservation {
+    home: PathBuf,
+    held: bool,
+}
+
+impl Reservation {
+    fn take(home: &PathBuf) -> Result<Self, CoreError> {
+        let mut slots = slots();
+        if let Some(slot) = slots.get(home) {
+            return Err(CoreError::new(Code::Conflict, taken(slot)));
+        }
+        slots.insert(home.clone(), Slot::Reserved);
+        Ok(Self {
+            home: home.clone(),
+            held: true,
+        })
+    }
+
+    /// The turn takes the slot over.
+    fn into_turn(mut self, turn_id: &str) {
+        slots().insert(self.home.clone(), Slot::Turn(turn_id.to_owned()));
+        self.held = false;
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if !self.held {
+            return;
+        }
+        let mut slots = slots();
+        if matches!(slots.get(&self.home), Some(Slot::Reserved)) {
+            slots.remove(&self.home);
+        }
+    }
+}
+
+/// Why a question cannot start in this home now: this process's slot, or a live turn in the store (another
+/// process's, the core's included). The core checks only its own slot, so a bridged ask asks here first.
+pub fn busy(ctx: &Ctx) -> Option<String> {
+    if let Some(slot) = slots().get(&ctx.pacer_home) {
+        return Some(taken(slot).to_owned());
+    }
+    super::housekeeping::live_turn(ctx)
+        .ok()
+        .flatten()
+        .map(|_| STILL_ANSWERING.to_owned())
 }
 
 /// Frees the slot if this turn still holds it.
@@ -392,30 +452,13 @@ async fn start_ask(ctx: &Ctx, ask: &Value) -> Result<Value, CoreError> {
             "seedFrom starts a new chat; leave conversationId out.",
         ));
     }
-    {
-        // Reserve the slot before any await, so two concurrent asks cannot both pass.
-        let mut slots = slots();
-        if let Some(slot) = slots.get(&ctx.pacer_home) {
-            return Err(CoreError::new(Code::Conflict, taken(slot)));
-        }
-        slots.insert(ctx.pacer_home.clone(), Slot::Reserved);
-    }
-    let prepared = prepare(ctx, &text, &scope, conversation, seed).await;
-    let (turn, settings, stored) = {
-        let mut slots = slots();
-        match prepared {
-            Ok((turn, settings, stored)) => {
-                slots.insert(ctx.pacer_home.clone(), Slot::Turn(turn.turn_id.clone()));
-                (turn, settings, stored)
-            }
-            Err(error) => {
-                if matches!(slots.get(&ctx.pacer_home), Some(Slot::Reserved)) {
-                    slots.remove(&ctx.pacer_home);
-                }
-                return Err(error);
-            }
-        }
-    };
+    // Reserve the slot before any await, so two concurrent asks cannot both pass. The reservation frees the slot
+    // if this future is dropped (the caller went away) or the ask is refused.
+    let reservation = Reservation::take(&ctx.pacer_home)?;
+    let (turn, settings, stored, redactor) =
+        prepare(ctx, &text, &scope, conversation, seed).await?;
+    // No await from here to the spawn: the turn row exists, so the turn must run.
+    reservation.into_turn(&turn.turn_id);
     let live = live::start(&turn.turn_id);
     live.upsert(item(
         &turn.turn_id,
@@ -440,7 +483,13 @@ async fn start_ask(ctx: &Ctx, ask: &Value) -> Result<Value, CoreError> {
         let task = {
             let (ctx, live) = (ctx.clone(), Arc::clone(&live));
             tokio::spawn(async move {
-                run_turn(&ctx, &live, &turn, &text, &scope, &mentions, &settings).await;
+                let asked = Asked {
+                    question: &text,
+                    scope: &scope,
+                    mentions: &mentions,
+                    settings: &settings,
+                };
+                run_turn(&ctx, &live, &turn, asked, redactor).await;
             })
         };
         if task.await.is_err() {
@@ -459,7 +508,11 @@ async fn prepare(
     scope: &Value,
     conversation: Option<&str>,
     seed: Option<&str>,
-) -> Result<(Turn, Settings, String), CoreError> {
+) -> Result<(Turn, Settings, String, Redactor), CoreError> {
+    #[cfg(test)]
+    if let Some(delay) = tests::prepare_delay() {
+        tokio::time::sleep(delay).await;
+    }
     if let Some(refusal) = admission::admission(ctx).await? {
         let error = CoreError::new(Code::NotAllowed, refusal.reason);
         return Err(match refusal.hint {
@@ -469,8 +522,9 @@ async fn prepare(
     }
     let settings = settings(ctx)?;
     super::housekeeping::run(ctx)?;
-    // The stored question is redacted like everything else that is kept.
-    let stored = secrets::redactor_for(ctx).await.text(text);
+    // The stored question is redacted like everything else that is kept; the turn reuses this redactor.
+    let redactor = secrets::redactor_for(ctx).await;
+    let stored = redactor.text(text);
     if let Some(conversation) = conversation
         && let Some(moved) = runs_elsewhere(ctx, conversation, &settings)?
     {
@@ -517,6 +571,7 @@ async fn prepare(
             },
             settings,
             stored,
+            redactor,
         )),
         Start::UnknownConversation => Err(CoreError::new(Code::NotFound, "Unknown conversation.")),
         // Another process on this home is answering.
@@ -532,6 +587,7 @@ struct Host {
     live: Arc<Live>,
     tools: Arc<TurnTools>,
     shown: Arc<Mutex<Option<Value>>>,
+    redactor: Arc<Mutex<Redactor>>,
 }
 
 impl TurnIo for Host {
@@ -558,6 +614,11 @@ impl TurnIo for Host {
             }
             // The executor backend's model list is stored by S6.A4.
             Fact::Models(_) => {}
+            Fact::Secret(Secret(secret)) => {
+                self.live.add_secret(&secret);
+                let mut redactor = self.redactor.lock().unwrap_or_else(PoisonError::into_inner);
+                *redactor = redactor.with_secret(&secret);
+            }
         }
     }
 
@@ -617,39 +678,47 @@ impl TurnIo for Host {
 }
 
 /// What the question's part of a turn leaves for its end.
-#[derive(Default)]
 struct Progress {
     open: Option<OpenTurn>,
-    redactor: Option<super::redact::Redactor>,
+    /// The turn's one redactor, with any secret the backend read added.
+    redactor: Arc<Mutex<Redactor>>,
     shown: Arc<Mutex<Option<Value>>>,
+}
+
+impl Progress {
+    fn redactor(&self) -> Redactor {
+        self.redactor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// What was asked.
+struct Asked<'a> {
+    question: &'a str,
+    scope: &'a Value,
+    mentions: &'a [Mention],
+    settings: &'a Settings,
 }
 
 /// Set while the service stops: a turn it cuts short ends as interrupted, not cancelled.
 static STOPPING: AtomicBool = AtomicBool::new(false);
 
-async fn run_turn(
-    ctx: &Ctx,
-    live: &Arc<Live>,
-    turn: &Turn,
-    question: &str,
-    scope: &Value,
-    mentions: &[Mention],
-    settings: &Settings,
-) {
+async fn run_turn(ctx: &Ctx, live: &Arc<Live>, turn: &Turn, asked: Asked<'_>, redactor: Redactor) {
+    let settings = asked.settings;
     let max_output = settings.limit("maxOutputTokens").max(0) as u64;
-    let mut progress = Progress::default();
+    live.set_redactor(redactor.clone());
+    let mut progress = Progress {
+        open: None,
+        redactor: Arc::new(Mutex::new(redactor)),
+        shown: Arc::default(),
+    };
+    // The cap counts from the turn row's start (`ctx.now`), so the time the ask took is spent from it.
+    let spent = Duration::from_secs_f64((ctx.at_now().now - ctx.now).max(0.0));
     let answered = tokio::time::timeout(
-        TURN_CAP,
-        answer(
-            ctx,
-            live,
-            turn,
-            question,
-            scope,
-            mentions,
-            settings,
-            &mut progress,
-        ),
+        turn_cap().saturating_sub(spent),
+        answer(ctx, live, turn, &asked, &mut progress),
     )
     .await;
     let mut usage = UsageRow {
@@ -660,12 +729,8 @@ async fn run_turn(
         coverage: "unknown".into(),
     };
     let (mut state, mut answer_text, mut error) = ("done", String::new(), None::<String>);
-    let redact = |text: &str| {
-        progress
-            .redactor
-            .as_ref()
-            .map_or_else(|| text.to_owned(), |r| r.text(text))
-    };
+    let final_redactor = progress.redactor();
+    let redact = |text: &str| final_redactor.text(text);
     match answered {
         Ok(Ok(out)) => {
             usage = UsageRow {
@@ -869,25 +934,21 @@ fn encode_component(text: &str) -> String {
 }
 
 /// The question's part of a turn: everything up to the backend's reply.
-#[allow(clippy::too_many_arguments)]
 async fn answer(
     ctx: &Ctx,
     live: &Arc<Live>,
     turn: &Turn,
-    question: &str,
-    scope_value: &Value,
-    mentions: &[Mention],
-    settings: &Settings,
+    asked: &Asked<'_>,
     progress: &mut Progress,
 ) -> Result<Outcome, CoreError> {
+    let (question, scope_value, mentions, settings) =
+        (asked.question, asked.scope, asked.mentions, asked.settings);
     let started = Instant::now();
     let rt = runtime();
     let cancelled = || CoreError::new(Code::Conflict, "Cancelled.");
     let account =
         account_for(ctx, settings).ok_or_else(|| CoreError::new(Code::NotAllowed, GONE))?;
-    let redactor = secrets::redactor_for(ctx).await;
-    live.set_redactor(redactor.clone());
-    progress.redactor = Some(redactor.clone());
+    let redactor = progress.redactor();
     let backend = rt
         .backend(&settings.backend)
         .ok_or_else(|| CoreError::new(Code::NotAllowed, NO_EXECUTOR).hint(CHOOSE_PACER))?;
@@ -1034,6 +1095,7 @@ async fn answer(
         live: Arc::clone(live),
         tools,
         shown: Arc::clone(&progress.shown),
+        redactor: Arc::clone(&progress.redactor),
     });
     let call = Call {
         conversation_id: turn.conversation_id.clone(),
@@ -1131,6 +1193,11 @@ pub fn assistant_cancel(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 /// A turn's stream: the frames so far and the rest while it runs; none when this process has no such turn.
 pub fn subscribe(turn_id: &str) -> Option<live::Subscription> {
     live::get(turn_id).map(|l| l.subscribe())
+}
+
+/// Whether this process runs (or just ran) the turn: a probe that opens no listener.
+pub fn is_live(turn_id: &str) -> bool {
+    live::get(turn_id).is_some()
 }
 
 /// The service is stopping: every running turn is cut short (its backend stopped, its processes killed) and

@@ -78,6 +78,18 @@ pub enum Fact {
     Context { used: f64, max: f64 },
     /// The models the account offers, as its CLI listed them (untrusted).
     Models(Vec<Value>),
+    /// A secret the backend read for this call (the account key): the turn redacts it from then on.
+    Secret(Secret),
+}
+
+/// A secret value whose debug print never shows it.
+#[derive(Clone, PartialEq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(..)")
+    }
 }
 
 pub type ToolFuture<'a> = BoxFuture<'a, Result<String, String>>;

@@ -479,8 +479,16 @@ async fn forward_input<
                             &request_ctx,
                             op.name,
                             params,
-                        ) {
-                            Ok(()) => {
+                        )
+                        .map(|()| {
+                            crate::native::assistant_turn_sync::busy_reply(&request_ctx, op.name)
+                        }) {
+                            Ok(Some(reply)) => {
+                                if let Some(id) = request.get("id") {
+                                    write_line(out, &rpc_line(id, reply)?).await?;
+                                }
+                            }
+                            Ok(None) => {
                                 core.write_all(&line).await?;
                                 core.flush().await?;
                             }

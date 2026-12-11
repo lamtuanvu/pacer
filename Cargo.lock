@@ -1535,6 +1535,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "libproc",
+ "nix 0.31.3",
  "pacer-account-ops",
  "pacer-assistant-backend",
  "pacer-config",

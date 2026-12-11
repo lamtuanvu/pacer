@@ -442,7 +442,7 @@ fn running(db: &Connection) -> Result<Vec<Running>> {
 /// A turn left `running` that cannot finish, settled as `error` with [`INTERRUPTED`] (which frees its slot): one
 /// whose recorded owner (pid and start identity, see [`turns::Owner`]) is gone, at once; any other once it is older
 /// than `older_than` seconds. `alive` is asked only with a full identity, never with a pid alone. Returns the
-/// settled turn ids.
+/// settled turn ids. Each settled turn's `pag_` grants are revoked in the same transaction.
 pub fn settle_interrupted(
     db: &Connection,
     now: f64,
@@ -459,6 +459,8 @@ pub fn settle_interrupted(
             "UPDATE assistant_turns SET state='error',error=? WHERE id=? AND state='running'",
             params![INTERRUPTED, id],
         )?;
+        // A turn that ended this way never closed its tools: its grants die with it, not at their expiry.
+        grants::revoke(&tx, &id)?;
         settled.push(id);
     }
     tx.commit()?;

@@ -1,7 +1,7 @@
 //! The `pacer` backend: the Rig agent loop of `pacer-assistant-backend`, run in this process (decision B11). It
 //! needs no `pag_` grant (its tools are called in process, through [`TurnIo::tool`]) and reports no context figure.
 //! The account key is read here, for this call only, and never stored, logged or shown.
-use super::backend::{Backend, BoxFuture, Call, Delta, Outcome, TurnIo};
+use super::backend::{Backend, BoxFuture, Call, Delta, Fact, Outcome, Secret, TurnIo};
 use super::strategy::{self, Place};
 use pacer_assistant_backend::{
     Api, DeltaKind, Endpoint, Failure, Host, Limits, Request, ToolDef, ToolFuture,
@@ -114,6 +114,10 @@ impl Backend for PacerBackend {
     ) -> BoxFuture<'a, Result<Outcome, CoreError>> {
         Box::pin(async move {
             let (model, endpoint) = endpoint(ctx, &call).await?;
+            // The turn redacts the key it sends, even one its redactor could not read in time.
+            if let Some(key) = &endpoint.key {
+                io.fact(Fact::Secret(Secret(key.clone())));
+            }
             let request = Request {
                 turn_id: call.turn_id,
                 model,

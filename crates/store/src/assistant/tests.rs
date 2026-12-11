@@ -528,3 +528,25 @@ fn a_fork_has_new_ids_no_session_no_usage_and_no_waiting_card() {
         .unwrap();
     assert_eq!(summary, None);
 }
+
+#[test]
+fn a_settled_turn_loses_its_grants_and_a_live_one_keeps_them() {
+    let (_dir, mut store) = open();
+    let db = database(&mut store).unwrap();
+    db.execute_batch(
+        "INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES('c','C',1.0,1.0);
+         INSERT INTO assistant_turns(id,conversation_id,seq,at,question,state,scope,pid,pid_start) VALUES
+           ('gone','c',1,1900.0,'q','running','{}',111,'s-111'),
+           ('live','c',2,1900.0,'q','running','{}',222,'s-222');",
+    )
+    .unwrap();
+    let gone = grants::issue(db, "gone", "c", 9000.0, 1900.0).unwrap();
+    let live = grants::issue(db, "live", "c", 9000.0, 1900.0).unwrap();
+    let alive = |pid: i64, start: &str| pid == 222 && start == "s-222";
+    assert_eq!(
+        settle_interrupted(db, 2000.0, INTERRUPTED_AFTER_S, alive).unwrap(),
+        ["gone"]
+    );
+    assert!(grants::authorize(db, &gone, 2000.0).unwrap().is_none());
+    assert!(grants::authorize(db, &live, 2000.0).unwrap().is_some());
+}

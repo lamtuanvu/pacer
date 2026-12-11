@@ -19,6 +19,7 @@ pacer-account-ops = { path = "../account-ops" }
 pacer-repos = { path = "../repos" }
 rand = "0.9"
 regex = "1"
+nix = { version = "0.31", features = ["signal"] }
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 pacer-assistant-backend = { path = "../assistant-backend" }

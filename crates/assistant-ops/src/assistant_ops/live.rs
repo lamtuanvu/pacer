@@ -98,6 +98,24 @@ impl Live {
         self.lock().redactor = Some(redactor);
     }
 
+    /// Redact `secret` from everything the turn streams from now on.
+    pub fn add_secret(&self, secret: &str) {
+        let mut inner = self.lock();
+        if let Some(redactor) = inner.redactor.as_ref().map(|r| r.with_secret(secret)) {
+            // Text already held back by the stream redactor is redacted again by the new one.
+            if let Some(stream) = inner.stream.as_mut() {
+                let held = stream.flush();
+                let mut fresh = StreamRedactor::new(redactor.clone());
+                let clean = fresh.push(&held);
+                inner.stream = Some(fresh);
+                if !clean.is_empty() {
+                    self.emit_locked(&mut inner, json!({ "delta": clean }));
+                }
+            }
+            inner.redactor = Some(redactor);
+        }
+    }
+
     pub fn streamed(&self) -> bool {
         self.lock().streamed
     }

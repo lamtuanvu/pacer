@@ -8,8 +8,8 @@ use crate::{
 use rig::agent::{AgentBuilder, CancelSignal, PromptHook};
 use rig::client::CompletionClient;
 use rig::completion::{
-    AssistantContent, CompletionModel, CompletionResponse, Message, Prompt, PromptError,
-    ToolDefinition, Usage as RigUsage,
+    AssistantContent, CompletionError, CompletionModel, CompletionResponse, Message, Prompt,
+    PromptError, ToolDefinition, Usage as RigUsage,
 };
 use rig::message::UserContent;
 use rig::providers::gemini::completion::gemini_api_types::{
@@ -257,7 +257,7 @@ impl Turn {
                 self.text(&text);
                 Ok(answer(text, self.usage()))
             }
-            Err(error) => Err(Failure::Provider(error_class(&error.to_string()))),
+            Err(error) => Err(Failure::Provider(error_class(&error))),
         }
     }
 }
@@ -342,25 +342,61 @@ fn last_assistant_text(history: &[Message]) -> Option<String> {
     })
 }
 
-/// A provider failure's class, from Rig's error text; the text itself is never kept (bodies can hold keys).
-fn error_class(detail: &str) -> ErrorClass {
-    if detail.contains("401") || detail.contains("403") || detail.contains("Unauthorized") {
-        ErrorClass::Auth
-    } else if detail.contains("429") {
+/// A provider failure's class, from Rig's typed error: the HTTP status that `CompatChatModel` carries as data
+/// (`status <code>`), else the provider's own error type token (Anthropic, Gemini). The text itself is never kept
+/// (bodies can hold keys), and digits elsewhere in it (a URL's port) never decide the class.
+fn error_class(error: &PromptError) -> ErrorClass {
+    match error {
+        PromptError::CompletionError(error) => completion_class(error),
+        _ => ErrorClass::Unknown,
+    }
+}
+
+fn completion_class(error: &CompletionError) -> ErrorClass {
+    match error {
+        CompletionError::HttpError(_) => ErrorClass::Transport,
+        CompletionError::JsonError(_) | CompletionError::ResponseError(_) => {
+            ErrorClass::ResponseShape
+        }
+        CompletionError::ProviderError(text) => match status_of(text) {
+            Some(status) => status_class(status),
+            None => token_class(text),
+        },
+        _ => ErrorClass::Unknown,
+    }
+}
+
+/// The status `CompatChatModel` reports: exactly `status <code>`.
+fn status_of(text: &str) -> Option<u16> {
+    let code = text.strip_prefix("status ")?;
+    (code.len() == 3 && code.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| code.parse().ok())
+        .flatten()
+}
+
+fn status_class(status: u16) -> ErrorClass {
+    match status {
+        401 | 403 => ErrorClass::Auth,
+        429 => ErrorClass::RateLimited,
+        500..=599 => ErrorClass::Provider,
+        _ => ErrorClass::Unknown,
+    }
+}
+
+/// The error type a provider names in its body (`rate_limit_error`, `RESOURCE_EXHAUSTED`, ...).
+fn token_class(text: &str) -> ErrorClass {
+    let has = |tokens: &[&str]| tokens.iter().any(|t| text.contains(t));
+    if has(&["rate_limit_error", "RESOURCE_EXHAUSTED"]) {
         ErrorClass::RateLimited
-    } else if detail.contains("status")
-        && ["500", "502", "503", "504"]
-            .iter()
-            .any(|code| detail.contains(code))
-    {
+    } else if has(&[
+        "authentication_error",
+        "permission_error",
+        "UNAUTHENTICATED",
+        "PERMISSION_DENIED",
+    ]) {
+        ErrorClass::Auth
+    } else if has(&["overloaded_error", "api_error", "UNAVAILABLE", "INTERNAL"]) {
         ErrorClass::Provider
-    } else if detail.contains("error decoding response body")
-        || detail.contains("missing field")
-        || detail.contains("invalid type")
-    {
-        ErrorClass::ResponseShape
-    } else if detail.contains("error sending request") || detail.contains("connection") {
-        ErrorClass::Transport
     } else {
         ErrorClass::Unknown
     }

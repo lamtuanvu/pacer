@@ -284,3 +284,29 @@ fn the_endpoint_debug_print_hides_the_key() {
     };
     assert!(!format!("{endpoint:?}").contains("sk-secret"));
 }
+
+#[test]
+fn the_class_comes_from_the_status_or_the_providers_error_type_never_from_other_digits() {
+    let provider = |text: &str| {
+        error_class(&PromptError::CompletionError(
+            CompletionError::ProviderError(text.into()),
+        ))
+    };
+    assert_eq!(provider("status 429"), ErrorClass::RateLimited);
+    assert_eq!(provider("status 401"), ErrorClass::Auth);
+    assert_eq!(provider("status 503"), ErrorClass::Provider);
+    assert_eq!(provider("status 404"), ErrorClass::Unknown);
+    // A port or any other number in the text decides nothing.
+    assert_eq!(
+        provider("error sending request for url (http://127.0.0.1:4290/v1)"),
+        ErrorClass::Unknown
+    );
+    assert_eq!(
+        provider("{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}"),
+        ErrorClass::RateLimited
+    );
+    assert_eq!(
+        provider("{\"status\":\"UNAUTHENTICATED\"}"),
+        ErrorClass::Auth
+    );
+}
