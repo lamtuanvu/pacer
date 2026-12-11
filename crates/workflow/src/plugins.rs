@@ -304,13 +304,22 @@ async fn store_job<T: Send + 'static>(
     ctx: &Ctx,
     job: impl Fn(&mut rusqlite::Connection, f64) -> Result<T, CoreError> + Send + 'static,
 ) -> Result<T, CoreError> {
+    store_job_retrying(ctx, &BUSY_RETRY_MS, job).await
+}
+
+/// [`store_job`] with its own retry waits (none: the store's own 5 s busy wait is all).
+async fn store_job_retrying<T: Send + 'static>(
+    ctx: &Ctx,
+    waits: &'static [u64],
+    job: impl Fn(&mut rusqlite::Connection, f64) -> Result<T, CoreError> + Send + 'static,
+) -> Result<T, CoreError> {
     let ctx = now_ctx(ctx);
     tokio::task::spawn_blocking(move || {
         let mut attempt = 0;
         loop {
             match defs::with_store(&ctx, |db| job(db, ctx.now)) {
-                Err(e) if is_busy(&e) && attempt < BUSY_RETRY_MS.len() => {
-                    std::thread::sleep(Duration::from_millis(BUSY_RETRY_MS[attempt]));
+                Err(e) if is_busy(&e) && attempt < waits.len() => {
+                    std::thread::sleep(Duration::from_millis(waits[attempt]));
                     attempt += 1;
                 }
                 Err(e) if is_busy(&e) => {
@@ -318,7 +327,7 @@ async fn store_job<T: Send + 'static>(
                         e.code,
                         format!(
                             "gave up after {} retries, database is busy: {}",
-                            BUSY_RETRY_MS.len(),
+                            waits.len(),
                             e.message
                         ),
                     ));
@@ -352,21 +361,31 @@ pub async fn sync_plugin(ctx: &Ctx, host: &Host, plugin_id: &str) -> SyncOutcome
     if outcome == SyncOutcome::Done {
         // A disable or remove that landed while pages were in flight must win over the
         // `disabled = 0` the stores above wrote: settle the flag from the live state.
-        let disabled = match entry_of(ctx, host, plugin_id) {
-            Ok(entry) => should_be_disabled(entry.as_ref()),
-            Err(_) => return outcome,
-        };
-        let id = plugin_id.to_owned();
-        if let Err(e) = store_job(ctx, move |db, _| {
-            plugin_store::set_plugin_disabled(db, &id, disabled).map(|_| ())
-        })
-        .await
-        {
-            note(
-                host,
-                plugin_id,
-                &format!("workflow flag not settled: {}", e.message),
-            );
+        // Write, then read the registry again: if the plugin changed state while the
+        // write ran, write again (bounded), so a stale value never stays.
+        let mut written: Option<bool> = None;
+        for _ in 0..4 {
+            let disabled = match entry_of(ctx, host, plugin_id) {
+                Ok(entry) => should_be_disabled(entry.as_ref()),
+                Err(_) => break,
+            };
+            if written == Some(disabled) {
+                break;
+            }
+            let id = plugin_id.to_owned();
+            if let Err(e) = store_job(ctx, move |db, _| {
+                plugin_store::set_plugin_disabled(db, &id, disabled).map(|_| ())
+            })
+            .await
+            {
+                note(
+                    host,
+                    plugin_id,
+                    &format!("workflow flag not settled: {}", e.message),
+                );
+                break;
+            }
+            written = Some(disabled);
         }
     }
     outcome
@@ -640,7 +659,9 @@ pub async fn sync_all(ctx: &Ctx, host: &Host) {
 /// Marks every definition plugin `plugin_id` contributed disabled.
 pub async fn disable_plugin(ctx: &Ctx, plugin_id: &str) -> Result<(), CoreError> {
     let id = plugin_id.to_owned();
-    store_job(ctx, move |db, _| {
+    // No retries of its own: the answer to a disable or remove waits for the store's own
+    // 5 s busy wait at most, and the start gate refuses from live state meanwhile.
+    store_job_retrying(ctx, &[], move |db, _| {
         plugin_store::set_plugin_disabled(db, &id, true).map(|_| ())
     })
     .await

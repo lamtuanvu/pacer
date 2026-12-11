@@ -685,3 +685,25 @@ async fn a_disable_during_a_slow_sync_wins() {
     }
     fx.host.shutdown().await;
 }
+
+#[test]
+fn a_leftover_older_version_makes_a_store_open_take_no_write_lock() {
+    let fx = Fx::new();
+    defs::with_store(&fx.ctx, |_| Ok(())).unwrap();
+    let path = fx.ctx.pacer_home.join("state/tasks.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute(
+        "INSERT INTO workflow_defs(id, version, source, def, added_at, origin, disabled, invalid) VALUES ('pacer-dev/old', 1, 'x', '{}', 1, 'plugin:pacer-dev@0.1.0', 1, 0)",
+        [],
+    )
+    .unwrap();
+    // Another connection holds the write lock; adoption must neither wait for it nor write.
+    let holder = rusqlite::Connection::open(&path).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let probe = rusqlite::Connection::open(&path).unwrap();
+    probe
+        .busy_timeout(std::time::Duration::from_millis(0))
+        .unwrap();
+    assert_eq!(plugin_store::adopt_legacy_bundled(&probe).unwrap(), 0);
+    holder.execute_batch("ROLLBACK").unwrap();
+}

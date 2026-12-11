@@ -269,15 +269,20 @@ pub fn plugin_ids_with_definitions(db: &Connection) -> Result<Vec<String>, CoreE
 /// plugin sync never treats them as a missing plugin's definitions; the next store open
 /// refreshes any whose text differs. Returns how many rows moved.
 pub fn adopt_legacy_bundled(db: &Connection) -> Result<usize, CoreError> {
-    // A read first: a home with nothing to adopt takes no write lock at every store open.
-    let pending: i64 = db
-        .query_row(
-            "SELECT COUNT(*) FROM workflow_defs WHERE origin LIKE 'plugin:pacer-dev@%'",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(internal)?;
-    if pending == 0 {
+    // A read first, over the bundled (id, version) pairs only: a home with nothing to
+    // adopt (leftover older versions included) takes no write lock at every store open.
+    let mut pending = false;
+    for item in crate::bundled::definitions() {
+        let found: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM workflow_defs WHERE id = ? AND version = ? AND origin LIKE 'plugin:pacer-dev@%'",
+                params![item.id, item.version],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        pending |= found > 0;
+    }
+    if !pending {
         return Ok(0);
     }
     let mut moved = 0;
