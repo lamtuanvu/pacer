@@ -16,32 +16,36 @@
 /* Toolbar */
 .cv-toolbar { display: flex; align-items: center; gap: var(--space-2); min-height: var(--size-40); padding: 0 var(--space-2\.5) 0 var(--space-3); border-bottom: 1px solid var(--line); background: var(--surface-card); flex-shrink: 0; flex-wrap: nowrap; }
 .cv-toolbar__where { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.cv-toolbar__view { display: inline-flex; align-items: center; gap: var(--space-1\.5); white-space: nowrap; min-width: 0; }
+/* The view's parts are the row's own items (display: contents): its label and name keep their size and only the caption gives way. */
+.cv-toolbar__view { display: contents; white-space: nowrap; }
 .cv-toolbar__caption { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 /* One row, as the board draws it: the path and the view caption give way (ellipsis); the controls keep their size, with New design at the far right. */
 .cv-toolbar > * { flex-shrink: 0; }
-.cv-toolbar > .cv-toolbar__where, .cv-toolbar > .cv-toolbar__view { flex-shrink: 1; }
+.cv-toolbar > .cv-toolbar__where, .cv-toolbar__view > .cv-toolbar__caption { flex-shrink: 1; }
 .cv-toolbar > .cv-toolbar__where { flex-shrink: 3; }
 .cv-toolbar > .cv-picker { flex-shrink: 1; }
 .cv-toolbar .cv-pick { max-width: 100%; }
 .cv-toolbar .cv-pick__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-/* The view's branch name gives way too, with an ellipsis, so the label never runs over Turn off; the picker keeps a readable floor. */
-.cv-toolbar__view { overflow: hidden; }
+/* The view's name is never cut while there is room (F7): a branch name longer than its cap ends in an ellipsis, with the full name in its title.
+   The picker keeps a readable floor. */
 .cv-toolbar__view > .cv-label { flex-shrink: 0; }
-.cv-toolbar__view > code { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.cv-toolbar > .cv-toolbar__view { min-width: var(--size-120); }
+.cv-toolbar__view > code { flex-shrink: 0; max-width: var(--size-200); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-toolbar > .cv-picker { min-width: var(--size-120); }
-/* Two steps, by the toolbar's own width (the panel takes some of the window): below the first the folder path goes; below the second
-   Turn off, Comment, theme and viewport move into the View menu, as on a phone, so New design is always in view. */
+/* Steps by the toolbar's own width (the panel takes some of the window, and is resized): below the first the folder path goes; below the
+   second Turn off, Comment, theme and viewport move into the View menu, as on a phone, so New design is always in view (board Canvas,
+   "Narrow toolbar"). The second step counts what the row holds: without its path, the row needs about 1030 px; with a selected board's
+   viewport buttons about 1245 px; with the built screen's Show control as well about 1480 px. */
 .cv-toolbar { container-type: inline-size; }
 .cv-toolbar__wide { display: contents; }
 .cv-toolbar__narrow { display: none; }
 @container (max-width: 1240px) { .cv-toolbar__where, .cv-toolbar__where + .cv-sep, .cv-toolbar__label { display: none; } }
 /* The size names beside the viewport icons need room: shown on a wide toolbar; below that each button keeps its name and tooltip. */
 @container (max-width: 1560px) { .cv-viewport__word { position: absolute; width: var(--size-1); height: var(--size-1); overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
-@container (max-width: 890px) { .cv-toolbar__wide { display: none; } .cv-toolbar__narrow { display: contents; } }
-/* With the built screen's Show control in the row there is less room: the same move into the View menu happens earlier. */
-@container (max-width: 1400px) { .cv-toolbar--built .cv-toolbar__where, .cv-toolbar--built .cv-toolbar__where + .cv-sep { display: none; } .cv-toolbar--built .cv-toolbar__wide { display: none; } .cv-toolbar--built .cv-toolbar__narrow { display: contents; } }
+@container (max-width: 1060px) { .cv-toolbar__wide { display: none; } .cv-toolbar__narrow { display: contents; } }
+/* A selected board adds its viewport buttons, and the built screen its Show control: the same moves happen earlier. */
+@container (max-width: 1320px) { .cv-toolbar--board .cv-toolbar__where, .cv-toolbar--board .cv-toolbar__where + .cv-sep { display: none; } }
+@container (max-width: 1280px) { .cv-toolbar--board .cv-toolbar__wide { display: none; } .cv-toolbar--board .cv-toolbar__narrow { display: contents; } }
+@container (max-width: 1500px) { .cv-toolbar--built .cv-toolbar__where, .cv-toolbar--built .cv-toolbar__where + .cv-sep { display: none; } .cv-toolbar--built .cv-toolbar__wide { display: none; } .cv-toolbar--built .cv-toolbar__narrow { display: contents; } }
 .cv-toolbar__group { display: inline-flex; align-items: center; gap: var(--space-half); }
 .cv-zoom { min-width: var(--size-52); text-align: center; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-label-weight); }
 
@@ -343,7 +347,11 @@
 .cv-link-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
 .cv-run svg:not(.cv-sizer) { width: var(--size-16); height: var(--size-16); fill: none; stroke: currentColor; stroke-width: var(--stroke-icon); stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 /* Build tab, built-versus-board compare (board CanvasVerify) */
-.cv-toolbar__built { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+/* The built screen's Show and Compare as controls: each label stays with its control, and the pairs wrap onto a second line before
+   anything is cut off or runs under the panel. */
+.cv-toolbar__built { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+.cv-toolbar > .cv-toolbar__built { flex-shrink: 1; min-width: min-content; }
+.cv-toolbar__pair { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
 .cv-verify { display: flex; flex-direction: column; flex-grow: 1; min-height: 0; }
 .cv-verify__main { display: flex; flex-direction: column; gap: var(--space-1\.5); flex-grow: 1; }
 .cv-verify__foot { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-2); margin-top: auto; bottom: 0; position: sticky; padding: var(--space-3) var(--space-3\.5); border-top: 1px solid var(--line); background: var(--surface-card); }

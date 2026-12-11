@@ -37,11 +37,12 @@ test("the Open a design folder form lays out as a row, so its field uses the dia
   expect(css).toMatch(/\.cv-open-folder \{[^}]*flex-direction: row/);
 });
 
-test("the canvas toolbar's view label and picker give way instead of overlapping, and the built-screen row moves controls into View earlier", () => {
+// The geometry itself is measured in a real browser: test/app-canvas-toolbar-browser.test.ts (no control cut off or under the panel).
+test("the canvas toolbar's caption gives way, the view's name stays whole, and a selected board or the built-screen row moves controls into View earlier", () => {
   const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
-  expect(css).toMatch(/\.cv-toolbar__view \{ overflow: hidden; \}/);
-  expect(css).toMatch(/\.cv-toolbar__view > code \{[^}]*flex-shrink: 1;[^}]*text-overflow: ellipsis/);
-  expect(css).toContain("@container (max-width: 1400px)");
+  expect(css).toMatch(/\.cv-toolbar__view > code \{[^}]*flex-shrink: 0;[^}]*text-overflow: ellipsis/);
+  expect(css).toMatch(/\.cv-toolbar__view > \.cv-toolbar__caption \{ flex-shrink: 1; \}|\.cv-toolbar__view > \.cv-toolbar__caption/);
+  expect(css).toContain(".cv-toolbar--board .cv-toolbar__wide { display: none; }");
   expect(css).toContain(".cv-toolbar--built .cv-toolbar__wide { display: none; }");
   const page = require("node:fs").readFileSync("app/src/screens/canvas/CanvasPage.tsx", "utf8") as string;
   expect(page).toContain("cv-toolbar cv-toolbar--built");

@@ -647,11 +647,13 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
       show={current && builtShots && !compare ? { value: showBuilt ? "compare" : "boards", onChange: v => setShowBuilt(v === "compare") } : null} />}
   </div>;
   const captionText = `· base checkout${incoming ? `, ${incoming} incoming${incomingFromTasks ? ` from ${incoming === 1 ? "a task" : "tasks"}` : ""}` : ""}`;
-  const desktopToolbar = <div className={state && current && builtShots && !compare ? "cv-toolbar cv-toolbar--built" : "cv-toolbar"} role="group" aria-label="Canvas tools">
+  // The toolbar's width steps count what it holds: the built screen's Show control, or a selected board's viewport buttons.
+  const toolbarClass = state && current && builtShots && !compare ? "cv-toolbar cv-toolbar--built" : stageTools && current ? "cv-toolbar cv-toolbar--board" : "cv-toolbar";
+  const desktopToolbar = <div className={toolbarClass} role="group" aria-label="Canvas tools">
     <ProjectPicker projects={projects} error={listError} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
     {state && <code className="cv-mono cv-muted cv-toolbar__where" title={state.project.relPath ?? state.project.root}>{state.project.relPath ?? state.project.root}</code>}
     {state && <><span className="cv-sep" aria-hidden="true" />
-      <span className="cv-toolbar__view"><span className="cv-label">View</span><code className="cv-mono cv-strong">{state.branch ?? "base"}</code>
+      <span className="cv-toolbar__view"><span className="cv-label">View</span><code className="cv-mono cv-strong" title={state.branch ?? "base"}>{state.branch ?? "base"}</code>
         {baseView?.state === "missing" ? <Pill tone="bad">Missing</Pill> : <span className="cv-cap cv-toolbar__caption" title={captionText}>{captionText}</span>}</span></>}
     {state && !state.read_only && offKind && enable !== "cancelled" && <Button ref={turnOn} size="sm" onClick={() => setEnable("open")}>Turn on {offKind.title}</Button>}
     {state && onKind && !state.read_only && <span className="cv-toolbar__wide"><Button ref={turnOff} size="sm" variant="quiet" onClick={() => setDisabling(true)}>Turn off {onKind.title}</Button></span>}
@@ -685,11 +687,11 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
           options: (["desktop", "tablet", "phone"] as const).map(v => ({ value: v, label: v === "desktop" ? "Desktop" : v === "tablet" ? "Tablet" : "Phone" })) } : null} /></span>
     </>}
     {state && current && builtShots && !compare && <span className="cv-toolbar__built" role="group" aria-label="Built screen">
-      <span className="cv-label" id="cv-show-label">Show</span>
+      <span className="cv-toolbar__pair"><span className="cv-label" id="cv-show-label">Show</span>
       <SegmentedControl checked label="Show" value={showBuilt ? "compare" : "boards"} onChange={v => setShowBuilt(v === "compare")}
-        options={[{ value: "boards", label: "Boards" }, { value: "compare", label: "Compare", buttonProps: { title: "The built screen beside its board" } }]} />
-      {showBuilt && <><span className="cv-label">Compare as</span>
-        <SegmentedControl checked label="Compare as" value={builtAs} onChange={v => setBuiltAs(v as "side" | "slider")} options={[{ value: "side", label: "Side by side" }, { value: "slider", label: "Slider" }]} /></>}
+        options={[{ value: "boards", label: "Boards" }, { value: "compare", label: "Compare", buttonProps: { title: "The built screen beside its board" } }]} /></span>
+      {showBuilt && <span className="cv-toolbar__pair"><span className="cv-label">Compare as</span>
+        <SegmentedControl checked label="Compare as" value={builtAs} onChange={v => setBuiltAs(v as "side" | "slider")} options={[{ value: "side", label: "Side by side" }, { value: "slider", label: "Slider" }]} /></span>}
     </span>}
     {canStart && !!projectId && <><span className="cv-sep" aria-hidden="true" /><Button ref={newButton} variant="primary" size="sm" className="cv-new-design" onClick={openNew} title="New design (a person starts it)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>New design</Button></>}
