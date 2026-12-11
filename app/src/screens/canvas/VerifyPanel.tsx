@@ -140,11 +140,11 @@ export function VerifyPanel(p: VerifyPanelProps) {
           : `This board is ${STATUS_WORDS[view.why].label.toLowerCase()}. A person builds from it once they approve it.`;
     body = <div className="cv-verify__main">
       {live
-        ? <div className="cv-fsum"><strong>Build running</strong><span className="cv-cap">The build run is working on this board. Its result shows here when it finishes.</span></div>
+        ? <div className="cv-fsum"><strong>Handed off</strong><span className="cv-cap">The board went to its build run. What it builds shows here when it finishes.</span></div>
         : <div className="cv-fsum"><strong>Not built yet</strong><span className="cv-cap">{why}</span></div>}
       {runLine}
       {view.why === "approved" && !p.canBuild && <div className="cv-notice cv-notice--info cv-notice--wide" role="status"><Glyph d={SEVERITY_WORDS.info.glyph} /><span className="cv-notice__text"><span>Building from a board needs a design plugin that is turned on and offers a handoff.</span></span></div>}
-      {view.why === "approved" && p.canBuild && p.human && <ol className="cv-steps">
+      {view.why === "approved" && p.canBuild && p.human && !live && <ol className="cv-steps">
         {[["Hands the board off", <>Writes the build brief and the acceptance points, <code className="cv-mono">handoff/{board.id}.md</code> and <code className="cv-mono">handoff/{board.id}.accept.json</code>, on the build run's own branch. Your checkout is not changed. The design goes as it is, committed or not.</>],
           ["Starts a build run", <>Workflow <code className="cv-mono">{p.workflow}</code>, in the repository that holds this project. Its brief names both files.</>],
           ["The run checks its work", <>Before it says done, it runs verify against the screen it built. The result shows on this tab.</>]].map(([head, text], i) =>
