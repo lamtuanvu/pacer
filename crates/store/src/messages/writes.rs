@@ -24,15 +24,18 @@ pub fn ensure_schema(store: &mut TaskStore) -> Result<&Connection> {
     let db = store.connection()?;
     db.execute_batch(SCHEMA)?;
     if !has_fingerprint(db)? {
-        // Another connection may add it between the check and the change: that is success.
-        if let Err(error) =
-            db.execute_batch("ALTER TABLE messages ADD COLUMN fingerprint TEXT NULL")
-            && !has_fingerprint(db)?
-        {
-            return Err(error.into());
-        }
+        add_fingerprint(db)?;
     }
     Ok(db)
+}
+
+/// Adds `fingerprint`. Another connection may add it between the check and the change: finding
+/// it there is success; any other failure is not.
+fn add_fingerprint(db: &Connection) -> Result<()> {
+    match db.execute_batch("ALTER TABLE messages ADD COLUMN fingerprint TEXT NULL") {
+        Err(error) if !has_fingerprint(db)? => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 fn has_fingerprint(db: &Connection) -> Result<bool> {
@@ -169,4 +172,36 @@ pub fn confirm_held(store: &mut TaskStore, id: &str) -> Result<Option<Value>> {
         return Ok(None);
     }
     get_in(db, id)
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_column_another_connection_added_first_is_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut first = TaskStore::open(dir.path()).unwrap();
+        let mut second = TaskStore::open(dir.path()).unwrap();
+        // The first connection sees the table as TypeScript created it, without the column.
+        let db = first.connection().unwrap();
+        db.execute_batch(SCHEMA).unwrap();
+        assert!(!has_fingerprint(db).unwrap());
+        // The second adds it in between; the first's own change then finds it there.
+        ensure_schema(&mut second).unwrap();
+        let db = first.connection().unwrap();
+        add_fingerprint(db).unwrap();
+        let count: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name='fingerprint'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+        // A failure that is not the column already being there still fails.
+        db.execute_batch("DROP TABLE messages").unwrap();
+        assert!(add_fingerprint(db).is_err());
+    }
 }

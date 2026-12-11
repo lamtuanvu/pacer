@@ -3,13 +3,16 @@
 //! The attempt's tracker holds the one wrapper connection, so the service never writes to the
 //! agent itself. [`steer_live`] posts a request into the run directory (`steer.<key>.json`,
 //! 0600) and waits for the tracker, which sends the task's pending messages as one more turn
-//! through the driver (`send_turn`), then marks them delivered under that turn. A request says
-//! only "deliver what is pending": concurrent posts coalesce, and a message is sent once.
+//! through the driver (`send_turn`). A request says only "deliver what is pending": concurrent
+//! posts coalesce.
 //!
-//! Crash safety: the tracker sends first and claims after, so a crash in between leaves the
-//! messages pending and the next turn delivers them again (at least once, never lost). A request
-//! nobody takes in time is withdrawn and the messages wait for the next turn.
-use pacer_exec::driver::{AgentDriver, Channel, SessionRef, TurnInput};
+//! Steering is conservative. It runs only for drivers in [`STEER_DRIVERS`], whose CLI is shown
+//! to accept a turn while one is running and to end each turn with exactly one `TurnEnded`.
+//! The messages are claimed only once the agent acknowledges the extra turn ([`acknowledged`]);
+//! a refusal or silence leaves them pending, and the run's end delivers them as an ordinary
+//! message turn. A crash between the send and the claim leaves them pending too (at least
+//! once, never lost).
+use pacer_exec::driver::DriverState;
 use pacer_store::{TaskStore, messages};
 use serde_json::{Value, json};
 use std::{
@@ -135,58 +138,98 @@ pub(crate) fn take_pending(dir: &Path) -> Vec<Pending> {
     out
 }
 
-/// The tracker's side: sends the task's pending messages as one turn, then claims them under it.
-/// `Ok` with `sent: 0` when nothing is pending (another request already took them).
-pub(crate) fn deliver(
-    home: &Path,
-    task_id: &str,
-    attempt: usize,
-    session: &str,
-    driver: &dyn AgentDriver,
-    ch: &mut dyn Channel,
-    now: f64,
-) -> Result<Value, String> {
+/// Drivers whose harness is known to take a turn sent while another runs and to end each turn
+/// with exactly one `TurnEnded`. None is listed: no driver's protocol documentation or source in
+/// this repository shows that for the real CLI (the acceptance stubs do not count). A driver is
+/// added here together with its acknowledgement in [`acknowledged`] and a live (CT-11) check.
+pub const STEER_DRIVERS: &[&str] = &[];
+
+/// How long the tracker waits for the agent to acknowledge a steered turn; below the requester's
+/// own wait, so a silent harness is reported as a refusal rather than a timeout.
+pub(crate) const ACK_WAIT: Duration = Duration::from_secs(10);
+
+/// With a steered turn outstanding, the agent's input is closed after this much silence, so a
+/// turn end that never comes cannot hold the attempt until its timeout.
+pub(crate) const QUIET_CLOSE: Duration = Duration::from_secs(60);
+
+/// Whether the tracker steers messages into a running attempt of `driver`.
+pub fn enabled(driver: &str) -> bool {
+    STEER_DRIVERS.contains(&driver)
+}
+
+/// Whether any driver steers: when none does, a message to a running task waits for its run's
+/// end, as TypeScript does without live typing.
+pub fn any_enabled() -> bool {
+    !STEER_DRIVERS.is_empty()
+}
+
+/// A steered turn: the messages it carries and the ledger turn they are claimed under.
+pub(crate) struct Steer {
+    pub(crate) ids: Vec<String>,
+    pub(crate) turn: String,
+    pub(crate) prompt: String,
+}
+
+/// The task's pending messages as one turn, or `None` when nothing is pending (another request
+/// already took them). Nothing is claimed yet.
+pub(crate) fn prepare(home: &Path, task_id: &str, attempt: usize) -> Result<Option<Steer>, String> {
     let mut store = TaskStore::open(home).map_err(|e| e.to_string())?;
     let to = format!("task:{task_id}");
     let pending = messages::pending_for(&mut store, &to).map_err(|e| e.to_string())?;
     if pending.is_empty() {
-        return Ok(json!({"sent": 0}));
+        return Ok(None);
     }
     let task = store
         .read(task_id)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("unknown task {task_id}"))?;
     let n = messages::turns_for_task(&mut store, task_id).map_err(|e| e.to_string())?;
-    let turn = format!("{task_id}#{attempt}.{}s", n + 1);
     let prompt = pacer_lifecycle::message_turn::render_live_prompt(&mut store, &task, &pending)
         .map_err(|e| e.to_string())?;
-    driver
-        .send_turn(
-            ch,
-            &SessionRef {
-                id: session.to_owned(),
-            },
-            &TurnInput { text: prompt },
-        )
+    Ok(Some(Steer {
+        ids: pending
+            .iter()
+            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .collect(),
+        turn: format!("{task_id}#{attempt}.{}s", n + 1),
+        prompt,
+    }))
+}
+
+/// Whether the agent took the steered turn, read from the driver's fold: `Some(Ok)` accepted,
+/// `Some(Err)` refused, `None` not yet. No driver has a verified acknowledgement, so every
+/// driver reads `None` and an unacknowledged steer is reported as refused after [`ACK_WAIT`].
+pub(crate) fn acknowledged(
+    _driver: &str,
+    _before: &DriverState,
+    _state: &DriverState,
+) -> Option<Result<(), String>> {
+    None
+}
+
+/// After the acknowledgement: marks the turn's messages delivered under it and records the
+/// turn, which counts against the tree's cap and ended when it was sent.
+pub(crate) fn confirm(
+    home: &Path,
+    task_id: &str,
+    steer: &Steer,
+    now: f64,
+) -> Result<Value, String> {
+    let mut store = TaskStore::open(home).map_err(|e| e.to_string())?;
+    let to = format!("task:{task_id}");
+    let claimed = messages::claim_by_ids(&mut store, &to, &steer.ids, &steer.turn, now)
         .map_err(|e| e.to_string())?;
-    let ids: Vec<String> = pending
-        .iter()
-        .filter_map(|m| m["id"].as_str().map(str::to_owned))
-        .collect();
-    let claimed =
-        messages::claim_by_ids(&mut store, &to, &ids, &turn, now).map_err(|e| e.to_string())?;
     let root = messages::root_of(&mut store, &to).map_err(|e| e.to_string())?;
     let row = messages::TurnRow {
-        id: &turn,
+        id: &steer.turn,
         task_id,
         root_id: &root,
         at: now,
     };
-    // The ledger counts the turn against the tree's cap; it ended when it was sent.
     if messages::record_turn(&mut store, &row).is_ok() {
-        let _ = messages::end_turn(&mut store, &turn, "steered", now);
+        let _ = messages::end_turn(&mut store, &steer.turn, "steered", now);
     }
-    Ok(json!({"sent": claimed.len(), "turn": turn}))
+    Ok(json!({"sent": claimed.len(), "turn": steer.turn}))
 }
 
 #[cfg(test)]
@@ -226,5 +269,51 @@ mod tests {
         std::fs::write(dir.path().join("steer.../x.json"), "{}").ok();
         std::fs::write(dir.path().join("steer.zz.json"), "{}").unwrap();
         assert!(take_pending(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn no_driver_steers_until_its_protocol_is_verified() {
+        for driver in ["claude", "codex", "acp", "fake"] {
+            assert!(!enabled(driver), "{driver}");
+        }
+        assert!(!any_enabled());
+        let state = DriverState(json!({}));
+        assert!(acknowledged("codex", &state, &state).is_none());
+    }
+
+    #[test]
+    fn a_steer_claims_its_messages_only_when_confirmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "t-20261211-000000-abcd";
+        let mut store = TaskStore::open(dir.path()).unwrap();
+        store
+            .insert(
+                &json!({"id": id, "rev": 1, "state": "running", "createdAt": 1.0,
+                    "brief": {"goal": "g", "repo": "/r"}, "attempts": []}),
+                1.0,
+            )
+            .unwrap();
+        let to = format!("task:{id}");
+        let m = messages::NewMessage {
+            task_id: Some(id),
+            root_id: &to,
+            from: "human",
+            to: &to,
+            kind: "message",
+            body: "also this",
+            reply_to: None,
+            request_id: None,
+            held: false,
+        };
+        messages::insert(&mut store, &m, 2.0).unwrap();
+        let steer = prepare(dir.path(), id, 1).unwrap().unwrap();
+        assert_eq!(steer.turn, format!("{id}#1.1s"));
+        assert!(steer.prompt.contains("also this"));
+        // Sent but not acknowledged: still pending for the run's end.
+        assert_eq!(messages::pending_for(&mut store, &to).unwrap().len(), 1);
+        let report = confirm(dir.path(), id, &steer, 3.0).unwrap();
+        assert_eq!(report["sent"], 1);
+        assert!(messages::pending_for(&mut store, &to).unwrap().is_empty());
+        assert!(prepare(dir.path(), id, 1).unwrap().is_none());
     }
 }

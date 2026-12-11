@@ -335,3 +335,50 @@ fn a_work_grant_names_its_running_task_only_while_it_is_live() {
     let later = Ctx::with(dir.path().into(), dir.path().into(), HashMap::new(), 30.0);
     assert_eq!(grant_task(&later, &token), None);
 }
+
+#[test]
+fn a_grant_row_without_a_kind_is_a_work_grant() {
+    use sha2::{Digest, Sha256};
+    let dir = tempfile::tempdir().unwrap();
+    let home = Ctx::with(dir.path().into(), dir.path().into(), HashMap::new(), 10.0);
+    let task = "t-20261211-000000-abcd";
+    let mut store = TaskStore::open(dir.path()).unwrap();
+    store
+        .insert(
+            &json!({"id": task, "rev": 1, "state": "running", "createdAt": 1.0,
+                "brief": {"goal": "g", "repo": "/r"}, "attempts": []}),
+            1.0,
+        )
+        .unwrap();
+    let (old, null, other) = (
+        format!("pwg_{}", "ab".repeat(32)),
+        format!("pwg_{}", "cd".repeat(32)),
+        format!("pwg_{}", "ef".repeat(32)),
+    );
+    let hash = |t: &str| format!("{:x}", Sha256::digest(t.as_bytes()));
+    let db = store.connection().unwrap();
+    // A table from before the kind column, then one with it, where a NULL kind is still work.
+    db.execute_batch(
+        "CREATE TABLE work_grants(hash TEXT PRIMARY KEY, task_id TEXT NOT NULL, \
+         attempt INTEGER NOT NULL, expires REAL NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO work_grants(hash,task_id,attempt,expires) VALUES(?,?,1,20.0)",
+        [&hash(&old), task],
+    )
+    .unwrap();
+    assert_eq!(grant_task(&home, &old).as_deref(), Some(task));
+    db.execute_batch("ALTER TABLE work_grants ADD COLUMN kind TEXT")
+        .unwrap();
+    for (token, kind) in [(&null, None), (&other, Some("conversation"))] {
+        db.execute(
+            "INSERT INTO work_grants(hash,task_id,attempt,expires,kind) VALUES(?,?,1,20.0,?)",
+            rusqlite::params![hash(token), task, kind],
+        )
+        .unwrap();
+    }
+    drop(store);
+    assert_eq!(grant_task(&home, &null).as_deref(), Some(task));
+    assert_eq!(grant_task(&home, &other), None);
+}

@@ -188,9 +188,6 @@ struct Stub {
     items: u64,
     initialized: bool,
     eof: bool,
-    /// `turn/start` requests that arrived during a turn (a steer): each runs, in order, once
-    /// the turn in progress completes, as the app-server queues them.
-    queued: std::collections::VecDeque<Value>,
 }
 
 impl Stub {
@@ -298,11 +295,6 @@ impl Stub {
             "turn/interrupt" => {
                 self.emit(ok(json!({})));
                 params["turnId"].as_str() == Some(self.turn.as_str())
-            }
-            "turn/start" => {
-                self.log(json!({"steer": params["input"]}));
-                self.queued.push_back(msg.clone());
-                false
             }
             "" => false,
             other => {
@@ -493,13 +485,10 @@ impl Stub {
         let code = self.scenario["exit"].as_i64().unwrap_or(0) as i32;
         let scripted = self.scenario["turns"].as_array().map_or(0, Vec::len) as u64;
         loop {
-            let msg = match self.queued.pop_front() {
-                Some(msg) => msg,
-                None => match self.next(Duration::from_secs(3600)) {
-                    Ok(msg) => msg,
-                    Err(Stop::Timeout) => continue,
-                    Err(_) => break,
-                },
+            let msg = match self.next(Duration::from_secs(3600)) {
+                Ok(msg) => msg,
+                Err(Stop::Timeout) => continue,
+                Err(_) => break,
             };
             if msg["method"] == "turn/start" {
                 if self.thread.is_none() {
@@ -563,7 +552,6 @@ pub fn main() -> i32 {
         items: 0,
         initialized: false,
         eof: false,
-        queued: std::collections::VecDeque::new(),
     };
     let env = |k: &str| std::env::var(k).ok();
     let mut pacer: Vec<String> = std::env::vars()

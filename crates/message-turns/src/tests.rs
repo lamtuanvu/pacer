@@ -178,3 +178,133 @@ fn a_bridge_delivers_in_process() {
         .is_err()
     );
 }
+
+#[test]
+fn the_restart_sweep_keeps_an_open_question_and_starts_no_turn() {
+    let (_d, ctx) = home(done(json!({"state": "needs_input",
+        "question": {"id": "q1", "text": "which branch?"}})));
+    // A child's run-end report, written by pacer, waits for the answer.
+    let mut store = open(&ctx).unwrap();
+    let to = format!("task:{ID}");
+    let report = messages::NewMessage {
+        task_id: Some(ID),
+        root_id: &to,
+        from: "task:t-20261211-000001-beef",
+        to: &to,
+        kind: "report",
+        body: "[done] child finished",
+        reply_to: None,
+        request_id: Some("report:t-20261211-000001-beef#1"),
+        held: false,
+    };
+    messages::insert(&mut store, &report, ctx.now).unwrap();
+    drop(store);
+    let swept = recover(&ctx);
+    assert_eq!(swept.len(), 1, "{swept:?}");
+    assert_eq!(swept[0].1["delivery"], "queued", "{swept:?}");
+    let t = read(&ctx);
+    assert_eq!(t["state"], "needs_input");
+    assert_eq!(t["question"]["id"], "q1", "{t}");
+    assert!(t["pendingTurn"].is_null());
+    assert_eq!(
+        messages::turns_for_task(&mut open(&ctx).unwrap(), ID).unwrap(),
+        0
+    );
+}
+
+#[test]
+fn the_restart_sweep_hands_a_replaced_tasks_messages_to_its_running_retry() {
+    let retry = "t-20261211-000002-cafe";
+    let (_d, ctx) = home(done(json!({"state": "failed", "retriedBy": retry})));
+    let mut store = open(&ctx).unwrap();
+    store
+        .insert(
+            &json!({"id": retry, "rev": 1, "state": "running", "createdAt": 5.0,
+                "brief": {"goal": "g", "repo": "/r"}, "attempts": [], "retryOf": ID}),
+            5.0,
+        )
+        .unwrap();
+    drop(store);
+    send(&ctx, "human", "use the other API", None);
+    let swept = recover(&ctx);
+    assert_eq!(swept.len(), 1, "{swept:?}");
+    assert_eq!(swept[0].1["delivery"], "queued", "{swept:?}");
+    // The replaced task is not resumed beside its retry.
+    let t = read(&ctx);
+    assert_eq!(t["state"], "failed");
+    assert!(t["pendingTurn"].is_null());
+    let mut store = open(&ctx).unwrap();
+    assert_eq!(messages::turns_for_task(&mut store, ID).unwrap(), 0);
+    assert!(
+        messages::pending_for(&mut store, &format!("task:{ID}"))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        messages::pending_for(&mut store, &format!("task:{retry}"))
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn the_restart_sweep_removes_a_turn_row_a_crashed_queue_left() {
+    let (_d, mut ctx) = home(done(json!({})));
+    let mut store = open(&ctx).unwrap();
+    let to = format!("task:{ID}");
+    let row = messages::TurnRow {
+        id: &format!("{ID}#2.1"),
+        task_id: ID,
+        root_id: &to,
+        at: 1.0,
+    };
+    messages::record_turn(&mut store, &row).unwrap();
+    drop(store);
+    ctx.now = 100.0;
+    send(&ctx, "human", "one more thing", None);
+    let swept = recover(&ctx);
+    assert_eq!(swept[0].1["delivery"], "turn_started", "{swept:?}");
+    // The turn that starts now is the only one on the ledger.
+    let mut store = open(&ctx).unwrap();
+    assert_eq!(messages::turns_for_task(&mut store, ID).unwrap(), 1);
+    assert_eq!(read(&ctx)["pendingTurn"]["id"], json!(format!("{ID}#2.1")));
+}
+
+#[test]
+fn a_running_task_keeps_its_messages_for_the_runs_end_while_no_driver_steers() {
+    let (_d, ctx) = home(done(json!({"state": "running",
+        "run": {"dir": "/nonexistent", "pid": 1, "attempt": 2, "executor": "codex"}})));
+    send(&ctx, "human", "also this", None);
+    assert_eq!(
+        deliver(&ctx, &format!("task:{ID}"), None, Source::default()).unwrap()["delivery"],
+        "queued"
+    );
+    assert_eq!(
+        messages::pending_for(&mut open(&ctx).unwrap(), &format!("task:{ID}"))
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_running_managed_work_child_pulls_and_is_never_steered() {
+    let (_d, ctx) = home(done(json!({"state": "running",
+        "run": {"dir": "/nonexistent", "pid": 1, "attempt": 2, "executor": "codex"}})));
+    open(&ctx)
+        .unwrap()
+        .connection()
+        .unwrap()
+        .execute_batch(&format!(
+            "CREATE TABLE work_nodes(task_id TEXT PRIMARY KEY, parent_id TEXT, root_id TEXT NOT NULL, \
+             depth INTEGER NOT NULL, options TEXT NOT NULL, dependencies TEXT NOT NULL DEFAULT '[]');
+             INSERT INTO work_nodes VALUES('{ID}', NULL, '{ID}', 0, '{{}}', '[]');"
+        ))
+        .unwrap();
+    send(&ctx, "human", "status?", None);
+    assert_eq!(
+        deliver(&ctx, &format!("task:{ID}"), None, Source::default()).unwrap()["delivery"],
+        "pull"
+    );
+}

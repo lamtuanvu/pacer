@@ -335,7 +335,16 @@ fn fold(
         .checked_sub(Duration::from_secs(2))
         .unwrap_or_else(Instant::now);
     let mut live = false;
+    // S5.6: steered turns acknowledged and not yet ended; the one awaiting its acknowledgement;
+    // when the attempt's own turn ended while steered turns were still to come.
     let mut steers = 0usize;
+    let mut steering: Option<(
+        crate::steer::Pending,
+        crate::steer::Steer,
+        DriverState,
+        Instant,
+    )> = None;
+    let mut held_since: Option<Instant> = None;
     loop {
         let frame = match client.next(POLL) {
             Ok(f) => f,
@@ -399,6 +408,7 @@ fn fold(
                         matches!(event, AgentEvent::TurnEnded { .. }) && steers > 0;
                     if steered_turn_left {
                         steers -= 1;
+                        held_since = Some(Instant::now());
                     }
                     if matches!(event, AgentEvent::TurnEnded { .. })
                         && !steered_turn_left
@@ -438,31 +448,71 @@ fn fold(
                 };
                 pending.report(outcome);
             }
-            // S5.6: a message to the running task goes out as one more turn on its session.
+            // S5.6: a message to the running task goes out as one more turn on its session, for
+            // drivers that steer; its messages are claimed once the agent acknowledges it.
             for pending in crate::steer::take_pending(&r.dir) {
-                let outcome = if done_at.is_some() || stop_sent {
+                let prepared = if !crate::steer::enabled(&r.driver) {
+                    Err("steering is not enabled for this harness".to_owned())
+                } else if steering.is_some() {
+                    Err("a steered turn awaits its acknowledgement".to_owned())
+                } else if done_at.is_some() || stop_sent {
                     Err("attempt is ending".to_owned())
                 } else if !sent {
                     Err("the attempt has not started its turn".to_owned())
                 } else {
-                    crate::steer::deliver(
+                    crate::steer::prepare(&inner.home, &r.id, r.attempt)
+                };
+                match prepared {
+                    Ok(Some(steer)) => {
+                        let session = SessionRef {
+                            id: read(&r.dir, "harness-session").trim().to_owned(),
+                        };
+                        let input = TurnInput {
+                            text: steer.prompt.clone(),
+                        };
+                        match driver.send_turn(client, &session, &input) {
+                            Ok(_) => {
+                                steering = Some((pending, steer, state.clone(), Instant::now()));
+                            }
+                            Err(error) => pending.report(Err(error.to_string())),
+                        }
+                    }
+                    Ok(None) => pending.report(Ok(json!({"sent": 0}))),
+                    Err(why) => pending.report(Err(why)),
+                }
+            }
+        }
+        if let Some((_, _, before, at)) = &steering {
+            let ack = crate::steer::acknowledged(&r.driver, before, &state).or_else(|| {
+                (at.elapsed() >= crate::steer::ACK_WAIT)
+                    .then(|| Err("the agent did not acknowledge the turn".to_owned()))
+            });
+            if let (Some(ack), Some((pending, steer, _, _))) = (ack, steering.take()) {
+                let outcome = ack.and_then(|()| {
+                    crate::steer::confirm(
                         &inner.home,
                         &r.id,
-                        r.attempt,
-                        read(&r.dir, "harness-session").trim(),
-                        driver,
-                        client,
+                        &steer,
                         pacer_foundation::ctx::unix_now(),
                     )
-                };
-                if outcome
-                    .as_ref()
-                    .is_ok_and(|v| v["sent"].as_u64().unwrap_or(0) > 0)
-                {
+                });
+                if outcome.is_ok() {
                     steers += 1;
                 }
                 pending.report(outcome);
             }
+        }
+        // A steered turn whose end never comes: after a quiet period the input closes, so the
+        // attempt ends rather than waiting for its timeout.
+        if steers > 0
+            && done_at.is_none()
+            && seen.open.is_empty()
+            && held_since.is_some_and(|h| h.elapsed() >= crate::steer::QUIET_CLOSE)
+            && last_output.elapsed() >= crate::steer::QUIET_CLOSE
+        {
+            steers = 0;
+            let _ = client.close();
+            done_at = Some(Instant::now());
         }
         // FIX13 and FIX14: the phase is written when it changes, at most once a second. A task
         // waiting on a question is not stalled, whatever its silence.

@@ -11,9 +11,9 @@ use serde_json::{Map, Value, json};
 mod turns;
 mod writes;
 pub use turns::{
-    TurnRow, claim_by_ids, claim_pending, claimed, end_turn, last_turn, last_turn_started_at,
-    move_undelivered, pending_for, pending_recipients, record_turn, release_turn, sent_since,
-    turns_for_task,
+    TurnRow, claim_by_ids, claim_pending, claimed, discard_turn, end_turn, last_turn,
+    last_turn_started_at, move_undelivered, open_turns, pending_for, pending_recipients,
+    record_turn, release_turn, sent_since, turns_for_task,
 };
 pub use writes::{
     NewMessage, by_request, confirm_held, ensure_schema, fingerprint, get, insert, prior_is_answer,

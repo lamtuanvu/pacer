@@ -192,6 +192,29 @@ pub fn record_turn(store: &mut TaskStore, t: &TurnRow<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Removes a turn that never started: unended, and no message was claimed under it. A queue
+/// that failed after recording its turn leaves one behind.
+pub fn discard_turn(store: &mut TaskStore, id: &str) -> Result<bool> {
+    let db = ensure_schema(store)?;
+    let removed = db.execute(
+        "DELETE FROM msg_turns WHERE id=? AND ended_at IS NULL \
+         AND NOT EXISTS (SELECT 1 FROM messages WHERE turn_id=?)",
+        [id, id],
+    )?;
+    Ok(removed > 0)
+}
+
+/// Unended turns started before `before`: `(id, task_id)`.
+pub fn open_turns(store: &mut TaskStore, before: f64) -> Result<Vec<(String, String)>> {
+    let db = ensure_schema(store)?;
+    let mut stmt =
+        db.prepare("SELECT id, task_id FROM msg_turns WHERE ended_at IS NULL AND started_at<?")?;
+    let rows = stmt
+        .query_map([before], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// `turnsForTask`.
 pub fn turns_for_task(store: &mut TaskStore, task_id: &str) -> Result<i64> {
     let db = ensure_schema(store)?;
@@ -344,5 +367,23 @@ mod tests {
             pending_recipients(&mut s).unwrap(),
             ["task:t-20261211-000000-bbbb"]
         );
+    }
+
+    #[test]
+    fn a_turn_that_never_started_is_discarded_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = TaskStore::open(dir.path()).unwrap();
+        let row = TurnRow {
+            id: "t-1#1.1",
+            task_id: "t-1",
+            root_id: "task:t-1",
+            at: 1.0,
+        };
+        record_turn(&mut store, &row).unwrap();
+        assert_eq!(open_turns(&mut store, 2.0).unwrap().len(), 1);
+        assert!(open_turns(&mut store, 1.0).unwrap().is_empty());
+        assert!(discard_turn(&mut store, "t-1#1.1").unwrap());
+        assert!(!discard_turn(&mut store, "t-1#1.1").unwrap());
+        assert_eq!(turns_for_task(&mut store, "t-1").unwrap(), 0);
     }
 }

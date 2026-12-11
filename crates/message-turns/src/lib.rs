@@ -173,12 +173,14 @@ fn turn_blocked(
         // Typing into a conversation's PTY belongs to the session host (S5.8).
         return Ok(Some("live_unavailable"));
     }
-    if state == "running" && live_attempt(t).is_some() {
-        return Ok(Some("live"));
-    }
+    // A managed work child pulls its messages (`msg.inbox`) while it is queued or running, as
+    // in TypeScript; it is never steered.
     let work = messages::is_work(store, id)?;
     if work && matches!(state, "queued" | "running") {
         return Ok(Some("pull"));
+    }
+    if state == "running" && live_attempt(t).is_some() {
+        return Ok(Some("live"));
     }
     if matches!(state, "queued" | "running") {
         return Ok(Some("queued"));
@@ -305,8 +307,9 @@ fn start_turn(
 }
 
 /// A running attempt: an answer to its open question goes to the question; anything else is
-/// sent as one more turn on its session. When the tracker cannot take it, the messages stay
-/// pending and the run's end starts their turn.
+/// steered in as one more turn on its session when its driver steers
+/// ([`pacer_runner::steer::STEER_DRIVERS`]). Otherwise, or when the tracker refuses, the
+/// messages stay pending and the run's end starts their turn.
 fn live(
     ctx: &Ctx,
     store: &mut TaskStore,
@@ -321,6 +324,11 @@ fn live(
         && let Some(done) = live_answer(ctx, store, &id, &dir, pid, m)?
     {
         return Ok(done);
+    }
+    // Without a driver that steers, the messages wait for the run's end, which starts their
+    // turn (TypeScript without live typing).
+    if !pacer_runner::steer::any_enabled() {
+        return Ok(delivery("queued"));
     }
     match pacer_runner::steer::steer_live(&dir, pid, ctx.now, LIVE_WAIT) {
         Ok(report) if report["sent"].as_u64().unwrap_or(0) > 0 => {
@@ -380,14 +388,35 @@ pub fn recover(ctx: &Ctx) -> Vec<(String, Value)> {
     let Ok(mut store) = open(ctx) else {
         return vec![];
     };
+    // A queue that crashed after recording its turn left a row that would never end: a turn
+    // the task does not wait for, and that claimed nothing, is removed. Recent rows may belong to
+    // a queue still in progress in another process.
+    for (turn, task) in messages::open_turns(&mut store, ctx.now - 60.0).unwrap_or_default() {
+        let waited_for = store.read(&task).ok().flatten().is_some_and(|t| {
+            t.pointer("/pendingTurn/id").and_then(Value::as_str) == Some(turn.as_str())
+        });
+        if !waited_for {
+            let _ = messages::discard_turn(&mut store, &turn);
+        }
+    }
     let recipients = messages::pending_recipients(&mut store).unwrap_or_default();
     drop(store);
     recipients
         .into_iter()
         .filter_map(|to| {
-            deliver(ctx, &to, None, Source::default())
-                .ok()
-                .map(|d| (to, d))
+            // As the broker delivers: a task waiting for an answer keeps its question, and a
+            // task replaced by a retry hands its messages to the retry.
+            deliver(
+                ctx,
+                &to,
+                None,
+                Source {
+                    automatic: true,
+                    replay: false,
+                },
+            )
+            .ok()
+            .map(|d| (to, d))
         })
         .collect()
 }

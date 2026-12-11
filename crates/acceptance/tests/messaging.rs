@@ -285,7 +285,7 @@ fn m2_a_repeated_request_id_is_one_row_and_one_turn() {
 }
 
 #[test]
-fn m3_a_message_to_a_running_codex_task_is_steered_into_its_session() {
+fn m3_a_message_to_a_running_codex_task_waits_for_its_run_then_takes_a_turn() {
     let sb = setup();
     fs::write(
         sb.pacer_home().join("strategy.yaml"),
@@ -300,10 +300,10 @@ fn m3_a_message_to_a_running_codex_task_is_steered_into_its_session() {
     fs::write(
         &file,
         codex::Scenario {
-            turns: vec![
-                vec![codex::Act::Sleep(6_000), codex::Act::text("first turn")],
-                vec![codex::Act::text("took the steer")],
-            ],
+            turns: vec![vec![
+                codex::Act::Sleep(4_000),
+                codex::Act::text("first turn"),
+            ]],
             ..codex::Scenario::default()
         }
         .to_json()
@@ -325,33 +325,43 @@ fn m3_a_message_to_a_running_codex_task_is_steered_into_its_session() {
     let service = sb.serve();
     let id = delegate(&sb, &service, "build the thing");
     running(&sb, &id);
-    // The attempt has sent its first turn before the steer can follow it.
+    // The attempt has sent its first turn.
     assert!(
         sb.wait_until(WAIT, || journal(&sb, &id, 1).contains("turn/start")),
         "{}",
         journal(&sb, &id, 1)
     );
+    // No driver steers yet (S5.6 review B2): the message waits for the run's end.
     let reply = send(
         &sb,
         &service,
         json!({"to": format!("task:{id}"), "body": "also handle the edge case"}),
     );
     assert!(reply.get("error").is_none(), "{reply}");
-    assert_eq!(reply["result"]["delivery"], "live", "{reply}");
+    assert_eq!(reply["result"]["delivery"], "queued", "{reply}");
     let sent = reply["result"]["message"]["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    assert_eq!(message(&sb, &sent)["status"], "delivered");
-    let task = settled_after(&sb, &id, 1);
+    assert_eq!(message(&sb, &sent)["status"], "pending");
+    // The run's end starts the message turn, resumed on the same thread.
+    let task = settled_after(&sb, &id, 2);
     assert_eq!(task["state"], "done", "{task}\n{}", service_logs(&sb));
-    assert_eq!(attempts(&task), 1, "the steer is not a new attempt: {task}");
-    let log = fs::read_to_string(&stub_log).unwrap_or_default();
-    assert!(
-        log.contains("\"steer\"") && log.contains("also handle the edge case"),
-        "{log}"
+    let m = message(&sb, &sent);
+    assert_eq!(m["status"], "delivered", "{m}");
+    assert_eq!(m["turnId"], json!(format!("{id}#2.1")), "{m}");
+    assert!(journal(&sb, &id, 2).contains("also handle the edge case"));
+    // Attempt 1 sent exactly one turn: nothing was written into it mid-turn.
+    assert_eq!(
+        journal(&sb, &id, 1)
+            .lines()
+            .filter(|l| l.contains("\"turn/start\"") && l.contains("\"id\""))
+            .filter(|l| l.contains("\"method\""))
+            .count(),
+        1,
+        "{}",
+        journal(&sb, &id, 1)
     );
-    assert!(journal(&sb, &id, 1).contains("took the steer"));
     drop(service);
     quiet(&sb);
 }

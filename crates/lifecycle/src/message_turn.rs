@@ -62,68 +62,71 @@ pub fn queue_message_turn(
     if replay {
         pending["replay"] = json!(true);
     }
-    store
-        .transition(id, expect_rev, now, Transition::ResumeTurn, |t| {
-            t["pendingTurn"] = pending.clone();
-            t["requestedExecutor"] = json!(executor);
-            if t["worktree"].is_null()
-                && let Some(tree) = t["result"]["worktree"].clone().as_str()
-            {
-                t["worktree"] = json!(tree);
-            }
-            match &session {
-                Some(session) => t["harnessResume"] = json!(session),
-                None => {
-                    if let Some(m) = t.as_object_mut() {
-                        m.remove("harnessResume");
-                    }
+    let queued = store.transition(id, expect_rev, now, Transition::ResumeTurn, |t| {
+        t["pendingTurn"] = pending.clone();
+        t["requestedExecutor"] = json!(executor);
+        if t["worktree"].is_null()
+            && let Some(tree) = t["result"]["worktree"].clone().as_str()
+        {
+            t["worktree"] = json!(tree);
+        }
+        match &session {
+            Some(session) => t["harnessResume"] = json!(session),
+            None => {
+                if let Some(m) = t.as_object_mut() {
+                    m.remove("harnessResume");
                 }
             }
-            t["resumeTurn"] = json!({"kind": "message", "text": "", "at": now, "turn": turn});
-            t["state"] = json!("queued");
-            t["queue"] = json!({
-                "reason": "waiting_retry",
-                "detail": "Message turn",
-                "since": now,
-                "position": 1,
-                "nextAt": now,
-            });
-            // An unanswered question goes with the turn: the messages are the reply.
-            if t["question"].is_object()
-                && t["question"].get("answer").is_none()
-                && let Some(m) = t.as_object_mut()
-            {
-                m.remove("question");
+        }
+        t["resumeTurn"] = json!({"kind": "message", "text": "", "at": now, "turn": turn});
+        t["state"] = json!("queued");
+        t["queue"] = json!({
+            "reason": "waiting_retry",
+            "detail": "Message turn",
+            "since": now,
+            "position": 1,
+            "nextAt": now,
+        });
+        // An unanswered question goes with the turn: the messages are the reply.
+        if t["question"].is_object()
+            && t["question"].get("answer").is_none()
+            && let Some(m) = t.as_object_mut()
+        {
+            m.remove("question");
+        }
+        if let Some(m) = t.as_object_mut() {
+            for field in [
+                "settledAt",
+                "result",
+                "review",
+                "resolved",
+                "resolutionCheckedAt",
+                "reviewRequest",
+                "run",
+                "runnerPid",
+                "childPid",
+                "pendingAttempt",
+                "attemptStartedAt",
+                "progress",
+                "executor",
+                "backend",
+                "stopPending",
+            ] {
+                m.remove(field);
             }
-            if let Some(m) = t.as_object_mut() {
-                for field in [
-                    "settledAt",
-                    "result",
-                    "review",
-                    "resolved",
-                    "resolutionCheckedAt",
-                    "reviewRequest",
-                    "run",
-                    "runnerPid",
-                    "childPid",
-                    "pendingAttempt",
-                    "attemptStartedAt",
-                    "progress",
-                    "executor",
-                    "backend",
-                    "stopPending",
-                ] {
-                    m.remove(field);
-                }
-            }
-        })
-        .map_err(|error| match error {
+        }
+    });
+    if let Err(error) = queued {
+        // The turn never started: its ledger row goes, or it would never end.
+        let _ = messages::discard_turn(store, &turn);
+        return Err(match error {
             StoreError::Conflict | StoreError::StateChanged { .. } => ResumeError::Conflict {
                 message: "task changed".into(),
                 task: store.read(id).ok().flatten().unwrap_or(Value::Null),
             },
             other => ResumeError::from(other),
-        })?;
+        });
+    }
     Ok(turn)
 }
 
@@ -363,6 +366,8 @@ mod tests {
             Err(ResumeError::Conflict { .. })
         ));
         assert_eq!(store.read(ID).unwrap().unwrap()["state"], "done");
+        // No turn row is left behind to never end.
+        assert_eq!(messages::turns_for_task(&mut store, ID).unwrap(), 0);
     }
 
     #[test]
