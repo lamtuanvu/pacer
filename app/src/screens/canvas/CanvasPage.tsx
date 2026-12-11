@@ -186,8 +186,10 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const [statusFail, setStatusFail] = useState<string | null>(null);
   const narrow = useMedia("(width <= 767px)");
   /** The control that gets focus once it is on the page (a dialog closed, and its opener went away). */
-  const [focusNext, setFocusNext] = useState<"turn-on" | "turn-off" | "banner" | "new-design" | null>(null);
+  const [focusNext, setFocusNext] = useState<"turn-on" | "turn-off" | "banner" | "new-design" | "read-only" | "project" | null>(null);
   const turnOn = useRef<HTMLButtonElement>(null), turnOff = useRef<HTMLButtonElement>(null), banner = useRef<HTMLButtonElement>(null);
+  // A project just opened from the export choice: its read-only notice, or the picker that names it (the dialog's buttons are gone).
+  const readOnlyNotice = useRef<HTMLDivElement>(null), pickerButton = useRef<HTMLButtonElement>(null);
   const [systemRev, setSystemRev] = useState(0);
   // New design: the dialog and its draft (kept while the person turns Design on), the run just started, and what the strip read of the run.
   const [creating, setCreating] = useState(false);
@@ -509,7 +511,8 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   useEffect(() => { setStatusFail(null); }, [current?.view, current?.id]);
   // Focus goes where the person was: a dialog's opener may be gone (hidden, or swapped for its opposite) when it closes.
   useEffect(() => {
-    const target = focusNext === "turn-on" || focusNext === "turn-off" ? (narrow ? viewButton : focusNext === "turn-on" ? turnOn : turnOff.current && turnOff.current.offsetParent === null ? deskViewButton : turnOff) : focusNext === "banner" ? banner : focusNext === "new-design" ? newButton : null;
+    const target = focusNext === "turn-on" || focusNext === "turn-off" ? (narrow ? viewButton : focusNext === "turn-on" ? turnOn : turnOff.current && turnOff.current.offsetParent === null ? deskViewButton : turnOff) : focusNext === "banner" ? banner : focusNext === "new-design" ? newButton
+      : focusNext === "read-only" ? readOnlyNotice : focusNext === "project" && state?.project.id === projectId ? pickerButton : null;
     if (target?.current) { target.current.focus(); setFocusNext(null); }
   });
   // The run just started has no project until its first step makes one: follow the project list, and go to the canvas when it appears.
@@ -583,6 +586,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     if (!exportChoice) return;
     const id = await store.openFolder(exportChoice.path, mode);
     setExportChoice(null);
+    setFocusNext(mode === "import" ? "project" : "read-only");
     setSaid(mode === "import" ? "Imported an editable copy. Showing it; the original folder is unchanged." : "Opened read-only. Agents cannot change it.");
     go(hrefFor(routes.canvas(id), query));
   };
@@ -636,7 +640,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const kindItem = state && !state.read_only && offKind && enable !== "cancelled" ? { title: offKind.title, on: false, onClick: () => setEnable("open") }
     : state && onKind && !state.read_only ? { title: onKind.title, on: true, onClick: () => setDisabling(true) } : null;
   const phoneToolbar = <div className="cv-toolbar cv-toolbar--phone" role="group" aria-label="Canvas tools">
-    <ProjectPicker projects={projects} error={listError} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
+    <ProjectPicker triggerRef={pickerButton} projects={projects} error={listError} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
     {canStart && !!projectId && <Button ref={newButton} variant="primary" size="sm" className="cv-new-design" onClick={openNew} title="New design (a person starts it)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>New design</Button>}
     {state && <ViewMenu triggerRef={viewButton} kind={kindItem}
@@ -651,7 +655,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   // The toolbar's width steps count what it holds: the built screen's Show control, or a selected board's viewport buttons.
   const toolbarClass = state && current && builtShots && !compare ? "cv-toolbar cv-toolbar--built" : stageTools && current ? "cv-toolbar cv-toolbar--board" : "cv-toolbar";
   const desktopToolbar = <div className={toolbarClass} role="group" aria-label="Canvas tools">
-    <ProjectPicker projects={projects} error={listError} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
+    <ProjectPicker triggerRef={pickerButton} projects={projects} error={listError} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
     {state && <code className="cv-mono cv-muted cv-toolbar__where" title={state.project.relPath ?? state.project.root}>{state.project.relPath ?? state.project.root}</code>}
     {state && <><span className="cv-sep" aria-hidden="true" />
       <span className="cv-toolbar__view"><span className="cv-label">View</span><code className="cv-mono cv-strong" title={state.branch ?? "base"}>{state.branch ?? "base"}</code>
@@ -758,7 +762,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
       <span className="cv-banner__text"><span><strong>canvas.json in {v.taskId ? `task ${v.taskId}` : v.view.replace(/^checkout:/, "checkout ")} could not be read:</strong> <code className="cv-mono">{v.indexError}</code>.</span>
         <span className="cv-cap">Its incoming boards show that view's last good version.</span></span>
     </div>)}
-    {state?.read_only && <div className="cv-notice cv-notice--info cv-notice--bar" role="status" data-read-only-project=""><Glyph d={SEVERITY_WORDS.info.glyph} />
+    {state?.read_only && <div ref={readOnlyNotice} tabIndex={-1} className="cv-notice cv-notice--info cv-notice--bar" role="status" data-read-only-project=""><Glyph d={SEVERITY_WORDS.info.glyph} />
       <span className="cv-notice__text"><strong>Read-only · exported from Claude Design</strong><span>Look at the boards and leave comments. pacer never writes to this folder, and agents' design tools can only read it.</span>
         <span><Button size="sm" onClick={() => setExportChoice({ path: state.project.root, ...(state.export?.title ? { title: state.export.title } : {}) })}>Import a copy…</Button></span></span></div>}
     {offKind && enable === "cancelled" && <div className="cv-notice cv-notice--info cv-notice--bar" role="status"><Glyph d={SEVERITY_WORDS.info.glyph} />

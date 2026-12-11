@@ -185,6 +185,15 @@ test("a build that is refused says why, right under the button, and offers it ag
   expect(hasButton(root, /^Build this$/)).toBe(true);
 });
 
+test("F6: after Build this, focus moves to the Handed off line that took its place, not to the page", async () => {
+  const { root } = await open(project());
+  await build(root);
+  await fire(button(root, /^Build this$/), "click");
+  const active = (globalThis as { document: { activeElement: Node | null } }).document.activeElement;
+  expect(attr(active!, "class")).toBe("cv-fsum");
+  expect(text(active)).toContain("Handed off");
+});
+
 test("once a build has started, Build this is gone and the tab shows the running build", async () => {
   const { root } = await open(project());
   await build(root);

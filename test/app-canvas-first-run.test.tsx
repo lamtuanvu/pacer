@@ -207,6 +207,25 @@ test("opening a Claude Design export asks first: Open read-only or Import a copy
   await until(() => hash().includes("cnv_readonlyvw"), 2000);
 });
 
+test("F6: after Open read-only the dialog is gone and focus moves to the read-only notice; after Import a copy, to the project picker", async () => {
+  for (const mode of ["read_only", "import"] as const) {
+    const id = mode === "import" ? "cnv_importedcp" : "cnv_readonlyvw";
+    const opened = { ...projectState({ id, boards: [boardState("top-bar", { title: "Top bar" })] }), ...(mode === "read_only" ? { read_only: true, export: { format: "claude-design", version: 3, title: "Pacer App Redesign" } } : {}) };
+    const { root, rerender } = await page({ "canvas.project.open": p => { if (!p.mode) return EXPORT_REFUSAL(); return opened; }, "canvas.project.get": () => opened });
+    await until(() => hasButton(root, /^Open a design folder…$/), 3000);
+    await fire(button(root, /^Open a design folder…$/), "click");
+    await typeInto(must(all(root).find(n => n.tagName === "input" && attr(n, "placeholder") === "/path/to/design/project"), "field"), "/r/docs/design/project");
+    await fire(must(all(root).find(n => n.tagName === "form" && (attr(n, "class") ?? "").includes("cv-open-folder")), "the form"), "submit");
+    await until(() => hasButton(root, mode === "import" ? /^Import a copy$/ : /^Open read-only$/), 2000);
+    await fire(button(root, mode === "import" ? /^Import a copy$/ : /^Open read-only$/), "click");
+    // The route moved to the opened project.
+    await rerender(id);
+    const doc = (globalThis as { document: { activeElement: Node | null } }).document;
+    await until(() => !!doc.activeElement && (mode === "import" ? (attr(doc.activeElement, "aria-label") ?? "").startsWith("Project: ") : attr(doc.activeElement, "data-read-only-project") !== null), 3000);
+    await unmount(dom!); dom!.restore(); dom = null;
+  }
+});
+
 test("Import a copy opens the new editable project; a failed import says so and changes nothing", async () => {
   let fail = true;
   const { root } = await page({ "canvas.project.open": p => { if (!p.mode) return EXPORT_REFUSAL(); if (fail) { fail = false; throw Object.assign(new Error("the copy could not be written"), { code: "invalid_input" }); } return projectState({ id: "cnv_importedcp" }); } });

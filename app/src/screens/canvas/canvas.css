@@ -54,6 +54,8 @@
 .cv-pick { font-weight: var(--type-body-weight); }
 .cv-pick[aria-expanded="true"] { border-color: var(--ink); }
 .cv-stage:focus-visible { outline: var(--stroke-focus) solid var(--focus); outline-offset: var(--stroke-focus); }
+/* Places focus is moved to after the control that was used is gone (the read-only notice, the Handed off line): the ring shows from the keyboard. */
+.cv-notice[tabindex="-1"]:focus-visible, .cv-fsum[tabindex="-1"]:focus-visible { outline: var(--stroke-focus) solid var(--focus); outline-offset: var(--stroke-focus); }
 .cv-pick__name { font-weight: var(--type-headline-weight); }
 .cv-pick__none { color: var(--ink-secondary); }
 .cv-pick__chevron { color: var(--ink-muted); }

@@ -113,9 +113,13 @@ export function VerifyPanel(p: VerifyPanelProps) {
   useEffect(() => { if (p.picked !== null && !pickedRow) p.onPick(null); });
 
   const handoff = board.handoff;
+  // Build this is gone once the build starts: focus moves to what took its place, the Handed off line.
+  const handed = useRef<HTMLDivElement>(null);
+  const [focusHanded, setFocusHanded] = useState(false);
+  useEffect(() => { if (focusHanded && handed.current) { handed.current.focus(); setFocusHanded(false); } });
   const build = async () => {
     setBuilding(true); setFailed(null);
-    try { await p.onBuild(); p.say(`Handed off ${title} and started a build run.`); }
+    try { await p.onBuild(); setFocusHanded(true); p.say(`Handed off ${title} and started a build run.`); }
     catch (e) { setFailed(e instanceof Error ? e.message : String(e)); }
     finally { setBuilding(false); }
   };
@@ -140,7 +144,7 @@ export function VerifyPanel(p: VerifyPanelProps) {
           : `This board is ${STATUS_WORDS[view.why].label.toLowerCase()}. A person builds from it once they approve it.`;
     body = <div className="cv-verify__main">
       {live
-        ? <div className="cv-fsum"><strong>Handed off</strong><span className="cv-cap">The board went to its build run. What it builds shows here when it finishes.</span></div>
+        ? <div ref={handed} tabIndex={-1} className="cv-fsum"><strong>Handed off</strong><span className="cv-cap">The board went to its build run. What it builds shows here when it finishes.</span></div>
         : <div className="cv-fsum"><strong>Not built yet</strong><span className="cv-cap">{why}</span></div>}
       {runLine}
       {view.why === "approved" && !p.canBuild && <div className="cv-notice cv-notice--info cv-notice--wide" role="status"><Glyph d={SEVERITY_WORDS.info.glyph} /><span className="cv-notice__text"><span>Building from a board needs a design plugin that is turned on and offers a handoff.</span></span></div>}
@@ -152,7 +156,7 @@ export function VerifyPanel(p: VerifyPanelProps) {
       </ol>}
     </div>;
   } else if (view.kind === "handed") body = <div className="cv-verify__main">
-    <div className="cv-fsum"><strong>Handed off</strong><span className="cv-cap">{handoff ? `${clock(handoff.at)} · ${handoff.points} acceptance ${handoff.points === 1 ? "point" : "points"} · ${size(handoff.viewport)}, ${handoff.theme}${handoff.from ? ` · in ${fromWords(handoff.from).replace(/^T/, "t")}'s build run` : ""}` : ""}</span></div>
+    <div ref={handed} tabIndex={-1} className="cv-fsum"><strong>Handed off</strong><span className="cv-cap">{handoff ? `${clock(handoff.at)} · ${handoff.points} acceptance ${handoff.points === 1 ? "point" : "points"} · ${size(handoff.viewport)}, ${handoff.theme}${handoff.from ? ` · in ${fromWords(handoff.from).replace(/^T/, "t")}'s build run` : ""}` : ""}</span></div>
     {runLine}
     {attempt ? <>
       <div className="cv-fsum"><strong>Not verified yet</strong><span className="cv-cap">{attemptWords(attempt).lead}</span></div>

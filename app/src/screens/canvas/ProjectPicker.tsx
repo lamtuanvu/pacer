@@ -25,7 +25,9 @@ export function OpenFolderForm({ onOpen, autoFocus = false }: { onOpen: (path: s
   </form>;
 }
 
-export function ProjectPicker({ projects, error, current, onChoose, onOpenFolder }: {
+export function ProjectPicker({ projects, error, current, onChoose, onOpenFolder, triggerRef }: {
+  /** Set to the picker's button, for a caller that moves focus to it (a project just opened). */
+  triggerRef?: { current: HTMLButtonElement | null };
   projects: ProjectSummary[];
   /** Why the project list could not be read, if it could not. */
   error: string | null;
@@ -34,7 +36,7 @@ export function ProjectPicker({ projects, error, current, onChoose, onOpenFolder
   onOpenFolder: (path: string) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false), [find, setFind] = useState(""), [folder, setFolder] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);
+  const wrap = useRef<HTMLDivElement>(null), own = useRef<HTMLButtonElement>(null), trigger = triggerRef ?? own;
   const close = (focus = true) => { setOpen(false); setFolder(false); setFind(""); if (focus) trigger.current?.focus(); };
   const shown = projects.filter(p => !find.trim() || `${p.name} ${p.root}`.toLowerCase().includes(find.trim().toLowerCase()));
   const label = current ? `Project: ${current.name}. Change project` : "Project: none open. Choose a project";
