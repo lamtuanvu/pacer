@@ -317,6 +317,35 @@ fn the_work_lease_is_held_while_the_agent_runs_and_released_at_settle() {
 
 /// The wrapper's pid is `run.pid` while it runs; after the tracker loses contact it must be
 /// gone before the task settles, and no second agent may start in its worktree.
+/// The group's members that still run. A zombie has ended and only waits for its parent to
+/// collect it: R44's `wrapper_alive` counts it as gone, so the check here does too.
+fn group_running(pgid: u32) -> Vec<String> {
+    let out = std::process::Command::new("/bin/ps")
+        .args(["-A", "-o", "pid=,pgid=,stat=,command="])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| {
+            let mut fields = l.split_whitespace();
+            let group = fields.nth(1).and_then(|g| g.parse::<u32>().ok());
+            let zombie = fields.next().is_some_and(|stat| stat.starts_with('Z'));
+            group == Some(pgid) && !zombie
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Waits briefly for the group's running members to be gone (as supervise.rs's
+/// `assert_group_gone`), ignoring zombies, and says what was left when they are not.
+fn assert_group_gone(sb: &Sandbox, pgid: u32, what: &str) {
+    assert!(
+        sb.wait_until(Duration::from_secs(15), || group_running(pgid).is_empty()),
+        "{what}: {:?}",
+        group_running(pgid)
+    );
+}
+
 fn lost_contact(fault: &str) {
     let sb = setup_with(BOTH, &[("PACER_TEST_TRACK_FAULT", fault)]);
     claude(
@@ -350,18 +379,12 @@ fn lost_contact(fault: &str) {
         .trim()
         .parse()
         .unwrap();
-    assert!(
-        sb.group_processes(pid).is_empty(),
-        "the first wrapper outlived its attempt"
-    );
+    assert_group_gone(&sb, pid, "the first wrapper outlived its attempt");
     // `child` is JSON: `{pid,pgid,birth,at}`.
     let child: Value = serde_json::from_str(&fs::read_to_string(dir.join("child")).unwrap())
         .expect("the agent's group was recorded");
     let group = child["pgid"].as_u64().unwrap() as u32;
-    assert!(
-        sb.group_processes(group).is_empty(),
-        "the first agent outlived its attempt"
-    );
+    assert_group_gone(&sb, group, "the first agent outlived its attempt");
     let started = fs::read_to_string(&starts).map_or(0, |t| t.lines().count());
     assert_eq!(started, 1, "a second claude agent started: {t}");
     drop(service);

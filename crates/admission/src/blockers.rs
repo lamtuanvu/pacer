@@ -207,9 +207,11 @@ fn run_predates_boot(dir: &Path, boot: Option<f64>) -> bool {
         .collect();
     !recorded.is_empty()
         && recorded.iter().all(|name| {
+            // A plain pid, or the native wrapper's JSON `child` record (as R46's lease probe).
             let pid = fs::read_to_string(dir.join(name))
                 .ok()
-                .and_then(|t| t.trim().parse::<f64>().ok());
+                .and_then(|t| crate::liveness::recorded_pid(&t))
+                .map(|p| p as f64);
             pid.is_some_and(|p| p.fract() == 0.0 && p > 1.0 && p <= MAX_SAFE && !pid_alive(p))
         })
 }
@@ -422,6 +424,43 @@ mod tests {
         );
         assert_eq!(
             stored_blockers_at(h.path(), Some(now - 10_000.0))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_native_run_written_just_before_this_boot_with_its_processes_gone_does_not_block() {
+        // N4: within the clock-step margin every recorded pid must be gone; the native
+        // wrapper's `child` is a JSON record and is read like R46's lease probe reads it.
+        let h = home();
+        let run = h.path().join("runs/t-1/1");
+        fs::create_dir_all(&run).unwrap();
+        fs::write(run.join("pid"), "999999").unwrap();
+        fs::write(
+            run.join("child"),
+            r#"{"pid":999998,"pgid":999998,"birth":1,"lstart":"x","at":1}"#,
+        )
+        .unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        // Booted 60 s after the files were written: inside the margin.
+        assert!(
+            stored_blockers_at(h.path(), Some(now + 60.0))
+                .unwrap()
+                .is_empty()
+        );
+        // A live agent named by the record still blocks.
+        fs::write(
+            run.join("child"),
+            format!(r#"{{"pid":{},"birth":1}}"#, std::process::id()),
+        )
+        .unwrap();
+        assert_eq!(
+            stored_blockers_at(h.path(), Some(now + 60.0))
                 .unwrap()
                 .len(),
             1

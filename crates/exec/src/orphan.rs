@@ -53,7 +53,11 @@ fn run_start(dir: &Path) -> Option<i64> {
 }
 
 /// The files only the wrapper writes. The service's own markers and the agent's stderr are not
-/// among them: they are written later, by others, and would widen the bound.
+/// among them: they are written later, by others, and would widen the bound. One exception:
+/// when a wrapper ended without a receipt, the runner closes `exit` with 137 (D2 stored
+/// blockers), but only after the attempt's outcome is committed, once the wrapper and the
+/// agent's group are confirmed gone. By then no orphan check runs on that directory again, so
+/// the later mtime never widens a bound that is still used.
 const WRAPPER_FILES: [&str; 7] = [
     "exit",
     "protocol.jsonl",

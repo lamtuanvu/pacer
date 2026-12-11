@@ -296,9 +296,27 @@ fn a_crashed_holder_is_reclaimed_and_the_file_stays_private() {
     let refused = pacer_admission::reserve(&sb.pacer_home(), "tx-crash", &[]).unwrap();
     assert!(!refused.reserved, "{refused:?}");
     assert_eq!(pacer_admission::lease_count(&sb.pacer_home()).unwrap(), 0);
+    // The crash came before any outcome was committed, so there is no receipt: the next
+    // service plans the attempt as lost (not finished with 137) and closes the receipt only
+    // after the settle is written.
+    assert!(!dir.join("exit").exists());
     let service = sb.serve();
     let settled = settled(&sb, &service, &id);
-    assert!(dir.join("exit").exists() || !dir.exists(), "{settled}");
+    assert!(
+        settled.to_string().contains("the executor was lost"),
+        "recovery did not plan the attempt as lost: {settled}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("exit")).unwrap(),
+        "137",
+        "{settled}"
+    );
+    let leftovers: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".exit."))
+        .collect();
+    assert!(leftovers.is_empty(), "the receipt's temporary file stayed");
     let granted = pacer_admission::reserve(&sb.pacer_home(), "tx-crash", &[]).unwrap();
     assert!(granted.reserved, "{granted:?}");
     assert_eq!(pacer_admission::lease_count(&sb.pacer_home()).unwrap(), 0);

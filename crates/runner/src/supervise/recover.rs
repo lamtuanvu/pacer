@@ -168,15 +168,21 @@ fn lease_for(home: &Path, id: &str, dir: &Path) -> Option<WorkLease> {
 
 /// Moves a run directory out of the way so the same attempt number can be prepared again; the
 /// evidence stays on disk next to it. Its control socket goes too.
-fn archive_dir(dir: &Path, now: f64) {
+/// Moves the attempt's directory aside and returns where it now is (the same path if the move
+/// failed), so its receipt can be closed there once the outcome is committed.
+fn archive_dir(dir: &Path, now: f64) -> PathBuf {
     if let Ok(socket) = pacer_exec::runtime::socket_path(dir) {
         let _ = std::fs::remove_file(socket);
     }
     if dir.exists() {
         let mut to = dir.as_os_str().to_owned();
         to.push(format!(".recovered-{}", now as i64));
-        let _ = std::fs::rename(dir, PathBuf::from(to));
+        let to = PathBuf::from(to);
+        if std::fs::rename(dir, &to).is_ok() {
+            return to;
+        }
     }
+    dir.to_path_buf()
 }
 
 fn requeue(home: &Path, id: &str, now: f64) -> Result<(), String> {
@@ -242,23 +248,38 @@ pub(super) fn task(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut
                 report.kept.push(id);
                 return;
             }
-            track::close_receipt(&dir);
-            archive_dir(&dir, ctx.now);
-            match plan {
+            let archived = archive_dir(&dir, ctx.now);
+            // The receipt is closed only once the outcome is committed (see `close_receipt`).
+            let committed = match plan {
                 Plan::StoppedBeforeRun => {
                     match settle::settle_stopped_without_run(&inner.home, &id, None) {
-                        Ok(()) => report.stopped.push(id),
-                        Err(_) => report.kept.push(id),
+                        Ok(()) => {
+                            report.stopped.push(id);
+                            true
+                        }
+                        Err(_) => {
+                            report.kept.push(id);
+                            false
+                        }
                     }
                 }
                 Plan::Requeue => match requeue(&inner.home, &id, ctx.now) {
-                    Ok(()) => report.requeued.push(id),
-                    Err(_) => report.kept.push(id),
+                    Ok(()) => {
+                        report.requeued.push(id);
+                        true
+                    }
+                    Err(_) => {
+                        report.kept.push(id);
+                        false
+                    }
                 },
                 _ => {
                     drop(_guard);
-                    relaunch(runner, ctx, task, report);
+                    relaunch(runner, ctx, task, report)
                 }
+            };
+            if committed && archived != dir {
+                track::close_receipt(&archived);
             }
         }
     }
@@ -266,7 +287,8 @@ pub(super) fn task(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut
 
 /// R45 "No `started` and no wrapper": the same attempt number is prepared again, once. The exec
 /// gate guarantees that no agent ran, so nothing is repeated.
-fn relaunch(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut Report) {
+/// Returns whether the relaunch record was committed.
+fn relaunch(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut Report) -> bool {
     let inner = runner.inner();
     let id = task["id"].as_str().unwrap_or("").to_owned();
     let attempt = task["run"]["attempt"].clone();
@@ -293,7 +315,7 @@ fn relaunch(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut Report
     });
     let Ok(current) = written else {
         report.kept.push(id);
-        return;
+        return false;
     };
     match runner.launch_reserved(ctx, &current) {
         Ok(()) => report.relaunched.push(id),
@@ -303,6 +325,7 @@ fn relaunch(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut Report
             report.requeued.push(id);
         }
     }
+    true
 }
 
 /// A live wrapper: connect, take the lease, and let a tracker fold the journal again.
@@ -349,17 +372,21 @@ fn attach(
     let exited = dir.join("exit").exists();
     if client.is_none() && !exited {
         if track::ensure_stopped(inner, &ready) && track::stop_agent_group(inner, dir, ready.pid) {
-            track::close_receipt(dir);
             drop(guard);
             let Some(_g) = inner.claim_active(&id) else {
                 return;
             };
+            // The receipt is closed only once the outcome is committed (see `close_receipt`).
             if !task["stopPending"].is_null() {
-                let _ = settle::settle_stopped_without_run(&inner.home, &id, None);
+                if settle::settle_stopped_without_run(&inner.home, &id, None).is_ok() {
+                    track::close_receipt(dir);
+                }
                 report.stopped.push(id);
             } else {
-                archive_dir(dir, ctx.now);
-                let _ = requeue(&inner.home, &id, ctx.now);
+                let archived = archive_dir(dir, ctx.now);
+                if requeue(&inner.home, &id, ctx.now).is_ok() && archived != dir {
+                    track::close_receipt(&archived);
+                }
                 report.requeued.push(id);
             }
         } else {
@@ -439,9 +466,6 @@ fn settle_gone(
         report.kept.push(id);
         return;
     }
-    if plan != Plan::Unverified {
-        track::close_receipt(dir);
-    }
     let Some(driver) = pacer_agents::registry().get(&ready.driver) else {
         report.kept.push(id);
         return;
@@ -459,6 +483,10 @@ fn settle_gone(
     };
     let current = store::read(&inner.home, &id).unwrap_or_else(|| task.clone());
     let ok = settle::settle(inner, ctx, &current, &ready, seen, code, failure.as_deref());
+    // After the commit only, and never for an unverified stop (R46; see `close_receipt`).
+    if ok && plan != Plan::Unverified {
+        track::close_receipt(dir);
+    }
     drop(guard);
     if ok {
         report.settled.push(id);
