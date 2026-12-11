@@ -16,9 +16,9 @@ impl Effects for Fx {
         self.deliveries.push(to.into());
         Ok("queued".into())
     }
-    fn stop(&mut self, _: &Value, _: Option<i64>) -> Result<()> {
+    fn stop(&mut self, _: &Value, _: Option<i64>) -> Result<bool> {
         self.stops += 1;
-        Ok(())
+        Ok(true)
     }
     fn publish(&mut self, node: &str, row: Option<Value>) {
         if row.is_some() {
@@ -201,7 +201,7 @@ fn caller_decision_escalates_in_strict_mode() {
     assert!(fx.deliveries.is_empty());
 }
 #[test]
-fn settled_pending_turn_is_retried_on_the_tick() {
+fn settled_pending_turn_waits_for_run_end_before_delivery() {
     let (_dir, ctx, mut db) = setup();
     let id = "t-20261211-000000-1234";
     let node = format!("task:{id}");
@@ -224,5 +224,50 @@ fn settled_pending_turn_is_retried_on_the_tick() {
     .unwrap();
     let mut fx = Fx::default();
     tick(&ctx, "normal", &mut fx).unwrap();
+    assert!(fx.deliveries.is_empty());
+    db.update_current(id, ctx.now, |t| {
+        t.as_object_mut().unwrap().remove("pendingTurn");
+        Ok(())
+    })
+    .unwrap();
+    tick(&ctx, "normal", &mut fx).unwrap();
     assert_eq!(fx.deliveries, vec![node]);
+}
+
+#[test]
+fn running_open_question_does_not_stall_or_deliver() {
+    let (_dir, mut ctx, mut db) = setup();
+    child(&mut db);
+    let id = "t-20261211-000000-abcd";
+    db.update_current(id, ctx.now, |t| {
+        t["progress"]["phase"] = json!("needs-input");
+        t["question"] = json!({"text":"Waiting"});
+        Ok(())
+    })
+    .unwrap();
+    let mut fx = Fx::default();
+    tick(&ctx, "normal", &mut fx).unwrap();
+    ctx.now += 60.0;
+    tick(&ctx, "normal", &mut fx).unwrap();
+    assert!(fx.deliveries.is_empty());
+    assert!(
+        store::get(&mut db, &format!("task:{id}"))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn execution_windows_default_and_invalid_fallback() {
+    let (_dir, ctx, mut db) = setup();
+    std::fs::write(ctx.pacer_home.join("strategy.yaml"), "planner: codex\naccounts: {codex: {kind: codex}}\nexecution:\n  idle_after_min: 40\n  idle_fail_min: 50\n").unwrap();
+    let s = snapshot::build(&ctx, &mut db).unwrap();
+    assert_eq!((s.idle_after_s, s.no_progress_s), (2400.0, 2460.0));
+    std::fs::write(
+        ctx.pacer_home.join("strategy.yaml"),
+        "planner: codex\naccounts: {codex: {kind: codex}}\nexecution:\n  idle_after_min: 40\n",
+    )
+    .unwrap();
+    let s = snapshot::build(&ctx, &mut db).unwrap();
+    assert_eq!((s.idle_after_s, s.no_progress_s), (600.0, 1800.0));
 }

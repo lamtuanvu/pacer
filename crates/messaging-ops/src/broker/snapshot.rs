@@ -63,6 +63,9 @@ pub fn owes_decision(t: &Value) -> bool {
     .all(|k| !truthy(t.get(*k)))
         && text(t, "origin").starts_with("external:")
 }
+fn open_question(t: &Value) -> bool {
+    t["question"].is_object() && t["question"].get("answer").is_none()
+}
 fn silent(t: &Value) -> bool {
     text(t, "interactionMode") != "conversation"
         && text(t, "state") == "running"
@@ -225,13 +228,18 @@ pub fn build(ctx: &Ctx, store: &mut TaskStore) -> Result<Snapshot> {
     }
     let strategy = load_strategy(&ctx.pacer_home).unwrap_or(Value::Null);
     let config = crate::policy::effective(&mut crate::policy::Store::new(&ctx.pacer_home), None)?;
+    let idle_after_s = number(&strategy["execution"], "idle_after_min", 10.0) * 60.0;
     Ok(Snapshot {
         tasks,
         pending_live_answers,
         unread,
         questions,
-        no_progress_s: number(&strategy["execution"], "no_progress_min", 30.0) * 60.0,
-        idle_after_s: number(&strategy["execution"], "idle_after_min", 10.0) * 60.0,
+        no_progress_s: number(
+            &strategy["execution"],
+            "no_progress_min",
+            (idle_after_s + 60.0).max(1800.0) / 60.0,
+        ) * 60.0,
+        idle_after_s,
         retry_delivery: config["config"]["liveness"]["retry_delivery"] == true,
     })
 }
@@ -280,9 +288,9 @@ pub fn analyze(s: &Snapshot, now: f64) -> Vec<Stall> {
         }
         if !text(q, "from").starts_with("task:")
             && text(q, "status") == "delivered"
-            && open
-                .get(text(q, "to"))
-                .is_some_and(|n| awaits_answer(&n.value))
+            && open.get(text(q, "to")).is_some_and(|n| {
+                text(&n.value, "state") == "needs_input" && open_question(&n.value)
+            })
         {
             continue;
         }
@@ -296,7 +304,7 @@ pub fn analyze(s: &Snapshot, now: f64) -> Vec<Stall> {
     }
     for (p, n) in &open {
         if text(&n.value, "state") == "needs_input"
-            && awaits_answer(&n.value)
+            && open_question(&n.value)
             && let Some(parent) = &n.parent
         {
             edge(p, parent);
@@ -315,7 +323,7 @@ pub fn analyze(s: &Snapshot, now: f64) -> Vec<Stall> {
             Some("idle_run")
         } else if !n.held
             && silent(t)
-            && !awaits_answer(t)
+            && !open_question(t)
             && !s.questions.iter().any(|q| text(q, "from") == *p)
         {
             (now - n.silent_since >= s.idle_after_s).then_some("silent_prompt")
@@ -328,8 +336,7 @@ pub fn analyze(s: &Snapshot, now: f64) -> Vec<Stall> {
             && now - n.progress >= s.no_progress_s
         {
             Some("no_progress")
-        } else if (n.planner
-            || !matches!(text(t, "state"), "queued" | "running") && (!n.work || s.retry_delivery))
+        } else if (n.planner || !active(t) && (!n.work || s.retry_delivery))
             && unread.iter().any(|m| {
                 text(m, "to") == *p
                     && text(m, "status") == "pending"

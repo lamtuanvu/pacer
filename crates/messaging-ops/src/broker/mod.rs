@@ -24,7 +24,7 @@ pub trait Effects {
     fn can_spend(&mut self, task: Option<&Value>) -> bool;
     fn deliver(&mut self, to: &str) -> Result<String>;
     /// Stop only if the task still names the run observed in this snapshot.
-    fn stop(&mut self, task: &Value, pings: Option<i64>) -> Result<()>;
+    fn stop(&mut self, task: &Value, pings: Option<i64>) -> Result<bool>;
     fn publish(&mut self, node: &str, row: Option<Value>);
     fn review(&mut self, _task: &Value) -> Result<()> {
         Ok(())
@@ -277,8 +277,7 @@ pub fn tick(ctx: &Ctx, mode: &str, effects: &mut dyn Effects) -> Result<Report> 
                 }
             } else if stall.reason == "no_progress" && !seen.is_some_and(|n| n.held) {
                 if let Some(t) = t {
-                    effects.stop(t, Some(row.nudges))?;
-                    acted = true;
+                    acted = effects.stop(t, Some(row.nudges))?;
                 }
             } else {
                 stalled = true;

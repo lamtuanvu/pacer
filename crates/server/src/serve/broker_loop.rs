@@ -89,7 +89,8 @@ impl Effects for NativeEffects {
         .map(|v| v["delivery"].as_str().unwrap_or("queued").to_owned())
         .map_err(|e| StoreError::Io(std::io::Error::other(e.message)))
     }
-    fn stop(&mut self, task: &Value, pings: Option<i64>) -> broker::Result<()> {
+    fn stop(&mut self, task: &Value, pings: Option<i64>) -> broker::Result<bool> {
+        // Rework broker stop and retry semantics before enabling production no-progress detection.
         let mut db = TaskStore::open(&self.ctx.pacer_home)?;
         let id = task["id"].as_str().ok_or(StoreError::InvalidRecord)?;
         let mut marked = false;
@@ -113,7 +114,7 @@ impl Effects for NativeEffects {
                 self.ctx.now,
             )?;
         }
-        Ok(())
+        Ok(marked)
     }
     fn publish(&mut self, node: &str, row: Option<Value>) {
         let data = match row {
