@@ -621,3 +621,30 @@ test("S3: a build step's board the canvas saw before the build was recorded is r
     expect(after.some(e => e.type === "entity" && e.data.id === key && (e.data as { removed?: boolean }).removed === true)).toBe(true);
   } finally { await shutdownPlugins(ctx); }
 });
+
+test("a run a build's step generated (a child of the build run) is the build's too: never the project's design run, and its steps' worktrees never on the canvas", async () => {
+  const { insertRun, insertStep } = await import("../src/workflow/store");
+  const { runOfProject } = await import("../src/canvas/run-link");
+  const { ctx, id, repo } = await world();
+  try {
+    const { run: buildRun } = await builtStep(ctx, id, repo);
+    // The build's plan step generates a child run (as the engine starts it: parentRunId), whose tests step works in its own worktree.
+    const child = insertRun(ctx, { workflow: `gen/${buildRun}/plan/a1/v1`, version: 1, repo, brief: "B", title: "Build home", parentRunId: buildRun, parentStep: "plan" });
+    const info = await gitInfo(ctx.run, repo);
+    if ("error" in info) throw Error(info.error);
+    const created = createTask(ctx, { brief: { goal: "tests", repo }, kind: null, requestedExecutor: null, timeoutS: 600 });
+    const wt = await createTaskWorktree(ctx, info, created.id, gitOut(repo, "rev-parse", getRun(ctx, buildRun)!.branch!));
+    if ("error" in wt) throw Error(wt.error);
+    updateTask(ctx, created.id, t => { t.state = "running"; t.worktree = realpathSync(wt.path); });
+    insertStep(ctx, { runId: child.id, stepId: "tests", attempt: 1, taskId: created.id, status: "running" });
+    writeFileSync(join(realpathSync(wt.workdir), "design", "boards", "home.html"), HTML + "<p>tests</p>");
+    // Its step's view is kept for the step but never shown, and the run is not the project's.
+    const state = projectState(ctx, id);
+    expect(runOfProject(ctx, id)).toBeNull();
+    expect(state.hiddenViews ?? []).toContain(`task:${created.id}`);
+    const shown = await callOp(ctx, "canvas.project.get", { id }, HUMAN) as { run: unknown; views: { view: string }[]; boards: { view: string }[] };
+    expect(shown.run).toBeNull();
+    expect(shown.views.map(v => v.view)).not.toContain(`task:${created.id}`);
+    expect(shown.boards.filter(b => b.view === `task:${created.id}`)).toEqual([]);
+  } finally { await shutdownPlugins(ctx); }
+});

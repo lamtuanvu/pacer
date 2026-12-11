@@ -6,6 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { taskDatabase } from "../tasks/store";
+import { getRun } from "../workflow/store";
 import { CoreError } from "../core/errors";
 import type { Ctx } from "../types";
 import { parseIndex, type CanvasIndex } from "./schema";
@@ -305,7 +306,14 @@ export function recordBuild(ctx: Ctx, projectId: string, board: string, runId: s
 }
 /** Whether a run was started by a build of a canvas project's boards (canvas.kind.build), for any project. */
 export function isBuildRun(ctx: Ctx, runId: string): boolean {
-  return !!canvasDatabase(ctx).query("SELECT 1 FROM canvas_builds WHERE run_id = ? LIMIT 1").get(runId);
+  // A run a build's step generated (a child, or a child's child) is the build's too: walk up to the root, a build's run is any on the way.
+  const built = (id: string) => !!canvasDatabase(ctx).query("SELECT 1 FROM canvas_builds WHERE run_id = ? LIMIT 1").get(id);
+  const seen = new Set<string>();
+  for (let id: string | undefined = runId; id && !seen.has(id); id = getRun(ctx, id)?.parentRunId) {
+    if (built(id)) return true;
+    seen.add(id);
+  }
+  return false;
 }
 
 export function listBuilds(ctx: Ctx, projectId: string): BuildRow[] {
