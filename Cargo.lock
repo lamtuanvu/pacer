@@ -1743,6 +1743,7 @@ version = "0.1.0"
 dependencies = [
  "pacer-foundation",
  "pacer-lifecycle",
+ "pacer-sessions",
  "pacer-store",
  "rusqlite",
  "rustix",
@@ -2286,6 +2287,7 @@ dependencies = [
 name = "pacer-session-ops"
 version = "0.0.0"
 dependencies = [
+ "chrono",
  "nix 0.31.3",
  "pacer-admission",
  "pacer-config",
@@ -2293,6 +2295,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-js-json",
  "pacer-lifecycle",
+ "pacer-repos",
  "pacer-session-host",
  "pacer-sessions",
  "pacer-store",

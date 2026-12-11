@@ -281,6 +281,17 @@ async fn session_host_admitted(
     let pty_argv = build_pty_argv(dir, &launch.argv, interactive);
     let keep_color = launch.keep_color.clone().unwrap_or_default();
     let mut child_env = native_terminal_env(env.iter(), &keep_color);
+    if launch.interaction_mode.as_deref() == Some("conversation") {
+        // start_run adds private host bookkeeping after the caller composes
+        // its environment. Scrub again at the actual child boundary.
+        child_env.retain(|key, _| !key.starts_with("PACER_"));
+        child_env.insert(
+            "PACER_HOME".into(),
+            pacer_home.to_string_lossy().into_owned(),
+        );
+        child_env.insert("PACER_ROLE".into(), "executor".into());
+        child_env.insert("PACER_RUN_DIR".into(), dir.to_string_lossy().into_owned());
+    }
     child_env.insert("PWD".into(), launch.cwd.clone());
 
     let pty_spawned = pty::spawn(

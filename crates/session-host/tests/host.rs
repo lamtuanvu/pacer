@@ -42,6 +42,45 @@ fn base_env(home: &Path, pacer_home: &Path) -> HashMap<String, String> {
     env
 }
 
+#[tokio::test]
+async fn conversation_children_receive_no_host_or_delegation_authority() {
+    let root = tempdir().unwrap();
+    let home = root.path().join("home");
+    let pacer_home = root.path().join("pacer");
+    let work = root.path().join("work");
+    let dir = pacer_home.join("runs/t-20261211-010203-abcd/1");
+    for path in [&home, &work] {
+        fs::create_dir_all(path).unwrap();
+    }
+    write_launch(
+        &dir,
+        &json!({"interactive":true,"interactionMode":"conversation",
+        "argv":["/usr/bin/env"],"cwd":work,"pacerHome":pacer_home}),
+    );
+    let mut env = base_env(&home, &pacer_home);
+    for key in [
+        "PACER_WORK_GRANT",
+        "PACER_AUTH_TOKEN",
+        "PACER_REPORT_TOKEN",
+        "PACER_UNRECOGNIZED_AUTHORITY",
+    ] {
+        env.insert(key.into(), "withheld".into());
+    }
+    let code = session_host(dir.to_str().unwrap(), env, "0.2.3").await;
+    assert_eq!(code, 0);
+    let output = fs::read_to_string(dir.join("stdout")).unwrap();
+    for line in output.lines().filter(|line| line.starts_with("PACER_")) {
+        assert!(
+            ["PACER_HOME=", "PACER_RUN_DIR=", "PACER_ROLE=executor"]
+                .iter()
+                .any(|prefix| line.starts_with(prefix)),
+            "{line}"
+        );
+    }
+    assert!(output.contains("HOME="));
+    assert!(output.contains("PACER_ROLE=executor"));
+}
+
 fn write_launch(dir: &Path, launch: &Value) {
     fs::create_dir_all(dir).unwrap();
     fs::write(
@@ -886,6 +925,40 @@ fn session_hook_enforces_token_layout_and_updates_status_files() {
             & 0o777,
         0o600
     );
+}
+
+#[test]
+fn conversation_hooks_write_only_status_and_remain_bound_to_the_attempt() {
+    let root = tempdir().unwrap();
+    let home = root.path().join("pacer");
+    let id = "t-20261211-010203-4444";
+    let dir = home.join("runs").join(id).join("1");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("interactive.json"),
+        json!({"interactionMode":"conversation"}).to_string(),
+    )
+    .unwrap();
+    let mut store = pacer_store::TaskStore::open(&home).unwrap();
+    store.insert(&json!({"id":id,"rev":1,"state":"running","createdAt":100.0,"attempts":[],
+        "brief":{"repo":root.path()},"interactionMode":"conversation","run":{"dir":dir,"attempt":1}}),100.0).unwrap();
+    let env = [("PACER_RUN_DIR".into(), dir.display().to_string())].into();
+    session_hook(
+        &dir,
+        br#"{"hook_event_name":"Stop","session_id":"native-session"}"#,
+        &env,
+    )
+    .unwrap();
+    assert!(dir.join("session-status.json").is_file());
+    assert!(!dir.join("report.json").exists());
+    assert_eq!(read_report(&dir).unwrap().status, "turn-ended");
+    assert_eq!(
+        fs::read_to_string(dir.join("agent-session-id")).unwrap(),
+        "native-session"
+    );
+    let other = home.join("runs").join(id).join("2");
+    fs::create_dir_all(&other).unwrap();
+    assert!(session_hook(&other, b"{}", &env).is_err());
 }
 
 #[test]

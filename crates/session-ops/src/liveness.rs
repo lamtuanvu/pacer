@@ -155,6 +155,12 @@ pub fn has_watched_terminals(ctx: &Ctx) -> bool {
 /// close or a stuck holder skips this tick instead of stalling the loop. Returns the events it
 /// published; nothing when there is nothing to watch, the lock is busy or the publish failed.
 pub fn terminal_liveness_events(ctx: &Ctx) -> Vec<Value> {
+    if let Err(error) = crate::conversation::reconcile(ctx) {
+        eprintln!(
+            "pacer: conversation reconciliation failed: {}",
+            error.message
+        );
+    }
     if !has_watched_terminals(ctx) {
         return Vec::new();
     }

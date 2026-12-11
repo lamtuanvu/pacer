@@ -1,4 +1,5 @@
 use pacer_foundation::api::NativeOp;
+use pacer_session_ops::conversation;
 use pacer_task_ops::{session_context_ops, session_lifecycle_ops};
 
 pub(crate) fn ops() -> &'static [NativeOp] {
@@ -9,31 +10,31 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "session.create",
-            call: session_lifecycle_ops::session_lifecycle_stub,
+            call: conversation::create,
         },
         NativeOp {
             name: "session.resume",
-            call: session_lifecycle_ops::session_lifecycle_stub,
+            call: conversation::resume,
         },
         NativeOp {
             name: "session.end",
-            call: session_lifecycle_ops::session_lifecycle_stub,
+            call: conversation::end,
         },
         NativeOp {
             name: "session.prepare",
-            call: session_lifecycle_ops::session_lifecycle_stub,
+            call: conversation::prepare,
         },
         NativeOp {
             name: "session.draft.create",
-            call: session_lifecycle_ops::session_lifecycle_stub,
+            call: conversation::draft_create,
         },
         NativeOp {
             name: "session.file.read",
-            call: session_lifecycle_ops::session_lifecycle_stub,
+            call: conversation::file_read,
         },
         NativeOp {
             name: "session.attachment.prepare",
-            call: session_lifecycle_ops::session_lifecycle_stub,
+            call: conversation::attachment_prepare,
         },
         NativeOp {
             name: "session.agent.create",

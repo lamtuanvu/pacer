@@ -1,0 +1,198 @@
+//! Attended CLI launch plans. Arguments are data, never a shell program.
+#![allow(clippy::result_large_err)]
+use crate::{
+    conversation::{internal, invalid, refused, text},
+    conversation_prepare::{Executor, command},
+};
+use pacer_foundation::{Ctx, api::CoreError, fsutil::write_private};
+use pacer_session_host::run_dir::{RunSpec, SessionMode};
+use pacer_store::{TaskStore, attachments};
+use serde_json::{Value, json};
+use std::path::Path;
+
+pub(crate) struct PreparedLaunch {
+    pub spec: RunSpec,
+    pub identity: Option<String>,
+    pub account_key: String,
+    pub agent: String,
+}
+
+pub(crate) async fn prepare(
+    ctx: &Ctx,
+    task: &Value,
+    dir: &Path,
+    mut e: Executor,
+    resume: Option<&str>,
+) -> Result<PreparedLaunch, CoreError> {
+    let cwd = Path::new(text(task, "worktree"));
+    std::fs::create_dir_all(dir).map_err(internal)?;
+    let mut request = text(&task["brief"], "goal").to_string();
+    if request.len() > 32768 {
+        let prompt = dir.join("prompt.md");
+        write_private(&prompt, request.as_bytes()).map_err(internal)?;
+        request = format!(
+            "Read the request in {} and continue this conversation.",
+            json!(prompt)
+        );
+    }
+    let id = if let Some(id) = resume {
+        Some(id.to_string())
+    } else if e.agent == "claude-code" {
+        Some(uuid::Uuid::new_v4().to_string())
+    } else if e.agent == "opencode" {
+        let mut data = json!({"title":format!("pacer {}",text(task,"id")),"agent":"build"});
+        if let Some(model) = &e.model {
+            let (provider, model) = model
+                .split_once('/')
+                .filter(|(p, m)| !p.is_empty() && !m.is_empty())
+                .ok_or_else(|| invalid("OpenCode models must use provider/model format."))?;
+            data["model"] = json!({"providerID":provider,"id":model});
+        }
+        let output = command(
+            &[
+                e.binary.clone(),
+                "api".into(),
+                "--standalone".into(),
+                "session.create".into(),
+                "--data".into(),
+                data.to_string(),
+            ],
+            cwd,
+            &e.env,
+        )
+        .await?;
+        let reply: Value = serde_json::from_str(&output)
+            .map_err(|_| refused("Agent did not create a native session identity"))?;
+        Some(
+            reply["data"]["id"]
+                .as_str()
+                .filter(|id| pacer_sessions::params::valid_session_id(id))
+                .ok_or_else(|| refused("Agent did not create a native session identity"))?
+                .to_string(),
+        )
+    } else {
+        None
+    };
+    if e.agent == "opencode"
+        && let Some(resume) = resume
+    {
+        let output = command(
+            &[
+                e.binary.clone(),
+                "api".into(),
+                "--standalone".into(),
+                "session.get".into(),
+                "--param".into(),
+                format!("sessionID={resume}"),
+            ],
+            cwd,
+            &e.env,
+        )
+        .await?;
+        let reply: Value = serde_json::from_str(&output)
+            .map_err(|_| refused("Could not recover native session"))?;
+        if reply["data"]["id"].as_str() != Some(resume) {
+            return Err(refused("Could not recover native session"));
+        }
+    }
+    let mut images = Vec::new();
+    let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+    let draft = text(task, "sessionDraftId");
+    if resume.is_none() {
+        for meta in attachments::list_draft(&mut store, draft, ctx.now)?.unwrap_or_default() {
+            // Only selected files claimed by this task are launch attachments.
+            if !attachments::owned(&mut store, &meta.id, text(task, "id"))? {
+                continue;
+            }
+            let file = attachments::read(&mut store, draft, &meta.id, ctx.now)?;
+            if e.agent == "codex" && file.meta.mime.starts_with("image/") {
+                images.extend(["-i".into(), file.path.display().to_string()]);
+            } else {
+                request.push_str(&format!(
+                    "\n\nUse the attached file {} at {}.",
+                    json!(file.meta.name),
+                    json!(file.path)
+                ));
+            }
+        }
+    }
+    let mut argv = vec![e.binary];
+    if e.agent == "claude-code" {
+        argv.extend([
+            "--add-dir".into(),
+            dir.display().to_string(),
+            "--add-dir".into(),
+            ctx.pacer_home
+                .join("attachments")
+                .join(draft)
+                .display()
+                .to_string(),
+        ]);
+        if let Some(model) = &e.model {
+            argv.extend(["--model".into(), model.clone()]);
+        }
+        if let Some(resume) = resume {
+            argv.extend(["--resume".into(), resume.to_string()]);
+        } else {
+            if let Some(id) = &id {
+                argv.extend(["--session-id".into(), id.clone()]);
+            }
+            argv.extend(["--".into(), request]);
+        }
+    } else if e.agent == "codex" {
+        if resume.is_some() {
+            argv.push("resume".into());
+        }
+        argv.extend([
+            "-C".into(),
+            cwd.display().to_string(),
+            "-s".into(),
+            "workspace-write".into(),
+            "--add-dir".into(),
+            dir.display().to_string(),
+            "--add-dir".into(),
+            ctx.pacer_home
+                .join("attachments")
+                .join(draft)
+                .display()
+                .to_string(),
+        ]);
+        if let Some(model) = &e.model {
+            argv.extend(["-m".into(), model.clone()]);
+        }
+        argv.extend(images);
+        argv.extend(["--".into(), resume.map(str::to_string).unwrap_or(request)]);
+    } else {
+        argv.push("--standalone".into());
+        if let Some(id) = &id {
+            argv.extend(["--session".into(), id.clone()]);
+        }
+        if resume.is_none() {
+            argv.extend(["--prompt".into(), request]);
+        }
+    }
+    crate::conversation_reporting::prepare(&e.agent, dir, &mut argv)?;
+    e.env
+        .insert("PACER_HOME".into(), ctx.pacer_home.display().to_string());
+    e.env.insert("PACER_ROLE".into(), "executor".into());
+    e.env
+        .insert("PACER_RUN_DIR".into(), dir.display().to_string());
+    let spec = RunSpec {
+        dir: dir.to_path_buf(),
+        argv,
+        cwd: cwd.to_path_buf(),
+        env: e.env,
+        session: Some(SessionMode::Interactive),
+        interaction_mode: Some("conversation".into()),
+        task_id: Some(text(task, "id").into()),
+        umask: e.umask,
+        keep_color: e.keep_color,
+        ..Default::default()
+    };
+    Ok(PreparedLaunch {
+        spec,
+        identity: id,
+        account_key: e.account_key,
+        agent: e.agent,
+    })
+}

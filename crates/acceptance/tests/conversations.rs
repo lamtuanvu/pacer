@@ -1,0 +1,280 @@
+#![allow(clippy::unwrap_used)]
+//! S5.8: real native service and PTY host, with only a local Claude stub.
+use pacer_acceptance::{Opts, Sandbox, Service};
+use pacer_store::TaskStore;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{Read, Write},
+    os::unix::{
+        fs::{PermissionsExt, symlink},
+        net::UnixStream,
+    },
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+fn sandbox() -> Sandbox {
+    let mut sb=Sandbox::new(Opts {mode:pacer_acceptance::Mode::CoreOff,strategy_yaml:Some("planner: codex\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n".into())});
+    let root = sb.home().parent().unwrap().to_path_buf();
+    let tmp = root.join("t");
+    fs::create_dir_all(&tmp).unwrap();
+    sb.set_env("TMPDIR", &tmp.display().to_string());
+    sb.set_env("PACER_LOGIN_ENV", "off");
+    for name in [
+        "osascript",
+        "notify-send",
+        "open",
+        "claude",
+        "codex",
+        "opencode",
+        "grok",
+        "cursor",
+    ] {
+        let path = root.join("stubs").join(name);
+        fs::write(&path, "#!/bin/sh\nexit 97\n").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let cli = root.join("stubs/claude");
+    fs::write(
+        &cli,
+        r#"#!/bin/sh
+case "$1" in
+ --version) echo 'Claude Code 2.0.0'; exit 0 ;;
+ --help) echo '--session-id --resume --add-dir --model --settings'; exit 0 ;;
+esac
+/usr/bin/env > "$PACER_RUN_DIR/stub.env"
+/bin/pwd > "$PACER_RUN_DIR/stub.cwd"
+printf '%s\n' "$@" > "$PACER_RUN_DIR/stub.argv"
+printf 'first-conversation-output\n'
+while [ ! -f "$PACER_RUN_DIR/go" ]; do /bin/sleep 0.05; done
+exit 0
+"#,
+    )
+    .unwrap();
+    sb
+}
+fn result(sb: &Sandbox, s: &Service, op: &str, p: Value) -> Value {
+    let reply = sb.http(s, op, p);
+    assert_eq!(reply.status, 200, "{op}: {}", reply.body);
+    reply.json()["result"].clone()
+}
+fn task(sb: &Sandbox, id: &str) -> Value {
+    TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .read(id)
+        .unwrap()
+        .unwrap()
+}
+fn socket(dir: &Path) -> PathBuf {
+    fs::read_to_string(dir.join("session.sock.path"))
+        .map(|p| PathBuf::from(p.trim()))
+        .unwrap_or_else(|_| dir.join("session.sock"))
+}
+struct HostGuard(PathBuf);
+impl Drop for HostGuard {
+    fn drop(&mut self) {
+        use nix::{
+            sys::signal::{Signal, kill},
+            unistd::Pid,
+        };
+        let Some(pid) = fs::read_to_string(self.0.join("pid"))
+            .ok()
+            .and_then(|p| p.trim().parse::<i32>().ok())
+        else {
+            return;
+        };
+        let command = std::process::Command::new("/bin/ps")
+            .args(["-ww", "-p", &pid.to_string(), "-o", "command="])
+            .output()
+            .unwrap();
+        if !String::from_utf8_lossy(&command.stdout)
+            .contains(&format!("_session {}", self.0.display()))
+        {
+            return;
+        }
+        let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
+        for _ in 0..100 {
+            if self.0.join("exit").exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Kill only this recorded host, after verifying its command again.
+        let command = std::process::Command::new("/bin/ps")
+            .args(["-ww", "-p", &pid.to_string(), "-o", "command="])
+            .output()
+            .unwrap();
+        if String::from_utf8_lossy(&command.stdout)
+            .contains(&format!("_session {}", self.0.display()))
+        {
+            let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
+        }
+    }
+}
+fn create(sb: &Sandbox, s: &Service, request: &str) -> Value {
+    let draft = result(sb, s, "session.draft.create", json!({}));
+    result(
+        sb,
+        s,
+        "session.create",
+        json!({"request_id":"conversation-one","draftId":draft["id"],"request":request,"repo":sb.repo(),"executor":"claude-code","workspace":{"mode":"current","path":sb.repo()},"attachments":[]}),
+    )
+}
+fn view_first_output(dir: &Path) {
+    let mut viewer = UnixStream::connect(socket(dir)).unwrap();
+    viewer
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    let hello=json!({"v":1,"versions":[2,2],"client":"cli","label":"S5.8 acceptance","cols":120,"rows":40,"readOnly":true}).to_string();
+    let mut wire = vec![1];
+    wire.extend_from_slice(&(hello.len() as u32).to_be_bytes());
+    wire.extend_from_slice(hello.as_bytes());
+    viewer.write_all(&wire).unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    let mut all = Vec::new();
+    while std::time::Instant::now() < end {
+        let mut buf = [0; 8192];
+        if let Ok(n) = viewer.read(&mut buf) {
+            all.extend_from_slice(&buf[..n]);
+        }
+        if String::from_utf8_lossy(&all).contains("first-conversation-output") {
+            return;
+        }
+    }
+    panic!("Viewer did not receive first output");
+}
+#[test]
+fn s1_s3_s4_s6_native_pty_stale_end_large_prompt_and_restart_resume() {
+    let sb = sandbox();
+    let mut service = sb.serve();
+    let created = create(&sb, &service, &"x".repeat(33 * 1024));
+    let id = created["task_id"].as_str().unwrap();
+    assert_eq!(created["state"], "running");
+    let initial = task(&sb, id);
+    let dir = PathBuf::from(initial["run"]["dir"].as_str().unwrap());
+    let _guard = HostGuard(dir.clone());
+    assert!(
+        sb.wait_until(Duration::from_secs(10), || socket(&dir).exists()
+            && dir.join("stub.env").exists())
+    );
+    let info = result(&sb, &service, "task.session", json!({"id":id}));
+    assert_eq!(info["live"], true);
+    view_first_output(&dir);
+    assert_eq!(
+        fs::read_to_string(dir.join("stub.cwd")).unwrap().trim(),
+        sb.repo().canonicalize().unwrap().display().to_string()
+    );
+    let prompt = dir.join("prompt.md");
+    assert_eq!(fs::metadata(&prompt).unwrap().len(), 33 * 1024);
+    assert_eq!(
+        fs::metadata(prompt).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(
+        fs::read_to_string(dir.join("stub.argv"))
+            .unwrap()
+            .contains("Read the request in")
+    );
+    let env = fs::read_to_string(dir.join("stub.env")).unwrap();
+    for line in env.lines().filter(|l| l.starts_with("PACER_")) {
+        assert!(
+            ["PACER_HOME=", "PACER_ROLE=executor", "PACER_RUN_DIR="]
+                .iter()
+                .any(|prefix| line.starts_with(prefix)),
+            "authority leak: {line}"
+        );
+    }
+    let metadata: Value =
+        serde_json::from_slice(&fs::read(dir.join("interactive.json")).unwrap()).unwrap();
+    assert!(metadata.get("reportToken").is_none());
+    let stale = sb.http(&service, "session.end", json!({"id":id,"expect_rev":1}));
+    assert_eq!(stale.json()["error"]["code"], "conflict");
+    assert_eq!(
+        result(&sb, &service, "task.session", json!({"id":id}))["live"],
+        true
+    );
+    let identity = initial["conversation"]["agentSessionId"].clone();
+    assert!(service.kill_hard(Duration::from_secs(5)).is_some());
+    drop(service);
+    let service = sb.serve();
+    assert_eq!(
+        result(&sb, &service, "task.session", json!({"id":id}))["live"],
+        true
+    );
+    view_first_output(&dir);
+    fs::write(dir.join("go"), "").unwrap();
+    assert!(sb.wait_until(Duration::from_secs(10), || task(&sb, id)["state"] == "done"));
+    let ended = task(&sb, id);
+    let resumed = result(
+        &sb,
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":ended["rev"]}),
+    );
+    assert_eq!(resumed["task_id"], id);
+    let record = task(&sb, id);
+    let dir2 = PathBuf::from(record["run"]["dir"].as_str().unwrap());
+    let _guard2 = HostGuard(dir2.clone());
+    assert_ne!(dir, dir2);
+    assert!(sb.wait_until(Duration::from_secs(10), || dir2.join("stub.argv").exists()));
+    let argv = fs::read_to_string(dir2.join("stub.argv")).unwrap();
+    assert!(argv.contains("--resume"));
+    assert!(argv.contains(identity.as_str().unwrap()));
+    fs::write(dir2.join("go"), "").unwrap();
+    assert!(sb.wait_until(Duration::from_secs(10), || dir2.join("exit").exists()));
+}
+#[test]
+fn s5_s7_file_boundaries_refuse_escape_and_symlinks() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let created = create(&sb, &service, "read files");
+    let id = created["task_id"].as_str().unwrap();
+    let record = task(&sb, id);
+    let dir = PathBuf::from(record["run"]["dir"].as_str().unwrap());
+    let _guard = HostGuard(dir.clone());
+    let outside = sb.home().join("private");
+    fs::write(&outside, "private").unwrap();
+    symlink(&outside, sb.repo().join("escape")).unwrap();
+    for reference in [
+        outside.display().to_string(),
+        "../home/private".into(),
+        "escape".into(),
+    ] {
+        let reply = sb.http(
+            &service,
+            "session.file.read",
+            json!({"id":id,"attempt":1,"reference":reference}),
+        );
+        assert_eq!(
+            reply.json()["error"]["code"],
+            "not_allowed",
+            "{}",
+            reply.body
+        );
+    }
+    assert_eq!(
+        result(
+            &sb,
+            &service,
+            "session.file.read",
+            json!({"id":id,"attempt":1,"reference":"README.md"})
+        )["text"],
+        "acceptance\n"
+    );
+    assert_eq!(fs::read_to_string(outside).unwrap(), "private");
+    fs::write(dir.join("go"), "").unwrap();
+}
+#[test]
+fn s2_executor_cannot_create_a_conversation() {
+    let mut sb = sandbox();
+    sb.set_env("PACER_ROLE", "executor");
+    let service = sb.serve();
+    let reply = sb.http(&service, "session.create", json!({}));
+    assert_eq!(
+        reply.json()["error"]["code"],
+        "not_allowed",
+        "{}",
+        reply.body
+    );
+}

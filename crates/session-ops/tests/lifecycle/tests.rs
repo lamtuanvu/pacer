@@ -88,17 +88,17 @@ fn inputs_zod_reads_differently_stay_forwarded() {
     let (_dir, plain) = ctx(&[]);
     let forwarded =
         |op: &str, params: Value| session_lifecycle_stays_forwarded(&plain, op, &params);
-    assert!(forwarded(
+    assert!(!forwarded(
         "session.end",
         json!({"id": "t", "expect_rev": 1.5})
     ));
-    assert!(forwarded(
+    assert!(!forwarded(
         "session.end",
         json!({"id": "t", "expect_rev": 9_007_199_254_740_992_u64})
     ));
     assert!(forwarded("session.agent.list", json!({"b": 1, "a": 2})));
     assert!(forwarded("session.agent.list", json!({"1": 1})));
-    assert!(forwarded(
+    assert!(!forwarded(
         "session.create",
         json!({"attachments": vec!["x"; 21]})
     ));

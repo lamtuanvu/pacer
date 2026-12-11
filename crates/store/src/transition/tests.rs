@@ -17,6 +17,7 @@ fn every_variant_has_exactly_one_row_and_a_unique_name() {
         Transition::ResumeTurn,
         Transition::Reattach,
         Transition::SessionFail,
+        Transition::SessionResume,
         Transition::StepStart,
         Transition::StepStop,
         Transition::StepHold,
@@ -40,7 +41,7 @@ fn every_variant_has_exactly_one_row_and_a_unique_name() {
 #[test]
 fn only_s1_rows_except_resume_turn_are_enabled() {
     for row in TABLE {
-        let expected = row.owner == "S1" || row.owner == "all";
+        let expected = row.owner == "S1" || row.owner == "all" || row.owner == "S5.8";
         assert_eq!(row.enabled, expected, "{}", row.name);
     }
     assert!(!Transition::ResumeTurn.row().enabled);

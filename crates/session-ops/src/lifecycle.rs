@@ -64,7 +64,7 @@ pub enum Admission {
 }
 
 pub fn uses_admission(op: &str) -> bool {
-    OPS.contains(&op)
+    OPS.contains(&op) && !super::conversation::owns(op)
 }
 
 fn authorize(ctx: &Ctx) -> Result<(), CoreError> {
@@ -108,6 +108,9 @@ fn strict(op: &str) -> Option<&'static [&'static str]> {
 /// oversized attachment lists, whose issues Zod interleaves. An assistant grant is answered by
 /// Core's authorization.
 pub fn session_lifecycle_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
+    if super::conversation::owns(op) {
+        return false;
+    }
     if !uses_admission(op) {
         return false;
     }
@@ -263,6 +266,11 @@ impl<'a> Fields<'a> {
     fn positive(&mut self, name: &str) {
         match self.map.get(name) {
             Some(value @ Value::Number(_)) => {
+                if safe_integer(value).is_none() {
+                    self.issues
+                        .push(format!("{}: Expected a safe integer", self.path(name)));
+                    return;
+                }
                 if safe_integer(value).is_some_and(|n| n <= 0) {
                     self.issues.push(format!(
                         "{}: Too small: expected number to be >0",
@@ -303,6 +311,10 @@ impl<'a> Fields<'a> {
             self.issues.push(expected("attachments", "array", value));
             return;
         };
+        if list.len() > MAX_ATTACHMENTS {
+            self.issues
+                .push("attachments: Choose at most 20 distinct attachments".into());
+        }
         for (index, item) in list.iter().enumerate() {
             match item {
                 Value::String(text) if valid_draft_uuid(text) => {}
@@ -341,7 +353,7 @@ impl<'a> Fields<'a> {
     }
 }
 
-fn validate(op: &str, params: &Value) -> Result<(), CoreError> {
+pub(crate) fn validate(op: &str, params: &Value) -> Result<(), CoreError> {
     let empty = Map::new();
     let map = match params {
         Value::Null => &empty,

@@ -1,0 +1,332 @@
+//! Repository and configured account preparation for attended conversations.
+#![allow(clippy::result_large_err)]
+use crate::conversation::{internal, invalid, refused, text};
+use pacer_config::strategy::load_strategy;
+use pacer_exec::{
+    env::executor_env,
+    login_env::{LoginEnv, TerminalEnv},
+};
+use pacer_foundation::{Ctx, api::CoreError};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, path::Path, process::Stdio, time::Duration};
+
+pub(crate) async fn command(
+    argv: &[String],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<String, CoreError> {
+    let mut child = tokio::process::Command::new(&argv[0]);
+    child
+        .args(&argv[1..])
+        .current_dir(cwd)
+        .env_clear()
+        .envs(env)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_secs(5), child.output())
+        .await
+        .map_err(|_| invalid("Session preparation timed out"))?
+        .map_err(|_| invalid("Session command is unavailable"))?;
+    if !output.status.success() {
+        return Err(invalid("Session command failed"));
+    }
+    if output.stdout.len() > 4 * 1024 * 1024 {
+        return Err(invalid("Session command output is too large"));
+    }
+    String::from_utf8(output.stdout).map_err(|_| invalid("Session command output is not UTF-8"))
+}
+
+pub(crate) async fn git(ctx: &Ctx, repo: &Path, args: &[&str]) -> Result<String, CoreError> {
+    let mut argv = vec![
+        "/usr/bin/git".into(),
+        "-C".into(),
+        repo.display().to_string(),
+    ];
+    argv.extend(args.iter().map(|s| s.to_string()));
+    command(
+        &argv,
+        repo,
+        &ctx.env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    )
+    .await
+}
+
+pub(crate) struct Executor {
+    pub agent: String,
+    pub binary: String,
+    pub model: Option<String>,
+    pub env: BTreeMap<String, String>,
+    pub umask: Option<String>,
+    pub keep_color: Vec<String>,
+    pub account_key: String,
+}
+
+pub(crate) fn executor(ctx: &Ctx, id: &str, workspace: &Path) -> Result<Executor, CoreError> {
+    use sha2::{Digest, Sha256};
+    let strategy = load_strategy(&ctx.pacer_home).map_err(internal)?;
+    if strategy["plugins"]["policy"]["mode"] == "closed"
+        || strategy["plugins"]["installed"]
+            .as_object()
+            .into_iter()
+            .flat_map(|m| m.iter())
+            .any(|(id, grant)| {
+                grant["policy"] == true
+                    && !strategy["plugins"]["disabled"]
+                        .as_array()
+                        .is_some_and(|disabled| disabled.iter().any(|v| v == id))
+            })
+    {
+        return Err(refused(
+            "Native conversation policy adapters are unavailable; the configured policy cannot be bypassed",
+        ));
+    }
+    let runner = pacer_lifecycle::resolve_runner(&strategy, id)
+        .ok_or_else(|| refused("Choose a configured interactive executor"))?;
+    if runner
+        .get("host")
+        .is_some_and(|h| !h.is_null() && h != "local")
+    {
+        return Err(refused("Interactive remote sessions are not supported."));
+    }
+    let agent = text(runner, "agent");
+    let bin = match agent {
+        "claude-code" => "claude",
+        "codex" => "codex",
+        "opencode" => "opencode",
+        _ => {
+            return Err(refused(
+                "Interactive sessions are not implemented for this agent.",
+            ));
+        }
+    };
+    let account = &strategy["accounts"][text(runner, "account")];
+    if account.is_null() {
+        return Err(refused("Session account is not configured"));
+    }
+    // These accounts need their capability provider; never fall back to the
+    // default native account when an endpoint or Orca account was selected.
+    if account.get("connection").is_some_and(|v| !v.is_null()) || account["source"] == "orca" {
+        return Err(refused(
+            "This account requires an account environment adapter",
+        ));
+    }
+    let mut account_env = BTreeMap::new();
+    if let Some(home) = account["home"].as_str() {
+        let home = if home == "~" {
+            ctx.home.display().to_string()
+        } else if let Some(rest) = home.strip_prefix("~/") {
+            ctx.home.join(rest).display().to_string()
+        } else {
+            home.to_string()
+        };
+        account_env.insert(
+            if agent == "claude-code" {
+                "CLAUDE_CONFIG_DIR"
+            } else {
+                "CODEX_HOME"
+            }
+            .into(),
+            home,
+        );
+    }
+    if agent == "opencode" {
+        let mut inline: Value = serde_json::from_str(
+            ctx.env
+                .get("OPENCODE_CONFIG_CONTENT")
+                .map(String::as_str)
+                .unwrap_or("{}"),
+        )
+        .map_err(|_| invalid("Invalid OPENCODE_CONFIG_CONTENT"))?;
+        if !inline.is_object() {
+            return Err(invalid("Invalid OPENCODE_CONFIG_CONTENT"));
+        }
+        inline["default_agent"] = json!("build");
+        if let Some(model) = runner["model"].as_str() {
+            inline["model"] = json!(model);
+        }
+        account_env.insert("OPENCODE_CONFIG_CONTENT".into(), inline.to_string());
+    }
+    let service = ctx
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let login = LoginEnv::new().terminal_env(&service, &ctx.home);
+    let keep_color = match &login {
+        TerminalEnv::Login { profile_keys, .. } => profile_keys.clone(),
+        _ => vec![],
+    };
+    let built = executor_env(&login, &service, &account_env, "", workspace);
+    let mut env = built.env;
+    env.retain(|key, _| !key.starts_with("PACER_"));
+    env.insert("HOME".into(), ctx.home.display().to_string());
+    let binary =
+        pacer_exec::login_env::on_path(env.get("PATH").map(String::as_str).unwrap_or(""), bin)
+            .ok_or_else(|| refused(format!("{bin} is not available on PATH")))?
+            .display()
+            .to_string();
+    let account_key = format!(
+        "{:x}",
+        Sha256::digest(json!([agent, account, account_env]).to_string())
+    );
+    Ok(Executor {
+        agent: agent.into(),
+        binary,
+        model: runner["model"].as_str().map(str::to_string),
+        env,
+        umask: built.umask,
+        keep_color,
+        account_key,
+    })
+}
+
+pub(crate) async fn prepare(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
+    let input = text(params, "repo");
+    let path = if Path::new(input).is_absolute() {
+        input.to_string()
+    } else {
+        pacer_repos::list_repos(ctx, true)
+            .map_err(internal)?
+            .into_iter()
+            .find(|r| r.key == input)
+            .map(|r| r.path)
+            .ok_or_else(|| invalid("Choose a repository"))?
+    };
+    let repo = pacer_repos::resolve_repo_read_only(ctx, &path, true)?;
+    let path = Path::new(text(&repo, "path"));
+    let branches = git(
+        ctx,
+        path,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "refs/heads",
+            "refs/remotes/origin",
+        ],
+    )
+    .await?;
+    let base = match git(
+        ctx,
+        path,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    )
+    .await
+    {
+        Ok(base) => base,
+        Err(_) => git(ctx, path, &["symbolic-ref", "--short", "HEAD"])
+            .await
+            .unwrap_or_else(|_| "HEAD".into()),
+    };
+    let trees = git(ctx, path, &["worktree", "list", "--porcelain", "-z"]).await?;
+    let mut checkouts = Vec::new();
+    for field in trees.split('\0') {
+        if let Some(path) = field.strip_prefix("worktree ") {
+            checkouts.push(json!({"path":path,"branch":"Detached HEAD","dirty":false}));
+        } else if let Some(branch) = field.strip_prefix("branch ")
+            && let Some(last) = checkouts.last_mut()
+        {
+            last["branch"] = json!(branch.trim_start_matches("refs/heads/"));
+        }
+    }
+    for checkout in &mut checkouts {
+        checkout["dirty"] = json!(
+            git(
+                ctx,
+                Path::new(text(checkout, "path")),
+                &["status", "--porcelain"]
+            )
+            .await
+            .map_or(true, |s| !s.trim().is_empty())
+        );
+    }
+    let strategy = load_strategy(&ctx.pacer_home).map_err(internal)?;
+    let projects = pacer_lifecycle::read_project_strategies(&ctx.pacer_home).map_err(internal)?;
+    let mut executors = Vec::new();
+    for id in strategy["providers"]
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.keys())
+    {
+        if params["executor"]
+            .as_str()
+            .is_some_and(|selected| selected != id)
+        {
+            continue;
+        }
+        let input = json!({"brief":{"goal":"Interactive conversation","repo":path},"kind":null,"executor":id,"dispatch":{"allowDelegation":true}});
+        let selected = pacer_lifecycle::validate_current(
+            &strategy,
+            &input,
+            &projects,
+            Some(&repo),
+            &json!({}),
+        )
+        .map_err(|e| refused(e.to_string()))
+        .and_then(|()| executor(ctx, id, path));
+        let (agent, version, reason) = match selected {
+            Ok(e) => {
+                let version = command(&[e.binary.clone(), "--version".into()], path, &e.env).await;
+                let help = command(&[e.binary, "--help".into()], path, &e.env).await;
+                let reason = match help {
+                    Ok(ref help) => required(&e.agent)
+                        .iter()
+                        .find(|option| {
+                            !help
+                                .split_whitespace()
+                                .any(|word| word.trim_matches([',', '[', ']']) == **option)
+                        })
+                        .map(|option| {
+                            format!("{} is missing interactive CLI option {option}", e.agent)
+                        }),
+                    Err(_) => Some("Agent CLI help is unavailable".into()),
+                };
+                (
+                    e.agent,
+                    version
+                        .unwrap_or_else(|_| "unknown".into())
+                        .trim()
+                        .to_string(),
+                    reason,
+                )
+            }
+            Err(error) => (String::new(), "unknown".into(), Some(error.message)),
+        };
+        let available = reason.is_none();
+        let mut entry = json!({"id":id,"agent":agent,"account":pacer_lifecycle::resolve_runner(&strategy,id).map(|r| &r["account"]),"version":version,"available":available,
+            "capabilities":{"interactive":available,"resume":available,"launchImages":available && agent=="codex","liveImages":false,"files":available}});
+        if let Some(reason) = reason {
+            entry["reason"] = json!(reason);
+        }
+        executors.push(entry);
+    }
+    Ok(
+        json!({"repo":repo,"branches":branches.lines().collect::<Vec<_>>(),"base":base.trim(),"checkouts":checkouts,"executors":executors}),
+    )
+}
+
+fn required(agent: &str) -> &[&str] {
+    match agent {
+        "claude-code" => &[
+            "--session-id",
+            "--resume",
+            "--add-dir",
+            "--model",
+            "--settings",
+        ],
+        "codex" => &[
+            "--config",
+            "--cd",
+            "--sandbox",
+            "--add-dir",
+            "--model",
+            "--image",
+            "--dangerously-bypass-hook-trust",
+        ],
+        _ => &["--standalone", "--session", "--prompt"],
+    }
+}

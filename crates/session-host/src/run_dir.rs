@@ -179,15 +179,24 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
         let (strategy_session, strategy_log_mb) = read_strategy_execution(&pacer_home);
         let interactive = spec.session == Some(SessionMode::Interactive);
         let report_token = if interactive {
-            let token = random_hex_32().map_err(|e| e.to_string())?;
-            let mut body = json!({ "reportToken": token });
+            // Conversations report through session-status.json only. They have
+            // no delegated report credential or hook authority (DROP13).
+            let token = if spec.interaction_mode.as_deref() == Some("conversation") {
+                None
+            } else {
+                Some(random_hex_32().map_err(|e| e.to_string())?)
+            };
+            let mut body = json!({});
+            if let Some(token) = &token {
+                body["reportToken"] = json!(token);
+            }
             if let Some(mode) = &spec.interaction_mode {
                 body["interactionMode"] = json!(mode);
             }
             let bytes = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
             write_private(&spec.dir.join("interactive.json"), &bytes, 0o600)
                 .map_err(|e| e.to_string())?;
-            Some(token)
+            token
         } else {
             None
         };

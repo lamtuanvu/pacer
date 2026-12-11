@@ -49,6 +49,7 @@ pub enum Transition {
     ResumeTurn,
     Reattach,
     SessionFail,
+    SessionResume,
     StepStart,
     StepStop,
     StepHold,
@@ -137,6 +138,8 @@ pub const TABLE: &[Row] = &[
     row(Transition::Reattach, "reattach", F(&["stopped"]), T(&["running"]), "S1", true),
     // session/create.ts:210; ops-session.ts:157
     row(Transition::SessionFail, "session_fail", F(&["queued"]), T(&["failed"]), "S5", false),
+    // Human-attended conversation resume; independent of delegated message turns.
+    row(Transition::SessionResume, "session_resume", F(SETTLED), T(&["queued"]), "S5.8", true),
     // workflow/worknode.ts, hold.ts, engine.ts, orchestrator.ts, branch.ts, workflow/review.ts:280
     row(Transition::StepStart, "step_start", F(&["queued"]), T(&["running"]), "S6", false),
     row(Transition::StepStop, "step_stop", F(&["queued", "running", "needs_input"]), T(&["stopped"]), "S6", false),
@@ -194,7 +197,7 @@ impl Transition {
         }
         TABLE
             .iter()
-            .filter(|row| row.enabled)
+            .filter(|row| row.enabled && row.transition != Transition::SessionResume)
             .map(|row| row.transition)
             .find(|t| t.allows(from, to))
             .ok_or_else(|| refused(None, from, to))

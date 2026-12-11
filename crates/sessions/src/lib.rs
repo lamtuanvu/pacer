@@ -8,6 +8,7 @@ pub mod env;
 pub mod files;
 pub mod framing;
 mod json_number;
+pub mod link;
 pub mod masking;
 pub mod offset;
 pub mod operations;

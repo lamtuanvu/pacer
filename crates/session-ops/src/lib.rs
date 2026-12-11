@@ -1,5 +1,9 @@
 //! Native session and terminal operations.
 pub mod agents_ops;
+pub mod conversation;
+mod conversation_launch;
+mod conversation_prepare;
+mod conversation_reporting;
 pub mod files;
 pub mod info;
 pub mod lifecycle;

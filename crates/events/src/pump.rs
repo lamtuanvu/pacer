@@ -264,9 +264,22 @@ impl Pump {
         let mut data_rows: HashSet<String> = HashSet::new();
         let mut next_data: HashMap<String, Value> = HashMap::new();
         let mut states_changed = false;
+        let mut keep_sessions = Vec::new();
+        let mut drop_sessions = Vec::new();
         for task in &records {
             let id = task["id"].as_str().unwrap_or("").to_owned();
             let mut data = task_data::task_data(task, self.inputs.as_ref());
+            if let Some(session) = pacer_sessions::link::task_session(ctx, &id) {
+                if session["live"] == true {
+                    keep_sessions.push(id.clone());
+                } else {
+                    drop_sessions.push(id.clone());
+                }
+                data["session"] = session;
+                data["terminalPresent"] = json!(false);
+            } else {
+                drop_sessions.push(id.clone());
+            }
             if stalls.contains_key(&id) {
                 phase::mark_stalled(&mut data);
             }
@@ -390,9 +403,7 @@ impl Pump {
                 } else {
                     changes.last_seq.unwrap_or(changes.head)
                 };
-                // The Rust pump has no session source: every processed task drops its row, so
-                // rows left by the TypeScript pump stop keeping settled tasks active.
-                ledger::write_sessions(db, &[], &ids)?;
+                ledger::write_sessions(db, &keep_sessions, &drop_sessions)?;
                 if cursor != Some(next_cursor) {
                     ledger::write_cursor(db, next_cursor)?;
                 }
