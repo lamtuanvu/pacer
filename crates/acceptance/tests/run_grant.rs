@@ -640,3 +640,51 @@ fn persisted_planner_admission_waits_when_drain_wins_recovery_order() {
     assert_eq!(count, 1);
     assert!(!sb.marker_present());
 }
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn child_owned_planner_turn_uses_runner_grant_for_run_operation() {
+    use std::time::Duration;
+    let sb = launch_sandbox();
+    let service = sb.serve();
+    let log = install_launch_stub(&sb, service.port, false);
+    let (root, child) = runs(&sb, &service);
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    db.execute(
+        "UPDATE workflow_runs SET parent_run_id=?, planner='claude-code' WHERE id=?",
+        rusqlite::params![root, child],
+    )
+    .unwrap();
+    // W5 owns turn creation; exercise the actual runner issuer and public HTTP
+    // run.list with a child-owned live turn, rather than inserting a grant.
+    db.execute("INSERT INTO workflow_turns(id,run_id,planner,status,started_at,deadline) VALUES ('child-turn',?,'claude-code','starting',1,9e15)", [&child]).unwrap();
+    assert!(
+        sb.wait_until(Duration::from_secs(40), || db
+            .query_row(
+                "SELECT status='done' FROM workflow_turns WHERE id='child-turn'",
+                [],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap()),
+        "{}; {:?}",
+        launch_logs(&sb),
+        launch_rows(&log)
+    );
+    let rows = launch_rows(&log);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["credential"], "prg_");
+    assert!(rows[0]["result"].get("error").is_none(), "{rows:?}");
+    assert!(
+        rows[0]["result"]["result"].to_string().contains(&child),
+        "{rows:?}"
+    );
+    let stored: String = db
+        .query_row(
+            "SELECT conversation_id FROM work_grants WHERE kind='run' AND task_id='child-turn'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, child);
+    assert!(!sb.marker_present());
+}

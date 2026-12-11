@@ -57,13 +57,12 @@ pub fn issue(
             "A run grant binds one run and one turn and must expire after now",
         ));
     }
-    let root = db::root_run_id(db, run)?;
     let bytes: [u8; 32] = rand::random();
     let token = format!(
         "prg_{}",
         bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
     );
-    db.execute("INSERT INTO work_grants(hash, task_id, attempt, expires, revoked, kind, conversation_id) VALUES (?, ?, 0, ?, 0, 'run', ?)", params![token_hash(&token), turn, deadline, root]).map_err(internal)?;
+    db.execute("INSERT INTO work_grants(hash, task_id, attempt, expires, revoked, kind, conversation_id) VALUES (?, ?, 0, ?, 0, 'run', ?)", params![token_hash(&token), turn, deadline, run]).map_err(internal)?;
     Ok(token)
 }
 

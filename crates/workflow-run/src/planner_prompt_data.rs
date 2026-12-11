@@ -8,7 +8,7 @@ use pacer_foundation::api::CoreError;
 use pacer_workflow::{
     defs::internal,
     schema::{AgentRole, StepDef},
-    template::{RenderScope, render_prompt_with_nonce},
+    template::{RenderScope, render_prompt_with_nonce, step_result_instruction},
 };
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
@@ -247,21 +247,7 @@ pub(super) fn open_blocks(
                 let header = format!("## Orchestrator step {key}\nThis block is the step to perform. End with `pacer step result --json '<object>'`.");
                 let scope = RenderScope { brief: run.brief.clone(), steps: step_results(conn, &run.id)?, branch: s.branch().map(str::to_owned), run_id: run.id.clone(), step_id: s.key.step_id.clone() };
                 let raw = crate::engine::prompt_source(conn, &run, &agent.prompt)?;
-                let tpl = cap(&raw, 6144);
-                let mut limit = 1024;
-                let mut body = render_prompt_with_nonce(&tpl, &scope, Some(limit), nonce);
-                while header.len() + body.len() > 8192 && limit > 32 { limit /= 2; body = render_prompt_with_nonce(&tpl, &scope, Some(limit), nonce); }
-                if header.len() + body.len() > 8192 {
-                    // Last resort keeps every data fence closed: abbreviate the template,
-                    // then render again instead of slicing rendered fences.
-                    let mut budget = 1024;
-                    loop {
-                        body = render_prompt_with_nonce(&cap(&tpl, budget), &scope, Some(32), nonce);
-                        if header.len() + body.len() <= 8192 || budget <= 32 { break; }
-                        budget /= 2;
-                    }
-                }
-                format!("{header}\n{body}")
+                orchestrator_block(&header, &raw, &scope, nonce)
             }
             StepDef::ChooseWorkflow(choose) if result["childRunId"].as_str().is_none() => format!("## choose_workflow {key}\nThis block is the step to perform. End with `pacer run choose '{}' <step> <workflow> --reason <text>`.\n{}", run.id, cap(&json!({"step":s.key.step_id,"attempt":s.key.attempt,"from":choose.from.as_deref().unwrap_or_default(),"op":"run.choose","runId":run.id}).to_string(), 7000)),
             StepDef::Generate(gen_step) if result["childRunId"].as_str().is_none() && result["choosing"] != true && result["pendingApproval"] != true => {
@@ -287,6 +273,66 @@ pub(super) fn open_blocks(
         }
     }
     Ok(blocks)
+}
+
+// TS buildTurnPrompt / truncateOrchStepBlock: budget rendered bytes, then
+// preserve the result instruction and close data fences after a last-resort cut.
+fn orchestrator_block(header: &str, raw: &str, scope: &RenderScope, nonce: &str) -> String {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static PLACEHOLDERS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\{\{[^{}]*\}\}").unwrap_or_else(|e| panic!("placeholder pattern: {e}"))
+    });
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^--- data ([a-f0-9]+) .+ ---$")
+            .unwrap_or_else(|e| panic!("data marker pattern: {e}"))
+    });
+    static CLOSE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^--- end data ([a-f0-9]+) ---$")
+            .unwrap_or_else(|e| panic!("data marker pattern: {e}"))
+    });
+    let tpl = cap(raw, 8192);
+    let placeholders = PLACEHOLDERS.find_iter(&tpl).count();
+    let body_budget = 8192usize.saturating_sub(header.len() + 512).max(1024);
+    let mut limit = (body_budget / placeholders.max(1)).max(32);
+    let mut prompt = render_prompt_with_nonce(&tpl, scope, Some(limit), nonce);
+    while header.len() + 1 + prompt.len() > 8192 && limit > 32 {
+        limit = (limit / 2).max(32);
+        prompt = render_prompt_with_nonce(&tpl, scope, Some(limit), nonce);
+    }
+    let block = format!("{header}\n{prompt}");
+    if block.len() <= 8192 {
+        return block;
+    }
+    let instruction = step_result_instruction(&scope.run_id, &scope.step_id);
+    let body = prompt
+        .strip_suffix(&instruction)
+        .map_or(prompt.as_str(), str::trim_end);
+    let budget = 8192usize.saturating_sub(header.len() + instruction.len() + 256);
+    let mut body = cap(body, budget);
+    // Preserve first-seen marker order, as JavaScript's Map does.
+    let mut counts: Vec<(String, i64)> = Vec::new();
+    for (pattern, delta) in [(&*OPEN, 1), (&*CLOSE, -1)] {
+        for found in pattern.captures_iter(&body) {
+            let marker = &found[1];
+            if let Some((_, count)) = counts.iter_mut().find(|(n, _)| n == marker) {
+                *count += delta;
+            } else {
+                counts.push((marker.to_owned(), delta));
+            }
+        }
+    }
+    for (marker, count) in counts {
+        for _ in 0..count {
+            body.push_str(&format!("\n--- end data {marker} ---"));
+        }
+    }
+    let block = format!("{header}\n{body}\n\n{instruction}");
+    if block.len() > 8192 {
+        format!("{header}\n\n{instruction}")
+    } else {
+        block
+    }
 }
 
 // TS stepResultsMap / speaksFor: a retried branch must not replace its join's result.
@@ -323,3 +369,6 @@ fn step_results(
         .map(|(id, row)| (id, row.result))
         .collect())
 }
+
+#[cfg(test)]
+mod tests;

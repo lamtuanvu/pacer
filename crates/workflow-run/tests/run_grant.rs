@@ -369,3 +369,53 @@ fn planner_attachment_rebinds_one_open_owner_atomically_before_drain_readiness()
     grant::authorize(&caller, "step.result", &Value::Null).unwrap();
     service::step_result(&caller, task["id"].as_str().unwrap(), &json!({"ok":true})).unwrap();
 }
+
+#[tokio::test]
+async fn child_owned_turn_grant_verifies_and_performs_run_get() {
+    let (_temp, mut ctx, conn) = fixture();
+    conn.execute("INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,parent_run_id) VALUES ('run_aaaaaaaaaa','test',1,'acme/test','brief','child','running','{}',1,1,1,'run_b')", []).unwrap();
+    conn.execute(
+        "UPDATE workflow_turns SET run_id='run_aaaaaaaaaa' WHERE id='turn'",
+        [],
+    )
+    .unwrap();
+    let token = grant::issue(&conn, "run_aaaaaaaaaa", "turn", 200.0, ctx.now).unwrap();
+    assert!(token.starts_with("prg_"));
+    let verified = grant::verify(&conn, &token, ctx.now).unwrap().unwrap();
+    assert_eq!(verified.run_id, "run_aaaaaaaaaa");
+    assert_eq!(verified.turn_id, "turn");
+    // Like TS runInGrant, the child identity does not widen write authority to
+    // its root, while a root-owned grant still targets the whole root tree.
+    grant::assert_target(
+        &conn,
+        &verified,
+        "run.decide",
+        &json!({"id":"run_aaaaaaaaaa"}),
+    )
+    .unwrap();
+    assert!(grant::assert_target(&conn, &verified, "run.decide", &json!({"id":"run_b"})).is_err());
+    let root_grant = grant::RunGrant {
+        run_id: "run_b".into(),
+        turn_id: "root-turn".into(),
+    };
+    grant::assert_target(
+        &conn,
+        &root_grant,
+        "run.decide",
+        &json!({"id":"run_aaaaaaaaaa"}),
+    )
+    .unwrap();
+    ctx.env.insert("PACER_RUN_GRANT".into(), token);
+    ctx.env
+        .insert("PACER_TASK_ID".into(), "t-20261211-000000-aabb".into());
+    ctx.env.insert("PACER_ROLE".into(), "orchestrator".into());
+    let op = pacer_workflow_run::ops::OPS
+        .iter()
+        .find(|op| op.name == "run.get")
+        .unwrap();
+    let result = (op.call)(&ctx, json!({"id":"run_aaaaaaaaaa"}))
+        .await
+        .unwrap();
+    assert_eq!(result["run"]["id"], "run_aaaaaaaaaa");
+    assert!(result.get("decisions").is_none());
+}
