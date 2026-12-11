@@ -153,10 +153,10 @@ function EmptyCanvas({ projects, listError, onChoose, onNew, onOpenFolder, newRe
 function buildRunOf(board: BoardState | null | undefined, startedHere: Record<string, string>, listed: BuildRun[] | undefined): VerifyPanelProps["started"] {
   if (!board) return null;
   const here = startedHere[boardKeyOf(board)];
-  // The service keeps one build per board id. A design run's copy is that build's board when the build was of this copy's content;
-  // any other view's board (a task's incoming copy) is built once it reaches base, never from here.
-  const known = board.view === "base" ? listed?.find(b => b.board === board.id)
-    : fromDesignRun(board.view) ? listed?.find(b => b.board === board.id && b.hash === board.hash) : undefined;
+  // A base board can show its previous build after an edit. A design run's copy only shows a build of its own content.
+  const builds = listed?.filter(b => b.board === board.id);
+  const matching = builds?.find(b => b.hash === board.hash);
+  const known = board.view === "base" ? matching ?? builds?.[0] : fromDesignRun(board.view) ? matching : undefined;
   if (known && (!here || known.runId === here)) return { run: known.runId, href: runsHref(known.runId), status: known.status, hash: known.hash, workflow: known.workflow };
   return here ? { run: here, href: runsHref(here), status: "started" } : null;
 }

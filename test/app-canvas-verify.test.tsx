@@ -224,6 +224,15 @@ test("while the board's build run is running the header reads Handed off beside 
   expect(hasButton(root, /^Build this/)).toBe(false);
 });
 
+test("a reloaded base board links to the build of its own revision when a different revision also has a build", async () => {
+  const current = { board: "sign-in-a", runId: "run_abcdefghij", hash: HASH, at: 1, workflow: "pacer-dev/feature", status: "running" };
+  const other = { ...current, runId: "run_bcdefghijk", hash: "b".repeat(64), at: 2 };
+  const { root } = await open({ ...project(), builds: [other, current] });
+  await build(root);
+  const link = must(all(root).find(n => n.tagName === "a" && text(n) === "Open run"), "run link");
+  expect(attr(link, "href")).toContain(current.runId);
+});
+
 test("F1: a build run the service lists for a board on a design run's copy shows after a reload, with no Build this; another content's build does not", async () => {
   const runBoard = approved({ view: "checkout:run-run_abcdefghij", incoming: true, author: "claude-code" });
   const listed = (hash: string) => ({ ...projectState({ boards: [runBoard] }), check_kinds: ["design"], builds: [{ board: "sign-in-a", runId: "run_bcdefghijk", hash, at: 1, workflow: "pacer-dev/feature", status: "running" }] });
