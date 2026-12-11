@@ -527,6 +527,12 @@ test("the desktop toolbar is one row as the Canvas board draws it: project, View
   expect(css).toContain(".cv-toolbar__caption { overflow: hidden; text-overflow: ellipsis");
 });
 
+test("a read-only export offers no Turn off Design, in the toolbar or the View menu", async () => {
+  const project = { ...projectState({ boards: [boardState("sign-in-a", { title: "Sign in · A" })] }), check_kinds: ["design"], read_only: true };
+  const { root } = await open({}, { project });
+  expect(hasButton(root, /^Turn off Design$/)).toBe(false);
+});
+
 test("the run strip announces a state change in a live region, not its first reading", async () => {
   const drawn = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "done", { branch: "b" }), row("variants", "done")];
   let steps = [...drawn, row("critique", "running")].map(r => ({ ...r, runId: "run_1" }));

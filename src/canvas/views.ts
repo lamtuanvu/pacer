@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { listTasksWhere, taskStoreVersion } from "../tasks/store";
 import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
+import { readExportInfo } from "./export-info";
 import { addCheckout, baseEverSeen, canvasDatabase, listCheckouts, listViews, removeCheckout, setProjectRoot, type ProjectRow, type ViewRow } from "./store";
 
 export const BASE_VIEW = "base";
@@ -131,6 +132,13 @@ export interface ProjectPlace { root: string; repo: string | null; relPath: stri
  * holds a canvas.json, else `folder` itself. `opened` is set when `folder` lies in another checkout.
  */
 export function projectPlace(folder: string, o: { taskCheckout?: (top: string) => boolean } = {}): ProjectPlace {
+  // A Claude Design export is read as it is, in the folder that was opened: it is never moved onto another checkout's copy.
+  if (readExportInfo(folder)) {
+    const own = gitToplevel(folder);
+    const commonDir = own ? gitCommonDir(own) : null;
+    return own === null ? { root: folder, repo: null, relPath: null, commonDir: null, opened: null }
+      : { root: folder, repo: own, relPath: relative(own, folder).split(sep).join("/"), commonDir, opened: null };
+  }
   const top = gitToplevel(folder);
   if (top === null) return { root: folder, repo: null, relPath: null, commonDir: null, opened: null };
   const relPath = relative(top, folder).split(sep).join("/");
@@ -183,7 +191,7 @@ export function rememberCheckout(ctx: Ctx, projectId: string, folder: string, to
  * exists, the base moves there and the old folder stays as a plain extra view.
  */
 export function settleBaseRoot(ctx: Ctx, project: ProjectRow): ProjectRow {
-  if (project.relPath === null) return project;
+  if (project.relPath === null || readExportInfo(project.root)) return project;
   const common = project.commonDir ?? (project.repo ? gitCommonDir(project.repo) : null);
   const main = common ? mainCheckout(common) : null;
   if (!main) return project;

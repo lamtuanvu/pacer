@@ -1,0 +1,37 @@
+// A read-only Claude Design export opened from a git worktree: the VIEW label names the folder's own worktree branch.
+import { expect, test } from "bun:test";
+import { cpSync, mkdirSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { callOp } from "../src/api/ops";
+import type { ProjectState } from "../src/canvas/scan";
+import { fakeCtx, tmpDir } from "./helpers";
+
+const FIXTURE = join(import.meta.dir, "fixtures", "canvas-export-v3");
+const git = (cwd: string, ...args: string[]) => {
+  const r = Bun.spawnSync(["git", "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], { cwd });
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+};
+
+test("an export in a linked worktree shows that worktree's branch, not the main checkout's", async () => {
+  const base = realpathSync(tmpDir());
+  const repo = join(base, "repo");
+  mkdirSync(join(repo, "designs"), { recursive: true });
+  cpSync(FIXTURE, join(repo, "designs", "shell"), { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", "init");
+  const wt = join(base, "wt");
+  git(repo, "worktree", "add", "-q", "-b", "feature/x", wt);
+  const ctx = fakeCtx();
+  const state = await callOp(ctx, "canvas.project.open", { path: join(wt, "designs", "shell"), mode: "read_only" }, { participant: "human" }) as ProjectState & { read_only?: true };
+  expect(state.read_only).toBe(true);
+  expect(state.branch).toBe("feature/x");
+  const got = await callOp(ctx, "canvas.project.get", { id: state.project.id }, { participant: "human" }) as ProjectState;
+  expect(got.branch).toBe("feature/x");
+});
+
+test("the Open a design folder form lays out as a row, so its field uses the dialog's width", () => {
+  const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
+  // The global `form { flex-direction: column }` would otherwise stack it and, with align-items: flex-end, push it to the right.
+  expect(css).toMatch(/\.cv-open-folder \{[^}]*flex-direction: row/);
+});
