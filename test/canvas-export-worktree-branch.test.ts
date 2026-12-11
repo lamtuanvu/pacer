@@ -35,3 +35,13 @@ test("the Open a design folder form lays out as a row, so its field uses the dia
   // The global `form { flex-direction: column }` would otherwise stack it and, with align-items: flex-end, push it to the right.
   expect(css).toMatch(/\.cv-open-folder \{[^}]*flex-direction: row/);
 });
+
+test("the canvas toolbar's view label and picker give way instead of overlapping, and the built-screen row moves controls into View earlier", () => {
+  const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
+  expect(css).toMatch(/\.cv-toolbar__view \{ overflow: hidden; \}/);
+  expect(css).toMatch(/\.cv-toolbar__view > code \{[^}]*flex-shrink: 1;[^}]*text-overflow: ellipsis/);
+  expect(css).toContain("@container (max-width: 1400px)");
+  expect(css).toContain(".cv-toolbar--built .cv-toolbar__wide { display: none; }");
+  const page = require("node:fs").readFileSync("app/src/screens/canvas/CanvasPage.tsx", "utf8") as string;
+  expect(page).toContain("cv-toolbar cv-toolbar--built");
+});

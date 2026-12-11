@@ -634,7 +634,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
       show={current && builtShots && !compare ? { value: showBuilt ? "compare" : "boards", onChange: v => setShowBuilt(v === "compare") } : null} />}
   </div>;
   const captionText = `· base checkout${incoming ? `, ${incoming} incoming${incomingFromTasks ? ` from ${incoming === 1 ? "a task" : "tasks"}` : ""}` : ""}`;
-  const desktopToolbar = <div className="cv-toolbar" role="group" aria-label="Canvas tools">
+  const desktopToolbar = <div className={state && current && builtShots && !compare ? "cv-toolbar cv-toolbar--built" : "cv-toolbar"} role="group" aria-label="Canvas tools">
     <ProjectPicker projects={projects} error={listError} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
     {state && <code className="cv-mono cv-muted cv-toolbar__where" title={state.project.relPath ?? state.project.root}>{state.project.relPath ?? state.project.root}</code>}
     {state && <><span className="cv-sep" aria-hidden="true" />

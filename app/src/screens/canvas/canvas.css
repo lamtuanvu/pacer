@@ -22,11 +22,15 @@
 .cv-toolbar > * { flex-shrink: 0; }
 .cv-toolbar > .cv-toolbar__where, .cv-toolbar > .cv-toolbar__view { flex-shrink: 1; }
 .cv-toolbar > .cv-toolbar__where { flex-shrink: 3; }
-.cv-toolbar > .cv-picker { flex-shrink: 1; min-width: 0; }
+.cv-toolbar > .cv-picker { flex-shrink: 1; }
 .cv-toolbar .cv-pick { max-width: 100%; }
 .cv-toolbar .cv-pick__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.cv-toolbar__view > .cv-label, .cv-toolbar__view > code { flex-shrink: 0; }
-.cv-toolbar__view > code { flex-shrink: 0; }
+/* The view's branch name gives way too, with an ellipsis, so the label never runs over Turn off; the picker keeps a readable floor. */
+.cv-toolbar__view { overflow: hidden; }
+.cv-toolbar__view > .cv-label { flex-shrink: 0; }
+.cv-toolbar__view > code { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cv-toolbar > .cv-toolbar__view { min-width: var(--size-120); }
+.cv-toolbar > .cv-picker { min-width: var(--size-120); }
 /* Two steps, by the toolbar's own width (the panel takes some of the window): below the first the folder path goes; below the second
    Turn off, Comment, theme and viewport move into the View menu, as on a phone, so New design is always in view. */
 .cv-toolbar { container-type: inline-size; }
@@ -36,6 +40,8 @@
 /* The size names beside the viewport icons need room: shown on a wide toolbar; below that each button keeps its name and tooltip. */
 @container (max-width: 1560px) { .cv-viewport__word { position: absolute; width: var(--size-1); height: var(--size-1); overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
 @container (max-width: 890px) { .cv-toolbar__wide { display: none; } .cv-toolbar__narrow { display: contents; } }
+/* With the built screen's Show control in the row there is less room: the same move into the View menu happens earlier. */
+@container (max-width: 1400px) { .cv-toolbar--built .cv-toolbar__where, .cv-toolbar--built .cv-toolbar__where + .cv-sep { display: none; } .cv-toolbar--built .cv-toolbar__wide { display: none; } .cv-toolbar--built .cv-toolbar__narrow { display: contents; } }
 .cv-toolbar__group { display: inline-flex; align-items: center; gap: var(--space-half); }
 .cv-zoom { min-width: var(--size-52); text-align: center; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-label-weight); }
 
