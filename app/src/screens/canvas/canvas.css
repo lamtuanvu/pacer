@@ -29,7 +29,7 @@
 /* The view's name is never cut while there is room (F7): a branch name longer than its cap ends in an ellipsis, with the full name in its title.
    The picker keeps a readable floor. */
 .cv-toolbar__view > .cv-label { flex-shrink: 0; }
-.cv-toolbar__view > code { flex-shrink: 1; min-width: 4ch; max-width: var(--size-200); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-toolbar__view > code { flex-shrink: 1; min-width: var(--size-32); max-width: var(--size-200); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-toolbar > .cv-picker { min-width: var(--size-120); }
 /* Steps by the toolbar's own width (the panel takes some of the window, and is resized): below the first the folder path goes; below the
    second Turn off, Comment, theme and viewport move into the View menu, as on a phone, so New design is always in view (board Canvas,
