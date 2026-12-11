@@ -52,7 +52,8 @@
 .cv-menu__text code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cv-menu__empty, .cv-menu__note { padding: var(--space-1) var(--space-2); }
 .cv-menu__rule { height: var(--size-1); background: var(--line); }
-.cv-open-folder { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); padding: var(--space-1) var(--space-2); }
+.cv-open-folder { display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); padding: var(--space-1) var(--space-2); }
+.cv-enable .cv-open-folder { padding: 0; }
 .cv-open-folder__field { display: flex; flex-direction: column; gap: var(--space-1); flex-grow: 1; min-width: var(--size-200); }
 
 /* Index error banner */
