@@ -239,6 +239,16 @@ test("rejecting a variant the person is not choosing says so plainly; the run go
   expect(reject.confirm).not.toContain("the step fails");
 });
 
+test("F4: right after the person rejects b, before the engine settles its step, rejecting a (the last one left) says the step fails", async () => {
+  const GENERIC = "Reject these changes? They are not merged and the step fails.";
+  const w = await parked();
+  await w.finish(w.a);
+  await callOp(w.ctx, "task.review", { id: w.b, verdict: "reject", expect_rev: readTask(w.ctx, w.b)!.rev }, { appAuthenticated: true });
+  // No engine tick: b's step row is still parked, but the person's reject is recorded on its task.
+  const last = deriveWorkflowAttention(w.ctx).find(i => i.id === `run_review:${w.a}`)!;
+  expect(last.actions.find(a => a.label === "Reject")!.confirm).toBe(GENERIC);
+});
+
 test("the not-used wording is only for a settled join with another variant left; otherwise the generic reject words stay", async () => {
   const GENERIC = "Reject these changes? They are not merged and the step fails.";
   // The last variant left: rejecting it leaves nothing chosen.
