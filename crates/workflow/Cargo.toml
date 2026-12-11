@@ -11,6 +11,9 @@ indexmap = { version = "2", features = ["serde"] }
 pacer-config = { path = "../config" }
 pacer-foundation = { path = "../foundation" }
 pacer-lifecycle = { path = "../lifecycle" }
+pacer-plugin-ops = { path = "../plugin-ops" }
+pacer-plugin-registry = { path = "../plugin-registry" }
+pacer-plugin-workflow-protocol = { path = "../plugin-workflow-protocol" }
 pacer-store = { path = "../store" }
 rand = "0.9"
 regex = "1"
@@ -18,10 +21,10 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 ryu-js = "1"
 serde.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
-tokio.workspace = true
 
 [lints]
 workspace = true

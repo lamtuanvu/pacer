@@ -34,7 +34,7 @@ const TABLES: [&str; 13] = [
     "workflow_prompts",
 ];
 
-fn internal(error: impl std::fmt::Display) -> CoreError {
+pub(crate) fn internal(error: impl std::fmt::Display) -> CoreError {
     CoreError::new(Code::Internal, error.to_string())
 }
 
@@ -172,7 +172,7 @@ pub struct DefRow {
     pub invalid: bool,
 }
 
-fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<DefRow> {
+pub(crate) fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<DefRow> {
     Ok(DefRow {
         id: row.get("id")?,
         version: row.get("version")?,
@@ -204,7 +204,7 @@ pub fn prompts_of(
     rows.collect::<Result<_, _>>().map_err(internal)
 }
 
-fn replace_prompts(
+pub(crate) fn replace_prompts(
     db: &Connection,
     id: &str,
     version: i64,
@@ -225,7 +225,7 @@ fn replace_prompts(
     Ok(())
 }
 
-fn find(db: &Connection, id: &str, version: i64) -> Result<Option<DefRow>, CoreError> {
+pub(crate) fn find(db: &Connection, id: &str, version: i64) -> Result<Option<DefRow>, CoreError> {
     db.query_row(
         "SELECT * FROM workflow_defs WHERE id = ? AND version = ?",
         params![id, version],

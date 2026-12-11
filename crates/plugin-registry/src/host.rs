@@ -675,6 +675,12 @@ impl Host {
     pub fn log_line(&self, id: &str, message: &str) {
         self.note(id, message);
     }
+
+    /// A line in plugin `id`'s log under a caller's own tag (the workflow sync's
+    /// diagnostics use `workflow`). Best effort.
+    pub fn log_tagged(&self, id: &str, tag: &str, line: &str) {
+        let _ = append_plugin_log(&guard::log_dir(&self.cfg.pacer_home), id, tag, line);
+    }
 }
 
 /// The handshake's checks: identity, protocol major and version must match the manifest.

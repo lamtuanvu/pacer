@@ -133,7 +133,17 @@ impl Service {
     ) -> Result<Value, CoreError> {
         let mut runtime = pacer_plugin_registry::NativeRuntime::new(Arc::clone(host));
         if is_mutation(op) {
-            self.ops.call(ctx, &mut runtime, op, params).await
+            let plugin = params["id"].as_str().map(str::to_owned);
+            let result = self.ops.call(ctx, &mut runtime, op, params).await;
+            // A plugin that was enabled, disabled or removed changes which workflows it may
+            // contribute (S6.W10): enable syncs them in the background, the others disable
+            // them before the answer.
+            if result.is_ok()
+                && let Some(plugin) = plugin
+            {
+                workflow_follow(ctx, host, op, plugin).await;
+            }
+            result
         } else {
             self.reads.call(ctx, &mut runtime, op, params).await
         }
@@ -552,3 +562,25 @@ impl MutationRuntime for Owner {
 
 #[cfg(test)]
 mod tests;
+
+/// `plugin.enable` pages the plugin's workflows in the background (its answer does not wait
+/// for the plugin); `plugin.disable` and `plugin.remove` disable them at once.
+async fn workflow_follow(
+    ctx: &Ctx,
+    host: &Arc<pacer_plugin_registry::Host>,
+    op: &str,
+    plugin: String,
+) {
+    match op {
+        "plugin.enable" => {
+            let (ctx, host, op) = (ctx.clone(), Arc::clone(host), op.to_owned());
+            tokio::spawn(async move {
+                pacer_workflow::plugins::after_plugin_operation(&ctx, &host, &op, &plugin).await;
+            });
+        }
+        "plugin.disable" | "plugin.remove" => {
+            pacer_workflow::plugins::after_plugin_operation(ctx, host, op, &plugin).await;
+        }
+        _ => {}
+    }
+}

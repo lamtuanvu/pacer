@@ -1396,6 +1396,12 @@ pub async fn run_serve(
     // is immediate, so a cold reader either waits up to 300 ms or answers
     // "starting" rather than holding the request open.
     let status_timer = status_cache.start(status_ctx);
+    // Workflows plugins contribute (S6.W10): synced once the listener is up, never on the
+    // start-up path. Every failure is a line in the plugin's log; none reaches the service.
+    let workflow_sync = plugin_registry.clone().map(|host| {
+        let ctx = state.ctx.clone();
+        tokio::spawn(async move { pacer_workflow::plugins::sync_all(&ctx, &host).await })
+    });
     #[cfg(target_os = "macos")]
     let native_shutdown = async {
         match &native {
@@ -1413,6 +1419,9 @@ pub async fn run_serve(
     // Loops stop phase by phase within 5 s; agents they launched keep running.
     loops.shutdown().await;
     status_timer.abort();
+    if let Some(sync) = &workflow_sync {
+        sync.abort();
+    }
     probe.abort();
     // Withdraw the advert with goodbye packets before the core stops.
     pacer_discovery_ops::handover::set_pairing_handler(None);

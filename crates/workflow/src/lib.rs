@@ -13,6 +13,8 @@ pub mod defs;
 mod js;
 mod ops;
 pub mod parse;
+pub mod plugin_store;
+pub mod plugins;
 pub mod schema;
 mod shape;
 pub mod template;
