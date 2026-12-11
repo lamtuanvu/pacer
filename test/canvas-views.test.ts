@@ -286,6 +286,11 @@ test("S4: when a design run ends done, the project's older done design run loses
     return { run: getRun(ctx, run.id)!, wt };
   };
   const older = designRun("done"), live = designRun("running"), newer = designRun("done");
+  // R3: a run whose review approved none of its boards leaves the previous design where it is.
+  expect(await pruneOlderDesigns(ctx, newer.run)).toEqual([]);
+  expect(existsSync(older.wt)).toBe(true);
+  const { recordRunApproval } = await import("../src/canvas/store");
+  recordRunApproval(ctx, project.id, runView(newer.run.id), "a", "0".repeat(64));
   expect(await pruneOlderDesigns(ctx, newer.run)).toEqual([older.run.id]);
   expect(existsSync(older.wt)).toBe(false);
   expect(existsSync(newer.wt)).toBe(true);

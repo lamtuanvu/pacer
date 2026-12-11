@@ -7,7 +7,8 @@ import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
 import { gitInfo } from "../core/git";
 import { removeTaskWorktree } from "../supervisor/worktree";
-import { canvasInUse, projectsOfRun, runHasProject, runsOfProject } from "../canvas/store";
+import { canvasInUse, listRunApprovals, projectsOfRun, runHasProject, runsOfProject } from "../canvas/store";
+import { runView } from "../canvas/views";
 import {
   clearRunBranch, clearRunConflict, getRun, runsSharingBranch, stepsOfRun, type RunRow,
 } from "./store";
@@ -96,12 +97,16 @@ export async function settleRunGitOnTerminal(
 }
 
 /**
- * A design run that ended done replaces its project's previous approved design: the worktrees of the project's other done design runs are
- * removed (their branches stay). Never this run's, never a live run's.
+ * A design run that ended done with an approved design replaces its project's previous one: the worktrees of the project's other done design runs
+ * are removed (their branches stay). Only when this run's worktree is there and the person's review approved at least one of its boards: a run
+ * that approved nothing leaves the previous design, and its Build this, where they are. Never this run's, never a live run's.
  */
 export async function pruneOlderDesigns(ctx: Ctx, run: RunRow, o: { timeoutMs?: number } = {}): Promise<string[]> {
   const pruned: string[] = [];
+  const info = await gitInfo(ctx.run, run.repo);
+  if ("error" in info || !existsSync(integrationWorktreePath(ctx, info.top, run.id))) return pruned;
   for (const projectId of projectsOfRun(ctx, run.id)) {
+    if (!listRunApprovals(ctx, projectId, runView(run.id)).size) continue;
     for (const otherId of runsOfProject(ctx, projectId)) {
       const other = otherId === run.id ? null : getRun(ctx, otherId);
       if (!other || other.status !== "done" || !other.branch) continue;
