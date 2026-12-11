@@ -619,7 +619,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
 
   // On a phone (board CanvasPhone) the toolbar is one row: the project, New design and a View menu that holds the rest.
   const stageTools = !!state && !compare && stageShown;
-  const kindItem = state && offKind && enable !== "cancelled" ? { title: offKind.title, on: false, onClick: () => setEnable("open") }
+  const kindItem = state && !state.read_only && offKind && enable !== "cancelled" ? { title: offKind.title, on: false, onClick: () => setEnable("open") }
     : state && onKind && !state.read_only ? { title: onKind.title, on: true, onClick: () => setDisabling(true) } : null;
   const phoneToolbar = <div className="cv-toolbar cv-toolbar--phone" role="group" aria-label="Canvas tools">
     <ProjectPicker projects={projects} error={listError} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
@@ -640,7 +640,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     {state && <><span className="cv-sep" aria-hidden="true" />
       <span className="cv-toolbar__view"><span className="cv-label">View</span><code className="cv-mono cv-strong">{state.branch ?? "base"}</code>
         {baseView?.state === "missing" ? <Pill tone="bad">Missing</Pill> : <span className="cv-cap cv-toolbar__caption" title={captionText}>{captionText}</span>}</span></>}
-    {state && offKind && enable !== "cancelled" && <Button ref={turnOn} size="sm" onClick={() => setEnable("open")}>Turn on {offKind.title}</Button>}
+    {state && !state.read_only && offKind && enable !== "cancelled" && <Button ref={turnOn} size="sm" onClick={() => setEnable("open")}>Turn on {offKind.title}</Button>}
     {state && onKind && !state.read_only && <span className="cv-toolbar__wide"><Button ref={turnOff} size="sm" variant="quiet" onClick={() => setDisabling(true)}>Turn off {onKind.title}</Button></span>}
     <span className="cv-grow" />
     {state && !compare && stageShown && <>

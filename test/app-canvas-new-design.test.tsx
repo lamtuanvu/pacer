@@ -527,10 +527,17 @@ test("the desktop toolbar is one row as the Canvas board draws it: project, View
   expect(css).toContain(".cv-toolbar__caption { overflow: hidden; text-overflow: ellipsis");
 });
 
-test("a read-only export offers no Turn off Design, in the toolbar or the View menu", async () => {
+test("a read-only export offers neither Turn off nor Turn on Design, in the toolbar or the View menu", async () => {
   const project = { ...projectState({ boards: [boardState("sign-in-a", { title: "Sign in · A" })] }), check_kinds: ["design"], read_only: true };
   const { root } = await open({}, { project });
   expect(hasButton(root, /^Turn off Design$/)).toBe(false);
+  const off = await open({}, { project, enabled: false });
+  expect(hasButton(off.root, /^Turn on Design$/)).toBe(false);
+  // On a phone the same actions live in the View menu: open it.
+  const phone = await open({}, { project, narrow: true });
+  await fire(button(phone.root, /^View$/), "click");
+  const menu = must(all(phone.root).find(n => attr(n, "id") === "cv-view-menu"), "menu");
+  expect(all(menu).some(n => n.tagName === "button" && /^Turn (on|off) Design$/.test(text(n)))).toBe(false);
 });
 
 test("the run strip announces a state change in a live region, not its first reading", async () => {

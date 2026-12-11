@@ -1,9 +1,10 @@
 // A read-only Claude Design export opened from a git worktree: the VIEW label names the folder's own worktree branch.
 import { expect, test } from "bun:test";
-import { cpSync, mkdirSync, realpathSync } from "node:fs";
+import { cpSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { callOp } from "../src/api/ops";
 import type { ProjectState } from "../src/canvas/scan";
+import { projectPlace } from "../src/canvas/views";
 import { fakeCtx, tmpDir } from "./helpers";
 
 const FIXTURE = join(import.meta.dir, "fixtures", "canvas-export-v3");
@@ -44,4 +45,19 @@ test("the canvas toolbar's view label and picker give way instead of overlapping
   expect(css).toContain(".cv-toolbar--built .cv-toolbar__wide { display: none; }");
   const page = require("node:fs").readFileSync("app/src/screens/canvas/CanvasPage.tsx", "utf8") as string;
   expect(page).toContain("cv-toolbar cv-toolbar--built");
+});
+
+test("an export opened through a symlinked path keeps a relative path inside its checkout", async () => {
+  const base = realpathSync(tmpDir());
+  const repo = join(base, "repo");
+  mkdirSync(join(repo, "designs"), { recursive: true });
+  cpSync(FIXTURE, join(repo, "designs", "shell"), { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", "init");
+  const link = join(base, "link");
+  symlinkSync(repo, link);
+  const place = projectPlace(join(link, "designs", "shell"));
+  expect(place.relPath).toBe("designs/shell");
+  expect(place.root).toBe(join(repo, "designs", "shell"));
 });

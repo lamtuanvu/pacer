@@ -134,6 +134,7 @@ export interface ProjectPlace { root: string; repo: string | null; relPath: stri
 export function projectPlace(folder: string, o: { taskCheckout?: (top: string) => boolean } = {}): ProjectPlace {
   // A Claude Design export is read as it is, in the folder that was opened: it is never moved onto another checkout's copy.
   if (readExportInfo(folder)) {
+    folder = realOr(folder);
     const own = gitToplevel(folder);
     const commonDir = own ? gitCommonDir(own) : null;
     return own === null ? { root: folder, repo: null, relPath: null, commonDir: null, opened: null }
