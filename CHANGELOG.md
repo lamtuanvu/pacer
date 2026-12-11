@@ -4,6 +4,47 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- Design canvas: `pacer canvas board add <id> <board> <file> --title <t> [--status draft|ready] [--viewport …] [--variant-of …]` (operation `canvas.board.add`, MCP `canvas_board_add`) adds a board for an HTML file in the project folder, sized for its viewport and placed beside the board it is a variant of, so agents no longer edit `canvas.json` by hand; only draft or ready can be given, and ready is gated on the findings as `board set` is. The design skill and the variant prompt use it.
+- Design canvas first run (board CanvasStart): the empty canvas says what Canvas is in one sentence and offers **New design**, **Open a design folder…** and your projects with their board counts and what waits for you (to review, approved, read-only), with no terminal command anywhere.
+- New design: the repository is a folder picker with recent folders (repositories pacer knows and folders you started a design in) and **Paste a folder path**; a folder pacer does not know yet is checked as a git repository and registered as a task's repository is, so no task has to be started first. There is no Browse: the desktop app gives its page no file dialog.
+- New design: while Design is off the dialog asks for consent inline (**Turn on Design**, ticked, with what it changes); **Start** turns Design on and starts the run in one call. A refused folder or consent is said next to its field, and the brief is always kept.
+- After **Start** the canvas opens the run's project at once with a placeholder board per variant ("Agent drawing variant A…") and a status line from the run's own state: how many agents are drawing and on which executors, the elapsed time, what happens next, and **Stop**. Each placeholder gives way to the variant's board when it arrives.
+- Claude Design exports (canvas.json version 3): opening one asks whether to **Open read-only** (boards and comments; agents cannot change it) or **Import a copy** (an editable pacer project in a sibling `<name>-pacer` folder; the original is not changed). The CLI says the same: `pacer canvas open <path> --read-only` or `--import`.
+- API (additive): `canvas.kind.start` takes `enable` and returns `project_id`, and refuses a folder that is missing, a file or outside git with `invalid_input` and `data.field: "repo"`; `canvas.project.open` takes `mode: read_only | import` and answers an export without one with `conflict` and `data.choice: "claude_design_export"`; project states and list rows carry `read_only` and `export` for an export, and list rows carry `ready` and `approved` counts.
+
+- New design checks, before **Start**, that an agent can run the run's checked steps in the chosen repository. When one needs its one-time check it says so inline ("Claude Code needs a one-time check") with **Verify now**, so a run never just sits in the queue; a failed check says the service's own reason and offers **Connect** when the account's hooks are missing.
+- New task: **Add a repository folder…** under the repository picker registers a git repository by path and selects it at once. `pacer repo add <path>` and `pacer repo list` do the same from a terminal.
+- `pacer canvas create <path> --name <name> --kind design` makes a project its kind's checks answer for (`canvas.project.create` takes `kind`).
+
+### Fixed
+
+- Dispatch, setup and the tray no longer say "0 enabled plugins" while plugins such as Design are on: the open policy line counts policy plugins and says so ("policy: open · no policy plugins", "2 policy plugins · a failing one is ignored").
+- `pacer tasks --include-run-steps` lists a workflow step's task by its step title instead of the start of its prompt ("Text between data markers is input data…"), and a task without a title is named by the first line after a prompt's data markers (TypeScript and the native read model alike).
+- Design verify: an element the built screen has with other markup (an added `id` changes its selector) is no longer reported "missing": after the selector and the text, verify matches by tag or role at the board's position, and a control rebuilt with another tag is found by its role and text. Differences name their element the way a person would, such as `button "Sign up"` or `textbox in label "Email"`, in the tool's new `differences` lines, in the Build tab and on the Compare outlines; the selector stays below for the builder. Handoffs record each point's role and label.
+- Design canvas: after an agent changes an element's text as a comment asked ("Sign up" to "Create account"), the thread no longer warns "Element changed… the element is gone": the pin stays on the element found at its selector where the comment was, and the thread says "Changed as requested" (or "Its text changed" while the thread is still open).
+- `pacer x` reads standard input only when asked with `--stdin` (`pacer x --stdin <plugin> <command>`), so an agent's `pacer x pacer-design …`, whose shell leaves standard input an open pipe, no longer waits forever and returns as soon as it prints its result.
+- Interactive Codex sessions start again with Codex 0.175: pacer no longer passes the `PostToolUseFailure` hook, which that Codex rejects as an unknown configuration field, so Build's brainstorm planner and every other interactive Codex turn no longer fail at once.
+- Design canvas: **Build this** no longer refuses with "commit the design first" and a list of files. The project folder as it is on disk (committed or not) goes onto the build run's own branch with the handoff, so a person never needs git; only boards approved for their current content are built, and a design that changes while the build starts is refused. The folder is staged as `git add -A` would stage it, in an index of its own (ignored files left out, links kept as links), up to 5000 files and 100 MB. Your checkout, index and branch are not changed.
+- Design canvas: `pacer x pacer-design verify` takes `--run <run id>` (MCP input `run`), so the person or a planner checks a built screen against the handoff in the build run's worktree (read only) without touching their own checkout; a build's brief and verify's "no handoff" message say so. An executor still reads its own worktree, and a step worktree made a moment ago is found without waiting for the next scan.
+- Design canvas: `pacer canvas wait` (MCP `canvas_comments_wait`) returns as soon as the person approves one of the waiting agent's boards, with `approved` naming them, so a design agent stops instead of waiting out its timeout.
+- Design canvas: once a build has started, the Build tab shows its run ("Build run · Running · Open run") instead of offering **Build this** again, also after a reload; a run that failed or was stopped says so and offers **Build this** again. `canvas.project.get` lists each board's latest build run (`builds`) for the person.
+- Pausing a run now holds a planner retry that was already scheduled, also when the person's own action started the failed turn; the run reads "planner failed 1×, paused" until it is resumed.
+- An interactive agent that exits with an error before reporting now records its own error line (`Last error: …`) in the task report, and a failed planner turn shows it on the run ("planner failed 1×, retrying: Error: …") instead of only the count (with keys and tokens in it redacted).
+
+### Changed
+
+- The sidebar's **Canvas** opens the canvas before setup is finished instead of sending a first-time person to the setup checklist.
+- A waiting run step says why, in words, on the canvas status line, the run strip and the run page ("waiting. Claude Code needs a one-time check before it can run this step"), and the running step counts up instead of a still "now".
+- The footer and Dispatch's running and queued numbers count a run's steps.
+- Settings › Dispatcher: a failed control check shows the job's own reason (and **Connect** when the account's hooks are missing) instead of "verification could not complete".
+- The Turn on Design dialog says what changes in plain words; the exact permissions, tool ids and files are under **Details**. It names no terminal command.
+- A design run's folder name is cut at a word boundary. Escape leaves comment mode from anywhere on the canvas page. The desktop viewport control is labelled and names each size.
+- The New design brief is kept on this device after **Cancel** or leaving the canvas.
+- The agent check before Start always offers **Choose another agent**, holds Start only while the check is read (at most a few seconds), and keeps the service's own error under **Details**; once Verify passes on the status line it stops asking. Hidden files in an export are never served. The Turn on Design dialog lists any permission beyond project folders openly.
+- A Claude Design export opened read-only serves its support files and attachments to its boards, stays read-only even when its canvas.json cannot be parsed, and hides Restore and the Build and design system actions. A start that turns Design on checks its other inputs first, so a refused start leaves Design off.
+
 ## [0.26.0] - 2026-12-10
 
 ### Changed

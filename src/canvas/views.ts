@@ -7,12 +7,19 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { listTasksWhere, taskStoreVersion } from "../tasks/store";
 import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
-import { addCheckout, baseEverSeen, canvasDatabase, listCheckouts, listViews, removeCheckout, setProjectRoot, type ProjectRow, type ViewRow } from "./store";
+import { readExportInfo } from "./export-info";
+import { runWorktreePath } from "../supervisor/worktree";
+import { getRun, stepByTaskLineage, workflowSchemaPresent } from "../workflow/store";
+import { addCheckout, baseEverSeen, canvasDatabase, isBuildRun, listCheckouts, listViews, removeCheckout, runsOfProject, setProjectRoot, type ProjectRow, type ViewRow } from "./store";
 
 export const BASE_VIEW = "base";
 export const taskView = (taskId: string): string => `task:${taskId}`;
 /** A plain extra view: the project's folder in another checkout no task owns, named after that checkout. */
 export const checkoutView = (name: string): string => `checkout:${name}`;
+/** A live run's own worktree (its run branch), where the work the person accepted is merged: a plain extra view named after the run. */
+export const runView = (runId: string): string => checkoutView(`run-${runId}`);
+/** The run a run view shows, or null for any other view. */
+export const runOfView = (view: string): string | null => /^checkout:run-(run_[a-z2-7]{10})$/.exec(view)?.[1] ?? null;
 /** Every view name: `base`, `task:<task id>` or `checkout:<name>`. */
 export const VIEW_PATTERN = /^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$/;
 
@@ -131,6 +138,14 @@ export interface ProjectPlace { root: string; repo: string | null; relPath: stri
  * holds a canvas.json, else `folder` itself. `opened` is set when `folder` lies in another checkout.
  */
 export function projectPlace(folder: string, o: { taskCheckout?: (top: string) => boolean } = {}): ProjectPlace {
+  // A Claude Design export is read as it is, in the folder that was opened: it is never moved onto another checkout's copy.
+  if (readExportInfo(folder)) {
+    folder = realOr(folder);
+    const own = gitToplevel(folder);
+    const commonDir = own ? gitCommonDir(own) : null;
+    return own === null ? { root: folder, repo: null, relPath: null, commonDir: null, opened: null }
+      : { root: folder, repo: own, relPath: relative(own, folder).split(sep).join("/"), commonDir, opened: null };
+  }
   const top = gitToplevel(folder);
   if (top === null) return { root: folder, repo: null, relPath: null, commonDir: null, opened: null };
   const relPath = relative(top, folder).split(sep).join("/");
@@ -183,7 +198,7 @@ export function rememberCheckout(ctx: Ctx, projectId: string, folder: string, to
  * exists, the base moves there and the old folder stays as a plain extra view.
  */
 export function settleBaseRoot(ctx: Ctx, project: ProjectRow): ProjectRow {
-  if (project.relPath === null) return project;
+  if (project.relPath === null || readExportInfo(project.root)) return project;
   const common = project.commonDir ?? (project.repo ? gitCommonDir(project.repo) : null);
   const main = common ? mainCheckout(common) : null;
   if (!main) return project;
@@ -250,6 +265,14 @@ export function discoverViews(ctx: Ctx, project: ProjectRow): ViewRow[] {
     seen.add(t.id);
     views.push({ projectId: project.id, view, root, taskId: t.id, state });
   }
+  // A live run of the project merges the work the person accepts (a chosen variant, an accepted revision) into its run branch, whose
+  // worktree no task owns. While the run goes on that copy is a view, so the chosen boards stay on the canvas between its steps; once the
+  // person approved the design and the run ended done, its copy stays a view: the approved boards are built from there.
+  for (const { runId, worktree } of runWorktrees(ctx, project)) {
+    const root = join(worktree, project.relPath);
+    if (gitCommonDir(worktree) !== common || !isDirectory(root)) continue;
+    views.push({ projectId: project.id, view: runView(runId), root, taskId: null, state: "ok" });
+  }
   // Folders opened from other checkouts that no task owns: shown while they exist.
   const taken = new Set(views.map(v => realOr(v.root)));
   for (const c of listCheckouts(ctx, project.id)) {
@@ -258,6 +281,53 @@ export function discoverViews(ctx: Ctx, project: ProjectRow): ViewRow[] {
     views.push({ projectId: project.id, view: checkoutView(c.name), root: c.root, taskId: null, state: "ok" });
   }
   return views.sort((a, b) => (a.view === BASE_VIEW ? -1 : b.view === BASE_VIEW ? 1 : a.view.localeCompare(b.view)));
+}
+
+/** The worktrees, on disk, of the project's live runs (canvas.kind.start or the approved review links a run to its project), and of its newest
+ *  run that ended done: its approved design. */
+function runWorktrees(ctx: Ctx, project: ProjectRow): { runId: string; worktree: string }[] {
+  if (!workflowSchemaPresent(ctx)) return [];
+  const out: { runId: string; worktree: string }[] = [];
+  let doneSeen = false;
+  for (const runId of runsOfProject(ctx, project.id)) {
+    const run = getRun(ctx, runId);
+    const live = !!run && ["running", "waiting"].includes(run.status);
+    if (!run || !live && (run.status !== "done" || doneSeen)) continue;
+    const runTop = gitToplevel(realOr(run.repo));
+    const tops = [...new Set([project.repo, runTop].filter((t): t is string => !!t))];
+    const worktree = tops.map(top => runWorktreePath(ctx, top, runId)).find(isDirectory);
+    if (!worktree) continue;
+    // Of the done runs, the one whose worktree is kept (the last to end: it pruned the others) is shown.
+    if (!live) doneSeen = true;
+    out.push({ runId, worktree });
+  }
+  return out;
+}
+
+/**
+ * Where a view stands among the copies of one run's boards, so each board of the run is shown once: the run, and how new its copy is. A step
+ * at work (running, or parked for the person's accept) holds the newest copy, newest step first; then the run's own worktree, where accepted work
+ * is merged; then steps that are over (a critique that reported), whose copy may be older than the run branch. Null for a view of no run's step,
+ * and for a fan-out branch's: variants before the person chose are different boards.
+ */
+export function runCopy(ctx: Ctx, view: Pick<ViewRow, "view" | "taskId">): { runId: string; rank: number } | null {
+  const run = runOfView(view.view);
+  if (run) return { runId: run, rank: 1 };
+  if (!view.taskId || !workflowSchemaPresent(ctx)) return null;
+  const step = stepByTaskLineage(ctx, view.taskId);
+  if (!step || step.branch !== undefined) return null;
+  const atWork = step.status === "running" || step.status === "waiting";
+  return { runId: step.runId, rank: atWork ? 2 + step.startedAt / 1e12 : step.startedAt / 1e12 };
+}
+
+/**
+ * A view of a build run's step (a run canvas.kind.build started): its worktree carries the design only as the build's input. The canvas never
+ * shows it (the Build tab owns that run); it stays a view for the build's own agent and for `verify --run`, which read the step's worktree.
+ */
+export function buildStepView(ctx: Ctx, view: Pick<ViewRow, "taskId">): boolean {
+  if (!view.taskId || !workflowSchemaPresent(ctx)) return false;
+  const step = stepByTaskLineage(ctx, view.taskId);
+  return !!step && isBuildRun(ctx, step.runId);
 }
 
 /** Executor names by task id, for the task views of one discovery. */

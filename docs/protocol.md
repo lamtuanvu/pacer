@@ -125,7 +125,7 @@ Repository identity and existence reads use an in-memory cache. New paths can in
 
 ## Attention and actions
 
-Each attention item is `{ id, kind, severity, repo, taskId?, executor?, host?, account?, title, detail, raisedAt, since, actions, notify, snoozedUntil? }`. Workflow review-gate items (ids `run_review:…`) add `gate: { kind, recordId?, commands?, technical? }` with kind `step_review`, `step_conflict`, `branch_conflict` or `adoption`; clients offer the item's own actions, honour `confirm`, and show it while it is present, whatever the task's state. Times are Unix seconds. Kinds are `question`, `review`, `failed`, `limit`, `stuck`, `account_signin`, `executor_down`, `host_down`, `planner_quota`, `setup`, `update`, `publish_hold` and `canvas_delivery` (protocol 3 only: canvas comments sent at least 300 seconds ago that no agent has received, one item per project view). Severity is `blocked`, `problem` or `decide`; items are ordered in that order, oldest `since` first within a severity. Clients preserve this order and use service counts rather than deriving conditions locally. Older services without `attention` may use client heuristics.
+Each attention item is `{ id, kind, severity, repo, taskId?, executor?, host?, account?, title, detail, raisedAt, since, actions, notify, snoozedUntil? }`. Workflow review-gate items (ids `run_review:…`) add `gate: { kind, reviewer?, recordId?, commands?, technical? }` with kind `step_review`, `step_conflict`, `branch_conflict` or `adoption`; `reviewer: "person"` marks a `step_review` that only the person may decide (the step says `review: person`); clients offer the item's own actions, honour `confirm`, and show it while it is present, whatever the task's state. Times are Unix seconds. Kinds are `question`, `review`, `failed`, `limit`, `stuck`, `account_signin`, `executor_down`, `host_down`, `planner_quota`, `setup`, `update`, `publish_hold` and `canvas_delivery` (protocol 3 only: canvas comments sent at least 300 seconds ago that no agent has received, one item per project view). Severity is `blocked`, `problem` or `decide`; items are ordered in that order, oldest `since` first within a severity. Clients preserve this order and use service counts rather than deriving conditions locally. Older services without `attention` may use client heuristics.
 
 An action is `{ label, op, params, style?, confirm? }`; style is `primary` or `danger`. Show the supplied confirmation before dispatching a confirmed action. Registered operations go through the normal operation transport. `ui.open` is client navigation, never a registered service operation: `{ op: "ui.open", params: { view: "review" | "task" | "session" | "settings" | "canvas", id?, section? } }`.
 
@@ -1835,9 +1835,92 @@ Params JSON Schema:
 }
 ```
 
+### `canvas.board.add`
+
+Add a board to the index for an HTML file already in the project folder (file is relative to it). Takes expect_rev; a stale revision returns conflict, and a board id already in the index returns conflict. title is required; status is draft (the default) or ready; viewport, section and variant_of are optional. Without x, y, w and h the board is sized for its viewport (desktop when none) and placed to the right of the board it is a variant of, else on a new row below the others. Status ready is set after the board is added, as canvas.board.set does: while a check plugin's blocking finding is open it returns conflict and the board stays a draft. Returns the project state.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "expect_rev": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "file": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "ready"
+      ]
+    },
+    "x": {
+      "type": "number"
+    },
+    "y": {
+      "type": "number"
+    },
+    "w": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "h": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "section": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "viewport": {
+      "type": "string",
+      "enum": [
+        "phone",
+        "tablet",
+        "desktop"
+      ]
+    },
+    "variant_of": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    }
+  },
+  "required": [
+    "id",
+    "board",
+    "expect_rev",
+    "file",
+    "title"
+  ],
+  "additionalProperties": false
+}
+```
+
 ### `canvas.board.get`
 
-One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one. When a built screen was compared with the board, with `pictures`, also the pictures' PNG bytes in base64 (`compared.pictures`), for a client that cannot load them from the picture route: pictures set to built or board sends that one; `true` sends both while together they fit in 8 MB, and names one left out in `compared.pictures.next` to ask for alone; a picture that is missing or over 8 MB is null; also `attempt` (the last verify that failed before a result: address, reason code, time, and the limit when time ran out) and `compared`: the latest result (its differences, each with the selector, property, expected and actual), whether the board changed since, and the ids of the two pictures (served at /v3/canvas/<project>/shots/<id>).
+One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one, else the copy of the run whose step it works on. When a built screen was compared with the board, with `pictures`, also the pictures' PNG bytes in base64 (`compared.pictures`), for a client that cannot load them from the picture route: pictures set to built or board sends that one; `true` sends both while together they fit in 8 MB, and names one left out in `compared.pictures.next` to ask for alone; a picture that is missing or over 8 MB is null; also `attempt` (the last verify that failed before a result: address, reason code, time, and the limit when time ran out) and `compared`: the latest result (its differences, each with the selector, property, expected and actual, and `labels`: what to call each difference's element, by key, such as `button 'Sign up'`, when the handoff named it), whether the board changed since, and the ids of the two pictures (served at /v3/canvas/<project>/shots/<id>).
 
 Params JSON Schema:
 
@@ -2528,7 +2611,7 @@ Params JSON Schema:
 
 ### `canvas.comment.wait`
 
-Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as there are comments, with hand_over naming them, or after timeout_s seconds (default 600, max 3000) with timedOut true. Pass hand_over back as confirm on the next wait to say they arrived (they become read); until they are confirmed, every wait returns them again at once. The canvas shows the agent as waiting meanwhile, and the lease is renewed. A task's wait returns the comments of every view it holds. A lease takes 4 waits at once; one more is a conflict.
+Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as there are comments, with hand_over naming them, as soon as the person approves a board of the held views (approved lists them; stop then), or after timeout_s seconds (default 600, max 3000) with timedOut true. Pass hand_over back as confirm on the next wait to say they arrived (they become read); until they are confirmed, every wait returns them again at once. The canvas shows the agent as waiting meanwhile, and the lease is renewed. A task's wait returns the comments of every view it holds. A lease takes 4 waits at once; one more is a conflict.
 
 Params JSON Schema:
 
@@ -2648,7 +2731,7 @@ Params JSON Schema:
 
 ### `canvas.kind.build`
 
-Start a build run from approved boards, as the person: the project's kind names a handoff tool, which is called as the person's own tool call and returns the build brief and acceptance points without writing them; a workflow run (default pacer-dev/feature) starts, and its run branch gets one commit with those files before its first step, so every step's worktree has them. The person's checkout, index and branch are not changed. Refused (conflict, 'commit the design first: <paths>') while the project folder has uncommitted changes outside its handoff folder, because the run builds from the committed boards. The run's brief names the files by repository-relative path and the command that checks each built screen against its board. Only boards the service holds an approval of for their current content are accepted (never canvas.json's word). An unknown workflow is refused with the installed ones. Needs the running service. Only for the person.
+Start a build run from approved boards, as the person: the project's kind names a handoff tool, which is called as the person's own tool call and returns the build brief and acceptance points without writing them; a workflow run (default pacer-dev/feature) starts, and its run branch gets one commit with those files before its first step, so every step's worktree has them. The person's checkout, index and branch are not changed. The run branch also gets the project folder as it is on disk, committed or not, so the person never commits the design; a design that changes while the build starts is refused (conflict). Boards a design run left approved on its own copy (the person approved them at its review; the run's view checkout:run-<run id>) are built from that copy: its project folder is carried instead, and the person's checkout is not read. Each board's build run is kept and canvas.project.get lists it (builds). A second build of content a build run that has not ended is building is refused (conflict); the same request again returns that run. The run's brief names the files by repository-relative path and the command that checks each built screen against its board. Only boards the service holds an approval of for their current content are accepted (never canvas.json's word). An unknown workflow is refused with the installed ones. Needs the running service. Only for the person.
 
 Params JSON Schema:
 
@@ -2750,7 +2833,7 @@ Params JSON Schema:
 
 ### `canvas.kind.start`
 
-Start the workflow a canvas kind offers (a design run, say) for a brief, as the person. Needs the kind turned on, otherwise not_allowed with `Turn on <title> first`. Picks the project folder `<kind>/<slug>/` in the repository (slug: the title lowercased, other characters turned into `-`, at most 48 characters; an existing or already-planned folder gets `-2`, `-3`) and names it on the first line of the run's brief. `inputs.variants` picks the workflow for a variant count the kind offers; any other input is refused. Returns run_id, the run row, the workflow, the planned project_path and the variant count. Only for the person.
+Start the workflow a canvas kind offers (a design run, say) for a brief, as the person. Needs the kind turned on, otherwise not_allowed with `Turn on <title> first`; with enable: true the person's start turns it on first, exactly as canvas.kind.enable does (the person's consent, given inline). `repo` is any folder in a git repository, known to pacer or not: a missing folder, a file or a folder outside git is invalid_input with data.field `repo`, before anything is turned on; the repository is registered as a task's is and the run starts in its top folder. Picks the project folder `<kind>/<slug>/` in the repository (slug: the title lowercased, other characters turned into `-`, at most 48 characters; an existing or already-planned folder gets `-2`, `-3`) and names it on the first line of the run's brief. `inputs.variants` picks the workflow for a variant count the kind offers; any other input is refused. Returns run_id, the run row, the workflow, the planned project_path, project_id (the project registered for the run, or null) and the variant count. Only for the person.
 
 Params JSON Schema:
 
@@ -2796,6 +2879,9 @@ Params JSON Schema:
           }
         ]
       }
+    },
+    "enable": {
+      "type": "boolean"
     }
   },
   "required": [
@@ -2832,7 +2918,7 @@ Params JSON Schema:
 
 ### `canvas.project.create`
 
-Create a canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict.
+Create a canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict. kind (optional) names the canvas kind the project is for (design), so that kind's checks apply to it; a kind no plugin offers is invalid_input.
 
 Params JSON Schema:
 
@@ -2850,6 +2936,10 @@ Params JSON Schema:
       "type": "string",
       "minLength": 1,
       "maxLength": 128
+    },
+    "kind": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
     }
   },
   "required": [
@@ -2891,7 +2981,7 @@ Params JSON Schema:
 
 ### `canvas.project.get`
 
-A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note. The person also gets run, the design run started for the project: runId, step, status, openQuestion, revisionPending, failedBranches and boardsByBranch.
+A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note. The person also gets run, the design run started for the project: runId, step, status, openQuestion, revisionPending, failedBranches, boardsByBranch and boardTitles (the title of each of those boards, by board id); and builds, the latest build run of each board, followed by any older build still running for another revision (board, runId, workflow, status, the board content it was started for as hash, and at).
 
 Params JSON Schema:
 
@@ -2914,7 +3004,7 @@ Params JSON Schema:
 
 ### `canvas.project.list`
 
-List the open canvas projects: id, name, base folder, revision, number of base boards and the index error. A project is one entry however many checkouts it was opened from. Executors see only projects in their own worktree.
+List the open canvas projects: id, name, base folder, revision, number of base boards (with how many are ready for review and approved) and the index error. A project is one entry however many checkouts it was opened from. Executors see only projects in their own worktree.
 
 Params JSON Schema:
 
@@ -2929,7 +3019,7 @@ Params JSON Schema:
 
 ### `canvas.project.open`
 
-Open a canvas project folder (one containing canvas.json) by absolute path; idempotent. A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree.
+Open a canvas project folder (one containing canvas.json) by absolute path; idempotent (except mode import, which makes a new copy each time). A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree. A folder exported from Claude Design (canvas.json version 3) needs a mode, else conflict with data choice claude_design_export, title, boards, version, edits_version and import_path, and nothing is registered: mode read_only opens it as it is (read_only: true and export { format, version, title } in the state; every write to it is refused, comments are allowed); mode import copies its files into a new sibling folder <name>-pacer (or -pacer-2, ...) with a canvas.json pacer edits, opens that copy and returns its state with imported_from, the original's path, and skipped, the links and special files not copied; the original is not changed. A mode on a folder that is not an export is invalid_input.
 
 Params JSON Schema:
 
@@ -2942,6 +3032,13 @@ Params JSON Schema:
       "type": "string",
       "minLength": 1,
       "maxLength": 4096
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "read_only",
+        "import"
+      ]
     }
   },
   "required": [

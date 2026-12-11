@@ -6,8 +6,6 @@ import { Pill } from "../../ds/Pill";
 import { SearchInput, TextInput } from "../../ds/Controls";
 import type { ProjectSummary } from "../../data/canvas";
 
-export const CREATE_COMMAND = "pacer canvas create <path> --name <name>";
-
 /** Open a folder that already has a canvas.json, by its absolute path. */
 export function OpenFolderForm({ onOpen, autoFocus = false }: { onOpen: (path: string) => Promise<void>; autoFocus?: boolean }) {
   const [path, setPath] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
@@ -20,14 +18,16 @@ export function OpenFolderForm({ onOpen, autoFocus = false }: { onOpen: (path: s
   };
   return <form className="cv-open-folder" onSubmit={submit}>
     <label className="cv-open-folder__field"><span className="cv-label">Folder</span>
-      <TextInput value={path} onInput={e => setPath((e.currentTarget as HTMLInputElement).value)} placeholder="/path/to/design/project" aria-describedby={error ? "cv-open-folder-error" : undefined} autoFocus={autoFocus} spellcheck={false} />
+      <TextInput value={path} onInput={e => setPath((e.currentTarget as HTMLInputElement).value)} placeholder="/path/to/design/project" aria-describedby={error ? "cv-open-folder-error" : undefined} autoFocus={autoFocus} {...(autoFocus ? { "data-autofocus": "" } : {})} spellcheck={false} />
     </label>
     <Button type="submit" size="sm" busy={busy}>Open folder</Button>
     {error && <span id="cv-open-folder-error" className="cv-error" role="alert">{error}</span>}
   </form>;
 }
 
-export function ProjectPicker({ projects, error, current, onChoose, onOpenFolder }: {
+export function ProjectPicker({ projects, error, current, onChoose, onOpenFolder, triggerRef }: {
+  /** Set to the picker's button, for a caller that moves focus to it (a project just opened). */
+  triggerRef?: { current: HTMLButtonElement | null };
   projects: ProjectSummary[];
   /** Why the project list could not be read, if it could not. */
   error: string | null;
@@ -36,7 +36,7 @@ export function ProjectPicker({ projects, error, current, onChoose, onOpenFolder
   onOpenFolder: (path: string) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false), [find, setFind] = useState(""), [folder, setFolder] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);
+  const wrap = useRef<HTMLDivElement>(null), own = useRef<HTMLButtonElement>(null), trigger = triggerRef ?? own;
   const close = (focus = true) => { setOpen(false); setFolder(false); setFind(""); if (focus) trigger.current?.focus(); };
   const shown = projects.filter(p => !find.trim() || `${p.name} ${p.root}`.toLowerCase().includes(find.trim().toLowerCase()));
   const label = current ? `Project: ${current.name}. Change project` : "Project: none open. Choose a project";
@@ -72,8 +72,7 @@ export function ProjectPicker({ projects, error, current, onChoose, onOpenFolder
       </div>
       <span className="cv-menu__rule" aria-hidden="true" />
       {folder ? <OpenFolderForm autoFocus onOpen={async path => { await onOpenFolder(path); close(); }} />
-        : <SelectableRow layout="list" onClick={() => setFolder(true)}>Open folder…</SelectableRow>}
-      <span className="cv-cap cv-menu__note">New project: <code className="cv-mono">{CREATE_COMMAND}</code></span>
+        : <SelectableRow layout="list" onClick={() => setFolder(true)}>Open a design folder…</SelectableRow>}
     </div>}
   </div>;
 }

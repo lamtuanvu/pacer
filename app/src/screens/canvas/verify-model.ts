@@ -48,19 +48,20 @@ export function buildHeader(b: Pick<BoardState, "handoff" | "verify">): HeaderCo
 
 /** One row of the difference list: the property, what the board expects and what was built. */
 export type Rect = { x: number; y: number; w: number; h: number };
-export interface Diff { key: string; selector: string; kind: "style" | "text" | "missing"; property: string; expected: string; actual: string; rects?: { board?: Rect; built?: Rect } }
+/** `name` is what a person calls the element (`button "Sign up"`), from the handoff; the selector when the handoff has no label for it. */
+export interface Diff { key: string; selector: string; name: string; kind: "style" | "text" | "missing"; property: string; expected: string; actual: string; rects?: { board?: Rect; built?: Rect } }
 export function diffRows(result: StoredVerifyResult): Diff[] {
   return result.mismatches.map((m): Diff => {
-    const at = m.rects ? { rects: m.rects } : {};
-    return m.kind === "style" ? { key: m.key, selector: m.selector, kind: m.kind, property: m.property, expected: m.expected, actual: m.actual, ...at }
-      : m.kind === "text" ? { key: m.key, selector: m.selector, kind: m.kind, property: "text", expected: m.expected, actual: m.actual, ...at }
-        : { key: m.key, selector: m.selector, kind: m.kind, property: "element", expected: "present", actual: "not found on the built screen", ...at };
+    const at = m.rects ? { rects: m.rects } : {}, name = result.labels?.[m.key] ?? m.selector;
+    return m.kind === "style" ? { key: m.key, selector: m.selector, name, kind: m.kind, property: m.property, expected: m.expected, actual: m.actual, ...at }
+      : m.kind === "text" ? { key: m.key, selector: m.selector, name, kind: m.kind, property: "text", expected: m.expected, actual: m.actual, ...at }
+        : { key: m.key, selector: m.selector, name, kind: m.kind, property: "element", expected: "present", actual: "not found on the built screen", ...at };
   });
 }
 /** The row's word, so a state is never a colour alone. */
 export const diffWord = (d: Diff): string => d.kind === "missing" ? "Missing" : "Differs";
 export const diffLabel = (d: Diff, picked: boolean): string =>
-  `${diffWord(d)}: ${d.property} of ${d.selector}. Expected ${d.expected}. Actual ${d.actual}.${picked ? " Highlighted on the board." : ""}`;
+  `${diffWord(d)}: ${d.property} of ${d.name}. Expected ${d.expected}. Actual ${d.actual}.${picked ? " Highlighted on the board." : ""}`;
 
 /** What the build tab shows for a board. */
 export type BuildView =
@@ -68,11 +69,13 @@ export type BuildView =
   | { kind: "handed" }
   | { kind: "stale" }
   | { kind: "compared"; stale: false };
-export function buildView(b: Pick<BoardState, "status" | "incoming" | "problem" | "handoff" | "verify">): BuildView {
+/** A design run's own copy (`checkout:run-<run id>`): the boards the person approved at its review, built from there. */
+export const fromDesignRun = (view: string): boolean => /^checkout:run-run_[a-z2-7]{10}$/.test(view);
+export function buildView(b: Pick<BoardState, "status" | "incoming" | "problem" | "handoff" | "verify"> & { view?: string }): BuildView {
   if (b.handoff?.stale) return { kind: "stale" };
   if (b.handoff && b.verify && !b.verify.stale) return { kind: "compared", stale: false };
   if (b.handoff) return { kind: "handed" };
-  if (b.incoming) return { kind: "none", why: "incoming" };
+  if (b.incoming && !(b.view !== undefined && fromDesignRun(b.view))) return { kind: "none", why: "incoming" };
   if (b.problem) return { kind: "none", why: "problem" };
   return { kind: "none", why: b.status };
 }

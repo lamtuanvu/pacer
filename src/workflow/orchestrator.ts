@@ -1,6 +1,7 @@
 // Orchestrator turns: one live turn per root run, claimed from durable wake-ups,
 // launched through the existing task runner path so metering and pacing apply
 // (spec "Wake-ups and turns are durable", Phase 2 Tasks 4–6).
+import { reportErrorLine } from "../session/reports";
 import { randomBytes } from "node:crypto";
 import type { Ctx } from "../types";
 import type { SpawnRunner } from "../tasks/api";
@@ -374,7 +375,7 @@ const MAX_FAILURES = 4;
 
 export type TurnOutcome =
   | { outcome: "done" }
-  | { outcome: "failed"; reason?: string; countFailure?: boolean; resetAt?: number };
+  | { outcome: "failed"; reason?: string; countFailure?: boolean; resetAt?: number; error?: string };
 
 /** Bounds and hooks for {@link recoverOrphanTurns} (fire-and-forget start-up path). */
 export interface RecoverOrphanTurnsOptions {
@@ -1153,6 +1154,14 @@ export async function startTurn(ctx: Ctx, runId: string, opts: OrchestratorDeps 
   }
 
   const pending = openWakeups(ctx, runId);
+  // A retry after a failed turn is the engine's, even when the person's act woke the failed turn: a person pause holds it
+  // until the person acts again (a wake-up of theirs made after that failure) or resumes the run.
+  if (run.pausedReason === "person" && run.orchestratorState === "retrying") {
+    const failedAt = workflowDatabase(ctx).query<{ ended_at: number }, [string]>(
+      "SELECT ended_at FROM workflow_turns WHERE run_id = ? AND status = 'failed' AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1",
+    ).get(runId)?.ended_at;
+    if (failedAt !== undefined && !pending.some(w => w.byPerson && w.createdAt > failedAt)) return null;
+  }
   const mode = opts.pacingMode
     ?? (opts.readPacingMode ? await opts.readPacingMode(ctx) : await readPacingMode(ctx));
   if (!wakeAllowsStart(ctx.now, mode, runPriorityOf(run), pending, run.pausedReason ?? null)) {
@@ -1439,6 +1448,8 @@ export async function settleTurn(ctx: Ctx, turnId: string, outcome: TurnOutcome)
     });
   }
 
+  const answeredDeadline = outcome.outcome === "failed" && outcome.reason === "deadline" && !!turn.taskId
+    && readTask(ctx, turn.taskId)?.interactive === true && turnWasAnswered(ctx, turn);
   releaseWakeups(ctx, turnId);
   // Defensive: never count failures / patch / raise attention on an already-ended run.
   if (endedRun) {
@@ -1458,8 +1469,7 @@ export async function settleTurn(ctx: Ctx, turnId: string, outcome: TurnOutcome)
 
   // An interactive turn that reaches its deadline after the person answered it is not a
   // planner failure: an answer still owed starts a new turn at once.
-  if (outcome.outcome === "failed" && outcome.reason === "deadline" && turn.taskId
-    && readTask(ctx, turn.taskId)?.interactive === true && turnWasAnswered(ctx, turn)) {
+  if (answeredDeadline) {
     patchRunBestEffort(ctx, turn.runId, { orchestratorState: "idle", nextWakeAt: null, reason: null });
     return updateTurn(ctx, turnId, {
       status: "stopped", endedAt: ctx.now, reason: "deadline after an answer",
@@ -1472,7 +1482,7 @@ export async function settleTurn(ctx: Ctx, turnId: string, outcome: TurnOutcome)
     status: "failed",
     failures,
     endedAt: ctx.now,
-    reason: outcome.reason ?? "turn failed",
+    reason: `${outcome.reason ?? "turn failed"}${outcome.error ? `: ${outcome.error}` : ""}`,
   });
 
   if (!countFailure) {
@@ -1505,14 +1515,14 @@ export async function settleTurn(ctx: Ctx, turnId: string, outcome: TurnOutcome)
     }
     patchRunBestEffort(ctx, turn.runId, {
       orchestratorState: "blocked",
-      reason: `planner failed ${failures}×`,
+      reason: `planner failed ${failures}×${outcome.error ? `: ${outcome.error}` : ""}`,
       nextWakeAt: null,
     });
   } else {
     const delay = RETRY_BACKOFF_S[failures - 1] ?? RETRY_BACKOFF_S[RETRY_BACKOFF_S.length - 1]!;
     patchRunBestEffort(ctx, turn.runId, {
       orchestratorState: "retrying",
-      reason: `planner failed ${failures}×, retrying`,
+      reason: `planner failed ${failures}×, retrying${outcome.error ? `: ${outcome.error}` : ""}`,
       nextWakeAt: ctx.now + delay,
     });
   }
@@ -1887,6 +1897,8 @@ export async function orchestrateRuns(ctx: Ctx, deps: OrchestratorDeps = {}): Pr
         outcome: "failed",
         reason: budgetRefusal ? "planner at limit" : task.state,
         countFailure,
+        // The person sees why the planner failed, not only that it did.
+        ...(countFailure && reportErrorLine(task.result?.report) ? { error: reportErrorLine(task.result?.report) } : {}),
         ...(resetAt !== undefined ? { resetAt } : {}),
       });
       handled++;

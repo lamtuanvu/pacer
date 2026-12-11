@@ -4,7 +4,7 @@
 // replaces a board's whole set; a set belongs to one content hash and counts only while the board still has it.
 import { createHash } from "node:crypto";
 import type { Ctx } from "../types";
-import { canvasDatabase } from "./store";
+import { buildsOfRun, canvasDatabase } from "./store";
 import { storedVerifySchema, type StoredVerifyResult } from "./verify-schema";
 import { line } from "./text";
 
@@ -196,12 +196,21 @@ export function readGate(ctx: Ctx, projectId: string, keyOf: (view: string, file
 export interface VerifySummary { matched: number; mismatches: number; at: number; stale: boolean }
 
 /** Keeps the latest comparison of a board in a view, replacing the one before. The time is pacer's, not the plugin's. */
-export function recordVerify(ctx: Ctx, projectId: string, view: string, board: string, result: StoredVerifyResult): StoredVerifyResult {
+export function recordVerify(ctx: Ctx, projectId: string, view: string, board: string, result: StoredVerifyResult, sourceRunId?: string): StoredVerifyResult {
   const stored = { ...result, board, at: Date.now() };
-  canvasDatabase(ctx).query(
-    `INSERT INTO canvas_verify(project_id, view, board, hash, matched, mismatches, result, at) VALUES(?,?,?,?,?,?,?,?)
-     ON CONFLICT(project_id, view, board) DO UPDATE SET hash = excluded.hash, matched = excluded.matched, mismatches = excluded.mismatches, result = excluded.result, at = excluded.at`,
-  ).run(projectId, view, board, stored.hash, stored.matched, stored.mismatches.length + (stored.omitted ?? 0), JSON.stringify(stored), stored.at);
+  const db = canvasDatabase(ctx);
+  const mismatches = stored.mismatches.length + (stored.omitted ?? 0);
+  db.transaction(() => {
+    if (sourceRunId) {
+      const build = buildsOfRun(ctx, sourceRunId).find(b => b.projectId === projectId && b.board === board && b.hash === stored.hash);
+      if (build) db.query("UPDATE canvas_build_boards SET mismatches = ? WHERE run_id = ? AND project_id = ? AND board = ?")
+        .run(mismatches, build.runId, projectId, board);
+    }
+    db.query(
+      `INSERT INTO canvas_verify(project_id, view, board, hash, matched, mismatches, result, at) VALUES(?,?,?,?,?,?,?,?)
+       ON CONFLICT(project_id, view, board) DO UPDATE SET hash = excluded.hash, matched = excluded.matched, mismatches = excluded.mismatches, result = excluded.result, at = excluded.at`,
+    ).run(projectId, view, board, stored.hash, stored.matched, mismatches, JSON.stringify(stored), stored.at);
+  }).immediate();
   return stored;
 }
 

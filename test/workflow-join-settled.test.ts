@@ -56,7 +56,7 @@ test("settled: one failure among three still opens the review, with the failed b
   expect(listQuestions(w.ctx, w.runId, "open")[0]?.stepId).toBe("review");
   const joined = stepsOfRun(w.ctx, w.runId).find(s => s.stepId === "fan" && s.branch === undefined)!;
   expect(joined.status).toBe("done");
-  expect(joined.result).toMatchObject({ done: 2, failed: 1, failedBranches: ["b"], branches: { a: { ok: true }, b: null, c: { ok: true } } });
+  expect(joined.result).toMatchObject({ done: 2, failed: 1, failedBranches: ["b"], rejectedBranches: [], branches: { a: { ok: true }, b: null, c: { ok: true } } });
 });
 
 test("settled: a failure that is last, and a single success among failures, both join; every branch failing fails the run", async () => {

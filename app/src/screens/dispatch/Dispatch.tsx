@@ -10,7 +10,7 @@ import { agentInfo, markAgent } from "../../../../src/view-model/agents";
 import { explainRepo, explanationApplies, kpiTiles, needsYouCards, nextFromExplanation, queueReason, periodHeading, periodRange, PERIODS, plannerBudget, plannerPace, tokenSpread, type InsightsSummary, type KpiTile, type NeedsYouCard, type Period, type RouteExplanationView } from "../../../../src/view-model/dispatch";
 import { executorPace } from "../../../../src/view-model/capacity";
 import { eligibilityPresentation } from "../../../../src/view-model/eligibility";
-import { capacity, needsYou, otherReposNeedingYou, plannerMeter, type Scope } from "../../../../src/view-model/selectors";
+import { capacity, needsYou, otherReposNeedingYou, plannerMeter, runStepCounts, type Scope } from "../../../../src/view-model/selectors";
 import type { ClientSnapshot } from "../../../../src/view-model/snapshot";
 import { visibleOnOrdinarySurface } from "../../../../src/workflow/ordinary-visibility";
 import { scopedTaskTree, workTasks, type WorkRow } from "../../../../src/view-model/task-tree";
@@ -132,7 +132,9 @@ function LiveDispatch({ snapshot, scope, now, query, workRows, workLoading, work
   const roots = nodes.filter(node => !subtasks.has(node.id));
   const visible = roots.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, 6);
   const byState = (state: string) => boardTasks.filter(t => t.state === state && roots.some(n => n.id === t.id)).length;
-  const runningNow = byState("running"), queued = byState("queued");
+  // Run steps stay off the board (they live on the run view) but are running or queued work all the same.
+  const steps = runStepCounts(snapshot, scope.repo);
+  const runningNow = byState("running") + steps.running, queued = byState("queued") + steps.queued;
   if (narrow) return <section className="pc-narrow-running" aria-labelledby="running-title"><SectionHeading variant="headline" id="running-title">Running</SectionHeading>
     {workError ? <div><ErrorMessage error={workError} /><Button onClick={onWorkReload}>Try again</Button></div> : roots.filter(node => boardTasks.some(task => task.id === node.id && task.state === "running")).map(node => <ListRowLink key={node.id} href={withQuery(`#/workspace?task=${encodeURIComponent(node.id)}`, query)} className="pc-narrow-running__row"><AgentMark agent={node.agents[0] ?? "local"} size={20} labelled={false} /><span className="pc-dispatch-decision__task"><strong className="pc-ellipsis" title={node.title}>{node.title}</strong><span className="pc-dispatch-caption">{node.state.label}{(() => { const start = boardTasks.find(task => task.id === node.id)?.attemptStartedAt; return start ? ` · running ${elapsed(now - start)}` : ""; })()} · {node.repo}</span></span></ListRowLink>)}
   </section>;
@@ -157,7 +159,9 @@ function LiveDispatch({ snapshot, scope, now, query, workRows, workLoading, work
         <strong className={`pc-dispatch-decision__tokens${node.tokens ? "" : " muted"}`} title={node.tokens ? undefined : "Token usage has not been measured for this task."}>{node.tokens?.replace(/ tokens$/, "") ?? "—"}</strong>
         <span className="pc-dispatch-decision__status"><Pill tone={status.tone}>{status.label}</Pill></span>
       </ListRowLink></li>;
-    })}</ul> : <EmptyState bodyTitle title="Nothing running" description="Start work, delegate a task, or ask your planner to." />}
+    })}</ul> : (steps.running + steps.queued > 0
+      ? <EmptyState bodyTitle title="Only run steps are at work" description={`${steps.running} running and ${steps.queued} queued in runs. Follow them in Runs.`} />
+      : <EmptyState bodyTitle title="Nothing running" description="Start work, delegate a task, or ask your planner to." />)}
   </section>;
 }
 

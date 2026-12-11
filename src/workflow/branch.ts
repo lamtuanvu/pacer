@@ -3,8 +3,8 @@
 // run go through one integration worktree under the task worktrees directory,
 // serialized by withMergeLock. Spec: "Run branch beyond the happy path".
 import { variantAcceptRefusal } from "../canvas/run-link";
-import { createHash, randomBytes } from "node:crypto";
-import { basename, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { writeJsonAtomic } from "../fsutil";
 import { appendActivity } from "../activity/log";
@@ -13,7 +13,7 @@ import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
 import { withLock } from "../core/lock";
 import { gitInfo, realpathSafe } from "../core/git";
-import { removeTaskWorktree, resolveWorktreeBase, taskWorktreesDir, worktreeDirty } from "../supervisor/worktree";
+import { removeTaskWorktree, resolveWorktreeBase, runWorktreePath, worktreeDirty } from "../supervisor/worktree";
 import { createTask, readTask, updateTask } from "../tasks/store";
 import type { TaskRecord } from "../tasks/types";
 import { isCodeStep } from "./schema";
@@ -141,7 +141,11 @@ export async function ensureRunBranch(ctx: Ctx, of: RunRow): Promise<RunBranchIn
 }
 
 /** Files a run starts with, and the base the caller checked them against: the run branch is that base plus one commit of them. */
-export interface RunSeed { message: string; files: { path: string; text: string }[]; base: { ref: string; sha: string } }
+export interface RunSeed {
+  message: string; files: { path: string; text: string }[]; base: { ref: string; sha: string };
+  /** A folder whose content on the branch becomes exactly these stored blobs (`prefix` "" is the whole repository), before `files`. */
+  tree?: { prefix: string; files: { path: string; blob: string; mode: "100644" | "100755" | "120000" }[] };
+}
 
 /**
  * Creates `branch` as `seed.base` plus one commit of the seed's files, made with git plumbing and an index of its own
@@ -161,6 +165,15 @@ export async function createSeededBranch(ctx: Ctx, repo: string, branch: string,
   try {
     const env = { ...quiet, GIT_INDEX_FILE: join(dir, "index") };
     await git(["read-tree", tip], env);
+    if (seed.tree) {
+      const { prefix, files } = seed.tree;
+      const inside = (path: string) => !prefix || path.startsWith(`${prefix}/`);
+      if (files.some(f => !inside(f.path) || !/^[0-9a-f]{40,64}$/.test(f.blob))) throw new CoreError("invalid_input", "a seed file is outside its folder or names no stored file");
+      const old = (await git(["ls-files", "-z", "--", prefix || "."], env)).split("\0").filter(Boolean);
+      const zero = "0".repeat(tip.length);
+      const info = [...old.map(path => `0 ${zero}\t${path}`), ...files.map(f => `${f.mode} ${f.blob}\t${f.path}`)];
+      if (info.length) await git(["update-index", "-z", "--index-info"], env, info.join("\0") + "\0");
+    }
     for (const file of seed.files) {
       const blob = await git(["hash-object", "-w", "--stdin"], env, file.text);
       await git(["update-index", "--add", "--cacheinfo", `100644,${blob},${file.path}`], env);
@@ -230,11 +243,7 @@ export async function dropOrphanSeededBranches(ctx: Ctx, stored: (runId: string)
   }
 }
 
-function integrationPath(ctx: Ctx, top: string, runId: string): string {
-  const real = realpathSafe(top);
-  const tag = `${basename(real).replace(/[^A-Za-z0-9._-]/g, "_")}-${createHash("sha1").update(real).digest("hex").slice(0, 8)}`;
-  return join(taskWorktreesDir(ctx), tag, `run-${runId}`);
-}
+const integrationPath = (ctx: Ctx, top: string, runId: string): string => runWorktreePath(ctx, top, runId);
 
 async function integrationWorktreeUnlocked(ctx: Ctx, run: RunRow): Promise<string> {
   const ensured = await ensureRunBranchUnlocked(ctx, run);
@@ -324,7 +333,7 @@ export function mergeSignoffEnabled(repoTop: string): boolean {
 }
 
 /** Allowlisted child env for engine-owned git (no PACER_*; same as syncBase). */
-function gitQuietEnv(ctx: Ctx): Record<string, string | undefined> {
+export function gitQuietEnv(ctx: Ctx): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {
     PATH: ctx.env.PATH ?? process.env.PATH,
     HOME: ctx.env.HOME ?? process.env.HOME,

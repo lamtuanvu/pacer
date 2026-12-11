@@ -6,7 +6,9 @@ import { TaskContext } from "../app/src/screens/task-shared";
 import { CanvasPage } from "../app/src/screens/canvas/CanvasPage";
 import { RunStrip } from "../app/src/screens/canvas/RunStrip";
 import { CanvasLink, folderOfBrief, projectOfSteps } from "../app/src/screens/canvas/CanvasLink";
-import { folderPreview, slugPreview, variantCounts } from "../app/src/screens/canvas/NewDesign";
+import { failureOf, slugPreview, variantCounts } from "../app/src/screens/canvas/NewDesign";
+import { recentFolders } from "../app/src/screens/canvas/FolderPicker";
+import { elapsed, startStatus } from "../app/src/screens/canvas/start-status-model";
 import { stripModel, type StripInput } from "../app/src/screens/canvas/run-strip-model";
 import { domText, installDom, mount, tick, until, unmount, type TestDom } from "./app-setup-health-dom";
 import { boardState, fakeClient, PROJECT_ID, projectState, type Handler } from "./app-canvas-fixtures";
@@ -119,7 +121,7 @@ test("the strip's words: an answer with a note reads as plain words, never JSON;
 });
 
 test("a finished run and a paused run say so", () => {
-  const rows = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "done", { branch: "b" }), row("variants", "done"), row("critique", "done"), row("review", "done"), row("approve_publish", "done"), row("open_pr", "done")];
+  const rows = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "done", { branch: "b" }), row("variants", "done"), row("critique", "done"), row("review", "done"), row("approve_publish", "done"), row("open_pr", "done", { result: { published: true } })];
   const done = read(rows, { runStatus: "done" });
   expect(done.status).toEqual({ label: "Done", tone: "good" });
   expect(chip(done, "open_pr").now).toBe(true);
@@ -180,14 +182,9 @@ test("the strip never says Done next to 'has not started a step yet': a step wai
   expect(read([]).sentence).toBe("The run has not started a step yet.");
 });
 
-test("the folder preview follows the name or the brief's first line, and says when a name is taken", () => {
-  expect(slugPreview("Sign-up  flow!")).toBe("sign-up-flow");
-  expect(folderPreview("design", { brief: "", title: "" }, []).folder).toBeNull();
-  expect(folderPreview("design", { brief: "Sign-up flow\nmore", title: "" }, []).folder).toBe("design/sign-up-flow/");
-  const taken = folderPreview("design", { brief: "x", title: "Sign-up flow" }, ["design/sign-up-flow/"]);
-  expect(taken.folder).toBe("design/sign-up-flow-2/");
-  expect(taken.note).toBe("design/sign-up-flow/ is taken, so this run gets -2.");
-  expect(variantCounts({ startVariants: { "1": "a", "3": "c", "2": "b" } })).toEqual([1, 2, 3]);
+test("slugs and variant counts: the service's own rules, previewed", () => {
+  expect(slugPreview("Sign-up flow for Fieldnote!")).toBe("sign-up-flow-for-fieldnote");
+  expect(variantCounts({ startVariants: { "3": "x", "1": "y" } })).toEqual([1, 3]);
   expect(variantCounts({})).toEqual([1, 2, 3]);
 });
 
@@ -245,7 +242,7 @@ test("with no project open (the canvas list, a new person's only state), New des
   const fake = fakeClient({ "canvas.project.list": () => ({ projects: [] }), "canvas.kind.list": () => ({ kinds: [kind(true)] }) });
   await mount(dom, <TaskContext.Provider value={{ state: stateWith(), api: fake.client as never }}><CanvasPage query={{ repo: null, scope: null }} /></TaskContext.Provider>);
   const root = dom.container as unknown;
-  await until(() => text(root).includes("No canvas project open"), 3000);
+  await until(() => text(root).includes("Agents draw screen designs here"), 3000);
   await until(() => hasButton(root, /^New design$/), 3000);
   await fire(button(root, /^New design$/), "click");
   expect(all(root).some(n => n.tagName === "textarea")).toBe(true);
@@ -254,17 +251,17 @@ test("with no project open (the canvas list, a new person's only state), New des
 test("Start is off with an empty brief, the field says why after it is left, and a brief turns Start on", async () => {
   const { root, calls } = await open();
   await fire(button(root, /^New design$/), "click");
-  expect(text(root)).toContain("Starts a design run in this repository.");
+  expect(text(root)).toContain("What to design, for whom, and the screens you want.");
   expect(text(root)).toContain("Write a brief to start.");
-  expect(isOff(button(root, /^Start design run$/))).toBe(true);
+  expect(isOff(button(root, /^Start$/))).toBe(true);
   await fire(textarea(root), "focusout");
   expect(text(root)).toContain("Write a brief to start.");
   expect(all(root).some(n => attr(n, "role") === "alert" && /Write a brief to start\./.test(text(n)))).toBe(true);
   await typeInto(textarea(root), "Sign-up flow for Fieldnote\nEmail and password.");
-  expect(isOff(button(root, /^Start design run$/))).toBe(false);
-  expect(text(root)).toContain("design/sign-up-flow-for-fieldnote/");
-  expect(text(root)).toContain("Set up by the run, not chosen here.");
-  expect(text(root)).toContain("Each variant is a separate agent task and a separate incoming board. 2 chosen; 1, 2 or 3.");
+  expect(isOff(button(root, /^Start$/))).toBe(false);
+  expect(text(root)).toContain("how many different takes to draw");
+  // No terminal command anywhere in the dialog.
+  expect(text(root)).not.toMatch(/pacer canvas|pacer x /);
   expect(calls.some(c => c.op === "canvas.kind.start")).toBe(false);
 });
 
@@ -274,74 +271,146 @@ test("Start sends the brief, repository and variant count, closes the dialog and
   await fire(button(root, /^New design$/), "click");
   await typeInto(textarea(root), "Sign-up flow for Fieldnote");
   await fire(must(all(root).find(n => n.tagName === "button" && /^3$/.test(text(n))), "the 3 variants option"), "click");
-  expect(text(root)).toContain("3 chosen; 1, 2 or 3.");
   await submit(root);
   await until(() => sent.length === 1, 2000);
   expect(sent[0]).toMatchObject({ kind: "design", repo: "/tmp/acme", brief: "Sign-up flow for Fieldnote", inputs: { variants: 3 } });
   expect(sent[0]).not.toHaveProperty("title");
-  await until(() => !text(root).includes("Starts a design run in this repository."), 2000);
+  // Design is on already: no consent is asked or sent.
+  expect(sent[0]).not.toHaveProperty("enable");
+  await until(() => !text(root).includes("What to design, for whom"), 2000);
   expect(text(root)).toContain("Design run started. Its folder is design/signup-flow/.");
-  // The run strip shows under the toolbar with the current step in words.
-  await until(() => all(root).some(n => attr(n, "data-run") === "run_1"), 2000);
-  await until(() => text(root).includes("Step 1 of 7, Design system"), 2000);
-  expect(text(root)).toContain("Design runSign-up flow");
-  expect(hasButton(root, /Open run/) || all(root).some(n => n.tagName === "a" && /Open run/.test(text(n)))).toBe(true);
+  // While the variants are being drawn, the status line says who works and what comes next, from the run's own state.
+  await until(() => all(root).some(n => attr(n, "data-start-status") === "run_1"), 2000);
+  // The step's task is not on an executor yet (no task in the snapshot): the line says it waits, never that an agent works.
+  await until(() => text(root).includes("Waiting for an agent to set up the design system"), 2000);
+  expect(text(root)).toContain("then 2 agents draw a variant each");
+  expect(text(root)).not.toContain("usually");
 });
 
-test("Design is off: the service's answer says Turn on Design first, keeps the brief and offers the enable step", async () => {
-  const { root } = await open({ "canvas.kind.start": () => { throw Object.assign(new Error("Turn on Design first"), { code: "not_allowed" }); } });
+test("Design is off: the consent is in the dialog, ticked; Start turns Design on and starts the run in one call", async () => {
+  const sent: Record<string, unknown>[] = [];
+  const { root, calls } = await open({ "canvas.kind.start": p => { sent.push(p); return STARTED; }, "run.get": () => ({ run: RUN, steps: [], definition: def, questions: [] }), "run.list": () => [] }, { enabled: false });
   await fire(button(root, /^New design$/), "click");
+  // No "Turn on Design first" error: the consent is a ticked checkbox with what it changes.
+  expect(text(root)).not.toContain("Turn on Design first");
+  must(all(root).find(n => n.tagName === "input" && attr(n, "type") === "checkbox"), "the consent");
+  expect(text(root)).toContain("Turn on Design");
+  expect(text(root)).toContain("Lets agents draw boards and run design checks.");
+  expect(text(root)).not.toMatch(/pacer canvas enable/);
   await typeInto(textarea(root), "A brief");
+  // Ticked from the start: Start is on with a brief and a folder.
+  expect(isOff(button(root, /^Start$/))).toBe(false);
   await submit(root);
-  expect(text(root)).toContain("Turn on Design first");
-  expect(text(root)).toContain("Your brief is kept.");
-  expect(text(root)).toContain("Turn on Design to start.");
-  expect(isOff(button(root, /^Start design run$/))).toBe(true);
-  expect(textarea(root).value).toBe("A brief");
+  await until(() => sent.length === 1, 2000);
+  expect(sent[0]).toMatchObject({ kind: "design", repo: "/tmp/acme", brief: "A brief", enable: true });
+  // One action: no separate enable call.
+  expect(calls.some(c => c.op === "canvas.kind.enable" && !(c.params as { preview?: boolean }).preview)).toBe(false);
 });
 
-test("A kind that is off already shows the same notice before anything is sent", async () => {
+test("unticking the consent keeps Start off and says why next to it; ticking it again turns Start on", async () => {
   const { root, calls } = await open({}, { enabled: false });
   await fire(button(root, /^New design$/), "click");
-  expect(text(root)).toContain("Turn on Design first");
+  await typeInto(textarea(root), "A brief");
+  const consent = must(all(root).find(n => n.tagName === "input" && attr(n, "type") === "checkbox"), "the consent");
+  (consent as unknown as { checked: boolean }).checked = false;
+  await fire(consent, "change");
+  expect(isOff(button(root, /^Start$/))).toBe(true);
+  expect(text(root)).toContain("Tick Turn on Design to start.");
+  await submit(root);
   expect(calls.some(c => c.op === "canvas.kind.start")).toBe(false);
+  expect(all(root).some(n => attr(n, "role") === "alert" && /Design stays off, so nothing can start/.test(text(n)))).toBe(true);
+  (consent as unknown as { checked: boolean }).checked = true;
+  await fire(consent, "change");
+  expect(isOff(button(root, /^Start$/))).toBe(false);
 });
 
-test("Turn on Design from the dialog leads to the enable step and back to the dialog with the brief kept", async () => {
-  let on = false;
+test("the service says Design is off while the list said on: the consent appears ticked, the brief is kept, and the next Start sends it", async () => {
+  const sent: Record<string, unknown>[] = [];
   const { root } = await open({
-    "canvas.kind.list": () => ({ kinds: [kind(on)] }),
-    "canvas.kind.enable": p => { if (p.preview) return { will: { capabilities: [], tools: [], commands: [], harnessFiles: [], folders: { note: "", projects: [], linkedSources: [] } } }; on = true; return { applied: true }; },
-  }, { enabled: false });
-  await fire(button(root, /^New design$/), "click");
-  await typeInto(textarea(root), "Keep this brief");
-  await fire(all(root).filter(n => n.tagName === "button" && /^Turn on Design$/.test(text(n))).at(-1)!, "click");
-  expect(text(root)).not.toContain("Starts a design run in this repository.");
-  await until(() => text(root).includes("Nothing changes until you confirm."), 2000);
-  const confirm = all(root).filter(n => n.tagName === "button" && /^Turn on Design$/.test(text(n))).at(-1)!;
-  await fire(confirm, "click");
-  await until(() => text(root).includes("Starts a design run in this repository."), 2000);
-  expect(textarea(root).value).toBe("Keep this brief");
-  expect(text(root)).not.toContain("Turn on Design first");
-  expect(isOff(button(root, /^Start design run$/))).toBe(false);
-});
-
-test("the service says Design is off while the list says on: Turn on Design opens the enable step for that kind, then returns to the dialog", async () => {
-  let on = false;
-  const { root } = await open({
-    "canvas.kind.start": () => { if (!on) throw Object.assign(new Error("Turn on Design first"), { code: "not_allowed" }); return STARTED; },
-    "canvas.kind.enable": p => { if (p.preview) return { will: { capabilities: [], tools: [], commands: [], harnessFiles: [], folders: { note: "", projects: [], linkedSources: [] } } }; on = true; return { applied: true }; },
+    "canvas.kind.start": p => { sent.push(p); if (!p.enable) throw Object.assign(new Error("Turn on Design first"), { code: "not_allowed" }); return STARTED; },
+    "run.get": () => ({ run: RUN, steps: [], definition: def, questions: [] }), "run.list": () => [],
   }, { enabled: true });
   await fire(button(root, /^New design$/), "click");
   await typeInto(textarea(root), "A brief");
   await submit(root);
-  expect(text(root)).toContain("Turn on Design first");
-  await fire(all(root).filter(n => n.tagName === "button" && /^Turn on Design$/.test(text(n))).at(-1)!, "click");
-  await until(() => text(root).includes("Nothing changes until you confirm."), 2000);
-  await fire(all(root).filter(n => n.tagName === "button" && /^Turn on Design$/.test(text(n))).at(-1)!, "click");
-  await until(() => text(root).includes("Starts a design run in this repository."), 2000);
+  expect(text(root)).toContain("Design is off. Start turns it on with your consent below.");
   expect(textarea(root).value).toBe("A brief");
-  expect(isOff(button(root, /^Start design run$/))).toBe(false);
+  expect(all(root).some(n => n.tagName === "input" && attr(n, "type") === "checkbox")).toBe(true);
+  await submit(root);
+  await until(() => sent.length === 2, 2000);
+  expect(sent[1]).toMatchObject({ enable: true, brief: "A brief" });
+});
+
+test("a folder the service refuses is said next to Repository, with what to do; the brief stays and nothing claims a dead end", async () => {
+  const { root } = await open({ "canvas.kind.start": () => { throw Object.assign(new Error("That folder is not a git repository. A design run works in a git repository: choose the repository's folder, or a folder inside one."), { code: "invalid_input", data: { field: "repo" } }); } });
+  await fire(button(root, /^New design$/), "click");
+  await typeInto(textarea(root), "A brief");
+  await submit(root);
+  const error = must(all(root).find(n => attr(n, "id") === "cv-new-repo-error"), "the repository error");
+  expect(text(error)).toContain("not a git repository");
+  expect(text(error)).toContain("Choose another folder, or paste its path.");
+  expect(attr(button(root, /acme\/web/), "aria-invalid")).toBe("true");
+  expect(text(root)).not.toContain("Couldn't start the run");
+  expect(textarea(root).value).toBe("A brief");
+});
+
+test("F2: Escape in the open folder menu closes the menu only: it cancels the key's default, so the New design dialog's own cancel never fires", async () => {
+  dom = installDom();
+  const fake = fakeClient({ "canvas.project.list": () => ({ projects: [] }), "canvas.kind.list": () => ({ kinds: [kind(true)] }), "run.list": () => [] });
+  const empty = { ...stateWith(), snapshot: { seq: 1, at: 1000, tasks: [], repos: [] } as never };
+  await mount(dom, <TaskContext.Provider value={{ state: empty, api: fake.client as never }}><CanvasPage query={{ repo: null, scope: null }} /></TaskContext.Provider>);
+  const root = dom.container as unknown;
+  await until(() => hasButton(root, /^New design$/), 3000);
+  await fire(button(root, /^New design$/), "click");
+  await fire(button(root, /Choose a folder/), "click");
+  expect(text(root)).toContain("Paste a folder path");
+  const picker = must(all(root).find(n => attr(n, "class")?.split(" ").includes("cv-folder")), "the folder picker");
+  // A browser turns an Escape keydown it was not told to keep into the <dialog>'s cancel, which closes the whole dialog.
+  const ev = await fire(picker, "keydown", { key: "Escape" });
+  expect(ev.defaultPrevented).toBe(true);
+  expect(text(root)).not.toContain("Paste a folder path");
+  expect(text(root)).toContain("Choose a folder…");
+});
+
+test("Choose a folder…: recent folders and a pasted path; the pasted folder is what Start sends, even one pacer does not know", async () => {
+  const sent: Record<string, unknown>[] = [];
+  dom = installDom();
+  const fake = fakeClient({ "canvas.project.list": () => ({ projects: [] }), "canvas.kind.list": () => ({ kinds: [kind(true)] }), "canvas.kind.start": p => { sent.push(p); return STARTED; }, "run.get": () => ({ run: RUN, steps: [], definition: def, questions: [] }), "run.list": () => [] });
+  const empty = { ...stateWith(), snapshot: { seq: 1, at: 1000, tasks: [], repos: [] } as never };
+  await mount(dom, <TaskContext.Provider value={{ state: empty, api: fake.client as never }}><CanvasPage query={{ repo: null, scope: null }} /></TaskContext.Provider>);
+  const root = dom.container as unknown;
+  await until(() => hasButton(root, /^New design$/), 3000);
+  await fire(button(root, /^New design$/), "click");
+  // No known repository: no "start a task first", the picker offers a path.
+  expect(text(root)).not.toMatch(/Start a task in one first|start a task/i);
+  expect(text(root)).toContain("Choose a folder…");
+  await fire(button(root, /Choose a folder/), "click");
+  expect(text(root)).toContain("Paste a folder path");
+  // No Browse: the app cannot show a folder dialog.
+  expect(hasButton(root, /Browse/)).toBe(false);
+  const field = must(all(root).find(n => n.tagName === "input" && attr(n, "placeholder") === "/path/to/repository"), "the path field");
+  await typeInto(field, "relative/path");
+  await fire(button(root, /^Use folder$/), "click");
+  expect(text(root)).toContain("Use the full path, starting with /.");
+  await typeInto(field, "/work/new-repo/");
+  await fire(button(root, /^Use folder$/), "click");
+  expect(text(root)).toContain("new-repo");
+  await typeInto(textarea(root), "A brief");
+  await submit(root);
+  await until(() => sent.length === 1, 2000);
+  expect(sent[0]).toMatchObject({ repo: "/work/new-repo" });
+});
+
+test("recent folders: the ones used here first, then the repositories pacer knows, one row each", () => {
+  const known = [{ path: "/a/web", label: "acme/web" }, { path: "/b/app", label: "app" }];
+  expect(recentFolders(known, ["/c/notes/", "/b/app"]).map(f => [f.path, f.label])).toEqual([["/c/notes", "notes"], ["/b/app", "app"], ["/a/web", "acme/web"]]);
+  expect(recentFolders([], [])).toEqual([]);
+});
+
+test("a service answer is put next to its field: repository, consent, or the whole start", () => {
+  expect(failureOf(Object.assign(new Error("That folder doesn't exist: /x"), { code: "invalid_input", data: { field: "repo" } }), "Design")).toMatchObject({ field: "repo", answered: true });
+  expect(failureOf(Object.assign(new Error("Turn on Design first"), { code: "not_allowed" }), "Design")).toMatchObject({ field: "consent" });
+  expect(failureOf(new TypeError("Failed to fetch"), "Design")).toMatchObject({ field: null, answered: false });
 });
 
 test("after a start the page goes to the project the run's system step made, never to another repository's folder of the same name", async () => {
@@ -411,6 +480,30 @@ test("a refusal that is not a clean one (a 500) does not claim nothing was creat
   expect(text(root)).not.toContain("Nothing was created");
 });
 
+test("a design run that ended at the person's approve says to build its boards from the canvas, never that a pull request is open", () => {
+  const steps = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "done"), row("critique", "done"), row("review", "done")];
+  const m = read(steps, { runStatus: "done" });
+  expect(m.sentence).toBe("Done. You approved the design; build its boards from the canvas's Build tab.");
+  expect(m.status).toEqual({ label: "Done", tone: "good" });
+});
+
+test("on the run's own page the strip never tells the person to open the run", async () => {
+  dom = installDom();
+  const steps = [row("system", "done"), row("variants", "waiting", { branch: "a", taskId: "tsk_a", result: { boards: ["x"] } }), row("variants", "waiting", { branch: "b", taskId: "tsk_b", result: { boards: ["y"] } })].map(r => ({ ...r, runId: "run_1" }));
+  const fake = fakeClient({ "run.get": () => ({ run: RUN, steps, definition: def, questions: [] }), "run.list": () => [] });
+  const strip = (open: boolean) => <TaskContext.Provider value={{ state: stateWith(), api: fake.client as never }}><RunStrip runId="run_1" query={{ repo: null, scope: null }} showOpenRun={open} /></TaskContext.Provider>;
+  await mount(dom, strip(false));
+  const root = dom.container as unknown;
+  await until(() => text(root).includes("Step 2 of 7"), 2000);
+  expect(text(root)).toContain("waiting on you to accept the variant you choose and reject the others. Review them here.");
+  expect(text(root)).not.toContain("Open the run");
+  // On the canvas the same sentence sends the person to the run.
+  await mount(dom, strip(true));
+  await until(() => text(root).includes("Open the run to review them."), 2000);
+  const failed = read([row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "failed", { branch: "b" }), row("variants", "done"), row("critique", "failed")], { onRunPage: true });
+  expect(failed.sentence).toBe("Step 3 of 7, Critique failed. See why, then retry the step or stop the run here.");
+});
+
 test("on the run view the strip has no second status pill and its name is not a link to itself", async () => {
   dom = installDom();
   const fake = fakeClient({ "run.get": () => ({ run: RUN, steps: [{ ...row("system", "running"), runId: "run_1" }], definition: def, questions: [] }), "run.list": () => [] });
@@ -438,6 +531,64 @@ test("a failed branch gets a slot that says Failed, and a row in the Boards list
   expect(all(root).some(n => attr(n, "data-step") === "variants" && /Settled · branch b failed/.test(text(n)))).toBe(true);
 });
 
+test("a variant the person rejected is not chosen, never failed: a neutral slot and row named by its board, and the strip says the person chose a (frame 04)", async () => {
+  const project = { ...projectState({ boards: [boardState("sign-in-a", { title: "Sign in · A" })] }), check_kinds: ["design"], run: { runId: "run_1", step: "critique", status: "running", openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: { a: ["sign-in-a"], b: ["sign-in-b"] }, boardTitles: { "sign-in-a": "Sign in", "sign-in-b": "Sign in" } } };
+  const steps = [row("system", "done"), row("variants", "done", { branch: "a", taskId: "tsk_a" }), row("variants", "failed", { branch: "b", taskId: "tsk_b", error: "review rejected" }), row("variants", "done"), row("critique", "running")].map(r => ({ ...r, runId: "run_1" }));
+  const { root } = await open({ "run.get": () => ({ run: RUN, steps, definition: def, questions: [] }), "run.list": () => [] }, { project });
+  await until(() => text(root).includes("You chose variant A") && all(root).some(n => attr(n, "data-not-chosen-branch") === "b"), 3000);
+  expect(text(root)).toContain("You chose variant A, so the run went on to Critique.");
+  expect(all(root).some(n => attr(n, "data-step") === "variants" && /Done · you chose a/.test(text(n)))).toBe(true);
+  // The slot is neutral and named by the variant's board: Not chosen, never Failed.
+  const slot = must(all(root).find(n => attr(n, "data-not-chosen-branch") === "b"), "not chosen slot");
+  expect(attr(slot, "class")).toContain("cv-failed--none");
+  expect(attr(slot, "aria-label")).toBe("Sign in · B, not chosen");
+  expect(text(slot).replace(/\s+/g, " ")).toContain("Sign in · B");
+  expect(text(slot)).toContain("Not chosen");
+  expect(text(slot)).toContain("You chose variant A, so the run went on without this one.");
+  const rowEl = must(all(root).find(n => attr(n, "data-not-chosen-row") === "b"), "not chosen row");
+  expect(text(rowEl)).toContain("Sign in · B");
+  expect(text(rowEl)).toContain("not chosen, not used");
+  expect(text(rowEl)).toContain("Not chosen");
+  expect(all(root).some(n => attr(n, "data-failed-branch") === "b" || attr(n, "data-failed-row") === "b")).toBe(false);
+  expect(text(root)).not.toContain("failed");
+});
+
+test("once the run is done the variant set aside is no longer named; the strip reads as frame 05: review answered, revision skipped", () => {
+  const steps = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "failed", { branch: "b", error: "review rejected" }), row("variants", "done"), row("critique", "done"), row("review", "done")];
+  // The design workflow as it is now: the person's approve ends the run.
+  const design = { entry: "system", edges: [["system", "variants"], ["variants", "critique"], ["critique", "review"], ["review", "done"], ["review", "revise"], ["revise", "review"]].map(([from, to]) => ({ from: from!, to: to! })),
+    steps: { system: { type: "agent" }, variants: { type: "fanout", branches: ["a", "b"] }, critique: { type: "agent" }, review: { type: "human" }, revise: { type: "agent" }, done: { type: "end" } } };
+  const m = read(steps, { definition: design, runStatus: "done", questions: [{ stepId: "review", status: "answered", answer: "approve", answerer: "person" }] });
+  expect(m.notChosen).toEqual([]);
+  expect(m.chips.map(c => [c.label, `${c.word}${c.detail ? ` ${c.detail}` : ""}`])).toEqual([
+    ["Design system", "Done"], ["Variants", "Done you chose a"], ["Critique", "Done"], ["Your review", "Answered: approve"], ["Revision", "Skipped"],
+  ]);
+  expect(chip(m, "review").now).toBe(true);
+  expect(m.sentence).toBe("Done. You approved the design; build its boards from the canvas's Build tab.");
+  // While it ran, the variant set aside was named.
+  expect(read(steps.slice(0, 5).concat(row("review", "waiting")), { definition: design, runStatus: "waiting" }).notChosen).toEqual([{ branch: "b" }]);
+});
+
+test("the strip reads a rejected variant as a choice; a real failure beside it keeps its failure words", () => {
+  const chosen = read([row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "failed", { branch: "b", taskId: "tsk_b", error: "review rejected" }), row("variants", "done"), row("critique", "running")]);
+  expect(words(chosen, "variants")).toBe("Done you chose a");
+  expect(chip(chosen, "variants")).toMatchObject({ state: "done", tone: "good" });
+  expect(chosen.failedBranches).toEqual([]);
+  expect(chosen.status).toEqual({ label: "Running", tone: "info" });
+  // While the other variant still waits for its verdict, the person's turn is not over.
+  const deciding = read([row("system", "done"), row("variants", "failed", { branch: "b", error: "review rejected" }), row("variants", "waiting", { branch: "a", taskId: "tsk_a", result: { boards: ["x"] } })]);
+  expect(words(deciding, "variants")).toBe("Needs you 1 to review");
+  // An agent that failed is still a failure.
+  const lost = read([row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "failed", { branch: "b", taskId: "tsk_b", error: "task failed" }), row("variants", "done"), row("critique", "running")]);
+  expect(words(lost, "variants")).toBe("Settled branch b failed");
+  expect(lost.failedBranches).toEqual([{ branch: "b", taskId: "tsk_b" }]);
+  // Rejecting every variant leaves nothing to critique, in the person's own terms.
+  const none = read([row("system", "done"), row("variants", "failed", { branch: "a", error: "review rejected" }), row("variants", "failed", { branch: "b", error: "review rejected" })]);
+  expect(words(none, "variants")).toBe("Failed none chosen");
+  expect(none.failedBranches).toEqual([]);
+  expect(none.sentence).toBe("You rejected every variant, so there is nothing to critique. Open the run to retry the step or stop the run.");
+});
+
 test("on a phone the fit a failed branch's slot causes is not announced as a move to Board i of N", async () => {
   const boards = [0, 1, 2, 3].map(i => boardState(`w${i}`, { title: `W${i}`, x: i * 1250, y: 0, w: 1170, h: 780 }));
   const run = (failed: string[]) => ({ runId: "run_1", step: "critique", status: "running", openQuestion: null, revisionPending: false, failedBranches: failed, boardsByBranch: { a: ["w0"] } });
@@ -446,9 +597,11 @@ test("on a phone the fit a failed branch's slot causes is not announced as a mov
   const { root, client } = await open({ "canvas.project.get": () => project, "run.get": () => ({ run: RUN, steps, definition: def, questions: [] }), "run.list": () => [] }, { narrow: true, project });
   const chip = () => all(root).map(text).find(t => /scroll sideways/.test(t) && t.length < 60);
   const said = () => all(root).filter(n => attr(n, "role") === "status").map(text);
-  await until(() => !!chip(), 3000);
-  expect(chip()).toMatch(/^Board \d of 4 · scroll sideways$/);
-  // Branch b fails: its slot arrives beyond the boards, the canvas fits itself again and the count of boards changes.
+  // Branch b is still drawing: its placeholder sits beyond the four boards.
+  await until(() => /of 5/.test(chip() ?? ""), 3000);
+  expect(chip()).toMatch(/^Board \d of 5 · scroll sideways$/);
+  expect(all(root).some(n => attr(n, "data-drawing-branch") === "b")).toBe(true);
+  // Branch b fails: its failed slot takes the placeholder's place, and the canvas fits itself again.
   project = { ...project, run: run(["b"]) };
   steps = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "failed", { branch: "b", taskId: "tsk_b" }), row("variants", "done"), row("critique", "running")].map(r => ({ ...r, runId: "run_1" }));
   await mount(dom!, <TaskContext.Provider value={{ state: { ...stateWith(), invalidations: { runs: 1, canvas: 1 } } as StoreState, api: client as never }}><CanvasPage projectId={PROJECT_ID} board="sign-in-a" query={{ repo: null, scope: null }} /></TaskContext.Provider>);
@@ -474,19 +627,33 @@ test("the desktop toolbar is one row as the Canvas board draws it: project, View
   expect(css).toContain(".cv-toolbar__caption { overflow: hidden; text-overflow: ellipsis");
 });
 
+test("a read-only export offers neither Turn off nor Turn on Design, in the toolbar or the View menu", async () => {
+  const project = { ...projectState({ boards: [boardState("sign-in-a", { title: "Sign in · A" })] }), check_kinds: ["design"], read_only: true };
+  const { root } = await open({}, { project });
+  expect(hasButton(root, /^Turn off Design$/)).toBe(false);
+  const off = await open({}, { project, enabled: false });
+  expect(hasButton(off.root, /^Turn on Design$/)).toBe(false);
+  // On a phone the same actions live in the View menu: open it.
+  const phone = await open({}, { project, narrow: true });
+  await fire(button(phone.root, /^View$/), "click");
+  const menu = must(all(phone.root).find(n => attr(n, "id") === "cv-view-menu"), "menu");
+  expect(all(menu).some(n => n.tagName === "button" && /^Turn (on|off) Design$/.test(text(n)))).toBe(false);
+});
+
 test("the run strip announces a state change in a live region, not its first reading", async () => {
-  let steps = [row("system", "running")].map(r => ({ ...r, runId: "run_1" }));
-  const project = { ...projectState({ boards: [boardState("sign-in-a")] }), check_kinds: ["design"], run: { runId: "run_1", step: "system", status: "running", openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: {} } };
+  const drawn = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "done", { branch: "b" }), row("variants", "done")];
+  let steps = [...drawn, row("critique", "running")].map(r => ({ ...r, runId: "run_1" }));
+  const project = { ...projectState({ boards: [boardState("sign-in-a")] }), check_kinds: ["design"], run: { runId: "run_1", step: "critique", status: "running", openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: { a: ["sign-in-a"], b: ["sign-in-a"] } } };
   const { root, client } = await open({ "run.get": () => ({ run: RUN, steps, definition: def, questions: [] }), "run.list": () => [] }, { project });
-  await until(() => text(root).includes("Step 1 of 7"), 3000);
+  await until(() => text(root).includes("Step 3 of 7"), 3000);
   const live = () => all(root).filter(n => attr(n, "role") === "status" && attr(n, "aria-live") === "polite").map(n => text(n)).join("|");
   expect(live()).not.toContain("Running. Run");
-  steps = [row("system", "done"), row("variants", "running", { branch: "a" })].map(r => ({ ...r, runId: "run_1" }));
+  steps = [...drawn, row("critique", "failed")].map(r => ({ ...r, runId: "run_1" }));
   // The next load of the run (a run event bumps the invalidation) is news.
   const bumped: StoreState = { ...stateWith(), invalidations: { runs: 1 } };
   await mount(dom!, <TaskContext.Provider value={{ state: bumped, api: client as never }}><CanvasPage projectId={PROJECT_ID} board="sign-in-a" query={{ repo: null, scope: null }} /></TaskContext.Provider>);
-  await until(() => live().includes("Variants Running 0 of 2 done"), 3000);
-  expect(live()).toContain("Sign-up flow: Variants Running 0 of 2 done. Run running.");
+  await until(() => live().includes("Critique Failed"), 3000);
+  expect(live()).toContain("Sign-up flow: Critique Failed. Run needs you.");
 });
 
 // --- The run view's link ---------------------------------------------------------------
@@ -521,8 +688,12 @@ test("the strip shows on the project page for the whole run: a project read befo
   project = { ...project, run: { runId: "run_1", step: "variants", status: "running", openQuestion: null, revisionPending: false, failedBranches: [], boardsByBranch: {} } };
   const bumped: StoreState = { ...stateWith(), invalidations: { runs: 1 } };
   await mount(dom!, <TaskContext.Provider value={{ state: bumped, api: client as never }}><CanvasPage projectId={PROJECT_ID} board="sign-in-a" query={{ repo: null, scope: null }} /></TaskContext.Provider>);
-  await until(() => all(root).some(n => attr(n, "data-run") === "run_1"), 3000);
-  await until(() => text(root).includes("Branches a, b are still drawing."), 3000);
+  // While the variants are drawn the status line speaks for the run, with a placeholder per variant.
+  await until(() => all(root).some(n => attr(n, "data-start-status") === "run_1"), 3000);
+  await until(() => text(root).includes("Waiting for agents to draw 2 variants"), 3000);
+  // The placeholders follow the status line's reading on the next render.
+  await until(() => all(root).filter(n => attr(n, "data-drawing-branch") !== null).length === 2, 3000);
+  expect(all(root).filter(n => attr(n, "data-drawing-branch") !== null).map(n => attr(n, "data-drawing-branch"))).toEqual(["a", "b"]);
 });
 
 test("after a start the strip stays on the run's project until the project read names the run", async () => {
@@ -534,12 +705,15 @@ test("after a start the strip stays on the run's project until the project read 
   await fire(button(root, /^New design$/), "click");
   await typeInto(textarea(root), "Sign-up flow");
   await submit(root);
-  await until(() => all(root).some(n => attr(n, "data-run") === "run_1"), 3000);
-  // The page is already on the run's project (state.run is still null): further run events keep the strip.
+  // Between the design system and the variants the status line speaks for the run (the strip is quiet while the variants are drawn).
+  const followed = () => all(root).some(n => attr(n, "data-run") === "run_1" || attr(n, "data-start-status") === "run_1");
+  await until(followed, 3000);
+  expect(text(root)).toContain("Starting 2 agents");
+  // The page is already on the run's project (state.run is still null): further run events keep following the run.
   for (const runs of [1, 2, 3]) {
     await mount(dom!, <TaskContext.Provider value={{ state: { ...stateWith(), invalidations: { runs } }, api: client as never }}><CanvasPage projectId={PROJECT_ID} board="sign-in-a" query={{ repo: null, scope: null }} /></TaskContext.Provider>);
     for (let i = 0; i < 3; i++) await act(async () => { await tick(); });
-    expect(all(root).some(n => attr(n, "data-run") === "run_1")).toBe(true);
+    expect(followed()).toBe(true);
   }
 });
 
@@ -617,12 +791,13 @@ test("if the toolbar widens while the narrow View menu is open, the menu closes 
   expect(attr(button(root, /^Project/), "title")).toBe("Sign-up flow");
   const view = button(root, /^View$/);
   await fire(view, "click");
-  expect(text(root)).toContain("Viewport");
+  const menuOpen = () => all(root).some(n => attr(n, "id") === "cv-view-menu");
+  expect(menuOpen()).toBe(true);
   // The narrow group goes display: none (a zero-size box): the observer reports it.
   const wrap = must(all(root).find(n => /cv-viewmenu\b/.test(cls(n))), "menu wrapper") as Node & { getBoundingClientRect?: () => unknown };
   wrap.getBoundingClientRect = () => ({ width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0 });
   await act(async () => { for (const cb of observers) cb(); await tick(); });
-  expect(text(root)).not.toContain("Viewport");
+  expect(menuOpen()).toBe(false);
   const doc = (globalThis as unknown as { document: { activeElement: unknown } }).document;
   expect(doc.activeElement).toBe(button(root, /^Turn off Design$/));
 });
@@ -638,7 +813,7 @@ test("phone: New design is a full-height sheet: only the form scrolls, the hint,
   expect(all(body).some(n => n.tagName === "textarea")).toBe(true);
   expect(text(actions)).toContain("Write a brief to start.");
   expect(all(actions).some(n => n.tagName === "button" && /^Cancel$/.test(text(n).trim()))).toBe(true);
-  expect(all(actions).some(n => n.tagName === "button" && /^Start design run$/.test(text(n).trim()))).toBe(true);
+  expect(all(actions).some(n => n.tagName === "button" && /^Start$/.test(text(n).trim()))).toBe(true);
 });
 
 test("desktop: New design is a centred dialog, not a full-height sheet", async () => {

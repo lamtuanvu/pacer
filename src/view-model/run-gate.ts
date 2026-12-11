@@ -69,7 +69,7 @@ export function runGateNote(runId: string, attention: readonly { run?: { id: str
   return kinds.has("step_review") ? "A review waits for you" : null;
 }
 /** What the run-level words read of an attention item. */
-type RunItems = readonly { id: string; kind: string; run?: { id: string }; gate?: { kind: string }; question?: unknown }[] | undefined;
+type RunItems = readonly { id: string; kind: string; run?: { id: string }; gate?: { kind: string; reviewer?: string }; question?: unknown }[] | undefined;
 /** An item of the run that only the person's action moves, besides its questions and reviews. */
 const needsPerson = (item: NonNullable<RunItems>[number]) =>
   item.kind === "orchestrator_failed" || item.kind === "publish_hold"
@@ -82,7 +82,8 @@ const needsPerson = (item: NonNullable<RunItems>[number]) =>
 export function runWaitsOn(run: { id: string; status?: string; waitsOn?: string }, attention: RunItems, openQuestion = false): string {
   const own = (attention ?? []).filter(item => item.run?.id === run.id);
   if (openQuestion || own.some(item => item.kind === "question" && item.question)) return "you";
-  if (awaitsVerdict(run.id, attention)) return "review";
+  // A verdict only the person may give (a `review: person` step, such as choosing a design variant) waits on the person, not on the planner.
+  if (awaitsVerdict(run.id, attention)) return own.some(item => item.gate?.kind === "step_review" && item.gate.reviewer !== "person") || own.some(item => item.gate?.kind === "step_conflict") ? "review" : "you";
   if (own.some(needsPerson)) return "you";
   if (run.waitsOn && run.waitsOn !== "nothing") return run.waitsOn;
   if (run.status === "waiting") return "orchestrator";

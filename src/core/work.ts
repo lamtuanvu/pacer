@@ -382,7 +382,7 @@ export function authorizeWorkOperation(ctx:Ctx,name:string,params:unknown):void{
  const token=ctx.env.PACER_WORK_GRANT;if(!token){if(ctx.env.PACER_ROLE==="executor"&&name.startsWith("dispatch."))throw new CoreError("not_allowed","A scoped work grant is required");return;}
  if(["msg.send","msg.inbox","msg.wait","msg.log","msg.read","msg.close","msg.policy","tree.status","liveness.status"].includes(name)){authorizeWorkGrant(ctx,token);return;}
  // Design canvas: the operations limit the caller to its own worktree's projects and views. Never comment.add or comment.send.
- if(["canvas.project.open","canvas.project.create","canvas.project.get","canvas.board.list","canvas.board.get","canvas.board.set","canvas.board.report","canvas.board.screenshot","canvas.finding.list","canvas.check.run","canvas.attach","canvas.detach","canvas.comment.list","canvas.comment.reply","canvas.comment.setState","canvas.comment.wait"].includes(name)){authorizeWorkGrant(ctx,token);return;}
+ if(["canvas.project.open","canvas.project.create","canvas.project.get","canvas.board.list","canvas.board.get","canvas.board.set","canvas.board.add","canvas.board.report","canvas.board.screenshot","canvas.finding.list","canvas.check.run","canvas.attach","canvas.detach","canvas.comment.list","canvas.comment.reply","canvas.comment.setState","canvas.comment.wait"].includes(name)){authorizeWorkGrant(ctx,token);return;}
  // Plugin tools and commands: the operations derive the executor from this grant (ops-plugin-tools.ts). Never plugin.tool.allow.
  if(["plugin.tool.list","plugin.tool.call","plugin.command.run"].includes(name)){authorizeWorkGrant(ctx,token);return;}
  const caller=authorizeWorkGrant(ctx,token);

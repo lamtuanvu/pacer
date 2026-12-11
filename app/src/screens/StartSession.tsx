@@ -1,32 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import { Button } from "../ds/Button";
-import { Disclosure, Field, TextArea, TextInput } from "../ds/Controls";
+import { Field, TextArea } from "../ds/Controls";
 import { ChoicePicker } from "../ds/ChoicePicker";
 import {
   AttachmentPicker,
   AttachmentTray,
   type AttachmentItem,
 } from "../ds/AttachmentTray";
-import { SectionHeading } from "../ds/SectionHeading";
 import { agentInfo } from "../../../src/view-model/agents";
 import type { RepoRef } from "../../../src/api/read-model/types";
 import type { SessionPreparation } from "../../../src/session/capabilities";
-import {
-  blankSession,
-  sessionCreateParams,
-  type SessionDraft,
-} from "../model/start-session";
-import {
-  filesFromPaste,
-  insertPastedText,
-  useAttachments,
-} from "../model/attachments";
-import {
-  ErrorMessage,
-  useDraft,
-  useQuery,
-  useTaskContext,
-} from "./task-shared";
+import type { SessionDraft } from "../model/start-session";
+import { filesFromPaste, insertPastedText } from "../model/attachments";
 import { handleDelegateKey } from "./Delegate";
 
 interface FormProps {
@@ -224,126 +209,5 @@ export function StartSessionForm(p: FormProps) {
       )}
       </>}
     </form>
-  );
-}
-
-/** Start work on the Dispatch home: the interactive session composer, one input row until it gets focus. */
-export function StartWork() {
-  const { api, state } = useTaskContext(),
-    supported = state.features.ops.has("session.create");
-  const [draft, setDraft, clearDraft] = useDraft(
-      "pacer.session.draft",
-      blankSession,
-    ),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState<unknown>(),
-    [open, setOpen] = useState(false);
-  const [repoPath, setRepoPath] = useState("");
-  const repos = useQuery<RepoRef[]>(supported ? "repo.list" : "version.get", {});
-  const preparation = useQuery<SessionPreparation>(
-    supported && draft.repo ? "session.prepare" : "version.get",
-    supported && draft.repo ? { repo: draft.repo } : {},
-  );
-  const uploads = useAttachments(api, draft.draftId, (id) =>
-    setDraft((previous) => ({ ...previous, draftId: id })),
-  );
-  const requestId = useMemo(
-    () => globalThis.crypto?.randomUUID?.() ?? "request",
-    [],
-  );
-  useEffect(() => {
-    if (supported && !draft.repo && Array.isArray(repos.data) && repos.data[0])
-      setDraft((previous) => ({ ...previous, repo: repos.data![0]!.key }));
-  }, [repos.data]);
-  useEffect(() => {
-    const data = preparation.data;
-    if (!data?.executors) return;
-    setDraft((previous) => ({
-      ...previous,
-      base: previous.base || data.base,
-      checkout: previous.checkout || data.checkouts[0]?.path || "",
-      executor: previous.executor || (data.executors.find((e) => e.available)?.id ?? ""),
-    }));
-  }, [preparation.data]);
-  // An older service cannot start interactive sessions; the top bar's Delegate still works.
-  if (!supported) return null;
-  const field = (key: keyof SessionDraft, value: string) =>
-    setDraft((previous) => ({
-      ...previous,
-      [key]: value,
-      ...(key === "repo" ? { executor: "", base: "", checkout: "" } : {}),
-    }));
-  const start = async () => {
-    if (busy) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      const draftId = await uploads.ensureDraft();
-      const params = sessionCreateParams(
-        { ...draft, draftId },
-        requestId,
-        uploads.items.map((item) => item.id),
-      );
-      const result = await api.call<{ task_id: string }>(
-        "session.create",
-        params,
-      );
-      clearDraft();
-      location.hash = `#/workspace?task=${encodeURIComponent(result.task_id)}&panel=session&takeover=1`;
-    } catch (e) {
-      setError(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const expanded = open || !!draft.request.trim() || uploads.items.length > 0;
-  return (
-    <section className="pc-start" aria-labelledby="start-work">
-      <SectionHeading id="start-work">Start work</SectionHeading>
-      <StartSessionForm
-        {...draft}
-        repos={Array.isArray(repos.data) ? repos.data : []}
-        preparation={draft.repo ? preparation.data : undefined}
-        items={uploads.items}
-        busy={busy}
-        collapsed={!expanded}
-        onExpand={() => setOpen(true)}
-        onField={field}
-        onFiles={uploads.uploadFiles}
-        onRemove={(id) => void uploads.remove(id)}
-        onRetry={uploads.retry}
-        onSubmit={() => void start()}
-      />
-      <ErrorMessage
-        error={error ?? repos.error ?? preparation.error ?? uploads.error}
-      />
-      {expanded && <Disclosure summary="Add a repository">
-        <Field
-          label="Repository folder"
-          help="Enter the full path to an existing local Git checkout."
-        >
-          <TextInput
-            value={repoPath}
-            placeholder="/path/to/project"
-            onInput={(e) => setRepoPath(e.currentTarget.value)}
-          />
-        </Field>
-        <Button
-          disabled={!repoPath.trim()}
-          onClick={() => {
-            void api.call<RepoRef>("repo.add", { path: repoPath }).then(
-              (repo) => {
-                field("repo", repo.key);
-                setRepoPath("");
-                repos.reload();
-              },
-              (e) => setError(e),
-            );
-          }}
-        >
-          Add repository
-        </Button>
-      </Disclosure>}
-    </section>
   );
 }

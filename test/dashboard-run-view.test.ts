@@ -185,6 +185,17 @@ describe("run tree", () => {
     expect(retries[0]!.attempt).toBe(3);
   });
 
+  test("a fan-out whose rejected branch (a variant not chosen) sits beside one waiting for its verdict reads waiting, not failed", () => {
+    const steps = fanoutDetail().steps.filter(s => s.stepId !== "after").map(s => s.branch === "b"
+      ? { ...s, status: "failed", error: "review rejected" }
+      : s.branch === "a" ? { ...s, status: "waiting", taskId: "t-a", result: { boards: ["x"] } } : s);
+    const tree = buildRunTree({ ...fanoutDetail(), steps }, new Set());
+    expect(tree.find(l => l.stepId === "split" && !l.branch)?.status).toBe("waiting");
+    // A branch whose agent failed still makes it read failed.
+    const lost = buildRunTree({ ...fanoutDetail(), steps: steps.map(s => s.branch === "b" ? { ...s, error: "task failed" } : s) }, new Set());
+    expect(lost.find(l => l.stepId === "split" && !l.branch)?.status).toBe("failed");
+  });
+
   test("step detail decisions stay on their own branch", () => {
     const detail: RunDetail = {
       ...fanoutDetail(),

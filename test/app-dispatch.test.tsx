@@ -125,7 +125,7 @@ test("Needs you shows three urgent cards, one board action and an All in Needs y
   expect(answer).toContain(">Answer<");
 });
 
-test("Live dispatch keeps run steps and the engine root out of the ledger and its counts", () => {
+test("Live dispatch keeps run steps and the engine root out of the ledger, but counts a running step as running work", () => {
   const ordinary = { ...snap.tasks[0]!, id: "ordinary-live", title: "ordinary", state: "running", updatedAt: 10, runStep: undefined };
   const step = { ...ordinary, id: "plain-step", title: "legacy plain step", updatedAt: 30, runStep: true as const };
   const question = { ...snap.attention![0]!, id: "question:plain-step", kind: "question" as const, taskId: "plain-step", title: "legacy plain step" };
@@ -140,8 +140,8 @@ test("Live dispatch keeps run steps and the engine root out of the ledger and it
   expect(strip(ledger)).toContain("ordinary");
   expect(strip(ledger)).not.toContain("legacy plain step");
   expect(strip(ledger)).not.toContain("workflow engine root");
-  expect(strip(ledger)).toContain("1 running");
-  expect(strip(ledger)).not.toContain("2 running");
+  // The step is not a row here (it lives on its run), but it is work: the number counts it (e2e P1-4).
+  expect(strip(ledger)).toContain("2 running");
   expect(section(desktop, "needs-you")).toContain("question:plain-step");
   if (!ordinary.repo) throw new Error("fixture task has no repo");
   const narrow = renderToString(<DispatchView snapshot={board} query={{ repo: ordinary.repo.key, scope: `repo:${ordinary.repo.key}` }} now={snap.at} runner={runner} routing={routing} insights={measured} onPeriod={() => {}} connected workRows={workRows} />);

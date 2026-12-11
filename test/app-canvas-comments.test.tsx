@@ -392,6 +392,25 @@ test("with no agent the tab says so, and an agent that stopped renewing is not w
   expect(agentStatus([{ ...seen, kind: "task", taskId: "t-1", participant: "task:t-1", holder: { taskState: "done", worktreeExists: true } }], "base", 3_601_000, () => "codex").title).toBe("Codex is attached, not waiting");
 });
 
+test("a design run's finished critique is not offered as the place comments go; the run's revision is", async () => {
+  const { stripModel } = await import("../app/src/screens/canvas/run-strip-model");
+  const def = { entry: "system", edges: [["system", "variants"], ["variants", "critique"], ["critique", "review"], ["review", "revise"], ["revise", "review"]].map(([from, to]) => ({ from: from!, to: to! })),
+    steps: { system: { type: "agent" }, variants: { type: "fanout", branches: ["a"] }, critique: { type: "agent" }, review: { type: "human" }, revise: { type: "agent" } } };
+  let at = 0;
+  const row = (stepId: string, status: string, over: Record<string, unknown> = {}) => ({ stepId, attempt: 1, status, startedAt: ++at, ...over });
+  const m = stripModel({ steps: [row("system", "done", { taskId: "t-sys" }), row("variants", "done", { branch: "a", taskId: "t-a" }), row("variants", "done"), row("critique", "done", { taskId: "t-crit" }), row("review", "waiting")], definition: def, questions: [], runStatus: "waiting" });
+  expect(m.stepsOver).toEqual(["t-sys", "t-crit"]);
+  const over = (task: string) => m.stepsOver.includes(task);
+  expect(agentStatus([], "task:t-crit", 0, () => "claude-code", over)).toMatchObject({ tone: "idle", detail: "Its step is over. Comments you send go to the run's revision, which starts when you ask for a revise." });
+  expect(agentStatus([], "task:t-crit", 0, () => "claude-code", over).detail).not.toContain("its task");
+  // A task whose step is still at work keeps its words.
+  expect(agentStatus([], "task:t-live", 0, () => "codex", over).detail).toBe("Comments you send go to its task.");
+  expect(stripModel({ steps: [row("critique", "done", { taskId: "t-crit" })], definition: def, questions: [], runStatus: "done" }).stepsOver).toEqual([]);
+  // The run's own view (its worktree) is the run's: comments there go to its revision, never to a new agent.
+  expect(agentStatus([], "checkout:run-run_abcdefghij", 0, () => undefined)).toMatchObject({ title: "The run's chosen boards", detail: "Comments you send go to the run's revision, which starts when you ask for a revise." });
+  expect(sendPlan([{ id: "cth_1", n: 1, anchor: { view: "checkout:run-run_abcdefghij" }, state: "open", delivery: "draft", comments: [] } as never], []).startViews).toBeNull();
+});
+
 test("the send bar sends the drafts, and has nothing to send without one", async () => {
   const project = { ...projectState(), attachments: [attachment()] };
   const threads = [thread("cth_a", "One"), thread("cth_b", "Two")];
@@ -1043,4 +1062,21 @@ test("a draft thread kept open is listed under Drafts, not under the group it wa
   // Anything else stays where it was opened.
   const read = numberThreads([thread("b", "Two", { delivery: "read" })]);
   expect(groupThreads(read, { id: "b", group: "you" }).map(g => g.id)).toEqual(["you"]);
+});
+
+test("P2-2: after a requested text change the pin stays on the element and the thread says it changed as requested, not that it is gone", async () => {
+  // The comment was on "Sign up"; the agent renamed the button and addressed the thread. The board's button now says "Sign in".
+  const { root } = await open({ threads: [
+    thread("cth_a", "Say Sign in", { delivery: "addressed", state: "addressed", addressedRevision: "f".repeat(64), anchor: { selector: SUBMIT.selector, text: "Sign up", relX: 0.5, relY: 0.5, boardX: 700, boardY: 420 } }),
+    thread("cth_b", "Make it bigger", { delivery: "read", anchor: { selector: SUBMIT.selector, text: "Sign up", relX: 0.5, relY: 0.5, boardX: 700, boardY: 420 } }),
+  ] });
+  await load(root, "Sign in · A", [SUBMIT]);
+  await act(async () => { await new Promise(r => setTimeout(r, 350)); });
+  for (const p of pins(root)) expect(attr(p, "aria-label")).not.toContain("element changed");
+  await openRow(root, 1);
+  expect(text(root)).not.toContain("The element is gone");
+  expect(text(root)).toContain("Changed as requested");
+  await openRow(root, 2);
+  expect(text(root)).not.toContain("The element is gone");
+  expect(text(root)).toContain("Its text changed");
 });

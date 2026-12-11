@@ -164,6 +164,35 @@ test("TS and Rust runs JSON are byte-identical over one fixture", async () => {
   expect(ts.some(r => r.waits_on === "planner")).toBe(true);
 }, 120_000);
 
+test("a plan waiting on a child run is executor work while the child has running steps; person and planner still win; TS and Rust agree", async () => {
+  const ctx = { ...readModelCtx(), now: NOW };
+  workflowDatabase(ctx);
+  const mk = (title: string) => insertRun(ctx, { workflow: "parity/flow", version: 1, repo: "/tmp", brief: "b", title });
+  const plan = (run: RunRow, child: string) => {
+    insertStep(ctx, { runId: run.id, stepId: "plan", attempt: 1, status: "waiting" });
+    updateStep(ctx, { runId: run.id, stepId: "plan", attempt: 1 }, { result: { childRunId: child } });
+  };
+  const busy = mk("busy plan"), idle = mk("idle plan"), asked = mk("asked plan"), planner = mk("planner plan");
+  const kids = ["gen/busy", "gen/idle", "gen/asked", "gen/planner"].map(id => ({ id, run: insertRun(ctx, { workflow: id, version: 1, repo: "/tmp", brief: "b", title: id }) }));
+  const child = (id: string) => kids.find(k => k.id === id)!.run;
+  plan(busy, child("gen/busy").id); plan(idle, child("gen/idle").id); plan(asked, child("gen/asked").id); plan(planner, child("gen/planner").id);
+  insertStep(ctx, { runId: child("gen/busy").id, stepId: "build", attempt: 1, status: "running" });
+  insertStep(ctx, { runId: child("gen/idle").id, stepId: "build", attempt: 1, status: "done" });
+  insertStep(ctx, { runId: child("gen/asked").id, stepId: "build", attempt: 1, status: "running" });
+  insertStep(ctx, { runId: child("gen/planner").id, stepId: "build", attempt: 1, status: "running" });
+  insertQuestion(ctx, { runId: asked.id, stepId: "ask", attempt: 1, askerKind: "human_step", text: "Go?", answerType: "yes_no", blocks: "step", answerer: "person" });
+  const pr = getRun(ctx, planner.id)!;
+  updateRun(ctx, pr.id, pr.rev, { orchestratorState: "blocked", reason: "failed" });
+
+  const ts = composeSnapshotRuns(ctx);
+  const waits = (r: RunRow) => ts.find(x => x.id === r.id)!.waits_on;
+  expect(waits(busy)).toBe("executors");
+  expect(waits(idle)).toBe("planner");
+  expect(waits(asked)).toBe("you");
+  expect(waits(planner)).toBe("planner");
+  expect(JSON.stringify(await rustRequest(ctx, { op: "runs" }))).toBe(JSON.stringify(ts));
+}, 120_000);
+
 test("v2 snapshot strips runs", () => {
   const ctx = { ...fakeCtx(), now: NOW };
   workflowDatabase(ctx);

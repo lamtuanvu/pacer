@@ -13,7 +13,7 @@ import { ago } from "../../../../src/view-model/time";
 import type { BoardState } from "../../../../src/canvas/scan";
 import type { BoardStatus } from "../../../../src/canvas/schema";
 import type { RevisionRow } from "../../../../src/canvas/store";
-import { authorLabel, originWords, PROBLEM_WORDS, STATUS_WORDS } from "./BoardFrame";
+import { authorLabel, isIncomingChange, originWords, PROBLEM_WORDS, STATUS_WORDS } from "./BoardFrame";
 import { BoardStatusBlock, FindingsPanel } from "./FindingsPanel";
 import { countsOf, isUnverified } from "./findings-model";
 import { SystemPanel } from "./SystemPanel";
@@ -43,8 +43,9 @@ function BoardRow({ board, selected, onSelect }: { board: BoardState; selected: 
   const row = <SelectableRow layout="list" selected={selected} onClick={onSelect} title={title}>
     {board.incoming && <AgentMark agent={board.author ?? "task"} size={16} labelled={false} />}
     <span className="cv-row__text"><strong>{title}</strong>
-      {board.incoming
+      {isIncomingChange(board)
         ? <span className="cv-cap"><strong className="cv-strong">Incoming</strong> · {originWords(board)}</span>
+        : board.incoming ? <span className="cv-cap">{originWords(board)}</span>
         : <code className="cv-mono cv-muted">{board.file}</code>}
     </span>
     {problem ? <Pill tone={problem.tone}>{problem.short}</Pill> : <Pill tone={status.tone}>{status.label}</Pill>}
@@ -54,7 +55,9 @@ function BoardRow({ board, selected, onSelect }: { board: BoardState; selected: 
 }
 
 /** A branch of the run that failed and wrote no board: a row that says so, with no board to select. */
-export interface FailedRow { branch: string; agent?: string }
+export interface FailedRow { branch: string; agent?: string;
+  /** A variant the person did not choose: a neutral row named by its board (board CanvasNewDesign frame 04), never a failure. */
+  notChosen?: { title: string } }
 
 function BoardList({ boards, sections, selected, onSelect, failed = [] }: { boards: BoardState[]; sections: Map<string, string>; selected: string | null; onSelect: (key: string) => void; failed?: FailedRow[] }) {
   // Sections in index order, unsectioned boards last; each base board is followed by its incoming boards.
@@ -67,7 +70,9 @@ function BoardList({ boards, sections, selected, onSelect, failed = [] }: { boar
     group.boards.push(b, ...incomingFor(b));
   }
   if (orphans.length) groups.push({ id: "", boards: orphans });
-  const failedRows = failed.map(f => <div key={`failed-${f.branch}`} className="cv-row-indent" data-failed-row={f.branch}><div className="cv-failed-row">
+  const failedRows = failed.map(f => f.notChosen ? <div key={`none-${f.branch}`} className="cv-row-indent" data-not-chosen-row={f.branch}><div className="cv-failed-row cv-failed-row--none">
+    <span className="cv-row__text"><strong>{f.notChosen.title}</strong><span className="cv-cap">{f.agent ? `${f.agent} · ` : ""}not chosen, not used</span></span><Pill tone="neutral">Not chosen</Pill></div></div>
+    : <div key={`failed-${f.branch}`} className="cv-row-indent" data-failed-row={f.branch}><div className="cv-failed-row">
     <span className="cv-row__text"><strong>Branch {f.branch}</strong><span className="cv-cap">{f.agent ? `${f.agent} · ` : ""}branch {f.branch} failed, no board</span></span><Pill tone="bad">Failed</Pill></div></div>);
   // A plain list of toggle buttons (one per board), grouped by section: Tab moves between them.
   return <div role="group" aria-label="Boards" className="cv-list">
@@ -90,6 +95,8 @@ export function lastChangeWords(r: Pick<RevisionRow, "author" | "at">, now = now
 /** What the Findings and status controls need about the selected board. */
 export interface StatusProps {
   human: boolean; message: string | null; onOverride: () => void;
+  /** A Claude Design export opened read-only: no status can be written. */
+  readOnly?: boolean;
 }
 
 function SelectedBoard({ board, revisions, findings, onStatus, onShowRevisions, busy, status: st }: {
@@ -102,9 +109,11 @@ function SelectedBoard({ board, revisions, findings, onStatus, onShowRevisions, 
       {board.status_note && <span className="cv-cap" data-status-note="">Shown as {STATUS_WORDS[board.status]?.label ?? board.status}: {board.status_note}.</span>}
       <code className="cv-mono cv-muted">{board.file}{board.viewport ? ` · ${board.viewport}` : ""}{revisionCount !== null ? ` · ${revisionCount} ${revisionCount === 1 ? "revision" : "revisions"}` : ""}</code>
       {latest && <span className="cv-cap">{lastChangeWords(latest)}</span>}
-      {board.incoming && <span className="cv-cap">Incoming from {originWords(board)}. It reaches the base view when {board.view.startsWith("task:") ? "its task's" : "that checkout's"} changes are merged.</span>}
+      {isIncomingChange(board) && <span className="cv-cap">Incoming from {originWords(board)}. It reaches the base view when {board.view.startsWith("task:") ? "its task's" : "that checkout's"} changes are merged.</span>}
+      {board.incoming && !isIncomingChange(board) && <span className="cv-cap">{originWords(board).replace(/^from/, "From")}{board.status === "approved" ? ". Build it from the Build tab." : "."}</span>}
     </div>
-    {!board.incoming && <BoardStatusBlock board={board} title={false} blocking={countsOf(findings).open} unverified={isUnverified(findings)} human={st.human} busy={busy}
+    {!board.incoming && st.readOnly && <span className="cv-cap" data-read-only="">Read-only: import a copy to change its status.</span>}
+    {!board.incoming && !st.readOnly && <BoardStatusBlock board={board} title={false} blocking={countsOf(findings).open} unverified={isUnverified(findings)} human={st.human} busy={busy}
       message={st.message} onStatus={onStatus} onOverride={st.onOverride} />}
     <div><Button size="sm" onClick={onShowRevisions}>Show revisions</Button></div>
   </section>;
@@ -118,7 +127,9 @@ export function restoredFrom(r: NumberedRevision, all: NumberedRevision[]): numb
   return earlier.length ? Math.max(...earlier) : null;
 }
 
-function Revisions({ board, revisions, error, onCompare, onRestore, busy, compareRef }: {
+function Revisions({ board, revisions, error, onCompare, onRestore, busy, compareRef, readOnly = false }: {
+  /** A read-only export: its revisions can be compared, never restored. */
+  readOnly?: boolean;
   board: BoardState; revisions: NumberedRevision[] | null; error: string | null; compareRef?: Ref<HTMLButtonElement>;
   onCompare: (older: NumberedRevision, newer: NumberedRevision) => void; onRestore: (revision: NumberedRevision) => void; busy: boolean;
 }) {
@@ -144,7 +155,7 @@ function Revisions({ board, revisions, error, onCompare, onRestore, busy, compar
             <span className="cv-cap">{restoredFrom(r, list) !== null ? `Restored from revision ${restoredFrom(r, list)}` : revisionAuthor(r.author)} · {ago(r.at / 1000, nowSeconds())}</span>
           </span>
         </label>
-        {r !== current && !board.incoming && <Button size="sm" variant="quiet" disabled={busy} aria-label={`Restore revision ${r.n}`} onClick={() => onRestore(r)}>Restore</Button>}
+        {r !== current && !board.incoming && !readOnly && <Button size="sm" variant="quiet" disabled={busy} aria-label={`Restore revision ${r.n}`} onClick={() => onRestore(r)}>Restore</Button>}
       </div>)}
     </fieldset>}
     <div className="cv-revisions__actions">
@@ -153,6 +164,19 @@ function Revisions({ board, revisions, error, onCompare, onRestore, busy, compar
     </div>
     <span className="cv-cap">Restoring writes the old content as a new revision; nothing is lost.</span>
   </div>;
+}
+
+/**
+ * The panel's tabs. The strip's order is the board's: Boards, Findings, System, Build, Revisions, Comments. When the panel is narrower than the
+ * tabs, the selected tab stays, then Boards, Findings, Build, Comments, System, then Revisions (`keep`): a finished design run's boards are built
+ * from the Build tab, so it is never the one in "+N" (board CanvasNewDesign frame 05).
+ */
+export function canvasPanelTabs(p: { boards: number; design: boolean; build: boolean; comments: number | null; findings: number }) {
+  return [{ id: "boards", label: "Boards", keep: 0, badge: p.boards, badgeLabel: ["board", "boards"] as const },
+    ...(p.design ? [{ id: "findings", label: "Findings", keep: 1, badge: p.findings, badgeLabel: ["finding", "findings"] as const }, { id: "system", label: "System", keep: 4 }] : []),
+    ...(p.design && p.build ? [{ id: "build", label: "Build", keep: 2 }] : []),
+    { id: "revisions", label: "Revisions", keep: 5 },
+    ...(p.comments !== null ? [{ id: "comments", label: "Comments", keep: 3, badge: p.comments, badgeLabel: ["open comment", "open comments"] as const }] : [])];
 }
 
 export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onTab, revisions, revisionsError, onStatus, onCompare, onRestore, busy, compareRef, comments, design, failed, findings, findingsError, status, onHighlight, onRegenerate, say, system, checksNote, build }: {
@@ -184,13 +208,7 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
   system: { projectId: string; rev: number; read: () => Promise<SystemView | null>; create: () => Promise<void>; previewBase: string; origin: string };
 }) {
   const key = selected ? boardKeyOf(selected) : null;
-  // The strip's order is the board's: Boards, Findings, System, Build, Revisions, Comments. When the panel is narrower than the tabs, the
-  // selected tab stays, then Boards, Findings, System and Revisions, then Build, then Comments (`keep`): at 320 px with Build open, Revisions waits in "+N".
-  const tabs = [{ id: "boards", label: "Boards", keep: 0, badge: boards.length, badgeLabel: ["board", "boards"] as const },
-    ...(design ? [{ id: "findings", label: "Findings", keep: 1, badge: groupFindings(findings).length, badgeLabel: ["finding", "findings"] as const }, { id: "system", label: "System", keep: 2 }] : []),
-    ...(design && build ? [{ id: "build", label: "Build", keep: 4 }] : []),
-    { id: "revisions", label: "Revisions", keep: 3 },
-    ...(comments.enabled ? [{ id: "comments", label: "Comments", keep: 5, badge: comments.threads.filter(t => t.state !== "resolved").length, badgeLabel: ["open comment", "open comments"] as const }] : [])];
+  const tabs = canvasPanelTabs({ boards: boards.length, design, build: !!build, comments: comments.enabled ? comments.threads.filter(t => t.state !== "resolved").length : null, findings: groupFindings(findings).length });
   const panel = (id: CanvasPanelTab, body: ComponentChildren) => <div id={`cv-panel-${id}-panel`} role="tabpanel" aria-labelledby={`cv-panel-${id}-tab`} className="cv-panel__body">{body}</div>;
   return <div className="cv-panel">
     <PanelTabs id="cv-panel" label="Canvas panel" compact value={tab} onChange={t => onTab(t as CanvasPanelTab)} tabs={tabs} maxVisible={design && build ? 5 : 4} />
@@ -210,7 +228,7 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
           onStatus={onStatus} onOverride={status.onOverride} onHighlight={onHighlight} say={say} />
         : <p className="cv-cap cv-pad">Select a board to see its handoff and what was built.</p>)
       : tab === "comments" ? panel("comments", <ThreadPanel comments={comments} boards={boards} selected={selected} revisions={revisions} onCompare={onCompare} />)
-      : panel("revisions", selected ? <Revisions board={selected} revisions={revisions} error={revisionsError} onCompare={onCompare} onRestore={onRestore} busy={busy} compareRef={compareRef} />
+      : panel("revisions", selected ? <Revisions board={selected} revisions={revisions} error={revisionsError} onCompare={onCompare} onRestore={onRestore} busy={busy} compareRef={compareRef} readOnly={!!status.readOnly} />
         : <p className="cv-cap">Select a board to see its revisions.</p>)}
   </div>;
 }

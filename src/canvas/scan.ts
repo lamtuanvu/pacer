@@ -10,16 +10,17 @@ import { CoreError } from "../core/errors";
 import { publish as publishOutbox } from "../link/publish";
 import type { Ctx } from "../types";
 import { readBoardFile, readIndexFile, resolveInProject, writeIndexFile } from "./files";
+import { assertNotExport } from "./export-info";
 import { readHandoff, type HandoffSummary } from "./handoff-state";
 import { attemptSummaries } from "./shots";
 import { readGate, verifySummaries, type Gate, type VerifySummary } from "./findings";
 import { keyer } from "./report-key";
 import { parseIndex, type BoardEntry, type CanvasIndex } from "./schema";
 import {
-  bumpProject, canvasDatabase, getProject, listApprovals, listViews, recordRevision, saveViewIndex, setIndexHash, upsertView,
+  bumpProject, canvasDatabase, getProject, listApprovals, listRevisions, listRunApprovals, listViews, recordRevision, saveViewIndex, setIndexHash, upsertView,
   viewIndex, type ProjectRow, type ViewRow,
 } from "./store";
-import { BASE_VIEW, checkoutBranch, discoverViews, isDirectory, settleBaseRoot, viewAuthors } from "./views";
+import { BASE_VIEW, buildStepView, checkoutBranch, discoverViews, isDirectory, runCopy, runOfView, settleBaseRoot, viewAuthors } from "./views";
 
 export interface BoardState extends BoardEntry {
   view: string;
@@ -59,7 +60,11 @@ export const APPROVAL_NOTES = {
  */
 function shownStatus(entry: BoardEntry, view: string, hash: string | null, approvals: Map<string, string>, gate: Gate): Pick<BoardState, "status" | "status_note"> | Record<string, never> {
   let shown: Pick<BoardState, "status" | "status_note"> | Record<string, never> = {};
-  if (entry.status === "approved" && !(view === BASE_VIEW && hash !== null && approvals.get(entry.id) === hash)) {
+  // A design run's own copy holds what the person approved at its review: the service's record of that approval (canvas_run_approvals, passed
+  // in as `approvals` for that view) is the board's status there,
+  // whatever the run's canvas.json says (the agents wrote it, and nobody writes into the run's worktree).
+  if (runOfView(view) !== null && hash !== null && approvals.get(entry.id) === hash) shown = { status: "approved" };
+  else if (entry.status === "approved" && !(view === BASE_VIEW && hash !== null && approvals.get(entry.id) === hash)) {
     const note = view.startsWith("task:") ? APPROVAL_NOTES.task
       : view === BASE_VIEW && approvals.has(entry.id) ? APPROVAL_NOTES.lapsed : APPROVAL_NOTES.file;
     shown = { status: "ready", status_note: note };
@@ -74,7 +79,17 @@ function shownStatus(entry: BoardEntry, view: string, hash: string | null, appro
 /** A section of the index, in index order: boards name it in `section`. */
 export interface SectionState { id: string; title: string }
 /** `sections` come from the last good index; `branch` is the base checkout's branch, null when detached or not in git. */
-export interface ProjectState { project: ProjectRow; views: ViewRow[]; boards: BoardState[]; sections: SectionState[]; branch: string | null }
+export interface ProjectState { project: ProjectRow; views: ViewRow[]; boards: BoardState[]; sections: SectionState[]; branch: string | null;
+  /** Views the canvas never shows (a build run's steps): the service reads them (a build's verify renders its board there); `shownState` drops them. */
+  hiddenViews?: string[] }
+
+/** The state as the canvas gets it: without the views it never shows, or their boards. */
+export function shownState(state: ProjectState): ProjectState {
+  const { hiddenViews, ...rest } = state;
+  if (!hiddenViews?.length) return rest;
+  const hidden = new Set(hiddenViews);
+  return { ...rest, views: rest.views.filter(v => !hidden.has(v.view)), boards: rest.boards.filter(b => !hidden.has(b.view)) };
+}
 
 export interface ScanResult {
   state: ProjectState;
@@ -277,9 +292,21 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
   // entries, or base's when it never had any.
   const boards = [...baseBoards];
   const authors = viewAuthors(ctx, views);
-  for (const view of views) {
+  // The step worktrees of one run, and the run's own, all start from its run branch: each board of the run is shown once, from its newest
+  // copy (runCopy), so the person sees one board and comments on it reach the agent at work. Views of no run come first, in their order.
+  const copies = new Map(views.map(v => [v.view, v.view === BASE_VIEW ? null : runCopy(ctx, v)] as const));
+  const ordered = [...views.filter(v => !copies.get(v.view)),
+    ...views.filter(v => copies.get(v.view)).sort((a, b) => copies.get(b.view)!.rank - copies.get(a.view)!.rank)];
+  const shownOfRun = new Set<string>();
+  // A build step's worktree is not shown on the canvas (shownState): its boards are the design the build started from, never new work. The
+  // service still reads them: the build's verify renders the board in that view.
+  const hidden = new Set(views.filter(v => buildStepView(ctx, v)).map(v => v.view));
+  for (const view of ordered) {
     if (view.view === BASE_VIEW || view.state !== "ok") continue;
-    const author = authors.get(view.view) ?? (view.taskId ? "task" : "checkout");
+    const isRun = runOfView(view.view) !== null, copy = copies.get(view.view);
+    // A run's copy is approved by the person's review of that run, kept apart from the base view's approvals.
+    const seen = isRun ? listRunApprovals(ctx, projectId, view.view) : approvals;
+    const author = authors.get(view.view) ?? (view.taskId ? "task" : isRun ? "run" : "checkout");
     const index = readIndex(view.root);
     let entries: BoardEntry[];
     if (index.result.ok) {
@@ -294,12 +321,19 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
       const r = readBoard(view.root, entry.file);
       if ("problem" in r && r.problem === "missing_file") continue;
       const same = baseBoards.find(b => b.id === entry.id && b.file === entry.file);
+      if (copy) {
+        const key = `${copy.runId}\0${entry.id}`;
+        if (shownOfRun.has(key)) continue;
+        shownOfRun.add(key);
+      }
       if ("hash" in r ? same?.hash === r.hash : same?.problem === "too_large") continue;
       if ("hash" in r) {
         record(view.view, entry.file, r, view.taskId ? author : "file");
-        boards.push({ ...entry, view: view.view, hash: r.hash, incoming: true, author, ...shownStatus(entry, view.view, r.hash, approvals, gate), ...verifyOf(view.view, entry.id, r.hash) });
+        // A board on a run's own copy is the work of the agent that drew this content in its task's view, as the revision log says.
+        const by = isRun ? listRevisions(ctx, projectId, entry.file).filter(x => x.view.startsWith("task:") && x.hash === r.hash).at(-1)?.author ?? author : author;
+        boards.push({ ...entry, view: view.view, hash: r.hash, incoming: true, author: by, ...shownStatus(entry, view.view, r.hash, seen, gate), ...verifyOf(view.view, entry.id, r.hash) });
       } else {
-        boards.push({ ...entry, view: view.view, hash: null, problem: r.problem, incoming: true, author, ...shownStatus(entry, view.view, null, approvals, gate) });
+        boards.push({ ...entry, view: view.view, hash: null, problem: r.problem, incoming: true, author, ...shownStatus(entry, view.view, null, seen, gate) });
       }
     }
   }
@@ -308,8 +342,9 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
   syncViews(ctx, projectId, views);
 
   const branch = base.state === "ok" ? checkoutBranch(base.root) : null;
-  const state: ProjectState = { project, views, boards, sections: indexSections, branch };
-  const boardKeys = new Map(boards.map(b => [boardKey(b), JSON.stringify(b)]));
+  const state: ProjectState = { project, views, boards, sections: indexSections, branch, ...(hidden.size ? { hiddenViews: [...hidden] } : {}) };
+  // Changes are what the canvas sees: a view that becomes hidden (a build step's, once its build is recorded) removes its boards from it.
+  const boardKeys = new Map(shownState(state).boards.map(b => [boardKey(b), JSON.stringify(b)]));
   const projectKey = JSON.stringify([project.name, project.root, project.rev, project.indexError, project.sendMode, indexBoards, indexSections, branch, views]);
   const changedBoards = [...boardKeys].filter(([k, v]) => diffBase?.boardKeys.get(k) !== v).map(([k]) => k);
   // Removed boards: against the last scan, plus removals an undelivered scan reported.
@@ -325,7 +360,9 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
 /** Entity events for one scan: the project when project-level state changed, and
  *  each added, changed or removed board (id `<project>/<view>/<board>`). */
 export function scanEvents(result: ScanResult): CanvasEvent[] {
-  const { state, changed } = result;
+  const { changed } = result;
+  // Events carry what the canvas shows: a build step's view and its boards stay out.
+  const state = shownState(result.state);
   const { project } = state;
   const events: CanvasEvent[] = [];
   if (changed.index) {
@@ -408,13 +445,16 @@ export function projectState(ctx: Ctx, projectId: string): ProjectState {
 /**
  * Writes `canvas.json` for an operation: checks `expectRev` and moves `rev` once,
  * records the new index hash with it, then writes the file, so the next scan sees
- * pacer's own write and does not move `rev` again. Throws `conflict` on a stale rev.
+ * pacer's own write and does not move `rev` again. Throws `conflict` on a stale rev, and
+ * `not_allowed` when the folder is a read-only Claude Design export.
  * `root`: the project folder's real path as the caller already checked it; defaults to
  * the stored root.
  */
 export function writeProjectIndex(ctx: Ctx, projectId: string, expectRev: number | undefined, index: CanvasIndex, root?: string, opts: { base?: boolean } = {}): ProjectRow {
   const project = getProject(ctx, projectId);
   if (!project) throw new CoreError("not_found", `unknown canvas project ${projectId}`);
+  // A Claude Design export is opened read-only: its canvas.json is never replaced.
+  assertNotExport(root ?? project.root);
   if (opts.base === false) {
     // Another view's canvas.json (an executor's own worktree): the project's index hash is base's.
     const bumped = bumpProject(ctx, projectId, expectRev);

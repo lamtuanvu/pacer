@@ -48,9 +48,9 @@ const validationCases = [
     ...["task_send", "task_answer", "task_request_review", "task_review", "task_stop", "work_answer", "work_retry", "pacer_question"].map(name => [name, "expect_rev", 1, 9007199254740991, true] as const),
     ["pacer_question", "attempt", 1, 9007199254740991, true] as const,
     ["work_events", "after", 0, 9007199254740991, true],
-    ...["canvas_board_set", "canvas_comment_reply", "canvas_comment_addressed"].map(name => [name, "expect_rev", 0, 9007199254740991, true] as const),
-    ["canvas_board_set", "x", -10000000, 10000000, false], ["canvas_board_set", "y", -10000000, 10000000, false],
-    ["canvas_board_set", "w", 1, 10000000, false], ["canvas_board_set", "h", 1, 10000000, false],
+    ...["canvas_board_set", "canvas_board_add", "canvas_comment_reply", "canvas_comment_addressed"].map(name => [name, "expect_rev", 0, 9007199254740991, true] as const),
+    ...["canvas_board_set", "canvas_board_add"].flatMap(name => [[name, "x", -10000000, 10000000, false], [name, "y", -10000000, 10000000, false],
+      [name, "w", 1, 10000000, false], [name, "h", 1, 10000000, false]] as const),
     ["canvas_board_screenshot", "width", 1, 4096, true], ["canvas_board_screenshot", "height", 1, 8192, true],
     ["canvas_comments_list", "limit", 1, 500, true], ["canvas_comments_wait", "timeout_s", 1, 3000, true],
   ] as const).flatMap(([name, field, min, max, integer]) => [
@@ -150,6 +150,7 @@ function validationArgs(name: string): Record<string, unknown> {
     case "msg_send": return { to: "human", body: "ok" };
     case "msg_read": return { ids: ["id"] };
     case "canvas_board_set": return { id: "cnv_aaaaaaaaaa", board: "a", expect_rev: 0 };
+    case "canvas_board_add": return { id: "cnv_aaaaaaaaaa", board: "a", file: "a.html", title: "A", expect_rev: 0 };
     case "canvas_board_screenshot": return { id: "cnv_aaaaaaaaaa", board: "a", width: 1, height: 1 };
     case "canvas_comment_reply": return { thread: "cth_aaaaaaaaaa", text: "ok" };
     case "canvas_comment_addressed": return { thread: "cth_aaaaaaaaaa", revision: "a".repeat(64) };
@@ -209,7 +210,7 @@ async function rawValidation(env: Record<string, string>, cases: readonly (typeo
           work_retry: ["Operation is outside the delegated subtree"], work_events: ["Operation is outside the delegated subtree"],
           msg_send: ["Message body is empty"],
           canvas_board_screenshot: ["unknown canvas project cnv_aaaaaaaaaa"],
-          canvas_board_set: ["unknown canvas project cnv_aaaaaaaaaa"], canvas_comments_list: ["unknown canvas project cnv_aaaaaaaaaa"],
+          canvas_board_set: ["unknown canvas project cnv_aaaaaaaaaa"], canvas_board_add: ["unknown canvas project cnv_aaaaaaaaaa"], canvas_comments_list: ["unknown canvas project cnv_aaaaaaaaaa"],
           canvas_comments_wait: ["unknown canvas project cnv_aaaaaaaaaa"], canvas_comment_reply: ["unknown comment thread cth_aaaaaaaaaa"],
           canvas_comment_addressed: ["unknown comment thread cth_aaaaaaaaaa"],
         } : {
@@ -223,7 +224,7 @@ async function rawValidation(env: Record<string, string>, cases: readonly (typeo
           msg_send: ["Message body is empty"], report_limit: ['unknown provider "missing"'],
           dispatch_preview: ["repo must be an absolute path or a registered repo key"],
           canvas_board_screenshot: ["This operation requires a running service"],
-          canvas_board_set: ["unknown canvas project cnv_aaaaaaaaaa"], canvas_comments_list: ["unknown canvas project cnv_aaaaaaaaaa"],
+          canvas_board_set: ["unknown canvas project cnv_aaaaaaaaaa"], canvas_board_add: ["unknown canvas project cnv_aaaaaaaaaa"], canvas_comments_list: ["unknown canvas project cnv_aaaaaaaaaa"],
           canvas_comments_wait: ["unknown canvas project cnv_aaaaaaaaaa"], canvas_comment_reply: ["unknown comment thread cth_aaaaaaaaaa"],
           canvas_comment_addressed: ["unknown comment thread cth_aaaaaaaaaa"],
         };

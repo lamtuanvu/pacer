@@ -189,15 +189,28 @@ fn write_json(file: &Path, value: &Value) -> Result<(), CoreError> {
     write_private(file, quoted::stringify(value).as_bytes()).map_err(internal)
 }
 
+/// `requireRepoDirectory`: the path is an existing directory (links followed), answered within two seconds.
+fn require_repo_directory(path: &str) -> Result<(), CoreError> {
+    let owned = path.to_owned();
+    match bounded(move || std::fs::metadata(owned)) {
+        Some(Ok(metadata)) if metadata.is_dir() => Ok(()),
+        Some(Ok(_)) => Err(invalid(format!("repo is not a directory: {path}"))),
+        Some(Err(error)) if absent(&error) => Err(invalid(format!("repo does not exist: {path}"))),
+        _ => Err(not_responding(path)),
+    }
+}
+
 /// `addRepo`: an absolute path inside a git work tree, registered under the `repos` lock.
 pub fn add_repo(ctx: &Ctx, path: &str) -> Result<Value, CoreError> {
     if !path.starts_with('/') {
         return Err(invalid("path must be absolute"));
     }
+    require_repo_directory(path)?;
     let (code, _) =
         git_read(path, &["rev-parse", "--show-toplevel"]).ok_or_else(|| not_responding(path))?;
     if code != 0 {
-        return Err(invalid("path is not a git repository"));
+        return Err(invalid(format!("path is not a git repository: {path}"))
+            .hint("Choose the repository's folder, or run git init there first."));
     }
     with_lock(ctx, "repos", LockOptions::default(), || {
         register_repo(ctx, path, false)

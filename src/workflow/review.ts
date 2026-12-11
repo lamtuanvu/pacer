@@ -39,6 +39,23 @@ export function personReviewsRow(def: WorkflowDef, row: Pick<StepRow, "stepId" |
   return false;
 }
 
+/**
+ * Whether rejecting this branch just leaves it out: a person-reviewed fan-out that joins as `settled` (the engine's settlesOnReject), with another
+ * branch of the attempt still open or accepted. A branch the person already rejected is not one, also before the engine has settled its step.
+ */
+export function rejectLeavesVariantOut(ctx: Ctx, row: StepRow): boolean {
+  const def = definitionOf(ctx, row.runId);
+  const step = def?.steps[row.stepId];
+  if (!def || step?.type !== "fanout" || row.branch === undefined || step.join !== "settled" || step.each.review !== "person") return false;
+  // Rejected: the person's verdict is not accepted and nothing carries the work on (a send-back continues the task or retries it).
+  const rejected = (r: StepRow) => {
+    const task = r.taskId ? readTask(ctx, r.taskId) : null;
+    return !!task && task.review?.accepted === false && !task.retriedBy && TERMINAL_STATES.includes(task.state);
+  };
+  return stepsOfRun(ctx, row.runId).some(r => r.stepId === row.stepId && r.attempt === row.attempt && r.branch !== undefined && r.branch !== row.branch
+    && r.status !== "failed" && !rejected(r));
+}
+
 /** The step row of a task whose work only the person reviews, or null. Read-only: never creates the workflow schema. */
 export function personReviewedStep(ctx: Ctx, taskId: string): StepRow | null {
   if (!workflowSchemaPresent(ctx)) return null;
@@ -140,9 +157,7 @@ export function resumedForFollowUp(ctx: Ctx, row: StepRow): boolean {
   return !!task && !TERMINAL_STATES.includes(task.state);
 }
 
-/** Error prefix of a step the review gate failed: a verdict, or its task ending
- *  badly while it waited for one. */
-export const REVIEW_REJECTED = "review rejected";
+export { REVIEW_REJECTED } from "./fanout";
 
 /** A fan-out branch the review gate failed. It holds its join until the branch is
  *  retried or skipped, instead of failing the fan-out outright. */

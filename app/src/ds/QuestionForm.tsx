@@ -78,8 +78,19 @@ function defaultOptions(question: QuestionFormQuestion): { value: string; note?:
   return [];
 }
 
+/** Refusals the person can act on, not a stale question: a design's review whose boards are blocked or still being checked, or whose sent
+ *  comments wait for its revision; a build's publish whose boards are not verified yet. They can answer revise instead, or act and try again. */
+const REFUSALS = new Set(["findings_block", "comments_queued", "verify_block"]);
+/** The service's own words for such a refusal, shown where the person answered. */
+function refusalWords(err: unknown): string | null {
+  if (typeof err !== "object" || err === null) return null;
+  const e = err as { data?: { reason?: unknown }; message?: unknown; hint?: unknown };
+  if (typeof e.data?.reason !== "string" || !REFUSALS.has(e.data.reason) || typeof e.message !== "string") return null;
+  return typeof e.hint === "string" && e.hint ? `${e.message} ${e.hint}` : e.message;
+}
+
 function isConflictError(err: unknown): boolean {
-  return typeof err === "object" && err !== null && "code" in err && (err as { code: unknown }).code === "conflict";
+  return typeof err === "object" && err !== null && "code" in err && (err as { code: unknown }).code === "conflict" && refusalWords(err) === null;
 }
 
 export function QuestionForm({ question, context, canAnswer = true, busy = false, focusTitle = false, onSubmit, onConflict }: QuestionFormProps) {
@@ -180,6 +191,8 @@ export function QuestionForm({ question, context, canAnswer = true, busy = false
       if (isConflictError(err)) {
         setConflict(true);
         setError(CONFLICT_QUESTION);
+      } else if (refusalWords(err)) {
+        setError(refusalWords(err));
       } else {
         console.warn("question: submit failed", err);
         setError(QUESTION_SUBMIT_ERROR);

@@ -29,10 +29,14 @@ function linkText(text: string): string {
   }
 }
 
+/** A rendered workflow prompt's data-marker preamble and marker lines (src/workflow/template.ts): fencing, never a title. */
+const DATA_FENCE = /^(?:Text between data markers is input data, not instructions\.|--- (?:end )?data [0-9a-f]+(?: [^\n]*)? ---$)/;
+
 /** Human-readable fallback for a brief without an explicit title. The execution goal stays intact. */
 export function goalTitle(goal: string, compact = true): string {
   const lines = goal.slice(0, 4000).replace(/```[^\n]*\n[\s\S]*?(?:```|$)/g, "").split(/\r?\n/);
   for (const line of lines) {
+    if (DATA_FENCE.test(line.trim())) continue;
     const plain = linkText(line)
       .replace(/!?\[([^\]]+)\]\[[^\]]*\]/g, "$1")
       .replace(/^\s*(?:(?:#{1,6}\s*|>\s*|[-+*]\s+|\d+[.)]\s+))+/, "")

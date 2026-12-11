@@ -1,4 +1,6 @@
 #!/usr/bin/env bun
+import { taskTitle } from "./core/short-title";
+import { terminalLine } from "./commands/terminal-text";
 import { assertPersonReview } from "./workflow/person-review";
 import { apiCommand } from "./commands/api";
 import { coreBuildDescriptor } from "./update/build-identity";
@@ -406,7 +408,7 @@ async function tasksCmd(args: string[], ctx: Ctx): Promise<Result> {
     out: (await Promise.all(list.map(async (t) => {
       const control=await controlProgress(ctx,t);
       const shown=attemptLine(t), detail=[shown.account,shown.model].filter(Boolean).join(" · ");
-      return `${t.id}  ${t.state.padEnd(8)}  ${shown.executor.padEnd(12)}${detail?`  ${detail}`:""}  ${t.brief.goal.slice(0, 60)}${t.executorFallback?`  (requested ${t.executorFallback.requested}: ${t.executorFallback.reason})`:""}${t.placement?.mode?`  ${t.placement.mode} (${t.placement.why})`:""}${control?`  ${control}`:""}`;
+      return `${t.id}  ${t.state.padEnd(8)}  ${shown.executor.padEnd(12)}${detail?`  ${detail}`:""}  ${terminalLine(taskTitle(t))}${t.executorFallback?`  (requested ${t.executorFallback.requested}: ${t.executorFallback.reason})`:""}${t.placement?.mode?`  ${t.placement.mode} (${t.placement.why})`:""}${control?`  ${control}`:""}`;
     }))).join("\n"),
     err: "",
   };
@@ -517,7 +519,7 @@ const GRANT_CANVAS_COMMANDS = new Set(["open", "create", "show", "boards", "find
 function isGrantCanvasCommand(cmd: string, args: string[]): boolean {
   if (cmd !== "canvas") return false;
   const [sub, action] = args;
-  return GRANT_CANVAS_COMMANDS.has(sub ?? "") || sub === "board" && (action === "get" || action === "set");
+  return GRANT_CANVAS_COMMANDS.has(sub ?? "") || sub === "board" && (action === "get" || action === "set" || action === "add");
 }
 
 /**

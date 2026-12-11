@@ -214,8 +214,9 @@ export async function listReposWithBranches(ctx: Ctx): Promise<(RepoRef & {branc
 
 export async function addRepo(ctx: Ctx, path: string): Promise<RepoRef> {
  if(!isAbsolute(path))throw new CoreError("invalid_input","path must be absolute");
+ await requireRepoDirectory(path);
  const result=await repoGit(ctx,path,["rev-parse","--show-toplevel"]);
- if(result.code!==0)throw new CoreError("invalid_input","path is not a git repository");
+ if(result.code!==0)throw new CoreError("invalid_input",`path is not a git repository: ${path}`,"Choose the repository's folder, or run git init there first.");
  return withLock(ctx,"repos",async()=>resolveRepo(ctx,path));
 }
 

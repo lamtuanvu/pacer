@@ -31,6 +31,8 @@ export interface AttentionItem {
  *  cannot reach the run branch. */
 export interface AttentionGate {
   kind: "step_review" | "step_conflict" | "branch_conflict" | "adoption";
+  /** `person` when only the person may give the verdict (the step says `review: person`); absent when the planner may give it too. */
+  reviewer?: "person";
   /** The conflict record task, when there is one. */
   recordId?: string;
   /** Commands that resolve a conflict by hand, in order. */

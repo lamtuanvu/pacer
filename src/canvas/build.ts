@@ -3,20 +3,27 @@
  *   1. the workflow is checked first (an unknown one is refused with the installed list, before anything is written);
  *   2. each board must be shown as approved by the service's own records (scan.ts `shownStatus`), never by what canvas.json says;
  *   3. the kind's own `handoffTool` is called through the same host path as a person's tool call, so it gets the same grants;
- *   4. the run's brief names the handoff files (repository-relative) and the check command the tool returned.
+ *   4. the run's brief names the handoff files (repository-relative) and the check command the tool returned;
+ *   5. the project folder as it is on disk (committed or not) is carried onto the run's branch, so the person never needs git. Boards a design run
+ *      left approved on its own copy (its worktree, the run's view) are built from that copy: its folder is carried instead, and the
+ *      person's checkout is never read or touched.
  */
-import { posix, relative, sep } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, posix, relative, sep } from "node:path";
 import { CoreError } from "../core/errors";
 import { callPluginTool } from "../plugins/tool-call";
-import { listDefinitions, liveRuns, type RunRow } from "../workflow/store";
-import { resolveRunBase } from "../workflow/branch";
+import { getRun, listDefinitions, liveRuns, type RunRow } from "../workflow/store";
+import { gitQuietEnv, resolveRunBase } from "../workflow/branch";
 import type { Ctx } from "../types";
 import { projectKind } from "./check";
 import { listKinds } from "./kinds";
-import { projectState } from "./scan";
+import { projectState, type ProjectState } from "./scan";
+import { rememberedKinds } from "./findings";
+import { buildsOfRun, canvasDatabase, runsOfProject } from "./store";
 import type { ProjectRow } from "./store";
 import { PLUGIN_ID } from "../plugins/tools-protocol";
-import { BASE_VIEW, gitToplevel } from "./views";
+import { BASE_VIEW, gitToplevel, runOfView, runView } from "./views";
 
 const projectIdRe = /^cnv_[a-z2-7]{10}$/, BOARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/, TOOL_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 
@@ -33,8 +40,13 @@ export interface BuildPlan {
   handoff: string[];
   /** The handoff's files by repository-relative path: the run's seed, never written into the person's checkout. */
   files: { path: string; text: string }[];
-  /** The commit the run branch starts from, checked to hold the design as the person committed it. */
+  /** The commit the run branch starts from. */
   base: { ref: string; sha: string };
+  /** The project folder as the person has it on disk, which replaces that folder on the run's branch. */
+  design: DesignTree;
+  sourceView: string;
+  /** Each board's content the handoff was made for. */
+  hashes: Record<string, string>;
   boards: string[];
 }
 
@@ -90,34 +102,62 @@ function parseHandoff(text: string, asked: readonly string[]): HandoffOut {
 }
 const SAFE_PATH = /^[A-Za-z0-9_][A-Za-z0-9_. @+-]*(\/[A-Za-z0-9_.@+-][A-Za-z0-9_. @+-]*)*$/;
 
+/**
+ * Where the approved boards are: the base view (the person's checkout), else the copy of a design run whose review the person approved (its
+ * view, `checkout:run-<id>`), newest run first. All boards of one build come from one place. Approval is the service's record of the person's
+ * act on the content the board has now, never canvas.json's word.
+ */
+function buildSource(ctx: Ctx, state: ProjectState, boards: readonly string[], project: ProjectRow): { view: string; root: string } {
+  const approvedIn = (view: string) => boards.every(id => state.boards.some(b => b.id === id && b.view === view && b.status === "approved"));
+  if (approvedIn(BASE_VIEW)) return { view: BASE_VIEW, root: project.root };
+  // The project's design runs newest first, and only those that ended done: the person approved their design at the review.
+  const done = runsOfProject(ctx, project.id).filter(id => getRun(ctx, id)?.status === "done").map(runView);
+  const run = done.map(view => state.views.find(v => v.view === view && v.state === "ok")).find(v => v && approvedIn(v.view));
+  if (run) return { view: run.view, root: run.root };
+  // Say why, of the base's copy when it has the board, else of a run's.
+  const runViews = new Set(state.views.filter(v => runOfView(v.view) !== null).map(v => v.view));
+  for (const id of boards) {
+    const board = state.boards.find(b => b.id === id && b.view === BASE_VIEW) ?? state.boards.find(b => b.id === id && runViews.has(b.view));
+    if (!board) throw new CoreError("not_found", `unknown board ${id}`);
+    if (board.status !== "approved") throw new CoreError("conflict", `board ${id} is not approved (shown as ${board.status}${board.status_note ? `: ${board.status_note}` : ""})`, `A person approves it first: pacer canvas board set ${project.id} ${id} --status approved`);
+  }
+  throw new CoreError("conflict", "the boards are approved in different places (some in your checkout, some in a design run); build them separately");
+}
+
 export async function planBuild(ctx: Ctx, project: ProjectRow & { root: string }, input: { boards: string[]; workflow?: string }): Promise<BuildPlan> {
   const workflow = assertBuildWorkflow(ctx, input.workflow);
   const boards = [...new Set(input.boards)];
-  // The kind and its handoff tool come from the plugin's contribution; the core names neither.
-  const kindId = projectKind(ctx, project);
+  const state = projectState(ctx, project.id);
+  const source = buildSource(ctx, state, boards, project);
+  const fromRun = source.view !== BASE_VIEW;
+  // The kind and its handoff tool come from the plugin's contribution; the core names neither. A design run's project may have no canvas.json
+  // in the person's checkout: its kind is the one the service remembered (canvas.kind.start records it), never the run copy's agent-written file.
+  const remembered = fromRun ? rememberedKinds(ctx, project.id) : [];
+  const kindId = projectKind(ctx, project) ?? (remembered.length === 1 ? remembered[0] : undefined);
   const kind = kindId === undefined ? undefined : listKinds(ctx).find(k => k.kind === kindId);
   if (!kind) throw new CoreError("invalid_input", "this project names no canvas kind that a plugin offers, so there is no handoff to build from", "pacer canvas kinds lists them");
   if (!kind.enabled) throw new CoreError("conflict", `the canvas kind ${kind.kind} is off`, `Turn it on first: pacer canvas enable ${kind.kind}`);
   if (!kind.handoffTool) throw new CoreError("invalid_input", `the canvas kind ${kind.kind} offers no handoff tool, so nothing can be built from its boards`);
-  // Approval is the service's record of the person's act on the content the board has now, never canvas.json's word.
-  const state = projectState(ctx, project.id);
-  for (const id of boards) {
-    const board = state.boards.find(b => b.id === id && b.view === BASE_VIEW);
-    if (!board) throw new CoreError("not_found", `unknown board ${id}`);
-    if (board.status !== "approved") throw new CoreError("conflict", `board ${id} is not approved (shown as ${board.status}${board.status_note ? `: ${board.status_note}` : ""})`, `A person approves it first: pacer canvas board set ${project.id} ${id} --status approved`);
-  }
   const repo = gitToplevel(project.root);
   if (!repo) throw new CoreError("invalid_input", "the project folder is not inside a git repository, so a build run has no repository to work in");
   const prefix = relative(repo, project.root).split(sep).join("/");
   if (prefix.startsWith("..") || (prefix !== "" && !SAFE_PATH.test(prefix))) throw new CoreError("invalid_input", "the project folder is outside its repository or has an unusual name");
 
-  const base = await assertDesignAtBase(ctx, repo, prefix);
+  const base = await resolveRunBase(ctx, repo).then(b => ({ ref: b.base_ref, sha: b.base_sha }));
+  // The folder the design is read from: the person's checkout, or the design run's worktree (same repository, same folder in it).
+  const designRepo = fromRun ? gitToplevel(source.root) : repo;
+  if (!designRepo || relative(designRepo, source.root).split(sep).join("/") !== prefix) throw new CoreError("conflict", "the design run's copy of the project is not in the same folder of the repository");
+  // The boards as they are now, committed or not: their approval is of this content.
+  const design = await designOnDisk(ctx, designRepo, prefix);
 
-  // The handoff comes back unwritten: the run commits it on its own branch, so the person's checkout, index and branch stay as they are.
-  const out = await callPluginTool(ctx, kind.plugin, kind.handoffTool, { project: project.id, boards, write: false }, { kind: "user" });
+  // The handoff comes back unwritten: the run commits it on its own branch, so the person's checkout, index and branch stay as they are. It reads
+  // the boards where they were approved: a design run's copy is named as the view, which the host grants read only.
+  const out = await callPluginTool(ctx, kind.plugin, kind.handoffTool, { project: project.id, boards, write: false, ...(fromRun ? { view: source.view } : {}) }, { kind: "user" });
   const text = out.content.map(c => c.text).join("\n");
   if (out.isError) throw new CoreError("conflict", `the handoff did not run: ${plain(text, 600)}`);
   const done = parseHandoff(text, boards);
+  // The handoff describes the boards it read; a design that changed meanwhile is not the one approved and handed off.
+  if (!sameDesign(design, await designOnDisk(ctx, designRepo, prefix))) throw new CoreError("conflict", "the design changed while the build was starting", "Check the boards are still approved, then build again.");
   // Joined and normalised again: nothing may climb out of the repository, with or without a prefix.
   const files = done.files.map(f => ({ path: posix.normalize(prefix ? `${prefix}/${f.path}` : f.path), text: f.text }));
   const handoff = files.map(f => f.path);
@@ -141,39 +181,55 @@ export async function planBuild(ctx: Ctx, project: ProjectRow & { root: string }
     "When a screen runs on this machine, check it against its board (replace <port> with the port you serve it on, on 127.0.0.1, [::1] or localhost):",
     ...checks,
     "",
-    `A delegated agent may not hold the plugin tools. If you cannot run the check, do not skip it silently and do not claim the screen matches: report in your result that the check needs the planner or the person, with the board and the address the screen runs on. The handoff is on this run's branch only, so whoever runs the check from the person's checkout first writes it there (\`pacer x ${kind.plugin} ${kind.handoffTool} --project ${project.id} --boards ${boards.join(",")}\`), then runs the check.`,
+    "The run is not published until each board's check has passed for the content handed off: a missing check, or one with differences, holds its publish approval.",
+    "",
+    `A delegated agent may not hold the plugin tools. If you cannot run the check, do not skip it silently and do not claim the screen matches: report in your result that the check needs the planner or the person, with the board and the address the screen runs on. The handoff is on this run's branch only: whoever runs the check from outside the run's worktree (the planner or the person) adds \`--run <this run's id>\`, so it reads the run's worktree and never their own checkout.`,
   ].join("\n");
-  return { workflow, repo, title: plain(`Build ${boards.join(", ")} from the handoff`, 120), brief, handoff, files, base, boards };
+  return { workflow, repo, title: plain(`Build ${boards.join(", ")} from the handoff`, 120), brief, handoff, files, base, design, sourceView: source.view, boards, hashes: Object.fromEntries(done.boards.map(b => [b.board, b.hash])) };
 }
 
-const SHOWN_PATHS_MAX = 10;
-/** Paths in the project folder from a NUL-separated git listing, without the project's handoff folder, shortened for a message. */
-function designPaths(listing: string, prefix: string, field: (entry: string) => string): string[] {
-  const handoffDir = prefix ? `${prefix}/${HANDOFF_DIR}` : HANDOFF_DIR;
-  return listing.split("\0").filter(Boolean).map(field).filter(path => !path.startsWith(handoffDir));
-}
-const shownPaths = (paths: string[]): string => paths.slice(0, SHOWN_PATHS_MAX).join(", ") + (paths.length > SHOWN_PATHS_MAX ? ` and ${paths.length - SHOWN_PATHS_MAX} more` : "");
+/** At most this many files in a project folder are carried onto a build run's branch. */
+export const DESIGN_FILES_MAX = 5000;
+/** At most this many bytes of a project folder are carried onto a build run's branch. */
+export const DESIGN_BYTES_MAX = 100 * 1024 * 1024;
+type DesignMode = "100644" | "100755" | "120000";
+export interface DesignTree { prefix: string; files: { path: string; blob: string; mode: DesignMode }[] }
 
 /**
- * The run builds from its base (execution.base_branch when set, else the checkout's HEAD) plus the handoff, so the design there
- * must be the one the person approved here. Refused, with the paths: anything uncommitted in the project folder (a changed or new
- * board, an edited canvas.json, a new file), and anything in it that differs between the run's base and the person's HEAD (commits
- * that are not on the base branch yet, or a base that moved on). The project's own handoff folder is left out: the build writes its
- * handoff on the run's branch. Returns the base, so the run branch starts from exactly the commit checked here.
+ * The project folder as it is on disk: what `git add -A` would stage there (ignored files left out, a deleted file gone, a link
+ * stored as a link, never followed), staged into an index of its own so the person's checkout, index and branch never change.
+ * The blobs are stored now, so the run branch gets exactly this content even if the folder changes later.
  */
-async function assertDesignAtBase(ctx: Ctx, repo: string, prefix: string): Promise<{ ref: string; sha: string }> {
+async function designOnDisk(ctx: Ctx, repo: string, prefix: string): Promise<DesignTree> {
   const where = prefix || ".";
-  const status = await ctx.run(["git", "-C", repo, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", where], 30_000);
-  if (status.code !== 0) throw new CoreError("unavailable", "git could not say whether the design is committed", plain(status.stderr, 300));
-  const uncommitted = designPaths(status.stdout, prefix, entry => entry.slice(3));
-  if (uncommitted.length) throw new CoreError("conflict", `commit the design first: ${shownPaths(uncommitted)}`, "A build run starts from the committed boards; commit or put back these changes, then build again.", { uncommitted: uncommitted.slice(0, 100) });
-  const base = await resolveRunBase(ctx, repo);
-  const diff = await ctx.run(["git", "-C", repo, "diff", "--name-only", "-z", "--no-renames", base.base_sha, "HEAD", "--", where], 30_000);
-  if (diff.code !== 0) throw new CoreError("unavailable", "git could not compare the design with the run's base", plain(diff.stderr, 300));
-  const differ = designPaths(diff.stdout, prefix, entry => entry);
-  if (differ.length) throw new CoreError("conflict", `the run's base ${plain(base.base_ref, 120)} does not have the design you approved: ${shownPaths(differ)}`, `A build run starts from ${plain(base.base_ref, 120)}. Merge or push the design to it (or set execution.base_branch to the branch that has it), then build again.`, { differ: differ.slice(0, 100) });
-  return { ref: base.base_ref, sha: base.base_sha };
+  const dir = mkdtempSync(join(tmpdir(), "pacer-build-"));
+  try {
+    const env = { ...gitQuietEnv(ctx), GIT_INDEX_FILE: join(dir, "index") };
+    const git = async (args: string[], what: string, stdin?: string): Promise<string> => {
+      const r = await ctx.run(["git", "-C", repo, ...args], 120_000, { env, ...(stdin !== undefined ? { stdin } : {}) });
+      if (r.code !== 0) throw new CoreError("unavailable", `git could not ${what}`, plain(r.stderr, 300));
+      return r.stdout;
+    };
+    const head = await ctx.run(["git", "-C", repo, "rev-parse", "--verify", "-q", "HEAD^{tree}"], 30_000, { env });
+    await git(head.code === 0 ? ["read-tree", head.stdout.trim()] : ["read-tree", "--empty"], "read the design's files");
+    await git(["add", "-A", "--", where], "store the design's files");
+    // "<mode> <blob> <stage>\t<path>", NUL-separated: no path is quoted or split.
+    const files = (await git(["ls-files", "-s", "-z", "--", where], "list the design's files")).split("\0").filter(Boolean).flatMap(entry => {
+      const tab = entry.indexOf("\t"), [mode, blob] = entry.slice(0, tab).split(" ");
+      // A submodule (160000) is not a design file.
+      return mode === "100644" || mode === "100755" || mode === "120000" ? [{ path: entry.slice(tab + 1), blob: blob!, mode: mode as DesignMode }] : [];
+    });
+    if (files.length > DESIGN_FILES_MAX) throw new CoreError("conflict", `the project folder holds ${files.length} files, more than the ${DESIGN_FILES_MAX} a build carries`, "Move what is not part of the design out of the project folder, or ignore it in .gitignore, then build again.");
+    if (files.length) {
+      const sizes = (await git(["cat-file", "--batch-check=%(objectsize)"], "measure the design's files", files.map(f => f.blob).join("\n") + "\n")).trim().split("\n");
+      const bytes = sizes.reduce((sum, n) => sum + (Number(n) || 0), 0);
+      if (bytes > DESIGN_BYTES_MAX) throw new CoreError("conflict", `the project folder holds ${Math.ceil(bytes / 1048576)} MB, more than the ${DESIGN_BYTES_MAX / 1048576} MB a build carries`, "Move what is not part of the design out of the project folder, or ignore it in .gitignore, then build again.");
+    }
+    return { prefix, files };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }
+const sameDesign = (a: DesignTree, b: DesignTree): boolean => a.files.length === b.files.length
+  && a.files.every((f, i) => f.path === b.files[i]!.path && f.blob === b.files[i]!.blob && f.mode === b.files[i]!.mode);
 
 const building = new Map<string, Promise<unknown>>();
 /**
@@ -193,4 +249,40 @@ export function oneBuildAtATime<T>(projectId: string, action: () => Promise<T>):
 export function existingBuildRun(ctx: Ctx, plan: Pick<BuildPlan, "workflow" | "repo" | "brief">): RunRow | undefined {
   const id = plan.workflow.split("@")[0]!;
   return liveRuns(ctx).find(run => run.workflow === id && run.repo === plan.repo && run.brief === plan.brief);
+}
+
+/**
+ * A board whose content a build run is still building: the service's record of this board and content, by a run that has
+ * not ended. A second build of it is refused, whatever the request (another workflow, more boards), so two runs never build one design.
+ */
+export function liveBuildOf(ctx: Ctx, projectId: string, plan: Pick<BuildPlan, "hashes">): { board: string; runId: string } | undefined {
+  const query = canvasDatabase(ctx).query<{ board: string; runId: string }, [string, string, string]>(
+    `SELECT b.board, b.run_id AS runId FROM canvas_build_boards b JOIN workflow_runs r ON r.id = b.run_id
+     WHERE b.project_id = ? AND b.board = ? AND b.hash = ? AND r.status IN ('running','waiting') LIMIT 1`);
+  for (const [board, hash] of Object.entries(plan.hashes)) {
+    const busy = query.get(projectId, board, hash);
+    if (busy) return busy;
+  }
+  return undefined;
+}
+
+/**
+ * "The run checks its work" (Build tab): a build run that a canvas build started is not published until a verify of each board's handed-off
+ * content by this build or one of its descendants has passed (no differences). Checked before push and before approval is claimed, so
+ * the question stays open: the person (or the planner) runs the check with --run, or answers revise. Without a passing result the refusal says
+ * plainly which board was not checked or how it differs. A run no canvas build started is not held.
+ */
+export function assertBuildVerified(ctx: Ctx, runId: string): void {
+  const builds = buildsOfRun(ctx, runId);
+  if (!builds.length) return;
+  const parts: string[] = [];
+  for (const b of builds) {
+    if (b.mismatches === null) parts.push(`board ${b.board} has not been checked against the built screen (no verify of the content that was handed off)`);
+    else if (b.mismatches > 0) parts.push(`board ${b.board} differs from the built screen in ${b.mismatches} ${b.mismatches === 1 ? "place" : "places"}`);
+  }
+  if (!parts.length) return;
+  const root = builds[0]!.runId;
+  throw new CoreError("conflict", `The build cannot be published yet: ${parts.join("; ")}.`,
+    `Run the check command in the build run's brief with --run ${root} against the running screen, or answer revise to have the build fixed.`,
+    { reason: "verify_block", run_id: root, boards: builds.map(b => b.board) });
 }

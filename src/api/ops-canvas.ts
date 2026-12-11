@@ -20,25 +20,27 @@ import { Database } from "bun:sqlite";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { OpDef, OpDeps } from "./ops";
 import type { Ctx } from "../types";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { CoreError } from "../core/errors";
 import { isExecutorSession } from "../install/role";
 import { callerParticipant } from "../messaging/participants";
 import { readTask } from "../tasks/store";
 import { publish } from "../link/publish";
-import { ASSET_FILE_LIMIT, BOARD_FILE_LIMIT, readBoardFile, readIndexFile, resolveInProject } from "../canvas/files";
+import { ASSET_FILE_LIMIT, BOARD_FILE_LIMIT, readBoardFile, readIndexFile, resolveInProject, writeIndexFile } from "../canvas/files";
 import { BOARD_STATUSES, canvasIndexSchema, type BoardEntry, type CanvasIndex } from "../canvas/schema";
-import { boardKey, forgetProjectState, projectState, scanProject, writeProjectIndex, type BoardState, type ProjectState } from "../canvas/scan";
+import { EDITS_VERSION, EXPORT_FORMAT, EXPORT_VERSION } from "../canvas/export-v3";
+import { assertNotExport, readExportInfo, type ExportInfo } from "../canvas/export-info";
+import { boardKey, forgetProjectState, projectState, scanProject, shownState, writeProjectIndex, type BoardState, type ProjectState } from "../canvas/scan";
 import {
-  bumpProject, clearApproval, closeProject, getProject, linkRunProject, listProjects, listRevisions, openProject, readBlob, recordApproval, recordRevision,
+  bumpProject, clearApproval, closeProject, getProject, linkRunProject, listBuilds, listProjects, listRevisions, openProject, readBlob, recordApproval, recordBuild, recordRevision,
   SEND_MODES, setSendMode,
   type ProjectRow,
 } from "../canvas/store";
-import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, plannedPlace, projectPlace, rememberCheckout, taskOwnsCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
+import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, plannedPlace, projectPlace, rememberCheckout, runView, taskOwnsCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
 import { forgetReports, requestReport, type ReportOptions } from "../canvas/report";
 import { dropFindings, FINDINGS_BLOCK, gateBoard, gateRefusal, listFindings, announceBoardFindings, markOverridden, projectCheckers, projectKinds, runChecks } from "../canvas/check";
-import { FINDING_SEVERITIES, forgetKinds, recordOverride, setChecksApply } from "../canvas/findings";
+import { FINDING_SEVERITIES, forgetKinds, recordOverride, rememberKind, setChecksApply } from "../canvas/findings";
 import { forgetShots, screenshotBoard } from "../canvas/screenshot";
 import { storedVerify } from "../canvas/findings";
 import { lastAttempt, latestShots, shotFile } from "../canvas/shots";
@@ -47,13 +49,13 @@ import { VIEWPORT_WIDTHS } from "../canvas/report-schema";
 import { agentThread, exportThreads } from "../canvas/comments";
 import { listAttachments, publicAttachment } from "../canvas/attach";
 import { reviewContext, runOfProject, type ReviewContext } from "../canvas/run-link";
-import { getDefinition, getRun } from "../workflow/store";
+import { getDefinition, getRun, type RunRow, stepByTaskLineage, workflowSchemaPresent } from "../workflow/store";
 import { appendActivity } from "../activity/log";
-import { existingBuildRun, oneBuildAtATime, planBuild, BUILD_BOARDS_MAX } from "../canvas/build";
+import { existingBuildRun, liveBuildOf, oneBuildAtATime, planBuild, BUILD_BOARDS_MAX } from "../canvas/build";
 import { startRun } from "../workflow/engine";
 import { engineDeps } from "./ops-workflow";
-import { disableKind, enableKind, listKinds, previewKind } from "../canvas/kinds";
-import { planStart, releaseFolder } from "../canvas/start";
+import { disableKind, enableKind, kindForStart, listKinds, previewKind } from "../canvas/kinds";
+import { planStart, releaseFolder, startRepo } from "../canvas/start";
 import { startRunForCaller } from "./ops-workflow";
 
 const COMMENTS_FILE = "comments.json";
@@ -255,20 +257,29 @@ function realRootOf(root: string): string | null {
  * stored root is a string; the folder or a parent may have been swapped for a link since, so
  * the check is on the real path, and callers do their file work on that same path.
  */
-function projectFolder(ctx: Ctx, project: Place): { root: string | null; view: string; taskId: string | null } {
+function projectFolder(ctx: Ctx, project: Place): { root: string | null; view: string; taskId: string | null; runView: string | null } {
   const real = realRootOf(project.root);
   const scope = executorScope(ctx);
-  if (scope === null) return { root: real, view: BASE_VIEW, taskId: null };
-  if (real !== null && within(real, scope.worktree)) return { root: real, view: BASE_VIEW, taskId: scope.taskId };
+  if (scope === null) return { root: real, view: BASE_VIEW, taskId: null, runView: null };
+  const run = stepRunView(ctx, scope.taskId);
+  if (real !== null && within(real, scope.worktree)) return { root: real, view: BASE_VIEW, taskId: scope.taskId, runView: run };
   const common = project.relPath === null ? null : project.commonDir ?? (project.repo ? gitCommonDir(project.repo) : null);
   if (common && gitCommonDir(scope.worktree) === common) {
     const copy = realRootOf(join(scope.worktree, project.relPath!));
-    if (copy !== null && within(copy, scope.worktree)) return { root: copy, view: taskView(scope.taskId), taskId: scope.taskId };
+    if (copy !== null && within(copy, scope.worktree)) return { root: copy, view: taskView(scope.taskId), taskId: scope.taskId, runView: run };
   }
   throw new CoreError("not_allowed", OUTSIDE_WORKTREE);
 }
 
-export interface Access { project: ProjectRow; root: string | null; view: string; taskId: string | null }
+/** The view of the run whose step the task is (its run branch's worktree, where the person's accepted work is merged), or null. */
+function stepRunView(ctx: Ctx, taskId: string): string | null {
+  if (!workflowSchemaPresent(ctx)) return null;
+  const step = stepByTaskLineage(ctx, taskId);
+  return step ? runView(step.runId) : null;
+}
+
+/** `runView`: an executor at work on a run's step also reads that run's own copy (never writes it): the design the run is on. */
+export interface Access { project: ProjectRow; root: string | null; view: string; taskId: string | null; runView?: string | null }
 
 /** An open project the caller may act on, with the folder it acts on (null when the folder is gone). */
 export function requireProject(ctx: Ctx, id: string): Access {
@@ -286,10 +297,10 @@ function requireProjectFiles(ctx: Ctx, id: string): Access & { root: string } {
 
 /**
  * What a caller may see of a project's state: everything, or for an executor only the base
- * view and its own task's view (never other tasks' worktrees).
+ * view, its own task's view and the copy of the run whose step it is (never other tasks' worktrees).
  */
-export const seesView = (access: Pick<Access, "taskId">, view: string): boolean =>
-  access.taskId === null || view === BASE_VIEW || view === taskView(access.taskId);
+export const seesView = (access: Pick<Access, "taskId" | "runView">, view: string): boolean =>
+  access.taskId === null || view === BASE_VIEW || view === taskView(access.taskId) || (!!access.runView && view === access.runView);
 
 /** Whether comments sent to this participant were sent to the calling task, or to one whose work it continues. */
 export function sentToCaller(ctx: Ctx, access: Pick<Access, "taskId">, sentTo: string | null | undefined): boolean {
@@ -306,13 +317,15 @@ export function sentToCaller(ctx: Ctx, access: Pick<Access, "taskId">, sentTo: s
  * from another view (an accepted task's, a checkout's). `held` tells whether a task holds the thread's view; an
  * executor only ever attaches itself to its own, so any other was given to it.
  */
-export const seesThread = (ctx: Ctx, access: Pick<Access, "taskId">, view: string, sentTo: string | null | undefined, held: (taskId: string) => boolean): boolean =>
+export const seesThread = (ctx: Ctx, access: Pick<Access, "taskId" | "runView">, view: string, sentTo: string | null | undefined, held: (taskId: string) => boolean): boolean =>
   seesView(access, view) || held(access.taskId!) || sentToCaller(ctx, access, sentTo);
 
-function scoped(access: Pick<Access, "taskId">, state: ProjectState): ProjectState {
-  if (access.taskId === null) return state;
+function scoped(access: Pick<Access, "taskId" | "runView">, state: ProjectState): ProjectState {
+  // The person sees what the canvas shows: never a build step's view (shownState). An executor sees base and its own view, which may be one.
+  if (access.taskId === null) return shownState(state);
   const shown = (view: string) => seesView(access, view);
-  return { ...state, views: state.views.filter(v => shown(v.view)), boards: state.boards.filter(b => shown(b.view)) };
+  const { hiddenViews: _hidden, ...rest } = state;
+  return { ...rest, views: rest.views.filter(v => shown(v.view)), boards: rest.boards.filter(b => shown(b.view)) };
 }
 
 /** Opens (or reopens) the project whose folder is `folder` (a real path). Another checkout's copy, opened by a person, becomes a plain extra view. */
@@ -340,7 +353,8 @@ function boardFor(ctx: Ctx, p: { id: string; board: string; view?: string }): { 
   const state = scoped(access, projectState(ctx, p.id));
   const find = (v: string) => state.boards.find(b => b.id === p.board && b.view === v);
   const wanted = p.view ?? BASE_VIEW;
-  const board = p.view === undefined && find(access.view) || find(wanted);
+  // Without a view: the caller's own copy, else (for an agent at work on a run's step) the run's copy, else base.
+  const board = p.view === undefined && (find(access.view) || (access.runView ? find(access.runView) : undefined)) || find(wanted);
   if (!board) throw new CoreError("not_found", `unknown board ${p.board} in view ${wanted}`);
   return { project: state.project, board };
 }
@@ -365,6 +379,8 @@ function currentIndex(ctx: Ctx, project: ProjectRow, root: string, rev: number):
   if (state.project.rev !== rev) {
     throw new CoreError("conflict", `canvas project ${project.id} is at revision ${state.project.rev}, not ${rev}`);
   }
+  // A Claude Design export is read-only: no index or board write reaches it.
+  assertNotExport(root);
   const index = readIndexFile(root);
   if (!index.ok) throw new CoreError("invalid_input", `canvas.json cannot be changed until it is fixed: ${index.error}`);
   return index.index;
@@ -574,8 +590,89 @@ const summary = (ctx: Ctx, project: ProjectRow) => {
   return {
     id: state.project.id, name: state.project.name, root: state.project.root, rev: state.project.rev,
     boards: state.boards.filter(b => !b.incoming).length, index_error: state.project.indexError,
+    // What the person has to do about the project, at a glance: base boards waiting for review, and approved ones.
+    ready: state.boards.filter(b => !b.incoming && b.status === "ready").length, approved: state.boards.filter(b => !b.incoming && b.status === "approved").length,
+    ...exportFields(state.project.root),
   };
 };
+
+/** What a project's state says when its folder is a Claude Design export: it is read-only, and what it was exported as. Nothing otherwise. */
+function exportFields(root: string | null): { read_only?: true; export?: { format: typeof EXPORT_FORMAT; version: typeof EXPORT_VERSION; title: string } } {
+  const info = root === null ? null : readExportInfo(root);
+  return info ? { read_only: true, export: { format: info.format, version: info.version, title: info.title } } : {};
+}
+
+export const EXPORT_CHOICE = "This folder was exported from Claude Design. It uses a newer file format than pacer edits. Open it read-only to look at the boards and comment, or import an editable copy next to it; the original is not changed.";
+export const EXPORT_CHOICE_HINT = "pacer canvas open <path> --read-only, or pacer canvas open <path> --import";
+const NOT_AN_EXPORT = "Opening read-only or importing a copy is for folders exported from Claude Design. This folder's canvas.json is already pacer's own format: open it without a mode.";
+/** An import copies at most this many files, and this many bytes in all. Each file keeps the asset cap. */
+const IMPORT_FILE_LIMIT = EXPORT_FILE_LIMIT;
+const IMPORT_BYTES_LIMIT = 1024 * 1024 * 1024;
+const IMPORT_SUFFIX = "-pacer";
+
+/** The sibling folder an import of `root` creates: `<name>-pacer`, else `<name>-pacer-2`, and so on; the first that does not exist. */
+function importPath(root: string): string {
+  const parent = dirname(root), name = basename(root);
+  for (let n = 1; ; n++) {
+    const candidate = join(parent, `${name}${IMPORT_SUFFIX}${n === 1 ? "" : `-${n}`}`);
+    if (!lstatSync(candidate, { throwIfNoEntry: false })) return candidate;
+  }
+}
+
+/**
+ * Every regular file below the export folder `root` (a real path), relative, except its canvas.json. Links are never followed or
+ * copied (they are returned in `skipped`); a folder whose real path has left `root` is refused. Count and size are capped.
+ */
+function importFiles(root: string): { files: string[]; skipped: string[] } {
+  const files: string[] = [], skipped: string[] = [];
+  let bytes = 0;
+  const walk = (abs: string, rel: string) => {
+    if (realRootOf(abs) !== abs || !within(abs, root)) throw new CoreError("conflict", `the export folder changed while it was read: ${rel || "."}`);
+    for (const e of readdirSync(abs, { withFileTypes: true })) {
+      const childRel = rel ? `${rel}/${e.name}` : e.name;
+      if (!rel && e.name === INDEX_FILE) continue;
+      const st = lstatSync(join(abs, e.name));
+      if (st.isSymbolicLink()) { skipped.push(childRel); continue; }
+      if (st.isDirectory()) { walk(join(abs, e.name), childRel); continue; }
+      if (!st.isFile()) { skipped.push(childRel); continue; }
+      files.push(childRel);
+      bytes += st.size;
+      if (files.length > IMPORT_FILE_LIMIT) throw new CoreError("too_large", `an import is limited to ${IMPORT_FILE_LIMIT} files`);
+      if (bytes > IMPORT_BYTES_LIMIT) throw new CoreError("too_large", `an import is limited to ${IMPORT_BYTES_LIMIT} bytes`);
+    }
+  };
+  walk(root, "");
+  return { files, skipped };
+}
+
+/**
+ * Imports a Claude Design export (`root`, its real path): a new sibling folder with a copy of every file but canvas.json, and a
+ * v1 canvas.json of the converted boards. The original is only read. A copy that fails part way is removed.
+ */
+function importExport(ctx: Ctx, root: string, index: CanvasIndex): { folder: string; skipped: string[] } {
+  const { files, skipped } = importFiles(root);
+  // The folder is made exclusively: a name taken in the meantime moves on to the next one.
+  let folder = "";
+  for (let tries = 0; ; tries++) {
+    const wanted = importPath(root);
+    assertCanvasPathAllowed(ctx, wanted);
+    try { mkdirSync(wanted, { mode: 0o755 }); folder = wanted; break; } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || tries >= 20) throw new CoreError("conflict", `cannot create the import folder ${wanted}: ${(e as Error).message}`);
+    }
+  }
+  try {
+    const out = realRootOf(folder);
+    if (out === null || out !== folder) throw moved(folder);
+    assertCanvasPathAllowed(ctx, out);
+    for (const rel of files) copyAsset(root, rel, out);
+    const { format: _format, ...rest } = index;
+    writeIndexFile(out, validIndex({ ...rest, v: 1 }));
+    return { folder: out, skipped };
+  } catch (e) {
+    try { rmSync(folder, { recursive: true, force: true }); } catch { /* the error below says what failed */ }
+    throw e;
+  }
+}
 
 /**
  * One entry per project identity. Rows opened before the identity was recorded (one row per
@@ -611,6 +708,111 @@ const boardSet = z.object({
   variant_of: boardId.nullable().optional(),
   override_findings: z.boolean().optional(),
 });
+const boardAdd = z.object({
+  id: projectId,
+  board: boardId,
+  expect_rev: expectRev,
+  file: z.string().min(1).max(1024),
+  title: z.string().min(1).max(256),
+  status: z.enum(["draft", "ready"]).optional(),
+  x: z.number().finite().optional(),
+  y: z.number().finite().optional(),
+  w: z.number().finite().positive().optional(),
+  h: z.number().finite().positive().optional(),
+  section: z.string().max(128).optional(),
+  viewport: z.enum(["phone", "tablet", "desktop"]).optional(),
+  variant_of: boardId.optional(),
+});
+
+/** canvas.board.set: one board's index entry, gated on its findings for ready and approved. */
+async function setBoard(ctx: Ctx, p: z.infer<typeof boardSet>, deps: OpDeps): Promise<ProjectState> {
+    const access = requireProjectFiles(ctx, p.id);
+    const { project, root } = access;
+    assertCanvasCall(ctx, "canvas.board.set", p, deps);
+    const gated = p.status === "ready" || p.status === "approved";
+    if (p.override_findings !== undefined && !gated) throw new CoreError("invalid_input", "override_findings applies when the status is set to ready or approved");
+    const index = currentIndex(ctx, project, root, p.expect_rev);
+    const entry = { ...findEntry(index, p.board) };
+    // The content the person approves, and the content the findings are checked against, read before the index is written.
+    let contentHash: string | null = null;
+    if (gated) {
+      let read: ReturnType<typeof readBoardFile> | null = null;
+      try { read = readBoardFile(root, entry.file); } catch { if (p.status === "approved") throw new CoreError("invalid_input", `${entry.file} cannot be read, so it cannot be approved`); }
+      if (read && "tooLarge" in read && p.status === "approved") throw new CoreError("too_large", `${entry.file} is larger than ${BOARD_FILE_LIMIT} bytes and cannot be approved`);
+      if (read && "hash" in read) contentHash = read.hash;
+    }
+    // Nothing to wait for unless a check plugin applies to this project.
+    const gate = contentHash === null ? null : await gateBoard(ctx, p.id, p.board, access.view, contentHash, { run: deps.inService === true });
+    if (gate && gate.blocks.length && !gate.overridden && p.override_findings !== true) {
+      throw new CoreError("conflict", gateRefusal(p.board, p.status, gate.blocks), refusalHint(ctx, deps, p.id, p.board, gate.blocks.length, gate.unrendered), { reason: FINDINGS_BLOCK });
+    }
+    if (p.title !== undefined) entry.title = p.title;
+    if (p.x !== undefined) entry.x = p.x;
+    if (p.y !== undefined) entry.y = p.y;
+    if (p.w !== undefined) entry.w = p.w;
+    if (p.h !== undefined) entry.h = p.h;
+    if (p.status !== undefined) entry.status = p.status;
+    if (p.section !== undefined) { if (p.section === null) delete entry.section; else entry.section = p.section; }
+    if (p.viewport !== undefined) { if (p.viewport === null) delete entry.viewport; else entry.viewport = p.viewport; }
+    if (p.variant_of !== undefined) { if (p.variant_of === null) delete entry.variantOf; else entry.variantOf = p.variant_of; }
+    const next = validIndex({ ...index, boards: index.boards.map(b => (b.id === p.board ? entry : b)) });
+    writeProjectIndex(ctx, p.id, p.expect_rev, next, root, { base: access.view === BASE_VIEW });
+    if (gate && gate.blocks.length && p.override_findings === true && gate.key !== null) { recordOverride(ctx, p.id, access.view, p.board, gate.key); await announceBoardFindings(ctx, p.id, access.view, p.board); }
+    if (access.view === BASE_VIEW) {
+      if (p.status === "approved" && contentHash !== null) recordApproval(ctx, p.id, p.board, contentHash);
+      else if (p.status !== undefined) clearApproval(ctx, p.id, p.board);
+    }
+    return settled(ctx, access, p.id);
+}
+
+/** The default board height for a viewport; the width is the viewport's. */
+const BOARD_HEIGHTS = { phone: 812, tablet: 1024, desktop: 900 } as const;
+const BOARD_GAP = 80, ROW_GAP = 120;
+
+/** Where a new board goes: right of the row of the board it is a variant of, else on a new row below every board. */
+function placeBoard(index: CanvasIndex, variantOf: string | undefined): { x: number; y: number } {
+  const base = variantOf === undefined ? undefined : index.boards.find(b => b.id === variantOf);
+  if (base) {
+    const row = index.boards.filter(b => b.y === base.y);
+    return { x: Math.max(...row.map(b => b.x + b.w)) + BOARD_GAP, y: base.y };
+  }
+  if (!index.boards.length) return { x: 0, y: 0 };
+  return { x: Math.min(...index.boards.map(b => b.x)), y: Math.max(...index.boards.map(b => b.y + b.h)) + ROW_GAP };
+}
+
+/** canvas.board.add: a new index entry for a board file the caller wrote, so nobody edits canvas.json by hand. */
+async function addBoard(ctx: Ctx, p: z.infer<typeof boardAdd>, deps: OpDeps): Promise<ProjectState> {
+  const access = requireProjectFiles(ctx, p.id);
+  const { project, root } = access;
+  assertCanvasCall(ctx, "canvas.board.add", p, deps);
+  const index = currentIndex(ctx, project, root, p.expect_rev);
+  if (index.boards.some(b => b.id === p.board)) throw new CoreError("conflict", `board ${p.board} is already in the index`, `Change it with pacer canvas board set ${p.id} ${p.board}, or add it under another id.`);
+  if (p.variant_of !== undefined && !index.boards.some(b => b.id === p.variant_of)) throw new CoreError("invalid_input", `variant_of must name a board in the index: ${p.variant_of}`);
+  if (!p.file.toLowerCase().endsWith(".html")) throw new CoreError("invalid_input", "the board file must end in .html");
+  try { readBoardFile(root, p.file); } catch (error) {
+    if (error instanceof CoreError && error.code === "not_found") throw new CoreError("invalid_input", `${p.file} is not in the project folder; write the board file first, then add it`);
+    throw error;
+  }
+  const viewport = p.viewport ?? "desktop";
+  const at = placeBoard(index, p.variant_of);
+  const entry: BoardEntry = {
+    id: p.board, file: p.file, title: p.title,
+    x: p.x ?? at.x, y: p.y ?? at.y, w: p.w ?? VIEWPORT_WIDTHS[viewport], h: p.h ?? BOARD_HEIGHTS[viewport],
+    ...(p.section !== undefined ? { section: p.section } : {}),
+    ...(p.viewport !== undefined ? { viewport: p.viewport } : {}),
+    status: "draft",
+    ...(p.variant_of !== undefined ? { variantOf: p.variant_of } : {}),
+  };
+  const written = writeProjectIndex(ctx, p.id, p.expect_rev, validIndex({ ...index, boards: [...index.boards, entry] }), root, { base: access.view === BASE_VIEW });
+  if (p.status !== "ready") return settled(ctx, access, p.id);
+  try {
+    return await setBoard(ctx, { id: p.id, board: p.board, expect_rev: written.rev, status: "ready" }, deps);
+  } catch (error) {
+    // The board stays in the index: adding it again would be refused, so the hint says how to set it ready later.
+    if (error instanceof CoreError) throw new CoreError(error.code, `board ${p.board} was added as a draft, but it cannot be ready yet: ${error.message}`, [error.hint, `When it can be, set it ready with pacer canvas board set ${p.id} ${p.board} --status ready.`].filter(Boolean).join(" "), error.data);
+    throw error;
+  }
+}
 
 /** A comparison picture's PNG as base64, for a client that shows it from memory (the desktop page cannot load the service's address); null when missing or too large. */
 /** The most picture bytes one canvas.board.get answers with (before base64): one picture, or both while they fit together. */
@@ -650,7 +852,7 @@ function comparedOf(ctx: Ctx, projectId: string, board: { id: string; view: stri
 
 export const canvasOps: Record<string, OpDef> = {
   "canvas.project.list": op({
-    description: "List the open canvas projects: id, name, base folder, revision, number of base boards and the index error. A project is one entry however many checkouts it was opened from. Executors see only projects in their own worktree.",
+    description: "List the open canvas projects: id, name, base folder, revision, number of base boards (with how many are ready for review and approved) and the index error. A project is one entry however many checkouts it was opened from. Executors see only projects in their own worktree.",
     params: z.object({}),
     handler: (ctx) => {
       const scope = executorScope(ctx);
@@ -662,8 +864,8 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.project.open": op({
-    description: "Open a canvas project folder (one containing canvas.json) by absolute path; idempotent. A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree.",
-    params: z.object({ path: absPath }),
+    description: "Open a canvas project folder (one containing canvas.json) by absolute path; idempotent (except mode import, which makes a new copy each time). A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree. A folder exported from Claude Design (canvas.json version 3) needs a mode, else conflict with data choice claude_design_export, title, boards, version, edits_version and import_path, and nothing is registered: mode read_only opens it as it is (read_only: true and export { format, version, title } in the state; every write to it is refused, comments are allowed); mode import copies its files into a new sibling folder <name>-pacer (or -pacer-2, ...) with a canvas.json pacer edits, opens that copy and returns its state with imported_from, the original's path, and skipped, the links and special files not copied; the original is not changed. A mode on a folder that is not an export is invalid_input.",
+    params: z.object({ path: absPath, mode: z.enum(["read_only", "import"]).optional() }),
     handler: async (ctx, p) => {
       assertCanvasPathAllowed(ctx, p.path);
       let root: string;
@@ -673,15 +875,30 @@ export const canvasOps: Record<string, OpDef> = {
       if (!statSync(root).isDirectory()) throw new CoreError("invalid_input", "project path must be a folder");
       const index = readIndexFile(root);
       if (!index.ok && index.error === "missing") throw new CoreError("not_found", NO_INDEX);
+      const exported: ExportInfo | null = readExportInfo(root);
+      if (p.mode !== undefined && exported === null) throw new CoreError("invalid_input", NOT_AN_EXPORT);
+      if (exported !== null && p.mode === undefined) {
+        throw new CoreError("conflict", EXPORT_CHOICE, EXPORT_CHOICE_HINT, {
+          choice: "claude_design_export", title: exported.title, boards: exported.boards ?? 0, version: EXPORT_VERSION, edits_version: EDITS_VERSION, import_path: importPath(root),
+        });
+      }
+      if (exported !== null && p.mode === "import") {
+        if (!index.ok) throw new CoreError("invalid_input", `this export cannot be imported until its canvas.json is fixed: ${index.error}`);
+        const copy = importExport(ctx, root, index.index);
+        const project = openRoot(ctx, copy.folder);
+        setChecksApply(ctx, project.id, projectCheckers(ctx, project.id).length > 0);
+        return { ...await settled(ctx, requireProject(ctx, project.id), project.id), imported_from: root, skipped: copy.skipped };
+      }
       const project = openRoot(ctx, root);
       // From the first scan on, a board that no check has looked at is not shown ready (findings.ts).
       setChecksApply(ctx, project.id, projectCheckers(ctx, project.id).length > 0);
-      return settled(ctx, requireProject(ctx, project.id), project.id);
+      const state = await settled(ctx, requireProject(ctx, project.id), project.id);
+      return { ...state, ...exportFields(root) };
     },
   }),
   "canvas.project.create": op({
-    description: "Create a canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict.",
-    params: z.object({ path: absPath, name: z.string().trim().min(1).max(128) }),
+    description: "Create a canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict. kind (optional) names the canvas kind the project is for (design), so that kind's checks apply to it; a kind no plugin offers is invalid_input.",
+    params: z.object({ path: absPath, name: z.string().trim().min(1).max(128), kind: kindName.optional() }),
     handler: async (ctx, p) => {
       assertCanvasPathAllowed(ctx, p.path);
       const target = realOrAncestor(p.path);
@@ -692,14 +909,19 @@ export const canvasOps: Record<string, OpDef> = {
       let exists = true;
       try { lstatSync(join(root, INDEX_FILE)); } catch { exists = false; }
       if (exists) throw new CoreError("conflict", "this folder already has a canvas.json; open it instead");
+      if (p.kind !== undefined && !listKinds(ctx).some(k => k.kind === p.kind)) {
+        throw new CoreError("invalid_input", `no plugin offers the canvas kind ${p.kind}`, `kinds: ${listKinds(ctx).map(k => k.kind).join(", ") || "none"}`);
+      }
       const project = openRoot(ctx, root, p.name);
       // The opened row's rev: a concurrent create of the same folder gets conflict.
-      writeProjectIndex(ctx, project.id, project.rev, { v: 1, name: p.name, boards: [] }, root, { base: project.root === root });
+      writeProjectIndex(ctx, project.id, project.rev, { v: 1, name: p.name, boards: [], ...(p.kind !== undefined ? { kind: p.kind } : {}) }, root, { base: project.root === root });
+      // A project made for a kind is checked from the first scan on, as one opened with that kind is.
+      if (p.kind !== undefined) setChecksApply(ctx, project.id, projectCheckers(ctx, project.id).length > 0);
       return settled(ctx, requireProject(ctx, project.id), project.id);
     },
   }),
   "canvas.project.get": op({
-    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note. The person also gets run, the design run started for the project: runId, step, status, openQuestion, revisionPending, failedBranches and boardsByBranch.",
+    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note. The person also gets run, the design run started for the project: runId, step, status, openQuestion, revisionPending, failedBranches, boardsByBranch and boardTitles (the title of each of those boards, by board id); and builds, the latest build run of each board, followed by any older build still running for another revision (board, runId, workflow, status, the board content it was started for as hash, and at).",
     params: z.object({ id: projectId }),
     handler: (ctx, p, deps) => {
       const access = requireProject(ctx, p.id);
@@ -712,7 +934,12 @@ export const canvasOps: Record<string, OpDef> = {
         const link = callerParticipant(ctx, deps).id === "human" ? runOfProject(ctx, p.id) : null;
         run = link ? { ...link, status: getRun(ctx, link.runId)?.status ?? "unknown", ...reviewContext(ctx, p.id) } : null;
       } catch (error) { console.warn(`pacer: canvas ${p.id}: the run of this project could not be read: ${error instanceof Error ? error.message : String(error)}`); }
-      return { ...state, attachments, preview_base: previewBase(state.project), check_kinds: projectKinds(ctx, state.project), run };
+      // The build runs started for its boards, for the person: the Build tab shows a running one instead of offering another.
+      const builds = callerParticipant(ctx, deps).id === "human" ? listBuilds(ctx, p.id).flatMap(b => {
+        const r = getRun(ctx, b.runId);
+        return r ? [{ board: b.board, runId: b.runId, hash: b.hash, at: b.at, workflow: r.workflow, status: r.status }] : [];
+      }) : [];
+      return { ...state, attachments, preview_base: previewBase(state.project), check_kinds: projectKinds(ctx, state.project), run, builds, ...exportFields(access.root) };
     },
   }),
   "canvas.project.set": op({
@@ -767,7 +994,7 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.board.get": op({
-    description: "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one. When a built screen was compared with the board, with `pictures`, also the pictures' PNG bytes in base64 (`compared.pictures`), for a client that cannot load them from the picture route: pictures set to built or board sends that one; `true` sends both while together they fit in 8 MB, and names one left out in `compared.pictures.next` to ask for alone; a picture that is missing or over 8 MB is null; also `attempt` (the last verify that failed before a result: address, reason code, time, and the limit when time ran out) and `compared`: the latest result (its differences, each with the selector, property, expected and actual), whether the board changed since, and the ids of the two pictures (served at /v3/canvas/<project>/shots/<id>).",
+    description: "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one, else the copy of the run whose step it works on. When a built screen was compared with the board, with `pictures`, also the pictures' PNG bytes in base64 (`compared.pictures`), for a client that cannot load them from the picture route: pictures set to built or board sends that one; `true` sends both while together they fit in 8 MB, and names one left out in `compared.pictures.next` to ask for alone; a picture that is missing or over 8 MB is null; also `attempt` (the last verify that failed before a result: address, reason code, time, and the limit when time ran out) and `compared`: the latest result (its differences, each with the selector, property, expected and actual, and `labels`: what to call each difference's element, by key, such as `button 'Sign up'`, when the handoff named it), whether the board changed since, and the ids of the two pictures (served at /v3/canvas/<project>/shots/<id>).",
     params: z.object({ id: projectId, board: boardId, view: view.optional(), pictures: z.union([z.boolean(), z.enum(["built", "board"])]).optional() }),
     handler: (ctx, p) => {
       const { project, board } = boardFor(ctx, p);
@@ -804,45 +1031,12 @@ export const canvasOps: Record<string, OpDef> = {
   "canvas.board.set": op({
     description: "Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant and records the person's approval of the board's current content; any other status clears it. Status ready or approved is refused with conflict while a check plugin's blocking finding is open for the board's content; the person can pass override_findings (agent callers get not_allowed), which is kept for that content only. The board is checked first when it was not checked since it last changed.",
     params: boardSet,
-    handler: async (ctx, p, deps) => {
-      const access = requireProjectFiles(ctx, p.id);
-      const { project, root } = access;
-      assertCanvasCall(ctx, "canvas.board.set", p, deps);
-      const gated = p.status === "ready" || p.status === "approved";
-      if (p.override_findings !== undefined && !gated) throw new CoreError("invalid_input", "override_findings applies when the status is set to ready or approved");
-      const index = currentIndex(ctx, project, root, p.expect_rev);
-      const entry = { ...findEntry(index, p.board) };
-      // The content the person approves, and the content the findings are checked against, read before the index is written.
-      let contentHash: string | null = null;
-      if (gated) {
-        let read: ReturnType<typeof readBoardFile> | null = null;
-        try { read = readBoardFile(root, entry.file); } catch { if (p.status === "approved") throw new CoreError("invalid_input", `${entry.file} cannot be read, so it cannot be approved`); }
-        if (read && "tooLarge" in read && p.status === "approved") throw new CoreError("too_large", `${entry.file} is larger than ${BOARD_FILE_LIMIT} bytes and cannot be approved`);
-        if (read && "hash" in read) contentHash = read.hash;
-      }
-      // Nothing to wait for unless a check plugin applies to this project.
-      const gate = contentHash === null ? null : await gateBoard(ctx, p.id, p.board, access.view, contentHash, { run: deps.inService === true });
-      if (gate && gate.blocks.length && !gate.overridden && p.override_findings !== true) {
-        throw new CoreError("conflict", gateRefusal(p.board, p.status, gate.blocks), refusalHint(ctx, deps, p.id, p.board, gate.blocks.length, gate.unrendered), { reason: FINDINGS_BLOCK });
-      }
-      if (p.title !== undefined) entry.title = p.title;
-      if (p.x !== undefined) entry.x = p.x;
-      if (p.y !== undefined) entry.y = p.y;
-      if (p.w !== undefined) entry.w = p.w;
-      if (p.h !== undefined) entry.h = p.h;
-      if (p.status !== undefined) entry.status = p.status;
-      if (p.section !== undefined) { if (p.section === null) delete entry.section; else entry.section = p.section; }
-      if (p.viewport !== undefined) { if (p.viewport === null) delete entry.viewport; else entry.viewport = p.viewport; }
-      if (p.variant_of !== undefined) { if (p.variant_of === null) delete entry.variantOf; else entry.variantOf = p.variant_of; }
-      const next = validIndex({ ...index, boards: index.boards.map(b => (b.id === p.board ? entry : b)) });
-      writeProjectIndex(ctx, p.id, p.expect_rev, next, root, { base: access.view === BASE_VIEW });
-      if (gate && gate.blocks.length && p.override_findings === true && gate.key !== null) { recordOverride(ctx, p.id, access.view, p.board, gate.key); await announceBoardFindings(ctx, p.id, access.view, p.board); }
-      if (access.view === BASE_VIEW) {
-        if (p.status === "approved" && contentHash !== null) recordApproval(ctx, p.id, p.board, contentHash);
-        else if (p.status !== undefined) clearApproval(ctx, p.id, p.board);
-      }
-      return settled(ctx, access, p.id);
-    },
+    handler: (ctx, p, deps) => setBoard(ctx, p, deps),
+  }),
+  "canvas.board.add": op({
+    description: "Add a board to the index for an HTML file already in the project folder (file is relative to it). Takes expect_rev; a stale revision returns conflict, and a board id already in the index returns conflict. title is required; status is draft (the default) or ready; viewport, section and variant_of are optional. Without x, y, w and h the board is sized for its viewport (desktop when none) and placed to the right of the board it is a variant of, else on a new row below the others. Status ready is set after the board is added, as canvas.board.set does: while a check plugin's blocking finding is open it returns conflict and the board stays a draft. Returns the project state.",
+    params: boardAdd,
+    handler: (ctx, p, deps) => addBoard(ctx, p, deps),
   }),
   "canvas.board.remove": op({
     description: "Remove a board from the index; its file stays. Boards that were variants of it lose variant_of. Takes expect_rev.",
@@ -918,17 +1112,29 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.kind.start": op({
-    description: "Start the workflow a canvas kind offers (a design run, say) for a brief, as the person. Needs the kind turned on, otherwise not_allowed with `Turn on <title> first`. Picks the project folder `<kind>/<slug>/` in the repository (slug: the title lowercased, other characters turned into `-`, at most 48 characters; an existing or already-planned folder gets `-2`, `-3`) and names it on the first line of the run's brief. `inputs.variants` picks the workflow for a variant count the kind offers; any other input is refused. Returns run_id, the run row, the workflow, the planned project_path and the variant count. Only for the person.",
+    description: "Start the workflow a canvas kind offers (a design run, say) for a brief, as the person. Needs the kind turned on, otherwise not_allowed with `Turn on <title> first`; with enable: true the person's start turns it on first, exactly as canvas.kind.enable does (the person's consent, given inline). `repo` is any folder in a git repository, known to pacer or not: a missing folder, a file or a folder outside git is invalid_input with data.field `repo`, before anything is turned on; the repository is registered as a task's is and the run starts in its top folder. Picks the project folder `<kind>/<slug>/` in the repository (slug: the title lowercased, other characters turned into `-`, at most 48 characters; an existing or already-planned folder gets `-2`, `-3`) and names it on the first line of the run's brief. `inputs.variants` picks the workflow for a variant count the kind offers; any other input is refused. Returns run_id, the run row, the workflow, the planned project_path, project_id (the project registered for the run, or null) and the variant count. Only for the person.",
     params: z.object({
       kind: kindName,
       repo: z.string().min(1).max(4096),
       brief: z.string().min(1).max(7900),
       title: z.string().min(1).max(120).optional(),
       inputs: z.record(z.string().min(1).max(64), z.union([z.string().max(64), z.number()])).optional(),
+      enable: z.boolean().optional(),
     }).strict(),
     handler: async (ctx, p, deps) => {
       assertCanvasCall(ctx, "canvas.kind.start", p, deps);
-      const plan = planStart(ctx, p);
+      // Design that is off is turned on only by this person's own consent in the same call (enable: true), as canvas.kind.enable does it.
+      const kind = kindForStart(ctx, p.kind);
+      if (!kind.enabled && p.enable !== true) throw new CoreError("not_allowed", `Turn on ${kind.title} first`, `pacer canvas enable ${kind.kind}`);
+      // The folder is checked before anything is turned on, so a wrong folder changes nothing.
+      const repo = await startRepo(ctx, p.repo);
+      // Every other input is checked before anything is turned on: a refused brief leaves Design as it was.
+      const plan = planStart(ctx, { ...p, repo }, { turningOn: !kind.enabled });
+      if (!kind.enabled) {
+        try { await enableKind(ctx, p.kind); }
+        catch (error) { releaseFolder(plan.repo, plan.folder); throw error; }
+        appendActivity(ctx, { kind: "config", level: "info", repo, text: `${kind.title} turned on by the person, to start a design run` });
+      }
       // The kind may have been turned on in another process (`pacer canvas enable` in a terminal), whose sync of the
       // plugin's workflows ended with it: the service syncs them before it starts the run.
       if (!getDefinition(ctx, plan.workflow)) {
@@ -943,11 +1149,16 @@ export const canvasOps: Record<string, OpDef> = {
       // published), every step's worktree is a task view of it, and the canvas knows the run from the first step on.
       // The run is started: failing the call now would only invite a second one. A project that cannot be registered is said
       // in the activity log; the person opens the folder once the run's work is published.
+      let projectId: string | null = null;
       try {
         const place = plannedPlace(plan.repo, plan.folder);
         if (place) {
           const project = openProject(ctx, { ...place, name: p.title ?? plan.folder.replace(/\/$/, "").split("/").at(-1)! });
           linkRunProject(ctx, project.id, run.id);
+          // The project is the kind's from its start: its canvas.json exists only once a step writes it (in that step's worktree), and
+          // until then the canvas would say the kind's checks do not apply.
+          rememberKind(ctx, project.id, plan.kind.kind);
+          projectId = project.id;
         }
       } catch (error) {
         try {
@@ -956,24 +1167,30 @@ export const canvasOps: Record<string, OpDef> = {
             text: `run ${run.id} started, but its canvas project ${plan.folder} could not be registered (${(error instanceof Error ? error.message : String(error)).slice(0, 200)}); open the folder with pacer canvas open once the run has written it` });
         } catch { /* the activity log must not fail a started run */ }
       }
-      return { run_id: run.id, run, kind: plan.kind.kind, workflow: plan.workflow, variants: plan.variants, project_path: plan.folder };
+      return { run_id: run.id, run, kind: plan.kind.kind, workflow: plan.workflow, variants: plan.variants, project_path: plan.folder, project_id: projectId };
     },
   }),
   "canvas.kind.build": op({
-    description: "Start a build run from approved boards, as the person: the project's kind names a handoff tool, which is called as the person's own tool call and returns the build brief and acceptance points without writing them; a workflow run (default pacer-dev/feature) starts, and its run branch gets one commit with those files before its first step, so every step's worktree has them. The person's checkout, index and branch are not changed. Refused (conflict, 'commit the design first: <paths>') while the project folder has uncommitted changes outside its handoff folder, because the run builds from the committed boards. The run's brief names the files by repository-relative path and the command that checks each built screen against its board. Only boards the service holds an approval of for their current content are accepted (never canvas.json's word). An unknown workflow is refused with the installed ones. Needs the running service. Only for the person.",
+    description: "Start a build run from approved boards, as the person: the project's kind names a handoff tool, which is called as the person's own tool call and returns the build brief and acceptance points without writing them; a workflow run (default pacer-dev/feature) starts, and its run branch gets one commit with those files before its first step, so every step's worktree has them. The person's checkout, index and branch are not changed. The run branch also gets the project folder as it is on disk, committed or not, so the person never commits the design; a design that changes while the build starts is refused (conflict). Boards a design run left approved on its own copy (the person approved them at its review; the run's view checkout:run-<run id>) are built from that copy: its project folder is carried instead, and the person's checkout is not read. Each board's build run is kept and canvas.project.get lists it (builds). A second build of content a build run that has not ended is building is refused (conflict); the same request again returns that run. The run's brief names the files by repository-relative path and the command that checks each built screen against its board. Only boards the service holds an approval of for their current content are accepted (never canvas.json's word). An unknown workflow is refused with the installed ones. Needs the running service. Only for the person.",
     params: z.object({ id: projectId, boards: z.array(boardId).min(1).max(BUILD_BOARDS_MAX), workflow: z.string().min(1).max(256).optional() }).strict(),
     handler: async (ctx, p, deps) => {
       assertCanvasCall(ctx, "canvas.kind.build", p, deps);
       if (!deps.inService) throw new CoreError("not_allowed", "This operation requires a running service", "Start pacer serve, or open the pacer app.");
-      const access = requireProjectFiles(ctx, p.id);
+      // A design run's project may have no folder in the person's checkout: its approved boards are on the run's copy, which the plan reads.
+      const access = requireProject(ctx, p.id);
       // One at a time per project, so a double submit finds the first one's run instead of starting a second.
       return await oneBuildAtATime(p.id, async () => {
-        const plan = await planBuild(ctx, { ...access.project, root: access.root }, { boards: p.boards, ...(p.workflow !== undefined ? { workflow: p.workflow } : {}) });
+        const plan = await planBuild(ctx, { ...access.project, root: access.root ?? access.project.root }, { boards: p.boards, ...(p.workflow !== undefined ? { workflow: p.workflow } : {}) });
         const first = existingBuildRun(ctx, plan);
         if (first) return { run: first, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
+        // Any other request for content a run is still building (another workflow, more boards) would start a second build of it.
+        const busy = liveBuildOf(ctx, p.id, plan);
+        if (busy) throw new CoreError("conflict", `board ${busy.board} is already being built: its build run ${busy.runId} has not ended`, "Follow that run; build again once it has ended.", { board: busy.board, run_id: busy.runId });
+        // The canvas shows each board's build run, also after a reload, so Build this is not offered twice for one content.
+        const onInsert = (run: RunRow) => { for (const board of plan.boards) recordBuild(ctx, p.id, board, run.id, plan.hashes[board]!, plan.sourceView); };
         const { deps: engine, spawn } = engineDeps(deps);
-        const seed = { message: `design: hand off ${plan.boards.join(", ")} for the build run`, files: plan.files, base: plan.base };
-        const run = await startRun(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, title: plan.title, origin: "human", seed }, spawn, engine);
+        const seed = { message: `design: hand off ${plan.boards.join(", ")} for the build run`, files: plan.files, base: plan.base, tree: plan.design };
+        const run = await startRun(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, title: plan.title, origin: "human", seed, onInsert }, spawn, engine);
         return { run, workflow: plan.workflow, boards: plan.boards, handoff: plan.handoff };
       });
     },

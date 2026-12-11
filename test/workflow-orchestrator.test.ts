@@ -878,6 +878,68 @@ describe("Task 5: failed, limited and overdue turns", () => {
     expect(getRun(ctx, run.id)!.reason).not.toMatch(/planner failed/);
   });
 
+  test("a failed planner turn shows the executor's own error line on the run", async () => {
+    const ctx = fakeCtx({ now: NOW });
+    writePlanner(ctx);
+    const run = insertRun(ctx, { workflow: "t/orch-chain", version: 1, repo: tmpDir(), brief: "b" });
+    addWakeup(workflowDatabase(ctx), {
+      runId: run.id, cause: "step_failed", ref: "one#1", createdAt: NOW - COALESCE_WINDOW_S,
+    });
+    const turn = await startTurn(ctx, run.id, { spawn: () => 1, skipDefaultPacing: true });
+    const report = "ran in new worktree /w\n\nInteractive session exited without an explicit completion report\n"
+      + "Last error: Error: unknown configuration field `hooks.PostToolUseFailure` for -c/--config.";
+    updateTask(ctx, turn!.taskId!, t => {
+      t.state = "failed";
+      t.result = { status: "failed", executor: "codex", model: null, files: "", report, backend: "direct" };
+    });
+    await advanceRuns({ ...ctx, now: NOW + 1 }, () => 1, undefined, { skipDefaultPacing: true });
+    expect(getRun(ctx, run.id)!.reason).toBe(
+      "planner failed 1×, retrying: Error: unknown configuration field `hooks.PostToolUseFailure` for -c/--config.");
+    expect(getTurn(ctx, turn!.id)!.reason).toContain("unknown configuration field");
+  });
+
+  for (const byPerson of [false, true]) test(`a person pause holds a scheduled planner retry (wake by person: ${byPerson})`, async () => {
+    const { pauseRunByPerson } = await import("../src/workflow/pacing");
+    const ctx = fakeCtx({ now: NOW });
+    writePlanner(ctx);
+    const run = insertRun(ctx, { workflow: "t/orch-chain", version: 1, repo: tmpDir(), brief: "b" });
+    addWakeup(workflowDatabase(ctx), {
+      runId: run.id, cause: "step_failed", ref: "one#1", createdAt: NOW - COALESCE_WINDOW_S, byPerson,
+    });
+    const turn = await startTurn(ctx, run.id, { spawn: () => 1, skipDefaultPacing: true });
+    updateTask(ctx, turn!.taskId!, t => {
+      t.state = "failed";
+      t.result = { status: "failed", executor: "codex", model: null, files: "", report: "x", backend: "direct" };
+    });
+    await advanceRuns({ ...ctx, now: NOW + 1 }, () => 1, undefined, { skipDefaultPacing: true });
+    expect(getRun(ctx, run.id)!.reason).toMatch(/planner failed 1×, retrying/);
+    pauseRunByPerson(ctx, run.id, getRun(ctx, run.id)!.rev);
+    await advanceRuns({ ...ctx, now: NOW + 1000 }, () => 1, undefined, { skipDefaultPacing: true });
+    expect(liveTurn(ctx, run.id)).toBeNull();
+    expect(getRun(ctx, run.id)!.reason).not.toMatch(/retrying/);
+    // Who woke the run is kept: the retry is held by the pause, not by forgetting the person.
+    expect(openWakeups(ctx, run.id).some(w => w.byPerson)).toBe(byPerson);
+    // The person acting again while paused starts a turn at once.
+    addWakeup(workflowDatabase(ctx), { runId: run.id, cause: "question", ref: "q_person", createdAt: NOW + 1001, byPerson: true });
+    await advanceRuns({ ...ctx, now: NOW + 1002 }, () => 1, undefined, { skipDefaultPacing: true });
+    expect(liveTurn(ctx, run.id)).not.toBeNull();
+  });
+
+  test("the executor's error line on a run is redacted", async () => {
+    const ctx = fakeCtx({ now: NOW });
+    writePlanner(ctx);
+    const run = insertRun(ctx, { workflow: "t/orch-chain", version: 1, repo: tmpDir(), brief: "b" });
+    addWakeup(workflowDatabase(ctx), { runId: run.id, cause: "step_failed", ref: "one#1", createdAt: NOW - COALESCE_WINDOW_S });
+    const turn = await startTurn(ctx, run.id, { spawn: () => 1, skipDefaultPacing: true });
+    updateTask(ctx, turn!.taskId!, t => {
+      t.state = "failed";
+      t.result = { status: "failed", executor: "codex", model: null, files: "", report: "x\nLast error: Error: bad request api_key=sk-live-123456 rejected", backend: "direct" };
+    });
+    await advanceRuns({ ...ctx, now: NOW + 1 }, () => 1, undefined, { skipDefaultPacing: true });
+    expect(getRun(ctx, run.id)!.reason).toContain("api_key=[redacted]");
+    expect(getRun(ctx, run.id)!.reason).not.toContain("sk-live");
+  });
+
   test("ordinary runner refusal still counts toward D1 backoff", async () => {
     const { parseSpent, serializeBudget, serializeSpent } = await import("../src/workflow/budget");
     const ctx = fakeCtx({ now: NOW });

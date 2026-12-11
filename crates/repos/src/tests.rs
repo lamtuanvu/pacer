@@ -273,10 +273,18 @@ fn add_without_origin_keeps_the_local_key_and_refuses_other_paths() {
     assert_eq!(add_repo(&c, &tool).unwrap()["key"], "github.com/a/tool");
     for (path, message) in [
         ("relative", "path must be absolute"),
-        ("/", "path is not a git repository"),
+        ("/", "path is not a git repository: /"),
+        (
+            "/nonexistent-pacer-repo",
+            "repo does not exist: /nonexistent-pacer-repo",
+        ),
     ] {
         assert_eq!(add_repo(&c, path).unwrap_err().message, message);
     }
+    assert_eq!(
+        add_repo(&c, "/").unwrap_err().hint.as_deref(),
+        Some("Choose the repository's folder, or run git init there first.")
+    );
 }
 
 #[test]

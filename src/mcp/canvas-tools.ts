@@ -74,6 +74,13 @@ export function registerCanvasTools(server: McpServer, run: CanvasRun): void {
       section: z.string().max(128).nullable().optional(), viewport: z.enum(["phone", "tablet", "desktop"]).nullable().optional(),
       status: z.enum(["draft", "ready", "approved"]).optional(), variant_of: z.string().min(1).nullable().optional(),
     }, p => ({ op: "canvas.board.set", params: { ...p } }));
+  tool("canvas_board_add", "Add a board for an HTML file you already wrote in the project folder (file is relative to that folder), instead of editing canvas.json. title is required; status is draft (the default) or ready; viewport, section and variant_of (the board it is a variant of) are optional. Without x, y, w and h the board is sized for its viewport and placed next to the board it is a variant of, else on a new row. expect_rev is the project's rev from canvas_get; a stale revision returns conflict, and so does a board id already in use. ready is refused with conflict while a block finding is open, and the board stays a draft. Returns the project state.",
+    {
+      id, board: z.string().min(1), file: z.string().min(1), expect_rev: z.number().int().min(0), title: z.string().min(1).max(256),
+      status: z.enum(["draft", "ready"]).optional(), viewport: z.enum(["phone", "tablet", "desktop"]).optional(),
+      section: z.string().max(128).optional(), variant_of: z.string().min(1).optional(),
+      x: COORD.optional(), y: COORD.optional(), w: SIZE.optional(), h: SIZE.optional(),
+    }, p => ({ op: "canvas.board.add", params: { ...p } }));
   tool("canvas_board_screenshot", "Look at a board: pacer shows it in a headless Chrome, Chromium, Edge or Brave with no network and returns { path, width, height } of a PNG to read. Give width and height together, in pixels, for another size than the board's own; theme is light unless you say dark. view defaults to your own changed copy, else base. Takes up to 20 seconds and needs a running pacer service. no_renderer means no such browser is installed or it does not start; other failures are timeout and screenshot_failed.",
     { id, board: z.string().min(1), view: z.string().min(1).optional(), width: z.number().int().min(1).max(4096).optional(), height: z.number().int().min(1).max(8192).optional(), theme: z.enum(["light", "dark"]).optional() },
     p => {
@@ -95,7 +102,7 @@ export function registerCanvasTools(server: McpServer, run: CanvasRun): void {
       lease: lease.optional(), after: z.string().min(1).optional(), limit: z.number().int().min(1).max(500).optional(),
     }, p => ({ op: "canvas.comment.list", params: { ...p } }));
   tool("canvas_comments_wait",
-    `Wait for the person's comments; needs the lease from canvas_attach. Returns { threads, hand_over, timedOut }: as soon as there are comments, or after timeout_s seconds (default ${WAIT_DEFAULT_S}, maximum ${WAIT_MAX_S}) with timedOut true. `
+    `Wait for the person's comments; needs the lease from canvas_attach. Returns { threads, hand_over, timedOut }: as soon as there are comments; as soon as the person approves one of your boards, with approved naming them (stop then); or after timeout_s seconds (default ${WAIT_DEFAULT_S}, maximum ${WAIT_MAX_S}) with timedOut true. `
     + "Confirm on receipt, BEFORE editing, without blocking: call canvas_comments_list or canvas_comment_reply with the lease. Passing hand_over as confirm to canvas_comments_wait also confirms, but that call then waits for new comments up to timeout_s (default 600): give it a small timeout_s (1 is the minimum), or make it the wait that ends the round. Omit confirm when hand_over was null. Marking a thread addressed does not confirm it: confirm first, or the same comments are sent again. "
     + "Comments you do not confirm come back on the next wait. The canvas shows you as waiting meanwhile, and the lease is renewed. "
     + "End every round of work by calling canvas_comments_wait, and when timedOut is true and you have nothing else to do, call it again: the person's comments reach you only while you wait.",

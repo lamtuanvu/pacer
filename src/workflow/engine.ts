@@ -1399,7 +1399,7 @@ export async function startPendingEntries(
 
 export async function startRun(
   ctx: Ctx,
-  input: { workflow: string; repo: string; brief: string; title?: string; priority?: RunPriority; publish?: "draft"; origin?: string; seed?: RunSeed },
+  input: { workflow: string; repo: string; brief: string; title?: string; priority?: RunPriority; publish?: "draft"; origin?: string; seed?: RunSeed; onInsert?: (run: RunRow) => void },
   spawn?: SpawnRunner,
   deps: EngineDeps = defaultEngineDeps,
   child?: {
@@ -1509,7 +1509,13 @@ export async function startRun(
     } : {}),
   });
   let run: RunRow;
-  try { run = insert(); }
+  try {
+    run = input.onInsert ? workflowDatabase(ctx).transaction(() => {
+      const row = insert();
+      input.onInsert!(row);
+      return row;
+    }).immediate() : insert();
+  }
   catch (error) { if (seeded) await dropSeededBranch(ctx, input.repo, runBranchName(seeded.id)); throw error; }
   finally { if (seeded) seedingDone(ctx, seeded.id); }
   if (child ? child.publishOptIn === "draft" : input.publish === "draft") setPublishOptIn(ctx, run.id, "draft");
@@ -2080,7 +2086,9 @@ export async function joinFanout(ctx: Ctx, run: RunRow, def: WorkflowDef, settle
     branches,
     done: done.length,
     failed: failed.length,
-    ...(stepDef.join === "settled" ? { failedBranches: failed.map(r => r.branch!).sort() } : {}),
+    // Under `settled`, failedBranches lists every branch the join goes on without; rejectedBranches the ones among them the review rejected
+    // (a design variant the person did not choose), which are a decision, not a failure.
+    ...(stepDef.join === "settled" ? { failedBranches: failed.map(r => r.branch!).sort(), rejectedBranches: failed.filter(r => r.error === REVIEW_REJECTED).map(r => r.branch!).sort() } : {}),
     ...(verdict !== undefined ? { verdict } : {}),
   };
   // One yield before the join row: a concurrent join of the same attempt (the
@@ -2626,6 +2634,8 @@ export async function answerHumanStep(
   deps: EngineDeps = defaultEngineDeps,
   spawn?: SpawnRunner,
   note?: string,
+  /** The answer came through the running service, which may check a design's boards before refusing an approve. */
+  opts: { inService?: boolean } = {},
 ): Promise<RunRow> {
   if (typeof given !== "string" || given.length < 1) throw new CoreError("invalid_input", "answer must be a non-empty string");
   const run = getRun(ctx, runId);
@@ -2664,6 +2674,19 @@ export async function answerHumanStep(
       throw new CoreError("not_allowed", "Only the person can answer this question");
     }
   }
+  // A review linked to a canvas project (a design run): approving is refused while a board the run drew is blocked, or not yet checked for its
+  // content, as approving on the canvas is. Checked before the claim, so the review stays open and can be answered revise.
+  if (answer === "approve" && answered.question.kind === "approve_revise") {
+    const canvas = listQuestions(ctx, runId, "open").find(q => q.askerKind === "human_step" && q.stepId === stepId && q.attempt === row.attempt && q.link?.canvas)?.link?.canvas;
+    if (canvas) {
+      const { canvasInUse } = await import("../canvas/store");
+      if (canvasInUse(ctx)) {
+        const link = await import("../canvas/run-link");
+        await link.assertRunApprovable(ctx, canvas, runId, { check: opts.inService === true });
+        link.assertNoQueuedComments(ctx, canvas, runId);
+      }
+    }
+  }
   // Publishing gate (D5/R2-F6): tip is read BEFORE the claim; grant callers refused
   // before burning the step; decision is written inside claimStepAnswer's transaction.
   const humanDef = def.steps[stepId];
@@ -2681,6 +2704,10 @@ export async function answerHumanStep(
     if (ctx.env.PACER_RUN_GRANT) {
       throw new CoreError("not_allowed", "publish approval requires a person");
     }
+    // A build a canvas build started is published only after each board's verify passed (src/canvas/build.ts), as a design run's approve
+    // waits on its boards' checks above. Checked before the claim, so the question stays open.
+    const { canvasInUse } = await import("../canvas/store");
+    if (canvasInUse(ctx)) (await import("../canvas/build")).assertBuildVerified(ctx, run.id);
     await adoptGeneratedBranches(ctx, run);
     const branch = branchOwner(ctx, run).branch;
     if (!branch) {

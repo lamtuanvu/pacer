@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { PluginError, type HostClient } from "@pacer/plugin";
 import { readReport } from "../checks";
 import { parseAccept, staleBy } from "../handoff/accept";
-import { capMismatches, diffPoints, type VerifyResult } from "../verify/diff";
+import { capMismatches, describeMismatches, diffPoints, extraElementNames, type VerifyResult } from "../verify/diff";
 import { folder, projectAccess, ToolError } from "./access";
 import { readIndex } from "./check";
 
@@ -11,14 +11,16 @@ const BOARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MISMATCHES_MAX = 500;
 const URL_MAX = 2048;
 
-export interface VerifyOutput { result: VerifyResult; screenshots: { built: string | null; board: string | null }; notes: string[] }
+export interface VerifyOutput { result: VerifyResult; differences: string[];
+  /** The built screen's elements no acceptance point matched (result.extraElements counts them), by name; not differences, only what else is there. */
+  extras: string[]; screenshots: { built: string | null; board: string | null }; notes: string[] }
 
 /**
  * No handoff in the folder verify reads. After `pacer canvas build` this is expected in the person's checkout: the build commits its
- * handoff on the run's branch only. Handoff is deterministic, so writing one here for the same board content gives the same points.
+ * handoff on the run's branch only, so verify reads the run's worktree when given `--run`.
  */
 export const noHandoff = (project: string, board: string): string =>
-  `board ${board} has no handoff in this folder (handoff/${board}.accept.json). A build run's handoff is on the run's branch, not in your checkout. Write one here with pacer x pacer-design handoff --project ${project} --boards ${board}, then run verify again.`;
+  `board ${board} has no handoff in this folder (handoff/${board}.accept.json). A build run's handoff is on the run's branch, not in your checkout: add --run <run id> to verify in the run's worktree (pacer x pacer-design verify --project ${project} --board ${board} --url <url> --run <run id>). To check a screen built from this checkout instead, write a handoff here with pacer x pacer-design handoff --project ${project} --boards ${board}, then run verify again.`;
 
 /** What the host said when it refused or failed a request, in the tool's own words: its code first, as the other tools do. */
 function hostFailure(error: unknown): ToolError {
@@ -71,5 +73,7 @@ export async function verify(input: { project?: unknown; board?: unknown; url?: 
   try { await host.call("capability.canvas.verifyRecord", { board, result }); }
   catch (error) { throw hostFailure(error); }
   if (made.boardScreenshot === null) notes.push(`no picture of the board was made: ${made.boardScreenshotWhy ?? "the host's browser could not show it"}`);
-  return { result, screenshots: { built: made.screenshot, board: made.boardScreenshot }, notes };
+  const extras = extraElementNames(accept, built);
+  if (extras.more) notes.push(`${result.extraElements} elements of the built screen match no acceptance point; ${extras.names.length} are named in extras`);
+  return { result, differences: describeMismatches(accept, result.mismatches), extras: extras.names, screenshots: { built: made.screenshot, board: made.boardScreenshot }, notes };
 }

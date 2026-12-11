@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { RunDetail } from "../../../../src/dashboard/screens/types";
 import {
-  boardAvailability, conversationRail, orchestratorNeedsAttention, executionWaves, pickSpecArtifact, artifactMetas,
+  boardAvailability, conversationRail, orchestratorNeedsAttention, executionWaves, pickSpecArtifact, artifactMetas, finishedSpecText,
   reviewerPanels, sentenceCase, stripSteps, testsAndPr, type BoardChild, type BoardInput, type BoardMessage, type BoardQuestion,
 } from "../../../../src/view-model/run-board";
 import {
@@ -226,7 +226,7 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
             ? <DesignStrip runId={runId} query={query} showOpenRun={false} />
             : <section className="rv-section" aria-label="Steps">
               <h2 className="rv-title">Steps</h2>
-              <RunStrip steps={stripSteps(view.input.detail, view.input.questions ?? [])} />
+              <RunStrip steps={stripSteps(view.input.detail, view.input.questions ?? [], view.input.children)} />
             </section>}
           {openQuestions.length ? (
             <section className="rv-section" aria-label="Needs your answer">
@@ -241,7 +241,7 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
           {railNode}
         </>}
         {active === "brainstorm" && orchTaskId ? (
-          <BrainstormBoard runId={runId} taskId={orchTaskId} spec={specArtifact} questions={openQuestions.filter(q => !/publish/i.test(q.stepId ?? ""))}
+          <BrainstormBoard runId={runId} taskId={orchTaskId} spec={specArtifact} specText={finishedSpecText(view.input.detail.steps)} questions={openQuestions.filter(q => !/publish/i.test(q.stepId ?? ""))}
             canAnswer={canAnswer} api={api} onAnswered={answered} onConflict={reloadQuestion} fetchText={fetchText} revision={detailState?.stamp} />
         ) : null}
         {active === "review" && <ReviewerPanel panels={reviewerPanels(view.input.detail, view.input.decisions)} />}

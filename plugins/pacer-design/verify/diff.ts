@@ -66,3 +66,32 @@ export function diffPoints(accept: AcceptFile, built: Report, from: { url?: stri
   mismatches.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   return { board: accept.board, hash: accept.hash, url: from.url ?? "", matched, mismatches, extraElements: built.elements.length - matched, at: from.at ?? 0 };
 }
+
+/** At most this many extra elements are named. */
+export const EXTRAS_NAMED_MAX = 20;
+
+/**
+ * The built screen's elements that no acceptance point matched (`extraElements` counts them), named for a person or an agent: role or tag,
+ * then its accessible name or text, then its selector, at most `max` of them. The text is the built page's, cut short and on one line.
+ */
+export function extraElementNames(accept: AcceptFile, built: Report, max = EXTRAS_NAMED_MAX): { names: string[]; more: number } {
+  const used = new Set([...matchPoints(accept, built).values()].filter((e): e is ReportElement => !!e));
+  const extras = built.elements.filter(e => !used.has(e));
+  const words = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 60);
+  const names = extras.slice(0, max).map(e => {
+    const label = words(e.name ?? "") || words(e.text);
+    return `${e.role ?? e.tag}${label ? ` "${label}"` : ""} (${e.selector})`;
+  });
+  return { names, more: Math.max(0, extras.length - max) };
+}
+
+/** One line per difference for a person or an agent: the element's label (its selector for a handoff written before labels), then what differs. */
+export function describeMismatches(accept: AcceptFile, mismatches: readonly Mismatch[]): string[] {
+  const labels = new Map(accept.points.map(p => [p.key, p.label ?? p.selector]));
+  return mismatches.map(m => {
+    const name = labels.get(m.key) ?? m.selector;
+    return m.kind === "missing" ? `${name}: not found on the built screen`
+      : m.kind === "text" ? `${name}: text is "${m.actual}", expected "${m.expected}"`
+        : `${name}: ${m.property} is ${m.actual}, expected ${m.expected}`;
+  });
+}

@@ -2,7 +2,7 @@ import { useDialogs } from "../ds/useDialogs";
 import { browserSessionIdentity, sessionRuntimes } from "../term/runtime";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { agentInfo, markAgent } from "../../../src/view-model/agents";
-import { capacity, counts as snapshotCounts, plannerMeter } from "../../../src/view-model/selectors";
+import { capacity, plannerMeter, workCounts } from "../../../src/view-model/selectors";
 import type { ClientSnapshot } from "../../../src/view-model/snapshot";
 import { executorLabel } from "../../../src/view-model/words";
 import { usageSourceWords, usageView, usageWindowView } from "../../../src/view-model/usage";
@@ -69,7 +69,8 @@ export function StatusBar({ route, snapshot, registry, terminal }: { route?: Rou
       return `${executorLabel(executor.id)} ${view.figure}${spoken(executor.usageState, view.figure)}`;
     }),
   ];
-  const counts = snapshot ? snapshotCounts(snapshot) : null;
+  // Run steps are work too: a design run's waiting step shows here as queued.
+  const counts = snapshot ? workCounts(snapshot) : null;
   const hints = usageOpen ? [{ keys: "Escape", label: "close usage" }] : [];
   const budget = (key: string, agent: string, name: string, state: Parameters<typeof usageView>[0]) => {
     const view = usageView(state, now);

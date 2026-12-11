@@ -12,7 +12,7 @@ import { addThread, getThread, replyThread, setDelivery, THREAD_COMMENT_LIMIT, t
 import type { Batch } from "../src/canvas/deliver";
 import { canvasDeliveryTick, publishThreads } from "../src/canvas/publish";
 import type { ProjectState } from "../src/canvas/scan";
-import { canvasDatabase, listRevisions } from "../src/canvas/store";
+import { canvasDatabase, listRevisions, recordApproval } from "../src/canvas/store";
 import { inbox, markRead } from "../src/messaging/store";
 import { outboxPath } from "../src/link/paths";
 import { createTask, updateTask } from "../src/tasks/store";
@@ -240,6 +240,22 @@ test("wait is for the attached caller, returns when a send delivers, and clears 
   expect([last.waiting, last.waitingUntil]).toEqual([false, null]);
   expect(await call(agent, "canvas.comment.wait", { id, lease: a.lease, confirm: got.hand_over, timeout_s: 1 })).toEqual({ participant: "external:claude-code", threads: [], hand_over: null, timedOut: true });
   expect(getThread(ctx, t.id)!.delivery).toBe("read");
+});
+
+test("a wait returns when the person approves a board of the agent's view, and names it", async () => {
+  const { ctx, agent, id } = await setup();
+  const { attachment: a } = await call<{ attachment: Attachment }>(agent, "canvas.attach", { id });
+  // Approved before the wait: not news to this wait.
+  recordApproval(ctx, id, "b", "0".repeat(64));
+  const waiting = call(agent, "canvas.comment.wait", { id, lease: a.lease, timeout_s: 20 });
+  await Bun.sleep(200);
+  const started = Date.now();
+  recordApproval(ctx, id, "a", "1".repeat(64));
+  const got = await waiting;
+  expect(Date.now() - started).toBeLessThan(5000);
+  expect(got).toEqual({ participant: "external:claude-code", threads: [], hand_over: null, approved: ["a"], timedOut: false });
+  // Nothing new: the next wait times out as before.
+  expect(await call(agent, "canvas.comment.wait", { id, lease: a.lease, timeout_s: 1 })).toMatchObject({ timedOut: true });
 });
 
 test("a generic session takes comments queued before it waits; its lease does not work for another participant", async () => {

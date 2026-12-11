@@ -116,3 +116,9 @@
 .pc-new-task__intro>.pc-new-task__crumb{order:0}
 .pc-new-task__intro>.pc-new-task__title{order:1}
 .pc-new-task__intro>.pc-caption{order:2}
+
+/* Add a repository folder… under the repository picker. */
+.pc-add-repo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.pc-add-repo .pc-input { flex: 1 1 var(--size-200); min-width: 0; }
+.pc-add-repo .pc-field__error { flex-basis: 100%; }
+.pc-add-repo__open { align-self: flex-start; }

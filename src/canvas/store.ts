@@ -6,6 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { taskDatabase } from "../tasks/store";
+import { getRun, workflowSchemaPresent } from "../workflow/store";
 import { CoreError } from "../core/errors";
 import type { Ctx } from "../types";
 import { parseIndex, type CanvasIndex } from "./schema";
@@ -58,6 +59,7 @@ export function canvasDatabase(ctx: Ctx): Database {
   const db = taskDatabase(ctx);
   if (ready.has(db)) return db;
   db.transaction(() => {
+    const backfillBuilds = !db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'canvas_build_boards'").get();
     db.exec(`
       CREATE TABLE IF NOT EXISTS canvas_projects(
         id TEXT PRIMARY KEY, root TEXT NOT NULL UNIQUE, repo TEXT NULL, rel_path TEXT NULL, name TEXT NOT NULL,
@@ -73,8 +75,19 @@ export function canvasDatabase(ctx: Ctx): Database {
         project_id TEXT NOT NULL, root TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(project_id, root));
       CREATE TABLE IF NOT EXISTS canvas_approvals(
         project_id TEXT NOT NULL, board TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project_id, board));
+      CREATE TABLE IF NOT EXISTS canvas_builds(
+        project_id TEXT NOT NULL, board TEXT NOT NULL, run_id TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project_id, board));
+      -- Durable membership and host-owned verification of each board for each build.
+      CREATE TABLE IF NOT EXISTS canvas_build_boards(
+        run_id TEXT NOT NULL, project_id TEXT NOT NULL, board TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL,
+        mismatches INTEGER NULL, source_view TEXT, PRIMARY KEY(run_id, project_id, board));
+      CREATE INDEX IF NOT EXISTS canvas_build_boards_project ON canvas_build_boards(project_id, board, hash);
       CREATE TABLE IF NOT EXISTS canvas_view_index(
         project_id TEXT NOT NULL, view TEXT NOT NULL, files TEXT NOT NULL, PRIMARY KEY(project_id, view));
+      -- The person's approval of a design run's boards at its review, kept apart from the base view's approvals (canvas_approvals): a run's
+      -- copy of a board never replaces, or makes lapse, what the person approved in their checkout.
+      CREATE TABLE IF NOT EXISTS canvas_run_approvals(
+        project_id TEXT NOT NULL, view TEXT NOT NULL, board TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project_id, view, board));
       -- Phase 4: the run a canvas kind started for a project (canvas.kind.start), known before any of its steps touches the project.
       CREATE TABLE IF NOT EXISTS canvas_run_projects(
         project_id TEXT NOT NULL, run_id TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project_id, run_id));
@@ -118,6 +131,20 @@ export function canvasDatabase(ctx: Ctx): Database {
         project_id TEXT NOT NULL, view TEXT NOT NULL, board TEXT NOT NULL, key TEXT NOT NULL, signature TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL,
         PRIMARY KEY(project_id, view, board));
     `);
+    const buildColumns = db.query<{ name: string }, []>("PRAGMA table_info(canvas_build_boards)").all();
+    const addSourceView = !buildColumns.some(c => c.name === "source_view");
+    if (addSourceView) db.exec("ALTER TABLE canvas_build_boards ADD COLUMN source_view TEXT");
+    if (backfillBuilds) db.exec(`INSERT INTO canvas_build_boards(run_id, project_id, board, hash, at)
+      SELECT run_id, project_id, board, hash, at FROM canvas_builds`);
+    // Earlier builds did not record their source view. Recover an unambiguous run approval
+    // that existed at handoff only when the base board had no matching approval.
+    if (backfillBuilds || addSourceView) db.exec(`
+      UPDATE canvas_build_boards AS b SET source_view = (
+        SELECT min(a.view) FROM canvas_run_approvals a
+        WHERE a.project_id = b.project_id AND a.board = b.board AND a.hash = b.hash AND a.at <= b.at
+        HAVING count(*) = 1)
+      WHERE NOT EXISTS (SELECT 1 FROM canvas_approvals a
+        WHERE a.project_id = b.project_id AND a.board = b.board AND a.hash = b.hash AND a.at <= b.at)`);
     const columns = db.query<{ name: string }, []>("PRAGMA table_info(canvas_projects)").all().map(c => c.name);
     if (!columns.includes("index_hash")) db.exec("ALTER TABLE canvas_projects ADD COLUMN index_hash TEXT NULL");
     if (!columns.includes("common_dir")) db.exec("ALTER TABLE canvas_projects ADD COLUMN common_dir TEXT NULL");
@@ -199,6 +226,16 @@ export function linkRunProject(ctx: Ctx, projectId: string, runId: string): void
   canvasDatabase(ctx).query("INSERT OR IGNORE INTO canvas_run_projects(project_id, run_id, at) VALUES(?,?,?)").run(projectId, runId, ctx.now);
 }
 
+/** The projects a run is linked to. */
+export function projectsOfRun(ctx: Ctx, runId: string): string[] {
+  return canvasDatabase(ctx).query<{ project_id: string }, [string]>("SELECT project_id FROM canvas_run_projects WHERE run_id = ? ORDER BY project_id").all(runId).map(r => r.project_id);
+}
+
+/** Whether a run is linked to a canvas project (canvas.kind.start, or the person's approval at its review). */
+export function runHasProject(ctx: Ctx, runId: string): boolean {
+  return !!canvasDatabase(ctx).query("SELECT 1 FROM canvas_run_projects WHERE run_id = ? LIMIT 1").get(runId);
+}
+
 /** The runs started for this project, newest first. */
 export function runsOfProject(ctx: Ctx, projectId: string): string[] {
   return canvasDatabase(ctx).query<{ run_id: string }, [string]>("SELECT run_id FROM canvas_run_projects WHERE project_id = ? ORDER BY at DESC, run_id").all(projectId).map(r => r.run_id);
@@ -259,10 +296,70 @@ export function clearApproval(ctx: Ctx, projectId: string, board: string): void 
   canvasDatabase(ctx).query("DELETE FROM canvas_approvals WHERE project_id = ? AND board = ?").run(projectId, board);
 }
 
+/** Records the person's approval, at a design run's review, of a board's content on that run's copy (`view` is the run's view). */
+export function recordRunApproval(ctx: Ctx, projectId: string, view: string, board: string, hash: string): void {
+  canvasDatabase(ctx).query(
+    `INSERT INTO canvas_run_approvals(project_id, view, board, hash, at) VALUES(?,?,?,?,?)
+     ON CONFLICT(project_id, view, board) DO UPDATE SET hash = excluded.hash, at = excluded.at`,
+  ).run(projectId, view, board, hash, Date.now());
+}
+
+/** The approvals of a design run's copy: approved content hash by board id. */
+export function listRunApprovals(ctx: Ctx, projectId: string, view: string): Map<string, string> {
+  return new Map(canvasDatabase(ctx).query<{ board: string; hash: string }, [string, string]>(
+    "SELECT board, hash FROM canvas_run_approvals WHERE project_id = ? AND view = ?").all(projectId, view).map(r => [r.board, r.hash]));
+}
+
 /** Approved content hash by board id. */
 export function listApprovals(ctx: Ctx, projectId: string): Map<string, string> {
   return new Map(canvasDatabase(ctx).query<{ board: string; hash: string }, [string]>(
     "SELECT board, hash FROM canvas_approvals WHERE project_id = ?").all(projectId).map(r => [r.board, r.hash]));
+}
+
+/** The latest build run started for a board (base view), and the content it was started for. */
+export interface BuildRow { board: string; runId: string; hash: string; at: number }
+export function recordBuild(ctx: Ctx, projectId: string, board: string, runId: string, hash: string, sourceView = "base"): void {
+  const db = canvasDatabase(ctx);
+  const at = Date.now();
+  db.transaction(() => {
+    db.query("INSERT INTO canvas_build_boards(run_id, project_id, board, hash, at, source_view) VALUES(?,?,?,?,?,?)")
+      .run(runId, projectId, board, hash, at, sourceView);
+    db.query(
+      `INSERT INTO canvas_builds(project_id, board, run_id, hash, at) VALUES(?,?,?,?,?)
+       ON CONFLICT(project_id, board) DO UPDATE SET run_id = excluded.run_id, hash = excluded.hash, at = excluded.at`,
+    ).run(projectId, board, runId, hash, at);
+  }).immediate();
+}
+/** Whether a run was started by a build of a canvas project's boards (canvas.kind.build), for any project. */
+export function isBuildRun(ctx: Ctx, runId: string): boolean {
+  return buildsOfRun(ctx, runId).length > 0;
+}
+
+/** Each handed-off board of the nearest canvas build in the run's ancestry. */
+export function buildsOfRun(ctx: Ctx, runId: string): (BuildRow & { projectId: string; sourceView: string | null; mismatches: number | null })[] {
+  const db = canvasDatabase(ctx);
+  const seen = new Set<string>();
+  for (let id: string | undefined = runId; id && !seen.has(id); id = getRun(ctx, id)?.parentRunId) {
+    const rows = db.query<BuildRow & { projectId: string; sourceView: string | null; mismatches: number | null }, [string]>(
+      "SELECT project_id AS projectId, board, run_id AS runId, hash, at, source_view AS sourceView, mismatches FROM canvas_build_boards WHERE run_id = ? ORDER BY project_id, board").all(id);
+    if (rows.length) return rows;
+    seen.add(id);
+  }
+  return [];
+}
+
+export function listBuilds(ctx: Ctx, projectId: string): BuildRow[] {
+  const db = canvasDatabase(ctx);
+  const latest = db.query<BuildRow, [string]>(
+    "SELECT board, run_id AS runId, hash, at FROM canvas_builds WHERE project_id = ? ORDER BY board").all(projectId);
+  if (!latest.length || !workflowSchemaPresent(ctx)) return latest;
+  // A newer build may concern a different revision. Keep the previous running revision discoverable after a reload.
+  const others = db.query<BuildRow, [string]>(
+    `SELECT b.board, b.run_id AS runId, b.hash, b.at FROM canvas_build_boards b
+     JOIN workflow_runs r ON r.id = b.run_id AND r.status IN ('running','waiting')
+     JOIN canvas_builds latest ON latest.project_id = b.project_id AND latest.board = b.board
+     WHERE b.project_id = ? AND b.run_id != latest.run_id ORDER BY b.board, b.at DESC`).all(projectId);
+  return [...latest, ...others];
 }
 
 /** Remembers a view's last good canvas.json (written only when it changes), so a malformed or missing

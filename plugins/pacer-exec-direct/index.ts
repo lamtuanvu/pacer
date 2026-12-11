@@ -1,4 +1,4 @@
-import { PluginError, serve, type Handler } from "@pacer/plugin";
+import { LAST_ERROR_PREFIX, PluginError, lastErrorLine, serve, type Handler } from "@pacer/plugin";
 import { z } from "zod";
 import { manifest } from "./manifest";
 export { manifest } from "./manifest";
@@ -133,7 +133,8 @@ async function runOwned(params: z.infer<typeof ownedInput>, host: Parameters<Han
       const stdout = Buffer.from(encoded.stdoutBase64, "base64").toString("utf8");
       const stderr = Buffer.from(encoded.stderrBase64, "base64").toString("utf8");
       const report = completed?.summary ?? (owned.session === "interactive"
-        ? `Interactive session exited without an explicit completion report${state.report?.summary ? `\n\n${state.report.summary.slice(-4000)}` : ""}`
+        ? `Interactive session exited without an explicit completion report${state.report?.summary ? `\n\n${state.report.summary.slice(-4000)}` : ""}${
+          state.exitCode !== 0 && lastErrorLine(`${stdout}\n${stderr}`) ? `\n${LAST_ERROR_PREFIX}${lastErrorLine(`${stdout}\n${stderr}`)}` : ""}`
         : (stdout.trim() || stderr.trim()).slice(-4000));
       if (owned.session === "interactive" && !completed &&
         (state.report?.status === "done" || state.report?.status === "failed"))

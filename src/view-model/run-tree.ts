@@ -1,6 +1,6 @@
 /** Run step tree from `run.get` (shared by the TUI run view and the app run view). Framework-free. */
 import type { RunDetail, RunQuestion, RunStepRow } from "../dashboard/screens/types";
-import { fanoutAttempt } from "../workflow/fanout";
+import { fanoutAttempt, REVIEW_REJECTED } from "../workflow/fanout";
 export interface TreeLine {
   id: string;
   stepId: string;
@@ -68,7 +68,8 @@ function graphOrder(detail: RunDetail, stepIds: string[]): string[] {
 
 function fanoutStatus(branches: RunStepRow[], join?: RunStepRow): string {
   if (join) return join.status;
-  if (branches.some(b => b.status === "failed")) return "failed";
+  // A branch the review rejected (a variant not chosen) is a decision: it does not make the fan-out read failed.
+  if (branches.some(b => b.status === "failed" && !stepRejected(b))) return "failed";
   if (branches.some(b => b.status === "running")) return "running";
   if (branches.some(b => b.status === "waiting")) return "waiting";
   if (branches.length && branches.every(b => b.status === "done")) return "done";
@@ -106,7 +107,25 @@ function stepWaitsOnYou(
   return openKeys.has(`${step.stepId}\0\0${step.branch ?? ""}`);
 }
 
+/** The child runs a parent's generate steps started, by run id: their step rows are what is running. */
+export type ChildSteps = Readonly<Record<string, { readonly steps: readonly { stepId: string; status: string; attempt?: number; branch?: string }[] } | undefined>>;
+
+/** The steps running in the child run a waiting generate step started (its plan's work), or null when the step is not that or nothing there runs. */
+export function liveChildWork(step: { status: string; result?: unknown }, children: ChildSteps | undefined): string[] | null {
+  if (step.status !== "waiting" || !step.result || typeof step.result !== "object") return null;
+  const id = (step.result as { childRunId?: unknown }).childRunId;
+  const child = typeof id === "string" ? children?.[id] : undefined;
+  if (!child) return null;
+  const running = [...new Set(child.steps.filter(s => s.status === "running").map(s => s.stepId))];
+  return running.length ? running : null;
+}
+
 export const WAITING_FOR_REVIEW = "waiting for review";
+
+/** A step whose work the review rejected: for a `review: person` fan-out (design variants) a variant the person did not choose. */
+export function stepRejected(step: { status: string; error?: string }): boolean {
+  return step.status === "failed" && step.error === REVIEW_REJECTED;
+}
 
 /** A step parked for its verdict: it waits with its task's result (a generate
  *  step waiting on its child run does not). The CLI reads the same fact. */

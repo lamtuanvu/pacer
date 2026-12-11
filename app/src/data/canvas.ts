@@ -37,7 +37,13 @@ export function signal<T>(initial: T): Signal<T> {
 }
 
 /** One row of canvas.project.list, and the value of a canvas_project event. */
-export interface ProjectSummary { id: string; name: string; root: string; rev: number; boards: number; index_error: string | null }
+export interface ProjectSummary {
+  id: string; name: string; root: string; rev: number; boards: number; index_error: string | null;
+  /** Base boards waiting for the person's review (status ready) and approved; absent from an older service. */
+  ready?: number; approved?: number;
+  /** A Claude Design export opened read-only: agents cannot change it. */
+  read_only?: boolean;
+}
 /** canvas.project.get: the project state plus the token path its boards are served under. */
 export type CanvasProjectState = ProjectState & {
   preview_base: string; attachments?: PublicAttachment[];
@@ -45,7 +51,14 @@ export type CanvasProjectState = ProjectState & {
   check_kinds?: string[];
   /** The workflow run the project belongs to, for the person: its review context. Null or absent when none. */
   run?: ({ runId: string; step: string; status: string } & ReviewContext) | null;
+  /** The latest build run of each board, for the person; absent from an older service. */
+  builds?: BuildRun[];
+  /** A Claude Design export opened read-only: its boards are shown, nothing is written to it. */
+  read_only?: boolean;
+  export?: { format: string; version: number; title: string };
 };
+/** A board's latest build run (`builds` in canvas.project.get): the board content it was started for, and how the run stands. */
+export interface BuildRun { board: string; runId: string; hash: string; at: number; workflow: string; status: string }
 /** An attached agent, and when this page last heard of it (ms): the service renews a waiting one every 30 s. */
 export type SeenAttachment = PublicAttachment & { seenMs: number };
 /** How a comment write went; `message` says why it did not. */
@@ -56,8 +69,8 @@ export interface BoardPatch {
   section?: string | null; viewport?: "phone" | "tablet" | "desktop" | null; status?: BoardStatus; variant_of?: string | null;
 }
 /** What `canvas.kind.start` takes, and what it answers with. */
-export interface StartParams { kind: string; repo: string; brief: string; title?: string; inputs?: { variants: number } }
-export interface StartedRun { run_id: string; kind: string; workflow: string; variants: number | null; project_path: string }
+export interface StartParams { kind: string; repo: string; brief: string; title?: string; inputs?: { variants: number }; /** Turn the kind on first: the person's consent, given in the dialog. */ enable?: boolean }
+export interface StartedRun { run_id: string; kind: string; workflow: string; variants: number | null; project_path: string; /** The project registered for the run; absent from an older service, null when none could be. */ project_id?: string | null }
 export type CanvasClient = Pick<ApiClient, "call">;
 
 /** What the design plugin's `system-read` returns for a project that has a system (the plugin owns the type; the app reads only these fields). */
@@ -140,14 +153,17 @@ export function canvasStore(client: CanvasClient) {
     attachments.value = (next.attachments ?? []).map(a => ({ ...a, seenMs: known.find(k => k.projectId === a.projectId && k.view === a.view && k.attachedAt === a.attachedAt && k.lastSeenAt === a.lastSeenAt)?.seenMs ?? Date.now() }));
     state.value = next;
   }
-  /** Reads the open project's run again (`run` in canvas.project.get), keeping the rest of the state. A failure keeps what was shown. */
+  /** Reads the open project's run and build runs again (`run`, `builds` in canvas.project.get), keeping the rest of the state. A failure keeps what was shown. */
   async function refreshRun(): Promise<void> {
     const id = state.value?.project.id;
     if (!id) return;
     try {
       const next = await client.call<CanvasProjectState>("canvas.project.get", { id });
       const current = state.value;
-      if (current?.project.id === id && JSON.stringify(current.run ?? null) !== JSON.stringify(next.run ?? null)) state.value = { ...current, run: next.run ?? null };
+      if (current?.project.id !== id) return;
+      // The build runs too: the Build tab shows how a board's build run stands.
+      const same = JSON.stringify(current.run ?? null) === JSON.stringify(next.run ?? null) && JSON.stringify(current.builds ?? []) === JSON.stringify(next.builds ?? []);
+      if (!same) state.value = { ...current, run: next.run ?? null, builds: next.builds ?? [] };
     } catch { /* the next run event reads it again */ }
   }
   /** Adopt a state a write returned (settled, without preview_base). */
@@ -187,9 +203,9 @@ export function canvasStore(client: CanvasClient) {
     const result = await client.call<{ revisions: RevisionRow[] }>("canvas.board.revisions", { id: current.project.id, board, ...(view ? { view } : {}) });
     return Array.isArray(result?.revisions) ? result.revisions : [];
   }
-  /** Opens (registers) a project folder by absolute path and returns its id. */
-  async function openFolder(path: string): Promise<string> {
-    const opened = await client.call<ProjectState>("canvas.project.open", { path });
+  /** Opens (registers) a project folder by absolute path and returns its id. A Claude Design export needs a mode: read-only, or import a copy (whose id is returned). */
+  async function openFolder(path: string, mode?: "read_only" | "import"): Promise<string> {
+    const opened = await client.call<ProjectState>("canvas.project.open", { path, ...(mode ? { mode } : {}) });
     return opened.project.id;
   }
 
@@ -468,6 +484,8 @@ export function canvasStore(client: CanvasClient) {
       const summary: ProjectSummary = {
         id, name: String(data.name ?? ""), root: String(data.root ?? ""), rev: Number(data.rev ?? 0),
         boards: Number(data.boards ?? 0), index_error: typeof data.index_error === "string" ? data.index_error : null,
+        ...(typeof data.ready === "number" ? { ready: data.ready } : {}), ...(typeof data.approved === "number" ? { approved: data.approved } : {}),
+        ...(data.read_only === true ? { read_only: true } : {}),
       };
       // Events can arrive out of order across service threads: an older revision than the one
       // held is stale and ignored (ruling R21).

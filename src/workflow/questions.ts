@@ -19,7 +19,7 @@ import {
 import { directInputAvailable } from "../session/send";
 import type { GenerateStep, HumanStep } from "./schema";
 import { resolveTemplateText } from "./template";
-import { addRevisionNote, soleAuthorOf } from "../canvas/run-link";
+import { addRevisionNote, approveRunBoards, runDraftThreads, soleAuthorOf } from "../canvas/run-link";
 import { canvasInUse } from "../canvas/store";
 import { deliverDeps, sendThreads } from "../canvas/deliver";
 import type { EngineDeps } from "./engine";
@@ -144,6 +144,8 @@ export type QuestionDeps = {
   spawnRunner?: SpawnRunner;
   /** Optional engine deps so human_step answers can advance with a test stub. */
   engineDeps?: EngineDeps;
+  /** The answer came through the running service (answerHumanStep may then check a design's boards). */
+  inService?: boolean;
 };
 
 /** Redacted question entity for link/plugins: id, run, status, blocks only — no bodies. */
@@ -438,7 +440,9 @@ export function raiseMissingApprovalQuestions(ctx: Ctx): number {
 /** A revise answer with a note, on a question linked to a canvas project: the note becomes a project thread when the person left no comment, so the revising agent
  *  reads one place. The note is also in the step result, so a failure here (project closed, folder gone) loses nothing. */
 function noteRevisionOnCanvas(ctx: Ctx, q: QuestionRow, answer: string, note: string | undefined, answeredBy: string, spawn?: SpawnRunner): void {
-  if (!q.link || answer !== "revise" || !note?.trim() || !canvasInUse(ctx)) return;
+  if (!q.link || answer !== "revise" || !canvasInUse(ctx)) return;
+  sendDraftsForRevision(ctx, q, answeredBy, spawn);
+  if (!note?.trim()) return;
   try {
     const thread = addRevisionNote(ctx, q.link.canvas, note.trim(), answeredBy);
     // A note anchored in one author's own view goes to that task now, as the person's comment, through the ordinary comment delivery. With several
@@ -450,6 +454,31 @@ function noteRevisionOnCanvas(ctx: Ctx, q: QuestionRow, answer: string, note: st
     }
   } catch (error) {
     console.warn(`pacer: question ${q.id}: the revise note could not be added to canvas ${q.link.canvas}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** The person answered revise: the comments they wrote on the boards and did not send yet are the request. They go to the run's revision
+ *  through the ordinary delivery, which holds them until the revision step's task exists. The orchestrator's answer sends nothing of the person's. */
+function sendDraftsForRevision(ctx: Ctx, q: QuestionRow, answeredBy: string, spawn?: SpawnRunner): void {
+  if (answeredBy !== "person" || !q.link) return;
+  try {
+    // Only the run's: drafts on its views and on boards its tasks drew. Drafts elsewhere on the project are not this review's and stay drafts.
+    const drafts = runDraftThreads(ctx, q.link.canvas, q.runId);
+    if (!drafts.length) return;
+    void sendThreads(ctx, q.link.canvas, drafts.map(t => t.id), deliverDeps({ caller: "human", startTasks: true, ...(spawn ? { spawnRunner: spawn } : {}) })).catch(error => {
+      console.warn(`pacer: question ${q.id}: the comments were not sent to the revision: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  } catch (error) {
+    console.warn(`pacer: question ${q.id}: the comments on canvas ${q.link.canvas} could not be sent: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** The person approved a design at a review linked to a canvas project: the boards on the run's copy are approved as they are now, so the person
+ *  never approves them a second time on the canvas. An orchestrator's approve records nothing: only a person approves a board. */
+function approveOnCanvas(ctx: Ctx, q: QuestionRow, answer: string, answeredBy: string): void {
+  if (!q.link || answer !== "approve" || answeredBy !== "person" || !canvasInUse(ctx)) return;
+  try { approveRunBoards(ctx, q.link.canvas, q.runId); } catch (error) {
+    console.warn(`pacer: question ${q.id}: the approved boards of canvas ${q.link.canvas} could not be recorded: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -482,6 +511,7 @@ export function resolveHumanStepQuestion(
   completeWakeupRef(ctx, runId, "question", q.id);
   completeWakeupRef(ctx, runId, "question", stepWakeRef(runId, stepId, attempt));
   noteRevisionOnCanvas(ctx, q, answer, note, answeredBy, spawn);
+  approveOnCanvas(ctx, q, answer, answeredBy);
   void publishQuestionEntity(ctx, answered);
   return answered;
 }
@@ -661,6 +691,7 @@ export async function answerQuestion(
       deps.engineDeps,
       deps.spawnRunner,
       parsed.note,
+      { inService: deps.inService === true },
     );
     const settled = getQuestion(ctx, current.id);
     if (!settled || settled.status !== "answered") {

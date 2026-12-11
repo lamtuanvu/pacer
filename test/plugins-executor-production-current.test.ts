@@ -121,6 +121,18 @@ test("local interactive owner preserves the session files and fails a wrapper ex
   } finally { cleanup(); }
 });
 
+test("an interactive agent that dies at start-up reports its own error line", async () => {
+  const { ctx, task, cfg, cleanup } = fixture();
+  const executable = ctx.which("codex")!;
+  writeFileSync(executable, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo codex-cli 0.175.0; exit 0; fi\n"
+    + "echo 'Error: unknown configuration field `hooks.PostToolUseFailure` for -c/--config.' >&2\nexit 1\n", { mode: 0o700 });
+  try {
+    const out = await runOwnedDirectCurrent({ ...ctx, run: realRun }, { ...cfg, session: "interactive" }, task);
+    expect(out.exec.code).toBe(1);
+    expect(out.report).toContain("Last error: Error: unknown configuration field `hooks.PostToolUseFailure` for -c/--config.");
+  } finally { cleanup(); }
+});
+
 test("a human-held interactive root is refused by the owned direct route", async () => {
   const { ctx, task, cfg, cleanup } = fixture();
   try {
