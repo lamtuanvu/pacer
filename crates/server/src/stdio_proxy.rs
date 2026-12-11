@@ -521,12 +521,20 @@ async fn forward_input<
                         key: sync.1,
                         replies: &mut *sync.2,
                     };
+                    // With a core its plugin frames need this loop to pump them, so the core
+                    // renders the status; with none, the door's built-in readers answer.
+                    let mut planner = crate::native::planner_effects::PlannerEffects {
+                        inner: &mut effects,
+                        ctx: request_ctx.clone(),
+                        status: pacer_foundation::core_off::is_off()
+                            .then(|| std::sync::Arc::clone(&status)),
+                    };
                     let result = pacer_config_ops::setup_effects::call(
                         &request_ctx,
                         op.name,
                         params,
                         false,
-                        &mut effects,
+                        &mut planner,
                     )
                     .await;
                     if let Some(id) = request.get("id") {

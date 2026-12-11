@@ -498,8 +498,13 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 target: state.core.target().await,
             };
             let app = auth == auth::AuthKind::Cookie;
+            let mut planner = crate::native::planner_effects::PlannerEffects {
+                inner: &mut effects,
+                ctx: ctx.clone(),
+                status: Some(Arc::clone(&state.status)),
+            };
             let result =
-                pacer_config_ops::setup_effects::call(&ctx, op.name, params, app, &mut effects);
+                pacer_config_ops::setup_effects::call(&ctx, op.name, params, app, &mut planner);
             return match result.await {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                 Err(error) => native_error(error),

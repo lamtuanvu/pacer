@@ -6,6 +6,7 @@ pub mod lifecycle;
 pub mod liveness;
 pub mod open_session;
 pub mod opener;
+pub mod planner;
 pub mod takeover;
 pub mod terminal_ops;
 pub mod terminals;
