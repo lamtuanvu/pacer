@@ -21,7 +21,9 @@ pub mod root;
 mod runs;
 pub mod sweep;
 
-pub use auto::{auto_clean_enabled, auto_clean_sweep, auto_clean_task};
+pub use auto::{
+    auto_clean_enabled, auto_clean_sweep, auto_clean_task, retry_lock_ids, with_clean_locks,
+};
 pub use bounded::auto_clean_bounded;
 pub use chain::{cleanable, cleanable_chain};
 pub use resolution::{Resolver, resolution_reason};

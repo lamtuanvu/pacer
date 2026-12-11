@@ -321,10 +321,7 @@ fn attach(
     let ready = match ready_from(runner, ctx, task, dir, wrapper) {
         Ok(r) => r,
         Err(e) => {
-            let _ = pacer_store::append_activity(
-                ctx,
-                json!({"type": "attempt_recovery_failed", "task": id, "text": e}),
-            );
+            crate::activity::record(ctx, crate::activity::Note::RecoveryFailed, &id, &e);
             report.kept.push(id);
             return;
         }
@@ -415,10 +412,7 @@ fn settle_gone(
     let ready = match ready_from(runner, ctx, task, dir, wrapper) {
         Ok(r) => r,
         Err(e) => {
-            let _ = pacer_store::append_activity(
-                ctx,
-                json!({"type": "attempt_recovery_failed", "task": id, "text": e}),
-            );
+            crate::activity::record(ctx, crate::activity::Note::RecoveryFailed, &id, &e);
             report.kept.push(id);
             return;
         }

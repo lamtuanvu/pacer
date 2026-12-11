@@ -93,6 +93,46 @@ pub fn auto_clean_task(ctx: &Ctx, task_id: &str) {
     lock_all(ctx, &ids, &ids, &mut |key| clean_one(ctx, key));
 }
 
+/// A task and the retry ancestors that may own its checkout, whose clean locks a retry takes.
+pub fn retry_lock_ids(ctx: &Ctx, task_id: &str) -> Vec<String> {
+    let mut ids = std::collections::BTreeSet::from([task_id.to_owned()]);
+    if let Ok(mut store) = TaskStore::open(&ctx.pacer_home) {
+        let mut next = store.read(task_id).ok().flatten();
+        while let Some(task) = next {
+            if !ids.insert(id(&task).to_owned()) && id(&task) != task_id {
+                break;
+            }
+            next = task
+                .get("retryOf")
+                .and_then(Value::as_str)
+                .and_then(|parent| store.read(parent).ok().flatten());
+        }
+    }
+    ids.into_iter().collect()
+}
+
+/// Runs `f` holding the `clean-<id>` lock of every id, taken in sorted order (R37: a retry or a
+/// resumed turn reuses a worktree a sweep could otherwise delete). `Err` when a lock times out.
+pub fn with_clean_locks<T>(ctx: &Ctx, ids: &[String], f: impl FnOnce() -> T) -> Result<T, String> {
+    let mut sorted = ids.to_vec();
+    sorted.sort();
+    sorted.dedup();
+    nest(ctx, &sorted, Box::new(f))
+}
+
+fn nest<'a, T>(ctx: &Ctx, ids: &[String], f: Box<dyn FnOnce() -> T + 'a>) -> Result<T, String> {
+    match ids.split_first() {
+        None => Ok(f()),
+        Some((first, rest)) => with_lock(
+            ctx,
+            &format!("clean-{first}"),
+            LockOptions::default(),
+            || nest(ctx, rest, f),
+        )
+        .map_err(|error| error.to_string())?,
+    }
+}
+
 fn lock_all(ctx: &Ctx, locks: &[String], keys: &[String], each: &mut dyn FnMut(&str)) {
     let Some((first, rest)) = locks.split_first() else {
         keys.iter().for_each(|key| each(key));

@@ -147,10 +147,11 @@ pub(crate) fn stuck(inner: &Inner, ctx: &Ctx, r: &Ready) {
         return;
     }
     let _ = std::fs::write(&marker, "");
-    let _ = pacer_store::append_activity(
+    crate::activity::record(
         ctx,
-        json!({"type": "attempt_wrapper_stuck", "task": r.id,
-            "text": "the attempt could not be stopped; the task keeps its slot"}),
+        crate::activity::Note::WrapperStuck,
+        &r.id,
+        "the attempt could not be stopped; the task keeps its slot",
     );
     let _ = inner;
 }
@@ -447,10 +448,11 @@ fn fold(
             if next != phase && phase_at.elapsed() >= Duration::from_secs(1) {
                 if next == "stalled" {
                     let minutes = (last_output.elapsed().as_secs() / 60).max(1);
-                    let _ = pacer_store::append_activity(
+                    crate::activity::record(
                         ctx,
-                        json!({"type": "stalled", "task": r.id, "notify": true,
-                            "text": format!("No progress for {minutes} min")}),
+                        crate::activity::Note::Stalled,
+                        &r.id,
+                        &format!("No progress for {minutes} min"),
                     );
                 }
                 phase = next;
@@ -614,9 +616,11 @@ pub(crate) fn handle(
                 Default::default(),
                 now,
             );
-            let _ = pacer_store::append_activity(
+            crate::activity::record(
                 &ctx,
-                json!({"type": "agent_warning", "task": r.id, "text": format!("{category}: {text}")}),
+                crate::activity::Note::AgentWarning,
+                &r.id,
+                &format!("{category}: {text}"),
             );
         }
         AgentEvent::Progress { .. } | AgentEvent::Usage { .. } => {}

@@ -472,6 +472,41 @@ fn m6_retry_on_done_managed_work_queues_a_waiting_retry_once() {
     untouched(&sb);
 }
 
+#[test]
+fn m6_a_retry_replayed_after_the_policy_closed_returns_the_original_result() {
+    let sb = sandbox();
+    let repo = sb.repo().display().to_string();
+    let mut rpc = hello(&sb);
+    let root = submit(&mut rpc, &repo, json!({}));
+    set_state(&sb, &root, "running", |_| {});
+    set_state(&sb, &root, "done", |task| {
+        task["attempts"] = json!([{"executor": "codex", "startedAt": 1.0, "endedAt": 2.0}]);
+        task["review"] = json!({"accepted": false, "at": 3.0});
+        task["result"] = json!({"status": "done", "executor": "codex"});
+    });
+    let rev = state_of(&sb, &root)["rev"].as_i64().unwrap_or_default();
+    let params =
+        json!({"id": root, "expect_rev": rev, "requestId": "retry-open", "feedback": "again"});
+    let first = rpc.call("dispatch.retry", params.clone());
+    assert_eq!(ok(&first)["state"], "queued", "{first}");
+    let closed = format!(
+        "{STRATEGY}plugins:\n  policy:\n    mode: closed\n  installed:\n    guard:\n      version: 1.0.0\n      capabilities: []\n      policy: true\n"
+    );
+    fs::write(sb.pacer_home().join("strategy.yaml"), closed).unwrap_or_else(|e| panic!("{e}"));
+    let replay = rpc.call("dispatch.retry", params);
+    assert_eq!(ok(&replay)["state"], "queued", "{replay}");
+    assert_eq!(
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM work_retry_requests WHERE task_id=?",
+            &root
+        ),
+        1
+    );
+    drop(rpc);
+    untouched(&sb);
+}
+
 /// A running root that may delegate, with `n` queued children made through its grant.
 fn family(sb: &Sandbox, service: &Service, n: usize) -> (String, String, Vec<String>) {
     let repo = sb.repo().display().to_string();
@@ -712,7 +747,8 @@ fn m10_stopping_a_subtree_leaves_a_waiting_node_answerable() {
     ok(&reply);
     assert!(!state_of(&sb, &root)["stopPending"].is_null());
     // A running node is told to stop (`stopPending`); its tracker, or supervision when it has
-    // none, settles it (R52). With no attempt behind it here, it stays `running` until then.
+    // none, settles it (R52). With no attempt behind it here, it stays `running`; the final
+    // `stopped` of a real attempt is asserted in `review.rs` (m10_stop_...).
     assert!(!state_of(&sb, &running)["stopPending"].is_null());
     // A node waiting for its parent's answer without a live worker is not stopped (`stopWork`).
     assert_eq!(state_of(&sb, &waiting)["state"], "needs_input");

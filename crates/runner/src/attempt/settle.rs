@@ -250,10 +250,7 @@ pub(crate) fn settle(
     let result = store::settle_write(&inner.home, &r.id, now, write, after, &|_| {});
     let _ = std::fs::write(r.dir.join("report.md"), &output);
     if let Err(e) = result {
-        let _ = pacer_store::append_activity(
-            ctx,
-            json!({"type": "attempt_settle_failed", "task": r.id, "text": e}),
-        );
+        crate::activity::record(ctx, crate::activity::Note::SettleFailed, &r.id, &e);
         return false;
     }
     true

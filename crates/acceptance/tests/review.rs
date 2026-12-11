@@ -5,6 +5,7 @@
 //! session (`send_back`), review verdicts with their activity entry, wait, dismiss and
 //! request-review, over HTTP and stdio. Stub agents are first on `PATH`; `launchctl` and
 //! `systemctl` are recording stubs; `HOME` and `PACER_HOME` are temporary.
+use pacer_acceptance::stubs::acp;
 use pacer_acceptance::stubs::claude::{Act, Scenario};
 use pacer_acceptance::{Opts, Sandbox, Service};
 use serde_json::{Value, json};
@@ -576,6 +577,238 @@ fn v10_a_wrapper_lost_with_an_open_question_settles_and_a_late_answer_is_refused
     );
     assert_eq!(code(&late), "conflict", "{late}");
     assert_eq!(starts(&log).len(), 1, "an answer started another agent");
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn w1_an_answer_stays_on_the_question_it_answered_when_the_agent_asks_again() {
+    let sb = setup();
+    let turn = vec![
+        Act::tool(
+            "AskUserQuestion",
+            json!({"questions": [{"question": "First question?"}]}),
+        ),
+        Act::tool(
+            "AskUserQuestion",
+            json!({"questions": [{"question": "Second question?"}]}),
+        ),
+        Act::text("going on"),
+        Act::ok("finished after both answers"),
+    ];
+    let log = claude(
+        &sb,
+        &Scenario {
+            turns: vec![turn],
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "ask twice");
+    let first = asked(&sb, &id);
+    assert!(
+        first["question"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("First"),
+        "{first}"
+    );
+    let reply = http_json(
+        &sb,
+        &service,
+        "task.answer",
+        json!({"id": id, "text": "answer-one"}),
+    );
+    assert!(reply.get("error").is_none(), "{reply}");
+    // The second question is open and unanswered; the first answer did not land on it.
+    let second = {
+        let open = |t: &Value| {
+            t["question"]["text"]
+                .as_str()
+                .is_some_and(|q| q.contains("Second"))
+        };
+        assert!(
+            sb.wait_until(WAIT, || open(&stored(&sb, &id))),
+            "{}\n{}",
+            stored(&sb, &id),
+            service_logs(&sb)
+        );
+        stored(&sb, &id)
+    };
+    assert!(second["question"]["answer"].is_null(), "{second}");
+    let reply = http_json(
+        &sb,
+        &service,
+        "task.answer",
+        json!({"id": id, "text": "answer-two"}),
+    );
+    assert!(reply.get("error").is_none(), "{reply}");
+    let task = settled(&sb, &id);
+    assert_eq!(task["state"], "done", "{task}");
+    let seen = journal(&sb, &id, 1);
+    assert!(seen.contains("answer-one") && seen.contains("answer-two"));
+    assert_eq!(starts(&log).len(), 1, "a second agent started");
+    drop(service);
+    quiet(&sb);
+}
+
+/// Acceptance managed_dispatch m10: a stop on running managed work leaves `stopPending` and the
+/// attempt's tracker settles it `stopped` (here, with the agent blocked on a question).
+#[test]
+fn m10_stop_on_running_managed_work_ends_in_stopped() {
+    let sb = setup();
+    let _log = claude(
+        &sb,
+        &Scenario {
+            turns: vec![ask("Which port?")],
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let submitted = http_json(
+        &sb,
+        &service,
+        "dispatch.submit",
+        json!({"goal": "pick a port", "repo": sb.repo().display().to_string(),
+            "options": {}}),
+    );
+    let id = submitted["result"]["task_id"].as_str().unwrap().to_owned();
+    asked(&sb, &id);
+    let reply = http_json(&sb, &service, "dispatch.stop", json!({"id": id}));
+    assert!(reply.get("error").is_none(), "{reply}");
+    let task = settled(&sb, &id);
+    assert_eq!(task["state"], "stopped", "{task}");
+    drop(service);
+    quiet(&sb);
+}
+
+const GROK: &str = "planner: codex\naccounts:\n  grok: {kind: grok, usage: unmetered, usage_source: unmetered}\n  codex: {kind: codex, usage: unmetered, usage_source: unmetered}\nrunners:\n  grok: {}\nrouting:\n  - default: [grok]\n";
+
+/// W5, ACP: an ACP agent that ends its turn on a question settles `needs_input`; the answer
+/// resumes the harness session (`session/load`, not `session/new`) and the task finishes.
+#[test]
+fn w5_an_answer_resumes_an_acp_agent_on_its_session() {
+    let sb = setup();
+    fs::write(sb.pacer_home().join("strategy.yaml"), GROK).unwrap();
+    let dir = sb.scratch("acp");
+    let (first, second) = (dir.join("first.json"), dir.join("second.json"));
+    let stub_log = dir.join("stub.log");
+    let mine = |turn: Vec<acp::Act>| {
+        acp::Scenario {
+            agent_name: "grok".into(),
+            turns: vec![turn],
+            ..acp::Scenario::default()
+        }
+        .to_json()
+        .to_string()
+    };
+    fs::write(
+        &first,
+        mine(vec![
+            acp::Act::text("Which colour should the button be?"),
+            acp::Act::end(),
+        ]),
+    )
+    .unwrap();
+    fs::write(
+        &second,
+        mine(vec![acp::Act::text("Made it blue."), acp::Act::end()]),
+    )
+    .unwrap();
+    // Each launch is a new process that plays turn one of its scenario: the first launch asks,
+    // the later ones finish.
+    let seen = dir.join("launched");
+    sb.stub_script(
+        "grok",
+        &format!(
+            "#!/bin/bash\ncase \"$*\" in\n  *\"agent stdio\"*)\n    if [ -e '{seen}' ]; then S='{second}'; else S='{first}'; fi\n    touch '{seen}'\n    PACER_STUB_ACP_SCENARIO=\"$S\" PACER_STUB_LOG='{log}' exec -a grok '{stub}' \"$@\" ;;\n  --version) echo 'grok 1.0.0' ;;\n  --help) printf 'Commands:\\n  whoami   Show the account\\n' ;;\n  \"whoami --format json\") echo '{{\"isAuthenticated\":true,\"status\":\"authenticated\"}}' ;;\nesac\nexit 0\n",
+            seen = seen.display(),
+            first = first.display(),
+            second = second.display(),
+            log = stub_log.display(),
+            stub = env!("CARGO_BIN_EXE_pacer-stub-acp")
+        ),
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "make a button");
+    let open = asked(&sb, &id);
+    assert_eq!(open["state"], "needs_input", "{open}");
+    let reply = http_json(
+        &sb,
+        &service,
+        "task.answer",
+        json!({"id": id, "text": "blue", "expect_rev": open["rev"]}),
+    );
+    assert!(reply.get("error").is_none(), "{reply}");
+    let task = settled(&sb, &id);
+    assert_eq!(task["state"], "done", "{task}\n{}", service_logs(&sb));
+    assert_eq!(task["attempts"].as_array().unwrap().len(), 2, "{task}");
+    let log = fs::read_to_string(&stub_log).unwrap_or_default();
+    assert!(log.contains("session/load"), "no session/load: {log}");
+    assert_eq!(log.matches("session/new").count(), 1, "{log}");
+    assert!(log.contains("blue"), "the prompt lacks the answer: {log}");
+    drop(service);
+    quiet(&sb);
+}
+
+/// W5, Codex: a `requestUserInput` server request is an open question of the live attempt; the
+/// answer reaches the app server through the tracker's driver and the turn goes on.
+#[test]
+fn w5_a_live_answer_reaches_a_codex_app_server_request() {
+    use pacer_acceptance::stubs::codex;
+    let sb = setup();
+    fs::write(
+        sb.pacer_home().join("strategy.yaml"),
+        CLAUDE
+            .replace("planner: codex", "planner: claude-code")
+            .replace("claude-code: {}", "codex: {}")
+            .replace("[claude-code]", "[codex]"),
+    )
+    .unwrap();
+    let file = sb.scratch("codex-scenario").join("scenario.json");
+    fs::write(
+        &file,
+        codex::Scenario {
+            turns: vec![vec![
+                codex::Act::request(
+                    "item/tool/requestUserInput",
+                    json!({"itemId": "q1", "questions": [{"id": "db", "header": "DB",
+                        "question": "Which database?", "isOther": true, "isSecret": false,
+                        "options": [{"label": "SQLite", "description": "embedded"}]}]}),
+                ),
+                codex::Act::text("answered"),
+            ]],
+            ..codex::Scenario::default()
+        }
+        .to_json()
+        .to_string(),
+    )
+    .unwrap();
+    sb.stub("codex-probe", pacer_acceptance::Recipe::Ok);
+    sb.stub_script(
+        "codex",
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in\n  app-server) PACER_STUB_CODEX_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/codex-probe\" \"$@\" ;;\nesac\n",
+            file.display(),
+            env!("CARGO_BIN_EXE_pacer-stub-codex")
+        ),
+    );
+    fs::create_dir_all(sb.home().join(".codex")).unwrap();
+    fs::write(sb.home().join(".codex/auth.json"), "{}").unwrap();
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "pick a database");
+    let open = asked(&sb, &id);
+    let reply = http_json(
+        &sb,
+        &service,
+        "task.answer",
+        json!({"id": id, "text": "SQLite", "expect_rev": open["rev"]}),
+    );
+    assert!(reply.get("error").is_none(), "{reply}");
+    let task = settled(&sb, &id);
+    assert_eq!(task["state"], "done", "{task}\n{}", service_logs(&sb));
+    assert_eq!(task["attempts"].as_array().unwrap().len(), 1, "{task}");
+    assert!(journal(&sb, &id, 1).contains("SQLite"));
     drop(service);
     quiet(&sb);
 }

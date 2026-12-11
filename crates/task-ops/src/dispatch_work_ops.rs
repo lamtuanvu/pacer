@@ -632,7 +632,25 @@ fn restart(ctx: &Ctx, op: &str, p: &Value, answer: bool) -> Result<Value, CoreEr
                 return answer_live_work(ctx, &mut st, &p, &input, &task, expect_rev);
             }
         }
-        readmit(ctx, &mut st, &id)?;
+        // A replay returns the first result whatever the policy says now (`restartWork`).
+        let key = sha(format!(
+            "{}:{}",
+            if answer { "answer" } else { "retry" },
+            str_of(&p, "requestId")
+        ));
+        let replayed = st
+            .tasks
+            .connection()
+            .map_err(internal)?
+            .query_row(
+                "SELECT 1 FROM work_retry_requests WHERE task_id=? AND key=?",
+                rusqlite::params![id, key],
+                |_| Ok(()),
+            )
+            .is_ok();
+        if !replayed {
+            readmit(ctx, &mut st, &id)?;
+        }
         restart_work(
             &mut st.tasks,
             &id,

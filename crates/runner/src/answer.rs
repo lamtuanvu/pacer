@@ -95,10 +95,11 @@ impl Pending {
             Ok(()) => json!({"ok": true}),
             Err(why) => json!({"ok": false, "error": why}),
         };
-        let tmp = file(&self.dir, &self.key, "result.tmp");
-        if std::fs::write(&tmp, body.to_string()).is_ok() {
-            let _ = std::fs::rename(&tmp, file(&self.dir, &self.key, "result"));
-        }
+        // 0600, written whole under its own name then renamed (SEC-7).
+        let _ = pacer_foundation::fsutil::write_private(
+            &file(&self.dir, &self.key, "result"),
+            body.to_string().as_bytes(),
+        );
     }
 }
 
@@ -142,7 +143,12 @@ fn post(dir: &Path, question: &OpenQuestion, text: &str, now: f64) -> Result<Str
     if file(dir, &key, "taken").exists() || file(dir, &key, "json").exists() {
         return Err(AnswerError::Duplicate);
     }
-    let tmp = file(dir, &key, "tmp");
+    // Its own name: concurrent posters must not swap bodies under each other (B3).
+    let tmp = file(
+        dir,
+        &key,
+        &format!("{}.{:016x}.tmp", std::process::id(), rand::random::<u64>()),
+    );
     let body = json!({"request": question.id, "text": text, "at": now});
     pacer_foundation::fsutil::write_private(&tmp, body.to_string().as_bytes()).map_err(io)?;
     // `link` fails when the name exists: exactly one poster wins.
@@ -255,6 +261,30 @@ mod tests {
             wait_result(dir.path(), &key, Duration::from_millis(100)),
             Some(Err("not open".into()))
         );
+    }
+
+    #[test]
+    fn concurrent_posts_never_swap_texts() {
+        for round in 0..50 {
+            let dir = tempfile::tempdir().unwrap();
+            let q = question(round);
+            let path = dir.path().to_path_buf();
+            let handles: Vec<_> = ["A-text", "B-text"]
+                .into_iter()
+                .map(|text| {
+                    let (path, q) = (path.clone(), q.clone());
+                    std::thread::spawn(move || post(&path, &q, text, 1.0))
+                })
+                .collect();
+            let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+            let wins: Vec<usize> = (0..2).filter(|i| results[*i].is_ok()).collect();
+            assert_eq!(wins.len(), 1, "{results:?}");
+            let taken = take_pending(dir.path());
+            assert_eq!(taken.len(), 1);
+            let expected = ["A-text", "B-text"][wins[0]];
+            assert_eq!(taken[0].text, expected, "round {round}");
+            assert_eq!(results[1 - wins[0]], Err(AnswerError::Duplicate));
+        }
     }
 
     #[test]

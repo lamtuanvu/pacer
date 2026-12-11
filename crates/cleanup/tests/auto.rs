@@ -77,3 +77,32 @@ fn a_sweep_asked_to_stop_stops_between_tasks() {
     let swept = auto_clean_sweep(&fx.ctx, &|| true).unwrap().unwrap();
     assert!(swept.removed.is_empty() && wt.exists());
 }
+
+#[test]
+fn a_retry_holds_every_ancestor_clean_lock_while_it_runs() {
+    let fx = Fx::new();
+    let (parent, child) = (id(1), id(2));
+    let (a, b) = (fx.worktree(&parent), fx.worktree(&child));
+    fx.task(&parent, &a, json!({"retriedBy": child}));
+    fx.task(&child, &b, json!({"retryOf": parent}));
+    let ids = pacer_cleanup::retry_lock_ids(&fx.ctx, &child);
+    assert_eq!(ids, vec![parent.clone(), child.clone()]);
+    // Inside, both locks are taken: a second, short-timeout claim on the parent's fails.
+    let value = pacer_cleanup::with_clean_locks(&fx.ctx, &ids, || {
+        let held = pacer_foundation::lock::with_lock(
+            &fx.ctx,
+            &format!("clean-{parent}"),
+            pacer_foundation::lock::LockOptions {
+                timeout: std::time::Duration::from_millis(150),
+                ..Default::default()
+            },
+            || (),
+        );
+        assert!(held.is_err(), "the ancestor's lock was not held");
+        7
+    })
+    .unwrap();
+    assert_eq!(value, 7);
+    // Released afterwards.
+    assert!(pacer_cleanup::with_clean_locks(&fx.ctx, &ids, || ()).is_ok());
+}

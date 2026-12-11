@@ -563,9 +563,20 @@ fn retry_inner(
         },
     ));
     let host = Host { ctx };
-    let mut admission = state(ctx)?;
-    let admitted = admit(ctx, &mut admission, &host, request).map_err(core_error)?;
-    let retry = admitted.task;
+    // The checkout may be an ancestor's: hold their clean locks until the successor is linked.
+    let locks = pacer_cleanup::retry_lock_ids(ctx, id);
+    let (admission, retry) = pacer_cleanup::with_clean_locks(ctx, &locks, || {
+        let mut admission = state(ctx)?;
+        let admitted = admit(ctx, &mut admission, &host, request).map_err(core_error)?;
+        Ok::<_, CoreError>((admission, admitted.task))
+    })
+    .map_err(|e| {
+        CoreError::new(
+            Code::Unavailable,
+            format!("could not lock {id} for retry: {e}"),
+        )
+    })??;
+    let mut admission = admission;
     let of = admission
         .read(id)
         .map_err(|e| store_error(e.0))?
@@ -652,14 +663,22 @@ pub(super) fn answer(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
         && task["retriedBy"].is_null();
     if waiting && pacer_lifecycle::resumable_session(&task).is_some() {
         let rev = task["rev"].as_i64().unwrap_or_default();
-        let queued = pacer_lifecycle::resume_turn(
-            &mut store,
-            id,
-            rev,
-            &pacer_lifecycle::Turn::Answer(text.to_owned()),
-            ctx.now,
-        )
-        .map_err(|error| match error {
+        let locked = pacer_cleanup::with_clean_locks(ctx, &[id.to_owned()], || {
+            pacer_lifecycle::resume_turn(
+                &mut store,
+                id,
+                rev,
+                &pacer_lifecycle::Turn::Answer(text.to_owned()),
+                ctx.now,
+            )
+        })
+        .map_err(|e| {
+            CoreError::new(
+                Code::Unavailable,
+                format!("could not lock {id} to resume: {e}"),
+            )
+        })?;
+        let queued = locked.map_err(|error| match error {
             pacer_lifecycle::ResumeError::Conflict { .. } => changed(ctx, &task),
             pacer_lifecycle::ResumeError::UnknownTask(id) => {
                 CoreError::new(Code::UnknownTask, format!("unknown task {id}"))
@@ -721,15 +740,9 @@ pub(crate) fn answer_live_question(
                 AnswerError::Io(why) => CoreError::new(Code::Internal, why),
             })
         })?;
-    // The tracker clears the question when the agent resolves it; if it has not yet, record it.
-    let _ = delivered;
-    let _ = store.update_current(id, ctx.now, |t| {
-        if t["question"].is_object() && t["question"].get("answer").is_none() {
-            t["question"]["answer"] = json!(text);
-            t["question"]["answeredAt"] = json!(ctx.now);
-        }
-        Ok(())
-    });
+    // The record is left to the tracker: it clears the question when the agent resolves that
+    // request. Writing the answer here could land on the agent's next question (B1).
+    let _ = (delivered, &store);
     store
         .read(id)
         .map_err(store_error)?

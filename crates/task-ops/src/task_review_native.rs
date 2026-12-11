@@ -349,15 +349,22 @@ fn send_back_or_retry(
         }
         let note = request.note.clone().unwrap_or_default();
         let rev = task["rev"].as_i64().unwrap_or_default();
-        let queued = resume_turn(store, id, rev, &Turn::Feedback(note), ctx.now).map_err(
-            |error| match error {
-                pacer_lifecycle::ResumeError::Conflict { message, task } => {
-                    conflict(ctx, store, &message, &task)
-                }
-                pacer_lifecycle::ResumeError::UnknownTask(id) => unknown(&id),
-                pacer_lifecycle::ResumeError::Store(e) => internal(e),
-            },
-        )?;
+        let locked = pacer_cleanup::with_clean_locks(ctx, &[id.to_owned()], || {
+            resume_turn(store, id, rev, &Turn::Feedback(note), ctx.now)
+        })
+        .map_err(|e| {
+            CoreError::new(
+                Code::Unavailable,
+                format!("could not lock {id} to resume: {e}"),
+            )
+        })?;
+        let queued = locked.map_err(|error| match error {
+            pacer_lifecycle::ResumeError::Conflict { message, task } => {
+                conflict(ctx, store, &message, &task)
+            }
+            pacer_lifecycle::ResumeError::UnknownTask(id) => unknown(&id),
+            pacer_lifecycle::ResumeError::Store(e) => internal(e),
+        })?;
         announce(ctx, &queued);
         let api = project_api_task(ctx, store, &queued)?;
         return Ok(json!({"task": api, "retry": api}));

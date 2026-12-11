@@ -6,6 +6,7 @@
 //! atomically and hands the reserved task to an attempt launcher (S1.9a). The attempt
 //! itself (write-ahead steps 2 to 5, supervision, outcome) arrives with S1.9b behind the
 //! [`drain::Launcher`] seam.
+pub(crate) mod activity;
 pub mod answer;
 pub mod attempt;
 pub mod drain;
