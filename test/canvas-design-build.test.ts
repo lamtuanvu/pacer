@@ -500,3 +500,47 @@ test("C6/M2: a note whose branch cannot be removed is kept for the next start; a
   } finally { await shutdownPlugins(ctx); }
 });
 
+
+test("boards a design run left approved on its own copy are built from that copy: the build branch carries the run's design, the person's checkout is not read or changed", async () => {
+  const { insertRun, updateRun } = await import("../src/workflow/store");
+  const { linkRunProject } = await import("../src/canvas/store");
+  const { runWorktreePath } = await import("../src/supervisor/worktree");
+  const { runView } = await import("../src/canvas/views");
+  const { ctx, id, folder, repo } = await world({ approve: false });
+  try {
+    // The design run's branch holds the approved design; the person's checkout has an older one.
+    const RUN_HTML = "<!doctype html><title>Home</title><h1>Welcome back</h1><p>from the run</p>";
+    const run = insertRun(ctx, { workflow: "pacer-design/design", version: 1, repo, brief: "B", title: "Design" });
+    git(repo, "branch", `pacer/run-${run.id}`);
+    const wt = runWorktreePath(ctx, repo, run.id);
+    mkdirSync(dirname(wt), { recursive: true });
+    git(repo, "worktree", "add", "-q", wt, `pacer/run-${run.id}`);
+    writeFileSync(join(wt, "design", "boards", "home.html"), RUN_HTML);
+    git(wt, "commit", "-qam", "approved design");
+    linkRunProject(ctx, id, run.id);
+    updateRun(ctx, run.id, getRun(ctx, run.id)!.rev, { status: "done" });
+    const view = runView(run.id);
+    // The person approved it at the run's review: the service's record, and the run copy's reports and check.
+    recordApproval(ctx, id, "home", sha(RUN_HTML));
+    for (const theme of ["light", "dark"]) {
+      const now = reportKey(ctx, id, "home", view);
+      const path = reportPath(ctx, id, "home", now.key, { w: 1440, h: 900 }, theme);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, JSON.stringify(report(shown, { board: "home", hash: now.board.hash, theme } as any)));
+    }
+    await callOp(ctx, "canvas.check.run", { id, board: "home", view }, HUMAN);
+    expect(projectState(ctx, id).boards.find(b => b.view === view && b.id === "home")).toMatchObject({ status: "approved" });
+    const statusBefore = gitOut(repo, "status", "--porcelain");
+    const out = await build(ctx, id, {}) as any;
+    const branch = getRun(ctx, out.run.id)!.branch!;
+    // The build's branch carries the run's design and the handoff of it.
+    expect(gitOut(repo, "show", `${branch}:design/boards/home.html`)).toBe(RUN_HTML);
+    expect(JSON.parse(gitOut(repo, "show", `${branch}:design/handoff/home.accept.json`))).toMatchObject({ board: "home", hash: sha(RUN_HTML) });
+    // The person's checkout, branch and index are as they were.
+    expect(readFileSync(join(folder, "boards", "home.html"), "utf8")).toBe(HTML);
+    expect(gitOut(repo, "status", "--porcelain")).toBe(statusBefore);
+    expect(gitOut(repo, "rev-list", "--count", "main")).toBe("1");
+    // A board the run's copy has but nobody approved is still refused.
+    expect(await code(build(ctx, id, { boards: ["other"] }))).toMatchObject({ code: "conflict", message: expect.stringContaining("not approved") });
+  } finally { await shutdownPlugins(ctx); }
+});

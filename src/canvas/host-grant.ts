@@ -12,7 +12,7 @@ import { realpathSync } from "node:fs";
 import { projectTreeName } from "../plugins/canvas-grant";
 import { projectState } from "./scan";
 import { listApprovals, listViews } from "./store";
-import { BASE_VIEW } from "./views";
+import { BASE_VIEW, runOfView } from "./views";
 
 export interface HostGrant { resources: CallResources | undefined; dir: string | null; dispose: () => void }
 export interface HostGrantOptions {
@@ -40,13 +40,17 @@ function callView(ctx: Ctx, projectId: string, resources: CallResources | undefi
 
 export async function hostGrant(ctx: Ctx, projectId: string, resources: CallResources | undefined, options: HostGrantOptions = {}): Promise<HostGrant> {
   const state = projectState(ctx, projectId), approvals = listApprovals(ctx, projectId);
-  const base = state.boards.filter(b => b.view === BASE_VIEW && b.hash !== null);
+  // The reports are of the base view's boards; a call that reads a design run's copy (the person's or planner's choice, read only; the run's
+  // approved design) gets that copy's. An executor's own view never brings its renders.
+  const chosen = callView(ctx, projectId, resources)?.view;
+  const from = chosen !== undefined && runOfView(chosen) !== null ? chosen : BASE_VIEW;
+  const base = state.boards.filter(b => b.view === from && b.hash !== null);
   const targets = (options.boards?.length ? base.filter(b => options.boards!.includes(b.id)) : base.filter(b => approvals.get(b.id) === b.hash)).slice(0, GRANT_BOARDS_MAX);
   const files: PrivateFile[] = [];
   let bytes = 0, n = 0;
   for (const b of targets) {
     let key: string;
-    try { key = reportKey(ctx, projectId, b.id, BASE_VIEW).key; } catch { continue; }
+    try { key = reportKey(ctx, projectId, b.id, from).key; } catch { continue; }
     for (const r of storedReportsForKey(ctx, projectId, b.id, key)) {
       if (bytes + r.bytes > GRANT_REPORTS_MAX_BYTES) continue;
       bytes += r.bytes;
