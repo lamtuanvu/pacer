@@ -68,7 +68,8 @@ function graphOrder(detail: RunDetail, stepIds: string[]): string[] {
 
 function fanoutStatus(branches: RunStepRow[], join?: RunStepRow): string {
   if (join) return join.status;
-  if (branches.some(b => b.status === "failed")) return "failed";
+  // A branch the review rejected (a variant not chosen) is a decision: it does not make the fan-out read failed.
+  if (branches.some(b => b.status === "failed" && !stepRejected(b))) return "failed";
   if (branches.some(b => b.status === "running")) return "running";
   if (branches.some(b => b.status === "waiting")) return "waiting";
   if (branches.length && branches.every(b => b.status === "done")) return "done";
