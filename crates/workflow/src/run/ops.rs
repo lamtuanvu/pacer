@@ -166,13 +166,34 @@ fn owned(p: &Map<String, Value>, name: &str) -> String {
     params::text(p, name).unwrap_or_default().to_owned()
 }
 
+/// A relative `repo` that names a directory from `cwd` becomes that directory's absolute path
+/// before the run is written. The TypeScript core resolved it against its one process; here
+/// the door that starts a run and the service that delegates its later steps are different
+/// processes, so the run must not keep a path whose meaning depends on the reader's cwd. A
+/// value that is no such directory (a project key) is kept as given.
+pub fn absolute_repo(repo: &str, cwd: &std::path::Path) -> String {
+    let path = std::path::Path::new(repo);
+    if path.is_absolute() {
+        return repo.to_owned();
+    }
+    let joined = cwd.join(path);
+    if !joined.is_dir() {
+        return repo.to_owned();
+    }
+    std::fs::canonicalize(&joined)
+        .unwrap_or(joined)
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn start(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = checked(params::START, &params)?;
         person(ctx)?;
+        let cwd = std::env::current_dir().unwrap_or_default();
         let input = service::StartInput {
             workflow: owned(&p, "workflow"),
-            repo: owned(&p, "repo"),
+            repo: absolute_repo(&owned(&p, "repo"), &cwd),
             brief: owned(&p, "brief"),
             title: params::text(&p, "title").map(str::to_owned),
             priority: params::text(&p, "priority").map(str::to_owned),
@@ -336,3 +357,23 @@ pub const OPS: [NativeOp; 8] = [
         call: retry,
     },
 ];
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::absolute_repo;
+
+    #[test]
+    fn a_relative_repo_is_resolved_against_the_caller_s_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(cwd.join("checkout/sub")).unwrap();
+        let own = cwd.join("checkout").to_string_lossy().into_owned();
+        assert_eq!(absolute_repo(".", &cwd.join("checkout")), own);
+        assert_eq!(absolute_repo("checkout", &cwd), own);
+        assert_eq!(absolute_repo("checkout/sub/..", &cwd), own);
+        assert_eq!(absolute_repo(&own, &cwd.join("elsewhere")), own);
+        // Not a directory from here: a project key, kept as given.
+        assert_eq!(absolute_repo("acme/widgets", &cwd), "acme/widgets");
+    }
+}

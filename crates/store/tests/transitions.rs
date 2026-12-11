@@ -203,9 +203,34 @@ fn session_fail_is_defined_but_disabled_until_s5() {
 
 #[test]
 fn step_start_moves_a_queued_workflow_root_to_running() {
-    allowed(Transition::StepStart, "queued", "running");
-    refused(Transition::StepStart, "running", "running");
-    refused(Transition::StepStart, "stopped", "running");
+    let root = |state: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = TaskStore::open(dir.path()).unwrap();
+        store
+            .insert(
+                &json!({"id": ID, "rev": 1, "state": state, "createdAt": 1000, "kind": "workflow-root",
+                    "brief": {"repo": "/tmp/repo"}, "attempts": []}),
+                1000.0,
+            )
+            .unwrap();
+        (dir, store)
+    };
+    let (_dir, mut store) = root("queued");
+    let written = apply(&mut store, Transition::StepStart, "running").unwrap();
+    assert_eq!(
+        (written["state"].as_str(), written["rev"].as_i64()),
+        (Some("running"), Some(2))
+    );
+    for from in ["running", "stopped"] {
+        let (_dir, mut store) = root(from);
+        let error = apply(&mut store, Transition::StepStart, "running").unwrap_err();
+        assert!(
+            matches!(error, StoreError::StateChanged { .. }),
+            "{error:?}"
+        );
+    }
+    // Any other task starts through the drain's reservation, never `step_start`.
+    refused(Transition::StepStart, "queued", "running");
 }
 
 #[test]

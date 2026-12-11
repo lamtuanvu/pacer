@@ -27,6 +27,9 @@ pub const TASK_REVIEW_REFUSAL: &str = "PACER_ROLE=executor: executors cannot rev
 pub const TASK_REVIEW_VARIANTS_REFUSAL: &str = "PACER_ROLE=executor: send_back and retry verdicts are for the planner or a person; retry or answer a child with pacer dispatch retry / pacer dispatch answer.";
 pub const UPGRADE_REFUSAL: &str =
     "PACER_ROLE=executor: upgrades are not allowed from a delegated task.";
+/// What a step worker may call on its own step with its attempt credential (`STEP_SELF_OPS`,
+/// `src/workflow/step-identity.ts`, ADR 0029 decision 10).
+pub const STEP_SELF_OPS: &[&str] = &["step.result", "step.artifact", "question.ask"];
 pub const WORKFLOW_OPS_REFUSAL: &str = "PACER_ROLE=executor: workflow and run operations are for the person and the planner; report your result with step.result.";
 pub const GRANT_REQUIRED: &str = "A scoped work grant is required";
 
@@ -180,6 +183,14 @@ pub struct Bearer {
     pub scope_id: String,
 }
 
+/// The workflow step a task runs (`StepRow` identity).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepRef {
+    pub step_id: String,
+    pub attempt: i64,
+    pub branch: String,
+}
+
 /// What the table asks of the rest of the system (the core's side of every verdict).
 pub trait Ports {
     fn executor_session(&self) -> bool;
@@ -190,6 +201,11 @@ pub trait Ports {
     /// `callerRunParticipant`: the caller is a verified participant of a run (S6).
     fn run_participant(&self) -> bool {
         false
+    }
+    /// The store half of `verifiedStepWorker`: the workflow step task `id` runs, unless the
+    /// task is an orchestrator turn.
+    fn step_of(&self, _id: &str) -> Option<StepRef> {
+        None
     }
     /// `assertCanvasCall` for an executor session (S6.C).
     fn canvas(&self, _op: &str, _params: &Value) -> Result<(), CoreError> {
@@ -243,6 +259,16 @@ impl Caller<'_> {
                 "PACER_ROLE=orchestrator: only run-grant operations are allowed on this turn.",
             ));
         }
+        // A step worker reports on its own step with its attempt credential. Anything that does
+        // not verify falls through to the refusals below.
+        if STEP_SELF_OPS.contains(&op)
+            && let Some(step) = self.verified_step_worker(op, params)
+        {
+            if op == "question.ask" && !question_stays_on_step(&step, params) {
+                return Err(refuse("A step worker may ask only about its own step"));
+            }
+            return Ok(());
+        }
         if let Some(token) = nonempty(env, "PACER_WORK_GRANT") {
             return self.work_grant(token, op, params);
         }
@@ -256,6 +282,40 @@ impl Caller<'_> {
             return self.executor(op, params);
         }
         Ok(())
+    }
+
+    /// `verifiedStepWorker`: an executor session whose every credential is live and names
+    /// `PACER_TASK_ID`, and that task runs a workflow step.
+    fn verified_step_worker(&self, op: &str, params: &Value) -> Option<StepRef> {
+        let env = self.env;
+        let id = nonempty(env, "PACER_TASK_ID")?;
+        let grant = nonempty(env, "PACER_WORK_GRANT");
+        let token = nonempty(env, "PACER_ENFORCEMENT_TOKEN");
+        if grant.is_none() && token.is_none() {
+            return None;
+        }
+        if nonempty(env, "PACER_RUN_GRANT").is_some()
+            || nonempty(env, "PACER_ASSISTANT_GRANT").is_some()
+            || env.get("PACER_ROLE").is_some_and(|r| r == "orchestrator")
+        {
+            return None;
+        }
+        let executor =
+            env.get("PACER_ROLE").is_some_and(|r| r == "executor") || self.ports.executor_session();
+        if !executor {
+            return None;
+        }
+        for (credential, kind) in [(token, BearerKind::Enforcement), (grant, BearerKind::Work)] {
+            if let Some(credential) = credential {
+                let bearer = self
+                    .bearer_ok(credential, op, params)
+                    .filter(|b| b.kind == kind)?;
+                if bearer.task_id != id {
+                    return None;
+                }
+            }
+        }
+        self.ports.step_of(id)
     }
 
     fn assistant(&self, token: &str, op: &str, params: &Value) -> Result<(), CoreError> {
@@ -677,6 +737,32 @@ impl Ports for StoreCaller<'_> {
         })
     }
 
+    fn step_of(&self, id: &str) -> Option<StepRef> {
+        let db = self.db()?;
+        let kind: Option<String> = db
+            .query_row(
+                "SELECT json_extract(record, '$.kind') FROM tasks WHERE id=?1 AND json_valid(record)",
+                [id],
+                |r| r.get(0),
+            )
+            .ok()?;
+        if kind.as_deref() == Some("orchestrate") {
+            return None;
+        }
+        db.query_row(
+            "SELECT step_id, attempt, branch FROM workflow_steps WHERE task_id=?1 ORDER BY attempt DESC LIMIT 1",
+            [id],
+            |r| {
+                Ok(StepRef {
+                    step_id: r.get(0)?,
+                    attempt: r.get(1)?,
+                    branch: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                })
+            },
+        )
+        .ok()
+    }
+
     fn in_scope(&self, token: &str, id: &str, review: bool) -> bool {
         let Some(caller) = self.bearer(token) else {
             return false;
@@ -704,6 +790,22 @@ impl Ports for StoreCaller<'_> {
         }
         false
     }
+}
+
+/// `questionStaysOnStep`: no run, and nothing that differs from the worker's own step row.
+fn question_stays_on_step(step: &StepRef, params: &Value) -> bool {
+    let differs = |key: &str, own: Value| params.get(key).is_some_and(|v| *v != own);
+    params.get("runId").is_none()
+        && !differs("stepId", Value::from(step.step_id.clone()))
+        && !differs("attempt", Value::from(step.attempt))
+        && !differs(
+            "branch",
+            if step.branch.is_empty() {
+                Value::Null
+            } else {
+                Value::from(step.branch.clone())
+            },
+        )
 }
 
 /// The HTTP door's gate for a scoped bearer. It is advisory until S1.14: the door acts on

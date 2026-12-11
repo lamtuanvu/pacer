@@ -774,3 +774,165 @@ fn a_live_root_is_reused_and_an_orphan_root_is_swept() {
     assert_eq!(swept.len(), 1);
     assert_eq!(fx.task(&swept[0])["state"], "stopped");
 }
+
+/// `step.result` through the operation: the step worker's own attempt credential reports, another
+/// step's does not, and a step that is issued a credential cannot report without it.
+#[tokio::test]
+async fn step_result_takes_the_worker_s_own_attempt_credential() {
+    let fx = Fx::new();
+    fx.add(LINEAR);
+    let first = run_id(&fx.start("lin").unwrap());
+    let second = run_id(&fx.start("lin").unwrap());
+    let credential = |run: &str| {
+        let task = fx.step(run, "a").task_id.unwrap();
+        let mut store = TaskStore::open(&fx.ctx.pacer_home).unwrap();
+        let rev = store.read(&task).unwrap().unwrap()["rev"].as_i64().unwrap();
+        store
+            .transition(&task, rev, fx.ctx.now, T::Reserve, |t| {
+                t["state"] = json!("running")
+            })
+            .unwrap();
+        let mut state = pacer_lifecycle::AdmissionState::open(&fx.ctx.pacer_home).unwrap();
+        state
+            .register(
+                &task,
+                &json!({"delegationEnforcement": "strict"}),
+                None,
+                fx.ctx.now,
+            )
+            .unwrap();
+        let db = store.connection().unwrap();
+        let token = pacer_lifecycle::work_grants::issue_enforcement_token(db, &task, 1, fx.ctx.now)
+            .unwrap();
+        (task, token)
+    };
+    let (mine, my_token) = credential(&first);
+    let (_, their_token) = credential(&second);
+    let op = crate::run::ops::OPS
+        .iter()
+        .find(|o| o.name == "step.result")
+        .unwrap();
+    let call = |vars: &[(&str, &str)]| {
+        let mut ctx = fx.ctx.clone();
+        ctx.env = vars
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        ctx.env.insert("PACER_ROLE".into(), "executor".into());
+        ctx.env.insert("PACER_TASK_ID".into(), mine.clone());
+        async move { (op.call)(&ctx, json!({"result": {"note": "n"}})).await }
+    };
+    let bare = call(&[]).await.unwrap_err();
+    assert_eq!(
+        (bare.code, bare.message.as_str()),
+        (
+            Code::NotAllowed,
+            "This workflow step reports with its attempt credential"
+        )
+    );
+    let borrowed = call(&[("PACER_ENFORCEMENT_TOKEN", &their_token)])
+        .await
+        .unwrap_err();
+    assert_eq!(
+        borrowed.message,
+        "This credential does not belong to the calling workflow step"
+    );
+    let row = call(&[("PACER_ENFORCEMENT_TOKEN", &my_token)])
+        .await
+        .unwrap();
+    assert_eq!(row["result"], json!({"note": "n"}));
+    assert_eq!(fx.step(&first, "a").result, Some(json!({"note": "n"})));
+    assert_eq!(fx.step(&second, "a").result, None);
+}
+
+#[test]
+fn one_bad_adopted_row_fails_its_run_and_startup_continues_with_the_others() {
+    let mut fx = Fx::new();
+    fx.add(LINEAR);
+    fx.add(LOOP);
+    let good = run_id(&fx.start("lin").unwrap());
+    let bad = run_id(&fx.start("loop").unwrap());
+    let conn = fx.conn();
+    for run in [&good, &bad] {
+        let a = fx.step(run, "a");
+        conn.execute(
+            "UPDATE workflow_steps SET status = 'done', result = '{}', advanced_at = NULL WHERE task_id = ?",
+            [a.task_id.as_ref().unwrap()],
+        )
+        .unwrap();
+    }
+    // The bad run's definition is gone: its row cannot advance.
+    conn.execute("DELETE FROM workflow_defs WHERE id = 'loop'", [])
+        .unwrap();
+    fx.at(1100.0);
+    tick::startup(&fx.ctx, &fx.tasks).unwrap();
+    let failed = fx.run(&bad);
+    assert_eq!(failed.status, "failed");
+    assert_eq!(
+        failed.reason.as_deref(),
+        Some(format!("engine error: missing definition for run {bad}").as_str())
+    );
+    assert_eq!(fx.run(&good).status, "running");
+    assert!(fx.step(&good, "b").task_id.is_some());
+}
+
+#[test]
+fn a_settlement_without_its_definition_fails_the_run_visibly() {
+    let fx = Fx::new();
+    fx.add(LINEAR);
+    let id = run_id(&fx.start("lin").unwrap());
+    let task = fx.step(&id, "a").task_id.unwrap();
+    fx.result(&task, json!({})).unwrap();
+    fx.conn()
+        .execute("DELETE FROM workflow_defs WHERE id = 'lin'", [])
+        .unwrap();
+    fx.finish(&task, "done");
+    fx.tick();
+    let run = fx.run(&id);
+    assert_eq!(run.status, "failed");
+    assert_eq!(
+        run.reason.as_deref(),
+        Some(format!("engine error: missing definition for run {id}").as_str())
+    );
+}
+
+#[test]
+fn a_busy_orphan_is_retried_next_pass_and_does_not_hold_back_settlements() {
+    let mut fx = Fx::new();
+    fx.add(LINEAR);
+    let slow = run_id(&fx.start("lin").unwrap());
+    let other = run_id(&fx.start("lin").unwrap());
+    // `slow`'s successor row is written, its delegation lost.
+    let a = fx.step(&slow, "a").task_id.unwrap();
+    fx.result(&a, json!({})).unwrap();
+    fx.finish(&a, "done");
+    let mut conn = fx.conn();
+    db::immediate(&mut conn, |tx| {
+        let mut e = Effects::default();
+        settle_task_tx(tx, &a, 1000.0, &mut e)?;
+        Ok(e)
+    })
+    .unwrap();
+    // `other`'s step settles meanwhile.
+    let b = fx.step(&other, "a").task_id.unwrap();
+    fx.result(&b, json!({})).unwrap();
+    fx.finish(&b, "done");
+    fx.at(1010.0);
+    *fx.tasks.refuse.lock().unwrap() = Some("timed out waiting for lock delegate-request-x".into());
+    let report = fx.tick();
+    assert_eq!(report.delegated, 0);
+    assert_eq!(
+        fx.run(&slow).status,
+        "running",
+        "a lock timeout fails nothing"
+    );
+    assert!(fx.step(&slow, "b").task_id.is_none());
+    assert_eq!(fx.step(&other, "a").status, "done", "settlements still ran");
+    *fx.tasks.refuse.lock().unwrap() = None;
+    // Past the grace of the row the first pass wrote for `other`.
+    fx.at(1020.0);
+    let report = fx.tick();
+    assert_eq!(report.delegated, 2);
+    assert!(fx.step(&slow, "b").task_id.is_some());
+    assert!(fx.step(&other, "b").task_id.is_some());
+}

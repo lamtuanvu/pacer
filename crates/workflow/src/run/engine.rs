@@ -69,6 +69,24 @@ pub fn load_def(db: &Connection, run: &RunRow) -> Result<Option<WorkflowDef>, Co
 
 /// Step types this engine starts. Fan-out, `choose_workflow`, `generate` and the
 /// orchestrator role are later pieces (S6.W3, W4, W5).
+/// A busy database or a lock another writer holds (the admission's request-id lock times out
+/// while a slow delegation of the same row runs): the row is retried on the next pass.
+pub fn transient(error: &CoreError) -> bool {
+    let text = error.message.to_lowercase();
+    text.contains("database is locked")
+        || text.contains("busy")
+        || text.contains("timed out waiting for")
+}
+
+/// A live run whose definition row is gone (TS `missing definition for run <id>`): the engine
+/// cannot move it, so its row errors and the run fails with the reason instead of waiting.
+pub fn missing_definition(run_id: &str) -> CoreError {
+    CoreError::new(
+        Code::NotFound,
+        format!("missing definition for run {run_id}"),
+    )
+}
+
 pub fn unsupported_step(step: &StepDef) -> Option<&'static str> {
     match step {
         StepDef::Fanout(_) => Some("fanout"),
@@ -584,13 +602,14 @@ pub fn settle_task_tx(
     let Some(task) = db::read_task(tx, task_id)? else {
         return Ok(false);
     };
-    let Some(def) = load_def(tx, &run)? else {
-        return Ok(false);
-    };
+    let def = load_def(tx, &run)?;
     let state = task["state"].as_str().unwrap_or("");
-    if !SETTLE_STATES.contains(&state) || step.status != "running" {
+    if !SETTLE_STATES.contains(&state) || step.status != "running" || run.is_terminal() {
         return Ok(false);
     }
+    let Some(def) = def else {
+        return Err(missing_definition(&run.id));
+    };
     if def
         .steps
         .get(&step.key.step_id)
@@ -849,7 +868,7 @@ pub fn delegate_row(
         Some(prior) => prior["id"].as_str().unwrap_or_default().to_owned(),
         None => {
             let Some(def) = load_def(db, &run)? else {
-                return Ok(fx);
+                return Err(missing_definition(&run.id));
             };
             let Some(StepDef::Agent(step)) = def.steps.get(&key.step_id) else {
                 return Ok(fx);
@@ -948,6 +967,11 @@ pub fn apply(ctx: &Ctx, db: &mut Connection, tasks: &dyn StepTasks, mut fx: Effe
         for key in pending {
             match delegate_row(ctx, db, tasks, &key) {
                 Ok(more) => fx.absorb(more),
+                // The row stays without a task; the loop's orphan pass delegates it again.
+                Err(error) if transient(&error) => eprintln!(
+                    "workflow: step {} of {} left for the next pass: {}",
+                    key.step_id, key.run_id, error.message
+                ),
                 Err(error) => {
                     let reason = format!("start failed: {}: {}", key.step_id, error.message);
                     let failed = db::immediate(db, |tx| {

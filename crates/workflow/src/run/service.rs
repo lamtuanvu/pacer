@@ -426,7 +426,7 @@ pub fn start_missing_entry(
     run: &RunRow,
 ) -> Result<Effects, CoreError> {
     let Some(def) = load_def(db, run)? else {
-        return Ok(Effects::default());
+        return Err(super::engine::missing_definition(&run.id));
     };
     db::immediate(db, |tx| {
         let mut fx = Effects::default();

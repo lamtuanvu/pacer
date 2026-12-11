@@ -25,9 +25,41 @@ const CHANGE_BATCH: i64 = 500;
 /// A row this young is most likely still being delegated by the door that wrote it.
 const ORPHAN_GRACE_S: f64 = 2.0;
 
-fn transient(error: &CoreError) -> bool {
-    let text = error.message.to_lowercase();
-    text.contains("database is locked") || text.contains("busy")
+use super::engine::transient;
+
+/// One row's transaction result: applied, left for the next pass (transient), or its run
+/// failed with `engine error: <reason>`. Never stops the pass.
+fn row_outcome(
+    ctx: &Ctx,
+    db: &mut Connection,
+    tasks: &dyn StepTasks,
+    run_id: &str,
+    outcome: Result<Effects, CoreError>,
+    report: &mut TickReport,
+) {
+    match outcome {
+        Ok(fx) => apply(ctx, db, tasks, fx),
+        Err(error) if transient(&error) => {
+            eprintln!(
+                "workflow: run {run_id} left for the next pass: {}",
+                error.message
+            );
+        }
+        Err(error) => {
+            eprintln!(
+                "workflow: run {run_id} failed: engine error: {}",
+                error.message
+            );
+            fail(
+                ctx,
+                db,
+                tasks,
+                run_id,
+                &format!("engine error: {}", error.message),
+                report,
+            );
+        }
+    }
 }
 
 /// Settles one task; a deterministic error fails its run with `engine error: <reason>`.
@@ -183,10 +215,17 @@ fn reconcile_orphans(
         }
         match engine::delegate_row(ctx, db, tasks, &row.key) {
             Ok(fx) => {
-                report.delegated += 1;
                 apply(ctx, db, tasks, fx);
+                if db::get_step(db, &row.key)?.is_some_and(|s| s.task_id.is_some()) {
+                    report.delegated += 1;
+                }
             }
-            Err(error) if transient(&error) => return Err(error),
+            Err(error) if transient(&error) => {
+                eprintln!(
+                    "workflow: step {} of {} left for the next pass: {}",
+                    row.key.step_id, row.key.run_id, error.message
+                );
+            }
             Err(error) => {
                 let reason = format!("start failed: {}: {}", row.key.step_id, error.message);
                 fail(ctx, db, tasks, &row.key.run_id, &reason, report);
@@ -200,7 +239,11 @@ fn reconcile_orphans(
 pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
     let mut db = db::open(ctx)?;
     let mut report = TickReport::default();
-    reconcile_orphans(ctx, &mut db, tasks, &mut report)?;
+    // An orphan the store cannot read now must not hold back the settlements.
+    let orphans = reconcile_orphans(ctx, &mut db, tasks, &mut report);
+    if let Err(error) = &orphans {
+        eprintln!("workflow: orphan rows not reconciled: {}", error.message);
+    }
     process_changes(ctx, &mut db, tasks, &mut report)?;
     Ok(report)
 }
@@ -329,7 +372,14 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
         eprintln!("workflow: orphan roots not swept: {}", e.message);
     }
     for run in db::live_runs(&db)? {
-        if let Some(shape) = legacy_shape(&db, &run)? {
+        let shape = match legacy_shape(&db, &run) {
+            Ok(shape) => shape,
+            Err(error) => {
+                eprintln!("workflow: run {} shape not read: {}", run.id, error.message);
+                continue;
+            }
+        };
+        if let Some(shape) = shape {
             fail(
                 ctx,
                 &mut db,
@@ -355,7 +405,7 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
             .map_err(internal)?
     };
     for row in lost {
-        let fx = db::immediate(&mut db, |tx| {
+        let outcome = db::immediate(&mut db, |tx| {
             let mut fx = Effects::default();
             let cause = if row.error.as_deref() == Some("no step result") {
                 "step_invalid"
@@ -385,11 +435,11 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
                 fx.publish(&row.key.run_id);
             }
             Ok(fx)
-        })?;
-        apply(ctx, &mut db, tasks, fx);
+        });
+        row_outcome(ctx, &mut db, tasks, &row.key.run_id, outcome, &mut report);
     }
     for row in db::unadvanced_done_steps(&db)? {
-        let fx = db::immediate(&mut db, |tx| {
+        let outcome = db::immediate(&mut db, |tx| {
             let mut fx = Effects::default();
             let Some(fresh) = db::get_step(tx, &row.key)? else {
                 return Ok(fx);
@@ -398,12 +448,13 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
                 return Ok(fx);
             }
             let run = db::require_run(tx, &row.key.run_id)?;
-            if let Some(def) = engine::load_def(tx, &run)? {
-                engine::advance_tx(tx, &def, &fresh, fresh.result.as_ref(), ctx.now, &mut fx)?;
-            }
+            let Some(def) = engine::load_def(tx, &run)? else {
+                return Err(engine::missing_definition(&run.id));
+            };
+            engine::advance_tx(tx, &def, &fresh, fresh.result.as_ref(), ctx.now, &mut fx)?;
             Ok(fx)
-        })?;
-        apply(ctx, &mut db, tasks, fx);
+        });
+        row_outcome(ctx, &mut db, tasks, &row.key.run_id, outcome, &mut report);
     }
     // Running rows whose task settled while no service watched.
     let settled: Vec<String> = {
@@ -420,7 +471,12 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
             .map_err(internal)?
     };
     for task_id in settled {
-        settle_one(ctx, &mut db, tasks, &task_id, &mut report)?;
+        if let Err(error) = settle_one(ctx, &mut db, tasks, &task_id, &mut report) {
+            eprintln!(
+                "workflow: task {task_id} left for the next pass: {}",
+                error.message
+            );
+        }
     }
     for run in db::live_runs(&db)? {
         let has_rows: Option<i64> = db
@@ -432,11 +488,21 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
             .optional()
             .map_err(internal)?;
         if has_rows.is_none() {
-            let fx = super::service::start_missing_entry(ctx, &mut db, &run)?;
-            apply(ctx, &mut db, tasks, fx);
+            let outcome = super::service::start_missing_entry(ctx, &mut db, &run);
+            row_outcome(ctx, &mut db, tasks, &run.id, outcome, &mut report);
         }
     }
-    let rest = tick(ctx, tasks)?;
+    // The pass after the reconcile: its failure is the loop's to retry, never the start-up's.
+    let rest = match tick(ctx, tasks) {
+        Ok(rest) => rest,
+        Err(error) => {
+            eprintln!(
+                "workflow: first pass after start-up failed: {}",
+                error.message
+            );
+            TickReport::default()
+        }
+    };
     report.settled += rest.settled;
     report.delegated += rest.delegated;
     report.rescanned |= rest.rescanned;
