@@ -89,3 +89,24 @@ browserTest("F3: no toolbar control is cut off or under the side panel at 1024 t
   } finally { await browser.close(); }
   expect(failures).toEqual([]);
 }, 180_000);
+
+browserTest("F2: Escape in the New design folder menu closes the menu, not the dialog, and focus returns to the folder button", async () => {
+  const built = await bundle();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "#/canvas/cnv_abcdefghij");
+    await page.getByRole("button", { name: "New design" }).first().click();
+    const dialog = page.getByRole("dialog", { name: "New design" });
+    await dialog.waitFor();
+    await dialog.locator(".cv-folder__trigger").click();
+    await page.locator("#cv-folder-menu").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator("#cv-folder-menu").waitFor({ state: "detached" });
+    expect(await dialog.isVisible()).toBe(true);
+    expect(await page.evaluate(() => document.activeElement?.classList.contains("cv-folder__trigger"))).toBe(true);
+    // A second Escape, outside the menu, is the dialog's own.
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+  } finally { await browser.close(); }
+}, 60_000);

@@ -62,7 +62,7 @@ export function FolderPicker({ value, folders, disabled, invalid, describedBy, o
     return () => document.removeEventListener("pointerdown", outside, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- close only resets local state
   }, [open]);
-  return <div ref={wrap} className="cv-picker cv-folder" onKeyDown={e => { if (e.key === "Escape" && open) { e.stopPropagation(); close(); } }}
+  return <div ref={wrap} className="cv-picker cv-folder" onKeyDown={e => { if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); close(); } }}
     onFocusOut={e => { const next = e.relatedTarget as Node | null; if (open && next && !wrap.current?.contains(next)) close(false); }}>
     <Button ref={trigger} id={id} type="button" className="cv-pick cv-folder__trigger" disabled={disabled} aria-expanded={open} aria-controls={open ? "cv-folder-menu" : undefined}
       aria-invalid={invalid || undefined} aria-describedby={describedBy} onClick={() => open ? close() : setOpen(true)}>

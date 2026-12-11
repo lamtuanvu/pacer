@@ -354,6 +354,24 @@ test("a folder the service refuses is said next to Repository, with what to do; 
   expect(textarea(root).value).toBe("A brief");
 });
 
+test("F2: Escape in the open folder menu closes the menu only: it cancels the key's default, so the New design dialog's own cancel never fires", async () => {
+  dom = installDom();
+  const fake = fakeClient({ "canvas.project.list": () => ({ projects: [] }), "canvas.kind.list": () => ({ kinds: [kind(true)] }), "run.list": () => [] });
+  const empty = { ...stateWith(), snapshot: { seq: 1, at: 1000, tasks: [], repos: [] } as never };
+  await mount(dom, <TaskContext.Provider value={{ state: empty, api: fake.client as never }}><CanvasPage query={{ repo: null, scope: null }} /></TaskContext.Provider>);
+  const root = dom.container as unknown;
+  await until(() => hasButton(root, /^New design$/), 3000);
+  await fire(button(root, /^New design$/), "click");
+  await fire(button(root, /Choose a folder/), "click");
+  expect(text(root)).toContain("Paste a folder path");
+  const picker = must(all(root).find(n => attr(n, "class")?.split(" ").includes("cv-folder")), "the folder picker");
+  // A browser turns an Escape keydown it was not told to keep into the <dialog>'s cancel, which closes the whole dialog.
+  const ev = await fire(picker, "keydown", { key: "Escape" });
+  expect(ev.defaultPrevented).toBe(true);
+  expect(text(root)).not.toContain("Paste a folder path");
+  expect(text(root)).toContain("Choose a folder…");
+});
+
 test("Choose a folder…: recent folders and a pasted path; the pasted folder is what Start sends, even one pacer does not know", async () => {
   const sent: Record<string, unknown>[] = [];
   dom = installDom();
