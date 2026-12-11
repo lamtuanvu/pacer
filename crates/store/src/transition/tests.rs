@@ -39,9 +39,10 @@ fn every_variant_has_exactly_one_row_and_a_unique_name() {
 }
 
 #[test]
-fn only_s1_rows_are_enabled() {
+fn only_s1_rows_and_the_workflow_root_start_are_enabled() {
     for row in TABLE {
-        let expected = row.owner == "S1" || row.owner == "all";
+        let expected =
+            row.owner == "S1" || row.owner == "all" || row.transition == Transition::StepStart;
         assert_eq!(row.enabled, expected, "{}", row.name);
     }
     assert!(Transition::ResumeTurn.row().enabled);

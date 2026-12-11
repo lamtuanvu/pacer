@@ -1,0 +1,445 @@
+//! The engine's loop body: settle step tasks from the `task_changes` cursor (a full rescan of
+//! running steps after a gap), and delegate agent rows written without a task (a door that
+//! crashed or failed between its transaction and its delegation; the admission's request-id
+//! dedupe makes a concurrent second delegation return the same task). The start-up
+//! reconcile repairs what the TypeScript service left and fails runs in a legacy shape.
+use super::db;
+use super::deps::StepTasks;
+use super::engine::{self, Effects, apply};
+use super::model::{RunRow, SETTLE_STATES, step_request_id};
+use crate::defs::internal;
+use pacer_foundation::{Ctx, api::CoreError};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::Value;
+
+/// What one pass did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TickReport {
+    pub settled: usize,
+    pub delegated: usize,
+    pub rescanned: bool,
+    pub failed_runs: usize,
+}
+
+const CHANGE_BATCH: i64 = 500;
+/// A row this young is most likely still being delegated by the door that wrote it.
+const ORPHAN_GRACE_S: f64 = 2.0;
+
+fn transient(error: &CoreError) -> bool {
+    let text = error.message.to_lowercase();
+    text.contains("database is locked") || text.contains("busy")
+}
+
+/// Settles one task; a deterministic error fails its run with `engine error: <reason>`.
+/// Returns `Err` only for a transient error, which leaves the change for the next pass.
+fn settle_one(
+    ctx: &Ctx,
+    db: &mut Connection,
+    tasks: &dyn StepTasks,
+    task_id: &str,
+    report: &mut TickReport,
+) -> Result<(), CoreError> {
+    let settled = db::immediate(db, |tx| {
+        let mut fx = Effects::default();
+        let claimed = engine::settle_task_tx(tx, task_id, ctx.now, &mut fx)?;
+        Ok((claimed, fx))
+    });
+    match settled {
+        Ok((claimed, fx)) => {
+            if claimed {
+                report.settled += 1;
+            }
+            apply(ctx, db, tasks, fx);
+            Ok(())
+        }
+        Err(error) if transient(&error) => Err(error),
+        Err(error) => {
+            let Some(step) = db::step_by_task(db, task_id)? else {
+                return Ok(());
+            };
+            fail(
+                ctx,
+                db,
+                tasks,
+                &step.key.run_id,
+                &format!("engine error: {}", error.message),
+                report,
+            );
+            Ok(())
+        }
+    }
+}
+
+fn fail(
+    ctx: &Ctx,
+    db: &mut Connection,
+    tasks: &dyn StepTasks,
+    run_id: &str,
+    reason: &str,
+    report: &mut TickReport,
+) {
+    let failed = db::immediate(db, |tx| {
+        let mut fx = Effects::default();
+        engine::fail_run_tx(tx, run_id, reason, None, ctx.now, &mut fx)?;
+        Ok(fx)
+    });
+    match failed {
+        Ok(fx) => {
+            report.failed_runs += 1;
+            apply(ctx, db, tasks, fx);
+        }
+        Err(e) => eprintln!("workflow: could not fail run {run_id}: {}", e.message),
+    }
+}
+
+/// Running rows of live runs: attach what their request id reserved, settle what settled.
+fn rescan(
+    ctx: &Ctx,
+    db: &mut Connection,
+    tasks: &dyn StepTasks,
+    report: &mut TickReport,
+) -> Result<(), CoreError> {
+    for run in db::live_runs(db)? {
+        for row in db::steps_of_run(db, &run.id)? {
+            if row.status != "running" {
+                continue;
+            }
+            let task_id = match &row.task_id {
+                Some(id) => id.clone(),
+                None => match db::task_by_request_id(db, &step_request_id(&row.key))? {
+                    Some(task) => {
+                        let id = task["id"].as_str().unwrap_or_default().to_owned();
+                        let mut fx = Effects::default();
+                        engine::attach(ctx, db, &row.key, &id, &mut fx)?;
+                        apply(ctx, db, tasks, fx);
+                        continue;
+                    }
+                    None => continue,
+                },
+            };
+            let state = db::read_task(db, &task_id)?
+                .and_then(|t| t["state"].as_str().map(str::to_owned))
+                .unwrap_or_default();
+            if SETTLE_STATES.contains(&state.as_str()) {
+                settle_one(ctx, db, tasks, &task_id, report)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Walks the change log from the stored cursor; the cursor stays at the last change fully
+/// handled when a transient error stops the walk.
+fn process_changes(
+    ctx: &Ctx,
+    db: &mut Connection,
+    tasks: &dyn StepTasks,
+    report: &mut TickReport,
+) -> Result<(), CoreError> {
+    let mut cursor = db::get_cursor(db)?;
+    loop {
+        let (changes, head, gap) = db::task_changes_since(db, cursor, CHANGE_BATCH)?;
+        if gap {
+            report.rescanned = true;
+            rescan(ctx, db, tasks, report)?;
+            db::set_cursor(db, head)?;
+            return Ok(());
+        }
+        if changes.is_empty() {
+            if cursor != head {
+                db::set_cursor(db, head)?;
+            }
+            return Ok(());
+        }
+        for change in changes {
+            if SETTLE_STATES.contains(&change.state.as_str())
+                && db::step_by_task(db, &change.task_id)?.is_some()
+                && let Err(error) = settle_one(ctx, db, tasks, &change.task_id, report)
+            {
+                db::set_cursor(db, cursor)?;
+                return Err(error);
+            }
+            cursor = change.seq;
+        }
+        db::set_cursor(db, cursor)?;
+        if cursor >= head {
+            return Ok(());
+        }
+    }
+}
+
+/// Agent rows of live runs with no task: attach a reserved task, or delegate again under
+/// the same attempt and request id.
+fn reconcile_orphans(
+    ctx: &Ctx,
+    db: &mut Connection,
+    tasks: &dyn StepTasks,
+    report: &mut TickReport,
+) -> Result<(), CoreError> {
+    for row in db::orphan_steps(db)? {
+        let live = db::get_run(db, &row.key.run_id)?.is_some_and(|r| !r.is_terminal());
+        if !live || ctx.now - row.started_at < ORPHAN_GRACE_S {
+            continue;
+        }
+        match engine::delegate_row(ctx, db, tasks, &row.key) {
+            Ok(fx) => {
+                report.delegated += 1;
+                apply(ctx, db, tasks, fx);
+            }
+            Err(error) if transient(&error) => return Err(error),
+            Err(error) => {
+                let reason = format!("start failed: {}: {}", row.key.step_id, error.message);
+                fail(ctx, db, tasks, &row.key.run_id, &reason, report);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One pass of the 1 s loop.
+pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
+    let mut db = db::open(ctx)?;
+    let mut report = TickReport::default();
+    reconcile_orphans(ctx, &mut db, tasks, &mut report)?;
+    process_changes(ctx, &mut db, tasks, &mut report)?;
+    Ok(report)
+}
+
+// ---- start-up reconcile ------------------------------------------------------------------
+
+/// What makes a live run's rows a legacy shape (decision B10), or `None`.
+pub fn legacy_shape(db: &Connection, run: &RunRow) -> Result<Option<&'static str>, CoreError> {
+    let spent: Value = run
+        .spent
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(Value::Null);
+    let scalar = spent
+        .get("attention_at")
+        .or_else(|| spent.get("attentionAt"))
+        .and_then(Value::as_f64)
+        .is_some_and(|n| n > 0.0);
+    let by_kind = spent
+        .get("attention_at_by_kind")
+        .or_else(|| spent.get("attentionAtByKind"))
+        .is_some_and(Value::is_object);
+    if scalar && !by_kind {
+        return Ok(Some("a scalar attention time"));
+    }
+    let blocked_by = spent.get("blocked_by").or_else(|| spent.get("blockedBy"));
+    if run.orchestrator_state.as_deref() == Some("blocked")
+        && run.reason.as_deref() == Some("turn budget spent")
+        && blocked_by.is_none()
+    {
+        return Ok(Some("a budget block without its cause"));
+    }
+    let refs: Vec<String> = {
+        let mut stmt = db
+            .prepare(
+                "SELECT ref FROM workflow_wakeups WHERE run_id = ? AND done_at IS NULL AND cause IN ('step_failed', 'step_invalid', 'orchestrator_step', 'question')",
+            )
+            .map_err(internal)?;
+        stmt.query_map([&run.id], |r| r.get(0))
+            .map_err(internal)?
+            .collect::<Result<_, _>>()
+            .map_err(internal)?
+    };
+    // `parseWakeRef`: the owning run id comes before the first `#`; a legacy step ref has
+    // a `#` and no `/` before it. Question ids (`q_…`) have neither.
+    let legacy_ref = refs.iter().any(|r| match (r.find('#'), r.find('/')) {
+        (Some(hash), Some(slash)) => slash > hash,
+        (Some(_), None) => true,
+        _ => false,
+    });
+    if legacy_ref {
+        return Ok(Some("wake-up references without their run"));
+    }
+    let unattempted: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE archived = 0 AND state IN ('queued', 'running', 'needs_input')
+               AND json_extract(record, '$.requestId') LIKE ? ESCAPE '\\'
+               AND (length(json_extract(record, '$.requestId')) - length(replace(json_extract(record, '$.requestId'), ':', ''))) = 3)",
+            [format!("wfconflict:{}:%", run.id.replace('_', "\\_"))],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    if unattempted {
+        return Ok(Some("a conflict task without its attempt"));
+    }
+    let untipped: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM workflow_decisions WHERE run_id = ? AND kind = 'publish_approved' AND instr(reason, 'tip=') = 0)",
+            [&run.id],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    if untipped {
+        return Ok(Some("a publish approval without its tip"));
+    }
+    Ok(None)
+}
+
+/// Step tasks still live in runs that ended within the last day (a crash between a stop's
+/// commit and the task stop), and their roots.
+type Leftovers = (Vec<String>, Vec<(String, String)>);
+
+fn ended_run_leftovers(db: &Connection, now: f64) -> Result<Leftovers, CoreError> {
+    let mut stmt = db
+        .prepare(
+            "SELECT s.task_id FROM workflow_steps s JOIN workflow_runs r ON r.id = s.run_id JOIN tasks t ON t.id = s.task_id
+             WHERE r.status IN ('done', 'failed', 'stopped') AND r.updated_at > ? AND s.status = 'stopped'
+               AND t.state IN ('queued', 'running', 'needs_input')",
+        )
+        .map_err(internal)?;
+    let tasks: Vec<String> = stmt
+        .query_map([now - 86_400.0], |r| r.get(0))
+        .map_err(internal)?
+        .collect::<Result<_, _>>()
+        .map_err(internal)?;
+    let mut stmt = db
+        .prepare(
+            "SELECT r.root_task_id, r.status FROM workflow_runs r JOIN tasks t ON t.id = r.root_task_id
+             WHERE r.status IN ('done', 'failed', 'stopped') AND t.state IN ('queued', 'running')",
+        )
+        .map_err(internal)?;
+    let roots: Vec<(String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(internal)?
+        .collect::<Result<_, _>>()
+        .map_err(internal)?;
+    Ok((tasks, roots))
+}
+
+/// The one start-up reconcile (spec W-3, B10).
+pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
+    let mut db = db::open(ctx)?;
+    let mut report = TickReport::default();
+    let (stale, roots) = ended_run_leftovers(&db, ctx.now)?;
+    apply(
+        ctx,
+        &mut db,
+        tasks,
+        Effects {
+            stop: stale,
+            roots,
+            ..Effects::default()
+        },
+    );
+    if let Err(e) = super::root::sweep_orphan_roots(ctx, &db) {
+        eprintln!("workflow: orphan roots not swept: {}", e.message);
+    }
+    for run in db::live_runs(&db)? {
+        if let Some(shape) = legacy_shape(&db, &run)? {
+            fail(
+                ctx,
+                &mut db,
+                tasks,
+                &run.id,
+                &format!("created by an older release ({shape}); start it again"),
+                &mut report,
+            );
+        }
+    }
+    // Claimed failures whose wake-up never landed, done rows never advanced.
+    let lost: Vec<super::model::StepRow> = {
+        let mut stmt = db
+            .prepare(
+                "SELECT s.* FROM workflow_steps s JOIN workflow_runs r ON r.id = s.run_id
+                 WHERE s.status = 'failed' AND s.advanced_at IS NULL AND s.branch = ''
+                   AND r.status IN ('running', 'waiting')",
+            )
+            .map_err(internal)?;
+        stmt.query_map([], super::model::StepRow::from_row)
+            .map_err(internal)?
+            .collect::<Result<_, _>>()
+            .map_err(internal)?
+    };
+    for row in lost {
+        let fx = db::immediate(&mut db, |tx| {
+            let mut fx = Effects::default();
+            let cause = if row.error.as_deref() == Some("no step result") {
+                "step_invalid"
+            } else {
+                "step_failed"
+            };
+            let root = db::root_run_id(tx, &row.key.run_id)?;
+            db::enqueue_wakeup(
+                tx,
+                &root,
+                cause,
+                &super::model::step_wake_ref(&row.key),
+                ctx.now,
+            )?;
+            db::mark_advanced(tx, &row.key, ctx.now)?;
+            if db::get_run(tx, &row.key.run_id)?.is_some_and(|r| r.status == "running") {
+                db::patch_run(
+                    tx,
+                    &row.key.run_id,
+                    None,
+                    &db::RunPatch {
+                        status: Some("waiting".into()),
+                        ..Default::default()
+                    },
+                    ctx.now,
+                )?;
+                fx.publish(&row.key.run_id);
+            }
+            Ok(fx)
+        })?;
+        apply(ctx, &mut db, tasks, fx);
+    }
+    for row in db::unadvanced_done_steps(&db)? {
+        let fx = db::immediate(&mut db, |tx| {
+            let mut fx = Effects::default();
+            let Some(fresh) = db::get_step(tx, &row.key)? else {
+                return Ok(fx);
+            };
+            if fresh.status != "done" || fresh.advanced_at.is_some() {
+                return Ok(fx);
+            }
+            let run = db::require_run(tx, &row.key.run_id)?;
+            if let Some(def) = engine::load_def(tx, &run)? {
+                engine::advance_tx(tx, &def, &fresh, fresh.result.as_ref(), ctx.now, &mut fx)?;
+            }
+            Ok(fx)
+        })?;
+        apply(ctx, &mut db, tasks, fx);
+    }
+    // Running rows whose task settled while no service watched.
+    let settled: Vec<String> = {
+        let mut stmt = db
+            .prepare(
+                "SELECT s.task_id FROM workflow_steps s JOIN workflow_runs r ON r.id = s.run_id JOIN tasks t ON t.id = s.task_id
+                 WHERE s.status = 'running' AND r.status IN ('running', 'waiting')
+                   AND t.state IN ('done', 'failed', 'stopped', 'limit')",
+            )
+            .map_err(internal)?;
+        stmt.query_map([], |r| r.get(0))
+            .map_err(internal)?
+            .collect::<Result<_, _>>()
+            .map_err(internal)?
+    };
+    for task_id in settled {
+        settle_one(ctx, &mut db, tasks, &task_id, &mut report)?;
+    }
+    for run in db::live_runs(&db)? {
+        let has_rows: Option<i64> = db
+            .query_row(
+                "SELECT 1 FROM workflow_steps WHERE run_id = ? LIMIT 1",
+                params![run.id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(internal)?;
+        if has_rows.is_none() {
+            let fx = super::service::start_missing_entry(ctx, &mut db, &run)?;
+            apply(ctx, &mut db, tasks, fx);
+        }
+    }
+    let rest = tick(ctx, tasks)?;
+    report.settled += rest.settled;
+    report.delegated += rest.delegated;
+    report.rescanned |= rest.rescanned;
+    report.failed_runs += rest.failed_runs;
+    Ok(report)
+}

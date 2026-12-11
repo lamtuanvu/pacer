@@ -10,10 +10,12 @@ rust-version.workspace = true
 indexmap = { version = "2", features = ["serde"] }
 pacer-config = { path = "../config" }
 pacer-foundation = { path = "../foundation" }
+pacer-hooks = { path = "../hooks" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-plugin-registry = { path = "../plugin-registry" }
 pacer-plugin-workflow-protocol = { path = "../plugin-workflow-protocol" }
+pacer-repos = { path = "../repos" }
 pacer-store = { path = "../store" }
 rand = "0.9"
 regex = "1"

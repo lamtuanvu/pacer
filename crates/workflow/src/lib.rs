@@ -15,6 +15,7 @@ mod ops;
 pub mod parse;
 pub mod plugin_store;
 pub mod plugins;
+pub mod run;
 pub mod schema;
 mod shape;
 pub mod template;
@@ -22,4 +23,5 @@ pub mod validate;
 
 pub use js::stringify as definition_json;
 pub use ops::{ops, workflow_defs_stay_forwarded};
+pub use run::run_ops_stay_forwarded;
 pub use shape::WorkflowError;

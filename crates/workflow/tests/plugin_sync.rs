@@ -707,3 +707,85 @@ fn a_leftover_older_version_makes_a_store_open_take_no_write_lock() {
     assert_eq!(plugin_store::adopt_legacy_bundled(&probe).unwrap(), 0);
     holder.execute_batch("ROLLBACK").unwrap();
 }
+
+/// A step layer that must never be reached: the start gate refuses before any run exists.
+struct NoTasks;
+
+impl pacer_workflow::run::StepTasks for NoTasks {
+    fn delegate(
+        &self,
+        _: &Ctx,
+        _: pacer_workflow::run::StepDelegation,
+    ) -> Result<Value, pacer_foundation::api::CoreError> {
+        panic!("a refused start delegated a step")
+    }
+    fn stop(&self, _: &Ctx, _: &str) -> Result<(), pacer_foundation::api::CoreError> {
+        panic!("a refused start stopped a task")
+    }
+    fn new_task_id(&self, _: &Ctx) -> String {
+        panic!("a refused start named a task")
+    }
+}
+
+fn start(fx: &Fx, workflow: &str) -> pacer_foundation::api::CoreError {
+    let input = pacer_workflow::run::service::StartInput {
+        workflow: workflow.into(),
+        repo: "/nonexistent/repo".into(),
+        brief: "brief".into(),
+        ..Default::default()
+    };
+    pacer_workflow::run::service::start_run(&fx.ctx, &NoTasks, &fx.host, &input).unwrap_err()
+}
+
+fn no_runs(fx: &Fx) -> bool {
+    pacer_workflow::run::service::list(&fx.ctx, None)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty()
+}
+
+#[tokio::test]
+async fn run_start_refuses_a_disabled_plugin_definition_before_a_run_exists() {
+    let fx = Fx::new();
+    let good = flow("fx-flows/good", 1, "inline prompt");
+    fx.install(
+        "fx-flows",
+        &["good"],
+        &[page("good", 1, &good, json!({}), None)],
+    );
+    fx.grant("fx-flows", &["good"]);
+    fx.sync("fx-flows").await;
+    fx.disable("fx-flows");
+    plugins::reconcile_flags(&fx.ctx, &fx.host).await.unwrap();
+    let refused = start(&fx, "fx-flows/good");
+    assert_eq!(refused.code, Code::NotAllowed);
+    assert!(
+        refused.message.contains("plugin 'fx-flows' is disabled"),
+        "{}",
+        refused.message
+    );
+    assert!(no_runs(&fx));
+    fx.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn run_start_refuses_an_invalid_definition_before_a_run_exists() {
+    let fx = Fx::new();
+    let source = flow("hand/flow", 1, "inline prompt");
+    let checked = pacer_workflow::validate::check_source(&source);
+    defs::with_store(&fx.ctx, |db| {
+        defs::add_definition(db, checked.def.as_ref().unwrap(), &source, 1.0)?;
+        db.execute(
+            "UPDATE workflow_defs SET invalid = 1 WHERE id = 'hand/flow'",
+            [],
+        )
+        .map_err(|e| pacer_foundation::api::CoreError::new(Code::Internal, e.to_string()))
+    })
+    .unwrap();
+    let refused = start(&fx, "hand/flow");
+    assert_eq!(refused.code, Code::NotAllowed);
+    assert_eq!(refused.message, "workflow 'hand/flow@1' is invalid");
+    assert!(no_runs(&fx));
+    fx.host.shutdown().await;
+}

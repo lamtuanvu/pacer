@@ -172,19 +172,32 @@ fn list<'a>(ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
     })
 }
 
+/// The definition operations and the run operations (S6.W2).
 pub fn ops() -> &'static [NativeOp] {
-    &[
-        NativeOp {
-            name: "workflow.validate",
-            call: validate,
-        },
-        NativeOp {
-            name: "workflow.add",
-            call: add,
-        },
-        NativeOp {
-            name: "workflow.list",
-            call: list,
-        },
-    ]
+    static ALL: std::sync::OnceLock<Vec<NativeOp>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        DEFINITION_OPS
+            .iter()
+            .chain(crate::run::ops::OPS.iter())
+            .map(|op| NativeOp {
+                name: op.name,
+                call: op.call,
+            })
+            .collect()
+    })
 }
+
+const DEFINITION_OPS: [NativeOp; 3] = [
+    NativeOp {
+        name: "workflow.validate",
+        call: validate,
+    },
+    NativeOp {
+        name: "workflow.add",
+        call: add,
+    },
+    NativeOp {
+        name: "workflow.list",
+        call: list,
+    },
+];

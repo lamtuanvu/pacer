@@ -202,8 +202,10 @@ fn session_fail_is_defined_but_disabled_until_s5() {
 }
 
 #[test]
-fn step_start_is_defined_but_disabled_until_s6() {
-    refused(Transition::StepStart, "queued", "running");
+fn step_start_moves_a_queued_workflow_root_to_running() {
+    allowed(Transition::StepStart, "queued", "running");
+    refused(Transition::StepStart, "running", "running");
+    refused(Transition::StepStart, "stopped", "running");
 }
 
 #[test]

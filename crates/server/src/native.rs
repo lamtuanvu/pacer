@@ -57,6 +57,7 @@ pub(crate) mod doctor_fix;
 pub(crate) mod enforcement_jobs;
 pub(crate) mod status_runtime;
 pub(crate) mod usage_jobs;
+pub(crate) mod workflow_steps;
 pub(crate) use pacer_core_bridge::task_review_sync;
 use pacer_task_ops::snapshot_get_ops;
 pub(crate) use pacer_task_ops::status_ops;
@@ -164,6 +165,8 @@ pub fn service_registry(forward: &str) -> Registry<'static> {
     static ALL: std::sync::OnceLock<Vec<NativeOp>> = std::sync::OnceLock::new();
     Registry::new(
         ALL.get_or_init(|| {
+            // The run operations of either door delegate step tasks through this process.
+            workflow_steps::install();
             register::native_ops()
                 .iter()
                 .map(|op| NativeOp {

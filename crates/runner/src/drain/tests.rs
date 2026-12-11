@@ -667,6 +667,14 @@ fn orchestrator_turns_wait_for_their_planner_slice() {
 }
 
 #[test]
+fn a_workflow_root_is_never_launched() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |t| t["kind"] = json!("workflow-root"));
+    assert_eq!(f.tick(10.0), Report::default());
+    assert_eq!(f.task(A)["state"], "queued");
+}
+
+#[test]
 fn a_second_tick_does_not_launch_a_running_task_again() {
     let f = Fixture::new();
     f.create(A, 1.0, |_| {});

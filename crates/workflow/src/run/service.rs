@@ -1,0 +1,464 @@
+//! The run operations' bodies, synchronous (the ops run them on a blocking thread): each
+//! opens the store, makes its transition in one transaction and applies the effects.
+use super::db::{self, RunPatch};
+use super::deps::StepTasks;
+use super::engine::{self, Effects, apply, load_def, unsupported_step};
+use super::model::{RunRow, StepRow, new_id};
+use crate::defs::internal;
+use crate::plugins::assert_definition_startable;
+use crate::schema::{StepDef, WorkflowDef};
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError},
+};
+use pacer_plugin_registry::Host;
+use rusqlite::{Connection, params};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+/// `run.start` input after its parameter checks.
+#[derive(Debug, Clone, Default)]
+pub struct StartInput {
+    pub workflow: String,
+    pub repo: String,
+    pub brief: String,
+    pub title: Option<String>,
+    pub priority: Option<String>,
+    pub publish: Option<String>,
+    pub origin: Option<String>,
+}
+
+const UNRESOLVED_PROJECT_KEY: &str = "unresolved";
+
+/// `resolveRunProjectKey`: a project key as given, an absolute path's verified repository
+/// key, else `unresolved`.
+pub fn resolve_project_key(ctx: &Ctx, value: &str) -> String {
+    if pacer_config::project_messaging::project_key(value) {
+        return value.to_owned();
+    }
+    if !std::path::Path::new(value).is_absolute() {
+        return UNRESOLVED_PROJECT_KEY.into();
+    }
+    match pacer_repos::resolve_repo_read_only(ctx, value, false) {
+        Ok(repo) if repo["identityUnverified"] != json!(true) => repo["key"]
+            .as_str()
+            .filter(|k| pacer_config::project_messaging::project_key(k))
+            .map_or_else(|| UNRESOLVED_PROJECT_KEY.into(), str::to_owned),
+        _ => UNRESOLVED_PROJECT_KEY.into(),
+    }
+}
+
+fn letter_at(index: u32) -> String {
+    let mut i = i64::from(index);
+    let mut out = String::new();
+    loop {
+        out.insert(0, char::from(b'A' + (i % 26) as u8));
+        i = i / 26 - 1;
+        if i < 0 {
+            return out;
+        }
+    }
+}
+
+fn next_letter(used: &HashSet<String>) -> String {
+    let taken: HashSet<String> = used.iter().map(|l| l.to_uppercase()).collect();
+    (0..)
+        .map(letter_at)
+        .find(|l| !taken.contains(l))
+        .unwrap_or_else(|| "A".into())
+}
+
+/// `insertRun`: a running run at rev 1 with the next free letter.
+fn insert_run(
+    tx: &Connection,
+    def: &WorkflowDef,
+    input: &StartInput,
+    project_key: &str,
+    now: f64,
+) -> Result<String, CoreError> {
+    let id = new_id("run_");
+    let budget = def.policy.as_ref().and_then(|p| p.budget.as_ref());
+    let budget = json!({
+        "orchestrator_turns": budget.and_then(|b| b.orchestrator_turns).unwrap_or(60),
+        "message_turns": budget.and_then(|b| b.message_turns).unwrap_or(20),
+    });
+    let spent = json!({"orchestrator_turns": 0, "message_turns": 0});
+    let letter = next_letter(&db::used_letters(tx)?);
+    tx.execute(
+        "INSERT INTO workflow_runs(id, workflow, version, repo, brief, title, status, reason, loops, rev, created_at, updated_at, parent_run_id, parent_step, planner, orchestrator_task_id, session_id, budget, spent, step_mode, root_task_id, priority, paused_reason, letter, meaningful_at, entry_lease_until, entry_owner, entry_seed, entry_start_attempts, origin, project_key, publish_opt_in) VALUES (?, ?, ?, ?, ?, ?, 'running', NULL, '{}', 1, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, 'work_node', NULL, ?, NULL, ?, ?, NULL, NULL, NULL, 0, ?, ?, ?)",
+        params![
+            id,
+            def.id,
+            def.version as i64,
+            input.repo,
+            input.brief,
+            input.title.clone().unwrap_or_else(|| def.id.clone()),
+            now,
+            now,
+            budget.to_string(),
+            spent.to_string(),
+            input.priority.clone().unwrap_or_else(|| "normal".into()),
+            letter,
+            now,
+            input.origin,
+            project_key,
+            input.publish,
+        ],
+    )
+    .map_err(internal)?;
+    Ok(id)
+}
+
+/// `startRun` for a root run: the start gate, the run row and its entry step in one
+/// transaction, then the entry's task. A delegation that fails ends the run with
+/// `start failed: <reason>` and is the reply.
+pub fn start_run(
+    ctx: &Ctx,
+    tasks: &dyn StepTasks,
+    host: &Host,
+    input: &StartInput,
+) -> Result<Value, CoreError> {
+    if input.workflow == "auto" {
+        return Err(CoreError::new(
+            Code::Unavailable,
+            "run.start auto: the workflow router is not available in this release yet",
+        ));
+    }
+    assert_definition_startable(ctx, host, &input.workflow)?;
+    let mut db = db::open(ctx)?;
+    let def = crate::plugin_store::row_by_ref(&db, &input.workflow)?
+        .and_then(|row| WorkflowDef::from_json(&row.def).ok())
+        .ok_or_else(|| {
+            CoreError::new(
+                Code::NotFound,
+                format!("unknown workflow '{}'", input.workflow),
+            )
+        })?;
+    if input.brief.trim().is_empty() {
+        return Err(CoreError::new(Code::InvalidInput, "brief is required"));
+    }
+    if input.repo.is_empty() {
+        return Err(CoreError::new(Code::InvalidInput, "repo is required"));
+    }
+    if let Some(kind) = def.steps.values().find_map(unsupported_step) {
+        return Err(CoreError::new(
+            Code::Unavailable,
+            format!(
+                "workflow '{}' has {kind} steps, which this release does not run yet",
+                def.id
+            ),
+        ));
+    }
+    let project_key = resolve_project_key(ctx, &input.repo);
+    let now = ctx.now;
+    let (run_id, fx) = db::immediate(&mut db, |tx| {
+        let mut fx = Effects::default();
+        let run_id = insert_run(tx, &def, input, &project_key, now)?;
+        fx.publish(&run_id);
+        let run = db::require_run(tx, &run_id)?;
+        if matches!(def.steps.get(&def.entry), Some(StepDef::End {})) {
+            tx.execute(
+                "UPDATE workflow_runs SET status = 'done', rev = rev + 1, updated_at = ?, meaningful_at = ? WHERE id = ?",
+                params![now, now, run_id],
+            )
+            .map_err(internal)?;
+        } else {
+            engine::start_step_tx(tx, &run, &def, &def.entry, 1, None, now, &mut fx)?;
+        }
+        Ok((run_id, fx))
+    })?;
+    let entry = super::model::StepKey {
+        run_id: run_id.clone(),
+        step_id: def.entry.clone(),
+        attempt: 1,
+        branch: String::new(),
+    };
+    let delegated = if fx.delegate.contains(&entry) {
+        let mut rest = fx;
+        rest.delegate.retain(|k| *k != entry);
+        apply(ctx, &mut db, tasks, rest);
+        engine::delegate_row(ctx, &mut db, tasks, &entry)
+    } else {
+        apply(ctx, &mut db, tasks, fx);
+        Ok(Effects::default())
+    };
+    match delegated {
+        Ok(more) => apply(ctx, &mut db, tasks, more),
+        Err(error) => {
+            let reason = format!("start failed: {}", error.message);
+            let failed = db::immediate(&mut db, |tx| {
+                let mut fx = Effects::default();
+                engine::fail_run_tx(tx, &run_id, &reason, None, now, &mut fx)?;
+                Ok(fx)
+            });
+            if let Ok(fx) = failed {
+                apply(ctx, &mut db, tasks, fx);
+            }
+            return Err(error);
+        }
+    }
+    Ok(db::require_run(&db, &run_id)?.to_value())
+}
+
+/// `run.answer`.
+pub fn answer(
+    ctx: &Ctx,
+    tasks: &dyn StepTasks,
+    run_id: &str,
+    step_id: &str,
+    given: &str,
+    note: Option<&str>,
+    expect_rev: i64,
+) -> Result<Value, CoreError> {
+    let mut db = db::open(ctx)?;
+    let fx = db::immediate(&mut db, |tx| {
+        let mut fx = Effects::default();
+        engine::answer_tx(
+            tx, run_id, step_id, given, note, expect_rev, ctx.now, &mut fx,
+        )?;
+        Ok(fx)
+    })?;
+    apply(ctx, &mut db, tasks, fx);
+    Ok(db::require_run(&db, run_id)?.to_value())
+}
+
+/// `run.stop`: the run row as `stopRun` returns it.
+pub fn stop(
+    ctx: &Ctx,
+    tasks: &dyn StepTasks,
+    run_id: &str,
+    expect_rev: i64,
+) -> Result<Value, CoreError> {
+    let mut db = db::open(ctx)?;
+    let fx = db::immediate(&mut db, |tx| {
+        let run = db::require_run(tx, run_id)?;
+        if run.is_terminal() {
+            return Err(engine::conflict(format!(
+                "conflict: run {run_id} is {}",
+                run.status
+            )));
+        }
+        if run.rev != expect_rev {
+            return Err(db::conflict_rev(run_id, expect_rev));
+        }
+        let mut fx = Effects::default();
+        engine::stop_run_tx(tx, run_id, ctx.now, &mut fx)?;
+        Ok(fx)
+    })?;
+    apply(ctx, &mut db, tasks, fx);
+    Ok(db::require_run(&db, run_id)?.to_value())
+}
+
+/// `step.skip` / `step.retry` by the person: the action, its decision, and the reply.
+pub fn skip_or_retry(
+    ctx: &Ctx,
+    tasks: &dyn StepTasks,
+    run_id: &str,
+    step_id: &str,
+    branch: Option<&str>,
+    expect_rev: i64,
+    retry: bool,
+) -> Result<Value, CoreError> {
+    let mut db = db::open(ctx)?;
+    let kind = if retry { "retry" } else { "skip" };
+    let (acted, fx) = db::immediate(&mut db, |tx| {
+        let mut fx = Effects::default();
+        let acted = engine::skip_or_retry_tx(
+            tx,
+            run_id,
+            step_id,
+            branch,
+            Some(expect_rev),
+            retry,
+            ctx.now,
+            &mut fx,
+        )?;
+        let named = acted.row.branch().map_or_else(
+            || acted.row.key.step_id.clone(),
+            |b| format!("{}/{b}", acted.row.key.step_id),
+        );
+        db::record_decision(
+            tx,
+            &acted.row.key,
+            "person",
+            kind,
+            &named,
+            &format!("the person chose to {kind} the failed step"),
+            ctx.now,
+        )?;
+        Ok((acted, fx))
+    })?;
+    apply(ctx, &mut db, tasks, fx);
+    let run = db::require_run(&db, run_id)?;
+    let mut out = run.entity_value();
+    let mut action = json!({"mode": acted.mode, "step": acted.row.key.step_id});
+    if let Some(b) = acted.row.branch() {
+        action["branch"] = json!(b);
+    }
+    action["attempt"] = json!(acted.row.key.attempt);
+    out["action"] = action;
+    Ok(out)
+}
+
+/// `step.result`: the step row after the result is recorded.
+pub fn step_result(ctx: &Ctx, task_id: &str, result: &Value) -> Result<Value, CoreError> {
+    let mut db = db::open(ctx)?;
+    let row = engine::record_step_result(&mut db, task_id, result)?;
+    Ok(row.to_value())
+}
+
+/// `run.list`: store rows, oldest first, optionally by status.
+pub fn list(ctx: &Ctx, status: Option<&str>) -> Result<Value, CoreError> {
+    let db = db::open(ctx)?;
+    Ok(Value::Array(
+        db::list_runs(&db, status)?
+            .iter()
+            .map(RunRow::to_value)
+            .collect(),
+    ))
+}
+
+fn definition_projection(def: &WorkflowDef) -> Value {
+    let edges: Vec<Value> = def
+        .edges
+        .iter()
+        .map(|e| {
+            let mut edge = json!({"from": e.from, "to": e.to});
+            if let Some(when) = &e.when {
+                edge["when"] = json!(when);
+            }
+            if let Some(max) = e.max_loops {
+                edge["maxLoops"] = json!(max);
+            }
+            edge
+        })
+        .collect();
+    let mut steps = serde_json::Map::new();
+    for (id, step) in &def.steps {
+        let value = match step {
+            StepDef::Fanout(f) => json!({"type": "fanout", "branches": f.branches}),
+            other => {
+                let kind = serde_json::to_value(other)
+                    .ok()
+                    .and_then(|v| v["type"].as_str().map(str::to_owned))
+                    .unwrap_or_default();
+                json!({"type": kind})
+            }
+        };
+        steps.insert(id.clone(), value);
+    }
+    json!({"entry": def.entry, "edges": edges, "steps": steps})
+}
+
+fn decisions(db: &Connection, run_id: &str) -> Result<Value, CoreError> {
+    let mut stmt = db
+        .prepare(
+            "SELECT id, run_id, step_id, attempt, actor, kind, choice, reason, at FROM workflow_decisions WHERE run_id = ? ORDER BY at, rowid",
+        )
+        .map_err(internal)?;
+    let rows = stmt
+        .query_map([run_id], |r| {
+            let mut d = json!({
+                "id": r.get::<_, String>(0)?,
+                "runId": r.get::<_, String>(1)?,
+                "stepId": r.get::<_, String>(2)?,
+                "attempt": r.get::<_, i64>(3)?,
+                "actor": r.get::<_, String>(4)?,
+                "kind": r.get::<_, String>(5)?,
+                "choice": r.get::<_, String>(6)?,
+                "reason": r.get::<_, String>(7)?,
+            });
+            d["at"] = super::model::num(r.get::<_, f64>(8)?);
+            Ok(d)
+        })
+        .map_err(internal)?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map(Value::Array)
+        .map_err(internal)
+}
+
+/// `run.get` for the person: the run entity, its steps (with the task's routing when it was
+/// routed by tool needs), the decision log and the exact definition's graph.
+pub fn get(ctx: &Ctx, run_id: &str, with_decisions: bool) -> Result<Value, CoreError> {
+    let db = db::open(ctx)?;
+    let run = db::require_run(&db, run_id)?;
+    let steps: Vec<Value> = db::steps_of_run(&db, run_id)?
+        .iter()
+        .map(|step: &StepRow| {
+            let mut value = step.to_value();
+            let route = step
+                .task_id
+                .as_deref()
+                .and_then(|t| db::read_task(&db, t).ok().flatten())
+                .and_then(|t| t.get("toolRoute").cloned())
+                .filter(|r| r.is_object());
+            if let Some(route) = route {
+                value["routing"] = json!({
+                    "chosen": route["chosen"], "why": route["why"],
+                    "missing": route["missing"], "qualified": route["qualified"],
+                });
+            }
+            value
+        })
+        .collect();
+    let mut out = json!({
+        "run": run.entity_value(),
+        "steps": steps,
+        "graphs": [],
+        "artifacts": [],
+    });
+    if with_decisions {
+        out["decisions"] = decisions(&db, run_id)?;
+    }
+    if let Some(row) = crate::defs::find(&db, &run.workflow, run.version)?
+        && let Ok(def) = WorkflowDef::from_json(&row.def)
+    {
+        out["definition"] = definition_projection(&def);
+    }
+    Ok(out)
+}
+
+/// Starts the entry of a live run with no step rows (a run the TypeScript service inserted
+/// and never started). Returns whether it did.
+pub fn start_missing_entry(
+    ctx: &Ctx,
+    db: &mut Connection,
+    run: &RunRow,
+) -> Result<Effects, CoreError> {
+    let Some(def) = load_def(db, run)? else {
+        return Ok(Effects::default());
+    };
+    db::immediate(db, |tx| {
+        let mut fx = Effects::default();
+        let fresh = db::require_run(tx, &run.id)?;
+        if fresh.is_terminal()
+            || fresh.paused().is_some()
+            || !db::steps_of_run(tx, &run.id)?.is_empty()
+        {
+            return Ok(fx);
+        }
+        if matches!(def.steps.get(&def.entry), Some(StepDef::End {})) {
+            db::patch_run(
+                tx,
+                &run.id,
+                None,
+                &RunPatch {
+                    status: Some("done".into()),
+                    ..RunPatch::default()
+                },
+                ctx.now,
+            )?;
+            fx.publish(&run.id);
+            return Ok(fx);
+        }
+        if def
+            .steps
+            .get(&def.entry)
+            .is_some_and(|s| unsupported_step(s).is_some())
+        {
+            return Ok(fx);
+        }
+        engine::start_step_tx(tx, &fresh, &def, &def.entry, 1, None, ctx.now, &mut fx)?;
+        Ok(fx)
+    })
+}

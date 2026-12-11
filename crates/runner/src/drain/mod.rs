@@ -212,8 +212,9 @@ impl Drain {
         if work.is_some() && !state.pending_dependencies(id)?.is_empty() {
             return Ok(());
         }
-        // An orchestrator turn pins its planner (S6); the drain leaves it queued until S6.
-        if task["kind"] == "orchestrate" {
+        // An orchestrator turn pins its planner (S6); the drain leaves it queued until S6. A
+        // workflow root is a bookkeeping node the engine moves to running itself (S6.W2).
+        if task["kind"] == "orchestrate" || task["kind"] == "workflow-root" {
             return Ok(());
         }
         let projects = match self.host.projects() {

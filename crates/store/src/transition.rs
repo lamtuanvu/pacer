@@ -141,7 +141,8 @@ pub const TABLE: &[Row] = &[
     // session/create.ts:210; ops-session.ts:157
     row(Transition::SessionFail, "session_fail", F(&["queued"]), T(&["failed"]), "S5", false),
     // workflow/worknode.ts, hold.ts, engine.ts, orchestrator.ts, branch.ts, workflow/review.ts:280
-    row(Transition::StepStart, "step_start", F(&["queued"]), T(&["running"]), "S6", false),
+    // Enabled by S6.W2: the engine starts its `workflow-root` work node.
+    row(Transition::StepStart, "step_start", F(&["queued"]), T(&["running"]), "S6", true),
     row(Transition::StepStop, "step_stop", F(&["queued", "running", "needs_input"]), T(&["stopped"]), "S6", false),
     row(Transition::StepHold, "step_hold", F(&["running", "needs_input"]), T(&["queued"]), "S6", false),
     row(Transition::StepAsk, "step_ask", F(&["queued", "running"]), T(&["needs_input"]), "S6", false),

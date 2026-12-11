@@ -67,6 +67,7 @@ mod session_ws;
 mod session_ws_tests;
 pub mod sessions;
 mod status_loops;
+mod workflow_loop;
 
 use crate::native::{call_native, service_registry};
 use axum::{
@@ -1357,6 +1358,10 @@ pub async fn run_serve(
         cfg.require_gate = true;
         pacer_plugin_registry::Host::serving(cfg)
     });
+    if let Some(registry) = &plugin_registry {
+        // The run start gate reads live plugin state from the serving registry (S6.W2).
+        pacer_workflow::run::install_plugin_host(registry.clone());
+    }
     let plugins = match (&plugin_registry, &native_host) {
         (Some(registry), _) => crate::native::plugins::Service::with_registry(registry.clone()),
         (None, Some(host)) => crate::native::plugins::Service::with_native_owner(host.owner()),
@@ -1458,6 +1463,8 @@ pub async fn run_serve(
         service_loops.extend(cleanup_loops::loops(&ctx));
         // Core-on, the TypeScript service certifies.
         service_loops.push(Arc::new(certify_loop::CertifyLoop(status_parts.clone())));
+        // The workflow engine: with the core running, the TypeScript service owns every run.
+        service_loops.push(Arc::new(workflow_loop::WorkflowLoop::new(&ctx)));
     }
     #[cfg(feature = "test-seams")]
     if core_off {

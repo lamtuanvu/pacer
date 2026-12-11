@@ -1,0 +1,338 @@
+//! `run.start`, `run.get`, `run.list`, `run.answer`, `run.stop`, `step.result`, `step.skip`
+//! and `step.retry` with the core off (`src/api/ops-workflow.ts`). The caller checks are the
+//! TypeScript ones; what a run grant may do belongs to the run grant piece (S6.W6), so a run
+//! grant or orchestrator caller is refused here until then.
+use super::params::{self, Shape};
+use super::{deps, service};
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError, NativeOp, OpFuture},
+};
+use serde_json::{Map, Value};
+
+pub const RUN_OPS: [&str; 8] = [
+    "run.start",
+    "run.get",
+    "run.list",
+    "run.answer",
+    "run.stop",
+    "step.result",
+    "step.skip",
+    "step.retry",
+];
+
+/// The refusal an executor or orchestrator session gets for workflow management.
+pub const WORKFLOW_OPS_REFUSAL: &str = "PACER_ROLE=executor: workflow and run operations are for the person and the planner; report your result with step.result.";
+
+/// With the TypeScript core running, it owns every run (one engine writes a run); with the
+/// core off these operations are native.
+pub fn run_ops_stay_forwarded(op: &str) -> bool {
+    RUN_OPS.contains(&op) && !pacer_foundation::core_off::is_off()
+}
+
+fn set(ctx: &Ctx, name: &str) -> bool {
+    ctx.env.get(name).is_some_and(|v| !v.is_empty())
+}
+
+fn refuse(message: impl Into<String>) -> CoreError {
+    CoreError::new(Code::NotAllowed, message.into())
+}
+
+fn role(ctx: &Ctx, name: &str) -> bool {
+    ctx.env.get("PACER_ROLE").is_some_and(|r| r == name)
+}
+
+/// `isExecutorSession`: the executor role, or a working directory inside a task worktree.
+fn executor_session(ctx: &Ctx) -> bool {
+    if role(ctx, "executor") {
+        return true;
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    pacer_lifecycle::files_search::executor_session(ctx, &cwd, || {
+        pacer_config::strategy::load_strategy(&ctx.pacer_home)
+            .ok()
+            .and_then(|s| {
+                s.get("providers")?
+                    .as_object()
+                    .map(|m| m.keys().cloned().collect())
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// `assertPersonCaller`.
+fn person(ctx: &Ctx) -> Result<(), CoreError> {
+    if set(ctx, "PACER_RUN_GRANT") {
+        return Err(refuse(
+            "A run grant cannot call person-only workflow operations",
+        ));
+    }
+    if role(ctx, "orchestrator") || executor_session(ctx) {
+        return Err(refuse(WORKFLOW_OPS_REFUSAL));
+    }
+    Ok(())
+}
+
+/// `assertRunReader` for the person. Run grants and run participants (S6.W6) are refused.
+fn reader(ctx: &Ctx) -> Result<(), CoreError> {
+    if set(ctx, "PACER_RUN_GRANT") {
+        return Err(refuse("Expired or revoked run grant"));
+    }
+    person(ctx)?;
+    if set(ctx, "PACER_WORK_GRANT") || set(ctx, "PACER_ENFORCEMENT_TOKEN") {
+        return Err(refuse(WORKFLOW_OPS_REFUSAL));
+    }
+    Ok(())
+}
+
+/// `requireStepWorker`: the calling executor's own step task, proven by its credential
+/// when it has one.
+fn step_worker(ctx: &Ctx) -> Result<String, CoreError> {
+    if set(ctx, "PACER_RUN_GRANT") || role(ctx, "orchestrator") {
+        return Err(refuse("A run grant is required"));
+    }
+    let id = ctx
+        .env
+        .get("PACER_TASK_ID")
+        .filter(|v| !v.is_empty())
+        .cloned();
+    let credential = set(ctx, "PACER_WORK_GRANT") || set(ctx, "PACER_ENFORCEMENT_TOKEN");
+    if credential {
+        let wrong = || refuse("This credential does not belong to the calling workflow step");
+        let Some(id) = id.filter(|_| !set(ctx, "PACER_ASSISTANT_GRANT") && executor_session(ctx))
+        else {
+            return Err(wrong());
+        };
+        let mut store =
+            pacer_store::TaskStore::open(&ctx.pacer_home).map_err(crate::defs::internal)?;
+        let db = store.connection().map_err(crate::defs::internal)?;
+        if let Some(token) = ctx
+            .env
+            .get("PACER_ENFORCEMENT_TOKEN")
+            .filter(|v| !v.is_empty())
+        {
+            match pacer_lifecycle::work_grants::authorize_enforcement_token(db, token, ctx.now) {
+                Ok((task, _)) if task == id => {}
+                _ => return Err(wrong()),
+            }
+        }
+        if let Some(token) = ctx.env.get("PACER_WORK_GRANT").filter(|v| !v.is_empty()) {
+            match pacer_lifecycle::work_grants::authorize_work_grant(db, token, ctx.now) {
+                Ok(node) if node["taskId"].as_str() == Some(id.as_str()) => {}
+                _ => return Err(wrong()),
+            }
+        }
+        return Ok(id);
+    }
+    match id {
+        Some(id) if executor_session(ctx) => {
+            if reports_with_credential(ctx, &id) {
+                return Err(refuse(
+                    "This workflow step reports with its attempt credential",
+                ));
+            }
+            Ok(id)
+        }
+        _ => Err(refuse("pacer ask works only inside a delegated task")),
+    }
+}
+
+/// `reportsWithCredential`: a step task whose work policy issues its attempts a credential.
+fn reports_with_credential(ctx: &Ctx, id: &str) -> bool {
+    let Ok(mut state) = pacer_lifecycle::AdmissionState::open(&ctx.pacer_home) else {
+        return false;
+    };
+    state.work(id).ok().flatten().is_some_and(|node| {
+        node["options"]["delegationEnforcement"] == "strict"
+            || node["options"]["allowDelegation"] == true
+    })
+}
+
+async fn blocking<T: Send + 'static>(
+    ctx: &Ctx,
+    body: impl FnOnce(Ctx) -> Result<T, CoreError> + Send + 'static,
+) -> Result<T, CoreError> {
+    let ctx = ctx.clone();
+    tokio::task::spawn_blocking(move || body(ctx))
+        .await
+        .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?
+}
+
+fn checked(shape: Shape, params: &Value) -> Result<Map<String, Value>, CoreError> {
+    params::check(shape, params)
+}
+
+fn owned(p: &Map<String, Value>, name: &str) -> String {
+    params::text(p, name).unwrap_or_default().to_owned()
+}
+
+fn start(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::START, &params)?;
+        person(ctx)?;
+        let input = service::StartInput {
+            workflow: owned(&p, "workflow"),
+            repo: owned(&p, "repo"),
+            brief: owned(&p, "brief"),
+            title: params::text(&p, "title").map(str::to_owned),
+            priority: params::text(&p, "priority").map(str::to_owned),
+            publish: params::text(&p, "publish").map(str::to_owned),
+            origin: Some("human".into()),
+        };
+        blocking(ctx, move |ctx| {
+            let tasks = deps::step_tasks()?;
+            let host = deps::plugin_host(&ctx);
+            service::start_run(&ctx, tasks.as_ref(), &host, &input)
+        })
+        .await
+    })
+}
+
+fn get(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::GET, &params)?;
+        reader(ctx)?;
+        let id = owned(&p, "id");
+        blocking(ctx, move |ctx| service::get(&ctx, &id, true)).await
+    })
+}
+
+fn list(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::LIST, &params)?;
+        reader(ctx)?;
+        let status = params::text(&p, "status").map(str::to_owned);
+        blocking(ctx, move |ctx| service::list(&ctx, status.as_deref())).await
+    })
+}
+
+fn answer(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::ANSWER, &params)?;
+        person(ctx)?;
+        let (id, step, given) = (owned(&p, "id"), owned(&p, "step"), owned(&p, "answer"));
+        let note = params::text(&p, "note").map(str::to_owned);
+        let rev = params::int(&p, "expect_rev").unwrap_or(0);
+        blocking(ctx, move |ctx| {
+            let tasks = deps::step_tasks()?;
+            service::answer(
+                &ctx,
+                tasks.as_ref(),
+                &id,
+                &step,
+                &given,
+                note.as_deref(),
+                rev,
+            )
+        })
+        .await
+    })
+}
+
+fn stop(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::STOP, &params)?;
+        person(ctx)?;
+        let id = owned(&p, "id");
+        let rev = params::int(&p, "expect_rev").unwrap_or(0);
+        blocking(ctx, move |ctx| {
+            let tasks = deps::step_tasks()?;
+            service::stop(&ctx, tasks.as_ref(), &id, rev)
+        })
+        .await
+    })
+}
+
+fn result(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::RESULT, &params)?;
+        let value = p.get("result").cloned().unwrap_or(Value::Null);
+        blocking(ctx, move |ctx| {
+            let task = step_worker(&ctx)?;
+            service::step_result(&ctx, &task, &value)
+        })
+        .await
+    })
+}
+
+fn skip_or_retry(ctx: &Ctx, params: Value, retry: bool) -> OpFuture<'_> {
+    Box::pin(async move {
+        let kind = if retry { "retry" } else { "skip" };
+        let p = checked(params::SKIP_RETRY, &params)?;
+        if set(ctx, "PACER_RUN_GRANT") || role(ctx, "orchestrator") {
+            return Err(refuse(format!(
+                "step.{kind} requires a live run grant for this run"
+            )));
+        }
+        person(ctx)?;
+        if set(ctx, "PACER_WORK_GRANT")
+            || set(ctx, "PACER_ENFORCEMENT_TOKEN")
+            || set(ctx, "PACER_ASSISTANT_GRANT")
+        {
+            return Err(refuse(format!(
+                "step.{kind} is for the person and the run's planner"
+            )));
+        }
+        let Some(rev) = params::int(&p, "expect_rev") else {
+            return Err(CoreError::new(Code::InvalidInput, "expect_rev is required"));
+        };
+        let (id, step) = (owned(&p, "id"), owned(&p, "step"));
+        let branch = params::text(&p, "branch").map(str::to_owned);
+        blocking(ctx, move |ctx| {
+            let tasks = deps::step_tasks()?;
+            service::skip_or_retry(
+                &ctx,
+                tasks.as_ref(),
+                &id,
+                &step,
+                branch.as_deref(),
+                rev,
+                retry,
+            )
+        })
+        .await
+    })
+}
+
+fn skip(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    skip_or_retry(ctx, params, false)
+}
+
+fn retry(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    skip_or_retry(ctx, params, true)
+}
+
+pub const OPS: [NativeOp; 8] = [
+    NativeOp {
+        name: "run.start",
+        call: start,
+    },
+    NativeOp {
+        name: "run.get",
+        call: get,
+    },
+    NativeOp {
+        name: "run.list",
+        call: list,
+    },
+    NativeOp {
+        name: "run.answer",
+        call: answer,
+    },
+    NativeOp {
+        name: "run.stop",
+        call: stop,
+    },
+    NativeOp {
+        name: "step.result",
+        call: result,
+    },
+    NativeOp {
+        name: "step.skip",
+        call: skip,
+    },
+    NativeOp {
+        name: "step.retry",
+        call: retry,
+    },
+];
