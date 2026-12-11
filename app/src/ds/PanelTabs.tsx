@@ -21,7 +21,8 @@ export function PanelTabs({ id, label, tabs, value, onChange, maxVisible = 4, co
 }) {
   const [menu, setMenu] = useState(false);
   const root = useRef<HTMLDivElement>(null), list = useRef<HTMLDivElement>(null), more = useRef<HTMLButtonElement>(null), wrap = useRef<HTMLDivElement>(null);
-  const focusSelected = useRef(false);
+  // The tab picked from the menu: it takes focus once the consumer has made it the value (which may come a render later, through a slot).
+  const focusPicked = useRef<string | null>(null);
   // A tab that does not fit whole moves into the menu: the strip shows fewer tabs until none is cut (never fewer than one).
   const [fit, setFit] = useState(maxVisible);
   const chosen = tabs.findIndex(tab => tab.id === value), max = Math.max(1, Math.min(maxVisible, fit));
@@ -30,9 +31,11 @@ export function PanelTabs({ id, label, tabs, value, onChange, maxVisible = 4, co
   const hidden = tabs.filter(tab => !visible.includes(tab));
   const current = visible.some(tab => tab.id === value) ? value : visible[0]?.id;
   useEffect(() => {
-    if (menu) wrap.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    else if (focusSelected.current) list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
-    focusSelected.current = false;
+    if (menu) { focusPicked.current = null; wrap.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus(); }
+    else if (focusPicked.current !== null && focusPicked.current === value) {
+      focusPicked.current = null;
+      list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    }
   }, [menu, value]);
   const ids = tabs.map(tab => tab.id + (tab.badge ?? "")).join("|");
   // Start again from the most that may show when the tabs, the choice or the width change; then shrink until nothing is clipped.
@@ -74,7 +77,7 @@ export function PanelTabs({ id, label, tabs, value, onChange, maxVisible = 4, co
         else if (next !== undefined) { event.preventDefault(); items[next]!.focus(); }
       }}>
         {hidden.map(tab => <Button key={tab.id} size="sm" variant="quiet" role="menuitem" tabIndex={-1}
-          onClick={() => { focusSelected.current = true; setMenu(false); onChange(tab.id); }}>{content(tab)}</Button>)}
+          onClick={() => { focusPicked.current = tab.id; setMenu(false); onChange(tab.id); }}>{content(tab)}</Button>)}
       </div>}
     </div>}
   </div>;

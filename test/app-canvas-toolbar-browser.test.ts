@@ -125,3 +125,28 @@ browserTest("F8: Open a design folder puts focus in its Folder field, not on Clo
     await page.waitForFunction(() => (document.activeElement as HTMLInputElement | null)?.placeholder === "/path/to/design/project", undefined, { timeout: 3000 });
   } finally { await browser.close(); }
 }, 60_000);
+
+browserTest("F9: a tab picked from the side panel's +N menu takes focus, from the mouse and from the keyboard", async () => {
+  const built = await bundle();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const keyboard of [false, true]) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await open(page, built, "#/canvas/cnv_abcdefghij/sign-in-a");
+      const more = page.getByRole("button", { name: /more tabs$/ });
+      await more.waitFor();
+      if (keyboard) { await more.focus(); await page.keyboard.press("Enter"); } else await more.click();
+      const item = page.getByRole("menuitem", { name: /Revisions/ });
+      await item.waitFor();
+
+      if (keyboard) {
+        // The menu puts focus on its first item; the arrow keys move to Revisions.
+        await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem");
+        for (let i = 0; i < 4 && !(await page.evaluate(() => /Revisions/.test(document.activeElement?.textContent ?? ""))); i++) await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("Enter");
+      } else await item.click();
+      await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "tab" && /Revisions/.test(document.activeElement.textContent ?? ""), undefined, { timeout: 3000 });
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 60_000);
