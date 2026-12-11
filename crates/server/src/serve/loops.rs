@@ -3,6 +3,7 @@
 //! S1 sub-slices register their loops in [`register`] as they land (drain, supervise, pump,
 //! usage, observations, status, sweep, retention, certification). Until then the scheduler
 //! runs with none, and still holds `run/runtime.lock`, writes health and stops on shutdown.
+use super::pump_loop::PumpLoop;
 use super::status_loops::{ActivityLoop, ObservationsLoop, StatusLoop, StatusParts, UsageLoop};
 use pacer_foundation::Ctx;
 use pacer_runtime::{Loop, Runtime, RuntimeOpts, health_path};
@@ -44,6 +45,12 @@ fn register(
         // rebuild belong to the TypeScript worker while the core runs.
         loops.push(Arc::new(StatusLoop(parts.clone())));
         if core_off {
+            // The pump publishes the link outbox; while the core runs, its own pump does.
+            loops.push(Arc::new(PumpLoop::new(
+                parts.cache.clone(),
+                parts.handle.clone(),
+                parts.ctx.clone(),
+            )));
             loops.push(Arc::new(UsageLoop(parts.clone())));
             loops.push(Arc::new(ObservationsLoop(parts.clone())));
             loops.push(Arc::new(ActivityLoop(parts)));

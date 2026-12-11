@@ -16,7 +16,7 @@ mod rpc;
 mod sandbox;
 mod stub;
 
-pub use http::{HttpReply, SseReader};
+pub use http::{HttpReply, SseEvent, SseReader};
 pub use rpc::Rpc;
 pub use sandbox::{Mode, Opts, Output, Sandbox, Service};
 #[cfg(feature = "test-seams")]

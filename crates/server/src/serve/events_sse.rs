@@ -18,6 +18,19 @@ use std::{
     time::Duration,
 };
 
+/// Wakes every open stream when this process publishes (the TypeScript `subscribeOutbox`).
+/// Another process may write the outbox, so streams still poll every `tail`.
+fn wake() -> Arc<tokio::sync::Notify> {
+    static WAKE: std::sync::OnceLock<Arc<tokio::sync::Notify>> = std::sync::OnceLock::new();
+    WAKE.get_or_init(|| {
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let hook = notify.clone();
+        pacer_store::on_publish(move || hook.notify_waiters());
+        notify
+    })
+    .clone()
+}
+
 fn local_zone(ctx: &Ctx) -> chrono_tz::Tz {
     if let Some(name) = ctx.env.get("TZ")
         && let Ok(zone) = name.parse()
@@ -124,6 +137,10 @@ pub async fn stream(
                     pending.push(frame.to_owned());
                     continue;
                 }
+                // Registered before the poll so a publish during the poll still wakes the wait.
+                let woken = wake();
+                let mut notified = Box::pin(woken.notified());
+                notified.as_mut().enable();
                 let ctx_for_poll = ctx.clone();
                 let store_for_poll = store.clone();
                 let mut cursor_for_poll = cursor;
@@ -151,7 +168,10 @@ pub async fn stream(
                 if cursor.is_closed() {
                     return None;
                 }
-                tokio::time::sleep(tail).await;
+                tokio::select! {
+                    () = tokio::time::sleep(tail) => {}
+                    () = &mut notified => {}
+                }
             }
         },
     );

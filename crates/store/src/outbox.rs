@@ -277,6 +277,10 @@ fn parse_task(data: &Value) -> Option<Value> {
     if data.get("runnerAlive").is_some_and(Value::is_boolean) {
         row["runnerAlive"] = data["runnerAlive"].clone();
     }
+    // FIX14: the live attempt travels with the task row while it runs.
+    if let Some(attempt) = data.get("currentAttempt").filter(|a| a.is_object()) {
+        row["currentAttempt"] = attempt.clone();
+    }
     if let Some(v) = optional_string(data, "diagnosticCheck", 200) {
         row["diagnosticCheck"] = json!(v);
     }
@@ -614,7 +618,7 @@ pub fn append_outbox(ctx: &Ctx, entries: &[Value]) -> io::Result<()> {
     append_outbox_inner(ctx, entries, true)
 }
 
-pub(crate) fn append_outbox_for_publish(ctx: &Ctx, entries: &[Value]) -> io::Result<()> {
+pub fn append_outbox_for_publish(ctx: &Ctx, entries: &[Value]) -> io::Result<()> {
     append_outbox_inner(ctx, entries, false)
 }
 
@@ -641,7 +645,7 @@ fn append_outbox_inner(ctx: &Ctx, entries: &[Value], rotate: bool) -> io::Result
     Ok(())
 }
 
-pub(crate) fn rotate_outbox(ctx: &Ctx) -> io::Result<()> {
+pub fn rotate_outbox(ctx: &Ctx) -> io::Result<()> {
     let path = outbox_path(ctx);
     let content = fs::read(&path)?;
     let lines: Vec<&[u8]> = content
@@ -700,6 +704,6 @@ pub fn read_outbox_since(ctx: &Ctx, seq: f64) -> io::Result<Vec<Value>> {
     Ok(out)
 }
 
-pub(crate) fn write_latest(ctx: &Ctx, snapshot: &Value) -> io::Result<()> {
+pub fn write_latest(ctx: &Ctx, snapshot: &Value) -> io::Result<()> {
     atomic_publication(&latest_path(ctx), &json_bytes(snapshot)?)
 }

@@ -128,6 +128,14 @@ fn dechunk(raw: &[u8]) -> Vec<u8> {
     }
 }
 
+/// One server-sent event: its `id`, `event` name and `data` payload (all empty when absent).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SseEvent {
+    pub id: String,
+    pub event: String,
+    pub data: String,
+}
+
 /// An open `text/event-stream` response.
 pub struct SseReader {
     reader: BufReader<TcpStream>,
@@ -155,6 +163,38 @@ impl SseReader {
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
             .map(|(_, v)| v.as_str())
+    }
+
+    /// The next complete event (comments and keepalives skipped), or `None` on timeout or end
+    /// of stream.
+    pub fn next_event(&mut self, timeout: Duration) -> Option<SseEvent> {
+        self.reader.get_ref().set_read_timeout(Some(timeout)).ok()?;
+        let mut event = SseEvent::default();
+        let mut started = false;
+        loop {
+            let mut line = String::new();
+            match self.reader.read_line(&mut line) {
+                Ok(0) | Err(_) => return None,
+                Ok(_) => {}
+            }
+            let line = line.trim_end();
+            if line.is_empty() {
+                if started {
+                    return Some(event);
+                }
+                continue;
+            }
+            if let Some(id) = line.strip_prefix("id:") {
+                event.id = id.trim_start().to_owned();
+                started = true;
+            } else if let Some(name) = line.strip_prefix("event:") {
+                event.event = name.trim_start().to_owned();
+                started = true;
+            } else if let Some(data) = line.strip_prefix("data:") {
+                event.data = data.trim_start().to_owned();
+                started = true;
+            }
+        }
     }
 
     /// The next `data:` payload, or `None` on timeout or end of stream.
