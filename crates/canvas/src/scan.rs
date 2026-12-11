@@ -21,15 +21,17 @@ fn read_index(
     root: &Path,
     fallback: &Value,
 ) -> (Value, Option<String>, Option<String>) {
-    match files::read(root, "canvas.json", files::BOARD_LIMIT) {
-        Ok(bytes) => {
-            let hash = Some(files::hash(&bytes));
-            match crate::schema::parse(&bytes) {
-                Ok(i) => (i, None, hash),
+    match crate::signatures::read(root, "canvas.json") {
+        Ok((summary, _)) => {
+            match summary
+                .index
+                .unwrap_or_else(|| Err("canvas.json is too large".into()))
+            {
+                Ok(i) => (i, None, summary.hash),
                 Err(e) => (
                     store::cached_index(db, id, view).unwrap_or_else(|| fallback.clone()),
-                    Some(e.message),
-                    hash,
+                    Some(e),
+                    summary.hash,
                 ),
             }
         }
@@ -44,6 +46,7 @@ fn read_index(
         ),
     }
 }
+
 pub fn scan(ctx: &Ctx, db: &Connection, id: &str) -> Result<Value, CoreError> {
     let p = store::project(db, id)?;
     let mut p = views::settle(db, &p)?;
@@ -91,15 +94,12 @@ pub fn scan(ctx: &Ctx, db: &Connection, id: &str) -> Result<Value, CoreError> {
         for entry in index["boards"].as_array().into_iter().flatten() {
             let mut b = entry.clone();
             let file = entry["file"].as_str().unwrap_or_default();
-            let read = files::read(&vroot, file, files::BOARD_LIMIT);
-            let hash = read.as_ref().ok().map(|b| files::hash(b));
-            let problem = read.as_ref().err().map(|e| {
-                if e.code == Code::TooLarge {
-                    "too_large"
-                } else {
-                    "missing_file"
-                }
-            });
+            let read = crate::signatures::read(&vroot, file);
+            let hash = read.as_ref().ok().and_then(|(s, _)| s.hash.clone());
+            let problem = match &read {
+                Ok((s, _)) => s.problem,
+                Err(_) => Some("missing_file"),
+            };
             if name != "base" {
                 if problem == Some("missing_file") {
                     continue;
@@ -117,20 +117,31 @@ pub fn scan(ctx: &Ctx, db: &Connection, id: &str) -> Result<Value, CoreError> {
                     continue;
                 }
             }
-            if let Ok(bytes) = &read {
-                store::revision(
-                    ctx,
-                    db,
-                    id,
-                    &name,
-                    file,
-                    bytes,
-                    if name == "base" || view["taskId"].is_null() {
-                        "file"
-                    } else {
-                        &author
-                    },
-                )?;
+            if let Some(hash) = &hash {
+                let latest: Option<String> = db.query_row("SELECT hash FROM canvas_revisions WHERE project_id=? AND view=? AND file=? ORDER BY seq DESC LIMIT 1", params![id, name, file], |r| r.get(0)).ok();
+                if latest.as_ref() != Some(hash) {
+                    // A hit carries no bytes. Reload only to record a new revision and
+                    // verify it still matches the hash observed by this scan.
+                    let bytes = match &read {
+                        Ok((_, Some(bytes))) => Some(bytes.clone()),
+                        _ => files::read(&vroot, file, files::BOARD_LIMIT).ok(),
+                    };
+                    if let Some(bytes) = bytes.filter(|b| files::hash(b) == *hash) {
+                        store::revision(
+                            ctx,
+                            db,
+                            id,
+                            &name,
+                            file,
+                            &bytes,
+                            if name == "base" || view["taskId"].is_null() {
+                                "file"
+                            } else {
+                                &author
+                            },
+                        )?;
+                    }
+                }
             }
             b["view"] = json!(name);
             b["hash"] = json!(hash);

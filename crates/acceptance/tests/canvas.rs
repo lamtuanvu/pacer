@@ -92,7 +92,7 @@ fn c1_missing_create_conflict_close_reopen() {
 }
 #[test]
 fn c2_main_and_task_worktree_are_one_project_with_two_views() {
-    let sb = off();
+    let mut sb = off();
     let base = root(&sb);
     index(&base);
     let work = sb.home().join("task-worktree");
@@ -115,6 +115,21 @@ fn c2_main_and_task_worktree_are_one_project_with_two_views() {
     assert_eq!(id(&first), id(&other));
     assert_eq!(other["views"].as_array().unwrap().len(), 2);
     assert_eq!(other["boards"][1]["incoming"], true);
+    // A real stdio executor session, without a work grant (finding 10 remains).
+    sb.set_env("PACER_ROLE", "executor");
+    sb.set_env("PACER_TASK_ID", "t-20261211-100000-aaaa");
+    let mut rpc = sb.stdio();
+    assert!(rpc.call("hello", json!({"protocol":3}))["error"].is_null());
+    let own = rpc.call("canvas.board.get", json!({"id":id(&first),"board":"one"}));
+    assert_eq!(
+        own["result"]["view"], "task:t-20261211-100000-aaaa",
+        "{own}"
+    );
+    let denied = rpc.call("canvas.project.close", json!({"id":id(&first)}));
+    assert_eq!(denied["error"]["data"]["code"], "not_allowed", "{denied}");
+    let denied = rpc.call("canvas.project.open", json!({"path":base}));
+    assert_eq!(denied["error"]["data"]["code"], "not_allowed", "{denied}");
+    drop(rpc);
     let repo = ok(&sb, &s, "repo.add", json!({"path":sb.repo()}));
     refused(
         &sb,
@@ -194,6 +209,40 @@ fn c4_symlink_and_oversize_are_not_read_or_revisioned() {
         json!({"id":id(&state),"board":"one"}),
     );
     assert_eq!(revisions["revisions"], json!([]));
+    let secret_hash = format!("{:x}", Sha256::digest(b"outside secret"));
+    assert!(
+        !sb.pacer_home()
+            .join("canvas/blobs")
+            .join(&secret_hash[..2])
+            .join(&secret_hash)
+            .exists()
+    );
+    let token = "ab".repeat(32);
+    let session_hash = format!("{:x}", Sha256::digest(token.as_bytes()));
+    fs::create_dir_all(sb.pacer_home().join("app")).unwrap();
+    fs::write(
+        sb.pacer_home().join("app/sessions.json"),
+        json!([{"hash":session_hash,"expiresAt":4102444800.0}]).to_string(),
+    )
+    .unwrap();
+    let body = json!({"id":id(&state),"board":"one","status":"approved","expect_rev":rev(&state)})
+        .to_string();
+    let refused_read = sb.http_request(
+        &s,
+        "POST",
+        "/v3/ops/canvas.board.set",
+        &[
+            ("content-type", "application/json"),
+            ("x-pacer-session", &token),
+        ],
+        Some(body.as_bytes()),
+    );
+    assert_eq!(
+        refused_read.json()["error"]["code"],
+        "invalid_input",
+        "{}",
+        refused_read.body
+    );
     fs::remove_file(root.join("one.html")).unwrap();
     let f = fs::File::create(root.join("one.html")).unwrap();
     f.set_len(5 * 1024 * 1024 + 1).unwrap();
@@ -298,7 +347,7 @@ fn c6_disk_edit_publishes_once_from_watcher_without_a_read() {
     fs::write(root.join("one.html"), "watched").unwrap();
     let hash = format!("{:x}", Sha256::digest(b"watched"));
     let start = Instant::now();
-    while changes(&sb, &hash).is_empty() && start.elapsed() < Duration::from_secs(3) {
+    while changes(&sb, &hash).is_empty() && start.elapsed() < Duration::from_millis(1500) {
         std::thread::sleep(Duration::from_millis(25));
     }
     assert_eq!(
@@ -306,6 +355,10 @@ fn c6_disk_edit_publishes_once_from_watcher_without_a_read() {
         1,
         "watch missed edit in {:?}",
         start.elapsed()
+    );
+    assert!(
+        start.elapsed() < Duration::from_millis(1500),
+        "watcher exceeded TS latency bound"
     );
     std::thread::sleep(Duration::from_millis(250));
     assert_eq!(changes(&sb, &hash).len(), 1);
@@ -381,4 +434,72 @@ fn c7_export_refuses_bad_targets_copies_assets_and_omits_unsent_comments() {
     let comments = fs::read_to_string(out.join("comments.json")).unwrap();
     assert!(comments.contains("public"));
     assert!(!comments.contains("private draft"));
+}
+
+#[test]
+fn c4_real_fifo_and_socket_are_skipped_without_blocking_scan_or_export() {
+    use nix::{sys::stat::Mode, unistd::mkfifo};
+    use std::os::unix::net::UnixListener;
+    let sb = off();
+    let root = root(&sb);
+    index(&root);
+    fs::remove_file(root.join("one.html")).unwrap();
+    mkfifo(&root.join("one.html"), Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
+    fs::create_dir(root.join("system")).unwrap();
+    mkfifo(&root.join("system/pipe"), Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
+    // Keep the Unix socket path short enough on macOS, still inside the sandbox.
+    let _socket = UnixListener::bind(root.join("system/sock")).unwrap();
+    let s = sb.serve();
+    let state = open(&sb, &s, &root);
+    assert_eq!(state["boards"][0]["problem"], "missing_file");
+    let revisions = ok(
+        &sb,
+        &s,
+        "canvas.board.revisions",
+        json!({"id":id(&state),"board":"one"}),
+    );
+    assert_eq!(revisions["revisions"], json!([]));
+    fs::remove_file(root.join("one.html")).unwrap();
+    fs::write(root.join("one.html"), "regular").unwrap();
+    let out = sb.home().join("export-special");
+    let result = ok(
+        &sb,
+        &s,
+        "canvas.project.export",
+        json!({"id":id(&state),"out":out}),
+    );
+    assert_eq!(result["files"], 3);
+    assert!(!out.join("system/pipe").exists());
+    assert!(!out.join("system/sock").exists());
+}
+
+#[test]
+fn c1_core_on_forwards_all_thirteen_operations_over_http_and_stdio() {
+    // The harness fake core is a sentinel on the TS side of the forwarding boundary.
+    let sb = Sandbox::new(Opts::core_on());
+    let s = sb.serve();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol":3}));
+    for op in [
+        "canvas.project.open",
+        "canvas.project.create",
+        "canvas.project.close",
+        "canvas.project.get",
+        "canvas.project.list",
+        "canvas.project.set",
+        "canvas.project.export",
+        "canvas.board.get",
+        "canvas.board.list",
+        "canvas.board.set",
+        "canvas.board.remove",
+        "canvas.board.revisions",
+        "canvas.board.restore",
+    ] {
+        let response = ok(&sb, &s, op, json!({}));
+        assert_eq!(response["forwarded"], true, "{op}: {response}");
+        assert_eq!(response["path"], format!("/v3/ops/{op}"));
+        let response = rpc.call(op, json!({}));
+        assert_eq!(response["result"]["forwarded"], true, "{op}: {response}");
+        assert_eq!(response["result"]["method"], op);
+    }
 }

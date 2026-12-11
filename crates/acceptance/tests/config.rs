@@ -160,9 +160,14 @@ fn c3_an_invalid_execution_section_is_refused_at_load() {
 /// that starts the edit and the one that checks before writing) see different files. `config.set` answers `conflict` and never replaces the file.
 #[test]
 fn c4_a_file_changed_during_set_conflicts_and_keeps_the_external_content() {
-    let mut sb = off();
+    let sb = off();
     write_strategy(&sb, STRATEGY);
-    let service = serve(&mut sb);
+    // A FIFO has one byte stream shared by all readers. Service background loops
+    // can split a YAML document with config.set, so use the real stdio door with
+    // no service running. The two edit reads then see complete, distinct inputs.
+    let mut rpc = sb.stdio();
+    let hello = rpc.call("hello", json!({"protocol": 3}));
+    assert!(hello["error"].is_null(), "{hello}");
     let path = strategy_path(&sb);
     fs::remove_file(&path).unwrap_or_else(|e| panic!("{e}"));
     nix::unistd::mkfifo(&path, nix::sys::stat::Mode::from_bits_truncate(0o600))
@@ -194,12 +199,11 @@ fn c4_a_file_changed_during_set_conflicts_and_keeps_the_external_content() {
             }
         })
     };
-    let error = refused(
-        &sb,
-        &service,
+    let reply = rpc.call(
         "config.set",
         json!({"key": "execution.local_load_limit", "value": "2"}),
     );
+    let error = json!({"code":reply["error"]["data"]["code"],"message":reply["error"]["message"]});
     assert_eq!(error["code"], "conflict", "{error}");
     assert_eq!(error["message"], "Strategy changed during edit", "{error}");
     let kind = fs::symlink_metadata(&path).map(|m| m.file_type());
@@ -223,7 +227,7 @@ fn c4_a_file_changed_during_set_conflicts_and_keeps_the_external_content() {
         drop(reader);
     }
     let _ = feeder.join();
-    // With no feeder left, a later reader of the FIFO (the service at shutdown) would block.
+    // Remove the FIFO after the feeder has stopped.
     let _ = fs::remove_file(&path);
 }
 

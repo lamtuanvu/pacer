@@ -214,6 +214,11 @@ fn jail_refuses_escape_hardlinks_broken_links_fifo_and_byte_caps() {
         files::read(&f.root, "large.html", 10).unwrap_err().code,
         Code::TooLarge
     );
+    nix::unistd::mkfifo(&f.root.join("pipe"), nix::sys::stat::Mode::S_IRUSR).unwrap();
+    assert_eq!(
+        files::read(&f.root, "pipe", 10).unwrap_err().code,
+        Code::InvalidInput
+    );
     assert_eq!(fs::read(outside).unwrap(), b"secret");
 }
 #[test]
@@ -393,4 +398,264 @@ fn concurrent_index_mutations_have_one_winner_and_unknown_params_are_stripped() 
             .code,
         Code::Conflict
     );
+}
+
+#[test]
+fn intermediate_links_and_swaps_cannot_escape_reads_writes_or_listings() {
+    let f = Fixture::new();
+    let outside = f._dir.path().join("outside-dir");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("secret"), b"secret").unwrap();
+    symlink(&outside, f.root.join("linked")).unwrap();
+    assert!(files::read(&f.root, "linked/secret", 100).is_err());
+    assert!(files::read_path(&f.root.join("linked/secret"), 100).is_err());
+    assert!(files::atomic(&f.root.join("linked/secret"), b"bad").is_err());
+    assert!(files::mkdir(&f.root.join("linked/created")).is_err());
+    assert!(!outside.join("created").exists());
+    let root = crate::jail::root(&f.root).unwrap();
+    assert!(crate::jail::write(&root, "linked/secret", b"bad", 0o600, None, false).is_err());
+    assert!(crate::jail::directory(&root, Path::new("linked"), None).is_err());
+
+    fs::create_dir(f.root.join("boards")).unwrap();
+    fs::write(f.root.join("boards/secret"), b"inside").unwrap();
+    let held = crate::jail::directory(&root, Path::new("boards"), None).unwrap();
+    // Swap after the directory has been opened, before the actual file operation.
+    fs::rename(f.root.join("boards"), f.root.join("original")).unwrap();
+    symlink(&outside, f.root.join("boards")).unwrap();
+    assert!(files::read(&f.root, "boards/secret", 100).is_err());
+    assert!(crate::jail::write(&root, "boards/secret", b"bad", 0o600, None, false).is_err());
+    crate::jail::write(&held, "secret", b"pinned", 0o600, None, false).unwrap();
+    assert_eq!(crate::jail::list(&held).unwrap().len(), 1);
+    assert_eq!(fs::read(f.root.join("original/secret")).unwrap(), b"pinned");
+    assert_eq!(fs::read(outside.join("secret")).unwrap(), b"secret");
+}
+
+#[tokio::test]
+async fn restore_preserves_mode_defaults_missing_file_and_refuses_missing_parent() {
+    let f = Fixture::new();
+    fs::create_dir(f.root.join("boards")).unwrap();
+    let mut board = entry("draft");
+    board["file"] = "boards/one.html".into();
+    files::write_index(&f.root, &json!({"v":1,"name":"Design","boards":[board]})).unwrap();
+    let dest = f.root.join("boards/one.html");
+    fs::write(&dest, "first").unwrap();
+    let state = f.open().await;
+    let mut p = json!({"id":id(&state),"board":"one","hash":files::hash(b"first")});
+    for mode in [0o644, 0o751] {
+        fs::set_permissions(&dest, fs::Permissions::from_mode(mode)).unwrap();
+        fs::write(&dest, "changed").unwrap();
+        p["expect_rev"] = rev(&f.open().await).into();
+        ops::board_restore(&f.ctx, p.clone()).await.unwrap();
+        assert_eq!(
+            fs::metadata(&dest).unwrap().permissions().mode() & 0o777,
+            mode
+        );
+        assert_eq!(fs::read(&dest).unwrap(), b"first");
+    }
+    fs::remove_file(&dest).unwrap();
+    p["expect_rev"] = rev(&f.open().await).into();
+    ops::board_restore(&f.ctx, p.clone()).await.unwrap();
+    assert_eq!(
+        fs::metadata(&dest).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+    fs::remove_dir_all(f.root.join("boards")).unwrap();
+    p["expect_rev"] = rev(&f.open().await).into();
+    let e = ops::board_restore(&f.ctx, p.clone()).await.unwrap_err();
+    assert_eq!(e.code, Code::NotFound);
+    assert_eq!(e.message, "the board's folder no longer exists");
+    assert!(!f.root.join("boards").exists());
+    fs::write(f.root.join("boards"), "no longer a folder").unwrap();
+    p["expect_rev"] = rev(&f.open().await).into();
+    let error = ops::board_restore(&f.ctx, p.clone()).await.unwrap_err();
+    assert_eq!(error.code, Code::NotFound);
+    assert_eq!(error.message, "the board's folder no longer exists");
+    fs::remove_file(f.root.join("boards")).unwrap();
+    fs::create_dir(f.root.join("boards")).unwrap();
+    fs::create_dir(&dest).unwrap();
+    p["expect_rev"] = rev(&f.open().await).into();
+    assert_eq!(
+        ops::board_restore(&f.ctx, p).await.unwrap_err().code,
+        Code::InvalidInput
+    );
+    assert_eq!(fs::read_dir(f.root.join("boards")).unwrap().count(), 1);
+    fs::remove_dir(&dest).unwrap();
+    symlink(f.root.join("canvas.json"), &dest).unwrap();
+    let anchor = crate::jail::root(&f.root).unwrap();
+    assert_eq!(
+        crate::jail::restore(&anchor, "boards/one.html", b"bad")
+            .unwrap_err()
+            .code,
+        Code::InvalidInput
+    );
+    let new_root = f._dir.path().join("missing/nested/project");
+    files::write_index(&new_root, &json!({"v":1,"name":"New","boards":[]})).unwrap();
+    assert_eq!(files::index(&new_root).unwrap()["name"], "New");
+    assert_eq!(
+        fs::metadata(new_root.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+}
+
+#[tokio::test]
+async fn unchanged_signatures_skip_board_and_index_reads_and_changes_invalidate() {
+    let f = Fixture::new();
+    f.index("draft");
+    fs::write(f.root.join("one.html"), "first").unwrap();
+    let state = f.open().await;
+    let reads = || {
+        (
+            signatures::reads(&f.root.canonicalize().unwrap(), "one.html"),
+            signatures::reads(&f.root.canonicalize().unwrap(), "canvas.json"),
+        )
+    };
+    let initial = reads();
+    for _ in 0..3 {
+        f.open().await;
+    }
+    assert_eq!(reads(), initial);
+    // Same length and mtime still invalidates on ctime (the full TS signature).
+    let path = f.root.join("one.html");
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    fs::write(&path, "other").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    let changed = f.open().await;
+    assert_ne!(changed["boards"][0]["hash"], state["boards"][0]["hash"]);
+    assert_eq!(reads(), (initial.0 + 1, initial.1));
+    let mut idx = files::index(&f.root).unwrap();
+    idx["name"] = "Changed".into();
+    files::write_index(&f.root, &idx).unwrap();
+    f.open().await;
+    assert_eq!(reads(), (initial.0 + 1, initial.1 + 1));
+    // Replacing with identical bytes still changes inode and invalidates.
+    fs::write(f.root.join("replacement"), "other").unwrap();
+    fs::rename(f.root.join("replacement"), &path).unwrap();
+    f.open().await;
+    assert_eq!(reads().0, initial.0 + 2);
+    fs::write(&path, "longer").unwrap();
+    f.open().await;
+    assert_eq!(reads().0, initial.0 + 3);
+    fs::remove_file(&path).unwrap();
+    symlink(f.root.join("canvas.json"), &path).unwrap();
+    assert_eq!(f.open().await["boards"][0]["problem"], "missing_file");
+}
+
+#[tokio::test]
+async fn person_export_keeps_drafts_modes_and_skips_special_files() {
+    use std::os::unix::net::UnixListener;
+    let mut f = Fixture::new();
+    f.index("draft");
+    fs::write(f.root.join("one.html"), "first").unwrap();
+    fs::create_dir_all(f.root.join("system/nested")).unwrap();
+    fs::write(f.root.join("system/nested/font"), "font").unwrap();
+    nix::unistd::mkfifo(&f.root.join("system/pipe"), nix::sys::stat::Mode::S_IRUSR).unwrap();
+    // Use a short temp directory for a real socket, then rename into the assets tree.
+    let short = tempfile::tempdir_in("/tmp").unwrap();
+    let _socket = UnixListener::bind(short.path().join("sock")).unwrap();
+    fs::rename(short.path().join("sock"), f.root.join("system/sock")).unwrap();
+    symlink(f.root.join("one.html"), f.root.join("system/link")).unwrap();
+    let state = f.open().await;
+    let db = store::db(&f.ctx).unwrap();
+    db.execute_batch("CREATE TABLE canvas_threads(id TEXT,project_id TEXT,anchor TEXT,state TEXT,delivery TEXT,rev INTEGER,created_at REAL,updated_at REAL); CREATE TABLE canvas_comments(id TEXT,thread_id TEXT,author TEXT,text TEXT,at REAL,revision TEXT,seq INTEGER,sent INTEGER,delivered INTEGER);").unwrap();
+    db.execute(
+        "INSERT INTO canvas_threads VALUES('thread',?1,?2,'open','queued',1,1,1)",
+        rusqlite::params![
+            id(&state),
+            json!({"view":"base","board":"one","file":"one.html"}).to_string()
+        ],
+    )
+    .unwrap();
+    db.execute_batch("INSERT INTO canvas_comments VALUES('draft','thread','human','private draft',1,NULL,1,0,0); INSERT INTO canvas_comments VALUES('agent','thread','agent','agent reply',2,NULL,2,1,1);").unwrap();
+    f.ctx
+        .env
+        .insert("PACER_INTERNAL_MSG_CALLER_AUTH".into(), "app".into());
+    let out = f._dir.path().join("export-person");
+    ops::project_export(&f.ctx, json!({"id":id(&state),"out":out}))
+        .await
+        .unwrap();
+    let comments: Value =
+        serde_json::from_slice(&fs::read(out.join("comments.json")).unwrap()).unwrap();
+    assert_eq!(
+        comments["threads"][0]["comments"][0]["text"],
+        "private draft"
+    );
+    assert_eq!(comments["threads"][0]["comments"][0]["unsent"], true);
+    for rel in ["canvas.json", "one.html", "system/nested/font"] {
+        assert_eq!(
+            fs::metadata(out.join(rel)).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+    }
+    for rel in ["", "system", "system/nested"] {
+        assert_eq!(
+            fs::metadata(out.join(rel)).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
+    assert_eq!(
+        fs::metadata(out.join("comments.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    for rel in ["system/pipe", "system/sock", "system/link"] {
+        assert!(fs::symlink_metadata(out.join(rel)).is_err());
+    }
+    f.ctx.env.remove("PACER_INTERNAL_MSG_CALLER_AUTH");
+    let out = f._dir.path().join("export-agent");
+    ops::project_export(&f.ctx, json!({"id":id(&state),"out":out}))
+        .await
+        .unwrap();
+    let comments: Value =
+        serde_json::from_slice(&fs::read(out.join("comments.json")).unwrap()).unwrap();
+    // Removing the unsent human comment also removes the remaining agent-only thread.
+    assert_eq!(comments["threads"], json!([]));
+}
+
+#[tokio::test]
+async fn export_rechecks_new_target_and_refuses_dangling_listed_board() {
+    let f = Fixture::new();
+    f.index("draft");
+    fs::write(f.root.join("one.html"), "first").unwrap();
+    let state = f.open().await;
+    let out = f._dir.path().join("occupied-after-create");
+    let error = files::export_prepared(&f.ctx, id(&state), &f.root, &out, None, |out| {
+        fs::write(out.join("raced"), "keep").unwrap();
+    })
+    .unwrap_err();
+    assert_eq!(error.code, Code::Conflict);
+    assert_eq!(fs::read(out.join("raced")).unwrap(), b"keep");
+    assert!(!out.join("canvas.json").exists());
+    let out = f._dir.path().join("swapped-target");
+    let outside = f._dir.path().join("outside-target");
+    fs::create_dir(&outside).unwrap();
+    let error = files::export_prepared(&f.ctx, id(&state), &f.root, &out, None, |out| {
+        fs::remove_dir(out).unwrap();
+        symlink(&outside, out).unwrap();
+    })
+    .unwrap_err();
+    assert_eq!(error.code, Code::Conflict);
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    fs::remove_file(f.root.join("one.html")).unwrap();
+    symlink(f.root.join("missing"), f.root.join("one.html")).unwrap();
+    let out = f._dir.path().join("dangling-export");
+    assert_eq!(
+        ops::project_export(&f.ctx, json!({"id":id(&state),"out":out}))
+            .await
+            .unwrap_err()
+            .code,
+        Code::InvalidInput
+    );
+    assert!(!out.exists());
 }

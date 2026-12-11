@@ -1,11 +1,11 @@
-//! Realpath jail, no-follow capped reads and durable private writes.
+//! Descriptor-relative jail, no-follow capped reads and durable private writes.
 use crate::{err, internal, invalid};
 use pacer_foundation::api::{Code, CoreError};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, DirBuilder, File, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    fs::{self, File},
+    io::Read,
+    os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
 };
 pub const BOARD_LIMIT: usize = 5 * 1024 * 1024;
@@ -14,12 +14,9 @@ pub fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 pub fn mkdir(path: &Path) -> Result<(), CoreError> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)
-        .map_err(internal)
+    crate::jail::root_with_create(path, Some(0o700)).map(|_| ())
 }
+
 pub fn ancestor(path: &Path) -> Result<PathBuf, CoreError> {
     match path.canonicalize() {
         Ok(real) => Ok(real),
@@ -60,17 +57,17 @@ pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf, CoreError> {
     Ok(real)
 }
 pub fn read_path(path: &Path, limit: usize) -> Result<Vec<u8>, CoreError> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                err(Code::NotFound, "file not found")
-            } else {
-                invalid("file must be a regular file inside the project")
-            }
-        })?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| invalid("missing parent folder"))?;
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| invalid("invalid file path"))?;
+    read_file(crate::jail::read(&crate::jail::root(parent)?, name)?, limit)
+}
+
+pub(crate) fn read_file(file: File, limit: usize) -> Result<Vec<u8>, CoreError> {
     let meta = file.metadata().map_err(internal)?;
     if !meta.is_file() || meta.nlink() > 1 {
         return Err(invalid("file must be regular and have only one hard link"));
@@ -88,41 +85,40 @@ pub fn read_path(path: &Path, limit: usize) -> Result<Vec<u8>, CoreError> {
     Ok(bytes)
 }
 pub fn read(root: &Path, rel: &str, limit: usize) -> Result<Vec<u8>, CoreError> {
-    read_path(&resolve(root, rel)?, limit)
+    read_file(crate::jail::read(&crate::jail::root(root)?, rel)?, limit)
 }
 pub fn atomic(dest: &Path, bytes: &[u8]) -> Result<(), CoreError> {
     let parent = dest
         .parent()
         .ok_or_else(|| invalid("missing parent folder"))?;
-    mkdir(parent)?;
-    let tmp = parent.join(format!(".canvas-{:016x}.tmp", rand::random::<u64>()));
-    let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(internal)?;
-        file.write_all(bytes).map_err(internal)?;
-        file.sync_all().map_err(internal)?;
-        drop(file);
-        fs::rename(&tmp, dest).map_err(internal)?;
-        File::open(parent)
-            .and_then(|f| f.sync_all())
-            .map_err(internal)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(tmp);
-    }
-    result
+    let name = dest
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| invalid("invalid file path"))?;
+    crate::jail::write(
+        &crate::jail::root_with_create(parent, Some(0o700))?,
+        name,
+        bytes,
+        0o600,
+        None,
+        false,
+    )
 }
+
 pub fn index(root: &Path) -> Result<serde_json::Value, CoreError> {
     crate::schema::parse(&read(root, "canvas.json", BOARD_LIMIT)?)
 }
 pub fn write_index(root: &Path, value: &serde_json::Value) -> Result<String, CoreError> {
     let mut bytes = serde_json::to_vec_pretty(value).map_err(internal)?;
     bytes.push(b'\n');
-    atomic(&root.join("canvas.json"), &bytes)?;
+    crate::jail::write(
+        &crate::jail::root_with_create(root, Some(0o700))?,
+        "canvas.json",
+        &bytes,
+        0o600,
+        None,
+        false,
+    )?;
     Ok(hash(&bytes))
 }
 
@@ -134,17 +130,33 @@ pub fn export(
     out: &Path,
     task: Option<&str>,
 ) -> Result<serde_json::Value, CoreError> {
+    export_prepared(ctx, id, root, out, task, |_| {})
+}
+/// The callback marks the mkdir/recheck boundary for deterministic race regressions.
+pub(crate) fn export_prepared(
+    ctx: &pacer_foundation::Ctx,
+    id: &str,
+    root: &Path,
+    out: &Path,
+    task: Option<&str>,
+    prepared: impl FnOnce(&Path),
+) -> Result<serde_json::Value, CoreError> {
     use serde_json::json;
-    let root = root.canonicalize().map_err(internal)?;
+    let root = root.to_path_buf();
+    crate::jail::root(&root)?;
     let out = ancestor(out)?;
     if out.starts_with(&root) {
         return Err(invalid("export target must be outside the project"));
     }
-    if out.exists() && (!out.is_dir() || fs::read_dir(&out).map_err(internal)?.next().is_some()) {
+    if out.exists() && (!out.is_dir() || !crate::jail::list(&crate::jail::root(&out)?)?.is_empty())
+    {
         return Err(err(Code::Conflict, "export target must be empty"));
     }
     let index = index(&root)?;
-    if fs::symlink_metadata(root.join("comments.json")).is_ok() {
+    if crate::jail::list(&crate::jail::root(&root)?)?
+        .iter()
+        .any(|(name, _)| name == "comments.json")
+    {
         return Err(err(
             Code::Conflict,
             "project already contains comments.json",
@@ -165,24 +177,23 @@ pub fn export(
         paths: &mut std::collections::BTreeMap<String, usize>,
         seen: &mut std::collections::HashSet<PathBuf>,
     ) -> Result<(), CoreError> {
-        let path = resolve(root, rel)?;
-        if !path.exists() {
-            return Ok(());
+        use nix::sys::stat::SFlag;
+        let anchor = crate::jail::root(root)?;
+        let dir = match crate::jail::directory(&anchor, Path::new(rel), None) {
+            Ok(dir) => dir,
+            Err(e) if e.code == Code::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if !seen.insert(root.join(rel)) {
+            return Err(invalid("asset directory cycle"));
         }
-        if path.is_dir() {
-            if !seen.insert(path.clone()) {
-                return Err(invalid("asset directory cycle"));
-            }
-            for entry in fs::read_dir(path).map_err(internal)? {
-                let entry = entry.map_err(internal)?;
-                let next = format!("{rel}/{}", entry.file_name().to_string_lossy());
-                if entry.file_type().map_err(internal)?.is_symlink() {
-                    continue;
-                }
+        for (name, kind) in crate::jail::list(&dir)? {
+            let next = format!("{rel}/{}", name.to_string_lossy());
+            if kind == SFlag::S_IFDIR {
                 walk(root, &next, paths, seen)?;
+            } else if kind == SFlag::S_IFREG {
+                paths.entry(next).or_insert(ASSET_LIMIT);
             }
-        } else if path.is_file() {
-            paths.entry(rel.to_owned()).or_insert(ASSET_LIMIT);
         }
         if paths.len() > 10_000 {
             return Err(err(Code::TooLarge, "export exceeds 10000 files"));
@@ -193,63 +204,49 @@ pub fn export(
         walk(&root, assets, &mut paths, &mut Default::default())?;
     }
     // Validate before creating the output. Re-read when copying, keeping memory bounded.
-    paths.retain(|rel, _| fs::symlink_metadata(root.join(rel)).is_ok());
+    let source = crate::jail::root(&root)?;
+    paths.retain(|rel, _| match crate::jail::read(&source, rel) {
+        Err(e) => e.code != Code::NotFound,
+        Ok(_) => true,
+    });
     for (rel, limit) in &paths {
         read(&root, rel, *limit)?;
     }
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o755)
-        .create(&out)
-        .map_err(internal)?;
+    let target = crate::jail::root_with_create(&out, Some(0o755))?;
+    prepared(&out);
     if out.canonicalize().map_err(internal)? != out || out.starts_with(&root) {
         return Err(err(Code::Conflict, "export target changed"));
     }
     crate::project::allowed(ctx, &out)?;
-    if fs::read_dir(&out).map_err(internal)?.next().is_some() {
+    if !crate::jail::list(&crate::jail::root(&out)?)?.is_empty() {
         return Err(err(Code::Conflict, "export target must be empty"));
     }
-    fn create(out: &Path, rel: &str, bytes: &[u8], mode: u32) -> Result<(), CoreError> {
-        if out.canonicalize().map_err(internal)? != out {
+    fn create(
+        out: &Path,
+        target: &File,
+        rel: &str,
+        bytes: &[u8],
+        mode: u32,
+    ) -> Result<(), CoreError> {
+        let opened = crate::jail::root(out)?;
+        let expected = target.metadata().map_err(internal)?;
+        let current = opened.metadata().map_err(internal)?;
+        if (expected.dev(), expected.ino()) != (current.dev(), current.ino()) {
             return Err(err(Code::Conflict, "export target changed"));
         }
-        let dest = out.join(rel);
-        let parent = dest
-            .parent()
-            .ok_or_else(|| invalid("invalid export path"))?;
-        let mut dir = out.to_path_buf();
-        for part in parent.strip_prefix(out).map_err(internal)?.components() {
-            dir.push(part);
-            if !dir.exists() {
-                DirBuilder::new()
-                    .mode(0o755)
-                    .create(&dir)
-                    .map_err(internal)?;
-            }
-            if dir.canonicalize().map_err(internal)? != dir {
-                return Err(err(Code::Conflict, "export directory changed"));
-            }
-        }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .mode(mode)
-            .open(dest)
-            .map_err(internal)?;
-        file.write_all(bytes).map_err(internal)?;
-        file.sync_all().map_err(internal)
+        crate::jail::write(target, rel, bytes, mode, Some(0o755), true)
     }
+
     for (rel, limit) in &paths {
         let bytes = read(&root, rel, *limit)?;
-        create(&out, rel, &bytes, 0o644)?;
+        create(&out, &target, rel, &bytes, 0o644)?;
     }
     // C3 owns comment export. Existing sent comments are projected from the shared tables.
     let db = crate::store::db(ctx)?;
     let comments = export_comments(&db, id, task, crate::project::person(ctx))?;
     let mut bytes = serde_json::to_vec_pretty(&comments).map_err(internal)?;
     bytes.push(b'\n');
-    create(&out, "comments.json", &bytes, 0o600)?;
+    create(&out, &target, "comments.json", &bytes, 0o600)?;
     Ok(json!({"out":out,"files":paths.len()+1}))
 }
 fn export_comments(

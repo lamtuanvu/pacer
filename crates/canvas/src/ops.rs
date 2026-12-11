@@ -312,9 +312,9 @@ fn handle(ctx: &Ctx, op: &str, p: Value) -> Result<Value, CoreError> {
                 }
                 let bytes = store::blob(ctx, hash)
                     .ok_or_else(|| err(Code::NotFound, "revision content is missing or damaged"))?;
-                let dest = files::resolve(&root, &file)?;
+                let anchor = crate::jail::root(&root)?;
                 store::bump(&db, id, p["expect_rev"].as_i64())?;
-                files::atomic(&dest, &bytes)?;
+                crate::jail::restore(&anchor, &file, &bytes)?;
                 store::revision(ctx, &db, id, &view, &file, &bytes, "restore")?;
             }
             _ => return Err(invalid("unknown canvas operation")),
