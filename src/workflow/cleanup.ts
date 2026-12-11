@@ -7,6 +7,7 @@ import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
 import { gitInfo } from "../core/git";
 import { removeTaskWorktree } from "../supervisor/worktree";
+import { canvasInUse, runHasProject } from "../canvas/store";
 import {
   clearRunBranch, clearRunConflict, getRun, runsSharingBranch, stepsOfRun, type RunRow,
 } from "./store";
@@ -77,13 +78,17 @@ export async function deleteMergedTaskBranches(ctx: Ctx, run: RunRow): Promise<s
   return deleted;
 }
 
-/** Terminal settle: drop the integration worktree and merged task branches; keep the run branch. */
+/** A design run that ended done keeps its worktree: it holds the design the person approved, which the canvas shows and builds from.
+ *  `pacer run cleanup` removes it like any other. */
+const keepsDesign = (ctx: Ctx, run: RunRow): boolean => run.status === "done" && canvasInUse(ctx) && runHasProject(ctx, run.id);
+
+/** Terminal settle: drop the integration worktree (a done design run's stays) and merged task branches; keep the run branch. */
 export async function settleRunGitOnTerminal(
   ctx: Ctx, run: RunRow, o: { timeoutMs?: number } = {},
 ): Promise<void> {
   if (!run.branch) return;
   await withMergeLock(ctx, run.id, async () => {
-    await removeIntegrationWorktree(ctx, run);
+    if (!keepsDesign(ctx, getRun(ctx, run.id) ?? run)) await removeIntegrationWorktree(ctx, run);
     await deleteMergedTaskBranches(ctx, run);
   }, { timeoutMs: o.timeoutMs });
 }

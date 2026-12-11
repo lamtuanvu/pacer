@@ -257,8 +257,9 @@ export function discoverViews(ctx: Ctx, project: ProjectRow): ViewRow[] {
     views.push({ projectId: project.id, view, root, taskId: t.id, state });
   }
   // A live run of the project merges the work the person accepts (a chosen variant, an accepted revision) into its run branch, whose
-  // worktree no task owns. While the run goes on that copy is a view, so the chosen boards stay on the canvas between its steps.
-  for (const { runId, worktree } of liveRunWorktrees(ctx, project)) {
+  // worktree no task owns. While the run goes on that copy is a view, so the chosen boards stay on the canvas between its steps; once the
+  // person approved the design and the run ended done, its copy stays a view: the approved boards are built from there.
+  for (const { runId, worktree } of runWorktrees(ctx, project)) {
     const root = join(worktree, project.relPath);
     if (gitCommonDir(worktree) !== common || !isDirectory(root)) continue;
     views.push({ projectId: project.id, view: runView(runId), root, taskId: null, state: "ok" });
@@ -273,13 +274,17 @@ export function discoverViews(ctx: Ctx, project: ProjectRow): ViewRow[] {
   return views.sort((a, b) => (a.view === BASE_VIEW ? -1 : b.view === BASE_VIEW ? 1 : a.view.localeCompare(b.view)));
 }
 
-/** The worktrees of the project's live runs (canvas.kind.start links a run to its project) that exist on disk. */
-function liveRunWorktrees(ctx: Ctx, project: ProjectRow): { runId: string; worktree: string }[] {
+/** The worktrees, on disk, of the project's live runs (canvas.kind.start or the approved review links a run to its project), and of its newest
+ *  run that ended done: its approved design. */
+function runWorktrees(ctx: Ctx, project: ProjectRow): { runId: string; worktree: string }[] {
   if (!workflowSchemaPresent(ctx)) return [];
   const out: { runId: string; worktree: string }[] = [];
+  let doneSeen = false;
   for (const runId of runsOfProject(ctx, project.id)) {
     const run = getRun(ctx, runId);
-    if (!run || !["running", "waiting"].includes(run.status)) continue;
+    const live = !!run && ["running", "waiting"].includes(run.status);
+    if (!run || !live && (run.status !== "done" || doneSeen)) continue;
+    if (!live) doneSeen = true;
     const runTop = gitToplevel(realOr(run.repo));
     const tops = [...new Set([project.repo, runTop].filter((t): t is string => !!t))];
     const worktree = tops.map(top => runWorktreePath(ctx, top, runId)).find(isDirectory);

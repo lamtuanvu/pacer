@@ -60,7 +60,10 @@ export const APPROVAL_NOTES = {
  */
 function shownStatus(entry: BoardEntry, view: string, hash: string | null, approvals: Map<string, string>, gate: Gate): Pick<BoardState, "status" | "status_note"> | Record<string, never> {
   let shown: Pick<BoardState, "status" | "status_note"> | Record<string, never> = {};
-  if (entry.status === "approved" && !(view === BASE_VIEW && hash !== null && approvals.get(entry.id) === hash)) {
+  // A design run's own copy holds what the person approved at its review: the service's record of that approval is the board's status there,
+  // whatever the run's canvas.json says (the agents wrote it, and nobody writes into the run's worktree).
+  if (runOfView(view) !== null && hash !== null && approvals.get(entry.id) === hash) shown = { status: "approved" };
+  else if (entry.status === "approved" && !(view === BASE_VIEW && hash !== null && approvals.get(entry.id) === hash)) {
     const note = view.startsWith("task:") ? APPROVAL_NOTES.task
       : view === BASE_VIEW && approvals.has(entry.id) ? APPROVAL_NOTES.lapsed : APPROVAL_NOTES.file;
     shown = { status: "ready", status_note: note };

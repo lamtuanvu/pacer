@@ -73,7 +73,7 @@ function world() {
     const path = await checkout(taskId);
     mkdirSync(join(path, "design"), { recursive: true });
     // Every variant edits the same index, as the canvas does.
-    writeFileSync(join(path, "design/canvas.json"), JSON.stringify({ v: 1, name: "Site", boards: [{ id: `home-${branch}`, file: `home-${branch}.html` }] }, null, 2));
+    writeFileSync(join(path, "design/canvas.json"), JSON.stringify({ v: 1, name: "Site", boards: [{ id: `home-${branch}`, file: `home-${branch}.html`, title: branch, x: 0, y: 0, w: 1, h: 1, status: "ready" }] }, null, 2));
     writeFileSync(join(path, `design/home-${branch}.html`), `<html>${branch}</html>`);
     git(path, "add", "-A");
     git(path, "commit", "-q", "-m", `variant ${branch}`);
@@ -225,4 +225,33 @@ test("P3-R33: a reject before the choice settles that branch only; the join wait
   await tasks.review(w.ctx, a, { verdict: "reject" });
   await w.tick();
   expect(getRun(w.ctx, run.id)!.status).toBe("failed");
+});
+
+test("the person's approve ends the design run done and approves the run's boards as they are: the canvas shows them approved on the run's copy after the run, and the person's checkout is untouched", async () => {
+  const { awaitTerminalSettle } = await import("../src/workflow/engine");
+  const { listApprovals } = await import("../src/canvas/store");
+  const { projectState } = await import("../src/canvas/scan");
+  const { runView } = await import("../src/canvas/views");
+  const { runWorktreePath } = await import("../src/supervisor/worktree");
+  const { existsSync } = await import("node:fs");
+  const { w, project, run, runBranch, choose } = await bothParked();
+  await choose();
+  const q = listQuestions(w.ctx, run.id, "open")[0]!;
+  expect(q.stepId).toBe("review");
+  expect(listApprovals(w.ctx, project.id).size).toBe(0);
+  await answerQuestion(w.ctx, { id: q.id, answer: "approve", expectRev: q.rev }, { spawnRunner: () => 4242, engineDeps: w.deps });
+  await w.tick();
+  expect(getRun(w.ctx, run.id)!.status).toBe("done");
+  await awaitTerminalSettle(run.id);
+  // One approval, of the chosen board's content on the run branch.
+  const sha = createHash("sha256").update("<html>a</html>").digest("hex");
+  expect(w.show(runBranch, "design/home-a.html")).toBe("<html>a</html>");
+  expect([...listApprovals(w.ctx, project.id)]).toEqual([["home-a", sha]]);
+  // The run's copy outlives the run: its approved boards stay on the canvas, approved, from the run's view.
+  expect(existsSync(runWorktreePath(w.ctx, w.repo, run.id))).toBe(true);
+  const state = projectState(w.ctx, project.id);
+  expect(state.boards.map(b => [b.view, b.id, b.status])).toEqual([[runView(run.id), "home-a", "approved"]]);
+  // Nothing reached the person's branch or checkout.
+  expect(w.show("main", "design/home-a.html")).toBeNull();
+  expect(existsSync(join(w.repo, "design/home-a.html"))).toBe(false);
 });

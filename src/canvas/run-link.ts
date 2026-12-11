@@ -10,8 +10,9 @@ import { branchOwner, getDefinition, getRun, listQuestions, openQuestionsLinkedT
 import { listAttachments } from "./attach";
 import { COMMENT_TEXT_LIMIT, addThread, dismissThreads, listThreads, type Thread } from "./comments";
 import { publishThreads } from "./publish";
-import { canvasDatabase, canvasInUse, getProject, listViews, listRevisions, runsOfProject, viewIndex } from "./store";
-import { BASE_VIEW } from "./views";
+import { canvasDatabase, canvasInUse, getProject, linkRunProject, listViews, listRevisions, recordApproval, runsOfProject, viewIndex } from "./store";
+import { readBoardFile, readIndexFile } from "./files";
+import { BASE_VIEW, discoverViews, runView } from "./views";
 
 const LIVE = ["running", "waiting"];
 const isLive = (run: RunRow | null): run is RunRow => !!run && LIVE.includes(run.status);
@@ -225,6 +226,32 @@ export function finishedStepTask(ctx: Ctx, taskId: string): boolean {
   const def = (getDefinition(ctx, `${run.workflow}@${run.version}`) ?? getDefinition(ctx, run.workflow))?.steps[step.stepId];
   const readsOnly = def?.type === "agent" && !isCodeStep(def);
   return readsOnly && ["done", "failed", "stopped"].includes(step.status);
+}
+
+/**
+ * The person approved the design at the run's review: their approval of each board's content on the run's copy (its worktree, where the work
+ * they accepted is merged) is recorded as the service's approval, as approving it on the canvas would. They approve once; the build takes these
+ * boards from the run (canvas.kind.build). Only the person's answer calls this: an agent never approves a board. Returns the boards approved.
+ */
+export function approveRunBoards(ctx: Ctx, projectId: string, runId: string): string[] {
+  const project = getProject(ctx, projectId);
+  if (!project) return [];
+  // The run's copy is a view of the project from now on, also after the run ended: it is where the approved design lives.
+  linkRunProject(ctx, projectId, runId);
+  const view = discoverViews(ctx, project).find(v => v.view === runView(runId) && v.state === "ok");
+  if (!view) return [];
+  // The run's canvas.json as it is, else the last good one the canvas read of that copy.
+  const index = readIndexFile(view.root);
+  const entries = index.ok ? index.index.boards : viewIndex(ctx, projectId, view.view)?.boards ?? [];
+  const approved: string[] = [];
+  for (const entry of entries) {
+    let read: ReturnType<typeof readBoardFile>;
+    try { read = readBoardFile(view.root, entry.file); } catch { continue; }
+    if (!("hash" in read)) continue;
+    recordApproval(ctx, projectId, entry.id, read.hash);
+    approved.push(entry.id);
+  }
+  return approved;
 }
 
 export type Successor = { taskId: string } | { waiting: string };

@@ -187,9 +187,9 @@ test("a live run's own worktree is a view, so the boards the person accepted sta
   ({ state } = scanProject(ctx, project.id));
   expect(state.boards.map(b => `${b.view}/${b.id}`)).toEqual([`task:${task.id}/a`]);
 
-  // Once the run has ended, its worktree is no view.
+  // A run that was stopped leaves no view; one that ended done keeps its approved design as a view (test/pacer-design-run-merge.test.ts).
   updateTask(ctx, task.id, t => { t.state = "done"; t.review = { accepted: true, kind: null, note: null, at: ctx.now }; t.resolved = "reviewed"; });
-  updateRun(ctx, run.id, getRun(ctx, run.id)!.rev, { status: "done" });
+  updateRun(ctx, run.id, getRun(ctx, run.id)!.rev, { status: "stopped" });
   expect(discoverViews(ctx, project).map(v => v.view)).toEqual(["base"]);
 });
 

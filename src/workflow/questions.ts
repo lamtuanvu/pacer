@@ -19,7 +19,7 @@ import {
 import { directInputAvailable } from "../session/send";
 import type { GenerateStep, HumanStep } from "./schema";
 import { resolveTemplateText } from "./template";
-import { addRevisionNote, soleAuthorOf } from "../canvas/run-link";
+import { addRevisionNote, approveRunBoards, soleAuthorOf } from "../canvas/run-link";
 import { canvasInUse } from "../canvas/store";
 import { listThreads } from "../canvas/comments";
 import { deliverDeps, sendThreads } from "../canvas/deliver";
@@ -471,6 +471,15 @@ function sendDraftsForRevision(ctx: Ctx, q: QuestionRow, answeredBy: string, spa
   }
 }
 
+/** The person approved a design at a review linked to a canvas project: the boards on the run's copy are approved as they are now, so the person
+ *  never approves them a second time on the canvas. An orchestrator's approve records nothing: only a person approves a board. */
+function approveOnCanvas(ctx: Ctx, q: QuestionRow, answer: string, answeredBy: string): void {
+  if (!q.link || answer !== "approve" || answeredBy !== "person" || !canvasInUse(ctx)) return;
+  try { approveRunBoards(ctx, q.link.canvas, q.runId); } catch (error) {
+    console.warn(`pacer: question ${q.id}: the approved boards of canvas ${q.link.canvas} could not be recorded: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 /** Mark the open human-step question answered (run.answer / run.decide path). */
 export function resolveHumanStepQuestion(
   ctx: Ctx,
@@ -500,6 +509,7 @@ export function resolveHumanStepQuestion(
   completeWakeupRef(ctx, runId, "question", q.id);
   completeWakeupRef(ctx, runId, "question", stepWakeRef(runId, stepId, attempt));
   noteRevisionOnCanvas(ctx, q, answer, note, answeredBy, spawn);
+  approveOnCanvas(ctx, q, answer, answeredBy);
   void publishQuestionEntity(ctx, answered);
   return answered;
 }
