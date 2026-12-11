@@ -1953,6 +1953,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-notify"
+version = "0.1.0"
+dependencies = [
+ "pacer-events",
+ "pacer-foundation",
+ "pacer-lifecycle",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "pacer-planners"
 version = "0.0.0"
 dependencies = [

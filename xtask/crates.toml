@@ -221,6 +221,9 @@ forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 layer = 7
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 
+[crates.pacer-notify]
+layer = 8
+
 [crates.pacer-events]
 layer = 7
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
