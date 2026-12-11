@@ -563,6 +563,11 @@ impl Sandbox {
         SseReader::open(service.port, &service.token, &path)
     }
 
+    /// Opens any authenticated `text/event-stream` path, such as an assistant turn's stream.
+    pub fn sse(&self, service: &Service, path: &str) -> SseReader {
+        SseReader::open(service.port, &service.token, path)
+    }
+
     /// Runs one CLI invocation to completion.
     pub fn cli(&self, args: &[&str]) -> Output {
         let output = self

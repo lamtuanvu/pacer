@@ -4,9 +4,9 @@
 //!
 //! Who may call an op is the caller-role table's to say (`pacer_server::caller_role`), asked once by the door
 //! ahead of every operation; nothing here re-judges the caller. `assistant.ask`, `assistant.cancel` and
-//! `assistant.summarise` are decided here and run over the Core bridge in [`turn`] until the turn engine is native.
+//! `assistant.summarise` run in the turn [`engine`] over a [`backend`]; [`turn`] says which still cross to the core.
 //! Retention, settling of interrupted turns and pruning of conversation directories belong to the supervised
-//! loop in [`housekeeping`], not to a read or an ask.
+//! loop in [`housekeeping`] (an ask runs one pass first, as `startAsk` does), never to a read.
 //!
 //! A turn's tools are [`turn_tools`]: the read tools of [`tools`], `propose_action` cards from [`actions`], the
 //! [`digest`], redaction ([`redact`], over the keys [`secrets`] reads) and the turn's `pag_` grant.
@@ -26,14 +26,20 @@ use strategy::Place;
 
 pub mod actions;
 mod admission;
+pub mod backend;
 mod backends;
+mod builtin;
 mod card;
 pub mod digest;
+pub mod engine;
 pub mod housekeeping;
+mod live;
+pub mod owner;
 mod params;
 pub mod redact;
 pub mod secrets;
 mod strategy;
+mod summarise;
 pub mod tools;
 pub mod turn;
 pub mod turn_tools;
@@ -46,8 +52,8 @@ const NOT_SET_UP: (&str, &str) = (
     "The assistant is not set up.",
     "Choose an account in Settings › Assistant.",
 );
-/// The pacer backend is the agent loop compiled into the service (S6.A3 puts the turn engine around it), so no
-/// plugin has to be installed for its rows to be available.
+/// The pacer backend is the agent loop compiled into the turn [`engine`] (decision B11), so no plugin has to be
+/// installed for its rows to be available: every build that answers `assistant.status` runs its turns.
 pub(crate) const PACER_ENGINE: bool = true;
 /// `READS_SUMMARY`.
 const READS: [&str; 4] = [

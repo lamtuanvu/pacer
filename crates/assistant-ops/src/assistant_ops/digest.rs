@@ -14,8 +14,9 @@ pub const DIGEST_MAX_CHARS: usize = 8_000;
 /// One mention keeps at most 2 KiB; the mentions together at most this many bytes.
 pub const MENTION_MAX_BYTES: usize = 2048;
 pub const MENTIONS_TOTAL_BYTES: usize = 6000;
-/// A mention not read by then is left out; reading one never holds the turn longer.
-pub const MENTION_TIMEOUT: Duration = Duration::from_millis(3000);
+/// A mention not read by then is left out; reading one never holds the turn longer. The spec's 2 s (S6.A3);
+/// TypeScript waits 3 s (`MENTION_TIMEOUT`), a RUST-7 deviation.
+pub const MENTION_TIMEOUT: Duration = Duration::from_millis(2000);
 /// `<data mention="executor">\n` and `\n</data>` plus the newline before each block.
 const BLOCK_TAGS: usize = 36;
 /// A repository path can be 4,096 characters; the scope line names it by its first characters.

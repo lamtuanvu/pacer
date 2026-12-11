@@ -1,7 +1,6 @@
-//! Native `assistant.ask`, `assistant.cancel` and `assistant.summarise`. Rust applies the Zod params (the door has
-//! already applied the caller-role table), then hands the turn to Core: the plugin call, the live-turn map and the answer stream
-//! at `/v3/assistant/turns/<turnId>/stream` belong to the TypeScript process that runs the turn
-//! (`src/api/assistant-turn-bridge.ts`).
+//! `assistant.ask`, `assistant.cancel` and `assistant.summarise`: the native turn engine ([`super::engine`]) answers
+//! them, except an executor-backend turn while the core runs, which still crosses to the core's own turn engine
+//! (`src/api/assistant-turn-bridge.ts`) until S6.A4 ports ask mode. The door asks [`bridges`] which way an op goes.
 use super::params::{Params, parse};
 use super::unavailable;
 use pacer_foundation::{
@@ -20,6 +19,23 @@ pub fn needs_turn_bridge(op: &str) -> bool {
         op,
         "assistant.ask" | "assistant.cancel" | "assistant.summarise"
     )
+}
+
+/// Whether `op` goes to the core's turn engine: only with the core running, and only for what this process does
+/// not answer itself: an executor-backend ask or summary, or a cancel of a turn this process does not run (the
+/// core answers `cancelled: false` for one it does not know).
+pub fn bridges(ctx: &Ctx, op: &str, params: &Value) -> bool {
+    if !needs_turn_bridge(op) || pacer_foundation::core_off::is_off() {
+        return false;
+    }
+    let executor = || super::engine::settings(ctx).is_ok_and(|s| s.backend == "executor");
+    match op {
+        "assistant.cancel" => {
+            let id = params["turnId"].as_str().unwrap_or_default();
+            !super::engine::owns(ctx, id)
+        }
+        _ => executor(),
+    }
 }
 
 /// The refusals TypeScript makes ahead of the handler. A summary can take minutes, so the stdio door
@@ -52,24 +68,16 @@ pub fn call<'a>(
     })
 }
 
-/// A registry entry without a Core channel: it answers every refusal, and only a door can run the turn.
-fn without_bridge<'a>(ctx: &'a Ctx, op: &'static str, params: Value) -> OpFuture<'a> {
-    Box::pin(async move {
-        request(ctx, op, params)?;
-        Err(unavailable("assistant turn bridge unavailable"))
-    })
-}
-
 pub fn assistant_ask(ctx: &Ctx, params: Value) -> OpFuture<'_> {
-    without_bridge(ctx, "assistant.ask", params)
+    super::engine::assistant_ask(ctx, params)
 }
 
 pub fn assistant_cancel(ctx: &Ctx, params: Value) -> OpFuture<'_> {
-    without_bridge(ctx, "assistant.cancel", params)
+    super::engine::assistant_cancel(ctx, params)
 }
 
 pub fn assistant_summarise(ctx: &Ctx, params: Value) -> OpFuture<'_> {
-    without_bridge(ctx, "assistant.summarise", params)
+    super::summarise::assistant_summarise(ctx, params)
 }
 
 #[cfg(test)]

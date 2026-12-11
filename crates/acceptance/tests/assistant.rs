@@ -206,7 +206,7 @@ fn candidates_list_the_pacer_and_executor_rows_without_running_a_cli() {
         .unwrap_or_else(|| panic!("{reply}"));
     assert_eq!(pacer["available"], true);
     assert_eq!(pacer["models"][0]["id"], "m1");
-    // No agent CLI is on PATH and nothing passed the ask-mode check: the executor row says so.
+    // With the core off nothing answers ask mode until S6.A4: the executor row says so, without running a CLI.
     let executor = rows
         .iter()
         .find(|r| r["backend"] == "executor" && r["account"] == "claude")
@@ -214,7 +214,7 @@ fn candidates_list_the_pacer_and_executor_rows_without_running_a_cli() {
     assert_eq!(executor["available"], false);
     assert_eq!(
         executor["reason"],
-        "claude has not passed the ask-mode check yet."
+        "The executor backend is not available in this build yet."
     );
     drop(rpc);
     untouched(&sb);
@@ -373,7 +373,7 @@ fn loop_sandbox() -> Sandbox {
 
 #[cfg(feature = "test-seams")]
 #[test]
-fn the_loop_settles_a_turn_whose_owner_is_gone_and_frees_the_slot() {
+fn the_loop_settles_a_turn_whose_owner_is_gone_at_once_and_an_unowned_one_by_age() {
     let sb = loop_sandbox();
     // A pid that is provably dead: a child this test started and reaped.
     let mut child = std::process::Command::new("/usr/bin/true")
@@ -382,26 +382,28 @@ fn the_loop_settles_a_turn_whose_owner_is_gone_and_frees_the_slot() {
     let dead = child.id();
     child.wait().unwrap_or_else(|e| panic!("{e}"));
     let (stale, fresh) = (now() - 1000.0, now() - 10.0);
+    // An owner is a pid with its start identity; a recorded identity no process has is gone.
     seed(
         &sb,
         &format!(
             "INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES('c','C',1.0,{fresh});
-             INSERT INTO assistant_turns(id,conversation_id,seq,at,question,state,scope,pid) VALUES
-               ('t-dead','c',1,{stale},'q','running','{{}}',{dead}),
-               ('t-young','c',2,{fresh},'q','running','{{}}',{dead}),
-               ('t-nopid','c',3,{stale},'q','running','{{}}',NULL),
-               ('t-nopid-young','c',4,{fresh},'q','running','{{}}',NULL);"
+             INSERT INTO assistant_turns(id,conversation_id,seq,at,question,state,scope,pid,pid_start) VALUES
+               ('t-dead','c',1,{stale},'q','running','{{}}',{dead},'0:1'),
+               ('t-young','c',2,{fresh},'q','running','{{}}',{dead},'0:1'),
+               ('t-nopid','c',3,{stale},'q','running','{{}}',NULL,NULL),
+               ('t-nopid-young','c',4,{fresh},'q','running','{{}}',NULL,NULL),
+               ('t-pidonly-young','c',5,{fresh},'q','running','{{}}',{dead},NULL);"
         ),
     );
     let service = sb.serve();
     let settled = sb.wait_until(std::time::Duration::from_secs(20), || {
         count(
             &sb,
-            "SELECT COUNT(*) FROM assistant_turns WHERE id='t-dead' AND state='error'",
-        ) == 1
+            "SELECT COUNT(*) FROM assistant_turns WHERE id IN ('t-dead','t-young') AND state='error'",
+        ) == 2
     });
-    assert!(settled, "the turn was not settled");
-    let reply = sb.http(&service, "assistant.turn", json!({"turnId": "t-dead"}));
+    assert!(settled, "the turns whose owner is gone were not settled");
+    let reply = sb.http(&service, "assistant.turn", json!({"turnId": "t-young"}));
     let turn = reply.json();
     assert_eq!(turn["result"]["state"], "error", "{turn}");
     assert!(
@@ -419,20 +421,13 @@ fn the_loop_settles_a_turn_whose_owner_is_gone_and_frees_the_slot() {
         ),
         1
     );
+    // A pid alone proves nothing either way: a young turn with no start identity waits for the age limit.
     assert_eq!(
         count(
             &sb,
-            "SELECT COUNT(*) FROM assistant_turns WHERE id='t-nopid-young' AND state='running'"
+            "SELECT COUNT(*) FROM assistant_turns WHERE id IN ('t-nopid-young','t-pidonly-young') AND state='running'"
         ),
-        1
-    );
-    // Younger than the limit: not settled even though its owner is gone.
-    assert_eq!(
-        count(
-            &sb,
-            "SELECT COUNT(*) FROM assistant_turns WHERE id='t-young' AND state='running'"
-        ),
-        1
+        2
     );
     drop(service);
     untouched(&sb);

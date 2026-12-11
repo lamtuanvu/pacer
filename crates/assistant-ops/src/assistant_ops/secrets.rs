@@ -4,6 +4,8 @@
 //!
 //! A Keychain key is read with the macOS `security` tool found on the caller's own `PATH` (`ctx.env`), with a
 //! cleared environment and a 10 s deadline, as `readKey` does. An unreadable key cannot leak, so a failure skips it.
+//! The keys of a strategy are read side by side, and all of them within that one deadline, so a slow Keychain
+//! delays a turn's start by at most 10 s however many accounts it holds.
 use super::redact::Redactor;
 use super::strategy::{self, entries};
 use pacer_foundation::Ctx;
@@ -76,8 +78,11 @@ async fn keychain_key(ctx: &Ctx, name: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+/// How long reading every key of a strategy may take, all together.
+const KEYS_DEADLINE: Duration = Duration::from_secs(10);
+
 /// `readKey`: the key under `source`, or none.
-async fn read_key(ctx: &Ctx, name: &str, source: &str) -> Option<String> {
+pub(crate) async fn read_key(ctx: &Ctx, name: &str, source: &str) -> Option<String> {
     if !valid_name(name) || !valid_source(source) || source == "none" {
         return None;
     }
@@ -96,8 +101,8 @@ async fn read_key(ctx: &Ctx, name: &str, source: &str) -> Option<String> {
 /// A key file written with a trailing newline or spaces also gives its trimmed value, so the key matches exactly as
 /// it is sent (RUST-7: TypeScript matches only the raw file text).
 pub async fn configured_secrets(ctx: &Ctx, strategy: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    for (name, account) in entries(strategy.get("accounts")) {
+    let mut reads = tokio::task::JoinSet::new();
+    for (index, (name, account)) in entries(strategy.get("accounts")).into_iter().enumerate() {
         if account.get("kind").and_then(Value::as_str) != Some("endpoint")
             || !account
                 .get("connection")
@@ -105,10 +110,30 @@ pub async fn configured_secrets(ctx: &Ctx, strategy: &Value) -> Vec<String> {
         {
             continue;
         }
-        let source = account["connection"]["key"].as_str().unwrap_or("");
-        let Some(key) = read_key(ctx, name, source).await else {
-            continue;
-        };
+        let source = account["connection"]["key"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
+        let (ctx, name) = (ctx.clone(), name.clone());
+        reads.spawn(async move {
+            let key = read_key(&ctx, &name, &source).await;
+            (index, source, key)
+        });
+    }
+    let mut found = Vec::new();
+    // Past the deadline the reads still running are dropped, and their `security` children killed with them.
+    let _ = tokio::time::timeout(KEYS_DEADLINE, async {
+        while let Some(read) = reads.join_next().await {
+            if let Ok((index, source, Some(key))) = read {
+                found.push((index, source, key));
+            }
+        }
+    })
+    .await;
+    reads.abort_all();
+    found.sort_by_key(|(index, ..)| *index);
+    let mut out = Vec::new();
+    for (_, source, key) in found {
         if source == "file" {
             let trimmed = key.trim_end();
             if !trimmed.is_empty() && trimmed.len() != key.len() {
@@ -265,6 +290,31 @@ mod tests {
         assert_eq!(
             redactor.text("use zq-file-key-value here"),
             "use [redacted] here"
+        );
+    }
+
+    #[tokio::test]
+    async fn slow_keychain_reads_run_side_by_side() {
+        let dir = tempfile::tempdir().unwrap();
+        stub_security(dir.path(), "#!/bin/sh\nsleep 1\necho \"key-for-$5\"\n");
+        let ctx = ctx(dir.path(), &[]);
+        let accounts: serde_json::Map<String, Value> = (0..6)
+            .map(|i| {
+                (
+                    format!("kc{i}"),
+                    json!({"kind": "endpoint", "connection": {"key": "keychain"}}),
+                )
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        let keys = configured_secrets(&ctx, &json!({"accounts": accounts})).await;
+        assert_eq!(keys.len(), 6, "{keys:?}");
+        assert_eq!(keys[0], "key-for-endpoint/kc0");
+        // Six one-second reads one after another would take six seconds.
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(4),
+            "{:?}",
+            started.elapsed()
         );
     }
 }

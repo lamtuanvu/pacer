@@ -3,7 +3,7 @@
 //! instead, so no tool call ever starts a usage refresh.
 //!
 //! `snapshot.get` and `dispatch.explain` take their non-status parts from the core while it runs; with the core
-//! off they are unavailable to the tools, which then say so.
+//! off (or in the stdio door, which has no core target) they are unavailable to the tools, which then say so.
 use crate::serve::core_child::CoreChild;
 use pacer_assistant_ops::assistant_ops::{
     budget_view, cached_status, tools::READ_OPS, tools::ReadOps,
@@ -16,26 +16,29 @@ use pacer_status::compute::StatusRuntime;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-// The turn engine (S6.A3) opens turns with these reads; until then only the `test-seams` stand-in does.
-#[cfg_attr(not(feature = "test-seams"), allow(dead_code))]
+/// The reads the turn engine opens every turn's tools with.
 pub(crate) struct ServeReads {
-    pub(crate) core: Arc<CoreChild>,
+    pub(crate) core: Option<Arc<CoreChild>>,
     pub(crate) status: Arc<StatusRuntime>,
 }
 
-#[cfg_attr(not(feature = "test-seams"), allow(dead_code))]
 fn unavailable(op: &str) -> CoreError {
     CoreError::new(Code::Unavailable, format!("{op} is not readable here"))
 }
 
-#[cfg_attr(not(feature = "test-seams"), allow(dead_code))]
 impl ServeReads {
+    async fn target(&self) -> Option<(u16, String)> {
+        match &self.core {
+            Some(core) => core.target().await,
+            None => None,
+        }
+    }
+
     /// The snapshot from the core's probe parts and the cached status: the read model's own when fresh, else the
     /// usage the service already cached (`cacheOnly`), never a live reading.
     #[allow(clippy::result_large_err)]
     async fn snapshot(&self, ctx: &Ctx, params: Value) -> Result<Value, CoreError> {
         let target = self
-            .core
             .target()
             .await
             .ok_or_else(|| unavailable("snapshot.get"))?;
@@ -74,7 +77,7 @@ impl ReadOps for ServeReads {
                 "snapshot.get" => self.snapshot(ctx, params).await,
                 "dispatch.explain" => {
                     let mut bridge = crate::native::dispatch_preview_sync::HttpBridge {
-                        target: self.core.target().await,
+                        target: self.target().await,
                         ctx: ctx.clone(),
                         status: Arc::clone(&self.status),
                     };

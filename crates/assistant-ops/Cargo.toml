@@ -18,9 +18,13 @@ pacer-store = { path = "../store" }
 pacer-account-ops = { path = "../account-ops" }
 pacer-repos = { path = "../repos" }
 rand = "0.9"
-nix = { version = "0.31", features = ["signal"] }
 regex = "1"
 tokio.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
+pacer-assistant-backend = { path = "../assistant-backend" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libproc = "0.14"
 
 [dev-dependencies]
 tempfile = "3"

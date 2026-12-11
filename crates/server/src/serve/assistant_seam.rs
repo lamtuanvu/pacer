@@ -51,8 +51,12 @@ pub(super) fn start(ctx: &Ctx, core: Arc<CoreChild>, status: Arc<StatusRuntime>)
                     .unwrap_or(8),
                 deadline_at: ctx.now + 3600.0,
                 grant: true,
+                redactor: None,
             },
-            Arc::new(ServeReads { core, status }),
+            Arc::new(ServeReads {
+                core: Some(core),
+                status,
+            }),
             Arc::new(StoreCards),
         )
         .await;

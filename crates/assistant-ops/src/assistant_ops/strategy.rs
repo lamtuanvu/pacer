@@ -120,3 +120,54 @@ pub(crate) fn endpoint_for(ctx: &Ctx, strategy: &Value, place: &Place) -> Option
         name: name.to_owned(),
     })
 }
+
+/// Where a `pacer` backend turn runs: the endpoint account, its connection and the model the choice resolves to.
+pub(crate) struct PacerEndpoint {
+    pub name: String,
+    pub model: String,
+    /// `connection.api`: `openai-compatible` (the default), `anthropic` or `gemini`.
+    pub api: String,
+    pub base_url: Option<String>,
+    /// `connection.key`: `keychain`, `file`, `none` or `env:<NAME>`.
+    pub key: String,
+}
+
+/// `endpointFor` for the `pacer` backend, with the connection the turn needs.
+pub(crate) fn pacer_endpoint(strategy: &Value, place: &Place) -> Option<PacerEndpoint> {
+    let name = place.account.as_deref().filter(|a| !a.is_empty())?;
+    let account = strategy["accounts"].get(name)?;
+    if text(account.get("kind")) != Some("endpoint")
+        || !account.get("connection").is_some_and(truth)
+    {
+        return None;
+    }
+    let connection = &account["connection"];
+    let model = [
+        place.model.as_deref(),
+        runner_model(strategy, name, place.runner.as_deref()),
+        text(account.get("model")),
+        text(connection["models"].get(0).and_then(|m| m.get("id"))),
+    ]
+    .into_iter()
+    .flatten()
+    .next()
+    .filter(|m| !m.is_empty())?
+    .to_owned();
+    Some(PacerEndpoint {
+        name: name.to_owned(),
+        model,
+        api: text(connection.get("api"))
+            .unwrap_or("openai-compatible")
+            .to_owned(),
+        base_url: text(connection.get("base_url")).map(str::to_owned),
+        key: text(connection.get("key")).unwrap_or("").to_owned(),
+    })
+}
+
+/// `assistantBackendChoiceLabel`: one account and backend in words.
+pub(crate) fn choice_label(account: &str, backend: &str, cli: Option<&str>) -> String {
+    if backend != "executor" {
+        return format!("{account} · pacer's agent");
+    }
+    format!("{account} · via {}", agent_name(cli.unwrap_or("opencode")))
+}

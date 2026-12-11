@@ -354,29 +354,27 @@ fn retention_removes_item_rows() {
 }
 
 #[test]
-fn a_turn_whose_owner_is_gone_is_settled_after_the_limit_and_frees_the_slot() {
+fn a_turn_whose_owner_is_gone_is_settled_at_once_and_any_turn_past_the_limit_is_settled() {
     let (_dir, mut store) = open();
     let db = database(&mut store).unwrap();
     db.execute_batch(
         "INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES('c','C',1.0,1.0);
-         INSERT INTO assistant_turns(id,conversation_id,seq,at,question,state,scope,pid) VALUES
-           ('dead',   'c',1,1000.0,'q','running','{}',111),
-           ('ownerless','c',2,1000.0,'q','running','{}',NULL),
-           ('alive',  'c',3,1000.0,'q','running','{}',222),
-           ('young',  'c',4,1900.0,'q','running','{}',111),
-           ('done',   'c',5,1000.0,'q','done','{}',111);",
+         INSERT INTO assistant_turns(id,conversation_id,seq,at,question,state,scope,pid,pid_start) VALUES
+           ('dead',     'c',1,1900.0,'q','running','{}',111,'s-111'),
+           ('recycled', 'c',2,1900.0,'q','running','{}',222,'s-old'),
+           ('alive',    'c',3,1900.0,'q','running','{}',222,'s-222'),
+           ('pid-only', 'c',4,1900.0,'q','running','{}',222,NULL),
+           ('ownerless','c',5,1900.0,'q','running','{}',NULL,NULL),
+           ('stuck',    'c',6,1000.0,'q','running','{}',222,'s-222'),
+           ('done',     'c',7,1000.0,'q','done','{}',111,'s-111');",
     )
     .unwrap();
-    let alive = |pid: i64| pid == 222;
-    // Not yet: the oldest is exactly 300 s old, which is not older than the limit.
-    assert!(
-        settle_interrupted(db, 1300.0, INTERRUPTED_AFTER_S, alive)
-            .unwrap()
-            .is_empty()
-    );
+    // Only a full identity is ever asked about: pid 222 is alive and started at `s-222`.
+    let alive = |pid: i64, start: &str| pid == 222 && start == "s-222";
     let mut settled = settle_interrupted(db, 2000.0, INTERRUPTED_AFTER_S, alive).unwrap();
     settled.sort();
-    assert_eq!(settled, ["dead", "ownerless"]);
+    // Gone owners at once (a recycled pid is gone too); a turn past the limit whatever its owner.
+    assert_eq!(settled, ["dead", "recycled", "stuck"]);
     let state = |id: &str| -> (String, Option<String>) {
         db.query_row(
             "SELECT state,error FROM assistant_turns WHERE id=?",
@@ -389,28 +387,29 @@ fn a_turn_whose_owner_is_gone_is_settled_after_the_limit_and_frees_the_slot() {
         state("dead"),
         ("error".to_owned(), Some(INTERRUPTED.to_owned()))
     );
-    // A live owner is never settled, however old; a young turn and a finished one are left alone.
-    assert_eq!(state("alive").0, "running");
-    assert_eq!(state("young").0, "running");
+    // A pid without its start identity proves nothing: such a turn waits out the limit like an ownerless one.
+    for id in ["alive", "pid-only", "ownerless"] {
+        assert_eq!(state(id).0, "running", "{id}");
+    }
     assert_eq!(state("done"), ("done".to_owned(), None));
-    // The slot: the one live turn is the one whose owner is alive, or an ownerless one still young.
     assert_eq!(
         live_turn(db, 2000.0, 300.0, alive).unwrap().as_deref(),
         Some("alive")
     );
-    assert_eq!(
-        live_turn(db, 2000.0, 300.0, |_| false).unwrap().as_deref(),
-        None
-    );
-    assert_eq!(
-        live_turn(db, 1000.0, 300.0, |_| false).unwrap().as_deref(),
-        None
-    );
-    db.execute_batch("UPDATE assistant_turns SET pid=NULL WHERE id='young'")
+    db.execute_batch("UPDATE assistant_turns SET state='done' WHERE id='alive'")
         .unwrap();
     assert_eq!(
-        live_turn(db, 2000.0, 300.0, |_| false).unwrap().as_deref(),
-        Some("young")
+        live_turn(db, 2000.0, 300.0, |_, _| false)
+            .unwrap()
+            .as_deref(),
+        Some("pid-only")
+    );
+    // Past the limit nothing holds the slot.
+    assert_eq!(
+        live_turn(db, 2300.0, 300.0, |_, _| true)
+            .unwrap()
+            .as_deref(),
+        None
     );
 }
 

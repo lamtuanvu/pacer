@@ -4,7 +4,10 @@
 //!
 //! Opening a turn may issue its `pag_` grant; closing it (or dropping the [`OpenTurn`]) revokes every grant of the
 //! turn and removes the context at once, so a call after the turn ends is refused even with a grant that had not
-//! yet expired. `assistant.tool` checks the caller's grant against the store itself before any read, on top of the
+//! yet expired. Closing takes what the calls collected under the same lock that marks the turn closed, and a call
+//! records its card, note or result only under that lock while the turn is still open: a call that loses the race
+//! is told the turn ended, so the model is never told a card is shown when it is not, and a read that finishes
+//! after the end returns nothing. `assistant.tool` checks the caller's grant against the store itself before any read, on top of the
 //! caller-role table's check at the door.
 #![allow(clippy::result_large_err)]
 use super::actions::{self, CardDeps, CardResult};
@@ -70,7 +73,10 @@ pub struct TurnTools {
     reads: Arc<dyn ReadOps>,
     cards: Arc<dyn CardDeps>,
     state: Mutex<ToolState>,
+    /// Set only while `state` is locked, so a call that checks it under that lock sees the close or none of it.
     closed: AtomicBool,
+    /// The turn's grant is revoked once, on the first close.
+    revoked: AtomicBool,
 }
 
 /// `\bt-\d{8}-\d{6}-[0-9a-f]{4}\b`: the task ids a result names.
@@ -156,11 +162,24 @@ impl TurnTools {
         name: &str,
         args: &Value,
     ) -> Result<ToolOutcome, CoreError> {
-        if self.closed() {
-            return Err(CoreError::new(Code::NotAllowed, TURN_ENDED));
-        }
+        self.call_with(ctx, name, args, &mut |_| {}).await
+    }
+
+    /// [`call`](Self::call), telling `started` the call's line once it is charged and before it runs (the turn
+    /// engine shows it as a running journal item).
+    pub async fn call_with(
+        &self,
+        ctx: &Ctx,
+        name: &str,
+        args: &Value,
+        started: &mut (dyn FnMut(&ToolLine) + Send),
+    ) -> Result<ToolOutcome, CoreError> {
+        let ended = || CoreError::new(Code::NotAllowed, TURN_ENDED);
         {
             let mut state = self.lock();
+            if self.closed() {
+                return Err(ended());
+            }
             if state.used >= state.max {
                 return Err(CoreError::new(Code::NotAllowed, BUDGET_SPENT));
             }
@@ -176,6 +195,7 @@ impl TurnTools {
             verb,
             target,
         };
+        started(&line);
         let ctx = read_ctx(ctx);
         if name == "propose_action" {
             let proposal = actions::parse_proposal(args);
@@ -184,6 +204,9 @@ impl TurnTools {
                 None => CardResult::Note("A proposed action was dropped: it was malformed.".into()),
             };
             let mut state = self.lock();
+            if self.closed() {
+                return Err(ended());
+            }
             state.tool_log.push(
                 json!({"name": name, "op": proposal.map(|(op, ..)| self.redactor.text(&op))}),
             );
@@ -209,6 +232,9 @@ impl TurnTools {
         }
         let out = run_read_tool(&ctx, name, args, &*self.reads, &self.scope, &self.redactor).await;
         let mut state = self.lock();
+        if self.closed() {
+            return Err(ended());
+        }
         for id in task_ids(&out.content) {
             if !state.seen_tasks.contains(&id) {
                 state.seen_tasks.push(id);
@@ -237,6 +263,41 @@ impl TurnTools {
             line,
         })
     }
+
+    /// End the turn's tools at once: mark them closed and take what they collected under one lock, remove the
+    /// turn from the registry, and revoke its grant (once). Safe to call again; later calls only read the state.
+    pub fn shut(self: &Arc<Self>) -> ToolState {
+        let state = {
+            let state = self.lock();
+            self.closed.store(true, Ordering::SeqCst);
+            state.clone()
+        };
+        {
+            let mut open = open_turns();
+            if open
+                .get(&self.turn_id)
+                .is_some_and(|t| Arc::ptr_eq(t, self))
+            {
+                open.remove(&self.turn_id);
+            }
+        }
+        if !self.revoked.swap(true, Ordering::SeqCst) {
+            // A grant that is not revoked stays live until its deadline: say so, never silently.
+            let revoked = TaskStore::open(&self.pacer_home)
+                .map_err(|e| e.to_string())
+                .and_then(|mut store| {
+                    let db = store.connection().map_err(|e| e.to_string())?;
+                    grants::revoke(db, &self.turn_id).map_err(|e| e.to_string())
+                });
+            if let Err(error) = revoked {
+                eprintln!(
+                    "pacer: assistant turn {}: its grant was not revoked: {error}",
+                    self.turn_id
+                );
+            }
+        }
+        state
+    }
 }
 
 static OPEN: LazyLock<Mutex<HashMap<String, Arc<TurnTools>>>> = LazyLock::new(Mutex::default);
@@ -264,6 +325,8 @@ pub struct TurnSpec {
     pub deadline_at: f64,
     /// Issue a `pag_` grant (a backend that calls tools from another process needs one).
     pub grant: bool,
+    /// The turn's redactor when the engine already built it; none reads the keys again.
+    pub redactor: Option<Redactor>,
 }
 
 /// A live turn's tools. Closing or dropping it ends them and revokes the turn's grant.
@@ -284,39 +347,13 @@ impl OpenTurn {
 
     /// End the turn's tools; returns what they collected.
     pub fn close(self) -> ToolState {
-        self.tools.state()
-    }
-
-    fn end(&self) {
-        self.tools.closed.store(true, Ordering::SeqCst);
-        {
-            let mut open = open_turns();
-            if open
-                .get(&self.tools.turn_id)
-                .is_some_and(|t| Arc::ptr_eq(t, &self.tools))
-            {
-                open.remove(&self.tools.turn_id);
-            }
-        }
-        // A grant that is not revoked stays live until its deadline: say so, never silently.
-        let revoked = TaskStore::open(&self.tools.pacer_home)
-            .map_err(|e| e.to_string())
-            .and_then(|mut store| {
-                let db = store.connection().map_err(|e| e.to_string())?;
-                grants::revoke(db, &self.tools.turn_id).map_err(|e| e.to_string())
-            });
-        if let Err(error) = revoked {
-            eprintln!(
-                "pacer: assistant turn {}: its grant was not revoked: {error}",
-                self.tools.turn_id
-            );
-        }
+        self.tools.shut()
     }
 }
 
 impl Drop for OpenTurn {
     fn drop(&mut self) {
-        self.end();
+        self.tools.shut();
     }
 }
 
@@ -328,7 +365,10 @@ pub async fn open(
     reads: Arc<dyn ReadOps>,
     cards: Arc<dyn CardDeps>,
 ) -> Result<OpenTurn, CoreError> {
-    let redactor = super::secrets::redactor_for(ctx).await;
+    let redactor = match spec.redactor {
+        Some(redactor) => redactor,
+        None => super::secrets::redactor_for(ctx).await,
+    };
     let tools = Arc::new(TurnTools {
         turn_id: spec.turn_id.clone(),
         conversation_id: spec.conversation_id.clone(),
@@ -342,6 +382,7 @@ pub async fn open(
             ..ToolState::default()
         }),
         closed: AtomicBool::new(false),
+        revoked: AtomicBool::new(false),
     });
     {
         let mut open = open_turns();

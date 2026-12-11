@@ -133,6 +133,15 @@ async fn forward_input<
     // One native status runtime for the connection: usage reads and registry
     // entries go through the stdio door's plugin link, not the sealed TS route.
     let status = crate::native::status_runtime::stdio_runtime(plugins.link.clone());
+    // The assistant's turn engine answers with this door's reads; there is no core target to read through here.
+    pacer_assistant_ops::assistant_ops::engine::install(
+        pacer_assistant_ops::assistant_ops::engine::Runtime::new(std::sync::Arc::new(
+            crate::native::assistant_reads::ServeReads {
+                core: None,
+                status: status.clone(),
+            },
+        )),
+    );
     let mut line = Vec::new();
     let mut protocol = 2;
     // `msg.wait` blocks for minutes; the core answers other requests meanwhile, so waits run beside the loop.
@@ -426,6 +435,38 @@ async fn forward_input<
                     };
                     if let Some(id) = request.get("id") {
                         write_line(out, &rpc_line(id, result)?).await?;
+                    }
+                    continue;
+                }
+                if crate::native::assistant_turn_sync::needs_bridge(op.name)
+                    && !pacer_assistant_ops::assistant_ops::turn::bridges(
+                        &request_ctx,
+                        op.name,
+                        &params,
+                    )
+                {
+                    use pacer_assistant_ops::assistant_ops::turn;
+                    crate::native::msg_write_sync::trace(op.name, request.get("id"));
+                    let id = request.get("id").cloned();
+                    if op.name == "assistant.summarise" {
+                        // A summary can take minutes: it runs beside the loop, so a cancel still gets through.
+                        let reply = id.clone();
+                        let task = waits.spawn(async move {
+                            let result = turn::assistant_summarise(&request_ctx, params).await;
+                            id.and_then(|id| rpc_line(&id, result).ok())
+                        });
+                        if let Some(id) = reply {
+                            wait_ids.insert(task.id(), id);
+                        }
+                        continue;
+                    }
+                    let result = if op.name == "assistant.ask" {
+                        turn::assistant_ask(&request_ctx, params).await
+                    } else {
+                        turn::assistant_cancel(&request_ctx, params).await
+                    };
+                    if let Some(id) = id {
+                        write_line(out, &rpc_line(&id, result)?).await?;
                     }
                     continue;
                 }
@@ -1254,7 +1295,10 @@ pub fn run_stdio_blocking(core: Option<Vec<String>>, env: HashMap<String, String
 
 /// One core child per connection; forwarded lines retain their original bytes.
 pub async fn run_stdio(core: Option<Vec<String>>, env: HashMap<String, String>) -> i32 {
-    match proxy(core, env).await {
+    let result = proxy(core, env).await;
+    // Turns still running end with the connection, stored as interrupted.
+    pacer_assistant_ops::assistant_ops::engine::shutdown(std::time::Duration::from_secs(3)).await;
+    match result {
         Ok(code) => code,
         Err(error) => {
             eprintln!("pacer: stdio proxy: {error}");

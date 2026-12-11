@@ -63,6 +63,7 @@ fn spec(turn: &str, max: u32, grant: bool) -> TurnSpec {
         max_rounds: max,
         deadline_at: 2_000.0,
         grant,
+        redactor: None,
     }
 }
 
@@ -309,4 +310,81 @@ async fn the_models_tool_name_and_proposed_op_are_never_shown_raw() {
     let state = turn.close();
     let logged = state.tool_log.last().unwrap().to_string();
     assert!(!logged.contains(key), "{logged}");
+}
+
+/// A read that waits until it is released, so a test can end the turn while it runs.
+struct Gated(Arc<tokio::sync::Notify>);
+
+impl ReadOps for Gated {
+    fn read<'a>(&'a self, _: &'a Ctx, _: &'a str, _: Value) -> OpFuture<'a> {
+        let gate = self.0.clone();
+        Box::pin(async move {
+            gate.notified().await;
+            Ok(json!({"id": "t-20261211-101010-abcd", "state": "running"}))
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_read_that_finishes_after_the_turn_ended_returns_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir, &[]);
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let turn = open(
+        &c,
+        spec("turn-race", 4, false),
+        Arc::new(Gated(gate.clone())),
+        Arc::new(Cards),
+    )
+    .await
+    .unwrap();
+    let tools = turn.tools().clone();
+    let (c2, t2) = (c.clone(), tools.clone());
+    let call = tokio::spawn(async move {
+        t2.call(&c2, "task_get", &json!({"id": "t-20261211-101010-abcd"}))
+            .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let state = turn.close();
+    gate.notify_one();
+    let error = call.await.unwrap().unwrap_err();
+    assert_eq!(error.message, TURN_ENDED);
+    // What close took is all the turn keeps: the late read logged nothing and named no task.
+    assert!(state.tool_log.is_empty() && state.seen_tasks.is_empty());
+    assert_eq!(tools.state().tool_log.len(), 0);
+}
+
+#[tokio::test]
+async fn a_card_proposed_after_the_close_is_refused_not_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir, &[]);
+    let (turn, _) = opened(&c, "turn-card-race", 4, false).await;
+    let tools = turn.tools().clone();
+    let state = turn.close();
+    assert!(state.cards.is_empty());
+    let late = tools
+        .call(
+            &c,
+            "propose_action",
+            &json!({"op": "dispatch.retry", "params": {"id": "t-1"}, "why": "w"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(late.message, TURN_ENDED);
+    assert!(tools.state().cards.is_empty());
+}
+
+#[tokio::test]
+async fn closing_twice_revokes_once_and_keeps_the_first_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir, &[]);
+    let (turn, _) = opened(&c, "turn-twice", 4, true).await;
+    let token = turn.grant().unwrap().to_owned();
+    assert!(authorized(&c, &token).is_some());
+    let tools = turn.tools().clone();
+    let first = tools.shut();
+    assert!(authorized(&c, &token).is_none());
+    drop(turn);
+    assert_eq!(tools.shut(), first);
+    assert!(find(&c, "turn-twice").is_none());
 }

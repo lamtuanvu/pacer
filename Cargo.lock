@@ -1516,13 +1516,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-assistant-backend"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "rig-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "pacer-assistant-ops"
 version = "0.0.0"
 dependencies = [
  "chrono",
  "chrono-tz",
- "nix 0.31.3",
+ "libproc",
  "pacer-account-ops",
+ "pacer-assistant-backend",
  "pacer-config",
  "pacer-foundation",
  "pacer-read-model",
@@ -1534,6 +1548,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]

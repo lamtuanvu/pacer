@@ -128,6 +128,13 @@ async fn admit(
     let Some(account) = settings.account.as_deref().filter(|a| !a.is_empty()) else {
         return Ok(Some(refuse(NOT_SET_UP.0, Some(NOT_SET_UP.1))));
     };
+    // Ask mode on an agent CLI runs in the core until S6.A4 ports it; without the core nothing can answer it.
+    if settings.backend == "executor" && !executor_served() {
+        return Ok(Some(refuse(
+            "The executor backend is not available in this build yet.",
+            Some("Choose pacer's agent in Settings › Assistant."),
+        )));
+    }
     let strategy = strategy::load(ctx)?;
     let Some(endpoint) = endpoint_for(ctx, &strategy, &place(settings)) else {
         return Ok(Some(refuse(
@@ -245,6 +252,17 @@ fn chosen(ctx: &Ctx, settings: &Settings, account: &str) -> (bool, Option<String
         return (false, Some(adapter.id().to_owned()), Some(capabilities));
     }
     (false, None, None)
+}
+
+/// Whether anything here answers executor turns: the core's turn engine, while it runs.
+pub(crate) fn executor_served() -> bool {
+    !pacer_foundation::core_off::is_off()
+}
+
+/// Admission for a turn now, over the service's cached status: none admits it.
+pub(super) async fn admission(ctx: &Ctx) -> Result<Option<Refusal>, CoreError> {
+    let (settings, today) = read(ctx)?;
+    admit(ctx, &settings, today[0].as_f64().unwrap_or(0.0), cached()).await
 }
 
 /// `assistantStatus`.

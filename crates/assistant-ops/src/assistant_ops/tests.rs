@@ -329,6 +329,7 @@ fn save(c: &Ctx, params: Value) -> Result<Value, CoreError> {
 /// Runs an op future to completion on the test's own runtime.
 fn futures_lite<T>(future: impl std::future::Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread()
+        .enable_all()
         .build()
         .unwrap()
         .block_on(future)
@@ -794,18 +795,20 @@ fn one_pass_applies_retention_settles_dead_turns_and_prunes_directories() {
         1_700_000_000.0 + 40.0 * 86400.0,
     );
     let dead = started_and_reaped_pid();
-    let mine = i64::from(std::process::id());
+    let mine = owner::own().unwrap();
     with_db(&late, |db| {
         db.execute_batch(&format!(
             "INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES('old','Old',1.0,1700000000),('fresh','Fresh',1.0,{fresh});
-             INSERT INTO assistant_turns(id,conversation_id,seq,at,question,state,scope,pid) VALUES
-               ('t-old','old',1,1700000000,'q','done','{{}}',NULL),
-               ('t-dead','fresh',1,{stale},'q','running','{{}}',{dead}),
-               ('t-live','fresh',2,{stale},'q','running','{{}}',{mine});
+             INSERT INTO assistant_turns(id,conversation_id,seq,at,question,state,scope,pid,pid_start) VALUES
+               ('t-old','old',1,1700000000,'q','done','{{}}',NULL,NULL),
+               ('t-dead','fresh',1,{young},'q','running','{{}}',{dead},'0:1'),
+               ('t-live','fresh',2,{young},'q','running','{{}}',{pid},'{start}');
              INSERT INTO assistant_items VALUES('t-old:q','t-old',1,'{{}}');
              INSERT INTO assistant_usage(turn_id,conversation_id,at,account,input,output) VALUES('t-old','old',1700000000,'ep',5,7);",
             fresh = 1_700_000_000.0 + 40.0 * 86400.0 - 10.0,
-            stale = 1_700_000_000.0 + 40.0 * 86400.0 - 1000.0,
+            young = 1_700_000_000.0 + 40.0 * 86400.0 - 20.0,
+            pid = mine.pid,
+            start = mine.start,
         ))?;
         Ok(())
     })

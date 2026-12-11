@@ -1,0 +1,25 @@
+[package]
+name = "pacer-assistant-backend"
+version = "0.0.0"
+description = "The assistant's built-in `pacer` backend: the Rig agent loop, run in process by the turn engine (decision B11)."
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Same pin as crates/assistant-pacer (spec decision 2): one Rig version in the tree.
+rig-core = { version = "=0.22.0", default-features = false, features = ["reqwest-rustls"] }
+# CompatChatModel: keyless Authorization and a default `created` for Rig.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
+thiserror = "2"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+
+[lints]
+workspace = true

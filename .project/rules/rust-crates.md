@@ -61,6 +61,7 @@ Layers from bottom (0) to top. Budgets are the planned size at the end of M3; CR
 | 1 | `pacer-js-json` (`crates/js-json`) | JavaScript JSON semantics: `JSON.parse` acceptance (exact `WireReply` documents and the quoted serde Value form with lone surrogates and signed Infinity), `JSON.stringify` bytes, ECMAScript number text and JS value helpers | ≤ 2,000 | none |
 | 2 | `pacer-screen` (`crates/screen`) | Native terminal screen: an xterm.js 6 compatible VT500 parser, buffers with scrollback and reflow, UnicodeV6 widths and the replay serializer, gated by `scripts/replay-gate` ([ADR 0032](../../docs/decisions/0032-native-terminal-screen.md)) | ≤ 5,000 | none |
 | 2 | `pacer-store` (`crates/store`) | Task store, activity log, outbox and events | 2,000–2,500 | none |
+| 2 | `pacer-assistant-backend` (`crates/assistant-backend`) | The assistant's built-in `pacer` backend: the Rig agent loop the turn engine runs in process (decision B11); the key comes from the host, tool calls and deltas go back through a host trait | ≤ 1,500 | `reqwest` |
 | 3 | `pacer-config` (`crates/config`) | Strategy, YAML editor, config areas (publishes config changes through `pacer-store`) | 3,000–3,800 | none |
 | 2 | `pacer-discovery-ops` (`crates/discovery-ops`) | Native LAN discovery write operation handlers (`discovery.set`, `discovery.respond`) | ≤ 800 | none |
 | 3 | `pacer-machine-ops` (`crates/machine-ops`) | Machine identity store, key rotation and the native `machine.*` operation handlers | ≤ 1,500 | none |

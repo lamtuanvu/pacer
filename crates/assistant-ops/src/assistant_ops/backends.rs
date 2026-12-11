@@ -576,6 +576,12 @@ fn executor_row(ctx: &Ctx, strategy: &Value, name: &str, account: &Value) -> Opt
         _ => {}
     }
     let adapter = ask_adapter_for(ctx, account)?;
+    if !super::admission::executor_served() {
+        return Some(missing(
+            adapter,
+            "The executor backend is not available in this build yet.".into(),
+        ));
+    }
     let check = selftest_status(ctx, name, adapter);
     let live = check.ok && check.live_tools;
     let capabilities = adapter.capabilities(live);

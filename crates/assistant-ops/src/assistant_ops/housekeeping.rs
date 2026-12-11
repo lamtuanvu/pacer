@@ -20,18 +20,6 @@ pub struct Report {
     pub pruned: usize,
 }
 
-/// Whether a process with this id exists. A process this one may not signal exists all the same.
-fn pid_alive(pid: i64) -> bool {
-    use nix::{errno::Errno, sys::signal::kill, unistd::Pid};
-    let Ok(raw) = i32::try_from(pid) else {
-        return false;
-    };
-    if raw <= 0 {
-        return false;
-    }
-    matches!(kill(Pid::from_raw(raw), None), Ok(()) | Err(Errno::EPERM))
-}
-
 /// Where the executor backend keeps one working directory per conversation.
 pub fn conversations_dir(ctx: &Ctx) -> PathBuf {
     ctx.pacer_home
@@ -89,14 +77,14 @@ pub fn remove_dirs(ctx: &Ctx, id: Option<&str>) {
 /// # Errors
 /// The store cannot be read or written, or the stored settings are not valid.
 pub fn run(ctx: &Ctx) -> Result<Report, CoreError> {
-    run_with(ctx, &pid_alive)
+    run_with(ctx, &super::owner::alive)
 }
 
-/// One pass with an injected liveness test.
+/// One pass with an injected liveness test (asked with a pid and its start identity, never a pid alone).
 ///
 /// # Errors
 /// The store cannot be read or written, or the stored settings are not valid.
-pub fn run_with(ctx: &Ctx, alive: &dyn Fn(i64) -> bool) -> Result<Report, CoreError> {
+pub fn run_with(ctx: &Ctx, alive: &dyn Fn(i64, &str) -> bool) -> Result<Report, CoreError> {
     let now = (ctx.now * 1000.0).floor() / 1000.0;
     let (retained, settled, live) = with_db(ctx, |db| {
         let settings = assistant::read_settings(db)?;
@@ -124,12 +112,17 @@ pub fn run_with(ctx: &Ctx, alive: &dyn Fn(i64) -> bool) -> Result<Report, CoreEr
     })
 }
 
-/// The turn that holds the home's one live slot, if any (`running` and owned by a live process).
+/// The turn that holds the home's one live slot, if any (`running`, young, and not owned by a process that is gone).
 ///
 /// # Errors
 /// The store cannot be read.
 pub fn live_turn(ctx: &Ctx) -> Result<Option<String>, CoreError> {
     with_db(ctx, |db| {
-        assistant::live_turn(db, ctx.now, assistant::INTERRUPTED_AFTER_S, pid_alive)
+        assistant::live_turn(
+            db,
+            ctx.now,
+            assistant::INTERRUPTED_AFTER_S,
+            super::owner::alive,
+        )
     })
 }

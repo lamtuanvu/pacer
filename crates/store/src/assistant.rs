@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 pub mod grants;
 pub mod tool_lines;
+pub mod turns;
 
 type Result<T> = std::result::Result<T, StoreError>;
 
@@ -229,6 +230,10 @@ pub fn database(store: &mut TaskStore) -> Result<&Connection> {
     if !columns.iter().any(|column| column == "pid") {
         db.execute_batch("ALTER TABLE assistant_turns ADD COLUMN pid INTEGER")?;
     }
+    // That process's start identity (S6.A3): a pid alone can be recycled, so it never proves an owner alive.
+    if !columns.iter().any(|column| column == "pid_start") {
+        db.execute_batch("ALTER TABLE assistant_turns ADD COLUMN pid_start TEXT")?;
+    }
     // Which CLI reported an account's models, added the same way TypeScript adds it.
     let mut probe = db.prepare("PRAGMA table_info(assistant_models)")?;
     let columns = probe
@@ -415,32 +420,39 @@ pub fn enforce_retention(
     Ok(ids.len())
 }
 
-/// How long a turn may stay `running` with no live owner before it is settled.
+/// How long a turn may stay `running` before it is settled, whatever its owner. The turn engine ends every turn
+/// well before this, so a turn this old cannot finish.
 pub const INTERRUPTED_AFTER_S: f64 = 300.0;
 /// What a settled turn says. One sentence, and it names why.
 pub const INTERRUPTED: &str = "The answer was interrupted: the service stopped before it finished.";
 
-/// A turn left `running` that cannot finish: older than `older_than` seconds, and owned by no live process (no
-/// recorded owner, or an owner `alive` says is gone). Each becomes `error` with [`INTERRUPTED`], which also
-/// frees its slot. Returns the settled turn ids. A turn whose owner is alive is never touched, however old.
+/// A running turn: its id, owner pid and start identity, and when it started.
+type Running = (String, Option<i64>, Option<String>, f64);
+
+fn running(db: &Connection) -> Result<Vec<Running>> {
+    let mut stmt = db.prepare(
+        "SELECT id,pid,pid_start,at FROM assistant_turns WHERE state='running' ORDER BY at",
+    )?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// A turn left `running` that cannot finish, settled as `error` with [`INTERRUPTED`] (which frees its slot): one
+/// whose recorded owner (pid and start identity, see [`turns::Owner`]) is gone, at once; any other once it is older
+/// than `older_than` seconds. `alive` is asked only with a full identity, never with a pid alone. Returns the
+/// settled turn ids.
 pub fn settle_interrupted(
     db: &Connection,
     now: f64,
     older_than: f64,
-    alive: impl Fn(i64) -> bool,
+    alive: impl Fn(i64, &str) -> bool,
 ) -> Result<Vec<String>> {
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
-    let mut stmt =
-        tx.prepare("SELECT id,pid FROM assistant_turns WHERE state='running' AND at<?")?;
-    let rows = stmt
-        .query_map([js_bound(now - older_than)], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(stmt);
     let mut settled = Vec::new();
-    for (id, pid) in rows {
-        if pid.is_some_and(&alive) {
+    for (id, pid, start, at) in running(&tx)? {
+        if turns::holds_slot(pid, start.as_deref(), at, now, older_than, &alive) {
             continue;
         }
         tx.execute(
@@ -453,30 +465,18 @@ pub fn settle_interrupted(
     Ok(settled)
 }
 
-/// The turn that holds the home's one live slot: `running`, and either owned by a live process or (no recorded
-/// owner) younger than `older_than`. A turn whose owner is gone holds nothing, even before it is settled.
+/// The turn that holds the home's one live slot: `running`, younger than `older_than`, and not owned by a
+/// process that is gone. A turn whose owner is gone holds nothing, even before it is settled.
 pub fn live_turn(
     db: &Connection,
     now: f64,
     older_than: f64,
-    alive: impl Fn(i64) -> bool,
+    alive: impl Fn(i64, &str) -> bool,
 ) -> Result<Option<String>> {
-    let mut stmt =
-        db.prepare("SELECT id,pid,at FROM assistant_turns WHERE state='running' ORDER BY at")?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<i64>>(1)?,
-                r.get::<_, f64>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows
+    Ok(running(db)?
         .into_iter()
-        .find(|(_, pid, at)| match pid {
-            Some(pid) => alive(*pid),
-            None => *at >= now - older_than,
+        .find(|(_, pid, start, at)| {
+            turns::holds_slot(*pid, start.as_deref(), *at, now, older_than, &alive)
         })
         .map(|(id, ..)| id))
 }
