@@ -284,11 +284,13 @@ function runWorktrees(ctx: Ctx, project: ProjectRow): { runId: string; worktree:
     const run = getRun(ctx, runId);
     const live = !!run && ["running", "waiting"].includes(run.status);
     if (!run || !live && (run.status !== "done" || doneSeen)) continue;
-    if (!live) doneSeen = true;
     const runTop = gitToplevel(realOr(run.repo));
     const tops = [...new Set([project.repo, runTop].filter((t): t is string => !!t))];
     const worktree = tops.map(top => runWorktreePath(ctx, top, runId)).find(isDirectory);
-    if (worktree) out.push({ runId, worktree });
+    if (!worktree) continue;
+    // Of the done runs, the one whose worktree is kept (the last to end: it pruned the others) is shown.
+    if (!live) doneSeen = true;
+    out.push({ runId, worktree });
   }
   return out;
 }

@@ -252,3 +252,45 @@ test("a board of one design run shows once, from its newest copy, however many o
   expect(shown()).toEqual([`task:${revise.id}/a`, `task:${variant.id}/a`].sort());
   expect(critique.id).toBeDefined();
 });
+
+test("S4: when a design run ends done, the project's older done design run loses its worktree (its branch stays); a live run and the newest keep theirs", async () => {
+  const { insertRun, getRun, setRunBranch, updateRun } = await import("../src/workflow/store");
+  const { linkRunProject } = await import("../src/canvas/store");
+  const { runWorktreePath } = await import("../src/supervisor/worktree");
+  const { runView } = await import("../src/canvas/views");
+  const { pruneOlderDesigns } = await import("../src/workflow/cleanup");
+  const { realRun } = await import("./helpers");
+  const { existsSync } = await import("node:fs");
+  const ctx = fakeCtx({ run: realRun });
+  const base = tmpDir();
+  const repo = join(base, "repo");
+  mkdirSync(join(repo, "src"), { recursive: true });
+  writeFileSync(join(repo, "src", "x.ts"), "x");
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", "init");
+  const project = openProject(ctx, { root: join(repo, REL), repo, relPath: REL, name: "App" });
+  const designRun = (status: "done" | "running") => {
+    const run = insertRun(ctx, { workflow: "pacer-design/design", version: 2, repo, brief: "B", title: "Design" });
+    git(repo, "branch", `pacer/run-${run.id}`);
+    setRunBranch(ctx, run.id, { branch: `pacer/run-${run.id}`, base_ref: "main", base_sha: "x" });
+    const wt = runWorktreePath(ctx, repo, run.id);
+    mkdirSync(join(wt, ".."), { recursive: true });
+    git(repo, "worktree", "add", "-q", wt, `pacer/run-${run.id}`);
+    mkdirSync(join(wt, REL), { recursive: true });
+    writeFileSync(join(wt, REL, "canvas.json"), index([entry("a")]));
+    writeFileSync(join(wt, REL, "a.html"), `<p>${run.id}</p>`);
+    linkRunProject(ctx, project.id, run.id);
+    ctx.now += 10;
+    if (status === "done") updateRun(ctx, run.id, getRun(ctx, run.id)!.rev, { status: "done" });
+    return { run: getRun(ctx, run.id)!, wt };
+  };
+  const older = designRun("done"), live = designRun("running"), newer = designRun("done");
+  expect(await pruneOlderDesigns(ctx, newer.run)).toEqual([older.run.id]);
+  expect(existsSync(older.wt)).toBe(false);
+  expect(existsSync(newer.wt)).toBe(true);
+  expect(existsSync(live.wt)).toBe(true);
+  // The older run's branch stays.
+  expect(Bun.spawnSync(["git", "-C", repo, "rev-parse", "--verify", `pacer/run-${older.run.id}`]).exitCode).toBe(0);
+  expect(discoverViews(ctx, project).map(v => v.view).sort()).toEqual(["base", runView(live.run.id), runView(newer.run.id)].sort());
+});

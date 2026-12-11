@@ -205,6 +205,11 @@ export function linkRunProject(ctx: Ctx, projectId: string, runId: string): void
   canvasDatabase(ctx).query("INSERT OR IGNORE INTO canvas_run_projects(project_id, run_id, at) VALUES(?,?,?)").run(projectId, runId, ctx.now);
 }
 
+/** The projects a run is linked to. */
+export function projectsOfRun(ctx: Ctx, runId: string): string[] {
+  return canvasDatabase(ctx).query<{ project_id: string }, [string]>("SELECT project_id FROM canvas_run_projects WHERE run_id = ? ORDER BY project_id").all(runId).map(r => r.project_id);
+}
+
 /** Whether a run is linked to a canvas project (canvas.kind.start, or the person's approval at its review). */
 export function runHasProject(ctx: Ctx, runId: string): boolean {
   return !!canvasDatabase(ctx).query("SELECT 1 FROM canvas_run_projects WHERE run_id = ? LIMIT 1").get(runId);
