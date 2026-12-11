@@ -24,6 +24,65 @@ use std::{
 pub struct AttemptConfig {
     /// The `pacer` executable that runs `_attempt <dir>`.
     pub exe: PathBuf,
+    /// The extension points told when a run ends (messaging's run-end report, S5.6).
+    pub hooks: pacer_hooks::Hooks,
+}
+
+impl AttemptConfig {
+    pub fn new(exe: PathBuf) -> Self {
+        Self {
+            exe,
+            hooks: pacer_hooks::Hooks::default(),
+        }
+    }
+}
+
+/// Tells the hooks that `id`'s run ended, once its outcome is committed. A hook's failure is its
+/// own: it is logged there and never undoes the settle (S1.H run-end ordering).
+pub(crate) fn run_ended(inner: &Inner, id: &str) {
+    use pacer_hooks::{RunEnd, TaskRef, TerminalState};
+    let Some(task) = store::read(&inner.home, id) else {
+        return;
+    };
+    let outcome = match task["state"].as_str() {
+        Some("done") => TerminalState::Completed,
+        Some("stopped") => TerminalState::Stopped,
+        Some("queued" | "running") => return,
+        _ => TerminalState::Failed,
+    };
+    let attempts = task["attempts"].as_array().map_or(0, Vec::len);
+    let end = RunEnd {
+        task: TaskRef {
+            id: id.to_owned(),
+            step_marker: None,
+            kind: task["kind"].as_str().map(str::to_owned),
+            request_id: task["requestId"].as_str().map(str::to_owned),
+            retry_of: task["retryOf"].as_str().map(str::to_owned),
+        },
+        run_id: format!("{id}#{attempts}"),
+        outcome,
+    };
+    block_on(inner.cfg.hooks.notify_run_ended(&end));
+}
+
+/// Runs a hook future to its end on this (tracker or supervision) thread.
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    use std::task::{Context, Poll, Wake, Waker};
+    struct Unpark(std::thread::Thread);
+    impl Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let Poll::Ready(out) = future.as_mut().poll(&mut cx) {
+            return out;
+        }
+        std::thread::park();
+    }
 }
 
 pub(crate) struct Inner {
@@ -186,10 +245,12 @@ impl AttemptRunner {
             .name(format!("attempt-{}", ready.id))
             .spawn(move || {
                 let _guard = guard;
-                if track::run(inner, ctx.clone(), task, ready, client, start)
-                    && let Some(held) = held
-                {
-                    release(&ctx, &held, &ready_id);
+                if track::run(inner.clone(), ctx.clone(), task, ready, client, start) {
+                    // Run end before the slot is freed and the drain runs (S1.H ordering).
+                    run_ended(&inner, &ready_id);
+                    if let Some(held) = held {
+                        release(&ctx, &held, &ready_id);
+                    }
                 }
             })
             .map(|_| ())
@@ -235,6 +296,7 @@ impl Launcher for AttemptRunner {
                 // outlive it until this process exits.
                 release(ctx, &held, task["id"].as_str().unwrap_or(""));
                 settled.map_err(LaunchError)?;
+                run_ended(&self.inner, task["id"].as_str().unwrap_or(""));
                 Ok(None)
             }
         }

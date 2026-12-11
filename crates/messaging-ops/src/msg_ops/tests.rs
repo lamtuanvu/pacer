@@ -298,3 +298,40 @@ fn answers_with_reply_targets_forward_before_native_effects() {
         &json!({"kind": "answer", "reply_to": "q"})
     ));
 }
+
+#[test]
+fn a_work_grant_names_its_running_task_only_while_it_is_live() {
+    use sha2::{Digest, Sha256};
+    let dir = tempfile::tempdir().unwrap();
+    let home = Ctx::with(dir.path().into(), dir.path().into(), HashMap::new(), 10.0);
+    let task = "t-20261211-000000-abcd";
+    let mut store = TaskStore::open(dir.path()).unwrap();
+    store
+        .insert(
+            &json!({"id": task, "rev": 1, "state": "running", "createdAt": 1.0,
+                "brief": {"goal": "g", "repo": "/r"}, "attempts": []}),
+            1.0,
+        )
+        .unwrap();
+    let token = format!("pwg_{}", "ab".repeat(32));
+    let hash = format!("{:x}", Sha256::digest(token.as_bytes()));
+    let db = store.connection().unwrap();
+    db.execute_batch(
+        "CREATE TABLE work_grants(hash TEXT PRIMARY KEY, task_id TEXT NOT NULL, \
+         attempt INTEGER NOT NULL, expires REAL NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, \
+         kind TEXT NOT NULL DEFAULT 'work', conversation_id TEXT NOT NULL DEFAULT '')",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO work_grants(hash,task_id,attempt,expires) VALUES(?,?,1,20.0)",
+        [&hash, task],
+    )
+    .unwrap();
+    drop(store);
+    assert_eq!(grant_task(&home, &token).as_deref(), Some(task));
+    // A malformed, unknown or expired grant names nobody.
+    assert_eq!(grant_task(&home, "pwg_x"), None);
+    assert_eq!(grant_task(&home, &format!("pwg_{}", "cd".repeat(32))), None);
+    let later = Ctx::with(dir.path().into(), dir.path().into(), HashMap::new(), 30.0);
+    assert_eq!(grant_task(&later, &token), None);
+}

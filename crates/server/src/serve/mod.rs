@@ -415,11 +415,18 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         if crate::native::msg_writes::uses_bridge(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
-            let mut bridge = crate::native::msg_write_sync::HttpBridge {
+            // With the core off a message's turn starts in process (S5.6).
+            let mut native = pacer_message_turns::NativeBridge { ctx: ctx.clone() };
+            let mut http = crate::native::msg_write_sync::HttpBridge {
                 target: state.core.target().await,
                 ctx: ctx.clone(),
             };
-            return match crate::native::msg_writes::call(&ctx, op.name, params, &mut bridge).await {
+            let bridge: &mut dyn crate::native::msg_writes::Bridge = if state.core_off {
+                &mut native
+            } else {
+                &mut http
+            };
+            return match crate::native::msg_writes::call(&ctx, op.name, params, bridge).await {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                 Err(error)
                     if error.message == crate::native::msg_writes::FORWARD_DUPLICATE_ANSWER =>
@@ -1453,6 +1460,19 @@ pub async fn run_serve(
         service_loops.extend(supervise);
     }
     let loops = loops::start(&ctx, core_off, service_loops, Some(status_parts));
+    if core_off {
+        // S5.6 crash safety: the turns a crash between a message's insert and its turn start
+        // left behind start now. Every delivery is idempotent, so a turn already queued or
+        // running is left alone. (S5.7's broker repeats this on its tick.)
+        let ctx = ctx.clone();
+        tokio::task::spawn_blocking(move || {
+            for (to, delivery) in pacer_message_turns::recover(&ctx.at_now()) {
+                if delivery["delivery"] == "turn_started" {
+                    eprintln!("pacer: pending messages for {to} started their turn");
+                }
+            }
+        });
+    }
     beats.attach_runtime(loops.clone());
     let probe = if core_off {
         // No core to probe: the service itself is the only thing health can speak for.
@@ -1506,10 +1526,18 @@ pub async fn run_serve(
     #[cfg(not(target_os = "macos"))]
     let native_shutdown = std::future::pending::<()>();
     tokio::select! { _ = shutdown_signal() => {}, _ = native_shutdown => {} }
+    // Waiting `msg.wait` calls answer `unavailable` now, and get a moment to be written.
+    crate::native::msg_writes::begin_shutdown();
     let _ = stop.send(());
-    // Stop long-lived SSE/WebSocket connections as well as accepting new ones.
-    server.abort();
-    let _ = server.await;
+    let mut server = server;
+    if tokio::time::timeout(std::time::Duration::from_millis(750), &mut server)
+        .await
+        .is_err()
+    {
+        // Stop long-lived SSE/WebSocket connections as well as accepting new ones.
+        server.abort();
+        let _ = server.await;
+    }
     // Loops stop phase by phase within 5 s; agents they launched keep running.
     loops.shutdown().await;
     probe.abort();

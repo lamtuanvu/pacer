@@ -393,8 +393,33 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
     let resumed = task["harnessResume"]
         .as_str()
         .zip(task["resumeTurn"]["text"].as_str());
-    let prompt = match resumed {
-        Some((_, turn)) if driver_id != pacer_agents::acp::DRIVER_ID => turn.to_owned(),
+    // S5.6: a message turn claims the task's pending messages now, at launch, and sends them as
+    // its turn. The claim is idempotent per turn, so a launch made again sends the same set.
+    let message_turn = if task["pendingTurn"]["id"].is_string() {
+        pacer_store::TaskStore::open(&inner.home)
+            .and_then(|mut s| pacer_lifecycle::message_turn::claim_turn(&mut s, task, ctx.now))
+            .map_err(|e| {
+                refuse(
+                    format!("claiming the turn's messages failed: {e}"),
+                    1,
+                    model.clone(),
+                )
+            })?
+    } else {
+        None
+    };
+    let prompt = match (&message_turn, resumed) {
+        (Some(turn), Some(_)) if driver_id != pacer_agents::acp::DRIVER_ID => turn.prompt.clone(),
+        (Some(turn), _) => [
+            super::prompt::build_prompt(&task["brief"], &id, &shown),
+            turn.replay.clone(),
+            turn.prompt.clone(),
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n"),
+        (None, Some((_, turn))) if driver_id != pacer_agents::acp::DRIVER_ID => turn.to_owned(),
         _ => super::prompt::build_prompt(&task["brief"], &id, &shown),
     };
     let service: Env = ctx

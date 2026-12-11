@@ -411,14 +411,22 @@ async fn forward_input<
                         }
                         continue;
                     }
-                    let mut bridge = msg_write_sync::StdioBridge {
-                        ctx: request_ctx.clone(),
-                        core: &mut core,
-                        prefix: sync.0,
-                        key: sync.1,
-                        replies: &mut *sync.2,
+                    let result = if pacer_foundation::core_off::is_off() {
+                        // With the core off a message's turn starts in process (S5.6).
+                        let mut bridge = pacer_message_turns::NativeBridge {
+                            ctx: request_ctx.clone(),
+                        };
+                        msg_writes::call(&request_ctx, op.name, params, &mut bridge).await
+                    } else {
+                        let mut bridge = msg_write_sync::StdioBridge {
+                            ctx: request_ctx.clone(),
+                            core: &mut core,
+                            prefix: sync.0,
+                            key: sync.1,
+                            replies: &mut *sync.2,
+                        };
+                        msg_writes::call(&request_ctx, op.name, params, &mut bridge).await
                     };
-                    let result = msg_writes::call(&request_ctx, op.name, params, &mut bridge).await;
                     if matches!(&result, Err(error) if error.message == msg_writes::FORWARD_DUPLICATE_ANSWER)
                     {
                         core.write_all(&line).await?;

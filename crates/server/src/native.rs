@@ -168,6 +168,9 @@ pub fn service_registry(forward: &str) -> Registry<'static> {
 pub(crate) fn scoped_native(name: &str) -> bool {
     pacer_dispatch_ops::lifecycle_ops::LIFECYCLE_OPS.contains(&name)
         || name == "dispatch.enforcement.denied"
+        // S5.6: a work grant's messages; its identity is the task the grant is bound to.
+        || msg_ops::is_msg_caller_op(name)
+        || matches!(name, "msg.policy" | "tree.status")
 }
 
 /// The forward list of a scoped session: everything except [`scoped_native`] while the core is

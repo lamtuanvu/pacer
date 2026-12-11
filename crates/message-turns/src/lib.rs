@@ -1,0 +1,396 @@
+//! `pacer-message-turns` (layer 8): what a message does to its recipient (S5.6, the delivery
+//! half of `src/messaging/turns.ts`).
+//!
+//! A send writes the row first (`pacer-messaging-ops`), then calls [`deliver`] in process:
+//! - a settled task with a harness session queues its next turn (`queue_message_turn`, one named
+//!   store transition); the attempt claims the pending messages when it launches;
+//! - a running delegated task gets them as one more turn on its live session (the runner's steer
+//!   mailbox, the driver's `send_turn`); an answer to its open question goes through the answer
+//!   mailbox instead;
+//! - anything else leaves the messages pending (`queued`, `pull`, `closed`, `cap`, ...).
+//!
+//! When a run ends, [`on_run_ended`] reports to the task's reader and starts the next turn for
+//! messages that arrived meanwhile. [`recover`] is the restart sweep (and S5.7's seam): it starts
+//! the turns a crash between insert and turn start left behind. Every path is idempotent: the
+//! turn ledger, the claim per turn and the `(sender, request_id)` index make a second delivery
+//! of the same message a no-op.
+#![allow(clippy::result_large_err)] // CoreError is part of the public handler API by value.
+mod bridge;
+mod run_end;
+
+pub use bridge::NativeBridge;
+pub use run_end::{MessageTurns, on_run_ended};
+
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError},
+};
+use pacer_lifecycle::{ResumeError, message_turn::queue_message_turn};
+use pacer_messaging_ops::{
+    msg_ops::{is_closed, truthy},
+    msg_writes::turn_capable,
+    policy,
+};
+use pacer_store::{StoreError, TaskStore, awaits_answer, messages};
+use serde_json::{Value, json};
+use std::{path::Path, time::Duration};
+
+/// How long a send waits for a running attempt's tracker to take a steer or an answer.
+const LIVE_WAIT: Duration = Duration::from_secs(20);
+/// `work.options.maxAttempts` default.
+const MAX_WORK_ATTEMPTS: u64 = 3;
+
+/// Who asks for a turn: `automatic` is the run-end report or the restart sweep, rather than
+/// someone who just sent the task a message.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Source {
+    pub automatic: bool,
+    pub replay: bool,
+}
+
+pub(crate) fn store_error(error: StoreError) -> CoreError {
+    CoreError::new(Code::Internal, error.to_string())
+}
+
+pub(crate) fn open(ctx: &Ctx) -> Result<TaskStore, CoreError> {
+    TaskStore::open(&ctx.pacer_home).map_err(store_error)
+}
+
+fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str)
+}
+
+fn delivery(kind: &str) -> Value {
+    json!({ "delivery": kind })
+}
+
+/// The executor that ran the task's last session (`sessionAgent`).
+pub(crate) fn session_agent(t: &Value) -> Option<String> {
+    t.pointer("/run/executor")
+        .filter(|v| truthy(Some(v)))
+        .or_else(|| t.pointer("/result/executor").filter(|v| truthy(Some(v))))
+        .or_else(|| {
+            t["attempts"]
+                .as_array()
+                .and_then(|a| a.last())
+                .and_then(|a| a.get("executor"))
+                .filter(|v| truthy(Some(v)))
+        })
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// Pacer wrote it (a nudge, or a run-end, undelivered or held report), rather than an agent or
+/// a person.
+fn pacer_wrote(m: &Value) -> bool {
+    text(m, "from") == Some("broker")
+        || (text(m, "kind") == Some("report")
+            && text(m, "requestId").is_some_and(|r| {
+                r.starts_with("report:") || r.starts_with("undelivered:") || r.starts_with("held:")
+            }))
+}
+
+/// `waitsForAnswer`: the message goes out with the answer to the task's open question.
+fn waits_for_answer(t: &Value, m: &Value) -> bool {
+    let ended = t["attempts"]
+        .as_array()
+        .and_then(|a| a.last())
+        .and_then(|a| a["endedAt"].as_f64())
+        .unwrap_or(0.0);
+    let settled = t["settledAt"].as_f64().unwrap_or(0.0).max(ended);
+    awaits_answer(t) && (pacer_wrote(m) || m["createdAt"].as_f64().unwrap_or(0.0) < settled)
+}
+
+/// The last task in this task's chain of retries.
+fn last_retry(store: &mut TaskStore, id: &str) -> Result<Option<Value>, StoreError> {
+    let mut seen = vec![id.to_owned()];
+    let mut last = None;
+    let mut next = store
+        .read(id)?
+        .and_then(|t| text(&t, "retriedBy").map(str::to_owned));
+    while let Some(n) = next.filter(|n| !seen.contains(n)) {
+        seen.push(n.clone());
+        let t = store.read(&n)?;
+        next = t
+            .as_ref()
+            .and_then(|t| text(t, "retriedBy").map(str::to_owned));
+        last = t;
+    }
+    Ok(last)
+}
+
+/// `replacedByRetry`: a retry took the task's place, unless the task ran again since.
+fn replaced_by_retry(store: &mut TaskStore, t: &Value) -> Result<bool, StoreError> {
+    let Some(retry_id) = text(t, "retriedBy") else {
+        return Ok(false);
+    };
+    let id = text(t, "id").unwrap_or_default();
+    if last_retry(store, id)?
+        .as_ref()
+        .is_some_and(|r| matches!(text(r, "state"), Some("queued" | "running")))
+    {
+        return Ok(true);
+    }
+    let Some(retry) = store.read(retry_id)? else {
+        return Ok(true);
+    };
+    let started = messages::last_turn_started_at(store, id)?.unwrap_or(0.0);
+    Ok(started <= retry["createdAt"].as_f64().unwrap_or(0.0))
+}
+
+/// A running attempt whose tracker can take a turn: the wrapper was launched (not only
+/// reserved) and nobody is driving the session by hand (takeover, S5.9).
+fn live_attempt(t: &Value) -> Option<(std::path::PathBuf, i32)> {
+    if text(t, "state") != Some("running") || truthy(t.pointer("/run/host")) {
+        return None;
+    }
+    if t.pointer("/takeover/state").and_then(Value::as_str) == Some("driving")
+        || truthy(t.pointer("/run/takeover"))
+    {
+        return None;
+    }
+    let dir = t.pointer("/run/dir").and_then(Value::as_str)?;
+    let pid = t.pointer("/run/pid").and_then(Value::as_i64)?;
+    Some((dir.into(), i32::try_from(pid).ok()?))
+}
+
+/// `turnBlocked`: why no turn can start for this task now, or `None` when one can.
+fn turn_blocked(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    t: Option<&Value>,
+    source: Source,
+) -> Result<Option<&'static str>, StoreError> {
+    let Some(t) = t else {
+        return Ok(Some("closed"));
+    };
+    if is_closed(t) {
+        return Ok(Some("closed"));
+    }
+    let id = text(t, "id").unwrap_or_default();
+    let state = text(t, "state").unwrap_or_default();
+    if text(t, "interactionMode") == Some("conversation") {
+        // Typing into a conversation's PTY belongs to the session host (S5.8).
+        return Ok(Some("live_unavailable"));
+    }
+    if state == "running" && live_attempt(t).is_some() {
+        return Ok(Some("live"));
+    }
+    let work = messages::is_work(store, id)?;
+    if work && matches!(state, "queued" | "running") {
+        return Ok(Some("pull"));
+    }
+    if matches!(state, "queued" | "running") {
+        return Ok(Some("queued"));
+    }
+    let pending = messages::pending_for(store, &format!("task:{id}"))?;
+    if pending.is_empty() {
+        return Ok(Some("queued"));
+    }
+    if source.automatic
+        && (replaced_by_retry(store, t)? || pending.iter().all(|m| waits_for_answer(t, m)))
+    {
+        return Ok(Some("queued"));
+    }
+    if session_agent(t).is_none() || !turn_capable(ctx, t) {
+        return Ok(Some("no_session"));
+    }
+    let attempts = t["attempts"].as_array().map_or(0, Vec::len) as u64;
+    if work && attempts >= work_max_attempts(store, id)? {
+        return Ok(Some("cap"));
+    }
+    let root = messages::root_of(store, &format!("task:{id}"))?;
+    let max = policy::effective(&mut policy::Store::new(&ctx.pacer_home), Some(&root))?
+        .pointer("/config/tree/max_turns")
+        .and_then(Value::as_i64)
+        .unwrap_or(i64::MAX);
+    if messages::turns_for_root(store, &root)? >= max {
+        return Ok(Some("cap"));
+    }
+    Ok(None)
+}
+
+fn work_max_attempts(store: &mut TaskStore, id: &str) -> Result<u64, StoreError> {
+    let db = store.connection()?;
+    let options: Option<String> = db
+        .query_row(
+            "SELECT options FROM work_nodes WHERE task_id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .ok();
+    Ok(options
+        .and_then(|o| serde_json::from_str::<Value>(&o).ok())
+        .and_then(|o| o["maxAttempts"].as_u64())
+        .unwrap_or(MAX_WORK_ATTEMPTS))
+}
+
+/// `moveMessagesToRetry`: the retry takes the task's undelivered messages.
+fn move_to_retry(ctx: &Ctx, store: &mut TaskStore, id: &str) -> Result<Option<String>, CoreError> {
+    let Some(next) = last_retry(store, id).map_err(store_error)? else {
+        return Ok(None);
+    };
+    if is_closed(&next) {
+        return Ok(None);
+    }
+    let next_id = text(&next, "id").unwrap_or_default().to_owned();
+    let root = messages::root_of(store, &format!("task:{next_id}")).map_err(store_error)?;
+    let moved =
+        messages::move_undelivered(store, id, &next_id, &root, ctx.now).map_err(store_error)?;
+    for m in &moved {
+        bridge::publish_message(ctx, m);
+    }
+    Ok(Some(next_id))
+}
+
+/// `deliver`: what a message does to its recipient. `message` is the message just sent, when
+/// there is one (an answer to a running task's open question goes to that question).
+pub fn deliver(
+    ctx: &Ctx,
+    to: &str,
+    message: Option<&Value>,
+    source: Source,
+) -> Result<Value, CoreError> {
+    let Some(id) = messages::task_of(to) else {
+        return Ok(delivery("pull"));
+    };
+    let mut store = open(ctx)?;
+    let t = store.read(id).map_err(store_error)?;
+    if source.automatic
+        && t.as_ref().is_some_and(|t| truthy(t.get("retriedBy")))
+        && t.as_ref()
+            .is_some_and(|t| !matches!(text(t, "state"), Some("queued" | "running")))
+        && replaced_by_retry(&mut store, t.as_ref().unwrap_or(&Value::Null)).map_err(store_error)?
+    {
+        return match move_to_retry(ctx, &mut store, id)? {
+            Some(next) => deliver(ctx, &format!("task:{next}"), None, source),
+            None => Ok(delivery("closed")),
+        };
+    }
+    let blocked = turn_blocked(ctx, &mut store, t.as_ref(), source).map_err(store_error)?;
+    match (blocked, t) {
+        (Some("live"), Some(t)) => live(ctx, &mut store, &t, message),
+        (Some(kind), _) => Ok(delivery(kind)),
+        (None, Some(t)) => start_turn(ctx, &mut store, &t, source),
+        (None, None) => Ok(delivery("closed")),
+    }
+}
+
+/// `startTurnIfIdle` after its checks: the turn is queued on the task's own executor; the drain
+/// admits it through routing and project policy like any queued task.
+fn start_turn(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    t: &Value,
+    source: Source,
+) -> Result<Value, CoreError> {
+    let id = text(t, "id").unwrap_or_default();
+    let Some(executor) = session_agent(t) else {
+        return Ok(delivery("no_session"));
+    };
+    let rev = t["rev"].as_i64().unwrap_or(0);
+    match queue_message_turn(store, id, rev, &executor, source.replay, ctx.now) {
+        Ok(_) => {
+            if let Ok(Some(task)) = store.read(id) {
+                bridge::publish_task(ctx, &task);
+            }
+            Ok(delivery("turn_started"))
+        }
+        // Someone changed the task meanwhile (a turn that started, a stop): the messages stay
+        // pending for the turn that is coming or the next send.
+        Err(ResumeError::Conflict { .. }) => Ok(delivery("queued")),
+        Err(ResumeError::UnknownTask(_)) => Ok(delivery("closed")),
+        Err(ResumeError::Store(e)) => Err(store_error(e)),
+    }
+}
+
+/// A running attempt: an answer to its open question goes to the question; anything else is
+/// sent as one more turn on its session. When the tracker cannot take it, the messages stay
+/// pending and the run's end starts their turn.
+fn live(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    t: &Value,
+    message: Option<&Value>,
+) -> Result<Value, CoreError> {
+    let Some((dir, pid)) = live_attempt(t) else {
+        return Ok(delivery("queued"));
+    };
+    let id = text(t, "id").unwrap_or_default().to_owned();
+    if let Some(m) = message.filter(|m| text(m, "kind") == Some("answer"))
+        && let Some(done) = live_answer(ctx, store, &id, &dir, pid, m)?
+    {
+        return Ok(done);
+    }
+    match pacer_runner::steer::steer_live(&dir, pid, ctx.now, LIVE_WAIT) {
+        Ok(report) if report["sent"].as_u64().unwrap_or(0) > 0 => {
+            if let Ok(Some(task)) = store.read(&id) {
+                bridge::publish_task(ctx, &task);
+            }
+            Ok(json!({"delivery": "live", "turn": report["turn"]}))
+        }
+        Ok(_) => Ok(delivery("live")),
+        Err(error) => {
+            eprintln!("pacer: message turn for {id} stays pending: {error:?}");
+            Ok(delivery("queued"))
+        }
+    }
+}
+
+/// The answer reaches the agent's open question request (the runner's answer mailbox). `None`
+/// when the agent asks nothing now, so the answer goes out as a turn instead.
+fn live_answer(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    id: &str,
+    dir: &Path,
+    pid: i32,
+    m: &Value,
+) -> Result<Option<Value>, CoreError> {
+    let body = text(m, "body").unwrap_or_default();
+    match pacer_runner::answer::answer_live(dir, pid, body, ctx.now, LIVE_WAIT) {
+        Ok(_) => {
+            let attempt = store
+                .read(id)
+                .ok()
+                .flatten()
+                .and_then(|t| t.pointer("/run/attempt").and_then(Value::as_u64))
+                .unwrap_or(1);
+            let turn = format!("{id}#{attempt}.answer");
+            let ids = [text(m, "id").unwrap_or_default().to_owned()];
+            messages::claim_by_ids(store, &format!("task:{id}"), &ids, &turn, ctx.now)
+                .map_err(store_error)?;
+            Ok(Some(delivery("live")))
+        }
+        Err(
+            pacer_runner::answer::AnswerError::NoQuestion
+            | pacer_runner::answer::AnswerError::Io(_),
+        ) => Ok(None),
+        Err(error) => {
+            eprintln!("pacer: answer for {id} stays pending: {error:?}");
+            Ok(Some(delivery("queued")))
+        }
+    }
+}
+
+/// The restart sweep: every task with pending messages gets the turn a crash between insert and
+/// turn start (or a lost send) left behind. A task whose turn is queued or running reads as
+/// `queued` and nothing starts twice. S5.7's broker runs this on its tick.
+pub fn recover(ctx: &Ctx) -> Vec<(String, Value)> {
+    let Ok(mut store) = open(ctx) else {
+        return vec![];
+    };
+    let recipients = messages::pending_recipients(&mut store).unwrap_or_default();
+    drop(store);
+    recipients
+        .into_iter()
+        .filter_map(|to| {
+            deliver(ctx, &to, None, Source::default())
+                .ok()
+                .map(|d| (to, d))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

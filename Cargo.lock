@@ -1987,6 +1987,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-message-turns"
+version = "0.0.0"
+dependencies = [
+ "pacer-cleanup",
+ "pacer-foundation",
+ "pacer-hooks",
+ "pacer-lifecycle",
+ "pacer-messaging-ops",
+ "pacer-read-model",
+ "pacer-runner",
+ "pacer-store",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "pacer-messaging-ops"
 version = "0.0.0"
 dependencies = [
@@ -1995,6 +2012,7 @@ dependencies = [
  "pacer-store",
  "rusqlite",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
 ]
@@ -2390,6 +2408,7 @@ dependencies = [
  "pacer-machine-ops",
  "pacer-mcp",
  "pacer-mdns",
+ "pacer-message-turns",
  "pacer-messaging-ops",
  "pacer-models",
  "pacer-planners",
@@ -2575,6 +2594,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-js-json",
  "pacer-lifecycle",
+ "pacer-messaging-ops",
  "pacer-read-model",
  "pacer-repos",
  "pacer-routing",

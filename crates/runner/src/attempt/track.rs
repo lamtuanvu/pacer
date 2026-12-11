@@ -335,6 +335,7 @@ fn fold(
         .checked_sub(Duration::from_secs(2))
         .unwrap_or_else(Instant::now);
     let mut live = false;
+    let mut steers = 0usize;
     loop {
         let frame = match client.next(POLL) {
             Ok(f) => f,
@@ -392,7 +393,15 @@ fn fold(
                         &mut question_since,
                         line.at as f64 / 1000.0,
                     );
+                    // A turn steered in while this one ran is still to come: its end, not this
+                    // one, closes the agent's input (S5.6).
+                    let steered_turn_left =
+                        matches!(event, AgentEvent::TurnEnded { .. }) && steers > 0;
+                    if steered_turn_left {
+                        steers -= 1;
+                    }
                     if matches!(event, AgentEvent::TurnEnded { .. })
+                        && !steered_turn_left
                         && seen.open.is_empty()
                         && done_at.is_none()
                     {
@@ -427,6 +436,31 @@ fn fold(
                     )
                     .map_err(|e| e.to_string())
                 };
+                pending.report(outcome);
+            }
+            // S5.6: a message to the running task goes out as one more turn on its session.
+            for pending in crate::steer::take_pending(&r.dir) {
+                let outcome = if done_at.is_some() || stop_sent {
+                    Err("attempt is ending".to_owned())
+                } else if !sent {
+                    Err("the attempt has not started its turn".to_owned())
+                } else {
+                    crate::steer::deliver(
+                        &inner.home,
+                        &r.id,
+                        r.attempt,
+                        read(&r.dir, "harness-session").trim(),
+                        driver,
+                        client,
+                        pacer_foundation::ctx::unix_now(),
+                    )
+                };
+                if outcome
+                    .as_ref()
+                    .is_ok_and(|v| v["sent"].as_u64().unwrap_or(0) > 0)
+                {
+                    steers += 1;
+                }
                 pending.report(outcome);
             }
         }

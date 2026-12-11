@@ -57,6 +57,10 @@ pub fn is_msg_caller_op(name: &str) -> bool {
 /// `msg.policy` also stays forwarded when `project-messaging.json` is unusable, because
 /// its `projectError` carries Node and Zod details only the TypeScript reader produces.
 pub fn msg_stays_forwarded(name: &str, ctx: &Ctx) -> bool {
+    // S5.6: with the core off every caller is answered here, and nothing is forwarded.
+    if pacer_foundation::core_off::is_off() {
+        return false;
+    }
     if name == "msg.policy" {
         return env(ctx, "PACER_WORK_GRANT").is_some()
             || env(ctx, "PACER_ENFORCEMENT_TOKEN").is_some()
@@ -75,7 +79,7 @@ pub fn msg_stays_forwarded(name: &str, ctx: &Ctx) -> bool {
 /// Live interactive answer delivery and retries depend on Core-owned session state.
 /// Forward before any native writes, including validation and request-id lookup.
 pub fn msg_answer_stays_forwarded(name: &str, ctx: &Ctx, params: &Value) -> bool {
-    if name != "msg.send" {
+    if name != "msg.send" || pacer_foundation::core_off::is_off() {
         return false;
     }
     if params.get("kind").and_then(Value::as_str) == Some("answer")
@@ -111,14 +115,36 @@ pub(crate) fn env<'a>(ctx: &'a Ctx, name: &str) -> Option<&'a str> {
         .filter(|v| !v.is_empty())
 }
 
-/// `callerParticipant` without a work grant (those requests stay forwarded).
+/// `callerParticipant`: who the caller is, never from request fields. With the core running, a
+/// work grant, an enforcement identity and an Orca worktree stay with the TypeScript core.
+/// With the core off (S5.6) a live work grant is the task it is bound to, an enforcement
+/// identity may not message at all, and Orca worktrees are no longer recognised (drop list 6).
 fn caller(ctx: &Ctx, cwd: Option<&str>) -> Result<Caller, CoreError> {
-    if env(ctx, "PACER_WORK_GRANT").is_some() || env(ctx, "PACER_ENFORCEMENT_TOKEN").is_some() {
-        return Ok(Caller::Forward);
+    let core_off = pacer_foundation::core_off::is_off();
+    if env(ctx, "PACER_ENFORCEMENT_TOKEN").is_some() {
+        if !core_off {
+            return Ok(Caller::Forward);
+        }
+        return Err(forbidden(
+            "An enforcement identity cannot send or read messages",
+            "identity",
+        ));
+    }
+    if let Some(token) = env(ctx, "PACER_WORK_GRANT") {
+        if !core_off {
+            return Ok(Caller::Forward);
+        }
+        return match grant_task(ctx, token) {
+            Some(task) => Ok(Caller::Id(format!("task:{task}"))),
+            None => Err(CoreError::new(
+                Code::NotAllowed,
+                "Expired or revoked work grant",
+            )),
+        };
     }
     let role_executor = ctx.env.get("PACER_ROLE").map(String::as_str) == Some("executor");
     let executor = role_executor || cwd.is_some_and(|cwd| own_worktree(ctx, cwd));
-    if !executor && cwd.is_some_and(orca_worktree) {
+    if !core_off && !executor && cwd.is_some_and(orca_worktree) {
         return Ok(Caller::Forward);
     }
     if executor {
@@ -138,6 +164,37 @@ fn caller(ctx: &Ctx, cwd: Option<&str>) -> Result<Caller, CoreError> {
         return Ok(Caller::Id("human".into()));
     }
     Ok(Caller::Id("external:local".into()))
+}
+
+/// `authorizeWorkGrant` for identity: the task a live `pwg_` grant is bound to. The grant row
+/// must be a work grant, unrevoked, unexpired, and for the attempt that is running now.
+fn grant_task(ctx: &Ctx, token: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let hex = token.strip_prefix("pwg_")?;
+    if hex.len() != 64
+        || !hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    let hash = format!("{:x}", Sha256::digest(token.as_bytes()));
+    let mut store = TaskStore::open(&ctx.pacer_home).ok()?;
+    let (task, attempt, expires, revoked, kind): (String, i64, f64, i64, String) = store
+        .connection()
+        .ok()?
+        .query_row(
+            "SELECT task_id,attempt,expires,revoked,kind FROM work_grants WHERE hash=?",
+            [&hash],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .ok()?;
+    if kind != "work" || revoked != 0 || expires <= ctx.now {
+        return None;
+    }
+    let t = store.read(&task).ok()??;
+    let attempts = t["attempts"].as_array().map_or(0, Vec::len) as i64;
+    (t["state"] == "running" && attempts + 1 == attempt).then_some(task)
 }
 
 pub(crate) fn forbidden(message: &str, layer: &str) -> CoreError {
@@ -439,7 +496,7 @@ impl<'a> Params<'a> {
     }
 
     /// `z.array(z.string().max(64)).min(1).max(500)`.
-    fn ids(&mut self, key: &str) -> Option<Vec<&'a str>> {
+    pub(crate) fn ids(&mut self, key: &str) -> Option<Vec<&'a str>> {
         let Some(value) = self.map.get(key) else {
             self.issues.push(format!(
                 "{key}: Invalid input: expected array, received undefined"
@@ -486,7 +543,8 @@ pub(crate) fn open(ctx: &Ctx) -> Result<TaskStore, CoreError> {
     TaskStore::open(&ctx.pacer_home).map_err(store_error)
 }
 
-pub(crate) fn participant(ctx: &Ctx) -> Result<String, CoreError> {
+/// The calling participant (`callerParticipant`), as message ops and a delegate's origin see it.
+pub fn participant(ctx: &Ctx) -> Result<String, CoreError> {
     match caller(ctx, current_dir().as_deref())? {
         Caller::Id(id) => Ok(id),
         Caller::Forward => Err(CoreError::new(
@@ -540,7 +598,7 @@ pub fn msg_read(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         p.finish(&["ids"])?;
         let ids = ids.unwrap_or_default();
         let me = participant(ctx)?;
-        if me == "human" {
+        if me == "human" && !pacer_foundation::core_off::is_off() {
             return Err(CoreError::new(
                 Code::Unavailable,
                 "human read receipts require the TypeScript core",
@@ -554,7 +612,7 @@ pub fn msg_read(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     })
 }
 
-pub(crate) fn truthy(value: Option<&Value>) -> bool {
+pub fn truthy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null | Value::Bool(false)) => false,
         Some(Value::Number(n)) => n.as_f64().is_some_and(|n| n != 0.0),
@@ -634,6 +692,12 @@ pub fn msg_policy(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             .and_then(|v| p.pattern("task", Some(v), is_task_id, TASK_ID));
         let send = p.map.get("check").and_then(|v| p.send(v));
         p.finish(&["task", "check"])?;
+        if pacer_foundation::core_off::is_off()
+            && let Err(error) = pacer_config::project_messaging::read_projects(&ctx.pacer_home)
+        {
+            return Err(CoreError::new(Code::InvalidInput, error.to_string())
+                .hint("Repair project-messaging.json or move it aside."));
+        }
         let mut store = policy::Store::new(&ctx.pacer_home);
         let anchor = match (task, &send) {
             (Some(task), _) => Some(format!("task:{task}")),

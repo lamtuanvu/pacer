@@ -224,6 +224,9 @@ pub(super) fn delegate(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
             .into(),
     );
     request.force = p.get("force") == Some(&json!(true));
+    // `origin = input.origin ?? callerParticipant(ctx).id`: the caller reads the run-end report
+    // and may message the task as its parent.
+    request.origin = pacer_messaging_ops::msg_ops::participant(ctx).ok();
     let mut store = state(ctx)?;
     let admitted = admit(ctx, &mut store, &host, request).map_err(core_error)?;
     Ok(result(admitted))

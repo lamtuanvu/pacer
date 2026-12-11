@@ -38,7 +38,38 @@ fn unavailable() -> CoreError {
 
 pub fn uses_bridge(name: &str) -> bool {
     matches!(name, "msg.send" | "msg.confirm" | "msg.close" | "msg.wait")
+        // The human's read receipts republish their tasks: with the core off that runs here.
+        || (name == "msg.read" && pacer_foundation::core_off::is_off())
 }
+
+/// Set once the service stops: every `msg.wait` still waiting answers `unavailable` at once.
+static SHUTDOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn shutdown_notify() -> &'static tokio::sync::Notify {
+    static NOTIFY: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
+    NOTIFY.get_or_init(tokio::sync::Notify::new)
+}
+
+/// The service is stopping: waits end now with `unavailable` instead of holding the shutdown.
+pub fn begin_shutdown() {
+    SHUTDOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+    shutdown_notify().notify_waiters();
+}
+
+fn shutting_down() -> bool {
+    SHUTDOWN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// `PACER_TEST_FAILPOINT=<name>`: the process exits at that point (test builds only).
+#[cfg(feature = "test-seams")]
+fn failpoint(name: &str) {
+    if std::env::var("PACER_TEST_FAILPOINT").as_deref() == Ok(name) {
+        eprintln!("pacer: test failpoint {name}");
+        std::process::exit(86);
+    }
+}
+#[cfg(not(feature = "test-seams"))]
+fn failpoint(_: &str) {}
 
 /// The registry entry; the front doors call [`call`] with their Core bridge instead.
 pub fn bridge_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
@@ -107,6 +138,7 @@ async fn dispatch(
         "msg.confirm" => confirm(ctx, params, bridge).await,
         "msg.close" => close(ctx, params, bridge).await,
         "msg.wait" => wait(ctx, params, bridge).await,
+        "msg.read" => read(ctx, params, bridge).await,
         _ => Err(unavailable()),
     }
 }
@@ -232,12 +264,24 @@ async fn notify(ctx: &Ctx, message: &Value, bridge: &mut dyn Bridge) {
     }
 }
 
-/// `deliver`: only a task recipient takes a turn, which TypeScript admits and launches.
-async fn deliver(to: &str, bridge: &mut dyn Bridge) -> Result<Value, CoreError> {
+/// `deliver`: only a task recipient takes a turn. The bridge starts it (in process with the
+/// core off, `pacer-message-turns`); `message` is the message that asks for it, if any.
+async fn deliver(
+    to: &str,
+    message: Option<&Value>,
+    bridge: &mut dyn Bridge,
+) -> Result<Value, CoreError> {
     if messages::task_of(to).is_none() {
         return Ok(json!({"delivery": "pull"}));
     }
-    let result = bridge.call(json!({"kind": "deliver", "to": to})).await?;
+    let mut request = json!({"kind": "deliver", "to": to});
+    if let Some(id) = message
+        .and_then(|m| m.get("id"))
+        .filter(|id| id.is_string())
+    {
+        request["message"] = id.clone();
+    }
+    let result = bridge.call(request).await?;
     if text(&result, "delivery").is_none() {
         return Err(CoreError::new(
             Code::Unavailable,
@@ -341,7 +385,7 @@ async fn deliver_message(
     bridge: &mut dyn Bridge,
 ) -> Result<Value, CoreError> {
     let answered = record_answer(ctx, store, m)?;
-    let result = match deliver(text(m, "to").unwrap_or_default(), bridge).await {
+    let result = match deliver(text(m, "to").unwrap_or_default(), Some(m), bridge).await {
         Ok(result) => result,
         Err(error) => {
             // A lost bridge reply may follow a turn TypeScript already started or queued,
@@ -404,7 +448,10 @@ async fn duplicate(
             "msg_request_mismatch",
         ));
     }
-    if text(&message, "kind") == Some("answer") && text(&message, "replyTo").is_some() {
+    if text(&message, "kind") == Some("answer")
+        && text(&message, "replyTo").is_some()
+        && !pacer_foundation::core_off::is_off()
+    {
         return Err(CoreError::new(Code::Internal, FORWARD_DUPLICATE_ANSWER));
     }
     let mut out = Map::new();
@@ -591,6 +638,8 @@ async fn send(ctx: &Ctx, params: Value, bridge: &mut dyn Bridge) -> Result<Value
         held: hold,
     };
     let (message, raced) = messages::insert(&mut store, &new, ctx.now).map_err(store_error)?;
+    // Crash safety (S5.6 scenario 4): the row is stored and no turn has started yet.
+    failpoint("msg.send.inserted");
     if raced {
         let stored = request_id
             .and_then(|r| messages::by_request(&mut store, &me, r).ok().flatten())
@@ -629,7 +678,7 @@ async fn confirm(ctx: &Ctx, params: Value, bridge: &mut dyn Bridge) -> Result<Va
             "Message is not waiting for confirmation",
         ));
     };
-    let delivery = deliver(text(&message, "to").unwrap_or_default(), bridge).await?;
+    let delivery = deliver(text(&message, "to").unwrap_or_default(), None, bridge).await?;
     let mut out = Map::new();
     out.insert("message".into(), message);
     Ok(merged(out, delivery))
@@ -754,8 +803,32 @@ async fn wait(ctx: &Ctx, params: Value, bridge: &mut dyn Bridge) -> Result<Value
         if wall_ms() >= until {
             return Ok(json!({"participant": w.me, "messages": [], "timedOut": true}));
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        let stopping = shutdown_notify().notified();
+        tokio::pin!(stopping);
+        stopping.as_mut().enable();
+        if shutting_down() {
+            return Err(CoreError::new(
+                Code::Unavailable,
+                "the service is stopping; wait again once it is back",
+            ));
+        }
+        tokio::select! {
+            () = tokio::time::sleep(Duration::from_millis(500)) => {}
+            () = stopping => {}
+        }
     }
+}
+
+/// `msg.read`: the caller's read receipts; the human's republish their tasks.
+async fn read(ctx: &Ctx, params: Value, bridge: &mut dyn Bridge) -> Result<Value, CoreError> {
+    let mut p = Params::new(&params)?;
+    let ids = p.ids("ids");
+    p.finish(&["ids"])?;
+    let ids = ids.unwrap_or_default();
+    let me = participant(ctx)?;
+    let mut store = open(ctx)?;
+    let read = read_messages(&mut store, &me, &ids, ctx.now, bridge).await?;
+    Ok(json!({"read": read}))
 }
 
 /// `msg.wait`'s first check, which TypeScript makes as the request arrives: the answer, or

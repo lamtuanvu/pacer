@@ -23,15 +23,24 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS messages(
 pub fn ensure_schema(store: &mut TaskStore) -> Result<&Connection> {
     let db = store.connection()?;
     db.execute_batch(SCHEMA)?;
+    if !has_fingerprint(db)? {
+        // Another connection may add it between the check and the change: that is success.
+        if let Err(error) =
+            db.execute_batch("ALTER TABLE messages ADD COLUMN fingerprint TEXT NULL")
+            && !has_fingerprint(db)?
+        {
+            return Err(error.into());
+        }
+    }
+    Ok(db)
+}
+
+fn has_fingerprint(db: &Connection) -> Result<bool> {
     let mut stmt = db.prepare("PRAGMA table_info(messages)")?;
     let names = stmt
         .query_map([], |r| r.get::<_, String>(1))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(stmt);
-    if !names.iter().any(|n| n == "fingerprint") {
-        db.execute_batch("ALTER TABLE messages ADD COLUMN fingerprint TEXT NULL")?;
-    }
-    Ok(db)
+    Ok(names.iter().any(|n| n == "fingerprint"))
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
