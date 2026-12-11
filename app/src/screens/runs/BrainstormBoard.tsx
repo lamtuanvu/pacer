@@ -12,11 +12,12 @@ import type { ArtifactMeta } from "../../../../src/view-model/run-board";
 const noop = () => {};
 
 /** The planner's interactive lane: the same terminal the task screens use, read from the orchestrator's task. */
-export function OrchestratorLane({ taskId }: { taskId: string }) {
+export function OrchestratorLane({ taskId, finished = false }: { taskId: string; finished?: boolean }) {
   const task = useQuery<TaskDetail>("task.get", { id: taskId });
   const session = useQuery<SessionInfo>("task.session", { id: taskId });
   if (task.error || (!task.data && !task.loading)) return <Alert tone="warning" title="The planner's session is not available"><p>The run keeps going; open its task to see more.</p></Alert>;
   if (!task.data) return <p className="rv-cap" role="status">Opening the planner's session…</p>;
+  if (finished && session.data?.host !== "builtin") return <p className="rv-cap" role="status">The brainstorm step is finished. Its spec is shown beside this.</p>;
   const active = ["queued", "running"].includes(task.data.state);
   return (
     <div className="rv-lane" role="region" aria-label="Planner session">
@@ -25,10 +26,12 @@ export function OrchestratorLane({ taskId }: { taskId: string }) {
   );
 }
 
-export function BrainstormBoard({ runId, taskId, spec, questions, canAnswer, api, onAnswered, onConflict, fetchText, revision }: {
+export function BrainstormBoard({ runId, taskId, spec, specText, questions, canAnswer, api, onAnswered, onConflict, fetchText, revision }: {
   runId: string;
   taskId: string;
   spec: ArtifactMeta | undefined;
+  /** The spec a finished brainstorm step holds in its result; shown when no spec file was written. */
+  specText?: string;
   /** Open questions from the planner, drawn by the shared form. */
   questions: RunQuestionView[];
   canAnswer: boolean;
@@ -50,7 +53,7 @@ export function BrainstormBoard({ runId, taskId, spec, questions, canAnswer, api
       <div className="rv-split">
         <section className="rv-section" aria-label="Planner conversation">
           <h2 className="rv-title">Planner</h2>
-          <OrchestratorLane taskId={taskId} />
+          <OrchestratorLane taskId={taskId} finished={specText !== undefined} />
         </section>
         <section className="rv-section" aria-label="Spec">
           <h2 className="rv-title">Spec</h2>
@@ -59,7 +62,9 @@ export function BrainstormBoard({ runId, taskId, spec, questions, canAnswer, api
                 <p className="rv-cap">Latest version: <ArtifactLink runId={runId} artifact={spec} /></p>
                 <ArtifactText runId={runId} artifact={spec} revision={revision} fetchText={fetchText} />
               </>
-            : <p className="rv-cap">The spec appears here as the planner writes it.</p>}
+            : specText !== undefined
+              ? <pre className="rv-spec" tabIndex={0} aria-label="Spec">{specText}</pre>
+              : <p className="rv-cap">The spec appears here as the planner writes it.</p>}
         </section>
       </div>
     </div>

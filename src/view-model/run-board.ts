@@ -450,6 +450,16 @@ export function pickSpecArtifact(artifacts: ArtifactMeta[], requested?: string |
   return pool[pool.length - 1];
 }
 
+/** The spec a finished step holds in its result (`result.spec`, markdown): the newest one, so the board shows it once the planner is done. */
+export function finishedSpecText(steps: readonly RunStepRow[]): string | undefined {
+  let best: RunStepRow | undefined;
+  for (const s of steps) {
+    if (s.status !== "done" || !isObj(s.result) || typeof s.result.spec !== "string" || !s.result.spec.trim()) continue;
+    if (!best || (s.endedAt ?? s.startedAt) >= (best.endedAt ?? best.startedAt)) best = s;
+  }
+  return best && isObj(best.result) ? (best.result.spec as string) : undefined;
+}
+
 /** The planner needs the person's eye when the engine reports it blocked or retrying (structured state, not wording). */
 export function orchestratorNeedsAttention(orch: { state?: string } | null | undefined): boolean {
   return orch?.state === "blocked" || orch?.state === "retrying";
