@@ -419,3 +419,77 @@ fn new_workspace_retains_branch_and_end_preserves_settled_state() {
     assert_eq!(ended["state"], "done");
     assert_eq!(ended["conversation"]["endReason"], "user");
 }
+
+#[test]
+fn reconcile_recovers_stopped_host_and_does_not_infer_death_from_missing_pid() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let created = create(&sb, &service, "reconcile");
+    let id = created["task_id"].as_str().unwrap();
+    let record = task(&sb, id);
+    let dir = PathBuf::from(record["run"]["dir"].as_str().unwrap());
+    let _guard = HostGuard(dir.clone());
+    assert!(sb.wait_until(Duration::from_secs(10), || dir.join("stub.argv").exists()));
+    let pid = fs::read(dir.join("pid")).unwrap();
+    fs::remove_file(dir.join("pid")).unwrap();
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(task(&sb, id)["state"], "running");
+    fs::write(dir.join("pid"), pid).unwrap();
+    let current = task(&sb, id);
+    TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .update(
+            id,
+            current["rev"].as_i64().unwrap(),
+            1_000_000_000.0,
+            |row| {
+                row["state"] = json!("stopped");
+                row["conversation"]["endReason"] = json!("user");
+            },
+        )
+        .unwrap();
+    assert!(sb.wait_until(Duration::from_secs(15), || dir.join("exit").exists()));
+    assert_eq!(task(&sb, id)["state"], "stopped");
+}
+
+#[test]
+fn failed_create_preflight_does_not_create_worktree() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let draft = result(&sb, &service, "session.draft.create", json!({}));
+    let base = std::process::Command::new("git")
+        .args([
+            "-C",
+            sb.repo().to_str().unwrap(),
+            "branch",
+            "--show-current",
+        ])
+        .output()
+        .unwrap();
+    let base = String::from_utf8(base.stdout).unwrap();
+    let before = std::process::Command::new("git")
+        .args([
+            "-C",
+            sb.repo().to_str().unwrap(),
+            "worktree",
+            "list",
+            "--porcelain",
+        ])
+        .output()
+        .unwrap()
+        .stdout;
+    let reply = sb.http(&service, "session.create", json!({"request_id":"failed-tree", "draftId":draft["id"], "request":"work", "repo":sb.repo(), "executor":"claude-code", "workspace":{"mode":"new", "base":base.trim()}, "attachments":["123e4567-e89b-12d3-a456-426614174000"]}));
+    assert_ne!(reply.status, 200, "{}", reply.body);
+    let after = std::process::Command::new("git")
+        .args([
+            "-C",
+            sb.repo().to_str().unwrap(),
+            "worktree",
+            "list",
+            "--porcelain",
+        ])
+        .output()
+        .unwrap()
+        .stdout;
+    assert_eq!(before, after);
+}
