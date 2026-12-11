@@ -18,7 +18,8 @@ function assistantText(event: { type?: unknown; message?: unknown }): string | n
   return text || null;
 }
 
-export function claudeStreamReport(stdout: string): string | null {
+export function claudeStreamReport(agent: string, stdout: string): string | null {
+  if (agent !== "claude-code") return null;
   const lines = stdout.split("\n");
   const lead: string[] = [];
   let result: string | null = null, last: string | null = null, events = false;
@@ -28,7 +29,7 @@ export function claudeStreamReport(stdout: string): string | null {
       let event: unknown;
       try { event = JSON.parse(t); } catch { if (!events) lead.push(line); continue; }
       const e = event as { type?: unknown; result?: unknown; message?: unknown } | null;
-      // Only Claude Code's own events make a stream: another executor's JSON line is its output, left to the caller.
+      // Preserve the runner's preamble up to its first recognized stream event.
       if (!e || typeof e !== "object" || typeof e.type !== "string" || !STREAM_EVENTS.has(e.type)) { if (!events) lead.push(line); continue; }
       events = true;
       if (e.type === "result" && typeof e.result === "string") result = e.result;

@@ -329,7 +329,8 @@ export async function finishRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, ru
   } finally { if (eligible) withdrawHandover(ctx, task.id); }
   // A run that exits before the first poll still records its session for the next message turn.
   await discoverAttemptSession(ctx, task, run);
-  if (!run.host && !run.takeover && cfg.session !== "interactive" && (parseRunnerId(cfg.id)?.agent ?? cfg.id) === "claude-code") {
+  const agent = cfg.via === "opencode" ? "opencode" : parseRunnerId(cfg.id)?.agent ?? cfg.id;
+  if (!run.host && !run.takeover && cfg.session !== "interactive" && agent === "claude-code") {
     const path = join(run.dir, "stdout");
     try {
       const strategy = loadStrategy(ctx);
@@ -392,7 +393,7 @@ export async function finishRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, ru
   const asked = end.kind === "asked" ? readTask(ctx, task.id)?.question?.text : undefined;
   let report = interactive
     ? completed ? signal!.summary : asked !== undefined ? `Asked: ${asked}` : end.kind === "limit" ? `Usage limit reached:\n${sessionLimitExcerpt(cfg.id, sessionLimitText(run.dir)) ?? ""}` : end.kind === "provider" ? `Provider kept retrying: ${retryReason}` : `Interactive session ${end.kind} without an explicit completion report${signal ? `\n\n${signal.summary}` : ""}`
-    : tail(claudeStreamReport(exec.stdout) ?? (exec.stdout.trim() || exec.stderr.trim()), REPORT_CHARS);
+    : tail(claudeStreamReport(agent, exec.stdout) ?? (exec.stdout.trim() || exec.stderr.trim()), REPORT_CHARS);
   if (interactive && !completed && end.kind === "exited" && end.code !== 0) {
     // An agent that dies at start-up (a rejected flag, a broken install) leaves only its terminal output.
     const line = lastErrorLine(`${sessionLimitText(run.dir)}\n${out.stderr}`);
