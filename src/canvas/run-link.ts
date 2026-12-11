@@ -10,7 +10,10 @@ import { branchOwner, getDefinition, getRun, listQuestions, openQuestionsLinkedT
 import { listAttachments } from "./attach";
 import { COMMENT_TEXT_LIMIT, addThread, dismissThreads, listThreads, type Thread } from "./comments";
 import { publishThreads } from "./publish";
-import { canvasDatabase, canvasInUse, getProject, isBuildRun, linkRunProject, listViews, listRevisions, recordApproval, runsOfProject, viewIndex } from "./store";
+import { canvasDatabase, canvasInUse, getProject, isBuildRun, linkRunProject, listViews, listRevisions, recordRunApproval, runsOfProject, viewIndex } from "./store";
+import { isOverridden, storedFindings } from "./findings";
+import { reportKey } from "./report";
+import { appendActivity } from "../activity/log";
 import { readBoardFile, readIndexFile } from "./files";
 import { BASE_VIEW, discoverViews, runView } from "./views";
 
@@ -234,29 +237,46 @@ export function finishedStepTask(ctx: Ctx, taskId: string): boolean {
 }
 
 /**
- * The person approved the design at the run's review: their approval of each board's content on the run's copy (its worktree, where the work
- * they accepted is merged) is recorded as the service's approval, as approving it on the canvas would. They approve once; the build takes these
- * boards from the run (canvas.kind.build). Only the person's answer calls this: an agent never approves a board. Returns the boards approved.
+ * The person approved the design at the run's review: their approval of the boards the run drew, as they are on the run's copy (its worktree,
+ * where the work they accepted is merged), is recorded as the run's approval of that copy (canvas_run_approvals), so they approve once; the build
+ * takes these boards from the run (canvas.kind.build). The base view's approvals are never touched. Not approved:
+ *   - a board no task of this run drew (the run's canvas.json is agent-written; a board it carries from the repository is not the run's work),
+ *   - one the person's checkout has as it is (approving it there is the person's own act on base),
+ *   - one with a blocking finding open for this content that the person did not override: the same gate as approving on the canvas.
+ * Only the person's answer calls this: an agent never approves a board.
  */
-export function approveRunBoards(ctx: Ctx, projectId: string, runId: string): string[] {
+export function approveRunBoards(ctx: Ctx, projectId: string, runId: string): { approved: string[]; blocked: string[] } {
   const project = getProject(ctx, projectId);
-  if (!project) return [];
+  if (!project) return { approved: [], blocked: [] };
   // The run's copy is a view of the project from now on, also after the run ended: it is where the approved design lives.
   linkRunProject(ctx, projectId, runId);
   const view = discoverViews(ctx, project).find(v => v.view === runView(runId) && v.state === "ok");
-  if (!view) return [];
+  if (!view) return { approved: [], blocked: [] };
   // The run's canvas.json as it is, else the last good one the canvas read of that copy.
   const index = readIndexFile(view.root);
   const entries = index.ok ? index.index.boards : viewIndex(ctx, projectId, view.view)?.boards ?? [];
-  const approved: string[] = [];
+  const hashOf = (root: string, file: string): string | null => { try { const read = readBoardFile(root, file); return "hash" in read ? read.hash : null; } catch { return null; } };
+  const approved: string[] = [], blocked: string[] = [];
   for (const entry of entries) {
-    let read: ReturnType<typeof readBoardFile>;
-    try { read = readBoardFile(view.root, entry.file); } catch { continue; }
-    if (!("hash" in read)) continue;
-    recordApproval(ctx, projectId, entry.id, read.hash);
+    const hash = hashOf(view.root, entry.file);
+    if (hash === null) continue;
+    const author = authorTaskOf(ctx, projectId, entry.id);
+    if (!author || stepByTaskLineage(ctx, author)?.runId !== runId) continue;
+    if (hashOf(project.root, entry.file) === hash) continue;
+    const blocks = storedFindings(ctx, projectId, { view: view.view, board: entry.id }).filter(f => f.severity === "block" && f.hash === hash);
+    let key: string | null = null;
+    try { key = reportKey(ctx, projectId, entry.id, view.view).key; } catch { /* not in the state: no override can be known */ }
+    if (blocks.length && !(key !== null && isOverridden(ctx, projectId, view.view, entry.id, key))) { blocked.push(entry.id); continue; }
+    recordRunApproval(ctx, projectId, view.view, entry.id, hash);
     approved.push(entry.id);
   }
-  return approved;
+  if (blocked.length) {
+    try {
+      appendActivity(ctx, { kind: "verdict", level: "warn", ...(project.repo ? { repo: project.repo } : {}),
+        text: `run ${runId}: the design is approved, but ${blocked.length === 1 ? "board" : "boards"} ${blocked.join(", ")} ${blocked.length === 1 ? "is" : "are"} not: blocking findings are open. Open the canvas, look at the findings, then fix the ${blocked.length === 1 ? "board" : "boards"} or approve with an override.` });
+    } catch { /* the log must not undo the approvals */ }
+  }
+  return { approved, blocked };
 }
 
 export type Successor = { taskId: string } | { waiting: string };

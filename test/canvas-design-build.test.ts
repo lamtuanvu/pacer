@@ -530,7 +530,8 @@ test("boards a design run left approved on its own copy are built from that copy
     updateRun(ctx, run.id, getRun(ctx, run.id)!.rev, { status: "done" });
     const view = runView(run.id);
     // The person approved it at the run's review: the service's record, and the run copy's reports and check.
-    recordApproval(ctx, id, "home", sha(RUN_HTML));
+    const { recordRunApproval, listApprovals } = await import("../src/canvas/store");
+    recordRunApproval(ctx, id, view, "home", sha(RUN_HTML));
     for (const theme of ["light", "dark"]) {
       const now = reportKey(ctx, id, "home", view);
       const path = reportPath(ctx, id, "home", now.key, { w: 1440, h: 900 }, theme);
@@ -549,6 +550,8 @@ test("boards a design run left approved on its own copy are built from that copy
     expect(readFileSync(join(folder, "boards", "home.html"), "utf8")).toBe(HTML);
     expect(gitOut(repo, "status", "--porcelain")).toBe(statusBefore);
     expect(gitOut(repo, "rev-list", "--count", "main")).toBe("1");
+    // The run's approval never became the base view's.
+    expect(listApprovals(ctx, id).has("home")).toBe(false);
     // A board the run's copy has but nobody approved is still refused.
     expect(await code(build(ctx, id, { boards: ["other"] }))).toMatchObject({ code: "conflict", message: expect.stringContaining("not approved") });
   } finally { await shutdownPlugins(ctx); }

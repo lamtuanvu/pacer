@@ -77,6 +77,10 @@ export function canvasDatabase(ctx: Ctx): Database {
         project_id TEXT NOT NULL, board TEXT NOT NULL, run_id TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project_id, board));
       CREATE TABLE IF NOT EXISTS canvas_view_index(
         project_id TEXT NOT NULL, view TEXT NOT NULL, files TEXT NOT NULL, PRIMARY KEY(project_id, view));
+      -- The person's approval of a design run's boards at its review, kept apart from the base view's approvals (canvas_approvals): a run's
+      -- copy of a board never replaces, or makes lapse, what the person approved in their checkout.
+      CREATE TABLE IF NOT EXISTS canvas_run_approvals(
+        project_id TEXT NOT NULL, view TEXT NOT NULL, board TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project_id, view, board));
       -- Phase 4: the run a canvas kind started for a project (canvas.kind.start), known before any of its steps touches the project.
       CREATE TABLE IF NOT EXISTS canvas_run_projects(
         project_id TEXT NOT NULL, run_id TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project_id, run_id));
@@ -264,6 +268,20 @@ export function recordApproval(ctx: Ctx, projectId: string, board: string, hash:
 
 export function clearApproval(ctx: Ctx, projectId: string, board: string): void {
   canvasDatabase(ctx).query("DELETE FROM canvas_approvals WHERE project_id = ? AND board = ?").run(projectId, board);
+}
+
+/** Records the person's approval, at a design run's review, of a board's content on that run's copy (`view` is the run's view). */
+export function recordRunApproval(ctx: Ctx, projectId: string, view: string, board: string, hash: string): void {
+  canvasDatabase(ctx).query(
+    `INSERT INTO canvas_run_approvals(project_id, view, board, hash, at) VALUES(?,?,?,?,?)
+     ON CONFLICT(project_id, view, board) DO UPDATE SET hash = excluded.hash, at = excluded.at`,
+  ).run(projectId, view, board, hash, Date.now());
+}
+
+/** The approvals of a design run's copy: approved content hash by board id. */
+export function listRunApprovals(ctx: Ctx, projectId: string, view: string): Map<string, string> {
+  return new Map(canvasDatabase(ctx).query<{ board: string; hash: string }, [string, string]>(
+    "SELECT board, hash FROM canvas_run_approvals WHERE project_id = ? AND view = ?").all(projectId, view).map(r => [r.board, r.hash]));
 }
 
 /** Approved content hash by board id. */

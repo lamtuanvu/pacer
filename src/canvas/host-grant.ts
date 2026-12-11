@@ -11,7 +11,7 @@ import { reportKey, storedReportsForKey } from "./report";
 import { realpathSync } from "node:fs";
 import { projectTreeName } from "../plugins/canvas-grant";
 import { projectState } from "./scan";
-import { listApprovals, listViews } from "./store";
+import { listApprovals, listRunApprovals, listViews } from "./store";
 import { BASE_VIEW, runOfView } from "./views";
 
 export interface HostGrant { resources: CallResources | undefined; dir: string | null; dispose: () => void }
@@ -26,8 +26,9 @@ export const GRANT_REPORTS_MAX_BYTES = 16 * 1024 * 1024;
 export const GRANT_BOARDS_MAX = 12;
 
 /** Approved content hash by board id, as one JSON file: `{ v: 1, project, approvals: { <board>: <sha256 of the approved board file> } }`. */
-export const approvalsText = (ctx: Ctx, projectId: string): string =>
-  `${JSON.stringify({ v: 1, project: projectId, approvals: Object.fromEntries([...listApprovals(ctx, projectId)].sort(([a], [b]) => (a < b ? -1 : 1))) })}\n`;
+/** A call that reads a design run's copy gets that copy's approvals (the person's review of the run), never the base view's. */
+export const approvalsText = (ctx: Ctx, projectId: string, view: string = BASE_VIEW): string =>
+  `${JSON.stringify({ v: 1, project: projectId, approvals: Object.fromEntries([...(view === BASE_VIEW ? listApprovals(ctx, projectId) : listRunApprovals(ctx, projectId, view))].sort(([a], [b]) => (a < b ? -1 : 1))) })}\n`;
 
 /** The view and real folder the call's project tree is: a task's copy when the tree is that, else the project itself (base). */
 function callView(ctx: Ctx, projectId: string, resources: CallResources | undefined): { view: string; root: string } | null {
@@ -39,11 +40,11 @@ function callView(ctx: Ctx, projectId: string, resources: CallResources | undefi
 }
 
 export async function hostGrant(ctx: Ctx, projectId: string, resources: CallResources | undefined, options: HostGrantOptions = {}): Promise<HostGrant> {
-  const state = projectState(ctx, projectId), approvals = listApprovals(ctx, projectId);
   // The reports are of the base view's boards; a call that reads a design run's copy (the person's or planner's choice, read only; the run's
-  // approved design) gets that copy's. An executor's own view never brings its renders.
+  // approved design) gets that copy's, and its approvals. An executor's own view never brings its renders.
   const chosen = callView(ctx, projectId, resources)?.view;
   const from = chosen !== undefined && runOfView(chosen) !== null ? chosen : BASE_VIEW;
+  const state = projectState(ctx, projectId), approvals = from === BASE_VIEW ? listApprovals(ctx, projectId) : listRunApprovals(ctx, projectId, from);
   const base = state.boards.filter(b => b.view === from && b.hash !== null);
   const targets = (options.boards?.length ? base.filter(b => options.boards!.includes(b.id)) : base.filter(b => approvals.get(b.id) === b.hash)).slice(0, GRANT_BOARDS_MAX);
   const files: PrivateFile[] = [];
@@ -57,7 +58,7 @@ export async function hostGrant(ctx: Ctx, projectId: string, resources: CallReso
       files.push({ name: `reports/${n++}.json`, from: r.path, optional: true });
     }
   }
-  const made = privateFolder("pacer-grant-", [...files, { name: "approvals/approvals.json", text: approvalsText(ctx, projectId) }], ["reports", "approvals", "built"]);
+  const made = privateFolder("pacer-grant-", [...files, { name: "approvals/approvals.json", text: approvalsText(ctx, projectId, from) }], ["reports", "approvals", "built"]);
   try {
     // Separate trees: a plugin lists `reports` without meeting the approvals file. `built` is empty until the plugin asks the host
     // for the report of a built screen (`capability.canvas.urlReport`), which the host writes there; it goes with the call.

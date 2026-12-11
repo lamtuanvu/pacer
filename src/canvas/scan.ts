@@ -17,7 +17,7 @@ import { readGate, verifySummaries, type Gate, type VerifySummary } from "./find
 import { keyer } from "./report-key";
 import { parseIndex, type BoardEntry, type CanvasIndex } from "./schema";
 import {
-  bumpProject, canvasDatabase, getProject, listApprovals, listRevisions, listViews, recordRevision, saveViewIndex, setIndexHash, upsertView,
+  bumpProject, canvasDatabase, getProject, listApprovals, listRevisions, listRunApprovals, listViews, recordRevision, saveViewIndex, setIndexHash, upsertView,
   viewIndex, type ProjectRow, type ViewRow,
 } from "./store";
 import { BASE_VIEW, buildStepView, checkoutBranch, discoverViews, isDirectory, runCopy, runOfView, settleBaseRoot, viewAuthors } from "./views";
@@ -60,7 +60,8 @@ export const APPROVAL_NOTES = {
  */
 function shownStatus(entry: BoardEntry, view: string, hash: string | null, approvals: Map<string, string>, gate: Gate): Pick<BoardState, "status" | "status_note"> | Record<string, never> {
   let shown: Pick<BoardState, "status" | "status_note"> | Record<string, never> = {};
-  // A design run's own copy holds what the person approved at its review: the service's record of that approval is the board's status there,
+  // A design run's own copy holds what the person approved at its review: the service's record of that approval (canvas_run_approvals, passed
+  // in as `approvals` for that view) is the board's status there,
   // whatever the run's canvas.json says (the agents wrote it, and nobody writes into the run's worktree).
   if (runOfView(view) !== null && hash !== null && approvals.get(entry.id) === hash) shown = { status: "approved" };
   else if (entry.status === "approved" && !(view === BASE_VIEW && hash !== null && approvals.get(entry.id) === hash)) {
@@ -303,6 +304,8 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
   for (const view of ordered) {
     if (view.view === BASE_VIEW || view.state !== "ok") continue;
     const isRun = runOfView(view.view) !== null, copy = copies.get(view.view);
+    // A run's copy is approved by the person's review of that run, kept apart from the base view's approvals.
+    const seen = isRun ? listRunApprovals(ctx, projectId, view.view) : approvals;
     const author = authors.get(view.view) ?? (view.taskId ? "task" : isRun ? "run" : "checkout");
     const index = readIndex(view.root);
     let entries: BoardEntry[];
@@ -328,9 +331,9 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
         record(view.view, entry.file, r, view.taskId ? author : "file");
         // A board on a run's own copy is the work of the agent that drew this content in its task's view, as the revision log says.
         const by = isRun ? listRevisions(ctx, projectId, entry.file).filter(x => x.view.startsWith("task:") && x.hash === r.hash).at(-1)?.author ?? author : author;
-        boards.push({ ...entry, view: view.view, hash: r.hash, incoming: true, author: by, ...shownStatus(entry, view.view, r.hash, approvals, gate), ...verifyOf(view.view, entry.id, r.hash) });
+        boards.push({ ...entry, view: view.view, hash: r.hash, incoming: true, author: by, ...shownStatus(entry, view.view, r.hash, seen, gate), ...verifyOf(view.view, entry.id, r.hash) });
       } else {
-        boards.push({ ...entry, view: view.view, hash: null, problem: r.problem, incoming: true, author, ...shownStatus(entry, view.view, null, approvals, gate) });
+        boards.push({ ...entry, view: view.view, hash: null, problem: r.problem, incoming: true, author, ...shownStatus(entry, view.view, null, seen, gate) });
       }
     }
   }
