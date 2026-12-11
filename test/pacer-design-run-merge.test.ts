@@ -377,3 +377,29 @@ test("R1: with a check plugin on the project, a board not yet checked on the run
     expect([...listRunApprovals(w.ctx, project.id, view)]).toEqual([["home-a", sha]]);
   } finally { await shutdownPlugins(w.ctx); }
 });
+
+test("Q10: an agent at work on a run's step reads the run's chosen board without naming a view, even when its own copy does not hold it", async () => {
+  const { callOp } = await import("../src/api/ops");
+  const { linkRunProject } = await import("../src/canvas/store");
+  const { w, project, run, choose } = await bothParked();
+  await choose();
+  // canvas.kind.start links the run to its project: its own worktree is then the run's copy on the canvas.
+  linkRunProject(w.ctx, project.id, run.id);
+  const q = listQuestions(w.ctx, run.id, "open")[0]!;
+  await answerQuestion(w.ctx, { id: q.id, answer: "revise", note: "More air", expectRev: q.rev }, { spawnRunner: () => 4242, engineDeps: w.deps });
+  const task = stepsOfRun(w.ctx, run.id).find(s => s.stepId === "revise")!.taskId!;
+  // The step's own worktree has the project folder but not the chosen board (its copy is older than the run branch).
+  const info = await gitInfo(w.ctx.run, w.repo);
+  if ("error" in info) throw new Error(info.error);
+  const made = await createTaskWorktree(w.ctx, info, task, w.git(w.repo, "rev-parse", "main"));
+  if ("error" in made) throw new Error(made.error);
+  mkdirSync(join(made.path, "design"), { recursive: true });
+  writeFileSync(join(made.path, "design/canvas.json"), JSON.stringify({ v: 1, name: "Site", boards: [] }));
+  updateTask(w.ctx, task, t => { t.state = "running"; t.worktree = made.path; });
+  const agent = { ...w.ctx, env: { ...w.ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: task } };
+  const got = await callOp(agent, "canvas.board.get", { id: project.id, board: "home-a" }) as { id: string; view: string };
+  expect(got).toMatchObject({ id: "home-a", view: `checkout:run-${run.id}` });
+  // Another task's view stays out of its reach.
+  const other = stepsOfRun(w.ctx, run.id).find(s => s.stepId === "variants" && s.branch === "b")!.taskId!;
+  await expect(callOp(agent, "canvas.board.get", { id: project.id, board: "home-b", view: `task:${other}` })).rejects.toMatchObject({ code: "not_found" });
+});

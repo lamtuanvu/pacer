@@ -36,7 +36,7 @@ import {
   SEND_MODES, setSendMode,
   type ProjectRow,
 } from "../canvas/store";
-import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, plannedPlace, projectPlace, rememberCheckout, taskOwnsCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
+import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, plannedPlace, projectPlace, rememberCheckout, runView, taskOwnsCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
 import { forgetReports, requestReport, type ReportOptions } from "../canvas/report";
 import { dropFindings, FINDINGS_BLOCK, gateBoard, gateRefusal, listFindings, announceBoardFindings, markOverridden, projectCheckers, projectKinds, runChecks } from "../canvas/check";
@@ -49,7 +49,7 @@ import { VIEWPORT_WIDTHS } from "../canvas/report-schema";
 import { agentThread, exportThreads } from "../canvas/comments";
 import { listAttachments, publicAttachment } from "../canvas/attach";
 import { reviewContext, runOfProject, type ReviewContext } from "../canvas/run-link";
-import { getDefinition, getRun } from "../workflow/store";
+import { getDefinition, getRun, stepByTaskLineage, workflowSchemaPresent } from "../workflow/store";
 import { appendActivity } from "../activity/log";
 import { existingBuildRun, liveBuildOf, oneBuildAtATime, planBuild, BUILD_BOARDS_MAX } from "../canvas/build";
 import { startRun } from "../workflow/engine";
@@ -257,20 +257,29 @@ function realRootOf(root: string): string | null {
  * stored root is a string; the folder or a parent may have been swapped for a link since, so
  * the check is on the real path, and callers do their file work on that same path.
  */
-function projectFolder(ctx: Ctx, project: Place): { root: string | null; view: string; taskId: string | null } {
+function projectFolder(ctx: Ctx, project: Place): { root: string | null; view: string; taskId: string | null; runView: string | null } {
   const real = realRootOf(project.root);
   const scope = executorScope(ctx);
-  if (scope === null) return { root: real, view: BASE_VIEW, taskId: null };
-  if (real !== null && within(real, scope.worktree)) return { root: real, view: BASE_VIEW, taskId: scope.taskId };
+  if (scope === null) return { root: real, view: BASE_VIEW, taskId: null, runView: null };
+  const run = stepRunView(ctx, scope.taskId);
+  if (real !== null && within(real, scope.worktree)) return { root: real, view: BASE_VIEW, taskId: scope.taskId, runView: run };
   const common = project.relPath === null ? null : project.commonDir ?? (project.repo ? gitCommonDir(project.repo) : null);
   if (common && gitCommonDir(scope.worktree) === common) {
     const copy = realRootOf(join(scope.worktree, project.relPath!));
-    if (copy !== null && within(copy, scope.worktree)) return { root: copy, view: taskView(scope.taskId), taskId: scope.taskId };
+    if (copy !== null && within(copy, scope.worktree)) return { root: copy, view: taskView(scope.taskId), taskId: scope.taskId, runView: run };
   }
   throw new CoreError("not_allowed", OUTSIDE_WORKTREE);
 }
 
-export interface Access { project: ProjectRow; root: string | null; view: string; taskId: string | null }
+/** The view of the run whose step the task is (its run branch's worktree, where the person's accepted work is merged), or null. */
+function stepRunView(ctx: Ctx, taskId: string): string | null {
+  if (!workflowSchemaPresent(ctx)) return null;
+  const step = stepByTaskLineage(ctx, taskId);
+  return step ? runView(step.runId) : null;
+}
+
+/** `runView`: an executor at work on a run's step also reads that run's own copy (never writes it): the design the run is on. */
+export interface Access { project: ProjectRow; root: string | null; view: string; taskId: string | null; runView?: string | null }
 
 /** An open project the caller may act on, with the folder it acts on (null when the folder is gone). */
 export function requireProject(ctx: Ctx, id: string): Access {
@@ -288,10 +297,10 @@ function requireProjectFiles(ctx: Ctx, id: string): Access & { root: string } {
 
 /**
  * What a caller may see of a project's state: everything, or for an executor only the base
- * view and its own task's view (never other tasks' worktrees).
+ * view, its own task's view and the copy of the run whose step it is (never other tasks' worktrees).
  */
-export const seesView = (access: Pick<Access, "taskId">, view: string): boolean =>
-  access.taskId === null || view === BASE_VIEW || view === taskView(access.taskId);
+export const seesView = (access: Pick<Access, "taskId" | "runView">, view: string): boolean =>
+  access.taskId === null || view === BASE_VIEW || view === taskView(access.taskId) || (!!access.runView && view === access.runView);
 
 /** Whether comments sent to this participant were sent to the calling task, or to one whose work it continues. */
 export function sentToCaller(ctx: Ctx, access: Pick<Access, "taskId">, sentTo: string | null | undefined): boolean {
@@ -308,10 +317,10 @@ export function sentToCaller(ctx: Ctx, access: Pick<Access, "taskId">, sentTo: s
  * from another view (an accepted task's, a checkout's). `held` tells whether a task holds the thread's view; an
  * executor only ever attaches itself to its own, so any other was given to it.
  */
-export const seesThread = (ctx: Ctx, access: Pick<Access, "taskId">, view: string, sentTo: string | null | undefined, held: (taskId: string) => boolean): boolean =>
+export const seesThread = (ctx: Ctx, access: Pick<Access, "taskId" | "runView">, view: string, sentTo: string | null | undefined, held: (taskId: string) => boolean): boolean =>
   seesView(access, view) || held(access.taskId!) || sentToCaller(ctx, access, sentTo);
 
-function scoped(access: Pick<Access, "taskId">, state: ProjectState): ProjectState {
+function scoped(access: Pick<Access, "taskId" | "runView">, state: ProjectState): ProjectState {
   // The person sees what the canvas shows: never a build step's view (shownState). An executor sees base and its own view, which may be one.
   if (access.taskId === null) return shownState(state);
   const shown = (view: string) => seesView(access, view);
@@ -344,7 +353,8 @@ function boardFor(ctx: Ctx, p: { id: string; board: string; view?: string }): { 
   const state = scoped(access, projectState(ctx, p.id));
   const find = (v: string) => state.boards.find(b => b.id === p.board && b.view === v);
   const wanted = p.view ?? BASE_VIEW;
-  const board = p.view === undefined && find(access.view) || find(wanted);
+  // Without a view: the caller's own copy, else (for an agent at work on a run's step) the run's copy, else base.
+  const board = p.view === undefined && (find(access.view) || (access.runView ? find(access.runView) : undefined)) || find(wanted);
   if (!board) throw new CoreError("not_found", `unknown board ${p.board} in view ${wanted}`);
   return { project: state.project, board };
 }
@@ -984,7 +994,7 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.board.get": op({
-    description: "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one. When a built screen was compared with the board, with `pictures`, also the pictures' PNG bytes in base64 (`compared.pictures`), for a client that cannot load them from the picture route: pictures set to built or board sends that one; `true` sends both while together they fit in 8 MB, and names one left out in `compared.pictures.next` to ask for alone; a picture that is missing or over 8 MB is null; also `attempt` (the last verify that failed before a result: address, reason code, time, and the limit when time ran out) and `compared`: the latest result (its differences, each with the selector, property, expected and actual, and `labels`: what to call each difference's element, by key, such as `button 'Sign up'`, when the handoff named it), whether the board changed since, and the ids of the two pictures (served at /v3/canvas/<project>/shots/<id>).",
+    description: "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one, else the copy of the run whose step it works on. When a built screen was compared with the board, with `pictures`, also the pictures' PNG bytes in base64 (`compared.pictures`), for a client that cannot load them from the picture route: pictures set to built or board sends that one; `true` sends both while together they fit in 8 MB, and names one left out in `compared.pictures.next` to ask for alone; a picture that is missing or over 8 MB is null; also `attempt` (the last verify that failed before a result: address, reason code, time, and the limit when time ran out) and `compared`: the latest result (its differences, each with the selector, property, expected and actual, and `labels`: what to call each difference's element, by key, such as `button 'Sign up'`, when the handoff named it), whether the board changed since, and the ids of the two pictures (served at /v3/canvas/<project>/shots/<id>).",
     params: z.object({ id: projectId, board: boardId, view: view.optional(), pictures: z.union([z.boolean(), z.enum(["built", "board"])]).optional() }),
     handler: (ctx, p) => {
       const { project, board } = boardFor(ctx, p);
