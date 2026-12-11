@@ -316,12 +316,15 @@ pub fn step_result(ctx: &Ctx, task_id: &str, result: &Value) -> Result<Value, Co
 /// `run.list`: store rows, oldest first, optionally by status.
 pub fn list(ctx: &Ctx, status: Option<&str>) -> Result<Value, CoreError> {
     let db = db::open(ctx)?;
-    Ok(Value::Array(
-        db::list_runs(&db, status)?
-            .iter()
-            .map(RunRow::to_value)
-            .collect(),
-    ))
+    let person = crate::participant::include_decisions(ctx, &db)?;
+    let rows = db::list_runs(&db, status)?;
+    let mut visible = Vec::new();
+    for run in rows {
+        if person || crate::participant::assert_read(ctx, &db, &run.id).is_ok() {
+            visible.push(run.to_value());
+        }
+    }
+    Ok(Value::Array(visible))
 }
 
 fn definition_projection(def: &WorkflowDef) -> Value {
@@ -387,6 +390,10 @@ fn decisions(db: &Connection, run_id: &str) -> Result<Value, CoreError> {
 /// routed by tool needs), the decision log and the exact definition's graph.
 pub fn get(ctx: &Ctx, run_id: &str, with_decisions: bool) -> Result<Value, CoreError> {
     let db = db::open(ctx)?;
+    let person = crate::participant::include_decisions(ctx, &db)?;
+    if !person {
+        crate::participant::assert_read(ctx, &db, run_id)?;
+    }
     let run = db::require_run(&db, run_id)?;
     let steps: Vec<Value> = db::steps_of_run(&db, run_id)?
         .iter()
@@ -413,7 +420,7 @@ pub fn get(ctx: &Ctx, run_id: &str, with_decisions: bool) -> Result<Value, CoreE
         "graphs": [],
         "artifacts": [],
     });
-    if with_decisions {
+    if with_decisions && person {
         out["decisions"] = decisions(&db, run_id)?;
     }
     if let Some(row) = pacer_workflow::defs::find(&db, &run.workflow, run.version)?

@@ -13,7 +13,13 @@ use std::time::Duration;
 
 /// Opens the task store's database with the workflow tables in the pinned shape.
 pub fn open(ctx: &Ctx) -> Result<Connection, CoreError> {
-    let _store = pacer_store::TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+    let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+    let grants: bool = store.connection().map_err(internal)?.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'work_grants')", [], |r| r.get(0)
+    ).map_err(internal)?;
+    if !grants {
+        pacer_lifecycle::AdmissionState::open(&ctx.pacer_home).map_err(internal)?;
+    }
     let db = Connection::open(ctx.pacer_home.join("state/tasks.db")).map_err(internal)?;
     db.busy_timeout(Duration::from_millis(5000))
         .map_err(internal)?;
@@ -342,6 +348,9 @@ pub fn patch_run(
         .map_err(internal)?;
     if changed != 1 {
         return Err(conflict_rev(id, current.rev));
+    }
+    if crate::model::RUN_TERMINAL.contains(&status.as_str()) {
+        crate::grant::revoke_run(db, id)?;
     }
     require_run(db, id)
 }

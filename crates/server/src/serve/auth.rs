@@ -188,6 +188,23 @@ pub fn classify<B>(req: &Request<B>, port: u16, token: &str, ctx: &Ctx) -> Decis
         .unwrap_or("")
         .strip_prefix("Bearer ")
         .unwrap_or("");
+    // A run grant is its own principal. With the core off, reject it here before
+    // any route can reinterpret an expired credential as an operator or executor.
+    if bearer.starts_with("prg_") && pacer_foundation::core_off::is_off() {
+        let live = rusqlite::Connection::open_with_flags(
+            ctx.pacer_home.join("state/tasks.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .ok()
+        .and_then(|db| {
+            pacer_workflow_run::grant::verify(&db, bearer, ctx.now)
+                .ok()
+                .flatten()
+        });
+        if live.is_none() {
+            return reject(StatusCode::FORBIDDEN, "forbidden\n", None);
+        }
+    }
     if bearer.len() == 68
         && ["pwg_", "pet_", "pag_", "prg_"]
             .iter()

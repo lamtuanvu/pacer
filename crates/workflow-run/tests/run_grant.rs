@@ -1,0 +1,155 @@
+#![allow(clippy::unwrap_used, clippy::result_large_err)]
+use pacer_foundation::{Ctx, api::Code};
+use pacer_workflow_run::{db, grant, participant, planner, service};
+use rusqlite::params;
+use serde_json::json;
+
+fn fixture() -> (tempfile::TempDir, Ctx, rusqlite::Connection) {
+    let temp = tempfile::tempdir().unwrap();
+    let ctx = Ctx::with(
+        temp.path().into(),
+        temp.path().join("pacer"),
+        Default::default(),
+        100.0,
+    );
+    let conn = db::open(&ctx).unwrap();
+    for run in ["run_a", "run_b"] {
+        conn.execute("INSERT INTO workflow_runs(id, workflow, version, repo, brief, title, status, loops, rev, created_at, updated_at, project_key) VALUES (?, 'test', 1, 'acme/test', 'brief', 'test', 'running', '{}', 1, 1, 1, 'unresolved')", [run]).unwrap();
+    }
+    conn.execute("INSERT INTO workflow_turns(id, run_id, planner, task_id, session_id, status, started_at, deadline) VALUES ('turn', 'run_a', 'claude-code', 'orch', 'old', 'running', 100, 200)", []).unwrap();
+    for (run, task) in [("run_a", "task_a"), ("run_b", "task_b")] {
+        conn.execute("INSERT INTO workflow_steps(run_id, step_id, attempt, branch, status, task_id, started_at) VALUES (?, 'work', 1, '', 'running', ?, 100)", params![run, task]).unwrap();
+    }
+    (temp, ctx, conn)
+}
+
+#[test]
+fn grants_are_hashed_scoped_and_expire_without_changing_principal() {
+    let (_temp, mut ctx, conn) = fixture();
+    let token = grant::issue(&conn, "run_a", "turn", 200.0, ctx.now).unwrap();
+    let stored: String = conn
+        .query_row("SELECT hash FROM work_grants", [], |r| r.get(0))
+        .unwrap();
+    assert!(!stored.contains(&token));
+    assert_eq!(stored.len(), 64);
+    let grant = grant::verify(&conn, &token, 100.0).unwrap().unwrap();
+    grant::assert_target(
+        &conn,
+        &grant,
+        "task.review",
+        &json!({"id":"task_a", "verdict":"accept"}),
+    )
+    .unwrap();
+    assert_eq!(
+        grant::assert_target(
+            &conn,
+            &grant,
+            "task.review",
+            &json!({"id":"task_b", "verdict":"accept"})
+        )
+        .unwrap_err()
+        .code,
+        Code::NotAllowed
+    );
+    assert!(
+        grant::assert_target(
+            &conn,
+            &grant,
+            "task.review",
+            &json!({"id":"task_a", "verdict":"retry"})
+        )
+        .unwrap_err()
+        .message
+        .contains("never delegate")
+    );
+    for op in ["run.decide", "run.choose", "run.submit_graph"] {
+        grant::assert_target(&conn, &grant, op, &json!({"id":"run_a"})).unwrap();
+        assert!(grant::assert_target(&conn, &grant, op, &json!({"id":"run_b"})).is_err());
+    }
+    assert!(grant::verify(&conn, &token, 200.0).unwrap().is_none());
+    ctx.env.insert("PACER_RUN_GRANT".into(), token.clone());
+    ctx.env.insert("PACER_TASK_ID".into(), "forged".into());
+    assert!(grant::authorize(&ctx, "run.get", &json!({"id":"run_a"})).is_err());
+    grant::revoke_turn(&conn, "turn").unwrap();
+    assert!(grant::verify(&conn, &token, 100.0).unwrap().is_none());
+    assert!(participant::caller(&ctx, &conn).unwrap().is_none());
+    assert!(!participant::include_decisions(&ctx, &conn).unwrap());
+}
+
+#[test]
+fn own_tree_survives_unresolved_project_and_foreign_reads_fail_closed() {
+    let (_temp, mut ctx, conn) = fixture();
+    ctx.env.insert("PACER_TASK_ID".into(), "task_a".into());
+    ctx.env.insert("PACER_ROLE".into(), "executor".into());
+    participant::assert_read(&ctx, &conn, "run_a").unwrap();
+    let error = participant::assert_read(&ctx, &conn, "run_b").unwrap_err();
+    assert_eq!(error.message, "unknown run run_b");
+    assert_eq!(
+        error.hint.as_deref(),
+        Some(participant::UNRESOLVED_PROJECT_REASON)
+    );
+    assert!(!participant::include_decisions(&ctx, &conn).unwrap());
+    conn.execute(
+        "UPDATE workflow_runs SET project_key = 'github.com/acme/test'",
+        [],
+    )
+    .unwrap();
+    participant::assert_read(&ctx, &conn, "run_b").unwrap();
+}
+
+#[test]
+fn orphan_terminal_run_and_settled_turn_revoke_grants() {
+    let (_temp, ctx, mut conn) = fixture();
+    let token = grant::issue(&conn, "run_a", "turn", 200.0, ctx.now).unwrap();
+    planner::settle(&mut conn, "turn", "done", 110.0).unwrap();
+    assert!(grant::verify(&conn, &token, 110.0).unwrap().is_none());
+    let orphan = grant::issue(&conn, "run_a", "missing", 200.0, ctx.now).unwrap();
+    grant::revoke_orphans(&conn).unwrap();
+    assert!(grant::verify(&conn, &orphan, 100.0).unwrap().is_none());
+    let token = grant::issue(&conn, "run_a", "turn", 200.0, ctx.now).unwrap();
+    conn.execute(
+        "UPDATE workflow_runs SET status = 'done' WHERE id = 'run_a'",
+        [],
+    )
+    .unwrap();
+    assert!(grant::verify(&conn, &token, 100.0).unwrap().is_none());
+}
+
+#[test]
+fn switching_never_resumes_and_refusal_is_claimed_exactly_once() {
+    let (_temp, _ctx, mut conn) = fixture();
+    let switched = planner::choose_session(true, Some("old"), true, true, true, "fresh".into());
+    assert_eq!(switched.id, "fresh");
+    assert!(switched.handover);
+    assert!(!switched.resume);
+    let resumed = planner::choose_session(false, Some("old"), true, true, true, "fresh".into());
+    assert!(resumed.resume);
+    let wrong = planner::PlannerEvent::ResumeRefused {
+        session_id: "another".into(),
+    };
+    assert!(!planner::claim_handover(&mut conn, "turn", &wrong).unwrap());
+    let event = planner::PlannerEvent::ResumeRefused {
+        session_id: "old".into(),
+    };
+    assert!(planner::claim_handover(&mut conn, "turn", &event).unwrap());
+    assert!(!planner::claim_handover(&mut conn, "turn", &event).unwrap());
+}
+
+#[test]
+fn decisions_are_returned_only_to_the_person_even_if_requested() {
+    let (_temp, mut ctx, conn) = fixture();
+    conn.execute("INSERT INTO workflow_decisions(id, run_id, step_id, attempt, actor, kind, choice, reason, at) VALUES ('d', 'run_a', 'work', 1, 'person', 'test', 'a', 'private', 100)", []).unwrap();
+    assert!(
+        service::get(&ctx, "run_a", true)
+            .unwrap()
+            .get("decisions")
+            .is_some()
+    );
+    ctx.env.insert("PACER_TASK_ID".into(), "task_a".into());
+    assert!(
+        service::get(&ctx, "run_a", true)
+            .unwrap()
+            .get("decisions")
+            .is_none()
+    );
+}

@@ -410,6 +410,7 @@ fn ended_run_leftovers(db: &Connection, now: f64) -> Result<Leftovers, CoreError
 /// The one start-up reconcile (spec W-3, B10).
 pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
     let mut db = db::open(ctx)?;
+    crate::grant::revoke_orphans(&db)?;
     let mut report = TickReport::default();
     let (stale, roots) = ended_run_leftovers(&db, ctx.now)?;
     apply(

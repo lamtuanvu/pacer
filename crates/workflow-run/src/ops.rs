@@ -1,7 +1,6 @@
 //! `run.start`, `run.get`, `run.list`, `run.answer`, `run.stop`, `step.result`, `step.skip`
-//! and `step.retry` with the core off (`src/api/ops-workflow.ts`). The caller checks are the
-//! TypeScript ones; what a run grant may do belongs to the run grant piece (S6.W6), so a run
-//! grant or orchestrator caller is refused here until then.
+//! and `step.retry` with the core off (`src/api/ops-workflow.ts`). Run grants and participant
+//! reads use the same stored principal and target checks as the grant module.
 use crate::params::{self, Shape};
 use crate::{deps, service};
 use pacer_foundation::{
@@ -73,10 +72,17 @@ fn person(ctx: &Ctx) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// `assertRunReader` for the person. Run grants and run participants (S6.W6) are refused.
+/// `assertRunReader`: the person, a live run grant, or a verified run participant.
 fn reader(ctx: &Ctx) -> Result<(), CoreError> {
     if set(ctx, "PACER_RUN_GRANT") {
-        return Err(refuse("Expired or revoked run grant"));
+        crate::grant::authorize(ctx, "run.list", &Value::Null)?;
+        return Ok(());
+    }
+    if set(ctx, "PACER_TASK_ID") {
+        let db = crate::db::open(ctx)?;
+        if crate::participant::caller(ctx, &db)?.is_some() {
+            return Ok(());
+        }
     }
     person(ctx)?;
     if set(ctx, "PACER_WORK_GRANT") || set(ctx, "PACER_ENFORCEMENT_TOKEN") {
@@ -88,7 +94,12 @@ fn reader(ctx: &Ctx) -> Result<(), CoreError> {
 /// `requireStepWorker`: the calling executor's own step task, proven by its credential
 /// when it has one.
 fn step_worker(ctx: &Ctx) -> Result<String, CoreError> {
-    if set(ctx, "PACER_RUN_GRANT") || role(ctx, "orchestrator") {
+    if set(ctx, "PACER_RUN_GRANT") {
+        let grant = crate::grant::authorize(ctx, "step.result", &Value::Null)?;
+        return crate::grant::task_id(&crate::db::open(ctx)?, &grant)?
+            .ok_or_else(|| refuse("Operation is outside this run grant"));
+    }
+    if role(ctx, "orchestrator") {
         return Err(refuse("A run grant is required"));
     }
     let id = ctx
@@ -299,12 +310,11 @@ fn skip_or_retry(ctx: &Ctx, params: Value, retry: bool) -> OpFuture<'_> {
     Box::pin(async move {
         let kind = if retry { "retry" } else { "skip" };
         let p = checked(params::SKIP_RETRY, &params)?;
-        if set(ctx, "PACER_RUN_GRANT") || role(ctx, "orchestrator") {
-            return Err(refuse(format!(
-                "step.{kind} requires a live run grant for this run"
-            )));
+        if set(ctx, "PACER_RUN_GRANT") {
+            crate::grant::authorize(ctx, &format!("step.{kind}"), &params)?;
+        } else {
+            person(ctx)?;
         }
-        person(ctx)?;
         if set(ctx, "PACER_WORK_GRANT")
             || set(ctx, "PACER_ENFORCEMENT_TOKEN")
             || set(ctx, "PACER_ASSISTANT_GRANT")
