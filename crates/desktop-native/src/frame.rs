@@ -23,6 +23,41 @@ fn io_error(error: &std::io::Error) -> FrameError {
     }
 }
 
+/// A socket reader with one absolute deadline across every read (TS arms one timer per phase,
+/// `setTimeout(() => peer.close(), 10_000)`), so a peer trickling bytes cannot hold it open.
+pub struct Deadline<'a> {
+    stream: &'a std::os::unix::net::UnixStream,
+    until: std::time::Instant,
+}
+
+impl<'a> Deadline<'a> {
+    pub fn new(stream: &'a std::os::unix::net::UnixStream, until: std::time::Instant) -> Self {
+        Self { stream, until }
+    }
+}
+
+impl Read for Deadline<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let remaining = self
+            .until
+            .saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(remaining))?;
+        let mut stream = self.stream;
+        stream.read(buffer)
+    }
+}
+
+/// Reads one frame from `stream`; the whole frame must arrive before `until`.
+pub fn read_value_until(
+    stream: &std::os::unix::net::UnixStream,
+    until: std::time::Instant,
+) -> Result<Option<Value>, FrameError> {
+    read_value(&mut Deadline::new(stream, until))
+}
+
 /// Reads one frame's payload. A clean end of stream before the first header byte is
 /// `Ok(None)`; an end inside a header or body is `Invalid`. Reads exactly the declared body
 /// and never allocates more than [`MAX_FRAME_BYTES`].
@@ -149,5 +184,29 @@ mod tests {
         assert_eq!(encode(&json!({ "a": big })), Err(FrameError::Invalid));
         let fits = "x".repeat(MAX_FRAME_BYTES - 2);
         assert!(encode(&json!(fits)).is_ok());
+    }
+
+    #[test]
+    fn a_trickled_frame_times_out_at_the_absolute_deadline() {
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+        let (reader, mut writer) =
+            std::os::unix::net::UnixStream::pair().unwrap_or_else(|_| unreachable!());
+        let trickle = std::thread::spawn(move || {
+            let _ = writer.write_all(&[0, 0, 0, 100]);
+            for _ in 0..20 {
+                std::thread::sleep(Duration::from_millis(100));
+                if writer.write_all(b" ").is_err() {
+                    return;
+                }
+            }
+        });
+        let started = Instant::now();
+        let until = started + Duration::from_millis(500);
+        assert_eq!(read_value_until(&reader, until), Err(FrameError::Timeout));
+        let elapsed = started.elapsed();
+        assert!(elapsed >= Duration::from_millis(500) && elapsed < Duration::from_millis(900));
+        drop(reader);
+        let _ = trickle.join();
     }
 }

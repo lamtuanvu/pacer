@@ -271,3 +271,57 @@ fn a_helper_failing_its_code_requirement_is_never_started_or_left_staged() {
     );
     assert!(spawn::stage(&home.pacer_home(), "../x", &home.app(), &home.pins()).is_err());
 }
+
+fn spawn_hanging(home: &Home) -> (pipe::HelperPipe, u32) {
+    home.mode("hang");
+    let pins = home.pins();
+    let Ok(staged) = spawn::stage(&home.pacer_home(), "inst", &home.app(), &pins) else {
+        unreachable!("staging failed")
+    };
+    let helper = staged.helper.clone();
+    let spawned = spawn::spawn(&helper, Some(staged), &service(home), identity(), &pins);
+    let Ok((pipe, child)) = spawned else {
+        unreachable!("spawn failed")
+    };
+    (pipe, child.pid)
+}
+
+fn gone_within(pid: u32, within: std::time::Duration) -> bool {
+    let end = std::time::Instant::now() + within;
+    while std::time::Instant::now() < end {
+        if ProcessIdentity::of(pid).is_none() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    false
+}
+
+#[test]
+fn an_install_without_an_authoriser_stops_the_spawned_helper() {
+    let home = Home::new();
+    let (pipe, pid) = spawn_hanging(&home);
+    let command = install(&home.pacer_home());
+    let result = pipe::run(pipe, &command, &IDS, Options::for_command(&command.command));
+    assert_eq!(result.err().map(|e| e.reason), Some(Failure::Unavailable));
+    assert!(
+        gone_within(pid, std::time::Duration::from_secs(1)),
+        "the helper still runs"
+    );
+    assert_eq!(home.commands(), 0);
+}
+
+#[test]
+fn a_dropped_helper_that_was_never_handed_off_is_killed_after_a_grace() {
+    let home = Home::new();
+    let (pipe, pid) = spawn_hanging(&home);
+    let started = std::time::Instant::now();
+    drop(pipe);
+    assert!(
+        gone_within(pid, std::time::Duration::from_secs(6)),
+        "the helper outlived its guard"
+    );
+    assert!(started.elapsed() >= std::time::Duration::from_millis(1500));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(home.commands(), 0);
+}

@@ -31,6 +31,17 @@ struct Fixture {
 }
 
 fn start(pins: PathBuf, authority: Arc<dyn Authority>) -> Fixture {
+    start_with(pins, authority, |config| {
+        config.verify_service = Box::new(|| true);
+    })
+}
+
+/// `tweak` sees the 2 s hello limit and the fail-closed `verify_service` of [`Config::new`].
+fn start_with(
+    pins: PathBuf,
+    authority: Arc<dyn Authority>,
+    tweak: impl FnOnce(&mut Config),
+) -> Fixture {
     let temp = tempfile::tempdir().unwrap_or_else(|_| unreachable!());
     let path = temp.path().join("c.sock");
     let listener = UnixListener::bind(&path).unwrap_or_else(|_| unreachable!());
@@ -43,6 +54,7 @@ fn start(pins: PathBuf, authority: Arc<dyn Authority>) -> Fixture {
     );
     config.log = Box::new(move |line| lock(&sink).push(line.to_owned()));
     config.hello_timeout = Duration::from_secs(2);
+    tweak(&mut config);
     let handle = Channel::start(listener, config, Arc::new(Pins(pins)), authority)
         .unwrap_or_else(|_| unreachable!());
     Fixture {
@@ -257,4 +269,171 @@ fn an_authority_answers_and_effects_reach_desktops_through_their_ack() {
     let wrong = json!({"schema":1,"kind":"helper-context","sessionId":"desktop-1","sequence":2,"binding":binding});
     let _ = frame::write_value(&mut desktop, &wrong);
     assert!(closed(&mut desktop));
+}
+
+#[test]
+fn a_default_config_refuses_every_hello_until_the_service_check_is_supplied() {
+    let fixture = start_with(own_exe(), Arc::new(Deny), |_| {});
+    for role in ["helper", "helper"] {
+        let (mut stream, challenge) = connect(&fixture.path);
+        let _ = frame::write_value(&mut stream, &hello(&challenge, role));
+        assert!(closed(&mut stream));
+    }
+    assert!(fixture.handle.channel().sessions().is_empty());
+    assert_eq!(
+        *lock(&fixture.lines),
+        ["pacer: native hello rejected: verifyService"]
+    );
+}
+
+fn ten_second_hello(pins: PathBuf, authority: Arc<dyn Authority>) -> Fixture {
+    start_with(pins, authority, |config| {
+        config.verify_service = Box::new(|| true);
+        config.hello_timeout = Duration::from_secs(10);
+    })
+}
+
+#[test]
+fn a_peer_trickling_its_hello_is_dropped_at_the_ten_second_deadline() {
+    use std::io::Write;
+    let fixture = ten_second_hello(own_exe(), Arc::new(Deny));
+    let (stream, challenge) = connect(&fixture.path);
+    assert_eq!(challenge["kind"], "challenge");
+    let started = Instant::now();
+    let mut writer = stream.try_clone().unwrap_or_else(|_| unreachable!());
+    // Declares a 1,000-byte hello, then sends one byte every 400 ms: each read succeeds well
+    // inside any per-read limit, so only an absolute deadline ends it.
+    let _ = writer.write_all(&1000_u32.to_be_bytes());
+    let mut reader = stream;
+    let _ = reader.set_read_timeout(Some(Duration::from_millis(400)));
+    let mut ended = None;
+    while started.elapsed() < Duration::from_secs(20) {
+        let mut byte = [0_u8; 1];
+        match std::io::Read::read(&mut reader, &mut byte) {
+            Ok(0) => {
+                ended = Some(started.elapsed());
+                break;
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(_) => {
+                ended = Some(started.elapsed());
+                break;
+            }
+        }
+        if writer.write_all(b" ").is_err() {
+            ended = Some(started.elapsed());
+            break;
+        }
+    }
+    let ended = ended.unwrap_or_default();
+    assert!(
+        ended >= Duration::from_millis(9500) && ended < Duration::from_millis(11_500),
+        "closed after {ended:?}"
+    );
+    assert!(fixture.handle.channel().sessions().is_empty());
+}
+
+#[test]
+fn the_ninth_peer_is_refused_until_a_slot_frees() {
+    let fixture = ten_second_hello(own_exe(), Arc::new(Deny));
+    let mut peers: Vec<UnixStream> = (0..8)
+        .map(|_| {
+            let (stream, challenge) = connect(&fixture.path);
+            assert_eq!(challenge["kind"], "challenge");
+            stream
+        })
+        .collect();
+    let (mut ninth, challenge) = connect(&fixture.path);
+    assert_eq!(challenge, Value::Null, "the ninth peer got {challenge}");
+    assert!(closed(&mut ninth));
+    drop(peers.pop());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut admitted = false;
+    while Instant::now() < deadline && !admitted {
+        let (_stream, challenge) = connect(&fixture.path);
+        admitted = challenge["kind"] == "challenge";
+        if !admitted {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    assert!(admitted, "no slot after a peer left");
+}
+
+/// Sends each desktop the effect in turn and records whether it was acknowledged.
+struct Recorder(Arc<Mutex<Vec<bool>>>);
+impl Authority for Recorder {
+    fn admit_desktop(&self, _: &VerifiedPeer, _: &Hello) -> Result<DesktopAdmission, Refusal> {
+        Ok(DesktopAdmission::default())
+    }
+    fn handle(&self, _: &Session, request: &Request, channel: &Channel) -> Result<Reply, Refusal> {
+        let binding = request.binding.as_ref().ok_or(Refusal("binding"))?;
+        for desktop in channel
+            .sessions()
+            .iter()
+            .filter(|s| s.role == Role::Desktop)
+        {
+            let acked = channel.effect(desktop.connection, "maintenance", Some(binding));
+            lock(&self.0).push(acked.is_ok());
+        }
+        Ok(Reply::Frame(control::ack(&request.kind, binding)))
+    }
+}
+
+fn register(path: &Path, role: &str) -> (UnixStream, Value) {
+    let (mut stream, challenge) = connect(path);
+    let _ = frame::write_value(&mut stream, &hello(&challenge, role));
+    let registered = frame::read_value(&mut stream)
+        .ok()
+        .flatten()
+        .unwrap_or(Value::Null);
+    (stream, registered["sessionId"].clone())
+}
+
+#[test]
+fn an_effect_ack_from_another_connection_neither_settles_nor_cancels_the_effect() {
+    let results = Arc::new(Mutex::new(Vec::new()));
+    let fixture = start(own_exe(), Arc::new(Recorder(results.clone())));
+    let mut desktops = [
+        register(&fixture.path, "desktop"),
+        register(&fixture.path, "desktop"),
+    ];
+    let (mut helper, session) = register(&fixture.path, "helper");
+    let binding = json!({"schema":1,"commandId":"c","installationId":"inst","transactionId":"tx","revision":1,"nonce":"a".repeat(64)});
+    let _ = frame::write_value(
+        &mut helper,
+        &json!({"schema":1,"kind":"suppress-lifecycle","sessionId":session,"sequence":1,"binding":binding,"expected":null}),
+    );
+    // Find which desktop the first effect went to.
+    let mut target = None;
+    for _ in 0..40 {
+        for (index, (stream, _)) in desktops.iter_mut().enumerate() {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+            if let Ok(Some(effect)) = frame::read_value(stream) {
+                target = Some((index, effect["effectId"].clone()));
+            }
+        }
+        if target.is_some() {
+            break;
+        }
+    }
+    let Some((index, effect_id)) = target else {
+        unreachable!("no desktop received the effect")
+    };
+    let ack = |session: &Value| json!({"schema":1,"kind":"effect-ack","sessionId":session,"sequence":1,"effectId":effect_id});
+    // The other desktop acknowledges an effect that is not its own: it is closed.
+    let (other, other_session) = &mut desktops[1 - index];
+    let _ = other.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = frame::write_value(other, &ack(other_session));
+    assert!(closed(other));
+    // The real target still settles it.
+    let (own, own_session) = &mut desktops[index];
+    let _ = frame::write_value(own, &ack(own_session));
+    let _ = helper.set_read_timeout(Some(Duration::from_secs(15)));
+    let reply = frame::read_value(&mut helper)
+        .ok()
+        .flatten()
+        .unwrap_or(Value::Null);
+    assert_eq!(reply["kind"], "ack");
+    assert_eq!(lock(&results).first(), Some(&true));
 }

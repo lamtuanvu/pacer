@@ -340,19 +340,21 @@ fn a_check_returns_its_candidate_and_a_remote_error_is_remote() {
 }
 
 #[test]
-fn install_without_an_authoriser_is_unavailable_before_anything_is_sent() {
+fn install_without_an_authoriser_is_unavailable_and_stops_the_helper() {
+    let aborted = Arc::new(AtomicBool::new(false));
     let pipe = HelperPipe {
         identity: identity(),
         input: Box::new(std::io::sink()),
         output: Box::new(std::io::empty()),
         process: Box::new(FakeProcess(
-            Arc::new(AtomicI32::new(0)),
-            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicI32::new(i32::MIN)),
+            aborted.clone(),
         )),
     };
     let command = install();
     let result = run(pipe, &command, &IDS, Options::for_command(&command.command));
     assert_eq!(result.err().map(|e| e.reason), Some(Failure::Unavailable));
+    assert!(aborted.load(Ordering::SeqCst));
 }
 
 #[test]

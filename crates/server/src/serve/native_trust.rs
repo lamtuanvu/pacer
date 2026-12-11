@@ -184,7 +184,7 @@ impl NativeTrust {
         }
         SecCode::copy_guest_with_attribues(None, &attrs, Flags::NONE)
             .map_err(|_| denied())?
-            .check_validity(Flags::NONE, &requirement)
+            .check_validity(Flags::STRICT_VALIDATE, &requirement)
             .map_err(|_| denied())
     }
     pub fn verify_generation(&self, expected: &ProcessDetails) -> io::Result<()> {

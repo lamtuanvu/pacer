@@ -33,6 +33,9 @@ pub trait HelperProcess: Send {
     /// Stop the process before any authorisation was sent. Must address the verified
     /// process only, never a reused pid.
     fn abort(&mut self);
+    /// The helper may have received an authorisation or a recovery command: from now on it
+    /// must be left to finish, never stopped.
+    fn handed_off(&mut self) {}
 }
 
 pub struct HelperPipe {
@@ -188,6 +191,8 @@ pub fn run(
     mut options: Options<'_>,
 ) -> Result<AdapterFrame, AdapterError> {
     if command.command.authorizes() && options.authorize.is_none() {
+        // Nothing was sent: the helper the caller spawned is stopped, not left to exit.
+        pipe.process.abort();
         return Err(AdapterError::early(Failure::Unavailable));
     }
     if !command.valid(ids) {
@@ -239,7 +244,9 @@ pub fn run(
         &events,
         &mut options,
     );
-    if result.is_err() && run.handoff == Handoff::None {
+    if run.handoff != Handoff::None {
+        pipe.process.handed_off();
+    } else if result.is_err() {
         pipe.process.abort();
     }
     result

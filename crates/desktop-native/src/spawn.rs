@@ -192,7 +192,12 @@ pub struct SpawnedHelper {
     child: Option<Child>,
     staged: Option<Staged>,
     exit: Option<i32>,
+    handed_off: bool,
 }
+
+/// How long a helper that was never handed off may take to exit on its own (it exits at
+/// stdin end of file) before the drop guard kills it.
+const DROP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl SpawnedHelper {
     pub fn pid(&self) -> Option<u32> {
@@ -230,11 +235,16 @@ impl HelperProcess for SpawnedHelper {
             staged.remove();
         }
     }
+
+    fn handed_off(&mut self) {
+        self.handed_off = true;
+    }
 }
 
 impl Drop for SpawnedHelper {
-    /// A helper that received an authorisation must finish on its own; a reaper waits for it
-    /// and then removes the staged copy.
+    /// A helper that may hold an authorisation must finish on its own: a reaper waits for it.
+    /// Any other helper gets [`DROP_GRACE`] to exit and is then killed (TS aborts the pipe
+    /// whenever the hand-off is still none). Either way the staged copy is removed after.
     fn drop(&mut self) {
         let child = self.child.take();
         let staged = self.staged.take();
@@ -244,8 +254,19 @@ impl Drop for SpawnedHelper {
             }
             return;
         }
+        let keep = self.handed_off;
         std::thread::spawn(move || {
             if let Some(mut child) = child {
+                if !keep {
+                    let end = std::time::Instant::now() + DROP_GRACE;
+                    while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < end {
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                    // The child is unreaped until `wait` below, so its pid still names it.
+                    if matches!(child.try_wait(), Ok(None)) {
+                        let _ = child.kill();
+                    }
+                }
                 let _ = child.wait();
             }
             if let Some(staged) = staged {
@@ -297,6 +318,7 @@ pub fn spawn(
         child: Some(child),
         staged,
         exit: None,
+        handed_off: false,
     };
     let verified = (|| {
         let pid = process.pid().ok_or(SpawnError::Unavailable)?;

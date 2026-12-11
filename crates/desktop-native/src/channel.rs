@@ -41,7 +41,8 @@ pub struct Config {
     pub effect_timeout: Duration,
     pub max_peers: usize,
     /// The service's check of its own code identity (`verifyService`), run before a hello is
-    /// accepted and before every helper request.
+    /// accepted and before every helper request. [`Config::new`] refuses until a caller
+    /// supplies the real check.
     pub verify_service: Box<dyn Fn() -> bool + Send + Sync>,
     /// Stops the service after an acknowledged `shutdown-service`.
     pub shutdown: Box<dyn Fn() + Send + Sync>,
@@ -59,7 +60,8 @@ impl Config {
             idle_timeout: Duration::from_secs(30),
             effect_timeout: Duration::from_secs(10),
             max_peers: 8,
-            verify_service: Box::new(|| true),
+            // Fail closed: a caller that forgets the service's own check serves nobody.
+            verify_service: Box::new(|| false),
             shutdown: Box::new(|| {}),
             log: Box::new(|line| eprintln!("{line}")),
         }
@@ -336,10 +338,11 @@ impl Channel {
         let Some(session) = self.handshake(id, &mut stream, &credentials) else {
             return;
         };
-        let _ = stream.set_read_timeout(Some(self.config.idle_timeout));
         let mut sequence = 0_u64;
         while !self.stop.load(Ordering::SeqCst) {
-            let Ok(Some(value)) = frame::read_value(&mut stream) else {
+            // A whole request must arrive within the idle limit, not merely one byte of it.
+            let idle = Instant::now() + self.config.idle_timeout;
+            let Ok(Some(value)) = frame::read_value_until(&stream, idle) else {
                 return;
             };
             let Some(request) = control::parse_request(&value) else {
@@ -389,8 +392,15 @@ impl Channel {
                 .get("effectId")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let pending = lock(&self.effects).remove(effect_id);
-            let Some(pending) = pending.filter(|p| p.connection == id) else {
+            // Only the connection the effect went to may settle it.
+            let pending = {
+                let mut effects = lock(&self.effects);
+                if effects.get(effect_id).is_none_or(|p| p.connection != id) {
+                    return false;
+                }
+                effects.remove(effect_id)
+            };
+            let Some(pending) = pending else {
                 return false;
             };
             if pending.confirm_exit
@@ -427,7 +437,6 @@ impl Channel {
     ) -> Option<Session> {
         let deadline = Instant::now() + self.config.hello_timeout;
         let _ = stream.set_write_timeout(Some(self.config.hello_timeout));
-        let _ = stream.set_read_timeout(Some(self.config.hello_timeout));
         let nonce = crate::validate::random_nonce().ok()?;
         let challenge = control::challenge(
             &nonce,
@@ -436,8 +445,9 @@ impl Channel {
             self.config.port,
         );
         frame::write_value(stream, &challenge).ok()?;
-        // Framing errors, timeouts and a silent close end the connection without a log line.
-        let value = frame::read_value(stream).ok()??;
+        // One deadline for the whole hello, however it is split across reads. Framing errors,
+        // timeouts and a silent close end the connection without a log line.
+        let value = frame::read_value_until(stream, deadline).ok()??;
         if Instant::now() >= deadline {
             return None;
         }

@@ -28,6 +28,11 @@ fn run() -> Option<i32> {
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
     let bootstrap = frame::read_value(&mut input).ok()??;
+    if mode.trim() == "hang" {
+        // Ignores its stdin closing: only a kill ends it early.
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        return Some(4);
+    }
     let command = frame::read_value(&mut input).ok()??;
     let env: Vec<String> = std::env::vars().map(|(k, _)| k).collect();
     let observed = json!({

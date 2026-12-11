@@ -100,7 +100,10 @@ mod seam {
         let pins = std::env::var_os("PACER_TEST_SEAM_NATIVE_PEER")
             .map(PathBuf::from)
             .and_then(|p| p.canonicalize().ok());
-        let config = Config::new(port, own, version);
+        let mut config = Config::new(port, own, version);
+        // The seam's service is the unsigned test build, so it has no code identity to check;
+        // the pins above stand in for peers. Production must supply the real `verifyService`.
+        config.verify_service = Box::new(|| true);
         let handle = Channel::start(
             listener.listener().try_clone()?,
             config,
