@@ -1,13 +1,13 @@
 //! Durable planner handover. Untrusted values are fenced with a fresh nonce; whole
 //! blocks, rather than open fences, are dropped at the total UTF-8 limit.
-use crate::{db, model::RunRow};
+use crate::model::RunRow;
 use pacer_foundation::api::CoreError;
 use pacer_workflow::{defs::internal, template::data_preamble};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
 const TRUNCATED: &str = "…[truncated]";
-fn cap(s: &str, bytes: usize) -> String {
+pub(super) fn cap(s: &str, bytes: usize) -> String {
     if s.len() <= bytes {
         return s.into();
     }
@@ -17,10 +17,11 @@ fn cap(s: &str, bytes: usize) -> String {
     }
     format!("{}{TRUNCATED}", &s[..end])
 }
-fn fence(nonce: &str, label: &str, body: &str) -> String {
+pub(super) fn fence(nonce: &str, label: &str, body: &str) -> String {
+    let overhead = format!("--- data {nonce} {label} ---\n\n--- end data {nonce} ---").len();
     format!(
         "--- data {nonce} {label} ---\n{}\n--- end data {nonce} ---",
-        cap(body, 8192)
+        cap(body, 8192usize.saturating_sub(overhead))
     )
 }
 fn lines(rows: Vec<String>) -> String {
@@ -33,19 +34,26 @@ fn lines(rows: Vec<String>) -> String {
 
 pub fn handover(conn: &Connection, run: &RunRow) -> Result<String, CoreError> {
     let nonce = format!("{:016x}", rand::random::<u64>());
-    let steps = db::steps_of_run(conn, &run.id)?;
+    let steps = super::planner_prompt_data::tree_steps(conn, &run.id)?;
     let def = crate::engine::load_def(conn, run)?;
     let mut blocks = Vec::new();
-    let mut wakes = conn.prepare("SELECT cause, ref FROM workflow_wakeups WHERE run_id = ? AND done_at IS NULL ORDER BY created_at, ref").map_err(internal)?;
+    let mut wakes = conn.prepare("SELECT cause, ref, created_at, by_person FROM workflow_wakeups WHERE run_id = ? AND done_at IS NULL ORDER BY created_at, ref").map_err(internal)?;
     let wakeups = wakes
         .query_map([&run.id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, f64>(2)?,
+                r.get::<_, bool>(3)?,
+            ))
         })
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
-    for (cause, reference) in &wakeups {
-        let payload = json!({"cause":cause,"ref":reference,"runId":run.id});
+    for (cause, reference, created, person) in &wakeups {
+        let payload = super::planner_prompt_data::wake_payload(
+            conn, run, &steps, cause, reference, *created, *person,
+        )?;
         blocks.push(fence(
             &nonce,
             &format!("wake-up {cause} {reference}"),
@@ -71,6 +79,9 @@ pub fn handover(conn: &Connection, run: &RunRow) -> Result<String, CoreError> {
     if let Some(summary) = &run.summary {
         blocks.push(fence(&nonce, "since you last looked", summary));
     }
+    blocks.extend(super::planner_prompt_data::open_blocks(
+        conn, run, &steps, &nonce,
+    )?);
     blocks.push(fence(&nonce, "from the brief", &run.brief));
     blocks.push(fence(&nonce, "definition", &def.as_ref().map(|d| json!({"id":d.id,"version":d.version,"entry":d.entry,"steps":d.steps.keys().collect::<Vec<_>>()})).unwrap_or(json!("(missing)")).to_string()));
     blocks.push(fence(
@@ -146,7 +157,7 @@ pub fn handover(conn: &Connection, run: &RunRow) -> Result<String, CoreError> {
         &lines(
             wakeups
                 .iter()
-                .map(|(cause, reference)| format!("- {cause} {reference}"))
+                .map(|(cause, reference, _, _)| format!("- {cause} {reference}"))
                 .collect(),
         ),
     ));

@@ -212,9 +212,12 @@ impl Drain {
         if work.is_some() && !state.pending_dependencies(id)?.is_empty() {
             return Ok(());
         }
-        // An orchestrator turn pins its planner (S6); the drain leaves it queued until S6. A
-        // workflow root is a bookkeeping node the engine moves to running itself (S6.W2).
-        if task["kind"] == "orchestrate" || task["kind"] == "workflow-root" {
+        // Planner turns use their requested executor as a pool of one. Unassigned
+        // legacy turns wait; workflow roots are bookkeeping nodes, never launches.
+        if task["kind"] == "workflow-root"
+            || (task["kind"] == "orchestrate"
+                && task["requestedExecutor"].as_str().is_none_or(str::is_empty))
+        {
             return Ok(());
         }
         let projects = match self.host.projects() {

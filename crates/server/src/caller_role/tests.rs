@@ -507,9 +507,10 @@ fn a_step_worker_reports_on_its_own_step_with_its_attempt_credential() {
         refused(check(&fake, &outside, "step.result", json!({"result": {}}))),
         "Operation is not allowed by this work grant"
     );
-    // Other operations keep the work grant's table.
+    // Verified workflow participants may read runs; the handler filters tree/project scope.
+    check(&fake, &mine, "run.list", json!({})).unwrap();
     assert_eq!(
-        refused(check(&fake, &mine, "run.list", json!({}))),
+        refused(check(&plain, &mine, "run.list", json!({}))),
         "Operation is not allowed by this work grant"
     );
 }

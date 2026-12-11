@@ -100,7 +100,14 @@ pub(super) async fn handle(
         }
     }
     scoped.env.insert(slot.to_owned(), bearer);
-    match (op.call)(&scoped, params).await {
+    let result = if crate::native::core_off_lifecycle(name) {
+        crate::native::core_off_lifecycle_call(&scoped, name, params).await
+    } else if name == "task.stop" {
+        crate::native::task_stop_native(&scoped, params).await
+    } else {
+        (op.call)(&scoped, params).await
+    };
+    match result {
         Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result": result})),
         Err(error) => native_error(error),
     }

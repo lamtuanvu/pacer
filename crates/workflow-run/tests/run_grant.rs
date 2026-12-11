@@ -16,7 +16,7 @@ fn fixture() -> (tempfile::TempDir, Ctx, rusqlite::Connection) {
     for run in ["run_a", "run_b"] {
         conn.execute("INSERT INTO workflow_runs(id, workflow, version, repo, brief, title, status, loops, rev, created_at, updated_at, project_key) VALUES (?, 'test', 1, 'acme/test', 'brief', 'test', 'running', '{}', 1, 1, 1, 'unresolved')", [run]).unwrap();
     }
-    conn.execute("INSERT INTO workflow_turns(id, run_id, planner, task_id, session_id, status, started_at, deadline) VALUES ('turn', 'run_a', 'claude-code', 'orch', 'old', 'running', 100, 200)", []).unwrap();
+    conn.execute("INSERT INTO workflow_turns(id, run_id, planner, task_id, session_id, status, started_at, deadline) VALUES ('turn', 'run_a', 'claude-code', 't-20261211-000000-aabb', 'old', 'running', 100, 200)", []).unwrap();
     for (run, task) in [("run_a", "task_a"), ("run_b", "task_b")] {
         conn.execute("INSERT INTO workflow_steps(run_id, step_id, attempt, branch, status, task_id, started_at) VALUES (?, 'work', 1, '', 'running', ?, 100)", params![run, task]).unwrap();
     }
@@ -188,7 +188,7 @@ fn refusal_recovery_replays_one_handover_after_admission_crashes() {
     }
     let (_temp, ctx, conn) = fixture();
     let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).unwrap();
-    store.insert(&json!({"id":"orch","rev":1,"state":"failed","brief":{"repo":"acme/test","goal":"resume"},"createdAt":100,"attempts":[],"result":{"resumeRejected":true},"orchestratorSession":{"id":"old","resume":true}}),100.0).unwrap();
+    store.insert(&json!({"id":"t-20261211-000000-aabb","rev":1,"state":"failed","brief":{"repo":"acme/test","goal":"resume"},"createdAt":100,"attempts":[],"result":{"resumeRejected":true},"orchestratorSession":{"id":"old","resume":true}}),100.0).unwrap();
     let tasks = Tasks(Mutex::new((None, true, 0)));
     assert!(planner::reconcile(&ctx, &tasks).is_err());
     let before: String = conn
@@ -208,6 +208,11 @@ fn refusal_recovery_replays_one_handover_after_admission_crashes() {
         .unwrap();
     assert_eq!(id, "fallback-task");
     assert_eq!(session, before);
+    let retired_fresh: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM workflow_decisions WHERE choice=? AND kind='session_fallback')", [&session], |r| r.get(0)).unwrap();
+    assert!(
+        !retired_fresh,
+        "recovery must retire the refused id, never its fresh assignment"
+    );
     let state = tasks.0.lock().unwrap();
     assert_eq!(state.2, 1);
     let task = state.0.as_ref().unwrap();
@@ -219,4 +224,70 @@ fn refusal_recovery_replays_one_handover_after_admission_crashes() {
             .unwrap()
             .contains("planner handover")
     );
+}
+
+#[test]
+fn failed_launched_assignment_is_owned_but_unlaunched_or_retired_ids_are_not() {
+    use pacer_foundation::api::CoreError;
+    use pacer_workflow_run::{StepDelegation, StepTasks};
+    use serde_json::Value;
+    struct NoLaunch;
+    impl StepTasks for NoLaunch {
+        fn delegate(&self, _: &Ctx, _: StepDelegation) -> Result<Value, CoreError> {
+            panic!("settlement must not launch")
+        }
+        fn stop(&self, _: &Ctx, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn new_task_id(&self, _: &Ctx) -> String {
+            "unused".into()
+        }
+    }
+    for (launched, retired) in [(true, false), (false, false), (true, true)] {
+        let (_temp, ctx, conn) = fixture();
+        let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).unwrap();
+        let attempts = if launched {
+            json!([{"executor":"claude-code","harnessSession":"assigned","startedAt":101,"endedAt":102}])
+        } else {
+            json!([])
+        };
+        store.insert(&json!({"id":"t-20261211-000000-aabb","rev":1,"state":"failed","brief":{"repo":"acme/test","goal":"work"},"createdAt":100,"attempts":attempts,"harnessSession":"assigned","orchestratorSession":{"id":"assigned","resume":false}}),100.0).unwrap();
+        if retired {
+            conn.execute("INSERT INTO workflow_decisions(id,run_id,step_id,attempt,actor,kind,choice,reason,at) VALUES ('retired','run_a','_planner',0,'engine','session_gone','assigned','gone',100)",[]).unwrap();
+        }
+        planner::reconcile(&ctx, &NoLaunch).unwrap();
+        let stored: Option<String> = conn
+            .query_row(
+                "SELECT session_id FROM workflow_runs WHERE id='run_a'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored.is_some(), launched && !retired);
+        assert_eq!(
+            ctx.pacer_home.join("planner-sessions/assigned").exists(),
+            launched && !retired
+        );
+    }
+    let (_temp, ctx, conn) = fixture();
+    let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).unwrap();
+    store.insert(&json!({"id":"t-20261211-000001-aacc","requestId":"workflow/run_a/turn/handover","rev":1,"state":"queued","createdAt":-10000,"brief":{"repo":"acme/test","goal":"handover"},"attempts":[],"orchestratorSession":{"id":"saved-session","resume":false}}),-10000.0).unwrap();
+    let choice = planner::choose_session(
+        true,
+        Some("old"),
+        true,
+        true,
+        true,
+        "another-session".into(),
+    );
+    let task = planner::launch(&ctx, &NoLaunch, "turn", &choice, "").unwrap();
+    assert_eq!(task["id"], "t-20261211-000001-aacc");
+    let assigned: String = conn
+        .query_row(
+            "SELECT session_id FROM workflow_turns WHERE id='turn'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(assigned, "saved-session");
 }

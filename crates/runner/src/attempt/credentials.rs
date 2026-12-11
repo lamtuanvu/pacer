@@ -39,9 +39,10 @@ pub(super) fn issue(
     }
     let mut state =
         pacer_lifecycle::AdmissionState::open(&ctx.pacer_home).map_err(|e| e.to_string())?;
-    let Some(work) = state.work(id).map_err(|e| e.to_string())? else {
-        return Ok(vec![]);
-    };
+    let work = state
+        .work(id)
+        .map_err(|e| e.to_string())?
+        .unwrap_or(Value::Null);
     let db = state.tasks.connection().map_err(|e| e.to_string())?;
     let mut issued = vec![];
     if work["options"]["allowDelegation"] == true {
@@ -49,7 +50,7 @@ pub(super) fn issue(
             .map_err(|e| e.message)?;
         issued.push(("PACER_WORK_GRANT".into(), token));
     }
-    if work["options"]["delegationEnforcement"] == "strict" {
+    if work["options"]["delegationEnforcement"] == "strict" || task["workflowStep"] == true {
         let token =
             pacer_lifecycle::work_grants::issue_enforcement_token(db, id, attempt as i64, ctx.now)
                 .map_err(|e| e.message)?;

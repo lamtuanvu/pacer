@@ -3,7 +3,7 @@
 use super::{Inner, prepare::Ready, store, track::Seen, usage};
 use pacer_exec::{
     broken::{broken_reason, mark_broken},
-    driver::TurnStatus,
+    driver::{AgentEvent, Dir, DriverState, JournalLine, TurnStatus},
     limits::{detect_limit, exhaust_until},
     verify::verify_repo,
 };
@@ -105,6 +105,7 @@ pub(crate) fn settle(
         let stop_pending = t.get("stopPending").is_some_and(|v| !v.is_null());
         let mut record = json!({
             "executor": r.executor, "model": r.model,
+            "harnessSession": seen.session,
             "actualModel": seen.model.clone().or_else(|| r.model.clone()),
             "startedAt": r.started_at, "endedAt": now, "exitCode": code, "timedOut": seen.timed_out,
             "limitHit": limit, "log": r.dir.join("stderr").to_string_lossy(),
@@ -227,10 +228,11 @@ pub(crate) fn settle(
                 !limit
                     && !seen.timed_out
                     && code != 0
-                    && seen
-                        .resume_refused
-                        .as_deref()
-                        .is_some_and(|id| task["harnessResume"].as_str() == Some(id))
+                    && task["harnessResume"].as_str().is_some_and(|id| {
+                        seen.resume_refused.as_deref() == Some(id)
+                            || (r.driver == pacer_agents::claude::DRIVER_ID
+                                && stderr_refused(&stderr, id))
+                    })
             );
             t["state"] = json!(status);
             if let Some(m) = t.as_object_mut() {
@@ -385,6 +387,20 @@ pub(crate) fn refuse(
         }
     })
     .map(|_| ())
+}
+
+/// The native CLI can write its structured result to stderr. Ask the same driver
+/// for the typed event; ordinary diagnostic text never becomes a refusal.
+fn stderr_refused(stderr: &str, requested: &str) -> bool {
+    let drivers = pacer_agents::registry();
+    let Some(driver) = drivers.get(pacer_agents::claude::DRIVER_ID) else {
+        return false;
+    };
+    stderr.lines().chain(std::iter::once(stderr.trim())).any(|line| {
+        let Ok(msg) = serde_json::from_str::<Value>(line) else { return false };
+        let frame = JournalLine { seq: 0, dir: Dir::Out, at: 0, msg };
+        driver.decode(&frame, &mut DriverState::default()).iter().any(|event| matches!(event, AgentEvent::ResumeRefused { session_id } if session_id == requested))
+    })
 }
 
 #[cfg(test)]

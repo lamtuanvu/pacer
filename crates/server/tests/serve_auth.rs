@@ -189,17 +189,18 @@ fn rejection_content_types_match_the_bun_public_listener() {
 }
 
 #[test]
-fn enforcement_identity_only_reaches_its_denial_operation() {
+fn enforcement_identity_reaches_only_denial_step_self_and_participant_reads() {
     let (_dir, ctx) = fixture();
     let token = auth::ensure_token(&ctx).unwrap();
     let identity = format!("pet_{}", "a".repeat(64));
     for (method, path, forwarded) in [
         ("POST", "/v3/ops/dispatch.enforcement.denied", true),
         ("POST", "/v3/ops/dispatch.child", false),
-        // Step workers report in process; the identity gains no network operation.
-        ("POST", "/v3/ops/step.result", false),
-        ("POST", "/v3/ops/step.artifact", false),
-        ("POST", "/v3/ops/question.ask", false),
+        // The caller gate verifies the task and attempt before these scoped operations.
+        ("POST", "/v3/ops/step.result", true),
+        ("POST", "/v3/ops/step.artifact", true),
+        ("POST", "/v3/ops/question.ask", true),
+        ("POST", "/v3/ops/run.get", true),
         ("GET", "/v3/ops/dispatch.enforcement.denied", false),
         ("GET", "/v3/snapshot", false),
     ] {

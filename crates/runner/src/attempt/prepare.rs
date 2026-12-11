@@ -395,6 +395,10 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         .zip(task["resumeTurn"]["text"].as_str());
     let prompt = match resumed {
         Some((_, turn)) if driver_id != pacer_agents::acp::DRIVER_ID => turn.to_owned(),
+        _ if task["kind"] == "orchestrate" => task["brief"]["goal"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
         _ => super::prompt::build_prompt(&task["brief"], &id, &shown),
     };
     let service: Env = ctx

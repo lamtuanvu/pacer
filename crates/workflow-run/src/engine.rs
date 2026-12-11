@@ -784,7 +784,11 @@ fn step_results(
 }
 
 /// `resolveWorkflowPrompt`: a stored prompt file's text, else the inline prompt.
-fn prompt_source(db: &Connection, run: &RunRow, prompt: &str) -> Result<String, CoreError> {
+pub(crate) fn prompt_source(
+    db: &Connection,
+    run: &RunRow,
+    prompt: &str,
+) -> Result<String, CoreError> {
     let text: Option<String> = db
         .query_row(
             "SELECT text FROM workflow_prompts WHERE def_id = ? AND version = ? AND path = ?",

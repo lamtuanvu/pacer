@@ -438,17 +438,22 @@ fn result(msg: &Value, fold: &mut Fold) -> Vec<AgentEvent> {
             .flatten()
             .filter_map(Value::as_str)
         {
-            let line = error
-                .trim()
-                .strip_prefix("Error:")
-                .unwrap_or(error.trim())
-                .trim();
-            if let Some(named) = line.strip_prefix("No conversation found with session ID") {
-                let id = named.trim_start_matches(':').trim().trim_end_matches('.');
-                if !id.is_empty() && !id.chars().any(char::is_whitespace) {
-                    events.push(AgentEvent::ResumeRefused {
-                        session_id: id.into(),
-                    });
+            let line = error.trim();
+            let lower = line.to_ascii_lowercase();
+            let prefix = "no conversation found with session id";
+            let offset = if lower.starts_with("error:") { 6 } else { 0 };
+            let line = line[offset..].trim_start();
+            if line.to_ascii_lowercase().starts_with(prefix) {
+                let tail = &line[prefix.len()..];
+                let tail = tail.strip_prefix(':').unwrap_or(tail);
+                // The TS diagnostic requires whitespace before the exact id.
+                if tail.starts_with(char::is_whitespace) {
+                    let id = tail.trim().strip_suffix('.').unwrap_or(tail.trim());
+                    if !id.is_empty() && !id.chars().any(char::is_whitespace) {
+                        events.push(AgentEvent::ResumeRefused {
+                            session_id: id.into(),
+                        });
+                    }
                 }
             }
         }

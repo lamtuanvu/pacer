@@ -125,23 +125,62 @@ pub fn launch(
         prompt.to_owned()
     };
     let mut extra = serde_json::Map::new();
+    // Public admission validates ordinary work kinds. The engine stamps its internal
+    // orchestrator kind through the existing trusted creation metadata seam.
+    extra.insert("kind".into(), json!("orchestrate"));
     extra.insert(
-        "orchestratorSession".into(),
-        json!({"id": choice.id, "resume": choice.resume}),
+        "requestedExecutor".into(),
+        json!(canonical_planner(ctx, &planner)),
     );
+    if supports_resume(ctx, &planner) {
+        extra.insert(
+            "orchestratorSession".into(),
+            json!({"id": choice.id, "resume": choice.resume}),
+        );
+    }
     if choice.resume {
         extra.insert("harnessResume".into(), json!(choice.id));
         extra.insert("resumeTurn".into(), json!({"text": goal}));
     }
-    let task = tasks.delegate(ctx, StepDelegation {
-        input: json!({"request_id": format!("workflow/{run_id}/{turn}/{}", if choice.handover {"handover"} else {"turn"}), "kind":"orchestrate", "title":run.title, "repo":run.repo, "goal":goal, "executor":planner,  "interactive":false, "placement":"current", "dispatch":{"allowDelegation":false}}),
+    if let Some(retired) = &choice.retire {
+        retire(
+            &conn,
+            &run_id,
+            retired,
+            choice
+                .fallback_reason
+                .as_deref()
+                .unwrap_or("planner switched; started a fresh session"),
+            ctx.now,
+        )?;
+        if valid_session(retired) {
+            let _ = std::fs::remove_file(ctx.pacer_home.join("planner-sessions").join(retired));
+        }
+    }
+    let request_id = format!(
+        "workflow/{run_id}/{turn}/{}",
+        if choice.handover { "handover" } else { "turn" }
+    );
+    // Repair even after the admission layer's short request-id replay window elapsed.
+    let task = match db::task_by_request_id(&conn, &request_id)? {
+        Some(task) => task,
+        None => tasks.delegate(ctx, StepDelegation {
+        input: json!({"request_id": request_id, "kind":"research", "title":run.title, "repo":run.repo, "goal":goal, "interactive":false, "worktree":"current", "worktree_reason":"planner turn", "dispatch":{"allowDelegation":false}}),
         work_parent: run.root_task_id,
         extra,
-    })?;
+    })?,
+    };
     let id = task["id"]
         .as_str()
         .ok_or_else(|| CoreError::new(Code::Internal, "Planner admission returned no task"))?;
-    let attached = conn.execute("UPDATE workflow_turns SET task_id = ?, session_id = ?, status = 'running', reason = ? WHERE id = ? AND status IN ('starting', 'running')", params![id, choice.id, if choice.handover { "handover" } else { "launch" }, turn]).map_err(internal)?;
+    let assigned_id = task["orchestratorSession"]["id"]
+        .as_str()
+        .filter(|id| valid_session(id))
+        .unwrap_or(&choice.id);
+    let attached = conn.execute("UPDATE workflow_turns SET task_id = ?, session_id = ?, status = 'running', reason = ? WHERE id = ? AND status IN ('starting', 'running')", params![id, assigned_id, if choice.handover { "handover" } else { "launch" }, turn]).map_err(internal)?;
+    if attached != 0 {
+        conn.execute("UPDATE workflow_runs SET orchestrator_task_id = ? WHERE id = ? AND status NOT IN ('done','failed','stopped')", params![id, run_id]).map_err(internal)?;
+    }
     if attached == 0 || db::require_run(&conn, &run_id)?.is_terminal() {
         tasks.stop(ctx, id)?;
     }
@@ -225,6 +264,13 @@ pub fn reconcile(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<(), CoreError> {
                 && task["orchestratorSession"]["resume"] == true;
             if refused {
                 if let Some(id) = assigned.as_deref() {
+                    retire(
+                        &conn,
+                        &run_id,
+                        id,
+                        "planner session is gone; this turn continues with a fresh handover",
+                        ctx.now,
+                    )?;
                     claim_handover(
                         &mut conn,
                         &turn,
@@ -234,15 +280,49 @@ pub fn reconcile(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<(), CoreError> {
                     )?;
                 }
             } else {
+                let turn_started: f64 = conn
+                    .query_row(
+                        "SELECT started_at FROM workflow_turns WHERE id = ?",
+                        [&turn],
+                        |r| r.get(0),
+                    )
+                    .map_err(internal)?;
                 // Only a proven fresh assigned session reported by the launched attempt owns the id.
-                if task["state"] == "done"
-                    && planner.starts_with("claude-code")
+                if supports_resume(ctx, &planner)
                     && task["orchestratorSession"]["resume"] == false
                     && task["orchestratorSession"]["id"] == task["harnessSession"]
                     && task["harnessSession"].as_str().is_some_and(valid_session)
-                    && task["attempts"].as_array().is_some_and(|a| !a.is_empty())
+                    && task["attempts"].as_array().is_some_and(|a| {
+                        a.iter().any(|attempt| {
+                            attempt["harnessSession"] == task["harnessSession"]
+                                && attempt["executor"].as_str().is_some_and(|id| {
+                                    canonical_planner(ctx, id) == canonical_planner(ctx, &planner)
+                                })
+                                && attempt["startedAt"]
+                                    .as_f64()
+                                    .is_some_and(|at| at >= turn_started)
+                        })
+                    })
+                    && !retired(
+                        &conn,
+                        &run_id,
+                        task["harnessSession"].as_str().unwrap_or_default(),
+                    )?
                 {
+                    let marker = ctx
+                        .pacer_home
+                        .join("planner-sessions")
+                        .join(task["harnessSession"].as_str().unwrap_or_default());
+                    let _ = pacer_foundation::fsutil::write_private(&marker, b"resumable\n");
+                    conn.execute(
+                        "UPDATE workflow_turns SET session_id = ? WHERE id = ?",
+                        params![task["harnessSession"].as_str(), turn],
+                    )
+                    .map_err(internal)?;
                     conn.execute("UPDATE workflow_runs SET session_id = ?, orchestrator_task_id = ? WHERE id = ?", params![task["harnessSession"].as_str(), task_id, run_id]).map_err(internal)?;
+                }
+                if task["state"] == "done" {
+                    conn.execute("UPDATE workflow_runs SET planner = ?, pending_planner = NULL WHERE id = ? AND pending_planner = ?", params![planner, run_id, planner]).map_err(internal)?;
                 }
                 settle(
                     &mut conn,
@@ -270,16 +350,23 @@ pub fn reconcile(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<(), CoreError> {
         );
         let choice = if fallback {
             let fresh = if row.1.as_deref() == Some("handover_pending") {
-                row.0.unwrap_or_else(|| crate::model::new_id("session"))
+                row.0.unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
             } else {
-                crate::model::new_id("session")
+                uuid::Uuid::new_v4().to_string()
             };
             conn.execute("UPDATE workflow_turns SET session_id = ?, reason = 'handover_pending' WHERE id = ?", params![fresh, turn]).map_err(internal)?;
             SessionChoice {
                 id: fresh,
                 resume: false,
                 handover: true,
-                retire: assigned.clone(),
+                retire: task
+                    .as_ref()
+                    .filter(|task| task["orchestratorSession"]["resume"] == true)
+                    .and_then(|task| {
+                        task["orchestratorSession"]["id"]
+                            .as_str()
+                            .map(str::to_owned)
+                    }),
                 fallback_reason: None,
             }
         } else {
@@ -290,14 +377,27 @@ pub fn reconcile(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<(), CoreError> {
                     |r| r.get(0),
                 )
                 .map_err(internal)?;
-            let owner: Option<String> = conn.query_row("SELECT planner FROM workflow_turns WHERE run_id = ? AND status = 'done' ORDER BY started_at DESC LIMIT 1", [&run_id], |r| r.get(0)).optional().map_err(internal)?;
+            let owner: Option<String> = conn.query_row("SELECT planner FROM workflow_turns WHERE run_id = ? AND session_id = ? AND id != ? ORDER BY started_at DESC, seq DESC LIMIT 1", params![run_id, run.session_id, turn], |r| r.get(0)).optional().map_err(internal)?;
+            let switched: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM workflow_decisions WHERE run_id = ?1 AND kind = 'set_planner' AND at >= COALESCE((SELECT MIN(started_at) FROM workflow_turns WHERE run_id = ?1 AND session_id = ?2 AND id != ?3), 0))", params![run_id, run.session_id, turn], |r| r.get(0)).map_err(internal)?;
             choose_session(
-                run.pending_planner.is_some() || owner.as_deref().is_some_and(|o| o != planner),
+                (run.pending_planner
+                    .as_deref()
+                    .is_some_and(|p| Some(p) != run.planner.as_deref())
+                    && owner.as_deref() != Some(&planner))
+                    || switched
+                    || owner.as_deref().is_some_and(|o| o != planner),
                 run.session_id.as_deref(),
-                planner.starts_with("claude-code"),
-                run.session_id.is_some(),
+                supports_resume(ctx, &planner),
+                run.session_id.as_deref().is_some_and(|id| {
+                    valid_session(id) && ctx.pacer_home.join("planner-sessions").join(id).is_file()
+                }) && owner.as_deref() == Some(&planner)
+                    && !retired(
+                        &conn,
+                        &run_id,
+                        run.session_id.as_deref().unwrap_or_default(),
+                    )?,
                 prior,
-                assigned.unwrap_or_else(|| crate::model::new_id("session")),
+                assigned.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
             )
         };
         // Persist the fresh assignment before admission, so replay cannot change it.
@@ -315,4 +415,63 @@ pub fn reconcile(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<(), CoreError> {
         )?;
     }
     Ok(())
+}
+
+fn retired(conn: &Connection, run: &str, session: &str) -> Result<bool, CoreError> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM workflow_decisions WHERE run_id = ? AND kind IN ('session_fallback', 'session_gone') AND choice = ?)", params![run, session], |r| r.get(0)).map_err(internal)
+}
+fn retire(
+    conn: &Connection,
+    run: &str,
+    session: &str,
+    reason: &str,
+    now: f64,
+) -> Result<(), CoreError> {
+    if !retired(conn, run, session)? {
+        db::record_decision(
+            conn,
+            &crate::model::StepKey {
+                run_id: run.into(),
+                step_id: "_planner".into(),
+                attempt: 0,
+                branch: String::new(),
+            },
+            "engine",
+            "session_fallback",
+            session,
+            reason,
+            now,
+        )?;
+    }
+    conn.execute(
+        "UPDATE workflow_runs SET session_id = NULL WHERE id = ? AND session_id = ?",
+        params![run, session],
+    )
+    .map_err(internal)?;
+    Ok(())
+}
+
+fn canonical_planner(ctx: &Ctx, planner: &str) -> String {
+    pacer_config::strategy::load_strategy(&ctx.pacer_home)
+        .ok()
+        .and_then(|config| {
+            pacer_lifecycle::resolve_runner(&config, planner)
+                .and_then(|r| r["id"].as_str())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| planner.to_owned())
+}
+
+fn supports_resume(ctx: &Ctx, planner: &str) -> bool {
+    let canonical = canonical_planner(ctx, planner);
+    let config = pacer_config::strategy::load_strategy(&ctx.pacer_home).ok();
+    if config
+        .as_ref()
+        .is_some_and(|c| c["providers"][&canonical]["via"] == "opencode")
+    {
+        return false;
+    }
+    pacer_config::config_writes::parse_runner_ref(&canonical)
+        .map_or(canonical.as_str(), |(agent, _, _)| agent)
+        == "claude-code"
 }

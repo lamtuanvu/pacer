@@ -119,6 +119,23 @@ fn participants_fail_closed_on_unresolved_foreign_project_and_only_people_get_de
     let grant = sb.http_with_token(&service, &token, "run.get", json!({"id":own}));
     assert_eq!(grant.status, 200, "{}", grant.body);
     assert!(grant.json()["result"].get("decisions").is_none());
+    let mut person_rpc = sb.stdio();
+    person_rpc.call("hello", json!({"protocol":3}));
+    let person_read = person_rpc.call("run.get", json!({"id":own}));
+    assert_eq!(
+        person_read["result"]["decisions"].as_array().unwrap().len(),
+        1
+    );
+    drop(person_rpc);
+    sb.set_env("PACER_RUN_GRANT", &token);
+    sb.set_env("PACER_ROLE", "orchestrator");
+    let mut grant_rpc = sb.stdio();
+    grant_rpc.call("hello", json!({"protocol":3}));
+    let grant_read = grant_rpc.call("run.get", json!({"id":own}));
+    assert!(grant_read.get("error").is_none(), "{grant_read}");
+    assert!(grant_read["result"].get("decisions").is_none());
+    drop(grant_rpc);
+    sb.set_env("PACER_RUN_GRANT", "");
     // Ambient participant at the stdio door: stored tree identity, never a cwd project guess.
     db.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,task_id,status,started_at,advanced_at) VALUES (?,'worker',1,'','worker','done',1,1)", [&own]).unwrap();
     sb.set_env("PACER_ROLE", "executor");
@@ -137,4 +154,201 @@ fn participants_fail_closed_on_unresolved_foreign_project_and_only_people_get_de
     );
     assert!(refused.to_string().contains("unknown run"), "{refused}");
     assert!(!sb.marker_present());
+}
+
+#[cfg(feature = "test-seams")]
+fn launch_sandbox() -> Sandbox {
+    use std::fs;
+    let sb = Sandbox::new(Opts { strategy_yaml: Some("planner: claude-code\naccounts:\n  claude: {kind: claude, usage: unmetered, usage_source: unmetered}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n".into()), ..Opts::core_off() });
+    fs::write(sb.pacer_home().join(".test-launch-real"), "").unwrap();
+    fs::write(sb.home().join(".claude.json"), r#"{"oauthAccount":{}}"#).unwrap();
+    for tool in ["launchctl", "systemctl"] {
+        sb.stub_script(tool, "#!/bin/sh\nexit 97\n");
+    }
+    sb
+}
+
+#[cfg(feature = "test-seams")]
+fn install_launch_stub(sb: &Sandbox, port: u16, worker: bool) -> std::path::PathBuf {
+    let dir = sb.scratch("launch-evidence");
+    let log = dir.join("launches.jsonl");
+    let py = dir.join("agent.py");
+    // This stub calls the public HTTP door using only the credential the runner gave it.
+    let source = r#"import os, sys, json, urllib.request
+args = sys.argv[1:]
+def emit(v):
+ print(json.dumps(v), flush=True)
+def call(op, payload, token):
+ req = urllib.request.Request('http://127.0.0.1:PORT/v3/ops/' + op, data=json.dumps(payload).encode(), headers={'Authorization':'Bearer '+token,'Content-Type':'application/json','Origin':'http://127.0.0.1:PORT','X-Pacer-Client':'cli'})
+ with urllib.request.urlopen(req, timeout=10) as r: return json.load(r)
+for line in sys.stdin:
+ msg = json.loads(line)
+ if msg.get('type') == 'control_request':
+  emit({'type':'control_response','response':{'subtype':'success','request_id':msg['request_id'],'response':{}}})
+ if msg.get('type') != 'user': continue
+ resumed = '--resume' in args
+ session = args[args.index('--resume' if resumed else '--session-id')+1] if resumed or '--session-id' in args else 'stub-worker'
+ token = os.environ.get('PACER_RUN_GRANT' if not WORKER else 'PACER_ENFORCEMENT_TOKEN','')
+ result = call('run.list', {}, token) if not WORKER else call('step.result', {'result':{'ok':True}}, token)
+ with open(LOG, 'a') as f: f.write(json.dumps({'args':args,'resumed':resumed,'session':session,'credential':token[:4],'result':result,'prompt':msg})+'\n')
+ if resumed:
+  refusal = {'type':'result','is_error':True,'subtype':'error_during_execution','errors':['No conversation found with session ID: '+session]}
+  if os.environ.get('PACER_STUB_REFUSAL_STDERR') == '1': print(json.dumps(refusal), file=sys.stderr, flush=True)
+  else: emit(refusal)
+  sys.exit(1)
+ emit({'type':'system','subtype':'init','session_id':session})
+ emit({'type':'result','subtype':'success','is_error':False,'result':'done'})
+ break
+"#;
+    let source = source
+        .replace("PORT", &port.to_string())
+        .replace("WORKER", if worker { "True" } else { "False" })
+        .replace(
+            "LOG",
+            &serde_json::to_string(&log.to_string_lossy()).unwrap(),
+        );
+    std::fs::write(&py, source).unwrap();
+    sb.stub("claude-probe", pacer_acceptance::Recipe::Ok);
+    sb.stub_script("claude", &format!("#!/bin/sh\ncase \"$*\" in\n *stream-json*) exec /usr/bin/python3 '{}' \"$@\" ;;\n *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n", py.display()));
+    log
+}
+
+#[cfg(feature = "test-seams")]
+fn launch_rows(path: &std::path::Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn planner_switch_and_typed_resume_refusal_launch_fresh_handover_once() {
+    use std::time::Duration;
+    for (switching, stderr_refusal) in [(true, false), (false, false), (false, true)] {
+        let mut sb = launch_sandbox();
+        if stderr_refusal {
+            sb.set_env("PACER_STUB_REFUSAL_STDERR", "1");
+        }
+        let service = sb.serve();
+        let log = install_launch_stub(&sb, service.port, false);
+        let (run, _) = runs(&sb, &service);
+        let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+        db.execute("UPDATE workflow_runs SET planner='claude-code', session_id='old-session', pending_planner=? WHERE id=?", rusqlite::params![if switching {Some("claude-code")} else {None}, run]).unwrap();
+        std::fs::create_dir_all(sb.pacer_home().join("planner-sessions")).unwrap();
+        std::fs::write(
+            sb.pacer_home().join("planner-sessions/old-session"),
+            "resumable\n",
+        )
+        .unwrap();
+        db.execute("INSERT INTO workflow_turns(id,run_id,planner,session_id,status,started_at,deadline) VALUES ('prior',?,?,'old-session','done',1,2)", rusqlite::params![run, if switching {"codex"} else {"claude-code"}]).unwrap();
+        db.execute("INSERT INTO workflow_turns(id,run_id,planner,status,started_at,deadline) VALUES ('launch-turn',?,'claude-code','starting',3,9e15)", [&run]).unwrap();
+        assert!(
+            sb.wait_until(Duration::from_secs(40), || db
+                .query_row(
+                    "SELECT status='done' FROM workflow_turns WHERE id='launch-turn'",
+                    [],
+                    |r| r.get::<_, bool>(0)
+                )
+                .unwrap()),
+            "turn failed: {:?}; launches: {:?}; tasks: {:?}; logs: {}",
+            db.query_row(
+                "SELECT status,reason,task_id FROM workflow_turns WHERE id='launch-turn'",
+                [],
+                |r| Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?
+                ))
+            )
+            .unwrap(),
+            launch_rows(&log),
+            db.query_row("SELECT group_concat(record) FROM tasks", [], |r| r
+                .get::<_, Option<String>>(0))
+                .unwrap(),
+            launch_logs(&sb)
+        );
+        let rows = launch_rows(&log);
+        assert_eq!(rows.len(), if switching { 1 } else { 2 }, "{rows:?}");
+        assert_eq!(rows[0]["resumed"], !switching);
+        let fresh = rows.last().unwrap();
+        assert_eq!(fresh["resumed"], false);
+        assert_eq!(fresh["credential"], "prg_");
+        assert_ne!(fresh["session"], "old-session");
+        assert!(fresh["prompt"].to_string().contains("planner handover"));
+        let stored: String = db
+            .query_row(
+                "SELECT session_id FROM workflow_runs WHERE id=?",
+                [&run],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fresh["session"], stored);
+        let live: i64 = db
+            .query_row(
+                "SELECT count(*) FROM work_grants WHERE kind='run' AND revoked=0",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(live, 0);
+        assert!(!sb.marker_present());
+    }
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn workflow_step_attempt_credential_reports_result_and_ends_run() {
+    use std::time::Duration;
+    let sb = launch_sandbox();
+    let path = sb.pacer_home().join("strategy.yaml");
+    let strategy = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("planner: claude-code", "planner: codex")
+        .replace(
+            "accounts:\n",
+            "accounts:\n  codex: {kind: codex, usage: unmetered, usage_source: unmetered}\n",
+        );
+    std::fs::write(path, strategy).unwrap();
+    sb.stub("codex", pacer_acceptance::Recipe::Ok);
+    let service = sb.serve();
+    let log = install_launch_stub(&sb, service.port, true);
+    let source = "id: credential-step\nversion: 1\nentry: work\nsteps:\n  work:\n    type: agent\n    kind: research\n    code: false\n    prompt: report result\n  next:\n    type: agent\n    kind: research\n    code: false\n    prompt: report next result\n  done:\n    type: end\nedges:\n  - [work, next]\n  - [next, done]\n";
+    assert_eq!(
+        sb.http(&service, "workflow.add", json!({"source":source}))
+            .status,
+        200
+    );
+    let started = sb.http(
+        &service,
+        "run.start",
+        json!({"workflow":"credential-step","repo":sb.repo(),"brief":"report"}),
+    );
+    assert_eq!(started.status, 200, "{}", started.body);
+    let run = started.json()["result"]["id"].as_str().unwrap().to_owned();
+    assert!(
+        sb.wait_until(Duration::from_secs(40), || sb
+            .http(&service, "run.get", json!({"id":run}))
+            .json()["result"]["run"]["status"]
+            == "done"),
+        "{}; {:?}",
+        sb.http(&service, "run.get", json!({"id":run})).body,
+        launch_rows(&log)
+    );
+    let rows = launch_rows(&log);
+    assert_eq!(rows.len(), 2, "both steps must launch and report: {rows:?}");
+    assert!(rows.iter().all(|row| row["credential"] == "pet_"));
+    assert!(!sb.marker_present());
+}
+
+#[cfg(feature = "test-seams")]
+fn launch_logs(sb: &Sandbox) -> String {
+    std::fs::read_dir(sb.home().parent().unwrap())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("stderr-serve"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
