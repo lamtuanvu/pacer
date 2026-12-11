@@ -579,14 +579,15 @@ fn crash_in_any_open_transaction_runs_recovery_and_never_releases_first() {
         Phase::RecoveryFailed,
     ] {
         let world = crashed_in(phase);
-        world.adapter.push(|_, hooks| {
-            // Nothing was released before the helper's recovery outcome.
-            let _ = hooks;
+        // What the gate had released when the helper ran recovery.
+        let seen = Arc::new(Mutex::new(None::<usize>));
+        let (gate, at_recover) = (world.gate.clone(), seen.clone());
+        world.adapter.push(move |_, _| {
+            *lock(&at_recover) = Some(lock(&gate.released).len());
             Ok(FrameKind::Outcome(Outcome::Restored))
         });
-        let released_before = lock(&world.gate.released).len();
         world.started();
-        assert_eq!(released_before, 0, "{phase:?}");
+        assert_eq!(*lock(&seen), Some(0), "released before recovery: {phase:?}");
         assert_eq!(world.adapter.names(), ["recover"], "{phase:?}");
         assert_eq!(world.record().phase, Phase::Restored, "{phase:?}");
         assert_eq!(lock(&world.gate.released).len(), 1, "{phase:?}");
@@ -639,4 +640,81 @@ fn configure_is_refused_during_an_open_transaction() {
     world.put(&value);
     let refused = world.runtime.configure(&world.request("conf-2"), true);
     assert_eq!(refused.unwrap_err().code, Code::Conflict);
+}
+
+#[test]
+fn a_panicking_check_clears_its_operation_and_reconciles_as_interrupted() {
+    let world = World::new();
+    world.started();
+    world.adapter.push(|_, _| panic!("helper adapter panicked"));
+    world.runtime.check(&world.request("check-1")).unwrap();
+    world.settle();
+    assert!(!lock(&world.runtime.inner).active.contains_key(ID));
+    assert_eq!(world.record().phase, Phase::Checking);
+    world.runtime.tick();
+    world.settle();
+    let value = world.record();
+    assert_eq!(value.phase, Phase::Error);
+    assert_eq!(value.error.unwrap().code, CHECK_INTERRUPTED);
+}
+
+#[test]
+fn a_panicking_install_keeps_the_reservation_and_the_next_tick_recovers() {
+    let world = World::new();
+    world.ready();
+    let tx = world.restart().transaction_id.unwrap();
+    world.adapter.push(|_, _| panic!("helper adapter panicked"));
+    world.runtime.tick();
+    world.settle();
+    // Fail closed: the operation is gone, nothing was released, the record stays reserved.
+    assert!(!lock(&world.runtime.inner).active.contains_key(ID));
+    assert!(lock(&world.gate.released).is_empty());
+    assert_eq!(world.record().phase, Phase::Reserved);
+    world
+        .adapter
+        .push(|_, _| Ok(FrameKind::Outcome(Outcome::Restored)));
+    world.runtime.tick();
+    world.settle();
+    assert_eq!(
+        world.adapter.names(),
+        ["check", "download", "install", "recover"]
+    );
+    assert_eq!(world.record().phase, Phase::Restored);
+    assert_eq!(*lock(&world.gate.released), [tx]);
+}
+
+#[test]
+fn an_install_job_that_cannot_start_fails_closed_and_the_next_tick_recovers() {
+    let world = World::new();
+    world.ready();
+    let tx = world.restart().transaction_id.unwrap();
+    world.runtime.spawn_fails.store(true, Ordering::SeqCst);
+    world.runtime.tick();
+    world.settle();
+    // Reserved and still held: no release, the installation shows a coordination error.
+    assert_eq!(world.record().phase, Phase::Reserved);
+    assert!(lock(&world.gate.released).is_empty());
+    let status = world.runtime.status(ID).unwrap();
+    assert_eq!(status["error"]["code"], "coordination_failed", "{status}");
+    world
+        .adapter
+        .push(|_, _| Ok(FrameKind::Outcome(Outcome::Restored)));
+    world.runtime.tick();
+    world.settle();
+    assert_eq!(world.adapter.names(), ["check", "download", "recover"]);
+    assert_eq!(world.record().phase, Phase::Restored);
+    assert_eq!(*lock(&world.gate.released), [tx]);
+}
+
+#[test]
+fn a_check_job_that_cannot_start_leaves_no_operation_and_reconciles_as_interrupted() {
+    let world = World::new();
+    world.started();
+    world.runtime.spawn_fails.store(true, Ordering::SeqCst);
+    world.runtime.check(&world.request("check-1")).unwrap();
+    world.settle();
+    assert!(!lock(&world.runtime.inner).active.contains_key(ID));
+    world.runtime.tick();
+    world.settle();
+    assert_eq!(world.record().error.unwrap().code, CHECK_INTERRUPTED);
 }

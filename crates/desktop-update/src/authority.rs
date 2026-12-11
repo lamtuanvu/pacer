@@ -202,9 +202,11 @@ impl Authority {
         };
         let mut connections = lock(&self.connections);
         let c = connections.get_mut(&id).ok_or_else(denied)?;
+        // Ready (and its proof) only once the session is published: a failed publish leaves
+        // nothing for `query-readiness` to report.
+        self.publish(c)?;
         c.proof = verified;
         c.ready = true;
-        self.publish(c)?;
         Ok(json!({"schema":1,"kind":"ready","sequence":request.sequence}))
     }
 

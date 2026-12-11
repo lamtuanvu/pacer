@@ -24,11 +24,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Whether a release build serves desktops and runs native desktop updates with the core off.
 ///
 /// MAINTAINER DECISION (S4.11). TypeScript opens its channel whenever signing pins are compiled.
-/// The Rust `verifyService` below checks the service registration and the service's own code
-/// identity, but not yet the process coverage of an install (`assertNativeProcessCoverage`) or
-/// launchd's view of the service (`launchctl print`). Until those land, release builds keep the
-/// channel closed, exactly as before S4.11: the desktop then sees no core-off update service.
-/// Setting this to `true` is the only change needed to serve desktops in release.
+/// Release builds keep the channel closed, exactly as before S4.11: the desktop then sees no
+/// core-off update service. Flip this only when ALL of these preconditions hold:
+/// 1. process coverage of an install (`assertNativeProcessCoverage`) is ported, and
+///    `production_verify_service` no longer refuses every `coverage` check;
+/// 2. launchd's view of the service is checked (`launchctl print` pid matches this process);
+/// 3. every running desktop and helper process of the bundle is verified (`verifyProcess`);
+/// 4. the authority has its negative tests (`authorize_install`, `verify_outcome`, helper
+///    requests, `desktop_ready`: S4.11 review N2);
+/// 5. a live run with a Developer ID-signed fixture bundle has passed.
 pub const NATIVE_DESKTOP_UPDATES_IN_RELEASE: bool = false;
 
 /// Code requirements from the compiled signing pins.
@@ -250,20 +254,28 @@ fn production_verify_service(
     executable: PathBuf,
 ) -> Arc<dyn Fn(bool) -> bool + Send + Sync> {
     let context = context(ctx, port);
-    Arc::new(move |_coverage| {
-        let canonical = |p: &str| Path::new(p).canonicalize().ok();
-        let registration = std::fs::read_to_string(context.registration_path(&context.home))
-            .ok()
-            .and_then(|text| installation::parse_registration(&text, &context.label));
-        let Some(registration) = registration else {
-            return false;
-        };
-        canonical(&registration.argv[0]).as_deref() == Some(executable.as_path())
-            && canonical(&registration.home) == context.home.canonicalize().ok()
-            && canonical(&registration.pacer_home) == context.pacer_home.canonicalize().ok()
-            && registration.port == port
-            && trust.verify_current().is_ok()
+    Arc::new(move |coverage| {
+        verify_service_gate(coverage, || {
+            let canonical = |p: &str| Path::new(p).canonicalize().ok();
+            let registration = std::fs::read_to_string(context.registration_path(&context.home))
+                .ok()
+                .and_then(|text| installation::parse_registration(&text, &context.label));
+            let Some(registration) = registration else {
+                return false;
+            };
+            canonical(&registration.argv[0]).as_deref() == Some(executable.as_path())
+                && canonical(&registration.home) == context.home.canonicalize().ok()
+                && canonical(&registration.pacer_home) == context.pacer_home.canonicalize().ok()
+                && registration.port == port
+                && trust.verify_current().is_ok()
+        })
     })
+}
+
+/// Process coverage is not ported yet: every check that needs it (install authorisation,
+/// lifecycle suppression, desktop and service shutdown) fails closed. Others run `check`.
+fn verify_service_gate(coverage: bool, check: impl FnOnce() -> bool) -> bool {
+    !coverage && check()
 }
 
 /// Starts the core-off channel when this build may serve one.
@@ -373,5 +385,22 @@ mod seam {
             Arc::new(pins),
             Arc::new(|_| true),
         )
+    }
+}
+
+#[cfg(test)]
+mod verify_service_tests {
+    use super::verify_service_gate;
+
+    #[test]
+    fn a_check_that_needs_process_coverage_is_refused_without_running_the_rest() {
+        let mut ran = false;
+        assert!(!verify_service_gate(true, || {
+            ran = true;
+            true
+        }));
+        assert!(!ran);
+        assert!(verify_service_gate(false, || true));
+        assert!(!verify_service_gate(false, || false));
     }
 }

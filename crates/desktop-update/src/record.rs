@@ -680,32 +680,6 @@ pub fn stored_ids(home: &Path) -> Vec<String> {
     ids
 }
 
-/// `desktopTransactionOpen`: any record whose transaction may still roll back. An unreadable
-/// record counts as open, so callers that must not act inside the window stay conservative.
-pub fn transaction_open(home: &Path) -> bool {
-    let entries = match fs::read_dir(home.join("desktop-updates")) {
-        Ok(entries) => entries,
-        Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
-    };
-    for entry in entries {
-        let Some(name) = entry.ok().and_then(|e| e.file_name().into_string().ok()) else {
-            return true;
-        };
-        let Some(id) = name.strip_suffix(".json") else {
-            continue;
-        };
-        if !identifier(id) {
-            continue;
-        }
-        match read(home, id) {
-            Ok(record) if record.phase.open_transaction() => return true,
-            Ok(_) => {}
-            Err(_) => return true,
-        }
-    }
-    false
-}
-
 #[cfg(test)]
 #[path = "tests/record.rs"]
 pub(crate) mod tests;

@@ -149,6 +149,31 @@ pub struct Runtime {
     next_token: AtomicU64,
     jobs: Arc<(Mutex<usize>, Condvar)>,
     log: Box<dyn Fn(&str) + Send + Sync>,
+    /// Test seam: the next job thread fails to spawn.
+    #[cfg(test)]
+    pub(crate) spawn_fails: AtomicBool,
+}
+
+/// Clears an installation's `active` entry when its operation ends, however it ends: a job
+/// that panics must not leave the installation looking busy until the service restarts. It
+/// never releases anything (fail closed); reconciliation decides what happens next.
+struct ActiveGuard<'a> {
+    runtime: &'a Runtime,
+    id: &'a str,
+    token: u64,
+}
+
+impl Drop for ActiveGuard<'_> {
+    fn drop(&mut self) {
+        let mut inner = lock(&self.runtime.inner);
+        if inner
+            .active
+            .get(self.id)
+            .is_some_and(|a| a.token == self.token)
+        {
+            inner.active.remove(self.id);
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -168,6 +193,8 @@ impl Runtime {
             next_token: AtomicU64::new(1),
             jobs: Arc::new((Mutex::new(0), Condvar::new())),
             log: Box::new(|line| eprintln!("{line}")),
+            #[cfg(test)]
+            spawn_fails: AtomicBool::new(false),
         })
     }
 
@@ -363,40 +390,57 @@ impl Runtime {
         job: impl FnOnce(&Arc<Self>) -> Result<(), Fault> + Send + 'static,
     ) {
         let this = self.clone();
+        let id_copy = id.to_owned();
         let id = id.to_owned();
         {
             let (count, _) = &*self.jobs;
             *lock(count) += 1;
         }
         let jobs = self.jobs.clone();
-        let spawned = std::thread::Builder::new()
-            .name("pacer-desktop-update".into())
-            .spawn(move || {
-                // A panic in a job must not leave the counter raised or the installation usable.
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&this)));
-                match result {
-                    Ok(Ok(())) => {}
-                    Ok(Err(Fault::Core(error))) => {
-                        (this.log)(&format!(
-                            "pacer: desktop update job failed: {}",
-                            error.message
-                        ));
-                        this.failed(&id);
+        #[cfg(test)]
+        let refused = self.spawn_fails.swap(false, Ordering::SeqCst);
+        #[cfg(not(test))]
+        let refused = false;
+        let spawned = if refused {
+            Err(std::io::Error::other("spawn refused by the test seam"))
+        } else {
+            std::thread::Builder::new()
+                .name("pacer-desktop-update".into())
+                .spawn(move || {
+                    // A panic in a job must not leave the counter raised or the installation usable.
+                    let result =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&this)));
+                    match result {
+                        Ok(Ok(())) => {}
+                        Ok(Err(Fault::Core(error))) => {
+                            (this.log)(&format!(
+                                "pacer: desktop update job failed: {}",
+                                error.message
+                            ));
+                            this.failed(&id);
+                        }
+                        Ok(Err(Fault::Adapter(failure))) => {
+                            (this.log)(&format!(
+                                "pacer: desktop update job failed: {}",
+                                failure.reason.message()
+                            ));
+                            this.failed(&id);
+                        }
+                        Err(_) => this.failed(&id),
                     }
-                    Ok(Err(Fault::Adapter(failure))) => {
-                        (this.log)(&format!(
-                            "pacer: desktop update job failed: {}",
-                            failure.reason.message()
-                        ));
-                        this.failed(&id);
-                    }
-                    Err(_) => this.failed(&id),
-                }
-                let (count, done) = &*jobs;
-                *lock(count) -= 1;
-                done.notify_all();
-            });
-        if spawned.is_err() {
+                    let (count, done) = &*jobs;
+                    *lock(count) -= 1;
+                    done.notify_all();
+                })
+                .map(|_| ())
+        };
+        if let Err(error) = spawned {
+            // The job never ran: nothing owns the operation it was handed. Drop its `active`
+            // entry so reconciliation sees the record as interrupted, and fail closed: no
+            // release; the next tick reconciles (an open transaction goes to recovery).
+            (self.log)(&format!("pacer: desktop update job not started: {error}"));
+            lock(&self.inner).active.remove(&id_copy);
+            self.failed(&id_copy);
             let (count, done) = &*self.jobs;
             *lock(count) -= 1;
             done.notify_all();
@@ -573,6 +617,11 @@ impl Runtime {
         operation: &Active,
         request: &AdapterRequest,
     ) -> Result<(), Fault> {
+        let guard = ActiveGuard {
+            runtime: self,
+            id,
+            token: operation.token,
+        };
         let outcome = self.network_run(id, operation, request);
         if let Err(fault) = outcome
             && self.is_active(id, operation.token)
@@ -580,16 +629,7 @@ impl Runtime {
         {
             self.network_failed(id, operation, request, &fault)?;
         }
-        {
-            let mut inner = lock(&self.inner);
-            if inner
-                .active
-                .get(id)
-                .is_some_and(|a| a.token == operation.token)
-            {
-                inner.active.remove(id);
-            }
-        }
+        drop(guard);
         if !self.stopped() && matches!(request, AdapterRequest::Check { .. }) {
             let value = self.record(id)?;
             if value.phase == Phase::Idle
@@ -958,6 +998,11 @@ impl Runtime {
             inner.active.insert(id.to_owned(), operation.clone());
             operation
         };
+        let _guard = ActiveGuard {
+            runtime: self,
+            id,
+            token: operation.token,
+        };
         let result = self.install_run(
             id,
             session,
@@ -966,19 +1011,10 @@ impl Runtime {
             &transaction_id,
             &operation,
         );
-        let outcome = match result {
+        match result {
             Ok(()) => Ok(()),
             Err(fault) => self.install_failed(id, recovery, &transaction_id, fault),
-        };
-        let mut inner = lock(&self.inner);
-        if inner
-            .active
-            .get(id)
-            .is_some_and(|a| a.token == operation.token)
-        {
-            inner.active.remove(id);
         }
-        outcome
     }
 
     fn install_run(
