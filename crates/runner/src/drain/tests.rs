@@ -1017,3 +1017,52 @@ fn r46_an_unverified_stop_with_a_live_process_keeps_its_lease_across_supervise_t
     runner.supervise(&ctx);
     assert_eq!(pacer_admission::lease_count(&home).unwrap(), 0);
 }
+
+/// Round 2 (B1): a requeue whose commit fails after the run directory was archived leaves the
+/// archived run closed, so a desktop update is not refused until the next boot. The task is
+/// absent from the store, so the requeue write fails as a busy or broken store would.
+#[test]
+fn an_archived_run_is_closed_even_when_the_requeue_commit_fails() {
+    let f = Fixture::new();
+    let home = f.dir.path().to_path_buf();
+    let ctx = f.ctx(2_000.0);
+    let dir = home.join("runs").join(A).join("1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let wrapper = gone.id();
+    gone.wait().unwrap();
+    std::fs::write(dir.join("pid"), wrapper.to_string()).unwrap();
+    // No `started`, no `child`, and the one relaunch already used: recovery plans a requeue.
+    let task = json!({"id": A, "state": "running",
+        "run": {"attempt": 1, "dir": dir.display().to_string(), "state": "spawned"},
+        "relaunch": {"attempt": 1, "at": 1.0}});
+    assert!(
+        !pacer_admission::reserve(&home, "tx-b1", &[])
+            .unwrap()
+            .reserved,
+        "the unfinished run blocks before recovery"
+    );
+    let runner = crate::attempt::AttemptRunner::new(
+        home.clone(),
+        crate::attempt::AttemptConfig {
+            exe: "/nonexistent/pacer".into(),
+            version: "0.0.0-test".into(),
+        },
+        f.host.clone(),
+        pacer_exec::login_env::LoginEnv::new(),
+    );
+    let report = runner.recover_one(&ctx, &task);
+    assert_eq!(report.kept, vec![A.to_owned()], "{report:?}");
+    assert!(!dir.exists(), "the run directory was archived");
+    let archived = home
+        .join("runs")
+        .join(A)
+        .join(format!("1.recovered-{}", ctx.now as i64));
+    assert_eq!(
+        std::fs::read_to_string(archived.join("exit")).unwrap(),
+        "137"
+    );
+    let granted = pacer_admission::reserve(&home, "tx-b1", &[]).unwrap();
+    assert!(granted.reserved, "{granted:?}");
+    pacer_admission::release(&home, "tx-b1").unwrap();
+}

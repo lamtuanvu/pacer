@@ -69,6 +69,15 @@ impl AttemptRunner {
         self.pass(ctx, false)
     }
 
+    /// Recovery of one task record, whether or not the store holds it (a test seam for a
+    /// failed commit).
+    #[cfg(test)]
+    pub(crate) fn recover_one(&self, ctx: &Ctx, task: &Value) -> Report {
+        let mut report = Report::default();
+        recover::task(self, ctx, task, &mut report);
+        report
+    }
+
     /// True once [`AttemptRunner::recover`] has run in this process.
     pub fn recovered(&self) -> bool {
         self.recovered_flag().load(Ordering::SeqCst)

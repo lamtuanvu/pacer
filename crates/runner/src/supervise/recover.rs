@@ -185,6 +185,18 @@ fn archive_dir(dir: &Path, now: f64) -> PathBuf {
     dir.to_path_buf()
 }
 
+/// Archives the attempt's directory and closes its receipt there at once, before the outcome
+/// is committed. Planning never reads an archived directory, so the after-commit rule of
+/// `close_receipt` does not apply; closing it now means a failed commit or a crash after the
+/// rename never leaves an archived run that blocks desktop updates until the next boot. The
+/// wrapper and the agent's group are confirmed gone before every call.
+fn archive_closed(dir: &Path, now: f64) {
+    let archived = archive_dir(dir, now);
+    if archived != dir {
+        track::close_receipt(&archived);
+    }
+}
+
 fn requeue(home: &Path, id: &str, now: f64) -> Result<(), String> {
     store::try_update(home, id, now, |t| {
         if t["state"] != "running" {
@@ -248,38 +260,22 @@ pub(super) fn task(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut
                 report.kept.push(id);
                 return;
             }
-            let archived = archive_dir(&dir, ctx.now);
-            // The receipt is closed only once the outcome is committed (see `close_receipt`).
-            let committed = match plan {
+            archive_closed(&dir, ctx.now);
+            match plan {
                 Plan::StoppedBeforeRun => {
                     match settle::settle_stopped_without_run(&inner.home, &id, None) {
-                        Ok(()) => {
-                            report.stopped.push(id);
-                            true
-                        }
-                        Err(_) => {
-                            report.kept.push(id);
-                            false
-                        }
+                        Ok(()) => report.stopped.push(id),
+                        Err(_) => report.kept.push(id),
                     }
                 }
                 Plan::Requeue => match requeue(&inner.home, &id, ctx.now) {
-                    Ok(()) => {
-                        report.requeued.push(id);
-                        true
-                    }
-                    Err(_) => {
-                        report.kept.push(id);
-                        false
-                    }
+                    Ok(()) => report.requeued.push(id),
+                    Err(_) => report.kept.push(id),
                 },
                 _ => {
                     drop(_guard);
-                    relaunch(runner, ctx, task, report)
+                    relaunch(runner, ctx, task, report);
                 }
-            };
-            if committed && archived != dir {
-                track::close_receipt(&archived);
             }
         }
     }
@@ -287,8 +283,7 @@ pub(super) fn task(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut
 
 /// R45 "No `started` and no wrapper": the same attempt number is prepared again, once. The exec
 /// gate guarantees that no agent ran, so nothing is repeated.
-/// Returns whether the relaunch record was committed.
-fn relaunch(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut Report) -> bool {
+fn relaunch(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut Report) {
     let inner = runner.inner();
     let id = task["id"].as_str().unwrap_or("").to_owned();
     let attempt = task["run"]["attempt"].clone();
@@ -315,7 +310,7 @@ fn relaunch(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut Report
     });
     let Ok(current) = written else {
         report.kept.push(id);
-        return false;
+        return;
     };
     match runner.launch_reserved(ctx, &current) {
         Ok(()) => report.relaunched.push(id),
@@ -325,7 +320,6 @@ fn relaunch(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut Report
             report.requeued.push(id);
         }
     }
-    true
 }
 
 /// A live wrapper: connect, take the lease, and let a tracker fold the journal again.
@@ -376,17 +370,16 @@ fn attach(
             let Some(_g) = inner.claim_active(&id) else {
                 return;
             };
-            // The receipt is closed only once the outcome is committed (see `close_receipt`).
+            // Not archived: the receipt is closed only once the outcome is committed (see
+            // `close_receipt`).
             if !task["stopPending"].is_null() {
                 if settle::settle_stopped_without_run(&inner.home, &id, None).is_ok() {
                     track::close_receipt(dir);
                 }
                 report.stopped.push(id);
             } else {
-                let archived = archive_dir(dir, ctx.now);
-                if requeue(&inner.home, &id, ctx.now).is_ok() && archived != dir {
-                    track::close_receipt(&archived);
-                }
+                archive_closed(dir, ctx.now);
+                let _ = requeue(&inner.home, &id, ctx.now);
                 report.requeued.push(id);
             }
         } else {

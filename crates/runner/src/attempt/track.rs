@@ -148,7 +148,9 @@ pub(crate) fn run(
 /// plans the attempt as lost (not finished). Atomic: the code is written to a private temporary
 /// file and hard-linked to `exit`, which fails if a receipt exists, so a real receipt is never
 /// replaced and an `exit` is never seen empty. Never called for an unverified stop (R46): that
-/// run stays unfinished and keeps blocking.
+/// run stays unfinished and keeps blocking. One exception to the ordering: an archived
+/// directory (`<attempt>.recovered-<t>`, recovery's relaunch and requeue paths) is closed
+/// right after the rename, before the commit, because planning never reads it.
 pub(crate) fn close_receipt(dir: &Path) {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
     if !dir.is_dir() || dir.join("exit").exists() {

@@ -60,7 +60,15 @@ fn same_birth(recorded: Option<i64>, live: &[u16]) -> bool {
     else {
         return true;
     };
-    (seconds - recorded).abs() <= BIRTH_SLOP_S
+    let off = (seconds - recorded).abs();
+    if off <= BIRTH_SLOP_S {
+        return true;
+    }
+    // The record's birth is `ps` local time read back with the current zone: across a
+    // daylight-saving change it is off by whole hours. That cannot tell a reused pid from the
+    // agent, so the process is kept.
+    let hours = (off + BIRTH_SLOP_S) / 3_600;
+    hours > 0 && (off - hours * 3_600).abs() <= BIRTH_SLOP_S
 }
 
 /// A run directory's `child` or `pid` file names a process alive on `boot_id`, and, when the
@@ -231,6 +239,22 @@ mod tests {
             &l,
             Some(&boot),
             &agent_born("1700000600:0")
+        ));
+        // Off by whole hours (±2 s), as across a daylight-saving change: cannot tell, kept.
+        assert!(!lease_dead_with(
+            &l,
+            Some(&boot),
+            &agent_born("1700003601:0")
+        ));
+        assert!(!lease_dead_with(
+            &l,
+            Some(&boot),
+            &agent_born("1699996400:0")
+        ));
+        assert!(lease_dead_with(
+            &l,
+            Some(&boot),
+            &agent_born("1700003700:0")
         ));
         // A birth the probe cannot compare (Linux clock ticks) keeps the lease.
         assert!(!lease_dead_with(&l, Some(&boot), &agent_born("123456")));

@@ -336,14 +336,11 @@ fn group_running(pgid: u32) -> Vec<String> {
         .collect()
 }
 
-/// Waits briefly for the group's running members to be gone (as supervise.rs's
-/// `assert_group_gone`), ignoring zombies, and says what was left when they are not.
-fn assert_group_gone(sb: &Sandbox, pgid: u32, what: &str) {
-    assert!(
-        sb.wait_until(Duration::from_secs(15), || group_running(pgid).is_empty()),
-        "{what}: {:?}",
-        group_running(pgid)
-    );
+/// Checks once, right after the settle, that no member of the group still runs. A zombie has
+/// ended (R44's `wrapper_alive` counts it as gone), so it is ignored rather than waited for.
+fn assert_group_gone(pgid: u32, what: &str) {
+    let running = group_running(pgid);
+    assert!(running.is_empty(), "{what}: {running:?}");
 }
 
 fn lost_contact(fault: &str) {
@@ -379,12 +376,12 @@ fn lost_contact(fault: &str) {
         .trim()
         .parse()
         .unwrap();
-    assert_group_gone(&sb, pid, "the first wrapper outlived its attempt");
+    assert_group_gone(pid, "the first wrapper outlived its attempt");
     // `child` is JSON: `{pid,pgid,birth,at}`.
     let child: Value = serde_json::from_str(&fs::read_to_string(dir.join("child")).unwrap())
         .expect("the agent's group was recorded");
     let group = child["pgid"].as_u64().unwrap() as u32;
-    assert_group_gone(&sb, group, "the first agent outlived its attempt");
+    assert_group_gone(group, "the first agent outlived its attempt");
     let started = fs::read_to_string(&starts).map_or(0, |t| t.lines().count());
     assert_eq!(started, 1, "a second claude agent started: {t}");
     drop(service);
