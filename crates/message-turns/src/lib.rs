@@ -253,6 +253,22 @@ pub fn deliver(
     message: Option<&Value>,
     source: Source,
 ) -> Result<Value, CoreError> {
+    deliver_with(ctx, to, message, source, &mut |_| {})
+}
+
+/// How many times a turn is re-checked when the task changes between the check and the queue
+/// (a settle's bookkeeping, a slot release); TypeScript holds the task lock across both.
+const QUEUE_TRIES: usize = 3;
+
+/// [`deliver`], with `between` run after each check and before its queue (tests change the
+/// task there).
+fn deliver_with(
+    ctx: &Ctx,
+    to: &str,
+    message: Option<&Value>,
+    source: Source,
+    between: &mut dyn FnMut(&mut TaskStore),
+) -> Result<Value, CoreError> {
     let Some(id) = messages::task_of(to) else {
         return Ok(delivery("pull"));
     };
@@ -269,26 +285,38 @@ pub fn deliver(
             None => Ok(delivery("closed")),
         };
     }
-    let blocked = turn_blocked(ctx, &mut store, t.as_ref(), source).map_err(store_error)?;
-    match (blocked, t) {
-        (Some("live"), Some(t)) => live(ctx, &mut store, &t, message),
-        (Some(kind), _) => Ok(delivery(kind)),
-        (None, Some(t)) => start_turn(ctx, &mut store, &t, source),
-        (None, None) => Ok(delivery("closed")),
+    let mut t = t;
+    for _ in 0..QUEUE_TRIES {
+        let blocked = turn_blocked(ctx, &mut store, t.as_ref(), source).map_err(store_error)?;
+        let task = match (blocked, t) {
+            (Some("live"), Some(t)) => return live(ctx, &mut store, &t, message),
+            (Some(kind), _) => return Ok(delivery(kind)),
+            (None, None) => return Ok(delivery("closed")),
+            (None, Some(t)) => t,
+        };
+        between(&mut store);
+        if let Some(done) = start_turn(ctx, &mut store, &task, source)? {
+            return Ok(done);
+        }
+        // The task changed between the check and the queue: look again.
+        t = store.read(id).map_err(store_error)?;
     }
+    // Still changing: the messages stay pending for the turn that is coming or the next send.
+    Ok(delivery("queued"))
 }
 
 /// `startTurnIfIdle` after its checks: the turn is queued on the task's own executor; the drain
 /// admits it through routing and project policy like any queued task.
+/// `None` when the task changed since it was read (the caller looks again).
 fn start_turn(
     ctx: &Ctx,
     store: &mut TaskStore,
     t: &Value,
     source: Source,
-) -> Result<Value, CoreError> {
+) -> Result<Option<Value>, CoreError> {
     let id = text(t, "id").unwrap_or_default();
     let Some(executor) = session_agent(t) else {
-        return Ok(delivery("no_session"));
+        return Ok(Some(delivery("no_session")));
     };
     let rev = t["rev"].as_i64().unwrap_or(0);
     match queue_message_turn(store, id, rev, &executor, source.replay, ctx.now) {
@@ -296,12 +324,10 @@ fn start_turn(
             if let Ok(Some(task)) = store.read(id) {
                 bridge::publish_task(ctx, &task);
             }
-            Ok(delivery("turn_started"))
+            Ok(Some(delivery("turn_started")))
         }
-        // Someone changed the task meanwhile (a turn that started, a stop): the messages stay
-        // pending for the turn that is coming or the next send.
-        Err(ResumeError::Conflict { .. }) => Ok(delivery("queued")),
-        Err(ResumeError::UnknownTask(_)) => Ok(delivery("closed")),
+        Err(ResumeError::Conflict { .. }) => Ok(None),
+        Err(ResumeError::UnknownTask(_)) => Ok(Some(delivery("closed"))),
         Err(ResumeError::Store(e)) => Err(store_error(e)),
     }
 }

@@ -232,6 +232,107 @@ pub(crate) fn confirm(
     Ok(json!({"sent": claimed.len(), "turn": steer.turn}))
 }
 
+/// A steered turn sent and not yet acknowledged. `pending` is the requester, until it is
+/// answered: a steer that outlives [`ACK_WAIT`] is reported as refused but still watched, so an
+/// acknowledgement that comes late claims its messages instead of sending them twice.
+pub(crate) struct InFlight {
+    pending: Option<Pending>,
+    steer: Steer,
+    before: DriverState,
+    sent: Instant,
+}
+
+/// The tracker's steering bookkeeping, kept apart from its loop so each rule is tested.
+#[derive(Default)]
+pub(crate) struct Book {
+    /// Acknowledged steered turns whose ends are still to come.
+    steers: usize,
+    /// When a turn end was taken by a steered turn and no close followed.
+    held_since: Option<Instant>,
+    in_flight: Option<InFlight>,
+}
+
+impl Book {
+    /// One steered turn at a time: a new request waits until the last is settled.
+    pub(crate) fn busy(&self) -> bool {
+        self.in_flight.is_some()
+    }
+
+    pub(crate) fn sent(
+        &mut self,
+        pending: Pending,
+        steer: Steer,
+        before: DriverState,
+        now: Instant,
+    ) {
+        self.in_flight = Some(InFlight {
+            pending: Some(pending),
+            steer,
+            before,
+            sent: now,
+        });
+    }
+
+    /// A `TurnEnded`: `true` when it ends the attempt's input, `false` when an acknowledged
+    /// steered turn is still to come.
+    pub(crate) fn turn_ended(&mut self, now: Instant) -> bool {
+        if self.steers > 0 {
+            self.steers -= 1;
+            self.held_since = Some(now);
+            return false;
+        }
+        self.held_since = None;
+        true
+    }
+
+    /// A turn end was held for a steered turn whose own end has not come in [`QUIET_CLOSE`] of
+    /// silence: input closes so the attempt does not wait for its timeout.
+    pub(crate) fn quiet_close(&self, now: Instant, last_output: Instant) -> bool {
+        self.held_since
+            .is_some_and(|h| now.saturating_duration_since(h) >= QUIET_CLOSE)
+            && now.saturating_duration_since(last_output) >= QUIET_CLOSE
+    }
+
+    /// Input closed or the attempt is stopping: a steer still awaiting its acknowledgement is
+    /// refused (its messages stay pending for the run's end), returned for the caller to answer.
+    /// A late steer already answered is dropped: if the agent did take it, the run's end
+    /// delivers its messages once more (at least once, never lost).
+    pub(crate) fn closed(&mut self) -> Option<Pending> {
+        self.steers = 0;
+        self.held_since = None;
+        self.in_flight.take().and_then(|f| f.pending)
+    }
+
+    /// Reads the acknowledgement of the steer in flight. `Some` when it is settled: the
+    /// requester (if still waiting), the steer, and whether the agent took it. Past
+    /// [`ACK_WAIT`] the requester is told it was refused, and the steer is kept in case the
+    /// acknowledgement comes late.
+    pub(crate) fn poll_ack(
+        &mut self,
+        now: Instant,
+        ack: impl FnOnce(&DriverState) -> Option<Result<(), String>>,
+    ) -> Option<(Option<Pending>, Steer, Result<(), String>)> {
+        let flight = self.in_flight.as_mut()?;
+        match ack(&flight.before) {
+            Some(result) => {
+                let flight = self.in_flight.take()?;
+                if result.is_ok() {
+                    self.steers += 1;
+                }
+                Some((flight.pending, flight.steer, result))
+            }
+            None => {
+                if now.saturating_duration_since(flight.sent) >= ACK_WAIT
+                    && let Some(pending) = flight.pending.take()
+                {
+                    pending.report(Err("the agent did not acknowledge the turn".to_owned()));
+                }
+                None
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -315,5 +416,81 @@ mod tests {
         assert_eq!(report["sent"], 1);
         assert!(messages::pending_for(&mut store, &to).unwrap().is_empty());
         assert!(prepare(dir.path(), id, 1).unwrap().is_none());
+    }
+
+    fn steer() -> Steer {
+        Steer {
+            ids: vec!["m1".into()],
+            turn: "t#1.1s".into(),
+            prompt: "p".into(),
+        }
+    }
+
+    fn requested(dir: &Path) -> (String, Pending) {
+        let key = post(dir, 1.0).unwrap();
+        (key, take_pending(dir).pop().unwrap())
+    }
+
+    #[test]
+    fn a_single_steered_turn_whose_end_never_comes_closes_after_quiet() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = Book::default();
+        let t0 = Instant::now();
+        let (_, pending) = requested(dir.path());
+        book.sent(pending, steer(), DriverState::default(), t0);
+        let (_, _, ack) = book.poll_ack(t0, |_| Some(Ok(()))).unwrap();
+        assert!(ack.is_ok());
+        // The attempt's own turn ends: held for the steered one.
+        assert!(!book.turn_ended(t0));
+        assert!(!book.quiet_close(t0 + QUIET_CLOSE / 2, t0));
+        assert!(book.quiet_close(t0 + QUIET_CLOSE, t0));
+        // Output since keeps it open.
+        assert!(!book.quiet_close(t0 + QUIET_CLOSE, t0 + QUIET_CLOSE / 2));
+        // The steered turn's end closes as usual.
+        assert!(book.turn_ended(t0 + QUIET_CLOSE / 2));
+        assert!(!book.quiet_close(t0 + QUIET_CLOSE * 2, t0));
+    }
+
+    #[test]
+    fn closing_input_refuses_a_steer_awaiting_its_acknowledgement() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = Book::default();
+        let (key, pending) = requested(dir.path());
+        book.sent(pending, steer(), DriverState::default(), Instant::now());
+        assert!(book.turn_ended(Instant::now()), "no steer was acknowledged");
+        let refused = book.closed().unwrap();
+        refused.report(Err("attempt is ending".into()));
+        assert!(!book.busy());
+        let got = wait_result(dir.path(), &key, Duration::from_millis(200)).unwrap();
+        assert_eq!(got.unwrap_err(), "attempt is ending");
+        // Nothing is left to acknowledge.
+        assert!(book.poll_ack(Instant::now(), |_| Some(Ok(()))).is_none());
+    }
+
+    #[test]
+    fn a_late_acknowledgement_claims_instead_of_sending_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = Book::default();
+        let t0 = Instant::now();
+        let (key, pending) = requested(dir.path());
+        book.sent(pending, steer(), DriverState::default(), t0);
+        assert!(book.poll_ack(t0 + ACK_WAIT / 2, |_| None).is_none());
+        // Past the wait the requester hears "refused" ...
+        assert!(book.poll_ack(t0 + ACK_WAIT, |_| None).is_none());
+        let got = wait_result(dir.path(), &key, Duration::from_millis(200)).unwrap();
+        assert!(got.is_err());
+        // ... and the steer is still watched: a late acknowledgement settles it, to be claimed
+        // by the caller, with nobody left to answer.
+        assert!(book.busy());
+        let (requester, late, ack) = book.poll_ack(t0 + ACK_WAIT * 2, |_| Some(Ok(()))).unwrap();
+        assert!(requester.is_none() && ack.is_ok());
+        assert_eq!(late.turn, "t#1.1s");
+        assert!(!book.turn_ended(t0), "the late steer's turn end is awaited");
+        // A late steer still unacknowledged when input closes is dropped: at least once.
+        let (_, pending) = requested(dir.path());
+        book.sent(pending, steer(), DriverState::default(), t0);
+        let _ = book.poll_ack(t0 + ACK_WAIT, |_| None);
+        assert!(book.closed().is_none());
+        assert!(!book.busy());
     }
 }

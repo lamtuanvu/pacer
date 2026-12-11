@@ -181,7 +181,8 @@ fn grant_task(ctx: &Ctx, token: &str) -> Option<String> {
     let hash = format!("{:x}", Sha256::digest(token.as_bytes()));
     let mut store = TaskStore::open(&ctx.pacer_home).ok()?;
     let db = store.connection().ok()?;
-    // A row without a kind (older tables have no column) is a work grant, as in TypeScript.
+    // A row without a kind (NULL, or an older table without the column) is a work grant; any
+    // other kind, the empty one included, is not (`row.kind!==undefined && row.kind!=="work"`).
     let (task, attempt, expires, revoked, kind): (String, i64, f64, i64, Option<String>) = db
         .query_row(
             "SELECT task_id,attempt,expires,revoked,kind FROM work_grants WHERE hash=?",
@@ -196,7 +197,7 @@ fn grant_task(ctx: &Ctx, token: &str) -> Option<String> {
             )
         })
         .ok()?;
-    let work = kind.as_deref().is_none_or(|k| k.is_empty() || k == "work");
+    let work = kind.as_deref().is_none_or(|k| k == "work");
     if !work || revoked != 0 || expires <= ctx.now {
         return None;
     }

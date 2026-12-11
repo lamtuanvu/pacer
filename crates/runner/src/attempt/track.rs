@@ -335,16 +335,8 @@ fn fold(
         .checked_sub(Duration::from_secs(2))
         .unwrap_or_else(Instant::now);
     let mut live = false;
-    // S5.6: steered turns acknowledged and not yet ended; the one awaiting its acknowledgement;
-    // when the attempt's own turn ended while steered turns were still to come.
-    let mut steers = 0usize;
-    let mut steering: Option<(
-        crate::steer::Pending,
-        crate::steer::Steer,
-        DriverState,
-        Instant,
-    )> = None;
-    let mut held_since: Option<Instant> = None;
+    // S5.6: steered turns, the one awaiting its acknowledgement, and held turn ends.
+    let mut book = crate::steer::Book::default();
     loop {
         let frame = match client.next(POLL) {
             Ok(f) => f,
@@ -404,14 +396,8 @@ fn fold(
                     );
                     // A turn steered in while this one ran is still to come: its end, not this
                     // one, closes the agent's input (S5.6).
-                    let steered_turn_left =
-                        matches!(event, AgentEvent::TurnEnded { .. }) && steers > 0;
-                    if steered_turn_left {
-                        steers -= 1;
-                        held_since = Some(Instant::now());
-                    }
                     if matches!(event, AgentEvent::TurnEnded { .. })
-                        && !steered_turn_left
+                        && book.turn_ended(Instant::now())
                         && seen.open.is_empty()
                         && done_at.is_none()
                     {
@@ -453,7 +439,7 @@ fn fold(
             for pending in crate::steer::take_pending(&r.dir) {
                 let prepared = if !crate::steer::enabled(&r.driver) {
                     Err("steering is not enabled for this harness".to_owned())
-                } else if steering.is_some() {
+                } else if book.busy() {
                     Err("a steered turn awaits its acknowledgement".to_owned())
                 } else if done_at.is_some() || stop_sent {
                     Err("attempt is ending".to_owned())
@@ -471,9 +457,7 @@ fn fold(
                             text: steer.prompt.clone(),
                         };
                         match driver.send_turn(client, &session, &input) {
-                            Ok(_) => {
-                                steering = Some((pending, steer, state.clone(), Instant::now()));
-                            }
+                            Ok(_) => book.sent(pending, steer, state.clone(), Instant::now()),
                             Err(error) => pending.report(Err(error.to_string())),
                         }
                     }
@@ -482,37 +466,39 @@ fn fold(
                 }
             }
         }
-        if let Some((_, _, before, at)) = &steering {
-            let ack = crate::steer::acknowledged(&r.driver, before, &state).or_else(|| {
-                (at.elapsed() >= crate::steer::ACK_WAIT)
-                    .then(|| Err("the agent did not acknowledge the turn".to_owned()))
+        // Input closed or the attempt is stopping: a steer awaiting its acknowledgement is
+        // refused and its messages wait for the run's end.
+        if (done_at.is_some() || stop_sent)
+            && let Some(pending) = book.closed()
+        {
+            pending.report(Err("attempt is ending".to_owned()));
+        }
+        if let Some((pending, steer, ack)) = book.poll_ack(Instant::now(), |before| {
+            crate::steer::acknowledged(&r.driver, before, &state)
+        }) {
+            let outcome = ack.and_then(|()| {
+                crate::steer::confirm(
+                    &inner.home,
+                    &r.id,
+                    &steer,
+                    pacer_foundation::ctx::unix_now(),
+                )
             });
-            if let (Some(ack), Some((pending, steer, _, _))) = (ack, steering.take()) {
-                let outcome = ack.and_then(|()| {
-                    crate::steer::confirm(
-                        &inner.home,
-                        &r.id,
-                        &steer,
-                        pacer_foundation::ctx::unix_now(),
-                    )
-                });
-                if outcome.is_ok() {
-                    steers += 1;
-                }
+            if let Some(pending) = pending {
                 pending.report(outcome);
             }
         }
         // A steered turn whose end never comes: after a quiet period the input closes, so the
         // attempt ends rather than waiting for its timeout.
-        if steers > 0
-            && done_at.is_none()
+        if done_at.is_none()
             && seen.open.is_empty()
-            && held_since.is_some_and(|h| h.elapsed() >= crate::steer::QUIET_CLOSE)
-            && last_output.elapsed() >= crate::steer::QUIET_CLOSE
+            && book.quiet_close(Instant::now(), last_output)
         {
-            steers = 0;
             let _ = client.close();
             done_at = Some(Instant::now());
+            if let Some(pending) = book.closed() {
+                pending.report(Err("attempt is ending".to_owned()));
+            }
         }
         // FIX13 and FIX14: the phase is written when it changes, at most once a second. A task
         // waiting on a question is not stalled, whatever its silence.

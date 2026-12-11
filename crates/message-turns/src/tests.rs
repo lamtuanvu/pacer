@@ -308,3 +308,71 @@ fn a_running_managed_work_child_pulls_and_is_never_steered() {
         "pull"
     );
 }
+
+/// A write that changes the task's revision (an unchanged record keeps its revision).
+fn bump(store: &mut TaskStore) -> i64 {
+    let before = store.read(ID).unwrap().unwrap()["rev"].as_i64().unwrap();
+    let after = store
+        .update_current(ID, 10.5, |t| {
+            t["bookkeeping"] = json!(before);
+            Ok(())
+        })
+        .unwrap()["rev"]
+        .as_i64()
+        .unwrap();
+    assert!(after > before);
+    after
+}
+
+#[test]
+fn a_task_that_changes_between_the_check_and_the_queue_is_checked_again() {
+    let (_d, ctx) = home(done(json!({})));
+    send(&ctx, "human", "one more thing", None);
+    let mut first = true;
+    let reply = deliver_with(
+        &ctx,
+        &format!("task:{ID}"),
+        None,
+        Source::default(),
+        &mut |store| {
+            if std::mem::take(&mut first) {
+                bump(store);
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(reply["delivery"], "turn_started", "{reply}");
+    assert_eq!(read(&ctx)["state"], "queued");
+    assert_eq!(
+        messages::turns_for_task(&mut open(&ctx).unwrap(), ID).unwrap(),
+        1
+    );
+}
+
+#[test]
+fn a_task_that_keeps_changing_leaves_its_messages_pending_without_a_stray_turn() {
+    let (_d, ctx) = home(done(json!({})));
+    send(&ctx, "human", "one more thing", None);
+    let mut tries = 0;
+    let reply = deliver_with(
+        &ctx,
+        &format!("task:{ID}"),
+        None,
+        Source::default(),
+        &mut |store| {
+            tries += 1;
+            bump(store);
+        },
+    )
+    .unwrap();
+    assert_eq!(reply["delivery"], "queued", "{reply}");
+    assert_eq!(tries, QUEUE_TRIES);
+    let mut store = open(&ctx).unwrap();
+    assert_eq!(messages::turns_for_task(&mut store, ID).unwrap(), 0);
+    assert_eq!(
+        messages::pending_for(&mut store, &format!("task:{ID}"))
+            .unwrap()
+            .len(),
+        1
+    );
+}

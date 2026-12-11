@@ -337,7 +337,7 @@ fn a_work_grant_names_its_running_task_only_while_it_is_live() {
 }
 
 #[test]
-fn a_grant_row_without_a_kind_is_a_work_grant() {
+fn a_grant_row_without_a_kind_is_a_work_grant_and_an_empty_kind_is_not() {
     use sha2::{Digest, Sha256};
     let dir = tempfile::tempdir().unwrap();
     let home = Ctx::with(dir.path().into(), dir.path().into(), HashMap::new(), 10.0);
@@ -350,10 +350,11 @@ fn a_grant_row_without_a_kind_is_a_work_grant() {
             1.0,
         )
         .unwrap();
-    let (old, null, other) = (
+    let (old, null, other, empty) = (
         format!("pwg_{}", "ab".repeat(32)),
         format!("pwg_{}", "cd".repeat(32)),
         format!("pwg_{}", "ef".repeat(32)),
+        format!("pwg_{}", "01".repeat(32)),
     );
     let hash = |t: &str| format!("{:x}", Sha256::digest(t.as_bytes()));
     let db = store.connection().unwrap();
@@ -371,7 +372,11 @@ fn a_grant_row_without_a_kind_is_a_work_grant() {
     assert_eq!(grant_task(&home, &old).as_deref(), Some(task));
     db.execute_batch("ALTER TABLE work_grants ADD COLUMN kind TEXT")
         .unwrap();
-    for (token, kind) in [(&null, None), (&other, Some("conversation"))] {
+    for (token, kind) in [
+        (&null, None),
+        (&other, Some("conversation")),
+        (&empty, Some("")),
+    ] {
         db.execute(
             "INSERT INTO work_grants(hash,task_id,attempt,expires,kind) VALUES(?,?,1,20.0,?)",
             rusqlite::params![hash(token), task, kind],
@@ -381,4 +386,5 @@ fn a_grant_row_without_a_kind_is_a_work_grant() {
     drop(store);
     assert_eq!(grant_task(&home, &null).as_deref(), Some(task));
     assert_eq!(grant_task(&home, &other), None);
+    assert_eq!(grant_task(&home, &empty), None);
 }
