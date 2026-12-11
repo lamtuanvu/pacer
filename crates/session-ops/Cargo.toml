@@ -29,6 +29,8 @@ pacer-admission = { path = "../admission" }
 pacer-session-host = { path = "../session-host" }
 pacer-sessions = { path = "../sessions" }
 pacer-store = { path = "../store" }
+pacer-status = { path = "../status" }
+pacer-engine = { path = "../engine" }
 pacer-exec = { path = "../exec" }
 
 [target.'cfg(unix)'.dependencies]

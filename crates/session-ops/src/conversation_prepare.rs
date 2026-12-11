@@ -323,3 +323,77 @@ fn required(agent: &str) -> &[&str] {
         _ => &["--standalone", "--session", "--prompt"],
     }
 }
+
+/// Local late guard from `src/executors/availability.ts`; never refresh providers.
+pub(crate) fn exclusions(ctx: &Ctx, strategy: &Value) -> Value {
+    use pacer_status::{evidence as e, marks};
+    let blocked = marks::read_blocked(ctx);
+    let limits = marks::active_limit_observations(ctx);
+    let mut result = json!({});
+    for (id, runner) in strategy["runners"].as_object().into_iter().flatten() {
+        let matches = |key: &str| {
+            key == id
+                || runner["account"] == key
+                || pacer_lifecycle::resolve_runner(strategy, key).is_some_and(|r| r["id"] == *id)
+        };
+        if blocked.keys().any(|key| matches(key)) {
+            result[id] = json!("Blocked by you");
+            continue;
+        }
+        let account = &strategy["accounts"][text(runner, "account")];
+        let scope = e::account_scope(account, &strategy["hosts"]);
+        let saved = e::read_evidence(ctx, &scope);
+        let mut incoming = e::empty_evidence();
+        let mut budget = Vec::new();
+        for limit in limits.iter().filter(|l| matches(&l.key)) {
+            let o = &limit.observation;
+            let manual = o["manual"] == true;
+            if !manual
+                && (o["scope"]["identity"] != scope["identity"]
+                    || saved["retiredAt"]
+                        .as_f64()
+                        .is_some_and(|at| o["observedAt"].as_f64().is_none_or(|t| t <= at)))
+            {
+                continue;
+            }
+            budget.push(e::evidence_fact(o.get("scope").filter(|scope| !scope.is_null()).unwrap_or(&scope),
+                if manual {"configuration"} else {"execution"}, o["observedAt"].as_f64(), o["until"].as_f64(),
+                "quota_failure", json!({"name":"limit","usedPct":100,"resetsAt":o["until"],"lengthS":pacer_status::freshness::LIMIT_WINDOW_LENGTH_S,"paced":false}), None));
+        }
+        incoming["budget"] = json!(budget);
+        let policy = json!([account["weeklyUsd"], account["weeklyTokens"]]).to_string();
+        let mut evidence = e::reconcile_evidence(
+            &saved["evidence"]["facts"],
+            &incoming,
+            ctx.now,
+            Some(&policy),
+        );
+        if let Some(facts) = evidence["facts"]["budget"].as_array_mut() {
+            facts.retain(|f| f["source"] != "metered" || f["budgetPolicy"] == policy);
+        }
+        let mut eligibility_scope = scope.clone();
+        eligibility_scope["runner"] = json!(id);
+        eligibility_scope["model"] = runner
+            .get("model")
+            .filter(|v| !v.is_null())
+            .cloned()
+            .unwrap_or(json!("default"));
+        eligibility_scope["host"] = runner
+            .get("host")
+            .filter(|v| !v.is_null())
+            .cloned()
+            .unwrap_or(json!("local"));
+        let decision = pacer_engine::evaluate_eligibility(
+            &json!({"now":ctx.now,"scope":eligibility_scope,"usage":account["usage"],"allowPaid":account["allowPaid"],"evidence":evidence,"restrictions":[]}),
+        );
+        if decision["reasons"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|r| r["code"] == "budget_exhausted")
+        {
+            result[id] = json!("exhausted");
+        }
+    }
+    result
+}

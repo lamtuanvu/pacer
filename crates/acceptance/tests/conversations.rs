@@ -434,6 +434,12 @@ fn reconcile_recovers_stopped_host_and_does_not_infer_death_from_missing_pid() {
     fs::remove_file(dir.join("pid")).unwrap();
     std::thread::sleep(Duration::from_secs(5));
     assert_eq!(task(&sb, id)["state"], "running");
+    let ps = sb.home().parent().unwrap().join("stubs/ps");
+    fs::write(&ps, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&ps, fs::Permissions::from_mode(0o755)).unwrap();
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(task(&sb, id)["state"], "running");
+    fs::remove_file(ps).unwrap();
     fs::write(dir.join("pid"), pid).unwrap();
     let current = task(&sb, id);
     TaskStore::open(sb.pacer_home())
@@ -492,4 +498,234 @@ fn failed_create_preflight_does_not_create_worktree() {
         .unwrap()
         .stdout;
     assert_eq!(before, after);
+}
+
+#[test]
+fn resume_admits_the_saved_brief_before_requeueing() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let created = create(&sb, &service, "admission");
+    let id = created["task_id"].as_str().unwrap();
+    let initial = task(&sb, id);
+    let dir = PathBuf::from(initial["run"]["dir"].as_str().unwrap());
+    let _guard = HostGuard(dir.clone());
+    fs::write(dir.join("go"), "").unwrap();
+    assert!(sb.wait_until(Duration::from_secs(10), || task(&sb, id)["state"] == "done"));
+    let ended = task(&sb, id);
+    let invalid = TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .update(id, ended["rev"].as_i64().unwrap(), 1_000_000_000.0, |row| {
+            row["brief"]["goal"] = json!("")
+        })
+        .unwrap();
+    let reply = sb.http(
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":invalid["rev"]}),
+    );
+    assert_eq!(
+        reply.json()["error"]["code"],
+        "not_allowed",
+        "{}",
+        reply.body
+    );
+    assert_eq!(reply.json()["error"]["message"], "goal is required");
+    assert_eq!(task(&sb, id)["state"], "done");
+    assert_eq!(task(&sb, id)["run"], invalid["run"]);
+    let restored = TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .update(
+            id,
+            invalid["rev"].as_i64().unwrap(),
+            1_000_000_000.0,
+            |row| row["brief"]["goal"] = json!("admission"),
+        )
+        .unwrap();
+    fs::write(
+        sb.pacer_home().join("blocked.json"),
+        r#"{"claude":{"reason":"test","until":null}}"#,
+    )
+    .unwrap();
+    let blocked = sb.http(
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":restored["rev"]}),
+    );
+    assert_eq!(
+        blocked.json()["error"]["message"],
+        "claude-code: Blocked by you",
+        "{}",
+        blocked.body
+    );
+    fs::remove_file(sb.pacer_home().join("blocked.json")).unwrap();
+    fs::write(
+        sb.pacer_home().join("exhausted.json"),
+        r#"{"claude":2100000000}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(sb.pacer_home().join("state")).unwrap();
+    fs::write(
+        sb.pacer_home().join("state/exhausted-evidence.json"),
+        r#"{"claude":{"until":2100000000,"manual":true,"observedAt":1700000000,"scope":null}}"#,
+    )
+    .unwrap();
+    let exhausted = sb.http(
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":restored["rev"]}),
+    );
+    assert_eq!(
+        exhausted.json()["error"]["message"],
+        "claude-code: exhausted",
+        "{}",
+        exhausted.body
+    );
+    fs::remove_file(sb.pacer_home().join("exhausted.json")).unwrap();
+    fs::remove_file(sb.pacer_home().join("state/exhausted-evidence.json")).unwrap();
+
+    let strategy_path = sb.pacer_home().join("strategy.yaml");
+    let strategy = fs::read_to_string(&strategy_path).unwrap();
+    fs::write(
+        &strategy_path,
+        strategy.replace("claude-code: {}", "claude-code: {enabled: false}"),
+    )
+    .unwrap();
+    let disabled = sb.http(
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":restored["rev"]}),
+    );
+    assert_eq!(
+        disabled.json()["error"]["message"],
+        "claude-code: disabled",
+        "{}",
+        disabled.body
+    );
+    fs::write(strategy_path, strategy).unwrap();
+    let cli = sb.home().parent().unwrap().join("stubs/claude");
+    let script = fs::read_to_string(&cli).unwrap();
+    fs::write(
+        &cli,
+        script.replace(
+            "--session-id --resume --add-dir --model --settings",
+            "--session-id --add-dir --model --settings",
+        ),
+    )
+    .unwrap();
+    let incapable = sb.http(
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":restored["rev"]}),
+    );
+    assert_eq!(
+        incapable.json()["error"]["message"],
+        "claude-code is missing interactive CLI option --resume",
+        "{}",
+        incapable.body
+    );
+    fs::write(cli, script).unwrap();
+    let no_identity = TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .update(
+            id,
+            restored["rev"].as_i64().unwrap(),
+            1_000_000_000.0,
+            |row| {
+                row["conversation"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("agentSessionId");
+                row["run"].as_object_mut().unwrap().remove("agentSession");
+            },
+        )
+        .unwrap();
+    let reply = sb.http(
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":no_identity["rev"]}),
+    );
+    assert_eq!(
+        reply.json()["error"]["message"],
+        "The agent did not report a resumable session identity"
+    );
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn failed_create_after_worktree_creation_removes_tree_and_branch() {
+    let mut sb = sandbox();
+    sb.set_env("PACER_TEST_SESSION_CREATE_AFTER_WORKTREE", "fail");
+    let service = sb.serve();
+    let draft = result(&sb, &service, "session.draft.create", json!({}));
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(sb.repo())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let before = git(&["worktree", "list", "--porcelain"]);
+    let branches = git(&["for-each-ref", "refs/heads/pacer/"]);
+    let base = git(&["branch", "--show-current"]);
+    let reply = sb.http(&service, "session.create", json!({"request_id":"post-tree-failure","draftId":draft["id"],"request":"work","repo":sb.repo(),"executor":"claude-code","workspace":{"mode":"new","base":base.trim()},"attachments":[]}));
+    assert_eq!(
+        reply.json()["error"]["message"],
+        "Injected failure after worktree creation",
+        "{}",
+        reply.body
+    );
+    let tree =
+        PathBuf::from(fs::read_to_string(sb.pacer_home().join("test-created-worktree")).unwrap());
+    assert!(!tree.exists());
+    assert_eq!(git(&["worktree", "list", "--porcelain"]), before);
+    assert_eq!(git(&["for-each-ref", "refs/heads/pacer/"]), branches);
+}
+
+#[test]
+fn resume_refuses_active_rows_and_a_settled_row_with_a_live_host() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let created = create(&sb, &service, "live refusal");
+    let id = created["task_id"].as_str().unwrap();
+    let current = task(&sb, id);
+    let dir = PathBuf::from(current["run"]["dir"].as_str().unwrap());
+    let _guard = HostGuard(dir.clone());
+    assert!(sb.wait_until(Duration::from_secs(10), || dir.join("stub.argv").exists()));
+    let active = sb.http(
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":current["rev"]}),
+    );
+    assert_eq!(
+        active.json()["error"]["message"],
+        "Session is active or changed; refresh and try again"
+    );
+    let current = task(&sb, id);
+    let settled = TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .update(
+            id,
+            current["rev"].as_i64().unwrap(),
+            1_000_000_000.0,
+            |row| row["state"] = json!("done"),
+        )
+        .unwrap();
+    let stopping = sb.http(
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":settled["rev"]}),
+    );
+    assert_eq!(
+        stopping.json()["error"]["message"],
+        "The previous session is still stopping; wait and try again"
+    );
+    fs::write(dir.join("go"), "").unwrap();
+    assert!(sb.wait_until(Duration::from_secs(10), || dir.join("exit").exists()));
 }

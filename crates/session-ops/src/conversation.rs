@@ -323,49 +323,68 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         created_tree = Some((top, tree.clone()));
         tree.join(sub)
     };
-    let executor = match preparation::executor(ctx, text(params, "executor"), &cwd) {
-        Ok(executor) => executor,
+    let creation = (|| -> Result<_, CoreError> {
+        #[cfg(feature = "test-seams")]
+        if created_tree.is_some()
+            && ctx
+                .env
+                .get("PACER_TEST_SESSION_CREATE_AFTER_WORKTREE")
+                .is_some_and(|v| v == "fail")
+        {
+            let (_, tree) = created_tree
+                .as_ref()
+                .ok_or_else(|| invalid("Missing test worktree"))?;
+            pacer_foundation::fsutil::write_private(
+                &ctx.pacer_home.join("test-created-worktree"),
+                tree.to_string_lossy().as_bytes(),
+            )
+            .map_err(internal)?;
+            return Err(refused("Injected failure after worktree creation"));
+        }
+        let executor = preparation::executor(ctx, text(params, "executor"), &cwd)?;
+        let source_repo = if Path::new(text(params, "repo")).is_absolute() {
+            text(params, "repo")
+        } else {
+            text(&prepared["repo"], "path")
+        };
+        let mut record = json!({"id":id,"rev":1,"state":"queued","createdAt":ctx.now,"updatedAt":ctx.now,"attempts":[],
+        "brief":{"goal":params["request"],"repo":source_repo},"kind":null,"requestedExecutor":params["executor"],"timeoutS":3600,
+        "interactionMode":"conversation","conversation":{"activity":"starting"},"sessionDraftId":draft,"requestId":params["request_id"],
+        "source":"ui","repo":prepared["repo"],"placement":{"requested":params["workspace"]["mode"],"mode":params["workspace"]["mode"]},"worktree":cwd,"backend":"direct"});
+        if let Some(base) = base {
+            record["brief"]["base"] = json!(base);
+            record["baseSha"] = json!(base);
+            record["baseBranch"] = params["workspace"]["base"].clone();
+        }
+        conversations::create(&mut store, &record, &hash, &ids, ctx.now).map_err(store_error)?;
+        Ok((record, executor))
+    })();
+    let (record, executor) = match creation {
+        Ok(created) => created,
         Err(error) => {
             if let Some((top, tree)) = &created_tree {
-                cleanup_created_tree(ctx, top, tree, &id).await;
+                cleanup_created_tree(ctx, top, tree, &id).await?;
             }
             return Err(error);
         }
     };
-    let source_repo = if Path::new(text(params, "repo")).is_absolute() {
-        text(params, "repo")
-    } else {
-        text(&prepared["repo"], "path")
-    };
-    let mut record = json!({"id":id,"rev":1,"state":"queued","createdAt":ctx.now,"updatedAt":ctx.now,"attempts":[],
-        "brief":{"goal":params["request"],"repo":source_repo},"kind":null,"requestedExecutor":params["executor"],"timeoutS":3600,
-        "interactionMode":"conversation","conversation":{"activity":"starting"},"sessionDraftId":draft,"requestId":params["request_id"],
-        "source":"ui","repo":prepared["repo"],"placement":{"requested":params["workspace"]["mode"],"mode":params["workspace"]["mode"]},"worktree":cwd,"backend":"direct"});
-    if let Some(base) = base {
-        record["brief"]["base"] = json!(base);
-        record["baseSha"] = json!(base);
-        record["baseBranch"] = params["workspace"]["base"].clone();
-    }
-    if let Err(error) = conversations::create(&mut store, &record, &hash, &ids, ctx.now) {
-        if let Some((top, tree)) = &created_tree {
-            cleanup_created_tree(ctx, top, tree, &id).await;
-        }
-        return Err(store_error(error));
-    }
     launch_record(ctx, &mut store, record, executor, None).await
 }
 
-async fn cleanup_created_tree(ctx: &Ctx, top: &Path, tree: &Path, id: &str) {
-    if preparation::git(
+async fn cleanup_created_tree(
+    ctx: &Ctx,
+    top: &Path,
+    tree: &Path,
+    id: &str,
+) -> Result<(), CoreError> {
+    preparation::git(
         ctx,
         top,
         &["worktree", "remove", "--force", &tree.display().to_string()],
     )
-    .await
-    .is_ok()
-    {
-        let _ = preparation::git(ctx, top, &["branch", "-D", &format!("pacer/{id}")]).await;
-    }
+    .await?;
+    preparation::git(ctx, top, &["branch", "-D", &format!("pacer/{id}")]).await?;
+    Ok(())
 }
 
 async fn launch_record(
@@ -486,42 +505,95 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         &json!({"repo":record["brief"]["repo"], "executor":record["requestedExecutor"]}),
     )
     .await?;
-    if !prepared["executors"]
+    let selected = prepared["executors"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|e| {
-            e["id"] == record["requestedExecutor"]
-                && e["available"] == true
-                && e["capabilities"]["resume"] == true
-        })
-    {
+        .find(|e| e["id"] == record["requestedExecutor"]);
+    if !selected.is_some_and(|e| e["available"] == true && e["capabilities"]["resume"] == true) {
         return Err(refused(
-            "Choose an available interactive executor with resume support",
+            selected
+                .and_then(|e| e["reason"].as_str())
+                .unwrap_or("Resume is unavailable for this agent"),
         ));
     }
+    let mode = record
+        .pointer("/placement/mode")
+        .or_else(|| record.pointer("/run/mode"))
+        .and_then(Value::as_str)
+        .unwrap_or(if record["placement"]["requested"] == "new" {
+            "new"
+        } else {
+            "current"
+        });
+    let input = json!({"brief":record["brief"],"kind":null,"executor":record["requestedExecutor"],"worktree":mode,"repoValidated":true});
+    let snapshot = || -> Result<Value, pacer_lifecycle::AdmissionError> {
+        let strategy = pacer_config::strategy::load_strategy(&ctx.pacer_home)
+            .map_err(|e| pacer_lifecycle::AdmissionError(e.to_string()))?;
+        let projects = pacer_lifecycle::read_project_strategies(&ctx.pacer_home)?;
+        let current = task(ctx, id).map_err(|e| pacer_lifecycle::AdmissionError(e.message))?;
+        let repo = pacer_repos::resolve_repo_read_only(ctx, text(&record["brief"], "repo"), true)
+            .map_err(|e| pacer_lifecycle::AdmissionError(e.message))?;
+        // Recheck account configuration and executable resolution at every guard.
+        preparation::executor(
+            ctx,
+            text(&record, "requestedExecutor"),
+            Path::new(text(&record, "worktree")),
+        )
+        .map_err(|e| pacer_lifecycle::AdmissionError(e.message))?;
+        Ok(
+            json!({"strategy":strategy,"projects":projects,"repo":repo,"exclusions":preparation::exclusions(ctx, &strategy),"context":{"task":current,"preparation":prepared}}),
+        )
+    };
+    let admission_error = |e: pacer_lifecycle::AdmissionError| {
+        if e.is_conflict() {
+            CoreError::new(Code::Conflict, e.0.trim_start_matches("conflict: "))
+        } else {
+            refused(e.0)
+        }
+    };
+    let mut admission =
+        pacer_lifecycle::PreparedAdmission::prepare_delegate(input, &[], None, snapshot, |input| {
+            Ok(input.clone())
+        })
+        .map_err(admission_error)?;
     let executor = preparation::executor(
         ctx,
         text(&record, "requestedExecutor"),
         Path::new(text(&record, "worktree")),
     )?;
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
-    let queued = store
-        .transition(
-            id,
-            record["rev"].as_i64().unwrap_or(0),
-            ctx.now,
-            pacer_store::transition::Transition::SessionResume,
-            |t| {
-                t["state"] = json!("queued");
-                t["conversation"]["activity"] = json!("starting");
-                if let Some(t) = t.as_object_mut() {
-                    t.remove("result");
-                    t.remove("runnerPid");
+    let queued = admission
+        .consume_checked(
+            snapshot,
+            |_| Ok(()),
+            |_, guard| {
+                let mut guard_error = None;
+                let written = store.transition(
+                    id,
+                    record["rev"].as_i64().unwrap_or(0),
+                    ctx.now,
+                    pacer_store::transition::Transition::SessionResume,
+                    |t| {
+                        if let Err(error) = guard() {
+                            guard_error = Some(error);
+                            return;
+                        }
+                        t["state"] = json!("queued");
+                        t["conversation"]["activity"] = json!("starting");
+                        if let Some(t) = t.as_object_mut() {
+                            t.remove("result");
+                            t.remove("runnerPid");
+                        }
+                    },
+                );
+                if let Some(error) = guard_error {
+                    return Err(error);
                 }
+                written.map_err(pacer_lifecycle::AdmissionError::from)
             },
         )
-        .map_err(store_error)?;
+        .map_err(admission_error)?;
     launch_record(ctx, &mut store, queued, executor, Some(identity)).await
 }
 
@@ -581,21 +653,12 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
         let identity_changed = reported_identity
             .as_ref()
             .is_some_and(|id| record["conversation"]["agentSessionId"].as_str() != Some(id));
-        // A failed ps probe does not establish that the process has died.
-        #[cfg(unix)]
-        let dead = run
-            .pid
-            .and_then(|pid| i32::try_from(pid).ok())
-            .filter(|pid| *pid > 1)
-            .is_some_and(|pid| {
-                matches!(
-                    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
-                    Err(nix::errno::Errno::ESRCH)
-                )
-            });
-        #[cfg(not(unix))]
-        let dead = false;
-        let ended = run.exit.is_some() || dead;
+        let ended = run.exit.is_some()
+            || super::conversation_liveness::confirmed_dead(
+                ctx,
+                Path::new(dir),
+                run.pid.or_else(|| record["runnerPid"].as_i64()),
+            )?;
         let activity = if ended {
             "ended"
         } else {

@@ -49,3 +49,50 @@ async fn fractions_and_oversized_attachment_lists_fail_natively() {
     );
     assert!(!conversation::owns("session.agent.create"));
 }
+
+#[test]
+fn reconcile_requires_two_successful_dead_probes_even_without_a_pid() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().join("bin");
+    let dir = tmp.path().join("run");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    let ps = bin.join("ps");
+    let probe = |script: &str| {
+        fs::write(&ps, script).unwrap();
+        fs::set_permissions(&ps, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let ctx = Ctx::with(
+        tmp.path().join("home"),
+        tmp.path().join("pacer"),
+        [("PATH".into(), bin.display().to_string())].into(),
+        1800000000.0,
+    );
+    let id = "t-20261211-211547-abcd";
+    let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).unwrap();
+    store
+        .insert(
+            &json!({"id":id,"rev":1,"state":"running","createdAt":ctx.now,"attempts":[],
+        "interactionMode":"conversation","conversation":{"activity":"starting"},
+        "brief":{"goal":"probe","repo":tmp.path()},"run":{"dir":dir,"attempt":1}}),
+            ctx.now,
+        )
+        .unwrap();
+    probe("#!/bin/sh\nexit 1\n");
+    for _ in 0..3 {
+        conversation::reconcile(&ctx).unwrap();
+    }
+    assert_eq!(store.read(id).unwrap().unwrap()["state"], "running");
+    probe("#!/bin/sh\nexit 0\n");
+    conversation::reconcile(&ctx).unwrap();
+    assert_eq!(store.read(id).unwrap().unwrap()["state"], "running");
+    // A failed probe resets the count, rather than contributing to death.
+    probe("#!/bin/sh\nexit 1\n");
+    conversation::reconcile(&ctx).unwrap();
+    probe("#!/bin/sh\nexit 0\n");
+    conversation::reconcile(&ctx).unwrap();
+    assert_eq!(store.read(id).unwrap().unwrap()["state"], "running");
+    conversation::reconcile(&ctx).unwrap();
+    assert_eq!(store.read(id).unwrap().unwrap()["state"], "failed");
+}

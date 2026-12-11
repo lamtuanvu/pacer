@@ -13,3 +13,5 @@ pub mod opener;
 pub mod takeover;
 pub mod terminal_ops;
 pub mod terminals;
+
+mod conversation_liveness;

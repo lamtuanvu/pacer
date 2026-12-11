@@ -196,3 +196,120 @@ pub(crate) async fn prepare(
         agent: e.agent,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt};
+
+    fn executor(agent: &str, binary: &Path) -> Executor {
+        Executor {
+            agent: agent.into(),
+            binary: binary.display().to_string(),
+            model: Some("vendor/model".into()),
+            env: BTreeMap::new(),
+            umask: None,
+            keep_color: vec![],
+            account_key: "account".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn codex_create_and_resume_keep_hook_overrides_before_subcommand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = Ctx::with(
+            tmp.path().into(),
+            tmp.path().join("pacer"),
+            Default::default(),
+            1800000000.0,
+        );
+        let task = json!({"id":"t-20261211-211547-abcd","worktree":tmp.path(),"brief":{"goal":"request with spaces"},"sessionDraftId":"draft"});
+        for resume in [None, Some("native-id")] {
+            let dir = tmp
+                .path()
+                .join(if resume.is_some() { "resume" } else { "create" });
+            let launch = prepare(
+                &ctx,
+                &task,
+                &dir,
+                executor("codex", Path::new("stub-codex")),
+                resume,
+            )
+            .await
+            .unwrap();
+            let argv = launch.spec.argv;
+            assert_eq!(
+                &argv[..2],
+                &["stub-codex", "--dangerously-bypass-hook-trust"]
+            );
+            let command = if resume.is_some() {
+                argv.iter().position(|s| s == "resume").unwrap()
+            } else {
+                argv.iter().position(|s| s == "-C").unwrap()
+            };
+            assert_eq!(argv[..command].iter().filter(|s| *s == "-c").count(), 7);
+            assert!(argv[..command].iter().any(|s| s.starts_with("hooks.Stop=")));
+            let mut expected = vec![];
+            if resume.is_some() {
+                expected.push("resume".to_string());
+            }
+            expected.extend([
+                "-C".into(),
+                tmp.path().display().to_string(),
+                "-s".into(),
+                "workspace-write".into(),
+                "--add-dir".into(),
+                dir.display().to_string(),
+                "--add-dir".into(),
+                ctx.pacer_home
+                    .join("attachments/draft")
+                    .display()
+                    .to_string(),
+                "-m".into(),
+                "vendor/model".into(),
+                "--".into(),
+                resume.unwrap_or("request with spaces").into(),
+            ]);
+            assert_eq!(argv[command..], expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn opencode_create_and_resume_use_native_identity_and_prompt_only_for_create() {
+        let tmp = tempfile::tempdir().unwrap();
+        let binary = tmp.path().join("stub-opencode");
+        fs::write(&binary, "#!/bin/sh\ncase \"$3\" in\n session.create) test \"$4\" = --data || exit 1 ;;\n session.get) test \"$4\" = --param && test \"$5\" = sessionID=native-id || exit 1 ;;\n *) exit 1 ;;\nesac\nprintf '%s' '{\"data\":{\"id\":\"native-id\"}}'\n").unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+        let ctx = Ctx::with(
+            tmp.path().into(),
+            tmp.path().join("pacer"),
+            Default::default(),
+            1800000000.0,
+        );
+        let task = json!({"id":"t-20261211-211547-abcd","worktree":tmp.path(),"brief":{"goal":"request with spaces"},"sessionDraftId":"draft"});
+        for resume in [None, Some("native-id")] {
+            let launch = prepare(
+                &ctx,
+                &task,
+                &tmp.path()
+                    .join(if resume.is_some() { "resume" } else { "create" }),
+                executor("opencode", &binary),
+                resume,
+            )
+            .await
+            .unwrap();
+            assert_eq!(launch.identity.as_deref(), Some("native-id"));
+            let mut expected = vec![
+                binary.display().to_string(),
+                "--standalone".into(),
+                "--session".into(),
+                "native-id".into(),
+            ];
+            if resume.is_none() {
+                expected.extend(["--prompt".into(), "request with spaces".into()]);
+            }
+            assert_eq!(launch.spec.argv, expected);
+        }
+    }
+}
