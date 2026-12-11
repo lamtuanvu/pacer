@@ -169,14 +169,17 @@ impl Runtime {
             return Ok(());
         }
         for mut v in store::list(&self.home)?.into_iter().filter(Record::pending) {
-            if lock(&self.active).contains_key(&v.transaction_id) {
-                continue;
-            }
             let session = self.native.sessions().into_iter().find(|s| {
                 s.boot_id == self.clock.boot_id()
                     && s.installation.app_path == v.authority.target.app_path
                     && s.installation.pacer_home == v.authority.target.pacer_home
             });
+            if let Some(cancel) = lock(&self.active).get(&v.transaction_id) {
+                if session.is_none() {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+                continue;
+            }
             if v.phase == "waiting" {
                 let Some(s) = session else {
                     self.cancel_waiting(&v)?;
@@ -272,12 +275,17 @@ impl Runtime {
                 }
                 self.native.authorize_adoption(s, &current, prepared)
             };
+            let authorization_failed = AtomicBool::new(false);
             let mut authorized = || {
-                if let Ok(Some(current)) = store::read(&self.home, &v.installation_id)
-                    && current.phase == "reserved"
-                    && current.transaction_id == v.transaction_id
-                {
-                    let _ = self.change(&current, "installing", json!({}));
+                let persisted = (|| {
+                    let current = store::read(&self.home, &v.installation_id)?
+                        .filter(|r| r.phase == "reserved" && r.transaction_id == v.transaction_id)
+                        .ok_or_else(unavailable)?;
+                    self.change(&current, "installing", json!({}))
+                })();
+                if persisted.is_err() {
+                    authorization_failed.store(true, Ordering::SeqCst);
+                    cancel.store(true, Ordering::SeqCst);
                 }
             };
             let result = adapter.run(
@@ -289,6 +297,9 @@ impl Runtime {
                     on_authorized: &mut authorized,
                 },
             );
+            if authorization_failed.load(Ordering::SeqCst) {
+                return Err(unavailable());
+            }
             let frame = match result {
                 Ok(f) => f,
                 Err(f) => {

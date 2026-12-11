@@ -65,7 +65,7 @@ pub struct AdoptionRow {
     pub history: String,
 }
 
-/// Run an adoption read or write under the same private coordinator as work admission.
+/// Read a private read-only snapshot, or write under the work-admission coordinator.
 /// The callback must perform no native effects and must validate every row it consumes.
 pub fn adoptions<T>(
     home: &std::path::Path,

@@ -286,7 +286,10 @@ pub fn begin(home: &Path, r: &Request, authority: Authority) -> Result<Record, C
     request(r)?;
     if !authority.valid()
         || authority.target.id != r.installation_id
-        || Path::new(&authority.target.pacer_home).canonicalize().ok() != home.canonicalize().ok()
+        || Path::new(&authority.target.pacer_home)
+            .canonicalize()
+            .map_err(|_| conflict())?
+            != home.canonicalize().map_err(|_| conflict())?
     {
         return Err(conflict());
     }

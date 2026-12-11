@@ -213,49 +213,53 @@ fn run_mode<T>(
     ) -> Result<T, AdmissionError>,
 ) -> Result<T, AdmissionError> {
     let write = mode == Mode::Write;
+    let snapshot = mode == Mode::AdoptionRead;
     let dir = home.join("desktop-updates");
-    // Like the TS coordinator: create home recursively, then make the new
-    // directories durable by syncing each directory that gained an entry.
-    let mut created = Vec::new();
-    for ancestor in dir.ancestors().take_while(|p| !p.exists()) {
-        created.push(ancestor.to_path_buf());
-    }
-    match fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-    {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(_) => return Err(denied()),
-    }
-    for made in created.iter().rev() {
-        for sync in [Some(made.as_path()), made.parent()].into_iter().flatten() {
-            fs::File::open(sync)
-                .and_then(|f| f.sync_all())
-                .map_err(io)?;
+    let path = dir.join("admission.sqlite");
+    if !snapshot {
+        // Like the TS coordinator: create home recursively, then make the new
+        // directories durable by syncing each directory that gained an entry.
+        let mut created = Vec::new();
+        for ancestor in dir.ancestors().take_while(|p| !p.exists()) {
+            created.push(ancestor.to_path_buf());
+        }
+        match fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+        {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(denied()),
+        }
+        for made in created.iter().rev() {
+            for sync in [Some(made.as_path()), made.parent()].into_iter().flatten() {
+                fs::File::open(sync)
+                    .and_then(|f| f.sync_all())
+                    .map_err(io)?;
+            }
+        }
+        private(&dir, true)?;
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            Ok(file) => {
+                // Independent of the process umask: the desktop reader requires exactly 0600.
+                file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))
+                    .map_err(io)?;
+                file.sync_all().map_err(io)?;
+                fs::File::open(&dir)
+                    .and_then(|f| f.sync_all())
+                    .map_err(io)?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(denied()),
         }
     }
     private(&dir, true)?;
-    let path = dir.join("admission.sqlite");
-    match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-    {
-        Ok(file) => {
-            // Independent of the process umask: the desktop reader requires exactly 0600.
-            file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))
-                .map_err(io)?;
-            file.sync_all().map_err(io)?;
-            fs::File::open(&dir)
-                .and_then(|f| f.sync_all())
-                .map_err(io)?;
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(_) => return Err(denied()),
-    }
     let pinned = private(&path, false)?;
     for suffix in ["-journal", "-wal", "-shm"] {
         let p = PathBuf::from(format!("{}{suffix}", path.display()));
@@ -273,19 +277,30 @@ fn run_mode<T>(
     let database_path = fs::canonicalize(&dir).map_err(io)?.join("admission.sqlite");
     let mut db = Connection::open_with_flags(
         &database_path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
-            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
+        (if snapshot {
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+        } else {
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+        }) | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
             | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )
     .map_err(sql)?;
     db.busy_timeout(Duration::from_secs(5)).map_err(sql)?;
-    db.pragma_update(None, "synchronous", "FULL").map_err(sql)?;
+    if snapshot {
+        db.pragma_update(None, "query_only", true).map_err(sql)?;
+    } else {
+        db.pragma_update(None, "synchronous", "FULL").map_err(sql)?;
+    }
     let current = private(&path, false)?;
     if current.dev() != pinned.dev() || current.ino() != pinned.ino() {
         return Err(denied());
     }
     let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .transaction_with_behavior(if snapshot {
+            rusqlite::TransactionBehavior::Deferred
+        } else {
+            rusqlite::TransactionBehavior::Immediate
+        })
         .map_err(sql)?;
     if matches!(mode, Mode::Coordinate | Mode::Adoption | Mode::AdoptionRead) {
         if mode == Mode::Coordinate && adoption_pending(&tx)? {

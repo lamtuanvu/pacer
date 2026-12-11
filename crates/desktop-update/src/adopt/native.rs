@@ -350,7 +350,8 @@ pub fn read(
         .filter(|v| !v.is_null())
         .cloned();
     if let Some(a) = &authorization {
-        let expected = install_authorization(&command.binding, transaction, &digest);
+        let expected =
+            install_authorization(&command.binding, transaction, &digest).ok_or_else(denied)?;
         if a != &expected {
             return Err(denied());
         }

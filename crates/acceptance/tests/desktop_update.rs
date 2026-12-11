@@ -62,9 +62,14 @@ fn executable(path: &Path, from: Option<&Path>) {
 
 /// A core-off service with the native channel seam and the update authority.
 fn start() -> World {
+    start_with_checks(true)
+}
+
+fn start_with_checks(checks: bool) -> World {
     let mut sb = Sandbox::new(Opts::core_off());
     // The sandbox opts out of update checks; these scenarios use the loopback feed only.
-    sb.set_env("PACER_NO_UPDATE_CHECK", "0");
+    sb.set_env("PACER_NO_UPDATE_CHECK", if checks { "0" } else { "1" });
+    sb.set_env("PACER_RELEASE_BASE", "http://127.0.0.1:1");
     let base = sb.home().parent().unwrap().canonicalize().unwrap();
     fs::create_dir_all(sb.pacer_home()).unwrap();
     fs::set_permissions(sb.pacer_home(), fs::Permissions::from_mode(0o700)).unwrap();
@@ -395,4 +400,68 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
         out.push(path);
     }
     out
+}
+
+/// The actual HTTP/native-channel path, with a CLI-owned fixture registration. Admission
+/// holds a launch lease so cancellation is deterministic even when the scheduler ticks.
+#[test]
+fn an_attached_service_accepts_the_three_field_adopt_and_cancel_requests_over_http() {
+    let w = start_with_checks(false);
+    let app = w.install_fixture();
+    let registration =
+        w.sb.home()
+            .join("Library/LaunchAgents")
+            .join(format!("dev.pacer.acceptance.{}.plist", std::process::id()));
+    let old = fs::read_to_string(&registration).unwrap().replace(
+        &app.join("Contents/Resources/pacer").display().to_string(),
+        &w.sb
+            .pacer_bin()
+            .canonicalize()
+            .unwrap()
+            .display()
+            .to_string(),
+    );
+    fs::write(&registration, &old).unwrap();
+    let owner = w.sb.pacer_home().join("owner.json");
+    fs::write(
+        &owner,
+        br#"{"schema":1,"owner":"cli","executable":"/fixture/pacer","at":1}"#,
+    )
+    .unwrap();
+    let old_owner = fs::read(&owner).unwrap();
+    let lease = pacer_admission::begin_work(
+        &w.sb.pacer_home(),
+        pacer_admission::Blocker {
+            kind: pacer_admission::BlockerKind::Launch,
+            id: "in-flight-launch".into(),
+            label: "fixture launch".into(),
+        },
+    )
+    .unwrap();
+    let (_desktop, id) = w.desktop(&app);
+    let status = w.wait_for(&id, "adoption offered", |s| {
+        actions(s).contains(&"adopt".into())
+    });
+    assert_eq!(status["ownership"], "attached");
+    let (code, body) = w.op("desktop.update.adopt", request(&status, &id, "adopt-http"));
+    assert_eq!(code, 200, "{body}");
+    let waiting = w.wait_for(&id, "adoption waiting for launch", |s| {
+        s["adoption"]["phase"] == "waiting"
+            && s["adoption"]["blockers"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
+    });
+    let cancel = json!({"installationId":id,"requestId":"cancel-http","expectRevision":waiting["adoption"]["revision"]});
+    let (code, body) = w.op("desktop.update.adoptCancel", cancel.clone());
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["result"]["adoption"]["phase"], "cancelled", "{body}");
+    let (code, body) = w.op("desktop.update.adoptCancel", cancel);
+    assert_eq!(code, 200, "{body}");
+    lease.finish_unlaunched().unwrap();
+    assert_eq!(fs::read_to_string(&registration).unwrap(), old);
+    assert_eq!(fs::read(&owner).unwrap(), old_owner);
+    let native = w.sb.pacer_home().join("desktop-updates/native").join(id);
+    assert!(walk(&native).is_empty(), "helper ran before reservation");
+    assert!(!w.sb.marker_present(), "the TypeScript core started");
+    w.no_service_tool_calls();
 }
