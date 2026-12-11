@@ -105,13 +105,20 @@ fn an_executor_session_cannot_use_the_assistant() {
     sb.set_env("PACER_ROLE", "executor");
     let mut rpc = hello(&sb);
     for op in [
-        "assistant.status",
+        "assistant.ask",
+        "assistant.cancel",
+        "assistant.candidates",
+        "assistant.card.record",
+        "assistant.card.refresh",
+        "assistant.conversation",
+        "assistant.conversations",
+        "assistant.delete",
+        "assistant.fork",
         "assistant.settings.get",
         "assistant.settings.set",
-        "assistant.candidates",
-        "assistant.card.refresh",
-        "assistant.conversations",
-        "assistant.fork",
+        "assistant.status",
+        "assistant.summarise",
+        "assistant.turn",
     ] {
         let reply = rpc.call(op, json!({}));
         assert_eq!(code(&reply), "not_allowed", "{op}: {reply}");
@@ -381,7 +388,9 @@ fn the_loop_settles_a_turn_whose_owner_is_gone_and_frees_the_slot() {
             "INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES('c','C',1.0,{fresh});
              INSERT INTO assistant_turns(id,conversation_id,seq,at,question,state,scope,pid) VALUES
                ('t-dead','c',1,{stale},'q','running','{{}}',{dead}),
-               ('t-young','c',2,{fresh},'q','running','{{}}',{dead});"
+               ('t-young','c',2,{fresh},'q','running','{{}}',{dead}),
+               ('t-nopid','c',3,{stale},'q','running','{{}}',NULL),
+               ('t-nopid-young','c',4,{fresh},'q','running','{{}}',NULL);"
         ),
     );
     let service = sb.serve();
@@ -401,6 +410,21 @@ fn the_loop_settles_a_turn_whose_owner_is_gone_and_frees_the_slot() {
             .unwrap_or_default()
             .contains("interrupted"),
         "{turn}"
+    );
+    // An old turn nobody can name an owner for is settled too; a young one is not.
+    assert_eq!(
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM assistant_turns WHERE id='t-nopid' AND state='error'"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM assistant_turns WHERE id='t-nopid-young' AND state='running'"
+        ),
+        1
     );
     // Younger than the limit: not settled even though its owner is gone.
     assert_eq!(

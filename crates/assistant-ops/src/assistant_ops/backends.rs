@@ -127,6 +127,18 @@ fn is_executable(path: &Path) -> bool {
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
+/// Runs blocking work (the CLI version probe spawns a process) off the async workers.
+pub(crate) async fn blocking<T: Send + 'static>(
+    ctx: &Ctx,
+    work: impl FnOnce(&Ctx) -> T + Send + 'static,
+) -> T {
+    let ctx = ctx.clone();
+    match tokio::task::spawn_blocking(move || work(&ctx)).await {
+        Ok(out) => out,
+        Err(error) => std::panic::resume_unwind(error.into_panic()),
+    }
+}
+
 /// The first line `bin --version` prints, run with the least environment and a 10 s limit.
 fn version_line(ctx: &Ctx, bin: &Path) -> Option<String> {
     let mut child = Command::new(bin)

@@ -96,7 +96,11 @@ async fn admit(
     if settings.backend == "executor" {
         let adapter = backends::ask_adapter_for(ctx, &strategy["accounts"][&endpoint.name]);
         if let Some(adapter) = adapter {
-            let check = backends::selftest_status(ctx, &endpoint.name, adapter);
+            let name = endpoint.name.clone();
+            let check = backends::blocking(ctx, move |ctx| {
+                backends::selftest_status(ctx, &name, adapter)
+            })
+            .await;
             if !check.ok {
                 return Ok(Some(refuse(
                     check.reason.unwrap_or_default(),
@@ -218,7 +222,10 @@ pub(super) async fn status_with(ctx: &Ctx, source: &dyn CachedStatus) -> Result<
         },
     };
     let (live_tools, cli, capabilities) = match &account {
-        Some(account) => chosen(ctx, &settings, account),
+        Some(account) => {
+            let (settings, account) = (settings.clone(), account.clone());
+            backends::blocking(ctx, move |ctx| chosen(ctx, &settings, &account)).await
+        }
         None => (false, None, None),
     };
     let mut out = Map::new();

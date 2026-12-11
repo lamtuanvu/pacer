@@ -227,7 +227,7 @@ fn s4_4_3_claude_runs_only_the_mcp_lookup() {
 /// folder is untouched, and undo restores them.
 #[test]
 fn s4_4_4_a_strategy_account_folder_is_the_target() {
-    let mut sb = sandbox();
+    let sb = sandbox();
     let home = sb.home().to_string_lossy().into_owned();
     fs::write(
         sb.pacer_home().join("strategy.yaml"),
@@ -260,14 +260,6 @@ fn s4_4_4_a_strategy_account_folder_is_the_target() {
     );
     assert!(!sb.home().join("work-codex/skills/pacer/SKILL.md").exists());
     assert_eq!(text(&sb, "work-codex/config.toml"), "model = \"mine\"\n");
-    // A loadable strategy makes the status timer try the plugin readers once (S1.5 removes this).
-    assert!(
-        sb.wait_until(std::time::Duration::from_secs(90), || !sb
-            .core_skips()
-            .is_empty()),
-        "the status timer's first refresh did not run"
-    );
-    sb.allow_core_reach("plugin core link");
 }
 
 /// 5: a malformed Claude settings.json is reported at preview, connect refuses, nothing is written.

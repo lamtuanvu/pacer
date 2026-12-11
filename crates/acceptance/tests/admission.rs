@@ -454,9 +454,7 @@ fn bearer_status(
 
 #[test]
 fn http_judges_the_bearer_before_it_refuses_the_operation() {
-    let mut sb = sandbox(STRATEGY);
-    // The service with a strategy starts its plugin link, which the core-off tripwire names.
-    sb.allow_core_reach("plugin core link");
+    let sb = sandbox(STRATEGY);
     let repo = sb.repo().display().to_string();
     let mut rpc = hello(&sb);
     let created = delegate(&mut rpc, &repo, json!({}));

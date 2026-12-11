@@ -196,7 +196,8 @@ pub fn assistant_candidates(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         parse("assistant.candidates", params)?;
         let strategy = strategy::load(ctx)?;
-        Ok(json!({"accounts":backends::candidates(ctx, &strategy),"reads":backends::reads()}))
+        let rows = backends::blocking(ctx, move |ctx| backends::candidates(ctx, &strategy)).await;
+        Ok(json!({"accounts":rows,"reads":backends::reads()}))
     })
 }
 
