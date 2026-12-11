@@ -137,6 +137,9 @@ pub(crate) fn settle(
                 "question",
                 "runnerPid",
                 "startIntent",
+                // The turn this attempt resumed with is delivered or lost with it.
+                "harnessResume",
+                "resumeTurn",
             ] {
                 m.remove(k);
             }
@@ -342,6 +345,8 @@ pub(crate) fn refuse(
                 "executor",
                 "runnerPid",
                 "queue",
+                "harnessResume",
+                "resumeTurn",
             ] {
                 m.remove(k);
             }

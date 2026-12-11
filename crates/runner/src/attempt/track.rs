@@ -407,6 +407,28 @@ fn fold(
             continue;
         }
         next_poll = Instant::now() + Duration::from_millis(500);
+        // R48 step 1: answers posted for an open question go to the agent from here, the one
+        // holder of the wrapper connection.
+        if live {
+            for pending in crate::answer::take_pending(&r.dir) {
+                let open = seen.open.contains(&pending.request.to_string());
+                let outcome = if done_at.is_some() || stop_sent {
+                    Err("attempt is ending".to_owned())
+                } else if !open {
+                    Err("request is not open".to_owned())
+                } else {
+                    pacer_agents::answer_question(
+                        &r.driver,
+                        client,
+                        &state,
+                        &pacer_exec::driver::RequestId(pending.request.clone()),
+                        &pending.text,
+                    )
+                    .map_err(|e| e.to_string())
+                };
+                pending.report(outcome);
+            }
+        }
         // FIX13 and FIX14: the phase is written when it changes, at most once a second. A task
         // waiting on a question is not stalled, whatever its silence.
         if live {

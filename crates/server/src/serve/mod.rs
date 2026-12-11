@@ -8,8 +8,8 @@ mod app_pages_tests;
 pub mod attachment_routes;
 pub mod auth;
 pub mod capture_routes;
-mod cleanup_loops;
 mod certify_loop;
+mod cleanup_loops;
 pub mod core_child;
 pub mod discovery;
 #[cfg(feature = "test-seams")]
@@ -350,6 +350,16 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             }
             Err(_) => return native_error(CoreError::new(Code::InvalidInput, "body is not JSON")),
         };
+        // The core off: wait, review and the attention actions are native (S1.11).
+        if pacer_foundation::core_off::is_off() && crate::native::core_off_lifecycle(op.name) {
+            crate::native::msg_write_sync::trace(op.name, None);
+            return match crate::native::core_off_lifecycle_call(&ctx.at_now(), op.name, params)
+                .await
+            {
+                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
+                Err(error) => native_error(error),
+            };
+        }
         // The shared per-area forward decision: HTTP and stdio agree.
         if crate::native::forward::stays_forwarded(&ctx, op.name, &params) {
             let Some(target) = state.core.target().await else {

@@ -12,8 +12,12 @@ use std::fs;
 const STRATEGY: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  codex: {}\nrouting:\n  - default: [codex]\n";
 
 fn sandbox() -> Sandbox {
+    sandbox_with(STRATEGY)
+}
+
+fn sandbox_with(strategy: &str) -> Sandbox {
     let sb = Sandbox::new(Opts {
-        strategy_yaml: Some(STRATEGY.into()),
+        strategy_yaml: Some(strategy.into()),
         ..Opts::core_off()
     });
     let log = sb.scratch("service-manager-calls").join("calls.log");
@@ -608,6 +612,44 @@ fn m8_an_expired_or_revoked_grant_is_refused_everywhere() {
         "a dead grant made a child"
     );
     assert_eq!(state_of(&sb, child)["state"], "queued");
+    // The same refusals over stdio, where the grant comes from the environment.
+    let mut sb = sb;
+    for (name, token) in [("expired", &expired), ("revoked", &revoked)] {
+        sb.set_env("PACER_WORK_GRANT", token);
+        let mut rpc = hello(&sb);
+        for (op, params) in [
+            (
+                "dispatch.child",
+                json!({"goal": "late", "requestId": format!("late-stdio-{name}")}),
+            ),
+            ("dispatch.wait", json!({"id": child, "timeout_s": 1})),
+            ("dispatch.stop", json!({"id": child})),
+            (
+                "dispatch.review",
+                json!({"id": child, "accepted": true, "expect_rev": rev}),
+            ),
+        ] {
+            let reply = rpc.call(op, params);
+            assert!(reply.get("error").is_some(), "{name} {op}: {reply}");
+            assert!(
+                matches!(
+                    code(&reply),
+                    "not_allowed" | "unauthorized" | "unknown_task"
+                ),
+                "{name} {op}: {reply}"
+            );
+        }
+    }
+    sb.unset_env("PACER_WORK_GRANT");
+    assert_eq!(
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM work_nodes WHERE parent_id=?",
+            &root
+        ),
+        1,
+        "a dead grant made a child over stdio"
+    );
     // The live grant still works, so the refusals above were about the dead ones.
     let (status, again) = call(
         &sb,
@@ -668,8 +710,10 @@ fn m10_stopping_a_subtree_leaves_a_waiting_node_answerable() {
     let mut rpc = hello(&sb);
     let reply = rpc.call("dispatch.stop", json!({"id": root}));
     ok(&reply);
-    assert_eq!(state_of(&sb, &root)["state"], "stopped");
-    assert_eq!(state_of(&sb, &running)["state"], "stopped");
+    assert!(!state_of(&sb, &root)["stopPending"].is_null());
+    // A running node is told to stop (`stopPending`); its tracker, or supervision when it has
+    // none, settles it (R52). With no attempt behind it here, it stays `running` until then.
+    assert!(!state_of(&sb, &running)["stopPending"].is_null());
     // A node waiting for its parent's answer without a live worker is not stopped (`stopWork`).
     assert_eq!(state_of(&sb, &waiting)["state"], "needs_input");
     // One that still owns a live worker is.
@@ -732,5 +776,89 @@ fn m11_a_child_with_no_runner_that_can_start_is_not_allowed() {
     );
     assert_eq!(status, 200, "{reply}");
     drop(service);
+    untouched(&sb);
+}
+
+/// D13, review part: `dispatch.review` is the native review. The verdict has its activity entry,
+/// the learning row and the work event; the review policy gates it.
+#[test]
+fn m12_dispatch_review_records_activity_learning_and_the_work_event() {
+    let sb = sandbox();
+    let repo = sb.repo().display().to_string();
+    let mut rpc = hello(&sb);
+    let root = submit(&mut rpc, &repo, json!({}));
+    set_state(&sb, &root, "running", |_| {});
+    set_state(&sb, &root, "done", |task| {
+        task["attempts"] = json!([{"executor": "codex", "startedAt": 1.0, "endedAt": 6.0}]);
+        task["result"] = json!({"status": "done", "executor": "codex"});
+    });
+    let rev = state_of(&sb, &root)["rev"].as_i64().unwrap_or_default();
+    let reply = rpc.call(
+        "dispatch.review",
+        json!({"id": root, "accepted": true, "note": "good", "expect_rev": rev}),
+    );
+    assert_eq!(ok(&reply)["task"]["review"]["accepted"], true, "{reply}");
+    assert_eq!(
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM work_reviews WHERE task_id=?",
+            &root
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &sb,
+            "SELECT COUNT(*) FROM work_events WHERE task_id=? AND kind='work.reviewed'",
+            &root
+        ),
+        1
+    );
+    let activity = rpc.call("activity.list", json!({"kinds": ["verdict"]}));
+    let entries = ok(&activity)["entries"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        entries.iter().any(|e| e["taskId"] == json!(root)
+            && e["text"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("Accepted"))),
+        "{activity}"
+    );
+    // A second verdict on the reviewed work is refused.
+    let again = rpc.call(
+        "dispatch.review",
+        json!({"id": root, "accepted": false, "expect_rev": rev + 1}),
+    );
+    assert_eq!(code(&again), "conflict", "{again}");
+    drop(rpc);
+    untouched(&sb);
+}
+
+#[test]
+fn m13_a_closed_policy_mode_refuses_review_and_restart_as_unavailable() {
+    let sb = sandbox();
+    let repo = sb.repo().display().to_string();
+    let mut rpc = hello(&sb);
+    let root = submit(&mut rpc, &repo, json!({}));
+    set_state(&sb, &root, "running", |_| {});
+    set_state(&sb, &root, "done", |task| {
+        task["attempts"] = json!([{"executor": "codex", "startedAt": 1.0, "endedAt": 2.0}]);
+        task["result"] = json!({"status": "done", "executor": "codex"});
+        task["review"] = json!({"accepted": false, "at": 3.0});
+    });
+    let closed = format!(
+        "{STRATEGY}plugins:\n  policy:\n    mode: closed\n  installed:\n    guard:\n      version: 1.0.0\n      capabilities: []\n      policy: true\n"
+    );
+    fs::write(sb.pacer_home().join("strategy.yaml"), closed).unwrap_or_else(|e| panic!("{e}"));
+    let rev = state_of(&sb, &root)["rev"].as_i64().unwrap_or_default();
+    let retry = rpc.call(
+        "dispatch.retry",
+        json!({"id": root, "expect_rev": rev, "requestId": "closed-1"}),
+    );
+    assert_eq!(code(&retry), "unavailable", "{retry}");
+    assert_eq!(state_of(&sb, &root)["state"], "done");
+    drop(rpc);
     untouched(&sb);
 }

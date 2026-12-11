@@ -387,7 +387,16 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
     } else {
         repo.to_owned()
     };
-    let prompt = super::prompt::build_prompt(&task["brief"], &id, &shown);
+    // R48 step 2: a resumed session gets the turn, not the brief again. A driver that may start
+    // a new session in its place (ACP without `session/load`) is given the whole brief, which
+    // already carries the answer or the feedback.
+    let resumed = task["harnessResume"]
+        .as_str()
+        .zip(task["resumeTurn"]["text"].as_str());
+    let prompt = match resumed {
+        Some((_, turn)) if driver_id != pacer_agents::acp::DRIVER_ID => turn.to_owned(),
+        _ => super::prompt::build_prompt(&task["brief"], &id, &shown),
+    };
     let service: Env = ctx
         .env
         .iter()
@@ -408,8 +417,8 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
     if let Some(v) = service.get("OPENCODE_CONFIG_CONTENT") {
         account_vars.insert("OPENCODE_CONFIG_CONTENT".to_owned(), v.clone());
     }
-    let session = match task["harnessResume"].as_str() {
-        Some(s) => SessionSpec::Resume { id: s.to_owned() },
+    let session = match resumed {
+        Some((s, _)) => SessionSpec::Resume { id: s.to_owned() },
         None => SessionSpec::New { id: None },
     };
     let spec = driver

@@ -23,6 +23,28 @@ pub fn registry() -> Drivers {
     drivers
 }
 
+/// Answers the open question request `req` of the agent behind `ch` with `text`, through the
+/// driver `driver_id` and the fold `st` of the attempt's journal. ACP has no question requests
+/// (a final-text question is answered by a resumed turn), so it is refused.
+pub fn answer_question(
+    driver_id: &str,
+    ch: &mut dyn pacer_exec::driver::Channel,
+    st: &pacer_exec::driver::DriverState,
+    req: &pacer_exec::driver::RequestId,
+    text: &str,
+) -> Result<(), pacer_exec::driver::AdapterError> {
+    let answer = pacer_exec::driver::Answer {
+        value: serde_json::Value::String(text.to_owned()),
+    };
+    match driver_id {
+        claude::DRIVER_ID => claude::ClaudeDriver::default().answer_open(ch, st, req, &answer),
+        codex::DRIVER_ID => codex::CodexDriver::default().answer_open(ch, st, req, &answer),
+        other => Err(pacer_exec::driver::AdapterError::Protocol(format!(
+            "driver {other} has no question requests"
+        ))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

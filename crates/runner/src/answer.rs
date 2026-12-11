@@ -1,0 +1,268 @@
+//! Answering an open question of a live attempt (R48 step 1).
+//!
+//! The wrapper serves one connection, and the attempt's tracker holds it. So the service never
+//! writes to the agent itself: [`answer_live`] reads the journal for the open question request,
+//! posts the answer into the run directory (`answer.<key>.json`, created exclusively, so a
+//! request is answered once) and waits for the tracker, which delivers it through the driver and
+//! reports in `answer.<key>.result`. A service restart in between loses nothing: the next
+//! tracker finds the file, and checks that the request is still open before it answers.
+use pacer_exec::{
+    driver::{AgentDriver, AgentEvent, DriverState, RequestKind},
+    journal,
+    launch::Launch,
+};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+/// A question the agent has asked and nobody has answered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenQuestion {
+    pub id: Value,
+    pub summary: String,
+}
+
+/// Why an answer could not be delivered.
+#[derive(Debug, PartialEq)]
+pub enum AnswerError {
+    /// The agent has no open question request.
+    NoQuestion,
+    /// The attempt's wrapper is gone; its open questions died with it (R44).
+    AttemptGone,
+    /// This request was already answered.
+    Duplicate,
+    /// No tracker took the answer in time.
+    Unreachable,
+    /// The tracker took it and could not deliver it.
+    Refused(String),
+    Io(String),
+}
+
+/// The open `Question` requests the journal in `dir` holds, oldest first.
+pub fn open_questions(dir: &Path, driver: &dyn AgentDriver) -> Vec<OpenQuestion> {
+    let mut state = DriverState(Value::Null);
+    let mut open: Vec<(OpenQuestion, RequestKind)> = Vec::new();
+    let mut torn = 0;
+    let _ = journal::each_from(
+        dir,
+        0,
+        &mut |line| {
+            for event in driver.decode(&line, &mut state) {
+                match event {
+                    AgentEvent::Request { id, kind, summary } => {
+                        open.push((OpenQuestion { id: id.0, summary }, kind));
+                    }
+                    AgentEvent::RequestResolved { id } => open.retain(|(q, _)| q.id != id.0),
+                    _ => {}
+                }
+            }
+            true
+        },
+        &mut torn,
+    );
+    open.into_iter()
+        .filter(|(_, kind)| *kind == RequestKind::Question)
+        .map(|(q, _)| q)
+        .collect()
+}
+
+fn key(id: &Value) -> String {
+    id.to_string()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .take(64)
+        .collect()
+}
+
+fn file(dir: &Path, key: &str, suffix: &str) -> PathBuf {
+    dir.join(format!("answer.{key}.{suffix}"))
+}
+
+/// An answer the tracker has not yet delivered.
+pub(crate) struct Pending {
+    pub request: Value,
+    pub text: String,
+    key: String,
+    dir: PathBuf,
+}
+
+impl Pending {
+    /// Reports the delivery to the service waiting in [`answer_live`].
+    pub(crate) fn report(self, outcome: Result<(), String>) {
+        let body = match outcome {
+            Ok(()) => json!({"ok": true}),
+            Err(why) => json!({"ok": false, "error": why}),
+        };
+        let tmp = file(&self.dir, &self.key, "result.tmp");
+        if std::fs::write(&tmp, body.to_string()).is_ok() {
+            let _ = std::fs::rename(&tmp, file(&self.dir, &self.key, "result"));
+        }
+    }
+}
+
+/// The answers posted into `dir`, each taken (renamed) by this caller alone.
+pub(crate) fn take_pending(dir: &Path) -> Vec<Pending> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(key) = name
+            .strip_prefix("answer.")
+            .and_then(|n| n.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        let taken = file(dir, key, "taken");
+        if std::fs::rename(entry.path(), &taken).is_err() {
+            continue;
+        }
+        let parsed = std::fs::read(&taken)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        let Some(body) = parsed else {
+            continue;
+        };
+        out.push(Pending {
+            request: body["request"].clone(),
+            text: body["text"].as_str().unwrap_or_default().to_owned(),
+            key: key.to_owned(),
+            dir: dir.to_path_buf(),
+        });
+    }
+    out
+}
+
+fn post(dir: &Path, question: &OpenQuestion, text: &str, now: f64) -> Result<String, AnswerError> {
+    let key = key(&question.id);
+    let io = |e: std::io::Error| AnswerError::Io(e.to_string());
+    if file(dir, &key, "taken").exists() || file(dir, &key, "json").exists() {
+        return Err(AnswerError::Duplicate);
+    }
+    let tmp = file(dir, &key, "tmp");
+    let body = json!({"request": question.id, "text": text, "at": now});
+    pacer_foundation::fsutil::write_private(&tmp, body.to_string().as_bytes()).map_err(io)?;
+    // `link` fails when the name exists: exactly one poster wins.
+    let linked = std::fs::hard_link(&tmp, file(dir, &key, "json"));
+    let _ = std::fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => Ok(key),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(AnswerError::Duplicate),
+        Err(e) => Err(io(e)),
+    }
+}
+
+fn wait_result(dir: &Path, key: &str, within: Duration) -> Option<Result<(), String>> {
+    let end = Instant::now() + within;
+    loop {
+        if let Some(body) = std::fs::read(file(dir, key, "result"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        {
+            return Some(if body["ok"] == true {
+                Ok(())
+            } else {
+                Err(body["error"].as_str().unwrap_or("refused").to_owned())
+            });
+        }
+        if Instant::now() >= end {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Answers the open question of the live attempt in `dir` (`pid` is its wrapper) with `text`.
+/// Blocks until the tracker has delivered it, for at most `within` plus a short grace.
+pub fn answer_live(
+    dir: &Path,
+    pid: i32,
+    text: &str,
+    now: f64,
+    within: Duration,
+) -> Result<OpenQuestion, AnswerError> {
+    if !pacer_exec::procs::wrapper_alive(pid, dir) {
+        return Err(AnswerError::AttemptGone);
+    }
+    let launch = Launch::read(dir).map_err(|e| AnswerError::Io(e.to_string()))?;
+    let driver = pacer_agents::registry()
+        .get(&launch.driver)
+        .ok_or_else(|| AnswerError::Io(format!("driver {} is not registered", launch.driver)))?;
+    let question = open_questions(dir, driver.as_ref())
+        .pop()
+        .ok_or(AnswerError::NoQuestion)?;
+    let key = post(dir, &question, text, now)?;
+    match wait_result(dir, &key, within) {
+        Some(Ok(())) => Ok(question),
+        Some(Err(why)) => Err(AnswerError::Refused(why)),
+        None => {
+            // Nobody took it: withdraw it, so a tracker that arrives later does not answer an
+            // answer the caller was told failed. If it was taken meanwhile, the result follows.
+            if std::fs::remove_file(file(dir, &key, "json")).is_ok() {
+                return Err(AnswerError::Unreachable);
+            }
+            match wait_result(dir, &key, Duration::from_secs(10)) {
+                Some(Ok(())) => Ok(question),
+                Some(Err(why)) => Err(AnswerError::Refused(why)),
+                None => Err(AnswerError::Unreachable),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn question(n: u64) -> OpenQuestion {
+        OpenQuestion {
+            id: json!(format!("req-{n}")),
+            summary: "which?".into(),
+        }
+    }
+
+    #[test]
+    fn a_request_is_answered_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = post(dir.path(), &question(1), "left", 1.0).unwrap();
+        assert_eq!(
+            post(dir.path(), &question(1), "right", 2.0),
+            Err(AnswerError::Duplicate)
+        );
+        // Another request has its own file.
+        post(dir.path(), &question(2), "up", 2.0).unwrap();
+        let mut taken = take_pending(dir.path());
+        taken.sort_by(|a, b| a.text.cmp(&b.text));
+        assert_eq!(
+            taken.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
+            ["left", "up"]
+        );
+        assert_eq!(taken[0].request, json!("req-1"));
+        // Taken, so still answered once, and nobody takes it twice.
+        assert_eq!(
+            post(dir.path(), &question(1), "again", 3.0),
+            Err(AnswerError::Duplicate)
+        );
+        assert!(take_pending(dir.path()).is_empty());
+        // The tracker's report reaches the waiting caller.
+        let first = taken.remove(0);
+        first.report(Err("not open".into()));
+        assert_eq!(
+            wait_result(dir.path(), &key, Duration::from_millis(100)),
+            Some(Err("not open".into()))
+        );
+    }
+
+    #[test]
+    fn an_answer_nobody_takes_is_withdrawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = post(dir.path(), &question(3), "late", 1.0).unwrap();
+        assert!(wait_result(dir.path(), &key, Duration::from_millis(60)).is_none());
+        std::fs::remove_file(file(dir.path(), &key, "json")).unwrap();
+        assert!(take_pending(dir.path()).is_empty());
+    }
+}

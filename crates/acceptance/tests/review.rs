@@ -1,0 +1,625 @@
+#![cfg(feature = "test-seams")]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! S1.11 scenarios W1-W7 and the review part of D13, with the core off: answering an open
+//! question of a live attempt (also across a service restart), a resumed turn on the harness
+//! session (`send_back`), review verdicts with their activity entry, wait, dismiss and
+//! request-review, over HTTP and stdio. Stub agents are first on `PATH`; `launchctl` and
+//! `systemctl` are recording stubs; `HOME` and `PACER_HOME` are temporary.
+use pacer_acceptance::stubs::claude::{Act, Scenario};
+use pacer_acceptance::{Opts, Sandbox, Service};
+use serde_json::{Value, json};
+use std::{fs, path::PathBuf, time::Duration};
+
+const CLAUDE: &str = "planner: codex\naccounts:\n  claude: {kind: claude, usage: unmetered, usage_source: unmetered}\n  codex: {kind: codex, usage: unmetered, usage_source: unmetered}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n";
+const WAIT: Duration = Duration::from_secs(90);
+
+fn setup() -> Sandbox {
+    let sb = Sandbox::new(Opts::core_off());
+    fs::create_dir_all(sb.pacer_home()).unwrap();
+    fs::write(sb.pacer_home().join(".test-launch-real"), "").unwrap();
+    fs::write(sb.pacer_home().join("strategy.yaml"), CLAUDE).unwrap();
+    let log = sb.scratch("service-manager-calls").join("calls.log");
+    for tool in ["launchctl", "systemctl"] {
+        sb.stub_script(
+            tool,
+            &format!(
+                "#!/bin/sh\necho \"{tool} $*\" >> '{}'\nexit 0\n",
+                log.display()
+            ),
+        );
+    }
+    fs::write(sb.home().join(".claude.json"), r#"{"oauthAccount":{}}"#).unwrap();
+    sb
+}
+
+/// The claude stub for protocol sessions; every start appends a line to the returned file.
+fn claude(sb: &Sandbox, scenario: &Scenario) -> PathBuf {
+    let file = sb.scratch("claude-scenario").join("scenario.json");
+    fs::write(&file, scenario.to_json().to_string()).unwrap();
+    let starts = sb.scratch("claude-starts").join("starts.log");
+    sb.stub("claude-probe", pacer_acceptance::Recipe::Ok);
+    sb.stub_script(
+        "claude",
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *stream-json*) echo \"start $*\" >> '{}'; PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
+            starts.display(),
+            file.display(),
+            env!("CARGO_BIN_EXE_pacer-stub-claude")
+        ),
+    );
+    starts
+}
+
+fn starts(file: &PathBuf) -> Vec<String> {
+    fs::read_to_string(file)
+        .map(|t| t.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+fn ask(question: &str) -> Vec<Act> {
+    vec![
+        Act::tool(
+            "AskUserQuestion",
+            json!({"questions": [{"question": question}]}),
+        ),
+        Act::text("going on"),
+        Act::ok("finished after the answer"),
+    ]
+}
+
+fn delegate(sb: &Sandbox, service: &Service, goal: &str) -> String {
+    let reply = sb.http(
+        service,
+        "task.delegate",
+        json!({"goal": goal, "repo": sb.repo().display().to_string(),
+            "difficulty": "simple", "force": true}),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    reply.json()["result"]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn stored(sb: &Sandbox, id: &str) -> Value {
+    pacer_store::TaskStore::open(sb.pacer_home())
+        .ok()
+        .and_then(|mut store| store.read(id).ok().flatten())
+        .unwrap_or(Value::Null)
+}
+
+fn settled(sb: &Sandbox, id: &str) -> Value {
+    let done = |t: &Value| {
+        matches!(
+            t["state"].as_str(),
+            Some("done" | "partial" | "failed" | "limit" | "stopped")
+        ) && t["run"].is_null()
+    };
+    assert!(
+        sb.wait_until(WAIT, || done(&stored(sb, id))),
+        "never settled: {}\n{}",
+        stored(sb, id),
+        service_logs(sb)
+    );
+    stored(sb, id)
+}
+
+fn asked(sb: &Sandbox, id: &str) -> Value {
+    let open = |t: &Value| t["question"].is_object() && t["question"]["answer"].is_null();
+    assert!(
+        sb.wait_until(WAIT, || open(&stored(sb, id))),
+        "no question: {}\n{}",
+        stored(sb, id),
+        service_logs(sb)
+    );
+    stored(sb, id)
+}
+
+/// The tail of every service log of the sandbox, for a failure message.
+fn service_logs(sb: &Sandbox) -> String {
+    let root = sb.home().parent().map(PathBuf::from).unwrap_or_default();
+    let mut out = String::new();
+    for entry in fs::read_dir(&root).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("stderr-serve") {
+            let text = fs::read_to_string(entry.path()).unwrap_or_default();
+            let tail: Vec<&str> = text.lines().rev().take(25).collect();
+            out += &format!(
+                "--- {name}\n{}\n",
+                tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+            );
+        }
+    }
+    out
+}
+
+fn run_dir(sb: &Sandbox, id: &str, attempt: u32) -> PathBuf {
+    sb.pacer_home()
+        .join("runs")
+        .join(id)
+        .join(attempt.to_string())
+}
+
+fn journal(sb: &Sandbox, id: &str, attempt: u32) -> String {
+    fs::read_to_string(run_dir(sb, id, attempt).join("protocol.jsonl")).unwrap_or_default()
+}
+
+fn quiet(sb: &Sandbox) {
+    let log = sb.scratch("service-manager-calls").join("calls.log");
+    assert!(!log.exists(), "a service manager was reached");
+    assert!(!sb.marker_present(), "the core tripwire ran");
+}
+
+fn code(reply: &Value) -> String {
+    reply["error"]["data"]["code"]
+        .as_str()
+        .or_else(|| reply["error"]["code"].as_str())
+        .unwrap_or_else(|| panic!("{reply}"))
+        .to_owned()
+}
+
+fn http_json(sb: &Sandbox, service: &Service, op: &str, params: Value) -> Value {
+    sb.http(service, op, params).json()
+}
+
+#[test]
+fn w1_a_live_answer_reaches_the_asking_agent_over_http() {
+    let sb = setup();
+    let log = claude(
+        &sb,
+        &Scenario {
+            turns: vec![ask("Which database?")],
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "pick a database");
+    let before = asked(&sb, &id);
+    assert_eq!(before["state"], "running", "{before}");
+    let rev = before["rev"].as_i64().unwrap();
+    // A stale revision is refused and answers nothing.
+    let stale = http_json(
+        &sb,
+        &service,
+        "task.answer",
+        json!({"id": id, "text": "SQLite", "expect_rev": rev + 50}),
+    );
+    assert_eq!(code(&stale), "conflict", "{stale}");
+    assert!(stored(&sb, &id)["question"]["answer"].is_null());
+    let reply = http_json(
+        &sb,
+        &service,
+        "task.answer",
+        json!({"id": id, "text": "SQLite"}),
+    );
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert_eq!(reply["result"]["task"]["task_id"], json!(id), "{reply}");
+    let task = settled(&sb, &id);
+    assert_eq!(task["state"], "done", "{task}");
+    assert_eq!(task["attempts"].as_array().unwrap().len(), 1, "{task}");
+    assert!(task["question"].is_null(), "{task}");
+    assert!(
+        journal(&sb, &id, 1).contains("SQLite"),
+        "the agent never saw it"
+    );
+    assert_eq!(starts(&log).len(), 1, "a second agent started");
+    // The question is closed: a second answer finds nothing to answer.
+    let late = http_json(
+        &sb,
+        &service,
+        "task.answer",
+        json!({"id": id, "text": "again"}),
+    );
+    assert!(late.get("error").is_some(), "{late}");
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn w1_a_live_answer_reaches_the_asking_agent_over_stdio() {
+    let sb = setup();
+    let log = claude(
+        &sb,
+        &Scenario {
+            turns: vec![ask("Which cache?")],
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "pick a cache");
+    asked(&sb, &id);
+    // The service's tracker holds the attempt; the stdio door only posts the answer.
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    let reply = rpc.call("task.answer", json!({"id": id, "text": "redis"}));
+    assert!(reply.get("error").is_none(), "{reply}");
+    let task = settled(&sb, &id);
+    assert_eq!(task["state"], "done", "{task}");
+    assert!(journal(&sb, &id, 1).contains("redis"));
+    assert_eq!(starts(&log).len(), 1);
+    drop(rpc);
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn v9_an_answer_after_a_service_restart_is_delivered_by_the_reattached_tracker() {
+    let sb = setup();
+    let log = claude(
+        &sb,
+        &Scenario {
+            turns: vec![ask("Which queue?")],
+            ..Scenario::default()
+        },
+    );
+    let mut service = sb.serve();
+    let id = delegate(&sb, &service, "pick a queue");
+    asked(&sb, &id);
+    assert!(service.kill_hard(Duration::from_secs(10)).is_some());
+    drop(service);
+    // The service is gone; the wrapper and the agent are not, and the question is still open.
+    let service = sb.serve();
+    let reply = http_json(
+        &sb,
+        &service,
+        "task.answer",
+        json!({"id": id, "text": "nats"}),
+    );
+    assert!(reply.get("error").is_none(), "{reply}");
+    let task = settled(&sb, &id);
+    assert_eq!(task["state"], "done", "{task}");
+    assert_eq!(task["attempts"].as_array().unwrap().len(), 1, "{task}");
+    assert!(journal(&sb, &id, 1).contains("nats"));
+    assert_eq!(starts(&log).len(), 1, "a second agent started");
+    drop(service);
+    quiet(&sb);
+}
+
+fn plain() -> Scenario {
+    Scenario {
+        turns: vec![
+            vec![Act::text("first"), Act::ok("first result")],
+            vec![Act::text("second"), Act::ok("second result")],
+        ],
+        ..Scenario::default()
+    }
+}
+
+#[test]
+fn w3_send_back_resumes_the_same_task_on_its_harness_session() {
+    let sb = setup();
+    let log = claude(&sb, &plain());
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let first = settled(&sb, &id);
+    assert_eq!(first["state"], "done", "{first}");
+    let session = first["harnessSession"].as_str().unwrap().to_owned();
+    let reply = http_json(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": id, "verdict": "send_back", "note": "fix the typo",
+            "expect_rev": first["rev"]}),
+    );
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert_eq!(reply["result"]["retry"]["id"], json!(id), "{reply}");
+    assert!(
+        sb.wait_until(WAIT, || stored(&sb, &id)["attempts"]
+            .as_array()
+            .is_some_and(|a| a.len() == 2)
+            && stored(&sb, &id)["run"].is_null()),
+        "{}",
+        stored(&sb, &id)
+    );
+    let second = stored(&sb, &id);
+    assert_eq!(second["state"], "done", "{second}");
+    assert_eq!(second["harnessSession"], json!(session), "{second}");
+    let launches = starts(&log);
+    assert_eq!(launches.len(), 2, "{launches:?}");
+    assert!(launches[1].contains(&session), "not resumed: {launches:?}");
+    assert!(
+        journal(&sb, &id, 2).contains("Review feedback: fix the typo"),
+        "{}",
+        journal(&sb, &id, 2)
+    );
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn w4_accept_and_reject_record_the_verdict_and_its_activity() {
+    let sb = setup();
+    claude(&sb, &plain());
+    let service = sb.serve();
+    let (a, b) = (
+        delegate(&sb, &service, "first note"),
+        delegate(&sb, &service, "second note"),
+    );
+    let (ta, tb) = (settled(&sb, &a), settled(&sb, &b));
+    let ok = http_json(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": a, "verdict": "accept", "kind": "docs", "note": "good",
+            "expect_rev": ta["rev"], "expect_state": "done"}),
+    );
+    assert!(ok.get("error").is_none(), "{ok}");
+    assert_eq!(ok["result"]["task"]["review"]["accepted"], true, "{ok}");
+    let rejected = http_json(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": b, "verdict": "reject", "expect_rev": tb["rev"]}),
+    );
+    assert_eq!(
+        rejected["result"]["task"]["review"]["accepted"], false,
+        "{rejected}"
+    );
+    // A second verdict on a stale revision is a conflict that carries the task.
+    let stale = http_json(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": a, "verdict": "reject", "expect_rev": ta["rev"]}),
+    );
+    assert_eq!(code(&stale), "conflict", "{stale}");
+    let activity = http_json(
+        &sb,
+        &service,
+        "activity.list",
+        json!({"kinds": ["verdict"]}),
+    );
+    let texts = activity["result"]["entries"]
+        .as_array()
+        .map(|e| {
+            e.iter()
+                .map(|e| e["text"].as_str().unwrap_or("").to_owned())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    assert!(
+        texts.iter().any(|t| t.starts_with("Accepted")),
+        "{activity}"
+    );
+    assert!(
+        texts.iter().any(|t| t.starts_with("Rejected")),
+        "{activity}"
+    );
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn w4_the_request_is_checked_before_anything_is_recorded() {
+    let sb = setup();
+    claude(&sb, &plain());
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let t = settled(&sb, &id);
+    for (params, message) in [
+        (json!({"id": id}), "give a verdict or accepted"),
+        (
+            json!({"id": id, "verdict": "send_back"}),
+            "send_back requires a note",
+        ),
+        (
+            json!({"id": id, "verdict": "retry"}),
+            "retry requires an executor",
+        ),
+        (
+            json!({"id": id, "verdict": "accept", "kind": "nope"}),
+            "unknown kind \"nope\"",
+        ),
+    ] {
+        let reply = http_json(&sb, &service, "task.review", params.clone());
+        assert_eq!(code(&reply), "invalid_input", "{params}: {reply}");
+        assert_eq!(reply["error"]["message"], message, "{reply}");
+    }
+    let wrong = http_json(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": id, "verdict": "accept", "expect_state": "failed"}),
+    );
+    assert_eq!(code(&wrong), "conflict", "{wrong}");
+    assert!(stored(&sb, &id)["review"].is_null());
+    assert_eq!(stored(&sb, &id)["rev"], t["rev"]);
+    let missing = http_json(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": "t-20261211-000000-ffff", "verdict": "accept"}),
+    );
+    assert_eq!(code(&missing), "unknown_task", "{missing}");
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn w6_wait_returns_on_settle_and_at_the_deadline() {
+    let sb = setup();
+    claude(
+        &sb,
+        &Scenario {
+            turns: vec![vec![
+                Act::Sleep(4000),
+                Act::text("slow"),
+                Act::ok("slow done"),
+            ]],
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "slow note");
+    let started = std::time::Instant::now();
+    let early = http_json(
+        &sb,
+        &service,
+        "task.wait",
+        json!({"id": id, "timeout_s": 1}),
+    );
+    assert!(started.elapsed() < Duration::from_secs(3), "{early}");
+    assert!(
+        matches!(
+            early["result"]["state"].as_str(),
+            Some("queued" | "running")
+        ),
+        "{early}"
+    );
+    let done = http_json(
+        &sb,
+        &service,
+        "task.wait",
+        json!({"id": id, "timeout_s": 60}),
+    );
+    assert_eq!(done["result"]["state"], "done", "{done}");
+    let missing = http_json(
+        &sb,
+        &service,
+        "task.wait",
+        json!({"id": "t-20261211-000000-ffff", "timeout_s": 1}),
+    );
+    assert_eq!(code(&missing), "unknown_task", "{missing}");
+    // The same wait over stdio.
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    let reply = rpc.call("task.wait", json!({"id": id, "timeout_s": 5}));
+    assert_eq!(reply["result"]["state"], "done", "{reply}");
+    drop(rpc);
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn w7_request_review_and_dismiss_are_native() {
+    let sb = setup();
+    claude(&sb, &plain());
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let t = settled(&sb, &id);
+    let requested = http_json(
+        &sb,
+        &service,
+        "task.request_review",
+        json!({"id": id, "note": "please look", "expect_rev": t["rev"]}),
+    );
+    assert!(requested.get("error").is_none(), "{requested}");
+    assert_eq!(stored(&sb, &id)["reviewRequest"]["note"], "please look");
+    let dismissed = http_json(&sb, &service, "task.dismiss", json!({"ids": [id]}));
+    assert_eq!(dismissed["result"]["dismissed"], json!([id]), "{dismissed}");
+    assert!(
+        !stored(&sb, &id)["dismissed"].is_null(),
+        "{}",
+        stored(&sb, &id)
+    );
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn a_generic_write_cannot_requeue_a_settled_task() {
+    let sb = setup();
+    claude(&sb, &plain());
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let t = settled(&sb, &id);
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    let result = store.update(&id, t["rev"].as_i64().unwrap(), 1.0, |task| {
+        task["state"] = json!("queued");
+    });
+    assert!(
+        result.is_err(),
+        "a settled task was requeued by a plain write"
+    );
+    assert_eq!(stored(&sb, &id)["state"], "done");
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn v10_a_wrapper_lost_with_an_open_question_settles_and_a_late_answer_is_refused() {
+    let sb = setup();
+    let log = claude(
+        &sb,
+        &Scenario {
+            turns: vec![ask("Which engine?")],
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "pick an engine");
+    let open = asked(&sb, &id);
+    assert!(open["harnessSession"].is_string(), "{open}");
+    let dir = run_dir(&sb, &id, 1);
+    let wrapper: i32 = fs::read_to_string(dir.join("pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(wrapper),
+        nix::sys::signal::Signal::SIGKILL,
+    )
+    .unwrap();
+    let t = settled(&sb, &id);
+    // The question died with the wrapper (R44): nothing is left waiting for an answer.
+    assert!(t["question"].is_null(), "{t}");
+    assert!(
+        matches!(t["state"].as_str(), Some("failed" | "partial")),
+        "{t}"
+    );
+    let late = http_json(
+        &sb,
+        &service,
+        "task.answer",
+        json!({"id": id, "text": "too late"}),
+    );
+    assert_eq!(code(&late), "conflict", "{late}");
+    assert_eq!(starts(&log).len(), 1, "an answer started another agent");
+    drop(service);
+    quiet(&sb);
+}
+
+#[test]
+fn d13_dispatch_answer_reaches_the_live_attempt_of_managed_work() {
+    let sb = setup();
+    let log = claude(
+        &sb,
+        &Scenario {
+            turns: vec![ask("Which index?")],
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let submitted = http_json(
+        &sb,
+        &service,
+        "dispatch.submit",
+        json!({"goal": "pick an index", "repo": sb.repo().display().to_string(),
+            "options": {}}),
+    );
+    let id = submitted["result"]["task_id"].as_str().unwrap().to_owned();
+    let open = asked(&sb, &id);
+    let reply = http_json(
+        &sb,
+        &service,
+        "dispatch.answer",
+        json!({"id": id, "text": "btree", "requestId": "ans-1",
+            "expect_rev": open["rev"]}),
+    );
+    assert!(reply.get("error").is_none(), "{reply}");
+    let task = settled(&sb, &id);
+    assert_eq!(task["state"], "done", "{task}");
+    assert!(journal(&sb, &id, 1).contains("btree"));
+    assert_eq!(starts(&log).len(), 1, "an answer started another agent");
+    // The same request again is a replay, not a second answer.
+    let replay = http_json(
+        &sb,
+        &service,
+        "dispatch.answer",
+        json!({"id": id, "text": "btree", "requestId": "ans-1", "expect_rev": open["rev"]}),
+    );
+    assert!(replay.get("error").is_none(), "{replay}");
+    drop(service);
+    quiet(&sb);
+}

@@ -15,8 +15,10 @@ mod lineage;
 mod record_review;
 mod record_stop;
 mod request_review;
+mod resume;
 mod schema;
 mod semantics;
+mod work_review;
 
 pub use brief::{AdmissionError, ExecutorResolution, ValidationContext};
 pub use capacity::{
@@ -93,7 +95,9 @@ pub use projects::{read_project_strategies, validate_project_strategies};
 pub use record_review::{RecordReviewError, TASK_KINDS, record_review_verdict};
 pub use record_stop::{RecordStopError, record_task_stop, record_task_stop_native};
 pub use request_review::{RequestReviewError, request_review};
+pub use resume::{ResumeError, Turn, last_executor, resumable_session, resume_turn};
 pub use wait_settled::task_wait_settled;
+pub use work_review::record_work_review;
 pub mod work_grants;
 pub mod work_restart;
 

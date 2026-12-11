@@ -2565,6 +2565,7 @@ version = "0.0.0"
 dependencies = [
  "chrono-tz",
  "nix 0.31.3",
+ "pacer-admission",
  "pacer-cleanup",
  "pacer-config",
  "pacer-config-ops",
@@ -2576,6 +2577,7 @@ dependencies = [
  "pacer-read-model",
  "pacer-repos",
  "pacer-routing",
+ "pacer-runner",
  "pacer-session-ops",
  "pacer-sessions",
  "pacer-store",
@@ -2585,6 +2587,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

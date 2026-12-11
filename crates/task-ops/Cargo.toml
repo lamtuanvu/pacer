@@ -11,6 +11,7 @@ tokio.workspace = true
 serde_json.workspace = true
 pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-js-json = { path = "../js-json" }
+pacer-admission = { path = "../admission" }
 pacer-cleanup = { path = "../cleanup" }
 pacer-config = { path = "../config" }
 pacer-config-ops = { path = "../config-ops" }
@@ -18,6 +19,7 @@ pacer-dispatch-ops = { path = "../dispatch-ops" }
 pacer-engine = { path = "../engine" }
 pacer-repos = { path = "../repos" }
 pacer-routing = { path = "../routing" }
+pacer-runner = { path = "../runner" }
 pacer-store = { path = "../store" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-read-model = { path = "../read-model" }
@@ -25,6 +27,7 @@ pacer-sessions = { path = "../sessions" }
 pacer-session-ops = { path = "../session-ops" }
 chrono-tz = { version = "0.10.4", default-features = false, features = ["std"] }
 rand = "0.9"
+uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10"
 rusqlite = { version = "0.41", features = ["bundled"] }
 

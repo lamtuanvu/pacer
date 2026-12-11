@@ -148,6 +148,28 @@ fn resume_turn_requeues_settled_and_stopped_work() {
 }
 
 #[test]
+fn a_generic_write_cannot_requeue_settled_work() {
+    for from in ["done", "failed", "partial", "limit", "needs_input"] {
+        let (_dir, mut store) = seeded(from);
+        let error = store
+            .update(ID, 1, 2000.0, |task| task["state"] = json!("queued"))
+            .unwrap_err();
+        assert!(
+            matches!(error, StoreError::StateChanged { .. }),
+            "{from}: {error:?}"
+        );
+        assert_eq!(store.read(ID).unwrap().unwrap()["state"], from);
+        // The named row still does it.
+        let written = store
+            .transition(ID, 1, 2000.0, Transition::ResumeTurn, |task| {
+                task["state"] = json!("queued")
+            })
+            .unwrap();
+        assert_eq!(written["state"], "queued");
+    }
+}
+
+#[test]
 fn only_the_named_owner_restart_requeues_stopped_work() {
     allowed(Transition::OwnerRestart, "stopped", "queued");
     for from in ["queued", "running", "done", "failed", "needs_input"] {

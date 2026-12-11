@@ -332,6 +332,15 @@ async fn forward_input<
             && let Some(request) = request.as_ref()
         {
             let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+            if pacer_foundation::core_off::is_off() && crate::native::core_off_lifecycle(op.name) {
+                crate::native::msg_write_sync::trace(op.name, request.get("id"));
+                let result =
+                    crate::native::core_off_lifecycle_call(&ctx.at_now(), op.name, params).await;
+                if let Some(id) = request.get("id") {
+                    write_line(out, &rpc_line(id, result)?).await?;
+                }
+                continue;
+            }
             // The shared per-area forward decision: HTTP and stdio agree.
             if !crate::native::forward::stays_forwarded(&ctx.at_now(), op.name, &params) {
                 let request_ctx = ctx.at_now();
@@ -1293,7 +1302,8 @@ async fn proxy(core: Option<Vec<String>>, env: HashMap<String, String>) -> io::R
     }
     let scoped_list = scoped_work.then(|| crate::native::scoped_forward(core_off));
     let registry = service_registry(scoped_list.as_deref().unwrap_or(forward));
-    let forward_hello = scoped_work
+    // With no core the door answers hello itself, scoped or not: nothing can take a forward.
+    let forward_hello = (scoped_work && !core_off)
         || forward
             .split(',')
             .map(str::trim)

@@ -114,6 +114,30 @@ pub(crate) use task_review_ops::needs_task_review_bridge;
 pub(crate) use task_stop_ops::needs_task_stop_bridge;
 pub(crate) use task_stop_ops::task_stop_native;
 
+/// Operations whose core-off answer is native on every door (S1.11): wait and review, and the
+/// attention actions (answer, dismiss and request-review take their own routes).
+pub(crate) fn core_off_lifecycle(op: &str) -> bool {
+    matches!(
+        op,
+        "task.wait" | "task.review" | "attention.dismiss" | "attention.snooze"
+    )
+}
+
+#[allow(clippy::result_large_err)]
+pub(crate) async fn core_off_lifecycle_call(
+    ctx: &Ctx,
+    op: &str,
+    params: Value,
+) -> Result<Value, pacer_foundation::api::CoreError> {
+    match op {
+        "task.wait" => pacer_task_ops::task_wait_ops::task_wait_native(ctx, params).await,
+        "task.review" => {
+            pacer_task_ops::task_review_native::task_review_core_off(ctx, params).await
+        }
+        _ => pacer_task_ops::attention_ops::attention_core_off(ctx, op, params).await,
+    }
+}
+
 /// Operations a front door answers without a Core plugin channel (examples, parity tools).
 pub fn registry(forward: &str) -> Registry<'static> {
     Registry::new(register::native_ops(), forward)

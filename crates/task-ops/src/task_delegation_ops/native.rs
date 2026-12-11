@@ -256,6 +256,7 @@ fn retry_request(
     executor: Option<&str>,
     from_panel: bool,
     answer: Option<&str>,
+    feedback: Option<&str>,
 ) -> Result<Retried, CoreError> {
     let id = task["id"].as_str().unwrap_or_default().to_owned();
     if task["kind"] == "orchestrate" {
@@ -273,13 +274,19 @@ fn retry_request(
         ));
     }
     let projects = read_project_strategies(&ctx.pacer_home).map_err(policy_error)?;
-    let repo = match task["repo"]
-        .as_object()
-        .filter(|r| r.get("identityUnverified").is_none())
+    // The repository is identified again (its git common directory), not taken from the record:
+    // a checkout that now belongs to another repository is not the one the task ran in.
+    let repo = policy_repo(ctx, repo_dir, &projects)?;
+    if let Some(recorded) = task["repo"]["key"].as_str()
+        && task["repo"].get("identityUnverified").is_none()
+        && repo.get("identityUnverified").is_none()
+        && repo["key"].as_str() != Some(recorded)
     {
-        Some(repo) => Value::Object(repo.clone()),
-        None => policy_repo(ctx, repo_dir, &projects)?,
-    };
+        return Err(CoreError::new(
+            Code::Conflict,
+            "the repository's identity changed since the task ran; start a new task",
+        ));
+    }
     let recorded = [
         &task["result"]["worktree"],
         &task["worktree"],
@@ -294,6 +301,14 @@ fn retry_request(
     .find(|p| p.starts_with('/'))
     .map(str::to_owned);
     let mut brief = task["brief"].clone();
+    if let Some(note) = feedback.map(str::trim).filter(|n| !n.is_empty()) {
+        let merged = [brief["feedback"].as_str().unwrap_or(""), note]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        brief["feedback"] = json!(merged);
+    }
     let mut input = json!({"repoValidated": true, "retryOf": id, "force": task["force"] == true});
     let mut worktree_reason = task["placement"]["reason"].clone();
     let mut placement = ["current", "new"]
@@ -465,6 +480,29 @@ pub(super) fn retry_one(
     from_panel: bool,
     answer: Option<&str>,
 ) -> Result<(Value, Value), CoreError> {
+    retry_inner(ctx, id, expect_rev, executor, from_panel, answer, None)
+}
+
+/// `send_back` and `retry` of a review: another task with the reviewer's note in its brief.
+pub(crate) fn retry_with_feedback(
+    ctx: &Ctx,
+    id: &str,
+    expect_rev: Option<f64>,
+    executor: Option<&str>,
+    feedback: Option<&str>,
+) -> Result<(Value, Value), CoreError> {
+    retry_inner(ctx, id, expect_rev, executor, false, None, feedback)
+}
+
+fn retry_inner(
+    ctx: &Ctx,
+    id: &str,
+    expect_rev: Option<f64>,
+    executor: Option<&str>,
+    from_panel: bool,
+    answer: Option<&str>,
+    feedback: Option<&str>,
+) -> Result<(Value, Value), CoreError> {
     let (mut store, task) = open_task(ctx, id)?;
     if expect_rev.is_some_and(|rev| task["rev"].as_f64() != Some(rev)) {
         return Err(changed(ctx, &task));
@@ -489,7 +527,8 @@ pub(super) fn retry_one(
             "retrying or answering an interactive or managed task is not available in this build yet",
         ));
     }
-    let Retried { mut request } = retry_request(ctx, &task, executor, from_panel, answer)?;
+    let Retried { mut request } =
+        retry_request(ctx, &task, executor, from_panel, answer, feedback)?;
     let rev = task["rev"].clone();
     let owned = id.to_owned();
     let answer_text = answer.map(str::to_owned);
@@ -585,18 +624,116 @@ pub(super) fn retry_all(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
     Ok(json!({"retried": retried, "skipped": skipped}))
 }
 
+/// `task.answer` (R48): the live attempt's open question first, then a resumed turn on the
+/// task's harness session, then a retry with the answer in its brief.
 pub(super) fn answer(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
     let id = p["id"].as_str().unwrap_or_default();
     let text = p["text"].as_str().unwrap_or_default();
-    let (retry, of) = retry_one(
-        ctx,
-        id,
-        p.get("expect_rev").and_then(Value::as_f64),
-        None,
-        false,
-        Some(text),
-    )?;
+    let expect_rev = p.get("expect_rev").and_then(Value::as_f64);
+    let (mut store, task) = open_task(ctx, id)?;
+    if expect_rev.is_some_and(|rev| task["rev"].as_f64() != Some(rev)) {
+        return Err(changed(ctx, &task));
+    }
+    if task["interactionMode"] == "conversation"
+        || pacer_lifecycle::work_node_exists(&mut store, id) != Some(false)
+    {
+        return Err(CoreError::new(
+            Code::Unavailable,
+            "retrying or answering an interactive or managed task is not available in this build yet",
+        ));
+    }
+    if live_question(&task) {
+        let task = answer_live_question(ctx, &mut store, &task, text)?;
+        return Ok(json!({"task": summary(&task), "retry": summary(&task)}));
+    }
+    let waiting = task["state"] == "needs_input"
+        && task["question"].is_object()
+        && task["question"].get("answer").is_none()
+        && task["retriedBy"].is_null();
+    if waiting && pacer_lifecycle::resumable_session(&task).is_some() {
+        let rev = task["rev"].as_i64().unwrap_or_default();
+        let queued = pacer_lifecycle::resume_turn(
+            &mut store,
+            id,
+            rev,
+            &pacer_lifecycle::Turn::Answer(text.to_owned()),
+            ctx.now,
+        )
+        .map_err(|error| match error {
+            pacer_lifecycle::ResumeError::Conflict { .. } => changed(ctx, &task),
+            pacer_lifecycle::ResumeError::UnknownTask(id) => {
+                CoreError::new(Code::UnknownTask, format!("unknown task {id}"))
+            }
+            pacer_lifecycle::ResumeError::Store(e) => store_error(e),
+        })?;
+        return Ok(json!({"task": summary(&queued), "retry": summary(&queued)}));
+    }
+    let (retry, of) = retry_one(ctx, id, expect_rev, None, false, Some(text))?;
     Ok(json!({"task": summary(&of), "retry": summary(&retry)}))
+}
+
+/// A running attempt that has asked and not been answered.
+pub(crate) fn live_question(task: &Value) -> bool {
+    task["state"] == "running"
+        && task["question"].is_object()
+        && task["question"].get("answer").is_none()
+        && task["run"]["dir"].is_string()
+        && task["run"]["pid"].as_i64().is_some()
+}
+
+/// How long a live answer waits for the attempt's tracker to deliver it.
+const LIVE_DELIVERY: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// R48 step 1: the answer reaches the agent through the attempt's own tracker, in the same
+/// process that holds its channel. The open request is read from the attempt's journal before
+/// anything is recorded, so a stale question is refused and the stored `question` is untouched.
+pub(crate) fn answer_live_question(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    task: &Value,
+    text: &str,
+) -> Result<Value, CoreError> {
+    use pacer_runner::answer::{AnswerError, answer_live};
+    let id = task["id"].as_str().unwrap_or_default();
+    let dir = std::path::PathBuf::from(task["run"]["dir"].as_str().unwrap_or_default());
+    let pid = task["run"]["pid"]
+        .as_i64()
+        .and_then(|p| i32::try_from(p).ok());
+    let delivered = pid
+        .ok_or_else(|| CoreError::new(Code::Conflict, "task is not waiting for a live answer"))
+        .and_then(|pid| {
+            answer_live(&dir, pid, text, ctx.now, LIVE_DELIVERY).map_err(|e| match e {
+                AnswerError::NoQuestion => {
+                    CoreError::new(Code::Conflict, "task is not waiting for a live answer")
+                }
+                AnswerError::AttemptGone => CoreError::new(
+                    Code::Conflict,
+                    "attempt gone: its open question ended with it",
+                ),
+                AnswerError::Duplicate => {
+                    CoreError::new(Code::Conflict, "the question was already answered")
+                }
+                AnswerError::Unreachable => CoreError::new(
+                    Code::Unavailable,
+                    "the attempt did not take the answer in time; try again",
+                ),
+                AnswerError::Refused(why) => CoreError::new(Code::Conflict, why),
+                AnswerError::Io(why) => CoreError::new(Code::Internal, why),
+            })
+        })?;
+    // The tracker clears the question when the agent resolves it; if it has not yet, record it.
+    let _ = delivered;
+    let _ = store.update_current(id, ctx.now, |t| {
+        if t["question"].is_object() && t["question"].get("answer").is_none() {
+            t["question"]["answer"] = json!(text);
+            t["question"]["answeredAt"] = json!(ctx.now);
+        }
+        Ok(())
+    });
+    store
+        .read(id)
+        .map_err(store_error)?
+        .ok_or_else(|| CoreError::new(Code::UnknownTask, format!("unknown task {id}")))
 }
 
 /// `ask`: record one question for the current attempt. The parent's message (S5) is not sent.

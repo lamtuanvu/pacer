@@ -28,8 +28,8 @@ use pacer_lifecycle::work_grants::{
 };
 use pacer_lifecycle::work_restart::{Restart, RestartRequest, restart_work};
 use pacer_lifecycle::{
-    AdmissionState, RecordReviewError, RecordStopError, project_selection, read_project_strategies,
-    record_review_verdict, record_task_stop, task_wait_settled,
+    AdmissionState, RecordStopError, project_selection, read_project_strategies,
+    record_task_stop_native, record_work_review, task_wait_settled,
 };
 use pacer_store::TaskFilter;
 use serde_json::{Map, Value, json};
@@ -500,15 +500,6 @@ pub fn dispatch_wait(ctx: &Ctx, p: Value) -> OpFuture<'_> {
     })
 }
 
-fn review_error(error: RecordReviewError) -> CoreError {
-    match error {
-        RecordReviewError::InvalidInput(m) => err(Code::InvalidInput, m),
-        RecordReviewError::UnknownTask(id) => err(Code::UnknownTask, format!("unknown task {id}")),
-        RecordReviewError::Conflict { message, .. } => err(Code::Conflict, message),
-        RecordReviewError::Store(e) => internal(e),
-    }
-}
-
 /// `dispatch.review`: record the verdict on a settled node.
 pub fn dispatch_review(ctx: &Ctx, p: Value) -> OpFuture<'_> {
     Box::pin(async move {
@@ -557,22 +548,31 @@ pub fn dispatch_review(ctx: &Ctx, p: Value) -> OpFuture<'_> {
                         "Required children must be reviewed first",
                     ));
                 }
-                let reviewed = record_review_verdict(
-                    &mut st.tasks,
-                    &id,
-                    accepted,
-                    None,
-                    note.as_deref(),
+                // The same review as `task.review`: policy, verdict, activity entry (R50).
+                let request = crate::task_review_native::Request {
+                    id: id.clone(),
+                    verdict: if accepted { "accept" } else { "reject" },
+                    note: note.clone(),
+                    kind: None,
+                    executor: None,
                     expect_rev,
-                    ctx.now,
-                )
-                .map_err(review_error)?;
+                    expect_state: None,
+                };
+                crate::task_review_native::apply_policy(ctx, &request, &task)?;
+                let reviewed = crate::task_review_native::record(
+                    ctx,
+                    &mut st.tasks,
+                    &request,
+                    None,
+                    expect_rev.unwrap_or_default(),
+                )?;
                 let provenance = if grant(ctx).is_some() {
                     "requesting-agent"
                 } else {
                     "human"
                 };
                 let db = st.tasks.connection().map_err(internal)?;
+                record_work_review(db, &reviewed, &work, provenance).map_err(internal)?;
                 append_work_event(
                     db,
                     &id,
@@ -589,7 +589,16 @@ pub fn dispatch_review(ctx: &Ctx, p: Value) -> OpFuture<'_> {
                 Ok(json!({"task": project_api_task(ctx, &mut store, &reviewed)?}))
             },
         )
-        .map_err(|e| internal(e.to_string()))?
+        .map_err(|e| internal(e.to_string()))??;
+        // Best effort, as `autoCleanTask` is.
+        pacer_cleanup::auto_clean_bounded(
+            ctx,
+            std::slice::from_ref(&id),
+            pacer_cleanup::bounded::REQUEST,
+        );
+        let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+        let latest = store.read(&id).map_err(internal)?.unwrap_or(Value::Null);
+        Ok(json!({"task": project_api_task(ctx, &mut store, &latest)?}))
     })
 }
 
@@ -613,6 +622,17 @@ fn restart(ctx: &Ctx, op: &str, p: &Value, answer: bool) -> Result<Value, CoreEr
     let mut st = open(ctx)?;
     let lock = format!("work-retry-{id}");
     with_lock(ctx, &lock, LockOptions::default(), || {
+        if answer {
+            let live = st
+                .tasks
+                .read(&id)
+                .map_err(internal)?
+                .filter(crate::task_delegation_ops::native::live_question);
+            if let Some(task) = live {
+                return answer_live_work(ctx, &mut st, &p, &input, &task, expect_rev);
+            }
+        }
+        readmit(ctx, &mut st, &id)?;
         restart_work(
             &mut st.tasks,
             &id,
@@ -629,6 +649,161 @@ fn restart(ctx: &Ctx, op: &str, p: &Value, answer: bool) -> Result<Value, CoreEr
         .map(|task| summary(&task))
     })
     .map_err(|e| internal(e.to_string()))?
+}
+
+/// `dispatch.answer` for work whose attempt is waiting on its question (R48 step 1): the answer
+/// reaches the running agent; no new attempt starts. The request id makes a repeat idempotent.
+fn answer_live_work(
+    ctx: &Ctx,
+    st: &mut AdmissionState,
+    p: &Object,
+    input: &Value,
+    task: &Value,
+    expect_rev: i64,
+) -> Result<Value, CoreError> {
+    let id = str_of(p, "id");
+    let request_id = str_of(p, "requestId");
+    let valid = (1..=128).contains(&request_id.chars().count())
+        && request_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+    if !valid {
+        return Err(err(
+            Code::InvalidInput,
+            "A stable request ID of 1–128 letters, digits, dots, dashes or underscores is required",
+        ));
+    }
+    let text = str_of(p, "text");
+    if text.is_empty() || text.encode_utf16().count() > 2000 {
+        return Err(err(
+            Code::InvalidInput,
+            "Answer must contain 1–2000 characters",
+        ));
+    }
+    scoped(ctx, st, id, true)?;
+    let key = sha(format!("answer:{request_id}"));
+    let fingerprint =
+        sha(serde_json::to_string(&json!({"kind": "answer", "input": input})).map_err(internal)?);
+    let db = st.tasks.connection().map_err(internal)?;
+    let prior: Option<String> = db
+        .query_row(
+            "SELECT fingerprint FROM work_retry_requests WHERE task_id=? AND key=?",
+            rusqlite::params![id, key],
+            |r| r.get(0),
+        )
+        .map(Some)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(other),
+        })
+        .map_err(internal)?;
+    if let Some(prior) = prior {
+        if prior != fingerprint {
+            return Err(err(
+                Code::Conflict,
+                "Request ID was used for different work",
+            ));
+        }
+        return Ok(summary(task));
+    }
+    if task["rev"].as_i64() != Some(expect_rev) {
+        return Err(err(
+            Code::Conflict,
+            "Work revision changed; reload before retrying",
+        ));
+    }
+    let work = st
+        .work(id)
+        .map_err(|e| internal(e.0))?
+        .ok_or_else(|| err(Code::UnknownTask, "Unknown managed work"))?;
+    if work["options"]["expiresAt"]
+        .as_f64()
+        .is_some_and(|at| at <= ctx.now)
+    {
+        return Err(err(Code::NotAllowed, "Work deadline has expired"));
+    }
+    let mut tasks = pacer_store::TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+    let answered =
+        crate::task_delegation_ops::native::answer_live_question(ctx, &mut tasks, task, text)?;
+    let db = st.tasks.connection().map_err(internal)?;
+    db.execute(
+        "INSERT INTO work_retry_requests(task_id,key,fingerprint,attempt) VALUES(?,?,?,?)",
+        rusqlite::params![
+            id,
+            key,
+            fingerprint,
+            answered["attempts"].as_array().map_or(0, Vec::len) as i64
+        ],
+    )
+    .map_err(internal)?;
+    Ok(summary(&answered))
+}
+
+/// Policy admission and repository identity, again, before settled work runs another attempt:
+/// the executor may have been excluded, the project policy changed, or the worktree moved to
+/// another repository since the work was submitted (S1.14 N2).
+fn readmit(ctx: &Ctx, st: &mut AdmissionState, id: &str) -> Result<(), CoreError> {
+    let Some(task) = st.tasks.read(id).map_err(internal)? else {
+        return Ok(());
+    };
+    let repo_dir = task["brief"]["repo"].as_str().unwrap_or_default();
+    if repo_dir.is_empty() || !Path::new(repo_dir).is_dir() {
+        return Ok(());
+    }
+    let projects = read_project_strategies(&ctx.pacer_home).map_err(policy_error)?;
+    let repo = policy_repo(ctx, repo_dir, &projects)?;
+    if let Some(recorded) = task["repo"]["key"].as_str()
+        && task["repo"].get("identityUnverified").is_none()
+        && repo.get("identityUnverified").is_none()
+        && repo["key"].as_str() != Some(recorded)
+    {
+        return Err(err(
+            Code::Conflict,
+            "The repository's identity changed since the work was submitted",
+        ));
+    }
+    if let Some(tree) = task["worktree"].as_str().filter(|t| Path::new(t).exists())
+        && std::fs::canonicalize(tree).ok() != std::fs::canonicalize(repo_dir).ok()
+    {
+        let common = |dir: &str| {
+            std::process::Command::new("git")
+                .args([
+                    "-C",
+                    dir,
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-common-dir",
+                ])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| std::fs::canonicalize(String::from_utf8_lossy(&o.stdout).trim()).ok())
+        };
+        let (original, candidate) = (common(repo_dir), common(tree));
+        if original.is_none() || original != candidate {
+            return Err(err(
+                Code::Conflict,
+                "Task worktree no longer belongs to its repository",
+            ));
+        }
+    }
+    let executor = pacer_lifecycle::last_executor(&task);
+    crate::task_delegation_ops::policy_gate(ctx)
+        .apply(
+            pacer_lifecycle::policy::PolicyPoint::Delegate,
+            &json!({"repo": repo, "brief": task["brief"], "executor": executor,
+                "retryOf": id}),
+            std::time::Instant::now() + Duration::from_secs(30),
+        )
+        .map(|_| ())
+        .map_err(|refusal| match refusal {
+            pacer_lifecycle::policy::PolicyRefusal::Unavailable(message) => {
+                err(Code::Unavailable, message)
+            }
+            pacer_lifecycle::policy::PolicyRefusal::NotAllowed { reason, .. } => {
+                err(Code::NotAllowed, reason)
+            }
+        })
 }
 
 /// `dispatch.retry`: another attempt for settled work.
@@ -650,8 +825,8 @@ fn stop_error(error: RecordStopError) -> CoreError {
     }
 }
 
-/// `dispatch.stop`: stop every live node of the subtree. Signalling a live executor is S1.10:
-/// a running node gets `stopPending`, which the attempt runner honours.
+/// `dispatch.stop`: stop every live node of the subtree. A running node gets `stopPending`, which
+/// its attempt's tracker (or supervision, when it has none) carries out (R52).
 pub fn dispatch_stop(ctx: &Ctx, p: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = params(ctx, "dispatch.stop", &p)?;
@@ -696,11 +871,7 @@ pub fn dispatch_stop(ctx: &Ctx, p: Value) -> OpFuture<'_> {
             if settled || (current["state"] == "needs_input" && current["live"] != true) {
                 continue;
             }
-            let alive = [current["runnerPid"].as_i64(), current["childPid"].as_i64()]
-                .into_iter()
-                .flatten()
-                .any(pid_alive);
-            match record_task_stop(&mut st.tasks, &node, None, ctx.now, alive) {
+            match record_task_stop_native(&mut st.tasks, &node, None, ctx.now) {
                 Ok(_) => {}
                 Err(RecordStopError::Conflict { .. }) => {}
                 Err(e) => return Err(stop_error(e)),
