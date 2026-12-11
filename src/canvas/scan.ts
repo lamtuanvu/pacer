@@ -343,7 +343,8 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
 
   const branch = base.state === "ok" ? checkoutBranch(base.root) : null;
   const state: ProjectState = { project, views, boards, sections: indexSections, branch, ...(hidden.size ? { hiddenViews: [...hidden] } : {}) };
-  const boardKeys = new Map(boards.map(b => [boardKey(b), JSON.stringify(b)]));
+  // Changes are what the canvas sees: a view that becomes hidden (a build step's, once its build is recorded) removes its boards from it.
+  const boardKeys = new Map(shownState(state).boards.map(b => [boardKey(b), JSON.stringify(b)]));
   const projectKey = JSON.stringify([project.name, project.root, project.rev, project.indexError, project.sendMode, indexBoards, indexSections, branch, views]);
   const changedBoards = [...boardKeys].filter(([k, v]) => diffBase?.boardKeys.get(k) !== v).map(([k]) => k);
   // Removed boards: against the last scan, plus removals an undelivered scan reported.
@@ -361,7 +362,7 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
 export function scanEvents(result: ScanResult): CanvasEvent[] {
   const { changed } = result;
   // Events carry what the canvas shows: a build step's view and its boards stay out.
-  const state = shownState(result.state), hidden = new Set(result.state.hiddenViews ?? []);
+  const state = shownState(result.state);
   const { project } = state;
   const events: CanvasEvent[] = [];
   if (changed.index) {
@@ -374,7 +375,6 @@ export function scanEvents(result: ScanResult): CanvasEvent[] {
   for (const key of changed.boards) {
     const id = `${project.id}/${key}`;
     const board = byKey.get(key);
-    if (!board && [...hidden].some(view => key.startsWith(`${view}/`))) continue;
     events.push(board
       ? { type: "entity", data: { kind: "canvas_board", id, value: { projectId: project.id, ...board } } }
       : { type: "entity", data: { kind: "canvas_board", id, removed: true } });

@@ -602,3 +602,22 @@ test("a build step's verify gets the board's picture beside the built screen: it
     expect(got.compared?.shots?.board).toBeTruthy();
   } finally { await shutdownPlugins(ctx); }
 });
+
+test("S3: a build step's board the canvas saw before the build was recorded is removed from it once the build is known", async () => {
+  const { canvasDatabase, listBuilds, recordBuild } = await import("../src/canvas/store");
+  const { scanEvents, scanProject } = await import("../src/canvas/scan");
+  const { ctx, id, repo } = await world();
+  try {
+    const { run, step, workdir } = await builtStep(ctx, id, repo);
+    writeFileSync(join(workdir, "design", "boards", "home.html"), HTML + "<p>built</p>");
+    const builds = listBuilds(ctx, id);
+    // The window between the run's first step and the build's record: the step's view is an ordinary view.
+    canvasDatabase(ctx).query("DELETE FROM canvas_builds WHERE project_id = ?").run(id);
+    const before = scanEvents(scanProject(ctx, id));
+    const key = `${id}/task:${step.id}/home`;
+    expect(before.some(e => e.type === "entity" && e.data.id === key && !("removed" in e.data))).toBe(true);
+    for (const b of builds) recordBuild(ctx, id, b.board, run, b.hash);
+    const after = scanEvents(scanProject(ctx, id));
+    expect(after.some(e => e.type === "entity" && e.data.id === key && (e.data as { removed?: boolean }).removed === true)).toBe(true);
+  } finally { await shutdownPlugins(ctx); }
+});
