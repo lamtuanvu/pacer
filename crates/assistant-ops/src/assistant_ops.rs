@@ -7,6 +7,9 @@
 //! `assistant.summarise` are decided here and run over the Core bridge in [`turn`] until the turn engine is native.
 //! Retention, settling of interrupted turns and pruning of conversation directories belong to the supervised
 //! loop in [`housekeeping`], not to a read or an ask.
+//!
+//! A turn's tools are [`turn_tools`]: the read tools of [`tools`], `propose_action` cards from [`actions`], the
+//! [`digest`], redaction ([`redact`], over the keys [`secrets`] reads) and the turn's `pag_` grant.
 #![allow(clippy::result_large_err)]
 use chrono::{Duration, LocalResult, TimeZone};
 use pacer_foundation::{
@@ -21,15 +24,21 @@ use pacer_store::{
 use serde_json::{Map, Value, json};
 use strategy::Place;
 
+pub mod actions;
 mod admission;
 mod backends;
 mod card;
+pub mod digest;
 pub mod housekeeping;
 mod params;
-mod redact;
+pub mod redact;
+pub mod secrets;
 mod strategy;
+pub mod tools;
 pub mod turn;
-pub use admission::CachedStatus;
+pub mod turn_tools;
+pub use admission::{CachedStatus, budget_view, cached_status};
+pub use card::Task as CardTask;
 use params::{Params, parse};
 
 const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
@@ -331,7 +340,7 @@ pub fn assistant_card_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         else {
             unreachable!("card params")
         };
-        card::refresh(ctx, &turn_id, &card_id)
+        card::refresh(ctx, &turn_id, &card_id).await
     })
 }
 

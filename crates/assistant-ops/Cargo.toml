@@ -16,6 +16,8 @@ pacer-read-model = { path = "../read-model" }
 pacer-status = { path = "../status" }
 pacer-store = { path = "../store" }
 pacer-account-ops = { path = "../account-ops" }
+pacer-repos = { path = "../repos" }
+rand = "0.9"
 nix = { version = "0.31", features = ["signal"] }
 regex = "1"
 tokio.workspace = true

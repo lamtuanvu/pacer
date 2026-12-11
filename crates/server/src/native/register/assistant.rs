@@ -59,5 +59,9 @@ pub(crate) fn ops() -> &'static [NativeOp] {
             name: "assistant.card.refresh",
             call: assistant_ops::assistant_card_refresh,
         },
+        NativeOp {
+            name: "assistant.tool",
+            call: assistant_ops::turn_tools::assistant_tool,
+        },
     ]
 }

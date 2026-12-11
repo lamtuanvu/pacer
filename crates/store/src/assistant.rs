@@ -9,7 +9,8 @@ use rusqlite::{
 };
 use serde_json::{Map, Value, json};
 
-mod tool_lines;
+pub mod grants;
+pub mod tool_lines;
 
 type Result<T> = std::result::Result<T, StoreError>;
 

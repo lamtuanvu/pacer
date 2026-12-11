@@ -206,8 +206,19 @@ fn forward_override_removes_only_selected_native_ops() {
             .get("assistant.summarise")
             .is_none()
     );
-    // `assistant.tool` is served by the TypeScript core: only it holds a live turn's tool context.
-    assert!(registry("").get("assistant.tool").is_none());
+    // `assistant.tool` is native for a turn this process opened; any other turn stays with the core.
+    assert!(registry("").get("assistant.tool").is_some());
+    let ctx = pacer_foundation::Ctx::with(
+        "/nonexistent".into(),
+        "/nonexistent/pacer".into(),
+        Default::default(),
+        1.0,
+    );
+    assert!(crate::native::forward::stays_forwarded(
+        &ctx,
+        "assistant.tool",
+        &serde_json::json!({"turnId": "turn-1", "name": "budget"})
+    ));
 }
 
 #[test]

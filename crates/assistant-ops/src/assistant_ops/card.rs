@@ -1,7 +1,7 @@
 //! `assistant.card.refresh`: rebuild a card whose task changed, with the task's current revision, and redraw
 //! the rows and question it shows from the task as it is now (`refreshCard` and `describe` in `actions.ts`).
 use super::redact::Redactor;
-use super::strategy::{self, agent_name, entries};
+use super::strategy::agent_name;
 use super::{not_found, with_db};
 use pacer_foundation::{Ctx, api::CoreError};
 use pacer_read_model::{js::stringify, tasks::task_data};
@@ -9,7 +9,7 @@ use pacer_store::{TaskStore, assistant};
 use serde_json::{Value, json};
 
 /// What each task op does, in words that are true of that op whatever its arguments.
-fn changes(kind: &str) -> Option<&'static str> {
+pub(super) fn changes(kind: &str) -> Option<&'static str> {
     match kind {
         "retry" => Some("Starts a new attempt in the same worktree when it still exists."),
         "stop" => Some("Stops the task and the work under it."),
@@ -19,7 +19,7 @@ fn changes(kind: &str) -> Option<&'static str> {
 }
 
 /// `taskStatus({state}).label`.
-fn status_label(state: &str) -> &'static str {
+pub(super) fn status_label(state: &str) -> &'static str {
     match state {
         "needs_input" => "Needs your answer",
         "running" => "Working",
@@ -34,7 +34,7 @@ fn status_label(state: &str) -> &'static str {
 }
 
 /// `executorLabel(id)` with no account list: an agent's name, its account, and the host it runs on.
-fn executor_label(id: &str) -> String {
+pub(super) fn executor_label(id: &str) -> String {
     if id.is_empty() {
         return "Automatic".to_owned();
     }
@@ -57,7 +57,7 @@ fn executor_label(id: &str) -> String {
 }
 
 /// Redacted first, then cut: a secret is never clipped into something the redactor no longer recognises. One line.
-fn line(redactor: &Redactor, text: &str, max: usize) -> String {
+pub(super) fn line(redactor: &Redactor, text: &str, max: usize) -> String {
     let clean = redactor.text(text);
     let one = clean
         .split(|c: char| {
@@ -74,14 +74,14 @@ fn line(redactor: &Redactor, text: &str, max: usize) -> String {
 }
 
 /// The task a card concerns, as the card's rows draw it.
-struct Task {
-    rev: Value,
-    title: String,
-    state: String,
-    executor: Option<String>,
+pub struct Task {
+    pub rev: Value,
+    pub title: String,
+    pub state: String,
+    pub executor: Option<String>,
 }
 
-fn read_task(ctx: &Ctx, id: &str) -> Result<Option<Task>, CoreError> {
+pub(super) fn read_task(ctx: &Ctx, id: &str) -> Result<Option<Task>, CoreError> {
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(super::store_error)?;
     let Some(record) = store.read(id).map_err(super::store_error)? else {
         return Ok(None);
@@ -103,44 +103,52 @@ fn read_task(ctx: &Ctx, id: &str) -> Result<Option<Task>, CoreError> {
     }))
 }
 
-/// Every configured endpoint key pacer can read without a prompt, plus the service token, for redaction only.
-/// A key kept in the Keychain is not read here: pattern redaction still covers key-shaped strings.
-fn configured_secrets(ctx: &Ctx, strategy: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    for (name, account) in entries(strategy.get("accounts")) {
-        let source = account["connection"]["key"].as_str().unwrap_or("none");
-        let valid = !name.is_empty()
-            && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && name
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-        if account.get("kind").and_then(Value::as_str) != Some("endpoint")
-            || !account
-                .get("connection")
-                .is_some_and(pacer_read_model::js::truth)
-            || !valid
-        {
-            continue;
-        }
-        let key = if let Some(var) = source.strip_prefix("env:") {
-            ctx.env.get(var).cloned()
-        } else if source == "file" {
-            std::fs::read_to_string(ctx.pacer_home.join("secrets").join(format!("{name}.key"))).ok()
+/// `describe`: the subject, question and rows a task card shows. Everything comes from the task's own record and
+/// fixed copy for the op; "Runs on" appears only for an op that acts on the executor now working the task.
+pub(super) fn describe(
+    redactor: &Redactor,
+    kind: &str,
+    change: &str,
+    task: &Task,
+    id: &str,
+) -> (String, String, Vec<Value>) {
+    let subject = line(
+        redactor,
+        if task.title.is_empty() {
+            id
         } else {
-            None
-        };
-        out.extend(key.filter(|k| !k.is_empty()));
+            &task.title
+        },
+        60,
+    );
+    let active = matches!(task.state.as_str(), "running" | "needs_input");
+    let agent = (kind != "retry" && active)
+        .then_some(task.executor.as_deref())
+        .flatten()
+        .map(|e| line(redactor, &executor_label(e), 40));
+    let question = match kind {
+        "retry" => format!("Retry {subject}?"),
+        "stop" => format!(
+            "Stop {subject}{}?",
+            agent
+                .as_ref()
+                .map_or_else(String::new, |a| format!(" on {a}"))
+        ),
+        _ => format!(
+            "Answer {} on {subject}?",
+            agent.as_deref().unwrap_or("the executor")
+        ),
+    };
+    let mut facts =
+        vec![json!({"label":"Task","value":format!("{subject} · {}", status_label(&task.state))})];
+    if let Some(agent) = &agent {
+        facts.push(json!({"label":"Runs on","value":agent}));
     }
-    if let Ok(token) = std::fs::read_to_string(ctx.pacer_home.join("token")) {
-        let token = token.trim().to_owned();
-        if !token.is_empty() {
-            out.push(token);
-        }
-    }
-    out
+    facts.push(json!({"label":"Changes","value":change}));
+    (subject, question, facts)
 }
 
-pub(super) fn refresh(ctx: &Ctx, turn_id: &str, card_id: &str) -> Result<Value, CoreError> {
+pub(super) async fn refresh(ctx: &Ctx, turn_id: &str, card_id: &str) -> Result<Value, CoreError> {
     let turn = with_db(ctx, |db| assistant::turn(db, turn_id))?;
     let card = turn
         .as_ref()
@@ -162,48 +170,14 @@ pub(super) fn refresh(ctx: &Ctx, turn_id: &str, card_id: &str) -> Result<Value, 
         .or_else(|| op.strip_prefix("task."))
         .unwrap_or(op);
     let drawn = match changes(kind) {
-        Some(change) => {
-            let strategy = strategy::load(ctx)?;
-            let redactor = Redactor::new(
-                configured_secrets(ctx, &strategy),
-                ctx.home.to_string_lossy().into_owned(),
-            );
-            let subject = line(
-                &redactor,
-                if task.title.is_empty() {
-                    &id
-                } else {
-                    &task.title
-                },
-                60,
-            );
-            let active = matches!(task.state.as_str(), "running" | "needs_input");
-            let agent = (kind != "retry" && active)
-                .then_some(task.executor.as_deref())
-                .flatten()
-                .map(|e| line(&redactor, &executor_label(e), 40));
-            let question = match kind {
-                "retry" => format!("Retry {subject}?"),
-                "stop" => format!(
-                    "Stop {subject}{}?",
-                    agent
-                        .as_ref()
-                        .map_or_else(String::new, |a| format!(" on {a}"))
-                ),
-                _ => format!(
-                    "Answer {} on {subject}?",
-                    agent.as_deref().unwrap_or("the executor")
-                ),
-            };
-            let mut facts = vec![
-                json!({"label":"Task","value":format!("{subject} · {}", status_label(&task.state))}),
-            ];
-            if let Some(agent) = &agent {
-                facts.push(json!({"label":"Runs on","value":agent}));
-            }
-            facts.push(json!({"label":"Changes","value":change}));
-            Some((subject, question, facts))
-        }
+        // The same redactor a turn uses: configured keys from every source, the token and the home path.
+        Some(change) => Some(describe(
+            &super::secrets::redactor_for(ctx).await,
+            kind,
+            change,
+            &task,
+            &id,
+        )),
         None => None,
     };
     let rev = task.rev;

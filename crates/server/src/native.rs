@@ -1,4 +1,5 @@
 pub(crate) mod agent_apply_sync;
+pub(crate) mod assistant_reads;
 pub(crate) mod extension_calls;
 pub(crate) mod forward;
 pub(crate) mod pairing;

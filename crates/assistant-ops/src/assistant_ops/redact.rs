@@ -1,7 +1,9 @@
 //! Redaction of what a card shows (`src/assistant/redact.ts`, `createRedactor`): exact configured secrets, key-shaped
 //! strings, PEM blocks, bearer and authorization headers, JWTs, high-entropy long tokens and the home path.
 //! pacer's own identifiers and commit SHAs survive so the assistant can still quote them. Idempotent.
+//! [`StreamRedactor`] redacts text that arrives in pieces (`createStreamRedactor`).
 use regex::Regex;
+use serde_json::Value;
 use std::{collections::HashMap, sync::OnceLock};
 
 const REDACTED: &str = "[redacted]";
@@ -63,14 +65,15 @@ fn entropy(text: &str) -> f64 {
         .sum()
 }
 
-pub(crate) struct Redactor {
+#[derive(Clone, Debug, Default)]
+pub struct Redactor {
     secrets: Vec<String>,
     home: String,
 }
 
 impl Redactor {
     /// Secrets shorter than four characters are not matched; the longest goes first.
-    pub(crate) fn new(secrets: Vec<String>, home: String) -> Self {
+    pub fn new(secrets: Vec<String>, home: String) -> Self {
         let mut secrets: Vec<String> = secrets
             .into_iter()
             .filter(|s| s.chars().count() >= 4)
@@ -81,7 +84,29 @@ impl Redactor {
         Self { secrets, home }
     }
 
-    pub(crate) fn text(&self, input: &str) -> String {
+    /// Every string in `value`, redacted; keys and every other value unchanged.
+    pub fn json(&self, value: &Value) -> Value {
+        match value {
+            Value::String(text) => Value::String(self.text(text)),
+            Value::Array(items) => Value::Array(items.iter().map(|v| self.json(v)).collect()),
+            Value::Object(map) => {
+                Value::Object(map.iter().map(|(k, v)| (k.clone(), self.json(v))).collect())
+            }
+            other => other.clone(),
+        }
+    }
+
+    /// The exact strings it replaces (configured secrets and the home path): a stream holds back any text that
+    /// may begin one.
+    pub fn literals(&self) -> Vec<String> {
+        let mut out = self.secrets.clone();
+        if self.home.chars().count() > 1 {
+            out.push(self.home.clone());
+        }
+        out
+    }
+
+    pub fn text(&self, input: &str) -> String {
         let mut out = input.to_owned();
         for secret in &self.secrets {
             out = out.replace(secret.as_str(), REDACTED);
@@ -121,3 +146,139 @@ impl Redactor {
         out
     }
 }
+
+fn stream_patterns() -> Option<&'static (Regex, Regex, Regex, Regex)> {
+    static P: OnceLock<Option<(Regex, Regex, Regex, Regex)>> = OnceLock::new();
+    P.get_or_init(|| {
+        Some((
+            Regex::new(r"-----END [A-Z0-9 ]*-----").ok()?,
+            Regex::new(r"(?-u:\b)(?i-u:authorization)").ok()?,
+            Regex::new(r"^(?i-u:authorization)(?:\s*|\s*[:=]\s*[^\r\n]*)$").ok()?,
+            Regex::new(r"(?-u:\b)(?i-u:bearer)\s*\S*$").ok()?,
+        ))
+    })
+    .as_ref()
+}
+
+/// Redacts text that arrives in pieces, as an answer streams: what it returns, joined, is the redacted whole
+/// (`createStreamRedactor`).
+///
+/// A secret can be cut across two deltas, so a piece is never redacted alone. The text received so far is
+/// redacted up to a safe cut and only what that adds to what was shown goes out. The cut is the last whitespace,
+/// moved back to hold any tail that may still become one of the redactor's exact strings, an open PEM block, an
+/// Authorization header until the end of its line and `Bearer` until its token arrives. Should a redaction still
+/// disagree with what was shown, nothing more is shown until it agrees again or the text ends.
+pub struct StreamRedactor {
+    redactor: Redactor,
+    literals: Vec<String>,
+    raw: String,
+    shown: String,
+}
+
+impl StreamRedactor {
+    pub fn new(redactor: Redactor) -> Self {
+        let literals = redactor
+            .literals()
+            .into_iter()
+            .filter(|l| l.chars().count() > 1)
+            .collect();
+        Self {
+            redactor,
+            literals,
+            raw: String::new(),
+            shown: String::new(),
+        }
+    }
+
+    fn show(&mut self, upto: usize) -> String {
+        let clean = self.redactor.text(&self.raw[..upto]);
+        if clean.len() <= self.shown.len() || !clean.starts_with(self.shown.as_str()) {
+            return String::new();
+        }
+        let next = clean[self.shown.len()..].to_owned();
+        self.shown = clean;
+        next
+    }
+
+    /// Where the text that may still be redacted, from an earlier word on, starts.
+    fn open(&self) -> usize {
+        let raw = self.raw.as_str();
+        let mut at = raw.len();
+        for literal in &self.literals {
+            let from = (raw.len() + 1).saturating_sub(literal.len());
+            for i in from..at {
+                if raw.is_char_boundary(i) && literal.starts_with(&raw[i..]) {
+                    at = i;
+                    break;
+                }
+            }
+        }
+        // The patterns are constants; without them every held-back rule falls back to holding the whole text.
+        let Some((pem_end, auth, header, bearer)) = stream_patterns() else {
+            return 0;
+        };
+        if let Some(pem) = raw.rfind("-----BEGIN")
+            && !pem_end.is_match(&raw[pem..])
+        {
+            at = at.min(pem);
+        }
+        // A header name that has, or may still get, a value on its line; the word in a sentence is not held.
+        if let Some(m) = auth
+            .find_iter(raw)
+            .find(|m| header.is_match(&raw[m.start()..]))
+        {
+            at = at.min(m.start());
+        }
+        if let Some(m) = bearer.find(raw) {
+            at = at.min(m.start());
+        }
+        at
+    }
+
+    /// Add the next piece; returns what may be shown now (possibly "").
+    pub fn push(&mut self, text: &str) -> String {
+        self.raw.push_str(text);
+        let space = ['\u{20}', '\n', '\t']
+            .iter()
+            .filter_map(|c| self.raw.rfind(*c))
+            .max()
+            .map_or(0, |i| i + 1);
+        let mut cut = space.min(self.open());
+        // A cut inside a whole exact string (one with a space in it) moves to its start.
+        let mut moved = true;
+        while moved && cut > 0 {
+            moved = false;
+            'literals: for literal in &self.literals {
+                // Every occurrence, overlapping ones included (`indexOf(literal, j + 1)`).
+                let mut from = 0;
+                while let Some(offset) = self.raw[from..].find(literal.as_str()) {
+                    let j = from + offset;
+                    if j >= cut {
+                        break;
+                    }
+                    if j + literal.len() > cut {
+                        cut = j;
+                        moved = true;
+                        break 'literals;
+                    }
+                    from = j + self.raw[j..].chars().next().map_or(1, char::len_utf8);
+                }
+            }
+        }
+        if cut > 0 {
+            self.show(cut)
+        } else {
+            String::new()
+        }
+    }
+
+    /// The text is complete: returns the rest.
+    pub fn flush(&mut self) -> String {
+        let all = self.raw.len();
+        self.show(all)
+    }
+}
+
+#[cfg(test)]
+#[path = "redact_tests.rs"]
+mod tests;

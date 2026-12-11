@@ -55,12 +55,78 @@ fn one_line(text: &str) -> String {
 
 /// `toolLine(name, {})`: `(category, verb, target)`.
 pub fn tool_line(name: &str) -> (String, String, String) {
-    match TABLE.iter().find(|row| row.0 == name) {
-        Some((_, category, verb, fallback)) => (
-            (*category).to_owned(),
-            (*verb).to_owned(),
-            one_line(fallback),
-        ),
-        None => ("other".to_owned(), "Ran".to_owned(), one_line(name)),
+    tool_line_with(name, &serde_json::Map::new(), &|text| text.to_owned())
+}
+
+/// Which parsed parameters a tool's line may show (`SHOWN`). Any other tool shows only its fixed fallback.
+fn shown(name: &str) -> &'static [&'static str] {
+    match name {
+        "task_get" | "task_events" => &["id"],
+        "tasks_list" | "analytics" => &["repo"],
+        "route_explain" => &["repo", "executor"],
+        _ => &[],
     }
+}
+
+/// `ID_SHAPE`: task ids and the like, short, no spaces or prose.
+fn id_shape(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && text.chars().count() <= 128
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+}
+
+/// `scalar`: a non-empty string, or a finite number as JavaScript prints it.
+fn scalar(value: Option<&serde_json::Value>) -> Option<String> {
+    match value? {
+        serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
+        serde_json::Value::Number(n) => n.as_f64().filter(|f| f.is_finite()).map(|f| {
+            if f.fract() == 0.0 && f.abs() < 1e21 {
+                format!("{f:.0}")
+            } else {
+                f.to_string()
+            }
+        }),
+        _ => None,
+    }
+}
+
+/// `toolLine(name, args, redact)`: the host-drawn line of a tool call. `args` must already have passed the tool's
+/// own validation (callers pass `{}` when it failed). `redact` runs on the name and on the whole target before the
+/// clip, so a secret is never cut below the redactor's match.
+pub fn tool_line_with(
+    name: &str,
+    args: &serde_json::Map<String, serde_json::Value>,
+    redact: &dyn Fn(&str) -> String,
+) -> (String, String, String) {
+    let Some((_, category, verb, fallback)) = TABLE.iter().find(|row| row.0 == name) else {
+        return (
+            "other".to_owned(),
+            "Ran".to_owned(),
+            one_line(&redact(name)),
+        );
+    };
+    let mut parts = Vec::new();
+    for key in shown(name) {
+        let Some(value) = scalar(args.get(*key)) else {
+            continue;
+        };
+        if *key == "id" {
+            if id_shape(&value) {
+                parts.push(format!("task {value}"));
+            }
+        } else {
+            parts.push(format!("{key} {value}"));
+        }
+    }
+    let target = if parts.is_empty() {
+        (*fallback).to_owned()
+    } else {
+        parts.join(", ")
+    };
+    (
+        (*category).to_owned(),
+        (*verb).to_owned(),
+        one_line(&redact(&target)),
+    )
 }

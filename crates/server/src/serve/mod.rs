@@ -6,6 +6,9 @@ pub mod app_pages;
 #[path = "tests/app_pages.rs"]
 mod app_pages_tests;
 mod assistant_loop;
+#[cfg(feature = "test-seams")]
+mod assistant_seam;
+mod assistant_tool;
 pub mod attachment_routes;
 pub mod auth;
 pub mod core_child;
@@ -1000,6 +1003,14 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
     if let Some(route) = session_ws::route(&route_path) {
         return session_ws::upgrade(ctx, req, auth, route).await;
     }
+    // A turn's own `pag_` call to `assistant.tool` is checked with its parameters before any read (S6.A2).
+    if auth == auth::AuthKind::Task
+        && path == "/v3/ops/assistant.tool"
+        && req.method() == axum::http::Method::POST
+        && assistant_tool::bearer(&req).starts_with("pag_")
+    {
+        return assistant_tool::call(&state, &ctx, req).await;
+    }
     // The front door answers every remaining path natively. The /v2
     // compatibility family, the routes Core still owns (`still_core_route`),
     // Core-owned task/scoped grants and the documented PACER_FORWARD_OPS
@@ -1394,6 +1405,8 @@ pub async fn run_serve(
     } else {
         tokio::spawn(heartbeat::run(core.clone(), beats.clone()))
     };
+    #[cfg(feature = "test-seams")]
+    assistant_seam::start(&ctx, core.clone(), status.clone());
     let state = Arc::new(Listener {
         core,
         status,

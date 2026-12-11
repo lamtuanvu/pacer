@@ -54,6 +54,49 @@ fn cached() -> &'static Cached {
     })
 }
 
+/// The service's cached status (`computeStatus(..., { cacheOnly: true })`): never a live usage read.
+pub async fn cached_status(ctx: &Ctx) -> Result<Value, CoreError> {
+    cached().status(ctx).await
+}
+
+/// `budgetView`: the cached usage, pace and resets per account the `budget` tool reads. Never triggers a live usage
+/// read or a limits refresh.
+pub async fn budget_view(ctx: &Ctx) -> Result<Value, CoreError> {
+    let status = cached_status(ctx).await?;
+    let accounts: Vec<Value> = status["accounts"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|a| {
+            let mut row = Map::new();
+            for key in [
+                "name",
+                "kind",
+                "verdict",
+                "usedPct",
+                "pacePct",
+                "resetsAt",
+                "window",
+                "stale",
+                "capturedAt",
+            ] {
+                put(&mut row, key, a.get(key));
+            }
+            Value::Object(row)
+        })
+        .collect();
+    let mut out = Map::new();
+    put(&mut out, "mode", status.get("mode"));
+    put(&mut out, "planner", status.get("planner"));
+    out.insert(
+        "paused".into(),
+        status.get("paused").cloned().unwrap_or(Value::Null),
+    );
+    out.insert("accounts".into(), Value::Array(accounts));
+    Ok(Value::Object(out))
+}
+
 pub(super) struct Refusal {
     pub reason: String,
     pub hint: Option<&'static str>,
