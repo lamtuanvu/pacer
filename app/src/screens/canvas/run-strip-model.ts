@@ -186,6 +186,8 @@ function sentence(c: { chips: StripChip[]; now: StripChip | null; index: number;
   if (now.id === "variants" && now.state === "failed") return `Every branch failed, so there is nothing to critique. ${act("retry the step or stop the run")}`;
   if (input.runStatus === "failed" && input.runReason) return `The run failed: ${plainReason(input.runReason)} ${act("see more")}`;
   if (input.runStatus === "failed" && now.state !== "failed") return `The run failed at step ${index + 1} of ${total}, ${now.label}. ${act("see why")}`;
+  // A design run ends at the person's approve: its approved boards are built from the run, and the build's own branch carries them.
+  if (input.runStatus === "done" && !input.steps.some(r => r.stepId === "open_pr")) return "Done. You approved the design; build its boards from the canvas's Build tab.";
   if (now.id === "open_pr" && now.state === "done" && input.runStatus !== "failed" || input.runStatus === "done") return "Done. The pull request is open; the boards are in the base view after the merge.";
   if (now.id === "review" && now.state === "needs-you") return "Waiting on you: approve these designs, or ask for a revise. Comment on the boards, then answer in the run.";
   if (now.id === "approve_publish" && now.state === "needs-you") return "Waiting on you: approve publishing this run (push and open a pull request).";

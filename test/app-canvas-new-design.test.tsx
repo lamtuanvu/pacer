@@ -462,6 +462,13 @@ test("a refusal that is not a clean one (a 500) does not claim nothing was creat
   expect(text(root)).not.toContain("Nothing was created");
 });
 
+test("a design run that ended at the person's approve says to build its boards from the canvas, never that a pull request is open", () => {
+  const steps = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "done"), row("critique", "done"), row("review", "done")];
+  const m = read(steps, { runStatus: "done" });
+  expect(m.sentence).toBe("Done. You approved the design; build its boards from the canvas's Build tab.");
+  expect(m.status).toEqual({ label: "Done", tone: "good" });
+});
+
 test("on the run's own page the strip never tells the person to open the run", async () => {
   dom = installDom();
   const steps = [row("system", "done"), row("variants", "waiting", { branch: "a", taskId: "tsk_a", result: { boards: ["x"] } }), row("variants", "waiting", { branch: "b", taskId: "tsk_b", result: { boards: ["y"] } })].map(r => ({ ...r, runId: "run_1" }));

@@ -69,11 +69,13 @@ export type BuildView =
   | { kind: "handed" }
   | { kind: "stale" }
   | { kind: "compared"; stale: false };
-export function buildView(b: Pick<BoardState, "status" | "incoming" | "problem" | "handoff" | "verify">): BuildView {
+/** A design run's own copy (`checkout:run-<run id>`): the boards the person approved at its review, built from there. */
+export const fromDesignRun = (view: string): boolean => /^checkout:run-run_[a-z2-7]{10}$/.test(view);
+export function buildView(b: Pick<BoardState, "status" | "incoming" | "problem" | "handoff" | "verify"> & { view?: string }): BuildView {
   if (b.handoff?.stale) return { kind: "stale" };
   if (b.handoff && b.verify && !b.verify.stale) return { kind: "compared", stale: false };
   if (b.handoff) return { kind: "handed" };
-  if (b.incoming) return { kind: "none", why: "incoming" };
+  if (b.incoming && !(b.view !== undefined && fromDesignRun(b.view))) return { kind: "none", why: "incoming" };
   if (b.problem) return { kind: "none", why: "problem" };
   return { kind: "none", why: b.status };
 }

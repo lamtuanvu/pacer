@@ -133,6 +133,20 @@ test("an approved board offers Build this to a person, and it calls canvas.kind.
   expect(attr(must(all(root).find(n => n.tagName === "a" && text(n) === "Open run"), "run link"), "href")).toContain("run_abcdefghij");
 });
 
+test("a design run's approved board, on the run's copy after the run, offers Build this; any other incoming board does not", async () => {
+  const runBoard = approved({ view: "checkout:run-run_abcdefghij", incoming: true, author: "run" });
+  const { root, calls } = await open({ ...projectState({ boards: [runBoard] }), check_kinds: ["design"] });
+  await build(root);
+  expect(text(root)).toContain("This board is approved. A person can build it.");
+  await fire(button(root, /^Build this$/), "click");
+  expect(calls.filter(c => c.op === "canvas.kind.build").map(c => c.params)).toEqual([{ id: PROJECT_ID, boards: ["sign-in-a"] }]);
+  await unmount(dom!); dom!.restore(); dom = null;
+  const task = await open({ ...projectState({ boards: [approved({ view: "task:tsk_1", incoming: true })] }), check_kinds: ["design"] });
+  await build(task.root);
+  expect(hasButton(task.root, /Build this/)).toBe(false);
+  expect(text(task.root)).toContain("An incoming board is built once it reaches the base view.");
+});
+
 test("a draft board, or a service that cannot build, offers no Build this", async () => {
   const draft = await open(project(approved({ status: "draft" })));
   await build(draft.root);
