@@ -329,8 +329,18 @@ test("R1: with a check plugin on the project, a board not yet checked on the run
     await choose();
     const q = listQuestions(w.ctx, run.id, "open")[0]!;
     const { assertRunApprovable } = await import("../src/canvas/run-link");
+    // N6: an answer outside the service never starts a check in its own process; the service's does, for a bounded time.
+    const checkModule = await import("../src/canvas/check");
+    const { spyOn } = await import("bun:test");
+    const spy = spyOn(checkModule, "runChecks");
+    try {
+      await refusal(assertRunApprovable(w.ctx, project.id, run.id, { waitMs: 200 }));
+      expect(spy).not.toHaveBeenCalled();
+      await refusal(assertRunApprovable(w.ctx, project.id, run.id, { check: true, waitMs: 200 }));
+      expect(spy).toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
     // No page renders boards here, so the service cannot check them itself: refused, in words.
-    const held = await refusal(assertRunApprovable(w.ctx, project.id, run.id, { waitMs: 200 }));
+    const held = await refusal(assertRunApprovable(w.ctx, project.id, run.id, { check: true, waitMs: 200 }));
     expect(held.message).toBe("The design cannot be approved yet: board home-a is still being checked, try again in a moment.");
     expect(listQuestions(w.ctx, run.id, "open")[0]?.id).toBe(q.id);
     // The check of the run's copy, for its content now, lets it through.

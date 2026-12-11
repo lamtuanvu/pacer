@@ -296,17 +296,19 @@ export function heldWords(gates: readonly RunBoardGate[]): string | null {
 
 /**
  * Before the person's approve is recorded: refused while any board the run drew is blocked or not yet checked for its content on the run's copy,
- * as approving on the canvas is (no override path from the review's answer). When the service can check the boards itself it does so first, for at
- * most `waitMs`. The review stays open; the person can answer revise.
+ * as approving on the canvas is (no override path from the review's answer). Only the service (`check: true`) checks the boards itself first, for
+ * at most `waitMs`; a caller without it never starts a browser in its own process. The review stays open; the person can answer revise.
  */
 export async function assertRunApprovable(ctx: Ctx, projectId: string, runId: string, o: { check?: boolean; waitMs?: number } = {}): Promise<void> {
   let read = runBoardGates(ctx, projectId, runId);
   if (!read) return;
   const unchecked = read.gates.filter(g => !g.blocks && g.unchecked);
-  if (unchecked.length && o.check !== false) {
+  if (unchecked.length && o.check === true) {
     const view = read.view, limit = o.waitMs ?? 15_000;
     const all = Promise.all(unchecked.map(g => runChecks(ctx, projectId, g.board, view).catch(() => undefined)));
-    await Promise.race([all, new Promise(done => setTimeout(done, limit))]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { await Promise.race([all, new Promise(done => { timer = setTimeout(done, limit); })]); }
+    finally { if (timer !== undefined) clearTimeout(timer); }
     read = runBoardGates(ctx, projectId, runId) ?? read;
   }
   const words = heldWords(read.gates);

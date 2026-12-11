@@ -144,6 +144,8 @@ export type QuestionDeps = {
   spawnRunner?: SpawnRunner;
   /** Optional engine deps so human_step answers can advance with a test stub. */
   engineDeps?: EngineDeps;
+  /** The answer came through the running service (answerHumanStep may then check a design's boards). */
+  inService?: boolean;
 };
 
 /** Redacted question entity for link/plugins: id, run, status, blocks only — no bodies. */
@@ -689,6 +691,7 @@ export async function answerQuestion(
       deps.engineDeps,
       deps.spawnRunner,
       parsed.note,
+      { inService: deps.inService === true },
     );
     const settled = getQuestion(ctx, current.id);
     if (!settled || settled.status !== "answered") {

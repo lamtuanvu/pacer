@@ -2628,6 +2628,8 @@ export async function answerHumanStep(
   deps: EngineDeps = defaultEngineDeps,
   spawn?: SpawnRunner,
   note?: string,
+  /** The answer came through the running service, which may check a design's boards before refusing an approve. */
+  opts: { inService?: boolean } = {},
 ): Promise<RunRow> {
   if (typeof given !== "string" || given.length < 1) throw new CoreError("invalid_input", "answer must be a non-empty string");
   const run = getRun(ctx, runId);
@@ -2672,7 +2674,7 @@ export async function answerHumanStep(
     const canvas = listQuestions(ctx, runId, "open").find(q => q.askerKind === "human_step" && q.stepId === stepId && q.attempt === row.attempt && q.link?.canvas)?.link?.canvas;
     if (canvas) {
       const { canvasInUse } = await import("../canvas/store");
-      if (canvasInUse(ctx)) await (await import("../canvas/run-link")).assertRunApprovable(ctx, canvas, runId);
+      if (canvasInUse(ctx)) await (await import("../canvas/run-link")).assertRunApprovable(ctx, canvas, runId, { check: opts.inService === true });
     }
   }
   // Publishing gate (D5/R2-F6): tip is read BEFORE the claim; grant callers refused
