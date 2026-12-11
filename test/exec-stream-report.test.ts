@@ -15,7 +15,17 @@ test("plain pacer lines before the events are kept above the result", () => {
   expect(claudeStreamReport(["worktree: /w/x", "environment: sandboxed", ...events].join("\n"))).toBe("worktree: /w/x\nenvironment: sandboxed\n\nDone: added the file.");
 });
 
-test("output that is not a stream, or a stream with no result, is left to the caller", () => {
+test("output that is not a stream is left to the caller, also when a line of it is JSON", () => {
   expect(claudeStreamReport("just text\nmore")).toBeNull();
-  expect(claudeStreamReport(events.slice(0, 2).join("\n"))).toBeNull();
+  expect(claudeStreamReport('{"ok":true,"files":2}\nwrote two files')).toBeNull();
+});
+
+test("Q9: a stream that ended before its result event (the agent was stopped after it reported) stores its last words, never the raw events", () => {
+  const stopped = claudeStreamReport(["worktree: /w/x", ...events.slice(0, 2)].join("\n"))!;
+  expect(stopped).toBe("worktree: /w/x\n\nworking");
+  // An assistant event whose JSON is longer than the report keeps (the stored report is its tail) is never what is stored.
+  const long = JSON.stringify({ type: "assistant", message: { id: "m2", content: [{ type: "tool_use", name: "Bash", input: { command: "x".repeat(5000) } }], container: null, stop_reason: null, usage: { input_tokens: 1 } } });
+  const quiet = claudeStreamReport([events[0], long].join("\n"))!;
+  expect(quiet).toBe("The agent's session ended before it gave its final result.");
+  for (const out of [stopped, quiet]) expect(out).not.toMatch(/stop_reason|"usage"|\{"type"/);
 });
