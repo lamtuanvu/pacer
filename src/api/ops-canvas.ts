@@ -30,7 +30,7 @@ import { ASSET_FILE_LIMIT, BOARD_FILE_LIMIT, readBoardFile, readIndexFile, resol
 import { BOARD_STATUSES, canvasIndexSchema, type BoardEntry, type CanvasIndex } from "../canvas/schema";
 import { EDITS_VERSION, EXPORT_FORMAT, EXPORT_VERSION } from "../canvas/export-v3";
 import { assertNotExport, readExportInfo, type ExportInfo } from "../canvas/export-info";
-import { boardKey, forgetProjectState, projectState, scanProject, writeProjectIndex, type BoardState, type ProjectState } from "../canvas/scan";
+import { boardKey, forgetProjectState, projectState, scanProject, shownState, writeProjectIndex, type BoardState, type ProjectState } from "../canvas/scan";
 import {
   bumpProject, clearApproval, closeProject, getProject, linkRunProject, listBuilds, listProjects, listRevisions, openProject, readBlob, recordApproval, recordBuild, recordRevision,
   SEND_MODES, setSendMode,
@@ -312,9 +312,11 @@ export const seesThread = (ctx: Ctx, access: Pick<Access, "taskId">, view: strin
   seesView(access, view) || held(access.taskId!) || sentToCaller(ctx, access, sentTo);
 
 function scoped(access: Pick<Access, "taskId">, state: ProjectState): ProjectState {
-  if (access.taskId === null) return state;
+  // The person sees what the canvas shows: never a build step's view (shownState). An executor sees base and its own view, which may be one.
+  if (access.taskId === null) return shownState(state);
   const shown = (view: string) => seesView(access, view);
-  return { ...state, views: state.views.filter(v => shown(v.view)), boards: state.boards.filter(b => shown(b.view)) };
+  const { hiddenViews: _hidden, ...rest } = state;
+  return { ...rest, views: rest.views.filter(v => shown(v.view)), boards: rest.boards.filter(b => shown(b.view)) };
 }
 
 /** Opens (or reopens) the project whose folder is `folder` (a real path). Another checkout's copy, opened by a person, becomes a plain extra view. */

@@ -343,11 +343,17 @@ test("approve, build: the step's real worktree holds the handoff, and verify the
     const wt = await createTaskWorktree(ctx, info, step.id, base.sha);
     if ("error" in wt) throw Error(wt.error);
     updateTask(ctx, step.id, t => { t.state = "running"; t.worktree = realpathSync(wt.path); });
-    // The service's scan finds the step's worktree as the task's view of the project, for its agent and verify; the canvas never shows it.
+    // The service's scan finds the step's worktree as the task's view of the project, for its agent and verify; the canvas never shows it:
+    // not in the person's read of the project, and not in the events the canvas gets.
     const state = projectState(ctx, id);
-    expect(listViews(ctx, id).map(v => v.view)).toContain(`task:${step.id}`);
-    expect(state.views.map(v => v.view)).not.toContain(`task:${step.id}`);
-    expect(state.boards.filter(b => b.view === `task:${step.id}`)).toEqual([]);
+    expect(state.views.map(v => v.view)).toContain(`task:${step.id}`);
+    expect(state.hiddenViews).toEqual([`task:${step.id}`]);
+    const shown = await callOp(ctx, "canvas.project.get", { id }, HUMAN) as { views: { view: string }[]; boards: { view: string }[]; hiddenViews?: unknown };
+    expect(shown.views.map(v => v.view)).not.toContain(`task:${step.id}`);
+    expect(shown.boards.filter(b => b.view === `task:${step.id}`)).toEqual([]);
+    expect(shown.hiddenViews).toBeUndefined();
+    const { scanEvents, scanProject } = await import("../src/canvas/scan");
+    expect(JSON.stringify(scanEvents(scanProject(ctx, id)))).not.toContain(`task:${step.id}`);
     for (const file of out.handoff as string[]) expect(existsSync(join(wt.workdir, file)), file).toBe(true);
     registerWork(ctx, step.id, { allowDelegation: true });
     const caller = { kind: "executor" as const, taskId: step.id, workdir: realpathSync(wt.workdir) };
@@ -568,5 +574,28 @@ test("a build run is never the project's design run: with its step's worktree a 
     updateRun(ctx, design.id, getRun(ctx, design.id)!.rev, { status: "done" });
     expect(runOfProject(ctx, id)?.runId).toBe(design.id);
     expect((await callOp(ctx, "canvas.project.get", { id }, HUMAN) as any).run).toMatchObject({ runId: design.id, status: "done" });
+  } finally { await shutdownPlugins(ctx); }
+});
+
+test("a build step's verify gets the board's picture beside the built screen: its copy of the board is base's, so the picture is base's board at that size", async () => {
+  const fake = fakeBrowser("ok", shown, { w: 1440, h: 900 });
+  const { ctx, id, repo } = await world({ browser: fake.path });
+  try {
+    const { step, workdir } = await builtStep(ctx, id, repo);
+    registerWork(ctx, step.id, { allowDelegation: true });
+    const caller = { kind: "executor" as const, taskId: step.id, workdir };
+    const done = await callPluginTool(ctx, "pacer-design", "verify", { project: id, board: "home", url: "http://127.0.0.1:5173/" }, caller);
+    expect(done.isError, done.content[0]!.text).toBe(false);
+    const out = JSON.parse(done.content.map(c => c.text).join("\n")) as { screenshots: { built: string | null; board: string | null }; notes: string[]; extras: string[] };
+    // The built screen's elements beyond the points are named, not only counted.
+    expect(Array.isArray(out.extras)).toBe(true);
+    expect(out.notes.filter(n => /no picture of the board/.test(n))).toEqual([]);
+    expect(out.screenshots.board).not.toBeNull();
+    expect(existsSync(out.screenshots.board!)).toBe(true);
+    expect(out.screenshots.built).not.toBeNull();
+    // The canvas's compare shows both: the result the step recorded on the board keeps both pictures.
+    const got = await callOp(ctx, "canvas.board.get", { id, board: "home" }, HUMAN) as { compared?: { shots: { built: string | null; board: string | null } | null } };
+    expect(got.compared?.shots?.built).toBeTruthy();
+    expect(got.compared?.shots?.board).toBeTruthy();
   } finally { await shutdownPlugins(ctx); }
 });

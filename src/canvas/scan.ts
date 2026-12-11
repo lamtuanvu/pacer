@@ -78,7 +78,17 @@ function shownStatus(entry: BoardEntry, view: string, hash: string | null, appro
 /** A section of the index, in index order: boards name it in `section`. */
 export interface SectionState { id: string; title: string }
 /** `sections` come from the last good index; `branch` is the base checkout's branch, null when detached or not in git. */
-export interface ProjectState { project: ProjectRow; views: ViewRow[]; boards: BoardState[]; sections: SectionState[]; branch: string | null }
+export interface ProjectState { project: ProjectRow; views: ViewRow[]; boards: BoardState[]; sections: SectionState[]; branch: string | null;
+  /** Views the canvas never shows (a build run's steps): the service reads them (a build's verify renders its board there); `shownState` drops them. */
+  hiddenViews?: string[] }
+
+/** The state as the canvas gets it: without the views it never shows, or their boards. */
+export function shownState(state: ProjectState): ProjectState {
+  const { hiddenViews, ...rest } = state;
+  if (!hiddenViews?.length) return rest;
+  const hidden = new Set(hiddenViews);
+  return { ...rest, views: rest.views.filter(v => !hidden.has(v.view)), boards: rest.boards.filter(b => !hidden.has(b.view)) };
+}
 
 export interface ScanResult {
   state: ProjectState;
@@ -287,10 +297,11 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
   const ordered = [...views.filter(v => !copies.get(v.view)),
     ...views.filter(v => copies.get(v.view)).sort((a, b) => copies.get(b.view)!.rank - copies.get(a.view)!.rank)];
   const shownOfRun = new Set<string>();
-  // A build step's worktree is not shown: its boards are the design the build started from, never new work on the canvas.
+  // A build step's worktree is not shown on the canvas (shownState): its boards are the design the build started from, never new work. The
+  // service still reads them: the build's verify renders the board in that view.
   const hidden = new Set(views.filter(v => buildStepView(ctx, v)).map(v => v.view));
   for (const view of ordered) {
-    if (view.view === BASE_VIEW || view.state !== "ok" || hidden.has(view.view)) continue;
+    if (view.view === BASE_VIEW || view.state !== "ok") continue;
     const isRun = runOfView(view.view) !== null, copy = copies.get(view.view);
     const author = authors.get(view.view) ?? (view.taskId ? "task" : isRun ? "run" : "checkout");
     const index = readIndex(view.root);
@@ -326,8 +337,7 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
   syncViews(ctx, projectId, views);
 
   const branch = base.state === "ok" ? checkoutBranch(base.root) : null;
-  // The stored views keep a build step's (its agent and `verify --run` read it); the project's state, which the canvas shows, does not.
-  const state: ProjectState = { project, views: views.filter(v => !hidden.has(v.view)), boards, sections: indexSections, branch };
+  const state: ProjectState = { project, views, boards, sections: indexSections, branch, ...(hidden.size ? { hiddenViews: [...hidden] } : {}) };
   const boardKeys = new Map(boards.map(b => [boardKey(b), JSON.stringify(b)]));
   const projectKey = JSON.stringify([project.name, project.root, project.rev, project.indexError, project.sendMode, indexBoards, indexSections, branch, views]);
   const changedBoards = [...boardKeys].filter(([k, v]) => diffBase?.boardKeys.get(k) !== v).map(([k]) => k);
@@ -344,7 +354,9 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
 /** Entity events for one scan: the project when project-level state changed, and
  *  each added, changed or removed board (id `<project>/<view>/<board>`). */
 export function scanEvents(result: ScanResult): CanvasEvent[] {
-  const { state, changed } = result;
+  const { changed } = result;
+  // Events carry what the canvas shows: a build step's view and its boards stay out.
+  const state = shownState(result.state), hidden = new Set(result.state.hiddenViews ?? []);
   const { project } = state;
   const events: CanvasEvent[] = [];
   if (changed.index) {
@@ -357,6 +369,7 @@ export function scanEvents(result: ScanResult): CanvasEvent[] {
   for (const key of changed.boards) {
     const id = `${project.id}/${key}`;
     const board = byKey.get(key);
+    if (!board && [...hidden].some(view => key.startsWith(`${view}/`))) continue;
     events.push(board
       ? { type: "entity", data: { kind: "canvas_board", id, value: { projectId: project.id, ...board } } }
       : { type: "entity", data: { kind: "canvas_board", id, removed: true } });
