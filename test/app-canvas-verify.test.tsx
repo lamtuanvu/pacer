@@ -203,6 +203,23 @@ test("while the board's build run is running the header reads Handed off beside 
   expect(hasButton(root, /^Build this/)).toBe(false);
 });
 
+test("F1: a build run the service lists for a board on a design run's copy shows after a reload, with no Build this; another content's build does not", async () => {
+  const runBoard = approved({ view: "checkout:run-run_abcdefghij", incoming: true, author: "claude-code" });
+  const listed = (hash: string) => ({ ...projectState({ boards: [runBoard] }), check_kinds: ["design"], builds: [{ board: "sign-in-a", runId: "run_bcdefghijk", hash, at: 1, workflow: "pacer-dev/feature", status: "running" }] });
+  const { root } = await open(listed(HASH));
+  await build(root);
+  expect(text(root)).toContain("Handed off");
+  expect(text(root)).toContain("Running");
+  expect(text(root)).not.toContain("Not built yet");
+  expect(hasButton(root, /^Build this/)).toBe(false);
+  expect(attr(must(all(root).find(n => n.tagName === "a" && text(n) === "Open run"), "run link"), "href")).toContain("run_bcdefghijk");
+  await unmount(dom!); dom!.restore(); dom = null;
+  // A build of other content (the same id in the person's checkout, say) is not this copy's build.
+  const other = await open(listed("b".repeat(64)));
+  await build(other.root);
+  expect(hasButton(other.root, /^Build this$/)).toBe(true);
+});
+
 test("a build run that ended without building shows how it ended and offers Build this again", async () => {
   const p = { ...project(), builds: [{ board: "sign-in-a", runId: "run_abcdefghij", hash: HASH, at: 1, workflow: "pacer-dev/feature", status: "failed" }] };
   const { root } = await open(p);

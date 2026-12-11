@@ -20,7 +20,7 @@ import { projectKind } from "./check";
 import { listKinds } from "./kinds";
 import { projectState, type ProjectState } from "./scan";
 import { rememberedKinds } from "./findings";
-import { runsOfProject } from "./store";
+import { listBuilds, runsOfProject } from "./store";
 import type { ProjectRow } from "./store";
 import { PLUGIN_ID } from "../plugins/tools-protocol";
 import { BASE_VIEW, gitToplevel, runOfView, runView } from "./views";
@@ -246,4 +246,13 @@ export function oneBuildAtATime<T>(projectId: string, action: () => Promise<T>):
 export function existingBuildRun(ctx: Ctx, plan: Pick<BuildPlan, "workflow" | "repo" | "brief">): RunRow | undefined {
   const id = plan.workflow.split("@")[0]!;
   return liveRuns(ctx).find(run => run.workflow === id && run.repo === plan.repo && run.brief === plan.brief);
+}
+
+/**
+ * A board whose content a build run is still building: the service's record of each board's latest build, of this content, by a run that has
+ * not ended. A second build of it is refused, whatever the request (another workflow, more boards), so two runs never build one design.
+ */
+export function liveBuildOf(ctx: Ctx, projectId: string, plan: Pick<BuildPlan, "hashes">): { board: string; runId: string } | undefined {
+  const live = new Set(liveRuns(ctx).map(run => run.id));
+  return listBuilds(ctx, projectId).find(row => plan.hashes[row.board] === row.hash && live.has(row.runId));
 }

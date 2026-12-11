@@ -244,6 +244,22 @@ test("C6: two submits at the same time start one run, not two", async () => {
   } finally { await shutdownPlugins(ctx); }
 }, 120_000);
 
+test("F1: a board whose content a live build run is building is refused in plain words, whatever else the request says; once that run ends it builds again", async () => {
+  const { ctx, id } = await world();
+  try {
+    await callOp(ctx, "workflow.add", { source: FLOW.replace("id: pacer-dev/feature", "id: pacer-dev/other") });
+    const deps = stub();
+    const first = await callOp(ctx, "canvas.kind.build", { id, boards: ["home"] }, { ...deps, ...HUMAN }) as any;
+    // Another workflow is another request: without the refusal it would start a second build of the same content.
+    const refused = await code(callOp(ctx, "canvas.kind.build", { id, boards: ["home"], workflow: "pacer-dev/other" }, { ...deps, ...HUMAN }));
+    expect(refused).toMatchObject({ code: "conflict", message: expect.stringContaining("board home is already being built") });
+    expect((await callOp(ctx, "run.list", {}, HUMAN) as unknown[]).length).toBe(1);
+    await callOp(ctx, "run.stop", { id: first.run.id, expect_rev: getRun(ctx, first.run.id)!.rev }, HUMAN);
+    const again = await callOp(ctx, "canvas.kind.build", { id, boards: ["home"], workflow: "pacer-dev/other" }, { ...deps, ...HUMAN }) as any;
+    expect(again.run.id).not.toBe(first.run.id);
+  } finally { await shutdownPlugins(ctx); }
+}, 120_000);
+
 test("uncommitted design changes go onto the run branch without a commit: the person's checkout, index and branch stay as they are", async () => {
   const { ctx, id, folder, repo } = await world();
   try {

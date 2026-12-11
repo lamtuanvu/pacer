@@ -44,7 +44,7 @@ import { CHECKING, countsOf, isUnverified, isCheckingNote, findingsOf, headerCou
 import { Glyph } from "./Glyph";
 import { BuiltCompare, type PicturesState } from "./BuiltCompare";
 import type { BuildRun, Compared } from "../../data/canvas";
-import { buildHeader, diffRows } from "./verify-model";
+import { buildHeader, diffRows, fromDesignRun } from "./verify-model";
 import { VerifyPanel, type ComparedState, type VerifyPanelProps } from "./VerifyPanel";
 import { runsHref } from "./build-links";
 
@@ -153,7 +153,10 @@ function EmptyCanvas({ projects, listError, onChoose, onNew, onOpenFolder, newRe
 function buildRunOf(board: BoardState | null | undefined, startedHere: Record<string, string>, listed: BuildRun[] | undefined): VerifyPanelProps["started"] {
   if (!board) return null;
   const here = startedHere[boardKeyOf(board)];
-  const known = board.view === "base" ? listed?.find(b => b.board === board.id) : undefined;
+  // The service keeps one build per board id. A design run's copy is that build's board when the build was of this copy's content;
+  // any other view's board (a task's incoming copy) is built once it reaches base, never from here.
+  const known = board.view === "base" ? listed?.find(b => b.board === board.id)
+    : fromDesignRun(board.view) ? listed?.find(b => b.board === board.id && b.hash === board.hash) : undefined;
   if (known && (!here || known.runId === here)) return { run: known.runId, href: runsHref(known.runId), status: known.status, hash: known.hash, workflow: known.workflow };
   return here ? { run: here, href: runsHref(here), status: "started" } : null;
 }
