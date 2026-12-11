@@ -148,6 +148,45 @@ impl NativeTrust {
         }
         Ok(())
     }
+    /// Dynamic check of a running peer against the role's pinned requirement (S4.12). With an
+    /// audit token the guest is resolved from the token, so a reused pid cannot stand in for
+    /// the peer; otherwise from the pid, which the caller re-reads around this call.
+    pub fn verify_guest(
+        &self,
+        pid: u32,
+        audit_token: Option<&[u32; 8]>,
+        role: NativeRole,
+    ) -> io::Result<()> {
+        use core_foundation::{base::TCFType, data::CFData};
+        use security_framework::os::macos::code_signing::{
+            Flags, GuestAttributes, SecCode, SecRequirement,
+        };
+        let denied = || io::Error::other("native peer identity unavailable");
+        let source = match role {
+            NativeRole::Cli => &self.cli,
+            NativeRole::Desktop => &self.desktop,
+            NativeRole::Helper => &self.helper,
+        };
+        let requirement: SecRequirement = source.parse().map_err(|_| denied())?;
+        let mut attrs = GuestAttributes::new();
+        let token_data = audit_token.map(|token| {
+            let bytes: Vec<u8> = token.iter().flat_map(|word| word.to_ne_bytes()).collect();
+            CFData::from_buffer(&bytes)
+        });
+        match &token_data {
+            Some(data) => {
+                if token_data_pid(audit_token) != Some(pid) {
+                    return Err(denied());
+                }
+                attrs.set_audit_token(data.as_concrete_TypeRef());
+            }
+            None => attrs.set_pid(i32::try_from(pid).map_err(|_| denied())?),
+        }
+        SecCode::copy_guest_with_attribues(None, &attrs, Flags::NONE)
+            .map_err(|_| denied())?
+            .check_validity(Flags::NONE, &requirement)
+            .map_err(|_| denied())
+    }
     pub fn verify_generation(&self, expected: &ProcessDetails) -> io::Result<()> {
         use security_framework::os::macos::code_signing::{
             Flags, GuestAttributes, SecCode, SecRequirement,
@@ -272,6 +311,11 @@ pub fn process_details(pid: u32) -> io::Result<ProcessDetails> {
         parent_pid: info.pbi_ppid,
         executable,
     })
+}
+
+/// The pid an audit token names (`val[5]`).
+fn token_data_pid(token: Option<&[u32; 8]>) -> Option<u32> {
+    token.map(|t| t[5])
 }
 
 pub fn signer_requirement(

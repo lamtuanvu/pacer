@@ -91,6 +91,8 @@ layer = 1
 layer = 2
 [crates.pacer-admission]
 layer = 2
+[crates.pacer-desktop-native]
+layer = 3
 [crates.pacer-screen]
 layer = 2
 [crates.pacer-mdns]

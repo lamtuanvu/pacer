@@ -33,3 +33,16 @@ pub use update::{
     lease_count, reconcile, release, release_orca_terminal, reserve,
 };
 pub use work::{Blocker, BlockerKind, WorkLease, begin_work, claim, finish};
+
+/// Public identity of `pid` as `(pid, bootId, birth)`, the incarnation the desktop helper and
+/// the native channel compare (`src/update/desktop/process-identity.ts`). `None` when the
+/// lookup fails, which proves nothing about the process.
+pub fn process_identity(pid: u32) -> Option<(u64, String, String)> {
+    identity::process_identity(pid).map(|id| {
+        (
+            id.pid,
+            String::from_utf16_lossy(&id.boot_id),
+            String::from_utf16_lossy(&id.birth),
+        )
+    })
+}

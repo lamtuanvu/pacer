@@ -45,6 +45,8 @@ mod native_bootstrap;
 #[cfg(target_os = "macos")]
 pub mod native_bundle;
 #[cfg(target_os = "macos")]
+pub mod native_channel;
+#[cfg(target_os = "macos")]
 pub mod native_context;
 #[cfg(target_os = "macos")]
 mod native_helper;
@@ -1316,6 +1318,13 @@ pub async fn run_serve(
     };
     #[cfg(target_os = "macos")]
     let _native_socket_watch = native.as_ref().map(|native| native.spawn_socket_watch());
+    // With the core off the service answers the helper's control socket itself (S4.12).
+    #[cfg(target_os = "macos")]
+    let _native_channel = if core_off {
+        native_channel::start(&ctx.pacer_home, port, _version)
+    } else {
+        None
+    };
     if std::env::var("PACER_SERVE_ANNOUNCE").as_deref() == Ok("1") {
         println!("{}", serde_json::json!({"port":port}));
     }

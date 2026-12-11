@@ -26,6 +26,8 @@ pacer-store = { path = "../store" }
 # S1.7: worktree and verification scenarios run on the sandbox repository and its bare origin.
 pacer-repos = { path = "../repos" }
 pacer-admission = { path = "../admission" }
+# S4.12: speaks the helper side of the native control socket against the real service.
+pacer-desktop-native = { path = "../desktop-native" }
 pacer-exec = { path = "../exec" }
 # Builds and reads the mDNS packets the discovery scenarios put on the file link.
 pacer-mdns = { path = "../mdns" }

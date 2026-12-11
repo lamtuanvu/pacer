@@ -86,6 +86,7 @@ security-framework = "3.7"
 core-foundation = "0.10"
 libproc = "0.14"
 socket2 = { version = "0.6", features = ["all"] }
+pacer-desktop-native = { path = "../desktop-native" }
 
 [dev-dependencies]
 tempfile = "3"
