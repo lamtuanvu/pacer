@@ -544,3 +544,25 @@ test("boards a design run left approved on its own copy are built from that copy
     expect(await code(build(ctx, id, { boards: ["other"] }))).toMatchObject({ code: "conflict", message: expect.stringContaining("not approved") });
   } finally { await shutdownPlugins(ctx); }
 });
+
+test("a build run is never the project's design run: with its step's worktree a view of the project, the canvas's run is still the design run (or none)", async () => {
+  const { insertRun, updateRun } = await import("../src/workflow/store");
+  const { linkRunProject } = await import("../src/canvas/store");
+  const { runOfProject } = await import("../src/canvas/run-link");
+  const { ctx, id, repo } = await world();
+  try {
+    // A build's step at work: its worktree holds the project folder, so it is a view of the project and its task touches it.
+    const { run: buildRun, step } = await builtStep(ctx, id, repo);
+    expect(projectState(ctx, id).views.map(v => v.view)).toContain(`task:${step.id}`);
+    expect(getRun(ctx, buildRun)!.status).not.toBe("done");
+    // Without a design run, the project has none: never the build.
+    expect(runOfProject(ctx, id)).toBeNull();
+    expect((await callOp(ctx, "canvas.project.get", { id }, HUMAN) as any).run).toBeNull();
+    // The project's design run, ended done: it is the project's run, not the live build.
+    const design = insertRun(ctx, { workflow: "pacer-design/design", version: 1, repo, brief: "B", title: "Design" });
+    linkRunProject(ctx, id, design.id);
+    updateRun(ctx, design.id, getRun(ctx, design.id)!.rev, { status: "done" });
+    expect(runOfProject(ctx, id)?.runId).toBe(design.id);
+    expect((await callOp(ctx, "canvas.project.get", { id }, HUMAN) as any).run).toMatchObject({ runId: design.id, status: "done" });
+  } finally { await shutdownPlugins(ctx); }
+});

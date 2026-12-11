@@ -10,7 +10,7 @@ import { branchOwner, getDefinition, getRun, listQuestions, openQuestionsLinkedT
 import { listAttachments } from "./attach";
 import { COMMENT_TEXT_LIMIT, addThread, dismissThreads, listThreads, type Thread } from "./comments";
 import { publishThreads } from "./publish";
-import { canvasDatabase, canvasInUse, getProject, linkRunProject, listViews, listRevisions, recordApproval, runsOfProject, viewIndex } from "./store";
+import { canvasDatabase, canvasInUse, getProject, isBuildRun, linkRunProject, listViews, listRevisions, recordApproval, runsOfProject, viewIndex } from "./store";
 import { readBoardFile, readIndexFile } from "./files";
 import { BASE_VIEW, discoverViews, runView } from "./views";
 
@@ -52,7 +52,9 @@ export function runOfProject(ctx: Ctx, projectId: string): { runId: string; step
   }
   for (const taskId of projectTaskIds(ctx, projectId)) {
     const step = stepByTaskLineage(ctx, taskId);
-    if (!step) continue;
+    // A build's steps work in a copy of the project too (the build branch carries the design), but a build run is the Build tab's, never the
+    // project's design run: the run strip and the start status read this one.
+    if (!step || isBuildRun(ctx, step.runId)) continue;
     if (isLive(getRun(ctx, step.runId))) return { runId: step.runId, step: step.stepId };
     ended ??= { runId: step.runId, step: step.stepId };
   }

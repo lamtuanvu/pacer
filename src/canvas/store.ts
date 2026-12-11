@@ -280,6 +280,11 @@ export function recordBuild(ctx: Ctx, projectId: string, board: string, runId: s
      ON CONFLICT(project_id, board) DO UPDATE SET run_id = excluded.run_id, hash = excluded.hash, at = excluded.at`,
   ).run(projectId, board, runId, hash, Date.now());
 }
+/** Whether a run was started by a build of a canvas project's boards (canvas.kind.build), for any project. */
+export function isBuildRun(ctx: Ctx, runId: string): boolean {
+  return !!canvasDatabase(ctx).query("SELECT 1 FROM canvas_builds WHERE run_id = ? LIMIT 1").get(runId);
+}
+
 export function listBuilds(ctx: Ctx, projectId: string): BuildRow[] {
   return canvasDatabase(ctx).query<{ board: string; run_id: string; hash: string; at: number }, [string]>(
     "SELECT board, run_id, hash, at FROM canvas_builds WHERE project_id = ? ORDER BY board").all(projectId)
