@@ -2666,6 +2666,15 @@ export async function answerHumanStep(
       throw new CoreError("not_allowed", "Only the person can answer this question");
     }
   }
+  // A review linked to a canvas project (a design run): approving is refused while a board the run drew is blocked, or not yet checked for its
+  // content, as approving on the canvas is. Checked before the claim, so the review stays open and can be answered revise.
+  if (answer === "approve" && answered.question.kind === "approve_revise") {
+    const canvas = listQuestions(ctx, runId, "open").find(q => q.askerKind === "human_step" && q.stepId === stepId && q.attempt === row.attempt && q.link?.canvas)?.link?.canvas;
+    if (canvas) {
+      const { canvasInUse } = await import("../canvas/store");
+      if (canvasInUse(ctx)) await (await import("../canvas/run-link")).assertRunApprovable(ctx, canvas, runId);
+    }
+  }
   // Publishing gate (D5/R2-F6): tip is read BEFORE the claim; grant callers refused
   // before burning the step; decision is written inside claimStepAnswer's transaction.
   const humanDef = def.steps[stepId];

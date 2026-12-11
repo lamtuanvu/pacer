@@ -11,7 +11,9 @@ import { listAttachments } from "./attach";
 import { COMMENT_TEXT_LIMIT, addThread, dismissThreads, listThreads, type Thread } from "./comments";
 import { publishThreads } from "./publish";
 import { canvasDatabase, canvasInUse, getProject, isBuildRun, linkRunProject, listViews, listRevisions, recordRunApproval, runsOfProject, viewIndex } from "./store";
-import { isOverridden, storedFindings } from "./findings";
+import { checkRecord, isOverridden, storedFindings } from "./findings";
+import { checkSignature, FINDINGS_BLOCK, isNoRenderer, projectCheckers, runChecks } from "./check";
+import { CoreError } from "../core/errors";
 import { reportKey } from "./report";
 import { appendActivity } from "../activity/log";
 import { readBoardFile, readIndexFile } from "./files";
@@ -236,44 +238,101 @@ export function finishedStepTask(ctx: Ctx, taskId: string): boolean {
   return readsOnly && ["done", "failed", "stopped"].includes(step.status);
 }
 
+/** Where one board a run drew stands for the person's approve: its content on the run's copy, its blocking findings, and whether it is checked. */
+export interface RunBoardGate { board: string; hash: string; blocks: number; unchecked: boolean }
+
 /**
- * The person approved the design at the run's review: their approval of the boards the run drew, as they are on the run's copy (its worktree,
- * where the work they accepted is merged), is recorded as the run's approval of that copy (canvas_run_approvals), so they approve once; the build
- * takes these boards from the run (canvas.kind.build). The base view's approvals are never touched. Not approved:
+ * The boards a run drew, as they are on its copy (its worktree, where the work the person accepted is merged), and what the approval gate says of
+ * each, as approving on the canvas would (gateBoard): blocking findings open for this content, on the run's copy or in the view of the task that
+ * drew it, unless the person overrode them; and whether the run's copy was checked for this content by the project's check plugins. Left out:
  *   - a board no task of this run drew (the run's canvas.json is agent-written; a board it carries from the repository is not the run's work),
- *   - one the person's checkout has as it is (approving it there is the person's own act on base),
- *   - one with a blocking finding open for this content that the person did not override: the same gate as approving on the canvas.
- * Only the person's answer calls this: an agent never approves a board.
+ *   - one the person's checkout has as it is (approving it there is the person's own act on base).
  */
-export function approveRunBoards(ctx: Ctx, projectId: string, runId: string): { approved: string[]; blocked: string[] } {
+export function runBoardGates(ctx: Ctx, projectId: string, runId: string): { view: string; gates: RunBoardGate[] } | null {
   const project = getProject(ctx, projectId);
-  if (!project) return { approved: [], blocked: [] };
+  if (!project) return null;
   // The run's copy is a view of the project from now on, also after the run ended: it is where the approved design lives.
   linkRunProject(ctx, projectId, runId);
   const view = discoverViews(ctx, project).find(v => v.view === runView(runId) && v.state === "ok");
-  if (!view) return { approved: [], blocked: [] };
+  if (!view) return null;
   // The run's canvas.json as it is, else the last good one the canvas read of that copy.
   const index = readIndexFile(view.root);
   const entries = index.ok ? index.index.boards : viewIndex(ctx, projectId, view.view)?.boards ?? [];
   const hashOf = (root: string, file: string): string | null => { try { const read = readBoardFile(root, file); return "hash" in read ? read.hash : null; } catch { return null; } };
-  const approved: string[] = [], blocked: string[] = [];
+  const checkers = projectCheckers(ctx, projectId), signature = checkSignature(checkers);
+  const gates: RunBoardGate[] = [];
   for (const entry of entries) {
     const hash = hashOf(view.root, entry.file);
     if (hash === null) continue;
     const author = authorTaskOf(ctx, projectId, entry.id);
     if (!author || stepByTaskLineage(ctx, author)?.runId !== runId) continue;
     if (hashOf(project.root, entry.file) === hash) continue;
-    const blocks = storedFindings(ctx, projectId, { view: view.view, board: entry.id }).filter(f => f.severity === "block" && f.hash === hash);
+    const found = [...storedFindings(ctx, projectId, { view: view.view, board: entry.id }), ...storedFindings(ctx, projectId, { view: `task:${author}`, board: entry.id })]
+      // A check no page could render leaves a finding that says so: the board is not checked, which is not a blocking problem of it.
+      .filter(f => f.severity === "block" && f.hash === hash && !isNoRenderer(f));
+    const blocks = new Set(found.map(f => JSON.stringify([f.plugin, f.rule, f.message, f.selector ?? "", f.viewport ?? ""]))).size;
     let key: string | null = null;
-    try { key = reportKey(ctx, projectId, entry.id, view.view).key; } catch { /* not in the state: no override can be known */ }
-    if (blocks.length && !(key !== null && isOverridden(ctx, projectId, view.view, entry.id, key))) { blocked.push(entry.id); continue; }
-    recordRunApproval(ctx, projectId, view.view, entry.id, hash);
-    approved.push(entry.id);
+    try { key = reportKey(ctx, projectId, entry.id, view.view).key; } catch { /* not in the scanned state: not checked as it is */ }
+    const overridden = key !== null && isOverridden(ctx, projectId, view.view, entry.id, key);
+    const record = checkRecord(ctx, projectId, view.view, entry.id);
+    // A check made while no page could render the board did not check its layout (gateBoard): it is not a check.
+    const rendered = !storedFindings(ctx, projectId, { view: view.view, board: entry.id }).some(isNoRenderer);
+    const unchecked = checkers.length > 0 && !(key !== null && record?.key === key && record.signature === signature && rendered);
+    gates.push({ board: entry.id, hash, blocks: overridden ? 0 : blocks, unchecked: overridden ? false : unchecked });
+  }
+  return { view: view.view, gates };
+}
+
+/** The gates that hold the approve, in words: which boards and why. Null when none holds it. */
+export function heldWords(gates: readonly RunBoardGate[]): string | null {
+  const blocked = gates.filter(g => g.blocks > 0), unchecked = gates.filter(g => !g.blocks && g.unchecked);
+  if (!blocked.length && !unchecked.length) return null;
+  const parts = [
+    ...blocked.map(g => `board ${g.board} has ${g.blocks} blocking ${g.blocks === 1 ? "finding" : "findings"}`),
+    ...(unchecked.length ? [`${unchecked.length === 1 ? "board" : "boards"} ${unchecked.map(g => g.board).join(", ")} ${unchecked.length === 1 ? "is" : "are"} still being checked, try again in a moment`] : []),
+  ];
+  return `The design cannot be approved yet: ${parts.join("; ")}.`;
+}
+
+/**
+ * Before the person's approve is recorded: refused while any board the run drew is blocked or not yet checked for its content on the run's copy,
+ * as approving on the canvas is (no override path from the review's answer). When the service can check the boards itself it does so first, for at
+ * most `waitMs`. The review stays open; the person can answer revise.
+ */
+export async function assertRunApprovable(ctx: Ctx, projectId: string, runId: string, o: { check?: boolean; waitMs?: number } = {}): Promise<void> {
+  let read = runBoardGates(ctx, projectId, runId);
+  if (!read) return;
+  const unchecked = read.gates.filter(g => !g.blocks && g.unchecked);
+  if (unchecked.length && o.check !== false) {
+    const view = read.view, limit = o.waitMs ?? 15_000;
+    const all = Promise.all(unchecked.map(g => runChecks(ctx, projectId, g.board, view).catch(() => undefined)));
+    await Promise.race([all, new Promise(done => setTimeout(done, limit))]);
+    read = runBoardGates(ctx, projectId, runId) ?? read;
+  }
+  const words = heldWords(read.gates);
+  if (words) throw new CoreError("conflict", words, "Open the design on the canvas to see its findings, or answer revise to have them fixed.", { reason: FINDINGS_BLOCK });
+}
+
+/**
+ * The person approved the design at the run's review (assertRunApprovable let it through): their approval of each board the run drew, as it is on
+ * the run's copy, is recorded as the run's approval of that copy (canvas_run_approvals), so they approve once; the build takes these boards from the
+ * run (canvas.kind.build). The base view's approvals are never touched. A board the gate holds is not approved, and the activity log says so.
+ * Only the person's answer calls this: an agent never approves a board.
+ */
+export function approveRunBoards(ctx: Ctx, projectId: string, runId: string): { approved: string[]; blocked: string[] } {
+  const read = runBoardGates(ctx, projectId, runId);
+  if (!read) return { approved: [], blocked: [] };
+  const approved: string[] = [], blocked: string[] = [];
+  for (const g of read.gates) {
+    if (g.blocks > 0 || g.unchecked) { blocked.push(g.board); continue; }
+    recordRunApproval(ctx, projectId, read.view, g.board, g.hash);
+    approved.push(g.board);
   }
   if (blocked.length) {
     try {
-      appendActivity(ctx, { kind: "verdict", level: "warn", ...(project.repo ? { repo: project.repo } : {}),
-        text: `run ${runId}: the design is approved, but ${blocked.length === 1 ? "board" : "boards"} ${blocked.join(", ")} ${blocked.length === 1 ? "is" : "are"} not: blocking findings are open. Open the canvas, look at the findings, then fix the ${blocked.length === 1 ? "board" : "boards"} or approve with an override.` });
+      const project = getProject(ctx, projectId);
+      appendActivity(ctx, { kind: "verdict", level: "warn", ...(project?.repo ? { repo: project.repo } : {}),
+        text: `run ${runId}: the design is approved, but ${blocked.length === 1 ? "board" : "boards"} ${blocked.join(", ")} ${blocked.length === 1 ? "is" : "are"} not: blocking findings are open or the check has not run.` });
     } catch { /* the log must not undo the approvals */ }
   }
   return { approved, blocked };

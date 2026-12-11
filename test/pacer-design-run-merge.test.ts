@@ -291,3 +291,56 @@ test("B2/S1: the approve at review passes the findings gate and approves only th
   expect(listApprovals(w.ctx, project.id).get("home-a")).toBe("f".repeat(64));
   expect(w.show(runBranch, "design/home-a.html")).toBe("<html>a</html>");
 });
+
+const refusal = async (p: Promise<unknown>) => { try { await p; } catch (e) { return e as { code: string; message: string; hint?: string; data?: { reason?: string } }; } throw new Error("the answer was not refused"); };
+
+test("R1/R2: the review's approve is refused while a board the run drew has a blocking finding in its author's view; the review stays open and revise still works", async () => {
+  const { replaceFindings, withIds } = await import("../src/canvas/findings");
+  const { w, project, run, a, choose } = await bothParked();
+  await choose();
+  const sha = createHash("sha256").update("<html>a</html>").digest("hex");
+  // The variant's check, filed under its task's view, found a blocking problem in this very content.
+  replaceFindings(w.ctx, project.id, `task:${a}`, "home-a", withIds(project.id, `task:${a}`, "home-a", sha, [{ plugin: "fx", rule: "fx.contrast", severity: "block", message: "Text contrast is too low" }]));
+  const q = listQuestions(w.ctx, run.id, "open")[0]!;
+  const refused = await refusal(answerQuestion(w.ctx, { id: q.id, answer: "approve", expectRev: q.rev }, { spawnRunner: () => 4242, engineDeps: w.deps }));
+  expect(refused).toMatchObject({ code: "conflict", data: { reason: "findings_block" } });
+  expect(refused.message).toBe("The design cannot be approved yet: board home-a has 1 blocking finding.");
+  expect(refused.hint).toContain("answer revise");
+  // Nothing was recorded: the review is open and the run waits for it.
+  expect(listQuestions(w.ctx, run.id, "open")[0]).toMatchObject({ id: q.id, stepId: "review" });
+  expect(getRun(w.ctx, run.id)!.status).toBe("waiting");
+  await answerQuestion(w.ctx, { id: q.id, answer: "revise", note: "Fix the contrast", expectRev: q.rev }, { spawnRunner: () => 4242, engineDeps: w.deps });
+  expect(stepsOfRun(w.ctx, run.id).some(s => s.stepId === "revise")).toBe(true);
+});
+
+test("R1: with a check plugin on the project, a board not yet checked on the run's copy holds the approve; once checked for its content it goes through", async () => {
+  const { installChecker, enableChecker } = await import("./fixtures/canvas-check-plugins");
+  const { rememberKind, recordCheck } = await import("../src/canvas/findings");
+  const { checkSignature, projectCheckers } = await import("../src/canvas/check");
+  const { reportKey } = await import("../src/canvas/report");
+  const { listRunApprovals } = await import("../src/canvas/store");
+  const { runView } = await import("../src/canvas/views");
+  const { shutdownPlugins } = await import("../src/plugins");
+  const { w, project, run, choose } = await bothParked();
+  try {
+    installChecker(w.ctx, "fx-check-a");
+    await enableChecker(w.ctx, "fx-check-a");
+    rememberKind(w.ctx, project.id, "fx-kind");
+    await choose();
+    const q = listQuestions(w.ctx, run.id, "open")[0]!;
+    const { assertRunApprovable } = await import("../src/canvas/run-link");
+    // No page renders boards here, so the service cannot check them itself: refused, in words.
+    const held = await refusal(assertRunApprovable(w.ctx, project.id, run.id, { waitMs: 200 }));
+    expect(held.message).toBe("The design cannot be approved yet: board home-a is still being checked, try again in a moment.");
+    expect(listQuestions(w.ctx, run.id, "open")[0]?.id).toBe(q.id);
+    // The check of the run's copy, for its content now, lets it through.
+    const view = runView(run.id), sha = createHash("sha256").update("<html>a</html>").digest("hex");
+    recordCheck(w.ctx, project.id, view, "home-a", { key: reportKey(w.ctx, project.id, "home-a", view).key, signature: checkSignature(projectCheckers(w.ctx, project.id)), hash: sha });
+    const { replaceFindings } = await import("../src/canvas/findings");
+    replaceFindings(w.ctx, project.id, view, "home-a", []);
+    await answerQuestion(w.ctx, { id: q.id, answer: "approve", expectRev: q.rev }, { spawnRunner: () => 4242, engineDeps: w.deps });
+    await w.tick();
+    expect(getRun(w.ctx, run.id)!.status).toBe("done");
+    expect([...listRunApprovals(w.ctx, project.id, view)]).toEqual([["home-a", sha]]);
+  } finally { await shutdownPlugins(w.ctx); }
+});

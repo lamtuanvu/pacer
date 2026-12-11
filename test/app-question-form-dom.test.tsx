@@ -457,6 +457,27 @@ test("a failed submit shows plain words, not the service message", async () => {
   }
 });
 
+test("a design review the service holds (boards blocked or still being checked) says why where it was answered, and the form stays usable for revise", async () => {
+  const dom = installDom();
+  try {
+    const review = q({ answerType: "approve_revise", text: "Approve these designs, or ask for a revise?", options: [{ value: "approve" }, { value: "revise" }], recommended: "approve" });
+    const calls: string[] = [];
+    await mount(dom, <QuestionForm question={review} onSubmit={async p => { calls.push(p.answer); if (p.answer === "approve") throw new ApiError("conflict", "The design cannot be approved yet: board home-a has 1 blocking finding.", "Open the design on the canvas to see its findings, or answer revise to have them fixed.", 409, { reason: "findings_block" }); }} />);
+    await tick();
+    await act(async () => { submitForm(dom.container); });
+    await until(() => domText(dom.container).includes("cannot be approved yet"), 2000);
+    expect(domText(dom.container)).toContain("The design cannot be approved yet: board home-a has 1 blocking finding. Open the design on the canvas to see its findings, or answer revise to have them fixed.");
+    expect(domText(dom.container)).not.toContain(CONFLICT_QUESTION);
+    expect(domText(dom.container)).not.toContain(QUESTION_SUBMIT_ERROR);
+    // The form is not locked as a stale question: the person can choose revise.
+    expect(isDisabled(dom.container, "Submit answer")).toBe(false);
+    expect(calls).toEqual(["approve"]);
+    await unmount(dom);
+  } finally {
+    dom.restore();
+  }
+});
+
 test("without question.answer the form has no submit control", async () => {
   const dom = installDom();
   try {
