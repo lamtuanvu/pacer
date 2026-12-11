@@ -213,6 +213,12 @@ export function storedVerify(ctx: Ctx, projectId: string, view: string, board: s
   return parsed.success ? parsed.data : null;
 }
 
+/** The latest comparison of a board's given content in any view (a build's verify lands on base or on the view that changed the board), made at or after `since` (ms). */
+export function latestVerifyOf(ctx: Ctx, projectId: string, board: string, hash: string, since: number): { matched: number; mismatches: number; at: number } | null {
+  return canvasDatabase(ctx).query<{ matched: number; mismatches: number; at: number }, [string, string, string, number]>(
+    "SELECT matched, mismatches, at FROM canvas_verify WHERE project_id = ? AND board = ? AND hash = ? AND at >= ? ORDER BY at DESC LIMIT 1").get(projectId, board, hash, since) ?? null;
+}
+
 /** Every board's latest comparison of a project, by view and board: the hash it was made for and its counts. Read once per scan. */
 export function verifySummaries(ctx: Ctx, projectId: string): Map<string, { hash: string; matched: number; mismatches: number; at: number }> {
   const rows = canvasDatabase(ctx).query<{ view: string; board: string; hash: string; matched: number; mismatches: number; at: number }, [string]>(

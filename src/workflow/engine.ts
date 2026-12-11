@@ -2674,7 +2674,11 @@ export async function answerHumanStep(
     const canvas = listQuestions(ctx, runId, "open").find(q => q.askerKind === "human_step" && q.stepId === stepId && q.attempt === row.attempt && q.link?.canvas)?.link?.canvas;
     if (canvas) {
       const { canvasInUse } = await import("../canvas/store");
-      if (canvasInUse(ctx)) await (await import("../canvas/run-link")).assertRunApprovable(ctx, canvas, runId, { check: opts.inService === true });
+      if (canvasInUse(ctx)) {
+        const link = await import("../canvas/run-link");
+        await link.assertRunApprovable(ctx, canvas, runId, { check: opts.inService === true });
+        link.assertNoQueuedComments(ctx, canvas, runId);
+      }
     }
   }
   // Publishing gate (D5/R2-F6): tip is read BEFORE the claim; grant callers refused
@@ -2694,6 +2698,10 @@ export async function answerHumanStep(
     if (ctx.env.PACER_RUN_GRANT) {
       throw new CoreError("not_allowed", "publish approval requires a person");
     }
+    // A build a canvas build started is published only after each board's verify passed (src/canvas/build.ts), as a design run's approve
+    // waits on its boards' checks above. Checked before the claim, so the question stays open.
+    const { canvasInUse } = await import("../canvas/store");
+    if (canvasInUse(ctx)) (await import("../canvas/build")).assertBuildVerified(ctx, run.id);
     await adoptGeneratedBranches(ctx, run);
     const branch = branchOwner(ctx, run).branch;
     if (!branch) {

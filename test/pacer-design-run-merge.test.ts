@@ -177,6 +177,10 @@ test("N8: a revise answer starts the run's own revision step on the run branch; 
     await answerQuestion(w.ctx, { id: q.id, answer: "revise", note, expectRev: q.rev }, { spawnRunner: () => 4242, engineDeps: w.deps });
     const task = reviseTask(attempt)!;
     expect(task).toBeDefined();
+    // The service's delivery worker hands the revise note to the running revision (this harness runs no worker): a note still queued at the
+    // next review would hold the approve (Q5).
+    { const { listThreads, setDelivery } = await import("../src/canvas/comments");
+      setDelivery(w.ctx, listThreads(w.ctx, project.id, { delivery: "queued" }).map(t => t.id), "delivered", { sentTo: `task:${task}` }); }
     // The run's own step, started from the run branch tip: it sees the boards merged so far.
     expect(readTask(w.ctx, task)!.brief.base).toBe(runBranch);
     expect(stepsOfRun(w.ctx, run.id).find(s => s.taskId === task)!.stepId).toBe("revise");
@@ -311,6 +315,25 @@ test("R1/R2: the review's approve is refused while a board the run drew has a bl
   expect(getRun(w.ctx, run.id)!.status).toBe("waiting");
   await answerQuestion(w.ctx, { id: q.id, answer: "revise", note: "Fix the contrast", expectRev: q.rev }, { spawnRunner: () => 4242, engineDeps: w.deps });
   expect(stepsOfRun(w.ctx, run.id).some(s => s.stepId === "revise")).toBe(true);
+});
+
+test("Q5: the review's approve is refused while a comment the person sent on the run's work waits for the revision; resolved, it goes through", async () => {
+  const { addThread, setDelivery, setThreadState } = await import("../src/canvas/comments");
+  const { w, project, run, a, choose } = await bothParked();
+  await choose();
+  // The person commented on the chosen variant's board and sent it: it is queued for the run's revision, which only a revise starts.
+  const t = addThread(w.ctx, project.id, { board: "home-a", view: `task:${a}`, file: "home-a.html", boardX: 1, boardY: 1 }, "Make the title larger", "human");
+  setDelivery(w.ctx, [t.id], "queued");
+  const q = listQuestions(w.ctx, run.id, "open")[0]!;
+  const refused = await refusal(answerQuestion(w.ctx, { id: q.id, answer: "approve", expectRev: q.rev }, { spawnRunner: () => 4242, engineDeps: w.deps }));
+  expect(refused).toMatchObject({ code: "conflict", data: { reason: "comments_queued" } });
+  expect(refused.message).toBe("The design cannot be approved yet: 1 comment you sent waits for the run's revision, which only starts when you answer revise.");
+  expect(refused.hint).toMatch(/answer revise/i);
+  expect(getRun(w.ctx, run.id)!.status).toBe("waiting");
+  // Resolved (the person no longer wants it), nothing waits: the approve goes through.
+  setThreadState(w.ctx, t.id, "resolved", "human");
+  await answerQuestion(w.ctx, { id: q.id, answer: "approve", expectRev: q.rev }, { spawnRunner: () => 4242, engineDeps: w.deps });
+  expect(listQuestions(w.ctx, run.id, "open").some(x => x.id === q.id)).toBe(false);
 });
 
 test("R1: with a check plugin on the project, a board not yet checked on the run's copy holds the approve; once checked for its content it goes through", async () => {

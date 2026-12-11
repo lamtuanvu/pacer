@@ -41,7 +41,7 @@ const route = resolveRoute(location.hash) as Route & { name: "canvas" };
 function App() {
   return <TaskContext.Provider value={{ api: api as any, state }}><NavigationProvider route={route}>
     <Layout route={route} state={state} title="Canvas">
-      <CanvasPage projectId={route.id} board={route.board} query={{}} />
+      <CanvasPage projectId={route.id} board={route.board} query={{ repo: null, scope: null }} />
     </Layout>
   </NavigationProvider></TaskContext.Provider>;
 }

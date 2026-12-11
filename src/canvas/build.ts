@@ -20,7 +20,8 @@ import { projectKind } from "./check";
 import { listKinds } from "./kinds";
 import { projectState, type ProjectState } from "./scan";
 import { rememberedKinds } from "./findings";
-import { listBuilds, runsOfProject } from "./store";
+import { buildsOfRun, listBuilds, runsOfProject } from "./store";
+import { latestVerifyOf } from "./findings";
 import type { ProjectRow } from "./store";
 import { PLUGIN_ID } from "../plugins/tools-protocol";
 import { BASE_VIEW, gitToplevel, runOfView, runView } from "./views";
@@ -180,6 +181,8 @@ export async function planBuild(ctx: Ctx, project: ProjectRow & { root: string }
     "When a screen runs on this machine, check it against its board (replace <port> with the port you serve it on, on 127.0.0.1, [::1] or localhost):",
     ...checks,
     "",
+    "The run is not published until each board's check has passed for the content handed off: a missing check, or one with differences, holds its publish approval.",
+    "",
     `A delegated agent may not hold the plugin tools. If you cannot run the check, do not skip it silently and do not claim the screen matches: report in your result that the check needs the planner or the person, with the board and the address the screen runs on. The handoff is on this run's branch only: whoever runs the check from outside the run's worktree (the planner or the person) adds \`--run <this run's id>\`, so it reads the run's worktree and never their own checkout.`,
   ].join("\n");
   return { workflow, repo, title: plain(`Build ${boards.join(", ")} from the handoff`, 120), brief, handoff, files, base, design, boards, hashes: Object.fromEntries(done.boards.map(b => [b.board, b.hash])) };
@@ -255,4 +258,26 @@ export function existingBuildRun(ctx: Ctx, plan: Pick<BuildPlan, "workflow" | "r
 export function liveBuildOf(ctx: Ctx, projectId: string, plan: Pick<BuildPlan, "hashes">): { board: string; runId: string } | undefined {
   const live = new Set(liveRuns(ctx).map(run => run.id));
   return listBuilds(ctx, projectId).find(row => plan.hashes[row.board] === row.hash && live.has(row.runId));
+}
+
+/**
+ * "The run checks its work" (Build tab): a build run that a canvas build started is not published until a verify of each board's handed-off
+ * content, made since the build started, has passed (no differences). Called at the run's publish approval, before the answer is claimed, so
+ * the question stays open: the person (or the planner) runs the check with --run, or answers revise. Without a passing result the refusal says
+ * plainly which board was not checked or how it differs. A run no canvas build started is not held.
+ */
+export function assertBuildVerified(ctx: Ctx, runId: string): void {
+  const builds = buildsOfRun(ctx, runId);
+  if (!builds.length) return;
+  const parts: string[] = [];
+  for (const b of builds) {
+    const verify = latestVerifyOf(ctx, b.projectId, b.board, b.hash, b.at);
+    if (!verify) parts.push(`board ${b.board} has not been checked against the built screen (no verify of the content that was handed off)`);
+    else if (verify.mismatches > 0) parts.push(`board ${b.board} differs from the built screen in ${verify.mismatches} ${verify.mismatches === 1 ? "place" : "places"}`);
+  }
+  if (!parts.length) return;
+  const root = builds[0]!.runId;
+  throw new CoreError("conflict", `The build cannot be published yet: ${parts.join("; ")}.`,
+    `Run the check command in the build run's brief with --run ${root} against the running screen, or answer revise to have the build fixed.`,
+    { reason: "verify_block", run_id: root, boards: builds.map(b => b.board) });
 }

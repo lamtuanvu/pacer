@@ -345,9 +345,30 @@ export function approveRunBoards(ctx: Ctx, projectId: string, runId: string): { 
  * its tasks drew. Drafts on anything else (base boards, another checkout's) are not the run's and stay drafts.
  */
 export function runDraftThreads(ctx: Ctx, projectId: string, runId: string): Thread[] {
+  return runThreads(ctx, projectId, runId, "draft");
+}
+
+/** The person's open comments on a run's work in one delivery state (see runDraftThreads for what is the run's). */
+function runThreads(ctx: Ctx, projectId: string, runId: string, delivery: "draft" | "queued"): Thread[] {
   const ofRun = (taskId: string | null) => !!taskId && stepByTaskLineage(ctx, taskId)?.runId === runId;
-  return listThreads(ctx, projectId, { delivery: "draft" }).filter(t => t.state !== "resolved" && t.comments.some(c => c.author === "human")
+  return listThreads(ctx, projectId, { delivery }).filter(t => t.state !== "resolved" && t.comments.some(c => c.author === "human")
     && (t.anchor.view === runView(runId) || (t.anchor.view.startsWith("task:") && ofRun(t.anchor.view.slice("task:".length))) || ofRun(authorTaskOf(ctx, projectId, t.anchor.board))));
+}
+
+/** Why a design run's approve is refused while comments the person sent wait for its revision. */
+export const COMMENTS_QUEUED = "comments_queued";
+
+/**
+ * Before the person's approve is recorded: comments they sent on the run's work that wait for its revision (queued) would never be read, since
+ * approve skips the revision. The approve is refused, as a held board's is, until they answer revise (the comments go to the revision) or
+ * resolve the comments on the canvas. Drafts are not held: they were never sent, and stay drafts.
+ */
+export function assertNoQueuedComments(ctx: Ctx, projectId: string, runId: string): void {
+  const queued = runThreads(ctx, projectId, runId, "queued");
+  if (!queued.length) return;
+  const n = queued.length;
+  throw new CoreError("conflict", `The design cannot be approved yet: ${n} ${n === 1 ? "comment you sent waits" : "comments you sent wait"} for the run's revision, which only starts when you answer revise.`,
+    "Answer revise to have them addressed, or resolve them on the canvas's Comments tab, then approve.", { reason: COMMENTS_QUEUED, threads: queued.map(t => t.id) });
 }
 
 export type Successor = { taskId: string } | { waiting: string };

@@ -78,12 +78,14 @@ function defaultOptions(question: QuestionFormQuestion): { value: string; note?:
   return [];
 }
 
-/** A refusal the person can act on, not a stale question: the service's own words, shown where they answered (a design's review whose boards
- *  are blocked or still being checked; they can answer revise instead). */
+/** Refusals the person can act on, not a stale question: a design's review whose boards are blocked or still being checked, or whose sent
+ *  comments wait for its revision; a build's publish whose boards are not verified yet. They can answer revise instead, or act and try again. */
+const REFUSALS = new Set(["findings_block", "comments_queued", "verify_block"]);
+/** The service's own words for such a refusal, shown where the person answered. */
 function refusalWords(err: unknown): string | null {
   if (typeof err !== "object" || err === null) return null;
   const e = err as { data?: { reason?: unknown }; message?: unknown; hint?: unknown };
-  if (e.data?.reason !== "findings_block" || typeof e.message !== "string") return null;
+  if (typeof e.data?.reason !== "string" || !REFUSALS.has(e.data.reason) || typeof e.message !== "string") return null;
   return typeof e.hint === "string" && e.hint ? `${e.message} ${e.hint}` : e.message;
 }
 

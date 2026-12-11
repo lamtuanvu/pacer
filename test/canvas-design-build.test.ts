@@ -13,6 +13,7 @@ import { createTask, readTask } from "../src/tasks/store";
 import type { DelegateInput } from "../src/tasks/api";
 import { getRun } from "../src/workflow/store";
 import { startRun } from "../src/workflow/engine";
+import { engineDeps } from "../src/api/ops-workflow";
 import { createSeededBranch, runBranchName, SEED_NOTE_MAX_AGE_MS } from "../src/workflow/branch";
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
@@ -27,7 +28,7 @@ import { createTaskWorktree, resolveWorktreeBase } from "../src/supervisor/workt
 import { listTasks, updateTask } from "../src/tasks/store";
 import { registerWork } from "../src/dispatch/work";
 import { callPluginTool, runPluginCommand } from "../src/plugins/tool-call";
-import { storedVerify } from "../src/canvas/findings";
+import { recordVerify, storedVerify } from "../src/canvas/findings";
 import { projectState } from "../src/canvas/scan";
 import { fakeBrowser } from "./fixtures/fake-browser";
 
@@ -146,6 +147,7 @@ test("an approved board is handed off and a run starts with repository-relative 
     expect(readTask(ctx, readdirSync(join(ctx.pacerHome, "tasks")).map(f => f.replace(/\.json$/, ""))[0]!)).toBeTruthy();
   } finally { await shutdownPlugins(ctx); }
 });
+const until = async (done: () => boolean, ms = 20_000) => { const end = Date.now() + ms; while (!done()) { if (Date.now() > end) throw Error("timed out"); await Bun.sleep(20); } };
 const dirOf = (folder: string) => folder.replace(/\/design$/, "");
 
 test("a started build is listed on the project for the person, so the canvas shows it instead of offering Build this again", async () => {
@@ -257,6 +259,55 @@ test("F1: a board whose content a live build run is building is refused in plain
     await callOp(ctx, "run.stop", { id: first.run.id, expect_rev: getRun(ctx, first.run.id)!.rev }, HUMAN);
     const again = await callOp(ctx, "canvas.kind.build", { id, boards: ["home"], workflow: "pacer-dev/other" }, { ...deps, ...HUMAN }) as any;
     expect(again.run.id).not.toBe(first.run.id);
+  } finally { await shutdownPlugins(ctx); }
+}, 120_000);
+
+/** A build workflow whose first step is the publish approval, so a test reaches the gate without running agents. */
+const PUBLISH_FLOW = `id: pacer-dev/feature
+version: 1
+title: Feature
+steps:
+  approve_publish:
+    type: human
+    decision: must
+    approves: publish
+    question: { text: "Approve publishing this run?", kind: approve_revise }
+  done: { type: end }
+edges: [[approve_publish, done, "result.answer == 'approve'"]]
+`;
+
+test("Q8: a build run is not published until a verify of each board's handed-off content passed: none, or one with differences, is refused in plain words", async () => {
+  const { ctx, id } = await world({ flow: false });
+  try {
+    await callOp(ctx, "workflow.add", { source: PUBLISH_FLOW });
+    const out = await build(ctx, id, {}) as any;
+    const runId = out.run.id as string;
+    await Bun.sleep(5);
+    const answer = () => callOp(ctx, "run.answer", { id: runId, step: "approve_publish", answer: "approve", expect_rev: getRun(ctx, runId)!.rev }, { ...stub(), ...HUMAN });
+    await until(() => getRun(ctx, runId)?.status === "waiting");
+    const none = await code(answer());
+    expect(none).toMatchObject({ code: "conflict", message: expect.stringContaining("board home has not been checked against the built screen") });
+    expect(none.hint).toContain("--run " + runId);
+    const result = (mismatches: unknown[]) => ({ board: "home", hash: sha(HTML), url: "http://127.0.0.1:5173/", matched: 2, extraElements: 0, at: 1, mismatches });
+    recordVerify(ctx, id, "base", "home", result([{ key: "k1", selector: "#go", kind: "missing" }]) as never);
+    expect(await code(answer())).toMatchObject({ code: "conflict", message: expect.stringContaining("board home differs from the built screen in 1 place") });
+    expect(getRun(ctx, runId)!.status).toBe("waiting");
+    recordVerify(ctx, id, "base", "home", result([]) as never);
+    // A passing verify of the handed-off content lets the approval through.
+    expect(await answer()).toBeTruthy();
+  } finally { await shutdownPlugins(ctx); }
+}, 120_000);
+
+test("Q8: a run that no canvas build started publishes as before, with no verify", async () => {
+  const { ctx, repo } = await world({ flow: false });
+  try {
+    await callOp(ctx, "workflow.add", { source: PUBLISH_FLOW });
+    // Seeded like a build, so its branch exists: only the canvas's record of a build makes a run a build.
+    const seed = { message: "seed", files: [{ path: "notes.md", text: "x" }], base: { ref: "main", sha: gitOut(repo, "rev-parse", "HEAD") } };
+    const { deps: engine, spawn } = engineDeps({ ...stub(), ...HUMAN } as never);
+    const run = await startRun(ctx, { workflow: "pacer-dev/feature", repo, brief: "x", origin: "human", seed }, spawn, engine);
+    await until(() => getRun(ctx, run.id)?.status === "waiting");
+    expect(await callOp(ctx, "run.answer", { id: run.id, step: "approve_publish", answer: "approve", expect_rev: getRun(ctx, run.id)!.rev }, { ...stub(), ...HUMAN })).toBeTruthy();
   } finally { await shutdownPlugins(ctx); }
 }, 120_000);
 

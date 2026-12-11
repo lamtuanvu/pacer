@@ -316,6 +316,18 @@ export function isBuildRun(ctx: Ctx, runId: string): boolean {
   return false;
 }
 
+/** The boards a build run (or a run it generated, walking up to the build) was started for, with their project and handed-off content. */
+export function buildsOfRun(ctx: Ctx, runId: string): (BuildRow & { projectId: string })[] {
+  const seen = new Set<string>();
+  for (let id: string | undefined = runId; id && !seen.has(id); id = getRun(ctx, id)?.parentRunId) {
+    const rows = canvasDatabase(ctx).query<{ project_id: string; board: string; run_id: string; hash: string; at: number }, [string]>(
+      "SELECT project_id, board, run_id, hash, at FROM canvas_builds WHERE run_id = ? ORDER BY project_id, board").all(id);
+    if (rows.length) return rows.map(r => ({ projectId: r.project_id, board: r.board, runId: r.run_id, hash: r.hash, at: r.at }));
+    seen.add(id);
+  }
+  return [];
+}
+
 export function listBuilds(ctx: Ctx, projectId: string): BuildRow[] {
   return canvasDatabase(ctx).query<{ board: string; run_id: string; hash: string; at: number }, [string]>(
     "SELECT board, run_id, hash, at FROM canvas_builds WHERE project_id = ? ORDER BY board").all(projectId)
