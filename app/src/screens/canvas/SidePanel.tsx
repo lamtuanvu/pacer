@@ -13,7 +13,7 @@ import { ago } from "../../../../src/view-model/time";
 import type { BoardState } from "../../../../src/canvas/scan";
 import type { BoardStatus } from "../../../../src/canvas/schema";
 import type { RevisionRow } from "../../../../src/canvas/store";
-import { authorLabel, originWords, PROBLEM_WORDS, STATUS_WORDS } from "./BoardFrame";
+import { authorLabel, isIncomingChange, originWords, PROBLEM_WORDS, STATUS_WORDS } from "./BoardFrame";
 import { BoardStatusBlock, FindingsPanel } from "./FindingsPanel";
 import { countsOf, isUnverified } from "./findings-model";
 import { SystemPanel } from "./SystemPanel";
@@ -43,8 +43,9 @@ function BoardRow({ board, selected, onSelect }: { board: BoardState; selected: 
   const row = <SelectableRow layout="list" selected={selected} onClick={onSelect} title={title}>
     {board.incoming && <AgentMark agent={board.author ?? "task"} size={16} labelled={false} />}
     <span className="cv-row__text"><strong>{title}</strong>
-      {board.incoming
+      {isIncomingChange(board)
         ? <span className="cv-cap"><strong className="cv-strong">Incoming</strong> · {originWords(board)}</span>
+        : board.incoming ? <span className="cv-cap">{originWords(board)}</span>
         : <code className="cv-mono cv-muted">{board.file}</code>}
     </span>
     {problem ? <Pill tone={problem.tone}>{problem.short}</Pill> : <Pill tone={status.tone}>{status.label}</Pill>}
@@ -108,7 +109,8 @@ function SelectedBoard({ board, revisions, findings, onStatus, onShowRevisions, 
       {board.status_note && <span className="cv-cap" data-status-note="">Shown as {STATUS_WORDS[board.status]?.label ?? board.status}: {board.status_note}.</span>}
       <code className="cv-mono cv-muted">{board.file}{board.viewport ? ` · ${board.viewport}` : ""}{revisionCount !== null ? ` · ${revisionCount} ${revisionCount === 1 ? "revision" : "revisions"}` : ""}</code>
       {latest && <span className="cv-cap">{lastChangeWords(latest)}</span>}
-      {board.incoming && <span className="cv-cap">Incoming from {originWords(board)}. It reaches the base view when {board.view.startsWith("task:") ? "its task's" : "that checkout's"} changes are merged.</span>}
+      {isIncomingChange(board) && <span className="cv-cap">Incoming from {originWords(board)}. It reaches the base view when {board.view.startsWith("task:") ? "its task's" : "that checkout's"} changes are merged.</span>}
+      {board.incoming && !isIncomingChange(board) && <span className="cv-cap">{originWords(board).replace(/^from/, "From")}{board.status === "approved" ? ". Build it from the Build tab." : "."}</span>}
     </div>
     {!board.incoming && st.readOnly && <span className="cv-cap" data-read-only="">Read-only: import a copy to change its status.</span>}
     {!board.incoming && !st.readOnly && <BoardStatusBlock board={board} title={false} blocking={countsOf(findings).open} unverified={isUnverified(findings)} human={st.human} busy={busy}

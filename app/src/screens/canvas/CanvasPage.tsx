@@ -19,7 +19,7 @@ import type { BoardStatus } from "../../../../src/canvas/schema";
 import type { ApiEvent } from "../../../../src/api/protocol";
 import { boardsBeyond, clampPan, DESKTOP_FIT_MIN, FIT_PAD, FIT_ZOOM_MIN, fitToBoards, LABEL_ROOM, LABEL_ROOM_PHONE, phoneFit, phoneSideways, SECTION_LABEL_ROOM, spaceRows, ZOOM_MAX } from "./canvas-layout";
 import { boardKeyOf, CanvasStage, layoutBoards, sectionAnchors, type DrawingSlot, type FailedSlot } from "./CanvasStage";
-import { previewOrigin } from "./BoardFrame";
+import { isIncomingChange, previewOrigin } from "./BoardFrame";
 import { offerReports } from "./report";
 import { VIEWPORT_WIDTHS } from "../../../../src/canvas/report-schema";
 import { isDesktop } from "../../data/desktop";
@@ -612,8 +612,9 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     if (!last || last.fits !== pan.fits || last.asked !== asked) setBoardNote("");
     else if (last.key !== key) setBoardNote(`Board ${sideways.index} of ${sideways.count}`);
   }, [sideways?.index, sideways?.count, !!sideways, pan.fits]);
-  const incoming = boards.filter(b => b.incoming).length;
-  const incomingFromTasks = boards.every(b => !b.incoming || b.view.startsWith("task:"));
+  // A design run's own copy is the design the person chose, not a change coming in (frame 05): it is not counted as incoming.
+  const incoming = boards.filter(isIncomingChange).length;
+  const incomingFromTasks = boards.every(b => !isIncomingChange(b) || b.view.startsWith("task:"));
   const brokenViews = (state?.views ?? []).filter(v => v.view !== "base" && v.indexError);
   const stageLabel = `Boards, ${pct}% zoom. Arrow keys pan, plus and minus zoom, 0 fits.`;
   const viewportChoice: Viewport | "" = current ? viewports[boardKeyOf(current)] ?? current.viewport ?? "" : "";

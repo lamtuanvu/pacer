@@ -149,6 +149,18 @@ test("a design run's approved board, on the run's copy after the run, offers Bui
   expect(text(task.root)).toContain("An incoming board is built once it reaches the base view.");
 });
 
+test("F5: a design run's approved board reads 'from the run's copy' with its agent under the frame and in the Boards row: no run id, no Incoming", async () => {
+  const runBoard = approved({ view: "checkout:run-run_abcdefghij", incoming: true, author: "claude-code" });
+  const { root } = await open({ ...projectState({ boards: [runBoard] }), check_kinds: ["design"] });
+  const frame = boardEl(root, "checkout:run-run_abcdefghij/sign-in-a");
+  expect(text(must(all(frame).find(n => /cv-board__origin/.test(attr(n, "class") ?? "")), "caption"))).toBe("Claude Code · from the run's copy");
+  // The frame is not drawn as an incoming change (no dashed box), and its name says where it is from.
+  expect(attr(frame, "class")).not.toContain("is-incoming");
+  expect(label(must(all(frame).find(n => n.tagName === "button" && attr(n, "aria-pressed") !== null), "board button"))).toContain("from the run's copy");
+  expect(text(root)).not.toContain("run_abcdefghij");
+  expect(text(root)).not.toMatch(/Incoming|incoming/);
+});
+
 test("a draft board, or a service that cannot build, offers no Build this", async () => {
   const draft = await open(project(approved({ status: "draft" })));
   await build(draft.root);
