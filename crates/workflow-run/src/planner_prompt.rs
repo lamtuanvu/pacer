@@ -42,6 +42,11 @@ pub fn turn(conn: &Connection, run: &RunRow) -> Result<String, CoreError> {
     render(conn, run, false)
 }
 
+// TS renderPrompt uses randomBytes(4), independently of the 8-byte outer turn nonce.
+pub(super) fn template_nonce() -> String {
+    format!("{:08x}", rand::random::<u32>())
+}
+
 fn render(conn: &Connection, run: &RunRow, handover: bool) -> Result<String, CoreError> {
     let nonce = format!("{:016x}", rand::random::<u64>());
     let steps = super::planner_prompt_data::tree_steps(conn, &run.id)?;

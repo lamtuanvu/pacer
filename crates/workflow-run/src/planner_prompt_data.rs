@@ -247,7 +247,7 @@ pub(super) fn open_blocks(
                 let header = format!("## Orchestrator step {key}\nThis block is the step to perform. End with `pacer step result --json '<object>'`.");
                 let scope = RenderScope { brief: run.brief.clone(), steps: step_results(conn, &run.id)?, branch: s.branch().map(str::to_owned), run_id: run.id.clone(), step_id: s.key.step_id.clone() };
                 let raw = crate::engine::prompt_source(conn, &run, &agent.prompt)?;
-                orchestrator_block(&header, &raw, &scope, nonce)
+                orchestrator_block(&header, &raw, &scope, &super::planner_prompt::template_nonce())
             }
             StepDef::ChooseWorkflow(choose) if result["childRunId"].as_str().is_none() => format!("## choose_workflow {key}\nThis block is the step to perform. End with `pacer run choose '{}' <step> <workflow> --reason <text>`.\n{}", run.id, cap(&json!({"step":s.key.step_id,"attempt":s.key.attempt,"from":choose.from.as_deref().unwrap_or_default(),"op":"run.choose","runId":run.id}).to_string(), 7000)),
             StepDef::Generate(gen_step) if result["childRunId"].as_str().is_none() && result["choosing"] != true && result["pendingApproval"] != true => {
