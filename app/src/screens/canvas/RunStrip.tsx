@@ -43,7 +43,7 @@ export function RunStrip({ runId, query, name, onModel, showOpenRun = true, hidd
   const run = detail?.run as { title?: string; status?: string; reason?: string; pausedReason?: string } | null | undefined;
   const model = useMemo(() => run && detail ? stripModel({
     steps: detail.steps as never, definition: detail.definition as never, questions: detail.questions as RunQuestionView[],
-    waitOf, runStatus: String(run.status ?? "running"), ...(typeof run.reason === "string" ? { runReason: run.reason } : {}), paused: typeof run.pausedReason === "string" && run.pausedReason !== "",
+    waitOf, children: detail.children as never, runStatus: String(run.status ?? "running"), ...(typeof run.reason === "string" ? { runReason: run.reason } : {}), paused: typeof run.pausedReason === "string" && run.pausedReason !== "",
   }) : null, [detail, run, waitOf]);
   useEffect(() => { onModel?.(model); }, [model]);
   useEffect(() => () => onModel?.(null), []);

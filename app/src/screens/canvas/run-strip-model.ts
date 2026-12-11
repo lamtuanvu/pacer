@@ -3,7 +3,7 @@
  * the one step that is "now", and one sentence about where the run is. Pure; it reads only `run.get` data and the run's questions.
  */
 import { latestFanoutRows } from "../../../../src/workflow/fanout";
-import { stepAwaitsReview } from "../../../../src/view-model/run-tree";
+import { liveChildWork, stepAwaitsReview, type ChildSteps } from "../../../../src/view-model/run-tree";
 import { controlWaitWords } from "../../../../src/view-model/control-words";
 
 export type ChipState = "done" | "running" | "needs-you" | "waiting" | "failed" | "settled" | "skipped" | "not-started" | "stopped" | "answered";
@@ -23,7 +23,7 @@ export interface StripModel {
 interface Row { stepId: string; attempt: number; branch?: string; taskId?: string; status: string; result?: unknown; startedAt: number; trigger?: string }
 interface Definition { entry?: string; edges?: { from: string; to: string }[]; steps: Record<string, { type: string; branches?: string[] }> }
 interface Question { stepId?: string; attempt?: number; status?: string; answer?: string; answerer?: string }
-export interface StripInput { /** A step task's queue detail while it waits (snapshot task.queue.detail). */ waitOf?: (taskId: string) => string | undefined; steps: readonly Row[]; definition?: Definition | undefined; questions?: readonly Question[]; runStatus: string; /** Why the run failed, as the service recorded it. */ runReason?: string; paused?: boolean }
+export interface StripInput { /** A step task's queue detail while it waits (snapshot task.queue.detail). */ waitOf?: (taskId: string) => string | undefined; steps: readonly Row[]; definition?: Definition | undefined; questions?: readonly Question[]; /** The child runs the run's generate steps started: a plan whose child is working reads as running. */ children?: ChildSteps; runStatus: string; /** Why the run failed, as the service recorded it. */ runReason?: string; paused?: boolean }
 
 /** Words for the steps of the design workflow; any other step reads as its id. */
 const STEP_LABELS: Record<string, string> = { system: "Design system", variants: "Variants", critique: "Critique", review: "Your review", revise: "Revision", approve_publish: "Approve publishing", open_pr: "Pull request" };
@@ -122,6 +122,9 @@ export function stripModel(input: StripInput): StripModel {
     // A step the engine settled as done can still report that its work did not happen: a publication that did not publish is a failure.
     const result = row.result as { published?: unknown } | null | undefined;
     if (row.status === "done" && (result?.published === false || (id === "open_pr" && input.runStatus === "failed" && result?.published !== true))) { chips.push(chipOf(id, "failed", "not published")); continue; }
+    // A plan (generate step) waiting on its child run reads as running while that child has steps running.
+    const working = liveChildWork(row, input.children);
+    if (working) { chips.push(chipOf(id, "running", working.join(", "))); continue; }
     chips.push(chipOf(id, row.status === "running" ? "running" : row.status === "waiting" ? "waiting" : row.status === "done" ? "done"
       : row.status === "failed" ? "failed" : row.status === "stopped" ? "stopped" : "not-started"));
   }
@@ -192,6 +195,7 @@ function sentence(c: { chips: StripChip[]; now: StripChip | null; index: number;
     const busy = latestFanoutRows(row).filter(r => !["done", "failed"].includes(r.status) && !stepAwaitsReview(r)).map(r => r.branch!);
     return `${where}: ${/^\d+ of \d+/.exec(now.detail ?? "")?.[0] ?? ""} branches done.${busy.length ? ` Branch${busy.length > 1 ? "es" : ""} ${busy.join(", ")} ${busy.length > 1 ? "are" : "is"} still drawing.` : ""}`;
   }
+  if (now.state === "running" && now.detail && input.definition?.steps[now.id]?.type === "generate") return `${where}: running. Its steps now: ${now.detail}.`;
   if (now.state === "failed") return `${where} failed. Open the run to see why, then retry the step or stop the run.`;
   if (!terminalRun(input) && (now.state === "done" || now.state === "answered" || now.state === "settled" || now.state === "skipped")) return `${where}: done. The next step has not started yet.`;
   return `${where}: ${now.state === "needs-you" ? "waiting on you" : now.state === "running" ? "running" : now.word.toLowerCase()}.`;
