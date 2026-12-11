@@ -39,6 +39,14 @@ export function personReviewsRow(def: WorkflowDef, row: Pick<StepRow, "stepId" |
   return false;
 }
 
+/** Whether rejecting this branch just leaves it out: a person-reviewed fan-out that joins as `settled` (the engine's settlesOnReject), with another branch of the attempt not failed. */
+export function rejectLeavesVariantOut(ctx: Ctx, row: StepRow): boolean {
+  const def = definitionOf(ctx, row.runId);
+  const step = def?.steps[row.stepId];
+  if (!def || step?.type !== "fanout" || row.branch === undefined || step.join !== "settled" || step.each.review !== "person") return false;
+  return stepsOfRun(ctx, row.runId).some(r => r.stepId === row.stepId && r.attempt === row.attempt && r.branch !== undefined && r.branch !== row.branch && r.status !== "failed");
+}
+
 /** The step row of a task whose work only the person reviews, or null. Read-only: never creates the workflow schema. */
 export function personReviewedStep(ctx: Ctx, taskId: string): StepRow | null {
   if (!workflowSchemaPresent(ctx)) return null;

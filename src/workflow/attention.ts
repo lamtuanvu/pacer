@@ -28,7 +28,7 @@ import { isPublishHoldStep, PUBLISH_HOLD_PREFACE, publishHolds, unpublishedAppro
 import { readTask, taskDatabase } from "../tasks/store";
 import { isBudgetBlocked, parseBudget, parseSpent } from "./budget";
 import { resolveRunLetters } from "./letters";
-import { canSendBack, failedBranchActions, mergeConflictFor, removedWorktree, personReviewedStep, reviewDueTask } from "./review";
+import { canSendBack, failedBranchActions, mergeConflictFor, removedWorktree, rejectLeavesVariantOut, reviewDueTask } from "./review";
 import { claimedWakeups, hasOpenWakeup, liveTurn, stepWakeRef } from "./wakeups";
 import type { WorkflowDef } from "./schema";
 
@@ -522,8 +522,8 @@ function reviewItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): Atten
       ...(extra.confirm ? { confirm: extra.confirm } : {}),
     });
     const sendable = !!conflict && canSendBack(ctx, task);
-    // A fan-out branch only the person reviews is a variant they choose between: rejecting one just leaves it out.
-    const chosenBetween = step.branch !== undefined && !!personReviewedStep(ctx, task.id);
+    // A person-reviewed variant under a settled join: rejecting one leaves it out while another branch can still be accepted.
+    const chosenBetween = rejectLeavesVariantOut(ctx, step);
     const branch = branchOwner(ctx, run).branch;
     const gone = removedWorktree(task);
     const own = gone ? `pacer/${basename(gone)}` : "", dir = `../resolve-${task.id}`;
