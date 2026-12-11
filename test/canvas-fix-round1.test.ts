@@ -64,11 +64,20 @@ test("canvas.project.get names the check kinds the project answers to", async ()
   expect(without.check_kinds).toEqual([]);
 });
 
-test("a project whose canvas.json names a served kind only in a task view answers to that kind, so the canvas never says checks don't apply", async () => {
+test("a project whose canvas.json names a served kind only in its design run's copy answers to that kind; any other task's view does not add one (N1)", async () => {
   const { saveViewIndex, upsertView } = await import("../src/canvas/store");
   const viewOnly = await project("view-only", undefined, { a: "ok" });
+  // Another task's view, of no design run of this project, names a kind: an agent's word, never remembered.
   upsertView(ctx, { projectId: viewOnly, view: "task:tsk_viewkind", root: tmpDir(), taskId: "tsk_viewkind", state: "ok" });
   saveViewIndex(ctx, viewOnly, "task:tsk_viewkind", { v: 1, name: "view-only", kind: "fx-kind", boards: [] } as never);
+  {
+    const { projectKinds } = await import("../src/canvas/check");
+    const { getProject } = await import("../src/canvas/store");
+    expect(projectKinds(ctx, getProject(ctx, viewOnly)!)).toEqual([]);
+  }
+  // The design run's own copy names it.
+  upsertView(ctx, { projectId: viewOnly, view: "checkout:run-run_abcdefghij", root: tmpDir(), taskId: null, state: "ok" });
+  saveViewIndex(ctx, viewOnly, "checkout:run-run_abcdefghij", { v: 1, name: "view-only", kind: "fx-kind", boards: [] } as never);
   // The kind is read from the views the project has (a project read rescans them first; this one stands for a live task's view).
   const { projectKinds } = await import("../src/canvas/check");
   const { getProject } = await import("../src/canvas/store");

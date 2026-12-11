@@ -121,7 +121,7 @@ test("the strip's words: an answer with a note reads as plain words, never JSON;
 });
 
 test("a finished run and a paused run say so", () => {
-  const rows = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "done", { branch: "b" }), row("variants", "done"), row("critique", "done"), row("review", "done"), row("approve_publish", "done"), row("open_pr", "done")];
+  const rows = [row("system", "done"), row("variants", "done", { branch: "a" }), row("variants", "done", { branch: "b" }), row("variants", "done"), row("critique", "done"), row("review", "done"), row("approve_publish", "done"), row("open_pr", "done", { result: { published: true } })];
   const done = read(rows, { runStatus: "done" });
   expect(done.status).toEqual({ label: "Done", tone: "good" });
   expect(chip(done, "open_pr").now).toBe(true);

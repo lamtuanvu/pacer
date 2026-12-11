@@ -13,16 +13,17 @@ import { tmpdir } from "node:os";
 import { join, posix, relative, sep } from "node:path";
 import { CoreError } from "../core/errors";
 import { callPluginTool } from "../plugins/tool-call";
-import { listDefinitions, liveRuns, type RunRow } from "../workflow/store";
+import { getRun, listDefinitions, liveRuns, type RunRow } from "../workflow/store";
 import { gitQuietEnv, resolveRunBase } from "../workflow/branch";
 import type { Ctx } from "../types";
 import { projectKind } from "./check";
 import { listKinds } from "./kinds";
 import { projectState, type ProjectState } from "./scan";
-import { readIndexFile } from "./files";
+import { rememberedKinds } from "./findings";
+import { runsOfProject } from "./store";
 import type { ProjectRow } from "./store";
 import { PLUGIN_ID } from "../plugins/tools-protocol";
-import { BASE_VIEW, gitToplevel, runOfView } from "./views";
+import { BASE_VIEW, gitToplevel, runOfView, runView } from "./views";
 
 const projectIdRe = /^cnv_[a-z2-7]{10}$/, BOARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/, TOOL_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 
@@ -105,10 +106,12 @@ const SAFE_PATH = /^[A-Za-z0-9_][A-Za-z0-9_. @+-]*(\/[A-Za-z0-9_.@+-][A-Za-z0-9_
  * view, `checkout:run-<id>`), newest run first. All boards of one build come from one place. Approval is the service's record of the person's
  * act on the content the board has now, never canvas.json's word.
  */
-function buildSource(state: ProjectState, boards: readonly string[], project: ProjectRow): { view: string; root: string } {
+function buildSource(ctx: Ctx, state: ProjectState, boards: readonly string[], project: ProjectRow): { view: string; root: string } {
   const approvedIn = (view: string) => boards.every(id => state.boards.some(b => b.id === id && b.view === view && b.status === "approved"));
   if (approvedIn(BASE_VIEW)) return { view: BASE_VIEW, root: project.root };
-  const run = state.views.filter(v => v.state === "ok" && runOfView(v.view) !== null).find(v => approvedIn(v.view));
+  // The project's design runs newest first, and only those that ended done: the person approved their design at the review.
+  const done = runsOfProject(ctx, project.id).filter(id => getRun(ctx, id)?.status === "done").map(runView);
+  const run = done.map(view => state.views.find(v => v.view === view && v.state === "ok")).find(v => v && approvedIn(v.view));
   if (run) return { view: run.view, root: run.root };
   // Say why, of the base's copy when it has the board, else of a run's.
   const runViews = new Set(state.views.filter(v => runOfView(v.view) !== null).map(v => v.view));
@@ -124,12 +127,12 @@ export async function planBuild(ctx: Ctx, project: ProjectRow & { root: string }
   const workflow = assertBuildWorkflow(ctx, input.workflow);
   const boards = [...new Set(input.boards)];
   const state = projectState(ctx, project.id);
-  const source = buildSource(state, boards, project);
+  const source = buildSource(ctx, state, boards, project);
   const fromRun = source.view !== BASE_VIEW;
-  // The kind and its handoff tool come from the plugin's contribution; the core names neither. A design run's project may have its canvas.json
-  // only on the run's copy.
-  const runIndex = fromRun ? readIndexFile(source.root) : null;
-  const kindId = projectKind(ctx, project) ?? (runIndex?.ok ? runIndex.index.kind : undefined);
+  // The kind and its handoff tool come from the plugin's contribution; the core names neither. A design run's project may have no canvas.json
+  // in the person's checkout: its kind is the one the service remembered (canvas.kind.start records it), never the run copy's agent-written file.
+  const remembered = fromRun ? rememberedKinds(ctx, project.id) : [];
+  const kindId = projectKind(ctx, project) ?? (remembered.length === 1 ? remembered[0] : undefined);
   const kind = kindId === undefined ? undefined : listKinds(ctx).find(k => k.kind === kindId);
   if (!kind) throw new CoreError("invalid_input", "this project names no canvas kind that a plugin offers, so there is no handoff to build from", "pacer canvas kinds lists them");
   if (!kind.enabled) throw new CoreError("conflict", `the canvas kind ${kind.kind} is off`, `Turn it on first: pacer canvas enable ${kind.kind}`);

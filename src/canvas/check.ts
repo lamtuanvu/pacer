@@ -31,9 +31,10 @@ import {
 import { reportKey, requestReport } from "./report";
 import { VIEWPORT_WIDTHS } from "./report-schema";
 import { boardKey, projectState, type BoardState } from "./scan";
-import { getProject, listViews, viewIndex, type ProjectRow } from "./store";
+import { getProject, listViews, runsOfProject, viewIndex, type ProjectRow } from "./store";
 import { readTask } from "../tasks/store";
-import { BASE_VIEW } from "./views";
+import { BASE_VIEW, runOfView } from "./views";
+import { stepByTaskLineage, workflowSchemaPresent } from "../workflow/store";
 import { pokeCanvas } from "./watch";
 
 export type { Finding, FindingSeverity } from "./findings";
@@ -91,8 +92,12 @@ export function projectKind(ctx: Ctx, project: Pick<ProjectRow, "id" | "root">):
 export function projectKinds(ctx: Ctx, project: Pick<ProjectRow, "id" | "root">): string[] {
   // Only a kind that a check plugin declares is kept (the file is agent-written text). Naming none is not kept: a project
   // that names a kind later is checked for that kind alone.
-  // A view's canvas.json counts too: a design run's project has one only in its steps' worktrees (and the run's own) until it is published.
-  const named = [projectKind(ctx, project), ...listViews(ctx, project.id).filter(v => v.view !== BASE_VIEW && v.state === "ok").map(v => viewIndex(ctx, project.id, v.view)?.kind)];
+  // A design run's view counts too (its own copy, or one of its steps' worktrees): such a project has a canvas.json only there until it is
+  // built. Any other task's view is an agent's word about a project it was not started for, and is never remembered.
+  const runs = new Set(runsOfProject(ctx, project.id));
+  const ofDesignRun = (v: { view: string; taskId: string | null }) => runOfView(v.view) !== null
+    || (!!v.taskId && workflowSchemaPresent(ctx) && runs.has(stepByTaskLineage(ctx, v.taskId)?.runId ?? ""));
+  const named = [projectKind(ctx, project), ...listViews(ctx, project.id).filter(v => v.view !== BASE_VIEW && v.state === "ok" && ofDesignRun(v)).map(v => viewIndex(ctx, project.id, v.view)?.kind)];
   const served = new Set(pluginRegistry(ctx).canvasCheckers(ctx).map(c => c.manifest.contributes.canvasCheck!.kind.id));
   for (const kind of new Set(named)) if (kind && served.has(kind)) rememberKind(ctx, project.id, kind);
   return rememberedKinds(ctx, project.id);
