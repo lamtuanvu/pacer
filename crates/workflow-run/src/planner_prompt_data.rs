@@ -1,7 +1,7 @@
 //! Durable, owning-run prompt inputs; only definition-authored step text is instruction.
 use crate::{
     db,
-    model::{RunRow, StepRow, step_wake_ref},
+    model::{RunRow, StepKey, StepRow, step_wake_ref},
     planner_prompt::{cap, fence},
 };
 use pacer_foundation::api::CoreError;
@@ -163,6 +163,41 @@ pub(super) fn wake_payload(
         out["review"] = review;
     }
     Ok(out)
+}
+
+/// One step.result identity per turn, preserving the old shared task's owner on
+/// switch/refusal. Never bind an ordinary agent, a completed result, or a step
+/// held by its own unanswered blocking question.
+pub(super) fn owning_step(conn: &Connection, root: &RunRow) -> Result<Option<StepKey>, CoreError> {
+    let mut steps = tree_steps(conn, &root.id)?;
+    steps.sort_by_key(|s| !(s.task_id.is_some() && s.task_id == root.orchestrator_task_id));
+    for s in steps {
+        if s.status != "running" || s.result.is_some() {
+            continue;
+        }
+        let run = db::require_run(conn, &s.key.run_id)?;
+        if run.is_terminal() {
+            continue;
+        }
+        let def = crate::engine::load_def(conn, &run)?;
+        if !matches!(def.as_ref().and_then(|d| d.steps.get(&s.key.step_id)),
+            Some(StepDef::Agent(a)) if a.role == Some(AgentRole::Orchestrator))
+        {
+            continue;
+        }
+        let blocked = questions(conn, &run.id)?.iter().any(|q| {
+            q["askerKind"] == "orchestrator"
+                && q["stepId"] == s.key.step_id
+                && q["attempt"] == s.key.attempt
+                && q["branch"].as_str().unwrap_or("") == s.key.branch
+                && q["status"] == "open"
+                && matches!(q["blocks"].as_str(), Some("step" | "branch"))
+        });
+        if !blocked {
+            return Ok(Some(s.key));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn open_blocks(

@@ -107,7 +107,7 @@ pub fn launch(
     choice: &SessionChoice,
     prompt: &str,
 ) -> Result<Value, CoreError> {
-    let conn = db::open(ctx)?;
+    let mut conn = db::open(ctx)?;
     let (run_id, planner): (String, String) = conn.query_row("SELECT run_id, planner FROM workflow_turns WHERE id = ? AND status IN ('starting', 'running')", [turn], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?.ok_or_else(|| CoreError::new(Code::Conflict, "Planner turn is not live"))?;
     if planner.is_empty() || !valid_session(&choice.id) {
         return Err(CoreError::new(
@@ -177,11 +177,28 @@ pub fn launch(
         .as_str()
         .filter(|id| valid_session(id))
         .unwrap_or(&choice.id);
-    let attached = conn.execute("UPDATE workflow_turns SET task_id = ?, session_id = ?, status = 'running', reason = ? WHERE id = ? AND status IN ('starting', 'running')", params![id, assigned_id, if choice.handover { "handover" } else { "launch" }, turn]).map_err(internal)?;
-    if attached != 0 {
-        conn.execute("UPDATE workflow_runs SET orchestrator_task_id = ? WHERE id = ? AND status NOT IN ('done','failed','stopped')", params![id, run_id]).map_err(internal)?;
-    }
-    if attached == 0 || db::require_run(&conn, &run_id)?.is_terminal() {
+    // The runner only accepts a task after this transaction becomes visible.
+    // Replaying a persisted admission repairs all three identities together.
+    let attached = db::immediate(&mut conn, |tx| {
+        if db::require_run(tx, &run_id)?.is_terminal() {
+            return Ok(false);
+        }
+        let attached = tx.execute("UPDATE workflow_turns SET task_id = ?, session_id = ?, status = 'running', reason = ? WHERE id = ? AND status IN ('starting', 'running')", params![id, assigned_id, if choice.handover { "handover" } else { "launch" }, turn]).map_err(internal)?;
+        if attached == 0 {
+            return Ok(false);
+        }
+        let run = db::require_run(tx, &run_id)?;
+        if let Some(step) = crate::planner_prompt_data::owning_step(tx, &run)? {
+            tx.execute("UPDATE workflow_steps SET task_id = ? WHERE run_id = ? AND step_id = ? AND attempt = ? AND branch = ?", params![id, step.run_id, step.step_id, step.attempt, step.branch]).map_err(internal)?;
+        }
+        tx.execute(
+            "UPDATE workflow_runs SET orchestrator_task_id = ? WHERE id = ?",
+            params![id, run_id],
+        )
+        .map_err(internal)?;
+        Ok(true)
+    })?;
+    if !attached {
         tasks.stop(ctx, id)?;
     }
     Ok(task)
@@ -204,6 +221,11 @@ pub fn settle(db: &mut Connection, turn: &str, status: &str, now: f64) -> Result
 /// The attempt runner is the sole issuer at launch, after its environment scrub.
 pub struct Credentials;
 impl pacer_runner::attempt::credentials::WorkflowCredentials for Credentials {
+    fn ready(&self, ctx: &Ctx, task: &Value) -> Result<bool, CoreError> {
+        let conn = db::open(ctx)?;
+        conn.query_row("SELECT EXISTS(SELECT 1 FROM workflow_turns t JOIN workflow_runs r ON r.id = t.run_id WHERE t.task_id = ? AND t.status IN ('starting','running') AND t.deadline > ? AND r.orchestrator_task_id = t.task_id AND r.status NOT IN ('done','failed','stopped'))", params![task["id"].as_str().unwrap_or_default(), ctx.now], |r| r.get(0)).map_err(internal)
+    }
+
     fn issue(&self, ctx: &Ctx, task: &Value) -> Result<Option<String>, CoreError> {
         let conn = db::open(ctx)?;
         let row: Option<(String, String, f64)> = conn.query_row(
@@ -411,7 +433,7 @@ pub fn reconcile(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<(), CoreError> {
             tasks,
             &turn,
             &choice,
-            &format!("Continue workflow run {} using engine operations.", run.id),
+            &crate::planner_prompt::turn(&conn, &run)?,
         )?;
     }
     Ok(())

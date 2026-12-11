@@ -291,3 +291,81 @@ fn failed_launched_assignment_is_owned_but_unlaunched_or_retired_ids_are_not() {
         .unwrap();
     assert_eq!(assigned, "saved-session");
 }
+
+#[test]
+fn planner_attachment_rebinds_one_open_owner_atomically_before_drain_readiness() {
+    use pacer_foundation::api::CoreError;
+    use pacer_runner::attempt::credentials::WorkflowCredentials;
+    use pacer_workflow_run::{StepDelegation, StepTasks};
+    use serde_json::Value;
+    struct Persist;
+    impl StepTasks for Persist {
+        fn delegate(&self, ctx: &Ctx, r: StepDelegation) -> Result<Value, CoreError> {
+            let task = json!({"id":"t-20261211-000003-abcd","requestId":r.input["request_id"],"kind":"orchestrate","requestedExecutor":"claude-code","orchestratorSession":{"id":"fresh","resume":false},"rev":1,"state":"queued","brief":{"repo":"repo","goal":"handover"},"attempts":[],"createdAt":100});
+            pacer_store::TaskStore::open(&ctx.pacer_home)
+                .unwrap()
+                .insert(&task, 100.0)
+                .unwrap();
+            // Actual persisted admission, not an in-memory replay fake.
+            assert!(!planner::Credentials.ready(ctx, &task).unwrap());
+            Ok(task)
+        }
+        fn stop(&self, _: &Ctx, _: &str) -> Result<(), CoreError> {
+            panic!("live turn must remain launchable")
+        }
+        fn new_task_id(&self, _: &Ctx) -> String {
+            unreachable!()
+        }
+    }
+    let (_temp, ctx, conn) = fixture();
+    let def = json!({"id":"test","version":1,"entry":"work","steps":{"work":{"type":"agent","role":"orchestrator","prompt":"report"},"other":{"type":"agent","role":"orchestrator","prompt":"later"}},"edges":[]});
+    conn.execute(
+        "INSERT INTO workflow_defs(id,version,source,def,added_at) VALUES ('test',1,'',?,1)",
+        [def.to_string()],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE workflow_runs SET orchestrator_task_id='task_a' WHERE id='run_a'",
+        [],
+    )
+    .unwrap();
+    conn.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at) VALUES ('run_a','other',1,'','running',1)", []).unwrap();
+    conn.execute_batch("CREATE TRIGGER attachment_crash BEFORE UPDATE OF task_id ON workflow_steps BEGIN SELECT RAISE(ABORT, 'crash in attachment'); END;").unwrap();
+    let choice = planner::choose_session(true, Some("old"), true, true, true, "fresh".into());
+    assert!(planner::launch(&ctx, &Persist, "turn", &choice, "").is_err());
+    let task = db::task_by_request_id(&conn, "workflow/run_a/turn/handover")
+        .unwrap()
+        .unwrap();
+    assert!(!planner::Credentials.ready(&ctx, &task).unwrap());
+    let bound: String = conn
+        .query_row(
+            "SELECT task_id FROM workflow_turns WHERE id='turn'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        bound, "t-20261211-000000-aabb",
+        "turn attachment must roll back with the step"
+    );
+    conn.execute_batch("DROP TRIGGER attachment_crash;")
+        .unwrap();
+    planner::launch(&ctx, &Persist, "turn", &choice, "").unwrap();
+    assert!(planner::Credentials.ready(&ctx, &task).unwrap());
+    let step = db::step_by_task(&conn, task["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        step.key.step_id, "work",
+        "preserve the previous shared owner over older candidates"
+    );
+    assert!(db::step_by_task(&conn, "task_a").unwrap().is_none());
+    let token = planner::Credentials.issue(&ctx, &task).unwrap().unwrap();
+    let mut caller = ctx.clone();
+    caller.env.insert("PACER_RUN_GRANT".into(), token);
+    caller
+        .env
+        .insert("PACER_ROLE".into(), "orchestrator".into());
+    grant::authorize(&caller, "step.result", &Value::Null).unwrap();
+    service::step_result(&caller, task["id"].as_str().unwrap(), &json!({"ok":true})).unwrap();
+}

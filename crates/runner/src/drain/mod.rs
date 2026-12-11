@@ -216,7 +216,9 @@ impl Drain {
         // legacy turns wait; workflow roots are bookkeeping nodes, never launches.
         if task["kind"] == "workflow-root"
             || (task["kind"] == "orchestrate"
-                && task["requestedExecutor"].as_str().is_none_or(str::is_empty))
+                && (task["requestedExecutor"].as_str().is_none_or(str::is_empty)
+                    || !crate::attempt::credentials::planner_ready(ctx, &task)
+                        .map_err(|e| DrainError::Store(e.message))?))
         {
             return Ok(());
         }

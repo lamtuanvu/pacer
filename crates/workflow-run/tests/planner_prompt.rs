@@ -100,4 +100,30 @@ fn handover_contains_owning_child_instructions_answers_and_wake_payloads_with_cl
         body.matches("--- data ").count(),
         body.matches("--- end data ").count()
     );
+    drop(prompt);
+    // Restore the review-input fixture: launch above rebound the open work row
+    // to the capture-only planner task, which has no persisted review metadata.
+    conn.execute("UPDATE workflow_steps SET task_id='t-20261211-000002-aadd' WHERE run_id='child' AND step_id='work'", []).unwrap();
+    conn.execute("INSERT INTO workflow_wakeups(run_id,cause,ref,created_at,by_person) VALUES ('root','returned','root',2,1)", []).unwrap();
+    planner::reconcile(&ctx, &tasks).unwrap();
+    let ordinary = tasks.0.lock().unwrap();
+    for text in [
+        "You are the orchestrator",
+        "Do not delegate new work",
+        "## Orchestrator step child/work#1",
+        "## choose_workflow child/choose#1",
+        "## generate child/gen#1",
+        "answers child/work#1",
+        "Question?",
+        "canSendBack",
+        "base-commit",
+        "A review_due wake-up",
+        "A returned wake-up",
+        "since-you-last-looked",
+        "run state",
+        "pacer step result",
+    ] {
+        assert!(ordinary.contains(text), "missing {text}: {ordinary}");
+    }
+    assert!(!ordinary.contains("planner handover"));
 }
