@@ -103,6 +103,18 @@ impl CrashBook {
         Some(last + backoff(times.len()))
     }
 
+    /// Crashes of `id` within the window.
+    pub fn count(&self, id: &str) -> usize {
+        let now = Instant::now();
+        self.crashes().get(id).map_or(0, |entry| {
+            entry
+                .times
+                .iter()
+                .filter(|at| now.duration_since(**at) < CRASH_WINDOW)
+                .count()
+        })
+    }
+
     /// True once `id` crashed [`CRASH_LIMIT`] times within the window, until cleared.
     pub fn is_failing(&self, id: &str) -> bool {
         self.crashes().get(id).is_some_and(|entry| entry.failing)

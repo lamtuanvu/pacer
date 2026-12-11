@@ -34,7 +34,7 @@ const TABLES: [&str; 13] = [
     "workflow_prompts",
 ];
 
-fn internal(error: impl std::fmt::Display) -> CoreError {
+pub(crate) fn internal(error: impl std::fmt::Display) -> CoreError {
     CoreError::new(Code::Internal, error.to_string())
 }
 
@@ -172,7 +172,7 @@ pub struct DefRow {
     pub invalid: bool,
 }
 
-fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<DefRow> {
+pub(crate) fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<DefRow> {
     Ok(DefRow {
         id: row.get("id")?,
         version: row.get("version")?,
@@ -204,7 +204,7 @@ pub fn prompts_of(
     rows.collect::<Result<_, _>>().map_err(internal)
 }
 
-fn replace_prompts(
+pub(crate) fn replace_prompts(
     db: &Connection,
     id: &str,
     version: i64,
@@ -225,7 +225,7 @@ fn replace_prompts(
     Ok(())
 }
 
-fn find(db: &Connection, id: &str, version: i64) -> Result<Option<DefRow>, CoreError> {
+pub(crate) fn find(db: &Connection, id: &str, version: i64) -> Result<Option<DefRow>, CoreError> {
     db.query_row(
         "SELECT * FROM workflow_defs WHERE id = ? AND version = ?",
         params![id, version],
@@ -398,6 +398,11 @@ pub fn with_store<T>(
     ensure_schema(&own)?;
     // A database that cannot be written (read-only, full, locked) still answers what it
     // holds; the bundled definitions are seeded on a later call.
+    // Rows the TypeScript service seeded under the `pacer-dev` plugin origin become
+    // `bundled` before anything reads them (S6.W10 F7), whatever the plugin registry says.
+    if let Err(e) = crate::plugin_store::adopt_legacy_bundled(&own) {
+        eprintln!("workflow: bundled rows not adopted: {}", e.message);
+    }
     if let Err(e) = ensure_bundled(&mut own, ctx.now) {
         eprintln!("workflow: bundled definitions not seeded: {}", e.message);
     }

@@ -92,6 +92,15 @@ impl PluginLog {
     }
 }
 
+/// Append one `<ISO time> [<tag>] <line>` entry to `<dir>/<id>.log` (mode 0600, dir 0700,
+/// rotated at 1 MiB). An id that is not a plain plugin id is refused. Host-side notes
+/// (refusals, lifecycle events) use this; the child's stderr goes through the same file.
+pub fn append_plugin_log(dir: &Path, id: &str, tag: &str, line: &str) -> io::Result<()> {
+    PluginLog::new(dir, id)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid plugin id"))?
+        .append(tag, line)
+}
+
 /// `Date.prototype.toISOString`: UTC with milliseconds.
 fn iso_time(time: SystemTime) -> String {
     let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();

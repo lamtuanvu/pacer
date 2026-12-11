@@ -549,6 +549,13 @@ impl PluginProcess {
         })
     }
 
+    /// Release the start gate of a child spawned behind `pacer _attempt-exec`: one byte
+    /// on stdin, queued before any frame. The gate exits without running the plugin if
+    /// the host dies before this byte, so a killed service never leaves a started child.
+    pub async fn release_gate(&self) -> Result<(), ProcessError> {
+        self.send(b"\n".to_vec()).await
+    }
+
     /// The child's pid until it has been reaped.
     pub fn pid(&self) -> Option<u32> {
         self.pid.filter(|_| self.exit_reason().is_none())

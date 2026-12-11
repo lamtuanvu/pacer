@@ -108,10 +108,86 @@ pub struct Service {
     reads: PublicOperations,
     epochs: tokio::sync::Mutex<Epochs>,
     actions: Arc<Mutex<HashSet<String>>>,
+    /// Workflow syncs an enable started; aborted at shutdown.
+    workflow_tasks: Arc<Mutex<tokio::task::JoinSet<()>>>,
     rpc: ProcessRpc,
+    /// The Rust registry (S2.11), set when there is no TypeScript core. Every plugin
+    /// operation is then answered here, with no Core link; the surfaces S2.14 owns
+    /// (tools, commands, UI epochs) are not served by it yet.
+    native: Option<Arc<pacer_plugin_registry::Host>>,
 }
 
 impl Service {
+    /// Stops the workflow syncs a plugin enable started (service shutdown).
+    pub fn abort_workflow_tasks(&self) {
+        self.workflow_tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .abort_all();
+    }
+
+    /// `plugin.enable` pages the plugin's workflows in the background (its answer does not
+    /// wait for the plugin); `plugin.disable` and `plugin.remove` disable them at once.
+    async fn workflow_follow(
+        &self,
+        ctx: &Ctx,
+        host: &Arc<pacer_plugin_registry::Host>,
+        op: &str,
+        plugin: String,
+    ) {
+        match op {
+            "plugin.enable" => {
+                let (ctx, host, op) = (ctx.clone(), Arc::clone(host), op.to_owned());
+                let mut tasks = self
+                    .workflow_tasks
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                while tasks.try_join_next().is_some() {}
+                tasks.spawn(async move {
+                    pacer_workflow::plugins::after_plugin_operation(&ctx, &host, &op, &plugin)
+                        .await;
+                });
+            }
+            "plugin.disable" | "plugin.remove" => {
+                pacer_workflow::plugins::after_plugin_operation(ctx, host, op, &plugin).await;
+            }
+            _ => {}
+        }
+    }
+
+    /// Plugin operations answered by the Rust registry (core off).
+    pub fn with_registry(host: Arc<pacer_plugin_registry::Host>) -> Self {
+        Self {
+            native: Some(host),
+            ..Self::default()
+        }
+    }
+
+    async fn call_registry(
+        &self,
+        host: &Arc<pacer_plugin_registry::Host>,
+        ctx: &Ctx,
+        op: &str,
+        params: Value,
+    ) -> Result<Value, CoreError> {
+        let mut runtime = pacer_plugin_registry::NativeRuntime::new(Arc::clone(host));
+        if is_mutation(op) {
+            let plugin = params["id"].as_str().map(str::to_owned);
+            let result = self.ops.call(ctx, &mut runtime, op, params).await;
+            // A plugin that was enabled, disabled or removed changes which workflows it may
+            // contribute (S6.W10): enable syncs them in the background, the others disable
+            // them before the answer.
+            if result.is_ok()
+                && let Some(plugin) = plugin
+            {
+                self.workflow_follow(ctx, host, op, plugin).await;
+            }
+            result
+        } else {
+            self.reads.call(ctx, &mut runtime, op, params).await
+        }
+    }
+
     pub fn with_native_owner(owner: SharedOwner) -> Self {
         Self::with_process_rpc(ProcessRpc::Local(owner))
     }
@@ -253,6 +329,9 @@ impl Service {
         op: &str,
         params: Value,
     ) -> Result<Value, CoreError> {
+        if let Some(host) = &self.native {
+            return self.call_registry(host, ctx, op, params).await;
+        }
         // Retired Orca install: refuse without Core IPC (parity with TS handler).
         if op == "plugin.install" {
             struct Offline;

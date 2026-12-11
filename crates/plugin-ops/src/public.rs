@@ -138,6 +138,11 @@ pub trait Runtime: Send {
         method: &'a str,
         params: Value,
     ) -> OpFuture<'a>;
+    /// Set when the answer comes from disk because no service owns plugin processes
+    /// (`plugin.list` then says `"service":"not running"`).
+    fn service_note(&self) -> Option<&'static str> {
+        None
+    }
 }
 #[derive(Default)]
 pub struct PublicOperations {}
@@ -242,9 +247,12 @@ impl PublicOperations {
         let collator = icu_collator::CollatorBorrowed::new_root(Default::default());
         entries.sort_by(|a, b| collator.compare(&a.id, &b.id));
         if op == "plugin.list" {
-            return Ok(
-                json!({"plugins":entries.iter().map(|e|{let m=e.manifest();let ui=KINDS.iter().map(|k|(k.to_string(),json!(e.surfaces(k).len()))).collect::<serde_json::Map<_,_>>();json!({"ui":ui,"surfaces":e.kinds(),"id":e.id,"version":m["version"].as_str().unwrap_or(""),"publisher":m["publisher"].as_str().unwrap_or(""),"tier":m["tier"].as_str().unwrap_or("free"),"bundled":e.bundled,"enabled":e.available() || e.state=="failing","state":e.state,"contributes":e.contributes(),"capabilities":m["capabilities"].as_array().cloned().unwrap_or_default(),"grant":e.grant,"error":e.error,"pid":e.pid})}).collect::<Vec<_>>()}),
-            );
+            let note = runtime.service_note();
+            let mut listed = json!({"plugins":entries.iter().map(|e|{let m=e.manifest();let ui=KINDS.iter().map(|k|(k.to_string(),json!(e.surfaces(k).len()))).collect::<serde_json::Map<_,_>>();json!({"ui":ui,"surfaces":e.kinds(),"id":e.id,"version":m["version"].as_str().unwrap_or(""),"publisher":m["publisher"].as_str().unwrap_or(""),"tier":m["tier"].as_str().unwrap_or("free"),"bundled":e.bundled,"enabled":e.available() || e.state=="failing","state":e.state,"contributes":e.contributes(),"capabilities":m["capabilities"].as_array().cloned().unwrap_or_default(),"grant":e.grant,"error":e.error,"pid":e.pid})}).collect::<Vec<_>>()});
+            if let Some(note) = note {
+                listed["service"] = json!(note);
+            }
+            return Ok(listed);
         }
         if op == "plugin.ui.list" {
             let mut surfaces = vec![];

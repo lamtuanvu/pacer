@@ -1345,9 +1345,22 @@ pub async fn run_serve(
     // spawn so the child inherits PACER_HOST_SOCKET and HTTP plugin RPC can use
     // the same owner. Default (flags unset) is a no-op.
     let native_host = native_host::maybe_start(&ctx.pacer_home, &mut env).await?;
-    let plugins = match &native_host {
-        Some(host) => crate::native::plugins::Service::with_native_owner(host.owner()),
-        None => crate::native::plugins::Service::default(),
+    let plugin_registry = core_off.then(|| {
+        let gate = crate::native::plugin_gate_exe();
+        if gate.is_none() {
+            // Fail closed: without the S1.4 start gate no plugin is started.
+            eprintln!(
+                "pacer: plugins will not start: this binary is not named pacer, so the start gate (_attempt-exec) is unavailable"
+            );
+        }
+        let mut cfg = pacer_plugin_registry::HostConfig::from_ctx(&ctx, gate, true);
+        cfg.require_gate = true;
+        pacer_plugin_registry::Host::serving(cfg)
+    });
+    let plugins = match (&plugin_registry, &native_host) {
+        (Some(registry), _) => crate::native::plugins::Service::with_registry(registry.clone()),
+        (None, Some(host)) => crate::native::plugins::Service::with_native_owner(host.owner()),
+        (None, None) => crate::native::plugins::Service::default(),
     };
     // Native operations and the core must observe the same configuration environment.
     ctx.env = env.clone();
@@ -1496,6 +1509,12 @@ pub async fn run_serve(
     // is immediate, so a cold reader either waits up to 300 ms or answers
     // "starting" rather than holding the request open.
     // The 60 s status refresh is the `status` loop (pacer-runtime), registered with the others.
+    // Workflows plugins contribute (S6.W10): synced once the listener is up, never on the
+    // start-up path. Every failure is a line in the plugin's log; none reaches the service.
+    let workflow_sync = plugin_registry.clone().map(|host| {
+        let ctx = state.ctx.clone();
+        tokio::spawn(async move { pacer_workflow::plugins::sync_all(&ctx, &host).await })
+    });
     #[cfg(target_os = "macos")]
     let native_shutdown = async {
         match &native {
@@ -1512,6 +1531,10 @@ pub async fn run_serve(
     let _ = server.await;
     // Loops stop phase by phase within 5 s; agents they launched keep running.
     loops.shutdown().await;
+    if let Some(sync) = &workflow_sync {
+        sync.abort();
+    }
+    state.plugins.abort_workflow_tasks();
     probe.abort();
     // Withdraw the advert with goodbye packets before the core stops.
     pacer_discovery_ops::handover::set_pairing_handler(None);
@@ -1519,6 +1542,9 @@ pub async fn run_serve(
         radio.stop().await;
     }
     state.core.shutdown().await;
+    if let Some(registry) = &plugin_registry {
+        registry.shutdown().await;
+    }
     if let Some(native_host) = native_host {
         native_host.shutdown().await;
     }

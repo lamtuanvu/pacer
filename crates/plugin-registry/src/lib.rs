@@ -1,0 +1,31 @@
+//! Registry and lifecycle of plugins from outside this repository (S2.11).
+//!
+//! `$PACER_HOME/plugins/<id>/` holds a `pacer-plugin.json` and an executable entry. This
+//! crate finds those folders, validates them strictly ([`discover`], [`guard`]), reads
+//! the person's grants from the strategy `plugins:` section, starts the entry lazily
+//! behind the S1.4 start gate, runs the `plugin.hello` handshake, sends calls with
+//! deadlines and `$/cancel`, applies the crash window and backoff, and answers the plugin
+//! operations that need no TypeScript core ([`NativeRuntime`]).
+//!
+//! Plugins are untrusted programs run as the user. Containment is the sealed environment
+//! (`PATH`, `HOME`, `PACER_HOME`, `PACER_PLUGIN_ID`, `PACER_PLUGIN_PROTOCOL` and nothing
+//! else), the grants, and the brokers of S2.12 behind [`CapabilityBroker`]; until those
+//! land every `capability.*` request is denied.
+//!
+//! Not here: the capability brokers (S2.12), policy plugins (S2.13), tools, commands and
+//! UI surfaces (S2.14). Their seams are in [`seams`].
+
+#![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
+
+pub mod discover;
+mod error;
+pub mod guard;
+mod host;
+mod runtime;
+pub mod seams;
+pub mod sweep;
+
+pub use error::CallError;
+pub use host::{DEFAULT_CALL, HELLO_DEADLINE, Host, HostConfig};
+pub use runtime::NativeRuntime;
+pub use seams::{CapabilityBroker, DenyAll, Lifecycle, LifecycleObserver, Silent};
