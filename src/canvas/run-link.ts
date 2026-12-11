@@ -279,6 +279,16 @@ export function approveRunBoards(ctx: Ctx, projectId: string, runId: string): { 
   return { approved, blocked };
 }
 
+/**
+ * The person's unsent comments on a run's work: drafts anchored in the run's own view, in the view of one of its step tasks, or on a board one of
+ * its tasks drew. Drafts on anything else (base boards, another checkout's) are not the run's and stay drafts.
+ */
+export function runDraftThreads(ctx: Ctx, projectId: string, runId: string): Thread[] {
+  const ofRun = (taskId: string | null) => !!taskId && stepByTaskLineage(ctx, taskId)?.runId === runId;
+  return listThreads(ctx, projectId, { delivery: "draft" }).filter(t => t.state !== "resolved" && t.comments.some(c => c.author === "human")
+    && (t.anchor.view === runView(runId) || (t.anchor.view.startsWith("task:") && ofRun(t.anchor.view.slice("task:".length))) || ofRun(authorTaskOf(ctx, projectId, t.anchor.board))));
+}
+
 export type Successor = { taskId: string } | { waiting: string };
 export const NO_REVISION_YET = "The run has not started its revision yet.";
 

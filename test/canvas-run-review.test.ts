@@ -403,10 +403,12 @@ test("the person's comments at the review reach the revision: drafts are sent wh
   // One the person leaves as a draft, then answers revise in the run; another on the run's own view (its worktree, no task's).
   const draft = addThread(w.ctx, w.projectId, anchor("home-a", view), "Card is too wide", "human").id;
   const onRun = addThread(w.ctx, w.projectId, anchor("home-a", `checkout:run-${w.runId}`), "Less shadow", "human").id;
+  // A draft on a base board that is not the run's work stays the person's draft (S2).
+  const elsewhere = addThread(w.ctx, w.projectId, anchor("about", "base"), "Unrelated note", "human").id;
   await answerQuestion(w.ctx, { id: q.id, answer: "revise", note: "See my comments", expectRev: q.rev }, { spawnRunner: () => 1, engineDeps: w.deps });
   const revise = stepsOfRun(w.ctx, w.runId).find(s => s.stepId === "revise" && s.status === "running")!;
-  await settle(() => listThreads(w.ctx, w.projectId).every(t => t.delivery !== "draft"));
-  expect(listThreads(w.ctx, w.projectId).filter(t => t.delivery === "draft")).toEqual([]);
+  await settle(() => listThreads(w.ctx, w.projectId).filter(t => t.id !== elsewhere).every(t => t.delivery !== "draft"));
+  expect(listThreads(w.ctx, w.projectId).filter(t => t.delivery === "draft").map(t => t.id)).toEqual([elsewhere]);
   await deliveryTick(w.ctx, deps);
   const to = deps.calls.message.map(m => m.to);
   expect(to.length).toBeGreaterThan(0);

@@ -19,9 +19,8 @@ import {
 import { directInputAvailable } from "../session/send";
 import type { GenerateStep, HumanStep } from "./schema";
 import { resolveTemplateText } from "./template";
-import { addRevisionNote, approveRunBoards, soleAuthorOf } from "../canvas/run-link";
+import { addRevisionNote, approveRunBoards, runDraftThreads, soleAuthorOf } from "../canvas/run-link";
 import { canvasInUse } from "../canvas/store";
-import { listThreads } from "../canvas/comments";
 import { deliverDeps, sendThreads } from "../canvas/deliver";
 import type { EngineDeps } from "./engine";
 import {
@@ -461,7 +460,8 @@ function noteRevisionOnCanvas(ctx: Ctx, q: QuestionRow, answer: string, note: st
 function sendDraftsForRevision(ctx: Ctx, q: QuestionRow, answeredBy: string, spawn?: SpawnRunner): void {
   if (answeredBy !== "person" || !q.link) return;
   try {
-    const drafts = listThreads(ctx, q.link.canvas, { delivery: "draft" }).filter(t => t.state !== "resolved" && t.comments.some(c => c.author === "human"));
+    // Only the run's: drafts on its views and on boards its tasks drew. Drafts elsewhere on the project are not this review's and stay drafts.
+    const drafts = runDraftThreads(ctx, q.link.canvas, q.runId);
     if (!drafts.length) return;
     void sendThreads(ctx, q.link.canvas, drafts.map(t => t.id), deliverDeps({ caller: "human", startTasks: true, ...(spawn ? { spawnRunner: spawn } : {}) })).catch(error => {
       console.warn(`pacer: question ${q.id}: the comments were not sent to the revision: ${error instanceof Error ? error.message : String(error)}`);
