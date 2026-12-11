@@ -531,3 +531,17 @@ test("desktop: Build stays a panel tab, no sheet", async () => {
   await build(root);
   expect(sheet(root)).toBeUndefined();
 });
+
+test("when only four tabs fit, Build stays beside Boards, Findings and Comments; System and Revisions wait in +N (board CanvasNewDesign frame 05)", async () => {
+  const { renderToString } = await import("preact-render-to-string");
+  const { PanelTabs } = await import("../app/src/ds/PanelTabs");
+  const { canvasPanelTabs } = await import("../app/src/screens/canvas/SidePanel");
+  const tabs = canvasPanelTabs({ boards: 1, design: true, build: true, comments: 0, findings: 0 });
+  // The strip's order is unchanged.
+  expect(tabs.map(t => t.id)).toEqual(["boards", "findings", "system", "build", "revisions", "comments"]);
+  const html = renderToString(<PanelTabs id="cv-panel" label="Canvas panel" compact value="boards" onChange={() => {}} tabs={tabs} maxVisible={4} />);
+  const strip = html.slice(0, html.indexOf("more tabs"));
+  for (const label of ["Boards", "Findings", "Build", "Comments"]) expect(strip).toContain(`>${label}<`);
+  for (const label of ["System", "Revisions"]) expect(strip).not.toContain(`>${label}<`);
+  expect(html).toContain("+2 more tabs");
+});

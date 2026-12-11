@@ -164,6 +164,19 @@ function Revisions({ board, revisions, error, onCompare, onRestore, busy, compar
   </div>;
 }
 
+/**
+ * The panel's tabs. The strip's order is the board's: Boards, Findings, System, Build, Revisions, Comments. When the panel is narrower than the
+ * tabs, the selected tab stays, then Boards, Findings, Build, Comments, System, then Revisions (`keep`): a finished design run's boards are built
+ * from the Build tab, so it is never the one in "+N" (board CanvasNewDesign frame 05).
+ */
+export function canvasPanelTabs(p: { boards: number; design: boolean; build: boolean; comments: number | null; findings: number }) {
+  return [{ id: "boards", label: "Boards", keep: 0, badge: p.boards, badgeLabel: ["board", "boards"] as const },
+    ...(p.design ? [{ id: "findings", label: "Findings", keep: 1, badge: p.findings, badgeLabel: ["finding", "findings"] as const }, { id: "system", label: "System", keep: 4 }] : []),
+    ...(p.design && p.build ? [{ id: "build", label: "Build", keep: 2 }] : []),
+    { id: "revisions", label: "Revisions", keep: 5 },
+    ...(p.comments !== null ? [{ id: "comments", label: "Comments", keep: 3, badge: p.comments, badgeLabel: ["open comment", "open comments"] as const }] : [])];
+}
+
 export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onTab, revisions, revisionsError, onStatus, onCompare, onRestore, busy, compareRef, comments, design, failed, findings, findingsError, status, onHighlight, onRegenerate, say, system, checksNote, build }: {
   comments: Comments; boards: BoardState[]; sections: Map<string, string>; selected: BoardState | null; onSelect: (key: string) => void;
   tab: CanvasPanelTab; onTab: (tab: CanvasPanelTab) => void;
@@ -193,13 +206,7 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
   system: { projectId: string; rev: number; read: () => Promise<SystemView | null>; create: () => Promise<void>; previewBase: string; origin: string };
 }) {
   const key = selected ? boardKeyOf(selected) : null;
-  // The strip's order is the board's: Boards, Findings, System, Build, Revisions, Comments. When the panel is narrower than the tabs, the
-  // selected tab stays, then Boards, Findings, System and Revisions, then Build, then Comments (`keep`): at 320 px with Build open, Revisions waits in "+N".
-  const tabs = [{ id: "boards", label: "Boards", keep: 0, badge: boards.length, badgeLabel: ["board", "boards"] as const },
-    ...(design ? [{ id: "findings", label: "Findings", keep: 1, badge: groupFindings(findings).length, badgeLabel: ["finding", "findings"] as const }, { id: "system", label: "System", keep: 2 }] : []),
-    ...(design && build ? [{ id: "build", label: "Build", keep: 4 }] : []),
-    { id: "revisions", label: "Revisions", keep: 3 },
-    ...(comments.enabled ? [{ id: "comments", label: "Comments", keep: 5, badge: comments.threads.filter(t => t.state !== "resolved").length, badgeLabel: ["open comment", "open comments"] as const }] : [])];
+  const tabs = canvasPanelTabs({ boards: boards.length, design, build: !!build, comments: comments.enabled ? comments.threads.filter(t => t.state !== "resolved").length : null, findings: groupFindings(findings).length });
   const panel = (id: CanvasPanelTab, body: ComponentChildren) => <div id={`cv-panel-${id}-panel`} role="tabpanel" aria-labelledby={`cv-panel-${id}-tab`} className="cv-panel__body">{body}</div>;
   return <div className="cv-panel">
     <PanelTabs id="cv-panel" label="Canvas panel" compact value={tab} onChange={t => onTab(t as CanvasPanelTab)} tabs={tabs} maxVisible={design && build ? 5 : 4} />
