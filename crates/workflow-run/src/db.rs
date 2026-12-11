@@ -1,12 +1,12 @@
 //! Store access for runs and steps: the workflow tables in `state/tasks.db`. Every engine
 //! transition is one `BEGIN IMMEDIATE` transaction on one connection, so a crash leaves either
 //! the state before or the state after it, never a half.
-use super::model::{RunRow, StepKey, StepRow, new_id};
-use crate::defs::{self, internal};
+use crate::model::{RunRow, StepKey, StepRow, new_id};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
+use pacer_workflow::defs::{self, internal};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
@@ -483,7 +483,7 @@ pub fn answer_human_question(
         db,
         &root,
         "question",
-        &super::model::step_wake_ref(key),
+        &crate::model::step_wake_ref(key),
         now,
     )?;
     touch_meaningful(db, &key.run_id, now)?;

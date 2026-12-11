@@ -1,10 +1,9 @@
 //! The engine-owned root work node of a run (`src/workflow/worknode.ts`): one
 //! `workflow-root` task per run, `running` while the run lives, with the work policy every
 //! step task is delegated under. Its request id `wfroot:<run>` finds it again after a crash.
-use super::db;
-use super::deps::StepTasks;
-use super::model::RunRow;
-use crate::defs::internal;
+use crate::db;
+use crate::deps::StepTasks;
+use crate::model::RunRow;
 use pacer_foundation::{
     Ctx,
     api::CoreError,
@@ -12,6 +11,7 @@ use pacer_foundation::{
 };
 use pacer_lifecycle::AdmissionState;
 use pacer_store::{TaskStore, Transition};
+use pacer_workflow::defs::internal;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 

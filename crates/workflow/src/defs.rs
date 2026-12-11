@@ -34,7 +34,7 @@ const TABLES: [&str; 13] = [
     "workflow_prompts",
 ];
 
-pub(crate) fn internal(error: impl std::fmt::Display) -> CoreError {
+pub fn internal(error: impl std::fmt::Display) -> CoreError {
     CoreError::new(Code::Internal, error.to_string())
 }
 
@@ -225,7 +225,7 @@ pub(crate) fn replace_prompts(
     Ok(())
 }
 
-pub(crate) fn find(db: &Connection, id: &str, version: i64) -> Result<Option<DefRow>, CoreError> {
+pub fn find(db: &Connection, id: &str, version: i64) -> Result<Option<DefRow>, CoreError> {
     db.query_row(
         "SELECT * FROM workflow_defs WHERE id = ? AND version = ?",
         params![id, version],

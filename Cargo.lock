@@ -2426,6 +2426,7 @@ dependencies = [
  "pacer-task-ops",
  "pacer-update",
  "pacer-workflow",
+ "pacer-workflow-run",
  "rand 0.9.5",
  "rusqlite",
  "ryu-js",
@@ -2692,6 +2693,27 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "pacer-workflow-run"
+version = "0.0.0"
+dependencies = [
+ "pacer-config",
+ "pacer-foundation",
+ "pacer-hooks",
+ "pacer-lifecycle",
+ "pacer-plugin-ops",
+ "pacer-plugin-registry",
+ "pacer-repos",
+ "pacer-store",
+ "pacer-workflow",
+ "rand 0.9.5",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

@@ -120,13 +120,13 @@ layer = 8
 layer = 8
 heavy = ["axum", "hyper"]
 [crates.pacer-server]
-layer = 9
+layer = 10
 heavy = ["axum", "hyper"]
 [crates.pacer-cli]
-layer = 10
+layer = 11
 heavy = ["clap"]
 [crates.pacer]
-layer = 11
+layer = 12
 binary = true
 [crates.pacer-plugin]
 layer = "sdk"
@@ -180,6 +180,8 @@ layer = 8
 layer = 8
 [crates.pacer-workflow]
 layer = 8
+[crates.pacer-workflow-run]
+layer = 9
 
 [crates.pacer-tui]
 layer = 8

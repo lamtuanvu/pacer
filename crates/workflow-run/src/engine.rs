@@ -4,19 +4,19 @@
 //! What leaves the database (delegating a successor's task, stopping a task, settling the root
 //! work node, publishing the run) is collected as [`Effects`] and applied after the commit; each
 //! effect is idempotent, so a crash between the commit and an effect is repaired by the tick.
-use super::db::{self, RunPatch, StepPatch};
-use super::deps::{StepDelegation, StepTasks};
-use super::model::{RunRow, SETTLE_STATES, StepKey, StepRow, step_request_id, step_wake_ref};
-use crate::condition::{CondScope, eval_condition, parse_condition};
-use crate::defs::internal;
-use crate::schema::{
-    AgentRole, AgentStep, Decision, HumanStep, StepDef, StepResultSchema, WorkflowDef,
-};
-use crate::template::{RenderScope, render_prompt};
+use crate::db::{self, RunPatch, StepPatch};
+use crate::deps::{StepDelegation, StepTasks};
+use crate::model::{RunRow, SETTLE_STATES, StepKey, StepRow, step_request_id, step_wake_ref};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
+use pacer_workflow::condition::{CondScope, eval_condition, parse_condition};
+use pacer_workflow::defs::internal;
+use pacer_workflow::schema::{
+    AgentRole, AgentStep, Decision, HumanStep, StepDef, StepResultSchema, WorkflowDef,
+};
+use pacer_workflow::template::{RenderScope, render_prompt};
 use rusqlite::{Connection, Transaction, params};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -60,9 +60,9 @@ fn not_allowed(message: impl Into<String>) -> CoreError {
 
 /// `loadDefinition`: the run's pinned `id@version`, else the newest version of the id.
 pub fn load_def(db: &Connection, run: &RunRow) -> Result<Option<WorkflowDef>, CoreError> {
-    let row = match crate::defs::find(db, &run.workflow, run.version)? {
+    let row = match pacer_workflow::defs::find(db, &run.workflow, run.version)? {
         Some(row) => Some(row),
-        None => crate::plugin_store::row_by_ref(db, &run.workflow)?,
+        None => pacer_workflow::plugin_store::row_by_ref(db, &run.workflow)?,
     };
     Ok(row.and_then(|r| WorkflowDef::from_json(&r.def).ok()))
 }
@@ -98,7 +98,7 @@ pub fn unsupported_step(step: &StepDef) -> Option<&'static str> {
 }
 
 fn is_terminal_status(status: &str) -> bool {
-    super::model::RUN_TERMINAL.contains(&status)
+    crate::model::RUN_TERMINAL.contains(&status)
 }
 
 /// `backEdgeIndexes`: depth-first from the entry, then every unvisited step in step order;
@@ -155,7 +155,7 @@ fn matched_edges<'a>(
     brief: &str,
     step_id: &str,
     result: Option<&Value>,
-) -> Vec<(usize, &'a crate::schema::EdgeDef)> {
+) -> Vec<(usize, &'a pacer_workflow::schema::EdgeDef)> {
     def.edges
         .iter()
         .enumerate()
@@ -514,7 +514,7 @@ pub fn advance_tx(
             let key = format!("{}->{}", edge.from, edge.to);
             let mut loops = current.loops.clone();
             let count = loops.get(&key).and_then(Value::as_f64).unwrap_or(0.0) + 1.0;
-            loops.insert(key.clone(), super::model::num(count));
+            loops.insert(key.clone(), crate::model::num(count));
             tx.execute(
                 "UPDATE workflow_runs SET loops = ?, rev = rev + 1, updated_at = ? WHERE id = ?",
                 params![Value::Object(loops.clone()).to_string(), now, run_id],
@@ -837,7 +837,7 @@ fn step_input(
             .map_or(0, |(_, n)| *n);
         input["dispatch"] = json!({"priority": priority});
     }
-    if crate::schema::is_code_step(step.kind.as_deref(), step.role, step.code) {
+    if pacer_workflow::schema::is_code_step(step.kind.as_deref(), step.role, step.code) {
         input["worktree"] = json!("new");
         input["worktree_reason"] = json!("workflow code step");
     }
@@ -878,7 +878,7 @@ pub fn delegate_row(
             }
             let input = step_input(db, &run, key, step)?;
             let work_parent = if run.step_mode.as_deref() == Some("work_node") {
-                Some(super::root::ensure_root(ctx, db, tasks, &run)?)
+                Some(crate::root::ensure_root(ctx, db, tasks, &run)?)
             } else {
                 None
             };
@@ -958,7 +958,7 @@ pub fn apply(ctx: &Ctx, db: &mut Connection, tasks: &dyn StepTasks, mut fx: Effe
             }
         }
         for (root, status) in std::mem::take(&mut fx.roots) {
-            super::root::settle_root(ctx, &root, &status);
+            crate::root::settle_root(ctx, &root, &status);
         }
         let pending = std::mem::take(&mut fx.delegate);
         if pending.is_empty() {
@@ -1069,7 +1069,7 @@ pub fn answer_tx(
     let def = def
         .as_ref()
         .ok_or_else(|| internal("definition vanished"))?;
-    let answer = if human.question.kind == crate::schema::QuestionKind::YesNo {
+    let answer = if human.question.kind == pacer_workflow::schema::QuestionKind::YesNo {
         yes_no(given)
     } else {
         given.to_owned()

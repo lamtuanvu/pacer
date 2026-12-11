@@ -7,6 +7,7 @@
 //! publish (W7), and `question.*` (W8) plug into [`engine::start_step_tx`],
 //! [`engine::advance_tx`] and [`engine::settle_task_tx`], which defer what they do not run
 //! yet instead of failing it.
+#![allow(clippy::result_large_err)]
 pub mod db;
 pub mod deps;
 pub mod engine;

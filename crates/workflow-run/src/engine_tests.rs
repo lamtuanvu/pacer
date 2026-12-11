@@ -3,7 +3,7 @@
 //! home. The fake task layer creates and settles task records directly and answers a repeated
 //! request id with the task it already made, as the admission does.
 use super::*;
-use crate::run::{db, root, service, tick};
+use crate::{db, root, service, tick};
 use pacer_store::{TaskStore, Transition as T};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -171,10 +171,10 @@ impl Fx {
         self.ctx.now = now;
     }
     fn add(&self, source: &str) {
-        let checked = crate::validate::check_source(source);
+        let checked = pacer_workflow::validate::check_source(source);
         assert!(checked.errors.is_empty(), "{:?}", checked.errors);
-        crate::defs::with_store(&self.ctx, |db| {
-            crate::defs::add_definition(db, checked.def.as_ref().unwrap(), source, 1.0)
+        pacer_workflow::defs::with_store(&self.ctx, |db| {
+            pacer_workflow::defs::add_definition(db, checked.def.as_ref().unwrap(), source, 1.0)
         })
         .unwrap();
     }
@@ -744,7 +744,7 @@ fn hooks_mark_step_work_and_hide_it_from_ordinary_lists() {
     fx.add(LINEAR);
     let id = run_id(&fx.start("lin").unwrap());
     let task = fx.step(&id, "a").task_id.unwrap();
-    let hooks = super::super::hooks::WorkflowHooks::new(&fx.ctx.pacer_home);
+    let hooks = crate::hooks::WorkflowHooks::new(&fx.ctx.pacer_home);
     let step = TaskRef::new(&task);
     assert!(hooks.is_workflow_executor_task(&step));
     assert!(!hooks.visible(&step, false));
@@ -808,7 +808,7 @@ async fn step_result_takes_the_worker_s_own_attempt_credential() {
     };
     let (mine, my_token) = credential(&first);
     let (_, their_token) = credential(&second);
-    let op = crate::run::ops::OPS
+    let op = crate::ops::OPS
         .iter()
         .find(|o| o.name == "step.result")
         .unwrap();

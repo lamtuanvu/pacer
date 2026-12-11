@@ -3,12 +3,12 @@
 //! crashed or failed between its transaction and its delegation; the admission's request-id
 //! dedupe makes a concurrent second delegation return the same task). The start-up
 //! reconcile repairs what the TypeScript service left and fails runs in a legacy shape.
-use super::db;
-use super::deps::StepTasks;
-use super::engine::{self, Effects, apply};
-use super::model::{RunRow, SETTLE_STATES, step_request_id};
-use crate::defs::internal;
+use crate::db;
+use crate::deps::StepTasks;
+use crate::engine::{self, Effects, apply};
+use crate::model::{RunRow, SETTLE_STATES, step_request_id};
 use pacer_foundation::{Ctx, api::CoreError};
+use pacer_workflow::defs::internal;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
@@ -27,8 +27,8 @@ const CHANGE_BATCH: i64 = 500;
 /// A row this young is most likely still being delegated by the door that wrote it.
 const ORPHAN_GRACE_S: f64 = 2.0;
 
-use super::engine::transient;
-use super::model::StepKey;
+use crate::engine::transient;
+use crate::model::StepKey;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
@@ -422,7 +422,7 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
             ..Effects::default()
         },
     );
-    if let Err(e) = super::root::sweep_orphan_roots(ctx, &db) {
+    if let Err(e) = crate::root::sweep_orphan_roots(ctx, &db) {
         eprintln!("workflow: orphan roots not swept: {}", e.message);
     }
     for run in db::live_runs(&db)? {
@@ -446,7 +446,7 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
         }
     }
     // Claimed failures whose wake-up never landed, done rows never advanced.
-    let lost: Vec<super::model::StepRow> = {
+    let lost: Vec<crate::model::StepRow> = {
         let mut stmt = db
             .prepare(
                 "SELECT s.* FROM workflow_steps s JOIN workflow_runs r ON r.id = s.run_id
@@ -454,7 +454,7 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
                    AND r.status IN ('running', 'waiting')",
             )
             .map_err(internal)?;
-        stmt.query_map([], super::model::StepRow::from_row)
+        stmt.query_map([], crate::model::StepRow::from_row)
             .map_err(internal)?
             .collect::<Result<_, _>>()
             .map_err(internal)?
@@ -476,7 +476,7 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
                 tx,
                 &root,
                 cause,
-                &super::model::step_wake_ref(&row.key),
+                &crate::model::step_wake_ref(&row.key),
                 ctx.now,
             )?;
             db::mark_advanced(tx, &row.key, ctx.now)?;
@@ -552,7 +552,7 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
             .optional()
             .map_err(internal)?;
         if has_rows.is_none() {
-            let outcome = super::service::start_missing_entry(ctx, &mut db, &run);
+            let outcome = crate::service::start_missing_entry(ctx, &mut db, &run);
             row_outcome(ctx, &mut db, tasks, &run.id, outcome, &mut report);
         }
     }

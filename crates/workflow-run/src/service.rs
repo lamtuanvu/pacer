@@ -1,17 +1,17 @@
 //! The run operations' bodies, synchronous (the ops run them on a blocking thread): each
 //! opens the store, makes its transition in one transaction and applies the effects.
-use super::db::{self, RunPatch};
-use super::deps::StepTasks;
-use super::engine::{self, Effects, apply, load_def, unsupported_step};
-use super::model::{RunRow, StepRow, new_id};
-use crate::defs::internal;
-use crate::plugins::assert_definition_startable;
-use crate::schema::{StepDef, WorkflowDef};
+use crate::db::{self, RunPatch};
+use crate::deps::StepTasks;
+use crate::engine::{self, Effects, apply, load_def, unsupported_step};
+use crate::model::{RunRow, StepRow, new_id};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
 use pacer_plugin_registry::Host;
+use pacer_workflow::defs::internal;
+use pacer_workflow::plugins::assert_definition_startable;
+use pacer_workflow::schema::{StepDef, WorkflowDef};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -126,7 +126,7 @@ pub fn start_run(
     }
     assert_definition_startable(ctx, host, &input.workflow)?;
     let mut db = db::open(ctx)?;
-    let def = crate::plugin_store::row_by_ref(&db, &input.workflow)?
+    let def = pacer_workflow::plugin_store::row_by_ref(&db, &input.workflow)?
         .and_then(|row| WorkflowDef::from_json(&row.def).ok())
         .ok_or_else(|| {
             CoreError::new(
@@ -167,7 +167,7 @@ pub fn start_run(
         }
         Ok((run_id, fx))
     })?;
-    let entry = super::model::StepKey {
+    let entry = crate::model::StepKey {
         run_id: run_id.clone(),
         step_id: def.entry.clone(),
         attempt: 1,
@@ -374,7 +374,7 @@ fn decisions(db: &Connection, run_id: &str) -> Result<Value, CoreError> {
                 "choice": r.get::<_, String>(6)?,
                 "reason": r.get::<_, String>(7)?,
             });
-            d["at"] = super::model::num(r.get::<_, f64>(8)?);
+            d["at"] = crate::model::num(r.get::<_, f64>(8)?);
             Ok(d)
         })
         .map_err(internal)?;
@@ -416,7 +416,7 @@ pub fn get(ctx: &Ctx, run_id: &str, with_decisions: bool) -> Result<Value, CoreE
     if with_decisions {
         out["decisions"] = decisions(&db, run_id)?;
     }
-    if let Some(row) = crate::defs::find(&db, &run.workflow, run.version)?
+    if let Some(row) = pacer_workflow::defs::find(&db, &run.workflow, run.version)?
         && let Ok(def) = WorkflowDef::from_json(&row.def)
     {
         out["definition"] = definition_projection(&def);
@@ -432,7 +432,7 @@ pub fn start_missing_entry(
     run: &RunRow,
 ) -> Result<Effects, CoreError> {
     let Some(def) = load_def(db, run)? else {
-        return Err(super::engine::missing_definition(&run.id));
+        return Err(crate::engine::missing_definition(&run.id));
     };
     db::immediate(db, |tx| {
         let mut fx = Effects::default();

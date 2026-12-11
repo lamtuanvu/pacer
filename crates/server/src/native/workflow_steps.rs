@@ -2,7 +2,7 @@
 //! and named by the task operations, which the workflow crate cannot depend on.
 use pacer_foundation::{Ctx, api::CoreError};
 use pacer_task_ops::workflow_step_ops;
-use pacer_workflow::run::{StepDelegation, StepTasks};
+use pacer_workflow_run::{StepDelegation, StepTasks};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -27,5 +27,5 @@ impl StepTasks for NativeStepTasks {
 
 /// Installs the step layer for the run operations of this process (both doors).
 pub(crate) fn install() {
-    pacer_workflow::run::install_step_tasks(Arc::new(NativeStepTasks));
+    pacer_workflow_run::install_step_tasks(Arc::new(NativeStepTasks));
 }

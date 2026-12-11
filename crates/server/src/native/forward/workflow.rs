@@ -7,6 +7,6 @@ use serde_json::Value;
 /// executor directory stays with Core until the run grant moves over (S6.W6).
 pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     pacer_workflow::workflow_defs_stay_forwarded(ctx, op)
-        || pacer_workflow::run_ops_stay_forwarded(op)
+        || pacer_workflow_run::run_ops_stay_forwarded(op)
         || crate::native::workflow_hold_stays_forwarded(ctx, op, params)
 }

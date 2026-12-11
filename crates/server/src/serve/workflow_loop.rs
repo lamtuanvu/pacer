@@ -32,9 +32,9 @@ impl Loop for WorkflowLoop {
         let tasks = crate::native::workflow_steps::NativeStepTasks;
         let first = !self.started.load(Ordering::SeqCst);
         let report = if first {
-            pacer_workflow::run::tick::startup(&ctx, &tasks)
+            pacer_workflow_run::tick::startup(&ctx, &tasks)
         } else {
-            pacer_workflow::run::tick::tick(&ctx, &tasks)
+            pacer_workflow_run::tick::tick(&ctx, &tasks)
         }
         .map_err(|e| LoopError::msg(e.message))?;
         self.started.store(true, Ordering::SeqCst);

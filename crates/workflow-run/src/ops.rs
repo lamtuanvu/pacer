@@ -2,8 +2,8 @@
 //! and `step.retry` with the core off (`src/api/ops-workflow.ts`). The caller checks are the
 //! TypeScript ones; what a run grant may do belongs to the run grant piece (S6.W6), so a run
 //! grant or orchestrator caller is refused here until then.
-use super::params::{self, Shape};
-use super::{deps, service};
+use crate::params::{self, Shape};
+use crate::{deps, service};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, NativeOp, OpFuture},
@@ -103,9 +103,9 @@ fn step_worker(ctx: &Ctx) -> Result<String, CoreError> {
         else {
             return Err(wrong());
         };
-        let mut store =
-            pacer_store::TaskStore::open(&ctx.pacer_home).map_err(crate::defs::internal)?;
-        let db = store.connection().map_err(crate::defs::internal)?;
+        let mut store = pacer_store::TaskStore::open(&ctx.pacer_home)
+            .map_err(pacer_workflow::defs::internal)?;
+        let db = store.connection().map_err(pacer_workflow::defs::internal)?;
         if let Some(token) = ctx
             .env
             .get("PACER_ENFORCEMENT_TOKEN")

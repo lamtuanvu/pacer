@@ -172,19 +172,9 @@ fn list<'a>(ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
     })
 }
 
-/// The definition operations and the run operations (S6.W2).
+/// The definition operations (S6.W1); the run operations are in `pacer-workflow-run`.
 pub fn ops() -> &'static [NativeOp] {
-    static ALL: std::sync::OnceLock<Vec<NativeOp>> = std::sync::OnceLock::new();
-    ALL.get_or_init(|| {
-        DEFINITION_OPS
-            .iter()
-            .chain(crate::run::ops::OPS.iter())
-            .map(|op| NativeOp {
-                name: op.name,
-                call: op.call,
-            })
-            .collect()
-    })
+    &DEFINITION_OPS
 }
 
 const DEFINITION_OPS: [NativeOp; 3] = [
