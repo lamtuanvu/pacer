@@ -46,13 +46,7 @@ fn sandbox() -> Sandbox {
 }
 
 fn serve(sb: &mut Sandbox) -> Service {
-    let service = sb.serve();
-    assert!(
-        sb.wait_until(Duration::from_secs(90), || !sb.core_skips().is_empty()),
-        "the status timer's first refresh did not run"
-    );
-    sb.allow_core_reach("plugin core link");
-    service
+    sb.serve()
 }
 
 fn install(sb: &Sandbox, mode: &str) -> PathBuf {

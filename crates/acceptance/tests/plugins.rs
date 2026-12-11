@@ -41,16 +41,10 @@ fn sandbox() -> Sandbox {
     Sandbox::new(opts)
 }
 
-/// The status timer's first refresh reads usage through the plugin core link (S2.2 removes
-/// that); the plugin operations themselves never reach it, which the harness checks.
+/// Starts the service. Status reads usage through the built-in readers, so there is no core
+/// link to reach and nothing to allow; the harness fails any core reach.
 fn serve(sb: &mut Sandbox) -> Service {
-    let service = sb.serve();
-    assert!(
-        sb.wait_until(Duration::from_secs(90), || !sb.core_skips().is_empty()),
-        "the status timer's first refresh did not run"
-    );
-    sb.allow_core_reach("plugin core link");
-    service
+    sb.serve()
 }
 
 fn install(sb: &Sandbox, id: &str, mode: &str) -> PathBuf {
