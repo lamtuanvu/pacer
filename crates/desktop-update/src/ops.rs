@@ -81,7 +81,8 @@ pub fn call(home: &Path, op: &str, params: &Value) -> Result<Value, CoreError> {
                 .as_bool()
                 .ok_or_else(|| CoreError::new(Code::InvalidInput, "autoDownload is required"))?,
         ),
-        "desktop.update.adopt" | "desktop.update.adoptCancel" => runtime.adopt(&request(params)?),
+        "desktop.update.adopt" => runtime.adopt(&request(params)?),
+        "desktop.update.adoptCancel" => runtime.adopt_cancel(&request(params)?),
         _ => Err(CoreError::new(Code::NotFound, "unknown desktop update op")),
     }
 }

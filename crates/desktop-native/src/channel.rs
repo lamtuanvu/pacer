@@ -299,6 +299,17 @@ impl Channel {
         kind: &'static str,
         binding: Option<&Binding>,
     ) -> Result<(), Refusal> {
+        self.effect_with_plan(connection, kind, binding, None)
+    }
+
+    /// Adoption reconnect includes the authenticated durable plan in the desktop effect.
+    pub fn effect_with_plan(
+        &self,
+        connection: u64,
+        kind: &'static str,
+        binding: Option<&Binding>,
+        plan: Option<&Value>,
+    ) -> Result<(), Refusal> {
         let denied = Refusal("effect unavailable");
         let writer = lock(&self.sessions)
             .get(&connection)
@@ -307,7 +318,8 @@ impl Channel {
             .ok_or(denied)?;
         let effect_id = uuid::Uuid::new_v4().to_string();
         let (done, acked) = mpsc::channel();
-        let confirm_exit = matches!(kind, "shutdown" | "fixture-shutdown");
+        let confirm_exit = matches!(kind, "shutdown" | "fixture-shutdown")
+            || (kind == "adoption-reconnect" && plan.is_some_and(|p| p["recovery"] == true));
         lock(&self.effects).insert(
             effect_id.clone(),
             Pending {
@@ -319,6 +331,9 @@ impl Channel {
         let mut frame = json!({"schema":1,"kind":kind,"effectId":effect_id});
         if let Some(binding) = binding {
             frame["binding"] = json!(binding);
+        }
+        if let Some(plan) = plan {
+            frame["plan"] = plan.clone();
         }
         let sent = Self::write(&writer, &frame);
         let result = if sent {

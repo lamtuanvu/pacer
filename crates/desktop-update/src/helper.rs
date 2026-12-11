@@ -131,7 +131,10 @@ impl NativeAdapter {
 
 impl Adapter for NativeAdapter {
     fn capable(&self, command: &str) -> bool {
-        matches!(command, "check" | "download" | "install" | "recover")
+        matches!(
+            command,
+            "check" | "download" | "install" | "recover" | "adopt" | "recover-adoption"
+        )
     }
 
     fn run(&self, request: &AdapterRequest, hooks: Hooks<'_>) -> Result<AdapterFrame, Failure> {
@@ -187,6 +190,27 @@ impl Adapter for NativeAdapter {
                     target: target.clone(),
                 },
             ),
+            AdapterRequest::Adopt {
+                revision,
+                transaction_id,
+                target,
+                ..
+            } => (
+                *revision,
+                Some(transaction_id.as_str()),
+                Command::Adopt {
+                    target: target.clone(),
+                },
+            ),
+            AdapterRequest::RecoverAdoption {
+                revision,
+                transaction_id,
+                ..
+            } => (
+                *revision,
+                Some(transaction_id.as_str()),
+                Command::RecoverAdoption,
+            ),
             AdapterRequest::Recover {
                 revision,
                 transaction_id,
@@ -199,7 +223,66 @@ impl Adapter for NativeAdapter {
         if !command.valid(&IDENTIFIERS) {
             return Err(Failure::new(Reason::Protocol));
         }
-        let (helper, staged, identity) = self.helper(installation_id, &session.installation)?;
+        let (helper, staged, identity) = if matches!(
+            request,
+            AdapterRequest::Adopt { .. } | AdapterRequest::RecoverAdoption { .. }
+        ) {
+            let record = crate::adopt::store::read(&self.context.pacer_home, installation_id)
+                .map_err(|_| unavailable())?
+                .ok_or_else(unavailable)?;
+            let prepared = self
+                .context
+                .pacer_home
+                .join("desktop-updates/native")
+                .join(installation_id)
+                .join(&record.transaction_id)
+                .join("adoption-prepared.json");
+            if record.phase != "reserved" || prepared.exists() {
+                let tx = crate::adopt::native::read(
+                    &self.context.pacer_home,
+                    installation_id,
+                    &record.transaction_id,
+                    false,
+                )
+                .or_else(|_| {
+                    crate::adopt::native::read(
+                        &self.context.pacer_home,
+                        installation_id,
+                        &record.transaction_id,
+                        true,
+                    )
+                })
+                .map_err(|_| Failure::new(Reason::Integrity))?;
+                let sha = tx.manifest["recoveryJob"]["helper"]["sha256"]
+                    .as_str()
+                    .ok_or_else(unavailable)?;
+                let path = journal::recovery_helper(&tx.dir, sha)
+                    .map_err(|_| Failure::new(Reason::Integrity))?;
+                let target = &record.authority.target;
+                (
+                    path,
+                    None,
+                    HelperIdentity {
+                        version: target.version.clone(),
+                        bundle_id: target.bundle_id.clone(),
+                        arch: target.arch,
+                    },
+                )
+            } else {
+                let identity = helper_identity(&self.context, &record.authority.target)
+                    .ok_or_else(unavailable)?;
+                let staged = spawn::stage(
+                    &self.context.pacer_home,
+                    installation_id,
+                    Path::new(&record.authority.target.app_path),
+                    self.code.as_ref(),
+                )
+                .map_err(|e| spawn_failure(&e))?;
+                (staged.helper.clone(), Some(staged), identity)
+            }
+        } else {
+            self.helper(installation_id, &session.installation)?
+        };
         if cancelled() {
             if let Some(staged) = staged {
                 let _ = std::fs::remove_dir_all(&staged.directory);

@@ -1,5 +1,5 @@
 //! The desktop update state machine (`createDesktopUpdateRuntime` in
-//! `src/update/desktop/service.ts`), without service adoption (S4.13) and without the retired
+//! `src/update/desktop/service.ts`), with service adoption (`adopt`) and without the retired
 //! pause and resume of 0.21.1 to 0.21.4 (decision D2: dropped).
 //!
 //! ```text
@@ -141,6 +141,7 @@ pub struct Deps {
 /// One installation-keyed update state machine per service home.
 pub struct Runtime {
     home: PathBuf,
+    adoption: Arc<crate::adopt::Runtime>,
     deps: Deps,
     inner: Mutex<Inner>,
     /// Serialises ticks and public mutations, as the single TypeScript event loop does.
@@ -185,6 +186,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Runtime {
     pub fn new(home: PathBuf, deps: Deps) -> Arc<Self> {
         Arc::new(Self {
+            adoption: crate::adopt::Runtime::new(
+                home.clone(),
+                deps.native.clone(),
+                deps.adapter.clone(),
+                deps.gate.clone(),
+                deps.clock.clone(),
+            ),
             home,
             deps,
             inner: Mutex::new(Inner::default()),
@@ -313,6 +321,9 @@ impl Runtime {
     /// `refreshStaleCandidate`: clears a candidate the registered installation already has, and
     /// arms a fresh check first, so even a failed write does not wait for the daily cadence.
     fn refresh_stale_candidate(&self, id: &str) -> Result<UpdateRecord, CoreError> {
+        if self.adoption.pending(id)? {
+            return self.record(id);
+        }
         let installed = match self.live_session(id) {
             Some(session) => session.installation,
             None => self.installation(id)?,
@@ -1415,6 +1426,10 @@ impl Runtime {
         let installation = self.installation(id)?;
         let value = self.record(id)?;
         let mut status = policy::status(&installation, &value)?;
+        self.adoption.status(id, &mut status)?;
+        if self.adoption.pending(id)? {
+            return Ok(status);
+        }
         let inner = lock(&self.inner);
         if inner.runtime_error || inner.coordination_errors.contains(id) {
             status["actions"] = json!([]);
@@ -1454,8 +1469,7 @@ impl Runtime {
             .unwrap_or_default()
             .into_iter()
             .filter(|a| match a.as_str() {
-                // Service adoption is S4.13: never offered here.
-                Some("adopt") => false,
+                Some("adopt") => self.adoption.capable(),
                 Some("check") => capable("check"),
                 Some("download") => capable("download"),
                 Some("restart") => installs,
@@ -1600,12 +1614,21 @@ impl Runtime {
         self.status(&request.installation_id)
     }
 
-    /// `desktop.update.adopt` and `adoptCancel`: service adoption is S4.13, so no installation
-    /// is offered it and the request is unavailable.
     pub fn adopt(&self, request: &Request) -> Result<Value, CoreError> {
+        let _turn = lock(&self.turn);
         self.operational()?;
         self.installation(&request.installation_id)?;
-        Err(unavailable())
+        self.adoption.adopt(request)?;
+        self.emit(&request.installation_id);
+        self.status(&request.installation_id)
+    }
+    pub fn adopt_cancel(&self, request: &Request) -> Result<Value, CoreError> {
+        let _turn = lock(&self.turn);
+        self.operational()?;
+        self.installation(&request.installation_id)?;
+        self.adoption.cancel(request)?;
+        self.emit(&request.installation_id);
+        self.status(&request.installation_id)
     }
 
     pub fn start(self: &Arc<Self>) -> Result<(), CoreError> {
@@ -1620,13 +1643,17 @@ impl Runtime {
             }
             inner.started = true;
         }
-        let started = self.observe().and_then(|()| {
-            let ids: Vec<String> = lock(&self.inner).known.keys().cloned().collect();
-            for id in ids {
-                self.reconcile(&id).map_err(|_| unavailable())?;
-            }
-            Ok(())
-        });
+        let started = self
+            .adoption
+            .start()
+            .and_then(|()| self.observe())
+            .and_then(|()| {
+                let ids: Vec<String> = lock(&self.inner).known.keys().cloned().collect();
+                for id in ids {
+                    self.reconcile(&id).map_err(|_| unavailable())?;
+                }
+                Ok(())
+            });
         if started.is_err() {
             lock(&self.inner).runtime_error = true;
             return Err(unavailable());
@@ -1637,6 +1664,7 @@ impl Runtime {
     /// Stops scheduling. A waiting restart is revoked and a running check or download is
     /// cancelled; an install that was handed off is left to the helper.
     pub fn stop(&self) {
+        self.adoption.stop();
         let ids: Vec<String> = {
             let inner = lock(&self.inner);
             if inner.stopped {
@@ -1676,11 +1704,20 @@ impl Runtime {
                     }
                 }
             }
+            self.adoption.tick()?;
+            for installation in self.adoption.completed() {
+                lock(&self.inner)
+                    .known
+                    .insert(installation.id.clone(), installation);
+            }
             self.observe()?;
+            for id in self.adoption.changes() {
+                self.emit(&id);
+            }
             lock(&self.inner).runtime_error = false;
             let ids: Vec<String> = lock(&self.inner).known.keys().cloned().collect();
             for id in ids {
-                if lock(&self.inner).active.contains_key(&id) {
+                if self.adoption.pending(&id)? || lock(&self.inner).active.contains_key(&id) {
                     continue;
                 }
                 if self.tick_one(&id).is_err() {
@@ -1773,7 +1810,7 @@ impl Runtime {
             .wait_timeout_while(guard, timeout, |n| *n > 0)
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         drop(guard);
-        !result.timed_out()
+        !result.timed_out() && self.adoption.settled(timeout)
     }
 }
 

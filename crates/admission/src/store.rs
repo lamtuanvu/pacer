@@ -136,7 +136,7 @@ pub(crate) fn inspect<T>(
 pub(crate) fn coordinate<T>(home: &Path, action: impl FnOnce() -> T) -> Result<T, AdmissionError> {
     let mut action = Some(action);
     let mut result = None;
-    run_mode(home, Mode::Coordinate, |_, _| {
+    run_mode(home, Mode::Coordinate, |_, _, _| {
         result = action.take().map(|f| f());
         Ok(())
     })?;
@@ -148,6 +148,8 @@ enum Mode {
     Read,
     Write,
     Coordinate,
+    Adoption,
+    AdoptionRead,
 }
 
 /// `adoptionPending` over the `desktop_adoptions` rows: any row whose phase is not settled.
@@ -194,13 +196,21 @@ fn run<T>(
     write: bool,
     action: impl FnOnce(&mut AdmissionState, bool) -> Result<T, AdmissionError>,
 ) -> Result<T, AdmissionError> {
-    run_mode(home, if write { Mode::Write } else { Mode::Read }, action)
+    run_mode(
+        home,
+        if write { Mode::Write } else { Mode::Read },
+        |state, fence, _| action(state, fence),
+    )
 }
 
 fn run_mode<T>(
     home: &Path,
     mode: Mode,
-    action: impl FnOnce(&mut AdmissionState, bool) -> Result<T, AdmissionError>,
+    action: impl FnOnce(
+        &mut AdmissionState,
+        bool,
+        &rusqlite::Transaction<'_>,
+    ) -> Result<T, AdmissionError>,
 ) -> Result<T, AdmissionError> {
     let write = mode == Mode::Write;
     let dir = home.join("desktop-updates");
@@ -277,11 +287,11 @@ fn run_mode<T>(
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(sql)?;
-    if mode == Mode::Coordinate {
-        if adoption_pending(&tx)? {
+    if matches!(mode, Mode::Coordinate | Mode::Adoption | Mode::AdoptionRead) {
+        if mode == Mode::Coordinate && adoption_pending(&tx)? {
             return Err(AdmissionError::AdoptionPending);
         }
-        let result = action(&mut AdmissionState::empty(), false)?;
+        let result = action(&mut AdmissionState::empty(), false, &tx)?;
         let current = private(&path, false)?;
         if current.dev() != pinned.dev() || current.ino() != pinned.ino() {
             return Err(denied());
@@ -333,10 +343,10 @@ fn run_mode<T>(
     };
     let fence_reserved = fence == Some(true);
     if !write {
-        return action(&mut state, fence_reserved);
+        return action(&mut state, fence_reserved, &tx);
     }
     reconcile_stored(&mut state);
-    let result = action(&mut state, fence_reserved)?;
+    let result = action(&mut state, fence_reserved, &tx)?;
     let rendered = state.render().map_err(|_| denied())?;
     tx.execute(
         "INSERT INTO admission(id,state) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state",
@@ -366,4 +376,75 @@ fn reconcile_stored(state: &mut AdmissionState) {
             Err(_) => true,
         }
     });
+}
+
+/// Candidate-free adoption rows share the admission coordinator, never a second connection
+/// inside its transaction. The domain crate validates the bodies and histories.
+pub(crate) fn adoptions<T>(
+    home: &Path,
+    write: bool,
+    action: impl FnOnce(&mut Vec<crate::AdoptionRow>) -> Result<T, AdmissionError>,
+) -> Result<T, AdmissionError> {
+    if !write && !home.join("desktop-updates/admission.sqlite").exists() {
+        return action(&mut Vec::new());
+    }
+    run_mode(
+        home,
+        if write {
+            Mode::Adoption
+        } else {
+            Mode::AdoptionRead
+        },
+        |_, _, tx| {
+            let exists = tx
+                .query_row(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='desktop_adoptions'",
+                    [],
+                    |_| Ok(()),
+                )
+                .optional()
+                .map_err(sql)?
+                .is_some();
+            let mut rows = Vec::new();
+            if exists {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT installation_id,body,history FROM desktop_adoptions LIMIT 1025",
+                    )
+                    .map_err(sql)?;
+                let found = stmt
+                    .query_map([], |r| {
+                        Ok(crate::AdoptionRow {
+                            installation_id: r.get(0)?,
+                            body: r.get(1)?,
+                            history: r.get(2)?,
+                        })
+                    })
+                    .map_err(sql)?;
+                for row in found {
+                    let row = row.map_err(sql)?;
+                    if row.body.len() > 1048576 || row.history.len() > 1048576 || rows.len() == 1024
+                    {
+                        return Err(denied());
+                    }
+                    rows.push(row);
+                }
+            }
+            let original = rows.clone();
+            let result = action(&mut rows)?;
+            if write && rows != original {
+                if rows.len() > 1024 {
+                    return Err(denied());
+                }
+                tx.execute_batch("CREATE TABLE IF NOT EXISTS desktop_adoptions (installation_id TEXT PRIMARY KEY, body TEXT NOT NULL, history TEXT NOT NULL)").map_err(sql)?;
+                for row in rows {
+                    if row.body.len() > 1048576 || row.history.len() > 1048576 {
+                        return Err(denied());
+                    }
+                    tx.execute("INSERT INTO desktop_adoptions(installation_id,body,history) VALUES(?,?,?) ON CONFLICT(installation_id) DO UPDATE SET body=excluded.body,history=excluded.history", rusqlite::params![row.installation_id,row.body,row.history]).map_err(sql)?;
+                }
+            }
+            Ok(result)
+        },
+    )
 }

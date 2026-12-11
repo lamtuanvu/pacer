@@ -28,6 +28,30 @@ pub trait Native: Send + Sync {
     fn sessions(&self) -> Vec<Session>;
     /// Rechecks the signed peer, its bundle and installation, and the service itself.
     fn reverify(&self, session: &Session) -> Result<(), CoreError>;
+    fn adoptions(&self) -> bool {
+        false
+    }
+    fn inspect_adoption(
+        &self,
+        _session: &Session,
+    ) -> Result<crate::adopt::store::Authority, CoreError> {
+        Err(crate::adopt::unavailable())
+    }
+    fn authorize_adoption(
+        &self,
+        _session: &Session,
+        _record: &crate::adopt::store::Record,
+        _prepared: &Prepared,
+    ) -> Result<bool, CoreError> {
+        Err(crate::adopt::unavailable())
+    }
+    fn verify_adoption_outcome(
+        &self,
+        _record: &crate::adopt::store::Record,
+        _outcome: Outcome,
+    ) -> Result<(Installation, bool), CoreError> {
+        Err(crate::adopt::unavailable())
+    }
     /// Whether this authority can authorise installs and prove their outcome.
     fn installs(&self) -> bool {
         false
@@ -85,6 +109,17 @@ pub enum AdapterRequest {
         candidate: Candidate,
         target: Installation,
     },
+    Adopt {
+        installation_id: String,
+        revision: u64,
+        transaction_id: String,
+        target: Installation,
+    },
+    RecoverAdoption {
+        installation_id: String,
+        revision: u64,
+        transaction_id: String,
+    },
     Recover {
         installation_id: String,
         revision: u64,
@@ -95,6 +130,8 @@ pub enum AdapterRequest {
 impl AdapterRequest {
     pub fn name(&self) -> &'static str {
         match self {
+            Self::Adopt { .. } => "adopt",
+            Self::RecoverAdoption { .. } => "recover-adoption",
             Self::Check { .. } => "check",
             Self::Download { .. } => "download",
             Self::Install { .. } => "install",
@@ -103,7 +140,13 @@ impl AdapterRequest {
     }
     pub fn installation_id(&self) -> &str {
         match self {
-            Self::Check {
+            Self::Adopt {
+                installation_id, ..
+            }
+            | Self::RecoverAdoption {
+                installation_id, ..
+            }
+            | Self::Check {
                 installation_id, ..
             }
             | Self::Download {

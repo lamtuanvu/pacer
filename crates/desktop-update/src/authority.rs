@@ -1,5 +1,5 @@
 //! The production native authority (`NativeControlBridge` in
-//! `src/update/desktop/native-provider.ts`, without service adoption): it admits verified
+//! `src/update/desktop/native-provider.ts`, including service adoption): it admits verified
 //! desktops to the channel, publishes ready desktop sessions to the update state machine,
 //! answers the helper's requests during an install, authorises installs and proves outcomes.
 //!
@@ -30,6 +30,7 @@ const PENDING_TTL: Duration = Duration::from_secs(30);
 struct Pending {
     installation: Installation,
     ticket: Option<Value>,
+    adoption: Option<Value>,
     at: Instant,
 }
 
@@ -40,8 +41,10 @@ struct Connection {
     client_id: String,
     installation: Option<Installation>,
     ticket: Option<Value>,
+    adoption: Option<Value>,
     ready: bool,
     proof: Option<Value>,
+    adoption_proof: Option<Value>,
     maintenance: Option<String>,
     /// The verified session the state machine sees, once ready.
     published: Option<Session>,
@@ -134,16 +137,26 @@ impl Authority {
             return Err(denied());
         }
         if connection.published.is_none() {
-            let installation = match &connection.ticket {
-                Some(ticket) => {
-                    let tx = native_tx::read(
-                        self.pacer_home(),
-                        ticket["installationId"].as_str().unwrap_or_default(),
-                        ticket["transactionId"].as_str().unwrap_or_default(),
-                    )?;
-                    tx.target
+            let installation = if let Some(plan) = &connection.adoption {
+                crate::adopt::store::read(
+                    self.pacer_home(),
+                    plan["installationId"].as_str().ok_or_else(denied)?,
+                )?
+                .ok_or_else(denied)?
+                .authority
+                .target
+            } else {
+                match &connection.ticket {
+                    Some(ticket) => {
+                        let tx = native_tx::read(
+                            self.pacer_home(),
+                            ticket["installationId"].as_str().unwrap_or_default(),
+                            ticket["transactionId"].as_str().unwrap_or_default(),
+                        )?;
+                        tx.target
+                    }
+                    None => installation,
                 }
-                None => installation,
             };
             connection.published = Some(Session {
                 installation,
@@ -167,8 +180,16 @@ impl Authority {
     fn desktop_ready(&self, id: u64, request: &Request) -> Result<Value, CoreError> {
         let body = &request.body;
         if body.get("serviceVersion").and_then(Value::as_str) != Some(self.config.version.as_str())
-            || body.get("adoptionProof").is_some_and(|p| !p.is_null())
         {
+            return Err(denied());
+        }
+        if lock(&self.connections)
+            .get(&id)
+            .is_some_and(|c| c.adoption.is_some())
+        {
+            return self.adoption_ready(id, request);
+        }
+        if body.get("adoptionProof").is_some_and(|p| !p.is_null()) {
             return Err(denied());
         }
         let proof = body.get("proof").filter(|p| !p.is_null()).cloned();
@@ -389,6 +410,9 @@ impl Authority {
 
     /// The helper requests of an install (`handle`, helper role).
     fn helper_request(&self, request: &Request, channel: &Channel) -> Result<Reply, CoreError> {
+        if request.kind.starts_with("adoption-") {
+            return self.adoption_request(request, channel);
+        }
         match request.kind.as_str() {
             "helper-context" => {
                 let binding = request.binding.as_ref().ok_or_else(denied)?;
@@ -494,9 +518,6 @@ impl Authority {
     /// the bundle is signed, its installation inspects cleanly and matches its version, and
     /// a launch ticket names an authorised launch intent for this exact process.
     fn admit(&self, peer: &VerifiedPeer, hello: &Hello) -> Result<DesktopAdmission, Refusal> {
-        if hello.adoption.is_some() {
-            return Err(Refusal("adoption/ticket verification"));
-        }
         let executable = peer.executable.to_string_lossy();
         if !executable.ends_with(".app/Contents/MacOS/pacer") {
             return Err(Refusal("verifyPeer"));
@@ -515,6 +536,24 @@ impl Authority {
             return Err(Refusal("version mismatch"));
         }
         let mut session_id = uuid::Uuid::new_v4().to_string();
+        if let Some(plan) = &hello.adoption {
+            let (_, selected) = crate::adopt::native::verify_launch(
+                self.pacer_home(),
+                plan,
+                &peer.process,
+                &self.config.service,
+                &self.config.executable,
+                &self.config.version,
+            )
+            .map_err(refuse)?;
+            if selected["installationId"] != installation.id {
+                return Err(Refusal("adoption/ticket verification"));
+            }
+            session_id = selected["launchId"]
+                .as_str()
+                .ok_or(Refusal("adoption/ticket verification"))?
+                .to_owned();
+        }
         if let Some(ticket) = &hello.ticket {
             native_tx::verify_launch(self.pacer_home(), ticket, &peer.process)
                 .map_err(|_| Refusal("adoption/ticket verification"))?;
@@ -542,6 +581,7 @@ impl Authority {
             Pending {
                 installation,
                 ticket: hello.ticket.clone(),
+                adoption: hello.adoption.clone(),
                 at: Instant::now(),
             },
         );
@@ -571,8 +611,9 @@ impl channel::Authority for Authority {
         } else {
             None
         };
-        let (installation, ticket) =
-            pending.map_or((None, None), |p| (Some(p.installation), p.ticket));
+        let (installation, ticket, adoption) = pending.map_or((None, None, None), |p| {
+            (Some(p.installation), p.ticket, p.adoption)
+        });
         let maintenance = ticket
             .as_ref()
             .and_then(|t| t["transactionId"].as_str().map(str::to_owned));
@@ -584,9 +625,11 @@ impl channel::Authority for Authority {
                 session_id: session.session_id.clone(),
                 client_id: session.client_id.clone(),
                 installation,
+                adoption,
                 ticket,
                 ready: false,
                 proof: None,
+                adoption_proof: None,
                 maintenance,
                 published: None,
             },
@@ -645,7 +688,25 @@ impl Native for Authority {
         };
         self.verify_desktop(&session.desktop)?;
         self.verify_bundle(Path::new(&session.installation.app_path))?;
-        if let Some(ticket) = ticket {
+        let adoption = lock(&self.connections)
+            .get(&id)
+            .and_then(|c| c.adoption.clone());
+        if let Some(plan) = adoption {
+            let (tx, _) = crate::adopt::native::verify_launch(
+                self.pacer_home(),
+                &plan,
+                &process,
+                &self.config.service,
+                &self.config.executable,
+                &self.config.version,
+            )?;
+            let installation = installation.ok_or_else(denied)?;
+            let actual =
+                installation::inspect(&self.config.context, Path::new(&installation.app_path))?;
+            if actual != installation || session.installation != tx.source().target {
+                return Err(denied());
+            }
+        } else if let Some(ticket) = ticket {
             let tx = native_tx::verify_launch(self.pacer_home(), &ticket, &process)?;
             let installation = installation.ok_or_else(denied)?;
             let actual =
@@ -661,6 +722,31 @@ impl Native for Authority {
             return Err(denied());
         }
         Ok(())
+    }
+
+    fn adoptions(&self) -> bool {
+        true
+    }
+    fn inspect_adoption(
+        &self,
+        session: &Session,
+    ) -> Result<crate::adopt::store::Authority, CoreError> {
+        self.inspect_adoption_authority(session)
+    }
+    fn authorize_adoption(
+        &self,
+        session: &Session,
+        record: &crate::adopt::store::Record,
+        prepared: &Prepared,
+    ) -> Result<bool, CoreError> {
+        self.grant_adoption(session, record, prepared)
+    }
+    fn verify_adoption_outcome(
+        &self,
+        record: &crate::adopt::store::Record,
+        outcome: Outcome,
+    ) -> Result<(Installation, bool), CoreError> {
+        self.adoption_outcome(record, outcome)
     }
 
     fn installs(&self) -> bool {
@@ -765,3 +851,6 @@ impl Native for Authority {
 #[cfg(test)]
 #[path = "tests/authority.rs"]
 mod tests;
+
+#[path = "adopt/authority.rs"]
+mod adoption;

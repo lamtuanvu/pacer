@@ -3,9 +3,10 @@
 //! installs and recovers, and the production native authority behind the desktop channel.
 //!
 //! TypeScript sources: `src/update/desktop/{service,store,policy,types,native-provider,
-//! native-record,identity,bundle-identity}.ts`. Service adoption (S4.13) is not here.
+//! native-record,identity,bundle-identity}.ts`. Service adoption is in `adopt`.
 #![allow(clippy::result_large_err)]
 
+pub mod adopt;
 pub mod authority;
 pub mod deps;
 pub mod helper;

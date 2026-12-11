@@ -56,3 +56,21 @@ pub fn process_identity(pid: u32) -> Option<(u64, String, String)> {
         )
     })
 }
+
+/// Raw, bounded adoption table rows. Semantics belong to desktop-update (layer 7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdoptionRow {
+    pub installation_id: String,
+    pub body: String,
+    pub history: String,
+}
+
+/// Run an adoption read or write under the same private coordinator as work admission.
+/// The callback must perform no native effects and must validate every row it consumes.
+pub fn adoptions<T>(
+    home: &std::path::Path,
+    write: bool,
+    action: impl FnOnce(&mut Vec<AdoptionRow>) -> Result<T, AdmissionError>,
+) -> Result<T, AdmissionError> {
+    store::adoptions(home, write, action)
+}
