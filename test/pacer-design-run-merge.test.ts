@@ -143,7 +143,8 @@ test("the chosen variant reaches the run branch through accept; a second accept 
   expect(stepOf("b").status).toBe("failed");
   expect(listQuestions(w.ctx, run.id, "open")[0]?.stepId).toBe("review");
   const joined = stepsOfRun(w.ctx, run.id).find(s => s.stepId === "variants" && s.branch === undefined)!;
-  expect(joined.result).toMatchObject({ failedBranches: ["b"], done: 1 });
+  // The join names the variant the person did not choose as rejected, so the critique reads it as their decision, not a failure.
+  expect(joined.result).toMatchObject({ failedBranches: ["b"], rejectedBranches: ["b"], done: 1 });
   await expect(skipFailedStep(w.ctx, { runId: run.id, stepId: "variants", branch: "b" }, undefined, w.deps)).rejects.toThrow();
   expect(w.show(runBranch, "design/home-b.html")).toBeNull();
   expect(JSON.parse(w.show(runBranch, "design/canvas.json")!).boards.map((x: { id: string }) => x.id)).toEqual(["home-a"]);

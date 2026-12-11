@@ -208,6 +208,9 @@ test("P3-R33: variants are code steps that wait unmerged for the person; the run
 test("the join of the variants is settled, and the critique and revise prompts read what it reports", () => {
   for (const page of PAGES) expect(assertValid(page.source).steps.variants).toMatchObject({ join: "settled" });
   expect(PROMPTS["prompts/critique.md"]).toContain("failedBranches");
+  // A variant the person rejected is their decision: the critique neither critiques it nor calls it missing.
+  expect(PROMPTS["prompts/critique.md"]).toMatch(/except those of a branch in `rejectedBranches`/);
+  expect(PROMPTS["prompts/critique.md"]).toMatch(/do not report that branch as missing or failed/);
   expect(PROMPTS["prompts/critique.md"]).not.toMatch(/replies on critique threads|different agent from every author/);
   expect(PROMPTS["prompts/variant.md"]).toMatch(/resume this same task/);
   expect(PROMPTS["prompts/revise.md"]).toContain("{{steps.review.result}}");

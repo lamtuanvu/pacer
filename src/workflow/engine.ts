@@ -2080,7 +2080,9 @@ export async function joinFanout(ctx: Ctx, run: RunRow, def: WorkflowDef, settle
     branches,
     done: done.length,
     failed: failed.length,
-    ...(stepDef.join === "settled" ? { failedBranches: failed.map(r => r.branch!).sort() } : {}),
+    // Under `settled`, failedBranches lists every branch the join goes on without; rejectedBranches the ones among them the review rejected
+    // (a design variant the person did not choose), which are a decision, not a failure.
+    ...(stepDef.join === "settled" ? { failedBranches: failed.map(r => r.branch!).sort(), rejectedBranches: failed.filter(r => r.error === REVIEW_REJECTED).map(r => r.branch!).sort() } : {}),
     ...(verdict !== undefined ? { verdict } : {}),
   };
   // One yield before the join row: a concurrent join of the same attempt (the
