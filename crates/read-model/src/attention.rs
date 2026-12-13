@@ -524,8 +524,8 @@ pub fn derive(
     setup: &Value,
     planner: &Value,
     can_pair: bool,
-) -> Vec<Value> {
-    let items = raised(ctx, tasks, executors, accounts, setup, planner, can_pair);
+) -> Result<Vec<Value>, crate::Error> {
+    let items = raised(ctx, tasks, executors, accounts, setup, planner, can_pair)?;
     let store = read(ctx, "state/attention.json");
     let mut items: Vec<Value> = items
         .into_iter()
@@ -547,7 +547,7 @@ pub fn derive(
         })
         .collect();
     sort(&mut items);
-    items
+    Ok(items)
 }
 #[allow(clippy::too_many_arguments)]
 fn rule_items(
@@ -1008,13 +1008,8 @@ pub fn raised(
     setup: &Value,
     planner: &Value,
     can_pair: bool,
-) -> Vec<Value> {
-    let workflow = workflow::items(ctx).unwrap_or_else(|error| {
-        // Presentation's existing Vec API cannot return store errors; report the
-        // unavailable source. The complete producer below propagates it instead.
-        eprintln!("workflow attention unavailable: {error}");
-        Default::default()
-    });
+) -> Result<Vec<Value>, crate::Error> {
+    let workflow = workflow::items(ctx)?;
     let composition = composition(ctx, can_pair, workflow);
     let mut items = rule_items(
         ctx.now,
@@ -1027,7 +1022,7 @@ pub fn raised(
     );
     items.extend(composition.1);
     sort(&mut items);
-    items
+    Ok(items)
 }
 
 // One context-backed composition shared by the normal read model and tick producer.
@@ -1264,7 +1259,7 @@ mod managed_action_tests {
     use std::collections::HashMap;
 
     #[test]
-    fn managed_and_ordinary_attention_actions_preserve_protocol() -> std::io::Result<()> {
+    fn managed_and_ordinary_attention_actions_preserve_protocol() -> Result<(), crate::Error> {
         let dir = tempfile::tempdir()?;
         let ctx = Ctx::with(
             dir.path().into(),
@@ -1286,7 +1281,7 @@ mod managed_action_tests {
                     &json!({"items":[]}),
                     &Value::Null,
                     false,
-                );
+                )?;
                 let action = &items[0]["actions"][0];
                 let kind = if state == "needs_input" {
                     "answer"
@@ -1381,7 +1376,7 @@ mod planner_message_tests {
     use serde_json::json;
 
     #[test]
-    fn a_stalled_planner_is_opened_not_messaged() -> std::io::Result<()> {
+    fn a_stalled_planner_is_opened_not_messaged() -> Result<(), crate::Error> {
         let task = json!({"id":"t-1","title":"orchestrate","goal":"orchestrate","kind":"orchestrate","state":"done","updatedAt":10,
             "liveness":{"stalled":true,"reason":"no_progress","since":40}});
         let dir = tempfile::tempdir()?;
@@ -1399,7 +1394,7 @@ mod planner_message_tests {
             &json!({"items":[]}),
             &Value::Null,
             false,
-        );
+        )?;
         let label = items
             .iter()
             .find(|item| item["kind"] == "stalled")

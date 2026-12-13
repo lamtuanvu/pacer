@@ -98,7 +98,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &input["setup"],
                 &input["planner"],
                 truth(&input["canPair"]),
-            ))),
+            )?)),
             _ => {
                 let probes = Probes {
                     setup: input["setup"].clone(),

@@ -10,7 +10,7 @@ const NOW: f64 = 1_700_000_000.0;
 
 fn items(ctx: &Ctx) -> Vec<Value> {
     let none = json!({"items":[]});
-    attention::raised(ctx, &[], &[], &[], &none, &Value::Null, false)
+    attention::raised(ctx, &[], &[], &[], &none, &Value::Null, false).unwrap()
 }
 
 #[test]
