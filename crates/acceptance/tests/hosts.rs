@@ -687,7 +687,6 @@ fn cleanup_refuses_another_attempt_branch_without_ssh() {
 
 #[test]
 fn work_grant_host_effects_refuse_natively_with_core_off() {
-    use sha2::{Digest, Sha256};
     let mut sb = off();
     sb.stub_script("ssh", SSH);
     let mut service = sb.serve();
@@ -701,26 +700,7 @@ fn work_grant_host_effects_refuse_natively_with_core_off() {
     let job = ok(&sb, &service, "host.check", json!({"alias":"box"}));
     assert_eq!(settled(&sb, &service, &job)["state"], "passed");
     let before = calls(&sb).len();
-    let id = "t-20261214-010105-eeee";
-    let token = format!("pwg_{}", "a".repeat(64));
-    {
-        let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
-        store.insert(&json!({"id":id,"rev":1,"state":"running","createdAt":100,"attempts":[],"brief":{"repo":sb.repo()}}),100.0).unwrap();
-        store
-            .connection()
-            .unwrap()
-            .execute_batch(include_str!("../../lifecycle/src/work.sql"))
-            .unwrap();
-        store
-            .connection()
-            .unwrap()
-            .execute(
-                "INSERT INTO work_nodes(task_id,root_id,depth,options) VALUES(?1,?1,0,'{}')",
-                [id],
-            )
-            .unwrap();
-        store.connection().unwrap().execute("INSERT INTO work_grants(hash,task_id,attempt,expires,revoked,kind) VALUES(?1,?2,1,9999999999,0,'work')",[hex::encode(Sha256::digest(token.as_bytes())),id.into()]).unwrap();
-    }
+    let (id, token) = live_work_grant(&sb);
     // Public HTTP bearer gate and scoped stdio must both answer with no Core child.
     for grant in [&token, &format!("pwg_{}", "b".repeat(64))] {
         service.token = grant.clone();
@@ -775,4 +755,98 @@ fn work_grant_host_effects_refuse_natively_with_core_off() {
     }
     assert_eq!(rpc.finish(), Some(0));
     assert_eq!(calls(&sb).len(), before);
+}
+
+fn live_work_grant(sb: &Sandbox) -> (&'static str, String) {
+    use sha2::{Digest, Sha256};
+    let id = "t-20261214-010105-eeee";
+    let token = format!("pwg_{}", "a".repeat(64));
+    {
+        let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+        store.insert(&json!({"id":id,"rev":1,"state":"running","createdAt":100,"attempts":[],"brief":{"repo":sb.repo()}}),100.0).unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute_batch(include_str!("../../lifecycle/src/work.sql"))
+            .unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO work_nodes(task_id,root_id,depth,options) VALUES(?1,?1,0,'{}')",
+                [id],
+            )
+            .unwrap();
+        store.connection().unwrap().execute("INSERT INTO work_grants(hash,task_id,attempt,expires,revoked,kind) VALUES(?1,?2,1,9999999999,0,'work')",[hex::encode(Sha256::digest(token.as_bytes())),id.into()]).unwrap();
+    }
+    (id, token)
+}
+
+/// Refusals precede numeric-id forwarding, both at the off sink and with a recording Core.
+#[test]
+fn work_grant_host_numeric_ids_never_reach_core() {
+    use std::time::Duration;
+    for core_on in [false, true] {
+        let mut sb = off();
+        if core_on {
+            sb.0.set_env("PACER_CORE", "on");
+            sb.stub_script(
+                "record-core",
+                r#"#!/bin/sh
+if [ "$1" = --pacer-component-descriptor ]; then
+    printf '{"schemaVersion":1}\n'
+    exit 0
+fi
+while IFS= read -r line; do
+    case "$line" in
+        *'"id"'*) printf '%s\n' "$line" >> "$PACER_HOME/forwarded-requests" ;;
+    esac
+done
+"#,
+            );
+            sb.0.set_env(
+                "PACER_CORE_ARGV",
+                &json!([sb.stubs_dir().join("record-core")]).to_string(),
+            );
+        }
+        let (task, token) = live_work_grant(&sb);
+        sb.0.set_env("PACER_WORK_GRANT", &token);
+        sb.0.set_env("PACER_TASK_ID", task);
+        let mut rpc = sb.stdio();
+        assert!(
+            rpc.call("hello", json!({"protocol":3}))
+                .get("result")
+                .is_some()
+        );
+        for method in ["host.check", "client.list", "desktop.capture.targets"] {
+            for (id, echoed) in [
+                ("1.5", "1.5"),
+                ("9007199254740993", "9007199254740992"),
+                ("-0", "0"),
+            ] {
+                rpc.send_line(&format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{{"alias":"box"}}}}"#));
+                let wire = rpc
+                    .read_line(Duration::from_secs(5))
+                    .unwrap_or_else(|| panic!("native refusal within 5 s"));
+                let reply: Value = serde_json::from_str(&wire).unwrap();
+                assert_eq!(
+                    reply["error"]["data"]["code"], "not_allowed",
+                    "{method}: {wire}"
+                );
+                assert!(
+                    wire.contains(&format!(r#""id":{echoed},"#)),
+                    "JavaScript id echo: {wire}"
+                );
+                if method == "host.check" {
+                    assert_eq!(
+                        reply["error"]["message"], "Operation is not allowed by this work grant",
+                        "{wire}"
+                    );
+                }
+            }
+        }
+        assert_eq!(rpc.finish(), Some(0));
+        assert!(!sb.pacer_home().join("forwarded-requests").exists());
+        assert!(!sb.marker_present());
+    }
 }

@@ -23,7 +23,7 @@ async fn write_line<W: AsyncWrite + Unpin>(out: &Mutex<W>, line: &[u8]) -> io::R
     out.flush().await
 }
 
-/// Request ids the front door may answer itself: null, strings and safe integers,
+/// Request ids for ordinary native dispatch: null, strings and safe integers,
 /// which the core's `JSON.parse`/`JSON.stringify` echo byte for byte. Every other
 /// number forwards so the core's own echo decides, even one JavaScript happens to
 /// round-trip, such as `1.5`.
@@ -61,6 +61,16 @@ fn rpc_line(id: &Value, result: Result<Value, CoreError>) -> io::Result<Vec<u8>>
     let mut bytes = serde_json::to_vec(&response)?;
     bytes.push(b'\n');
     Ok(bytes)
+}
+
+/// Authorization refusals never forward to Core, including numeric ids whose
+/// echo requires JavaScript binary64 rounding and negative-zero normalization.
+fn refusal_line(id: &Value, error: CoreError) -> Vec<u8> {
+    let response = json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)});
+    let mut bytes = pacer_plugin_ops::json::stringify(&pacer_plugin_ops::json::from_utf8(response))
+        .into_bytes();
+    bytes.push(b'\n');
+    bytes
 }
 
 /// A finished `msg.wait`; a wait that panicked still answers its request.
@@ -258,7 +268,6 @@ async fn forward_input<
         // `client.*` is the person's own front door: a scoped session is refused, never forwarded.
         if scoped_work
             && valid
-            && native_id
             && let Some(request) = request.as_ref()
             && method.is_some_and(|name| {
                 name.starts_with("client.") || name.starts_with("desktop.capture.")
@@ -271,7 +280,7 @@ async fn forward_input<
                     "desktop capture is not available to a scoped session"
                 };
                 let error = CoreError::new(Code::NotAllowed, what);
-                write_line(out, &rpc_line(id, Err::<Value, _>(error))?).await?;
+                write_line(out, &refusal_line(id, error)).await?;
             }
             continue;
         }
@@ -280,13 +289,12 @@ async fn forward_input<
         // Scoped host calls refuse natively before the all-scoped forwarding registry.
         if protocol == 3
             && valid
-            && native_id
             && method.is_some_and(pacer_config_ops::host_check_clean_setup_ops::needs_host_effects)
             && let Err(error) =
                 pacer_config_ops::host_check_clean_setup_ops::authorize_host_caller(&ctx.at_now())
         {
             if let Some(id) = request.as_ref().and_then(|r| r.get("id")) {
-                write_line(out, &rpc_line(id, Err(error))?).await?;
+                write_line(out, &refusal_line(id, error)).await?;
             }
             continue;
         }
