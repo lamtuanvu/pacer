@@ -46,6 +46,7 @@ pub(crate) use pacer_messaging_ops::msg_writes;
 pub mod plugins;
 use pacer_config_ops::runner_ops;
 pub(crate) use pacer_core_bridge::setup_effects_sync;
+pub(crate) mod planner_effects;
 pub(crate) use pacer_task_ops::session_ops;
 pub(crate) mod setup_doctor_sync;
 pub(crate) use pacer_core_bridge::snapshot_sync;
