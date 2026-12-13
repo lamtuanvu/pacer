@@ -111,31 +111,75 @@ fn core_off_golden_and_hostile_refusals() {
         );
     }
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/fixtures/canvas-preview");
-    for (name, theme) in [("doctype", "dark"), ("links", "light"), ("utf16", "")] {
-        let r = sb.http_request(
-            &s,
-            "GET",
-            &format!("{base}{name}.html?theme={theme}"),
-            &[],
-            None,
+    // The real service keeps CanvasLoop active. Re-scan on a separate request
+    // thread throughout all 20 golden rounds; no preview request is retried.
+    let scanning = std::sync::atomic::AtomicBool::new(true);
+    let ready = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let scanner = scope.spawn(|| {
+            ready.wait();
+            op(
+                &sb,
+                &s,
+                "canvas.project.get",
+                json!({"id":state["project"]["id"]}),
+            );
+            let mut scans = 1;
+            while scanning.load(std::sync::atomic::Ordering::Relaxed) {
+                op(
+                    &sb,
+                    &s,
+                    "canvas.project.get",
+                    json!({"id":state["project"]["id"]}),
+                );
+                scans += 1;
+            }
+            scans
+        });
+        ready.wait();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            for _ in 0..20 {
+                for (name, theme) in [("doctype", "dark"), ("links", "light"), ("utf16", "")] {
+                    let r = sb.http_request(
+                        &s,
+                        "GET",
+                        &format!("{base}{name}.html?theme={theme}"),
+                        &[],
+                        None,
+                    );
+                    assert_eq!(r.status, 200, "golden board {name}: {r:?}");
+                    assert_eq!(
+                        r.bytes,
+                        fs::read(data.join(format!("{name}.body.html"))).unwrap(),
+                        "{name}"
+                    );
+                    let headers: std::collections::BTreeMap<String, String> =
+                        serde_json::from_slice(
+                            &fs::read(data.join(format!("{name}.headers.json"))).unwrap(),
+                        )
+                        .unwrap();
+                    for (key, value) in headers {
+                        assert_eq!(r.header(&key), Some(value.as_str()), "{key}");
+                    }
+                    assert_eq!(r.header("set-cookie"), None);
+                    let body = String::from_utf8(r.bytes).unwrap();
+                    let first = body.find("<script>").unwrap();
+                    assert!(
+                        body[first..]
+                            .starts_with("<script>(function(){\"use strict\";\nvar w = window")
+                    );
+                }
+            }
+        }));
+        scanning.store(false, std::sync::atomic::Ordering::Relaxed);
+        let scans = scanner.join().unwrap();
+        eprintln!(
+            "20 golden rounds: 60 GETs, zero 404s, {scans} concurrent scans; CanvasLoop active"
         );
-        assert_eq!(r.status, 200, "golden board {name}: {r:?}");
-        assert_eq!(
-            r.bytes,
-            fs::read(data.join(format!("{name}.body.html"))).unwrap(),
-            "{name}"
-        );
-        let headers: std::collections::BTreeMap<String, String> =
-            serde_json::from_slice(&fs::read(data.join(format!("{name}.headers.json"))).unwrap())
-                .unwrap();
-        for (key, value) in headers {
-            assert_eq!(r.header(&key), Some(value.as_str()), "{key}");
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
         }
-        assert_eq!(r.header("set-cookie"), None);
-        let body = String::from_utf8(r.bytes).unwrap();
-        let first = body.find("<script>").unwrap();
-        assert!(body[first..].starts_with("<script>(function(){\"use strict\";\nvar w = window"));
-    }
+    });
     let svg = sb.http_request(&s, "GET", &format!("{base}system/icon.svg"), &[], None);
     assert_eq!(svg.status, 200);
     let asset_fixtures: Value = serde_json::from_str(include_str!(

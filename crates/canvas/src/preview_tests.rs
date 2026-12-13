@@ -267,3 +267,30 @@ fn token_lookup_uses_constant_time_comparison() {
     }
     assert!(!bool::from(token.as_slice().ct_eq(&token[..63])));
 }
+
+#[test]
+fn unchanged_preview_survives_scan_between_writes() {
+    let (_dir, ctx, token) = fixture();
+    let db = store::db(&ctx).unwrap();
+    crate::scan::scan(&ctx, &db, "p").unwrap();
+    let path = format!("/canvas-preview/{token}/base/a.html");
+    for _ in 0..20 {
+        // Force a real removal before the pause, alongside the unchanged base.
+        db.execute("INSERT INTO canvas_views(project_id,view,root,state) VALUES('p','gone','gone','missing')", []).unwrap();
+        crate::scan::scan_with_writes_hook(&ctx, &db, "p", || {
+            // The scanner cannot finish its writes until this independent reader
+            // has completed. There is no scheduling window or HTTP retry.
+            std::thread::scope(|scope| {
+                let reply = scope
+                    .spawn(|| handle(&ctx, "GET", &path, "", usize::MAX))
+                    .join()
+                    .unwrap();
+                assert_eq!(
+                    reply.status, 200,
+                    "valid unchanged view vanished during scan"
+                );
+            });
+        })
+        .unwrap();
+    }
+}

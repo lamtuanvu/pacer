@@ -784,7 +784,7 @@ async fn project_failure_isolation(poll: bool) {
         .await
         .unwrap();
     let db = store::db(&f.ctx).unwrap();
-    db.execute_batch(&format!("CREATE TRIGGER fail_a BEFORE DELETE ON canvas_views WHEN OLD.project_id='{}' BEGIN SELECT RAISE(FAIL,'fixture scan A failure'); END", id(&a))).unwrap();
+    db.execute_batch(&format!("CREATE TRIGGER fail_a BEFORE UPDATE ON canvas_view_index WHEN OLD.project_id='{}' BEGIN SELECT RAISE(FAIL,'fixture scan A failure'); END", id(&a))).unwrap();
     assert!(scan::state(&f.ctx, id(&a)).is_err());
     fs::write(b_root.join("one.html"), "B edited").unwrap();
     if poll {

@@ -48,6 +48,17 @@ fn read_index(
 }
 
 pub fn scan(ctx: &Ctx, db: &Connection, id: &str) -> Result<Value, CoreError> {
+    scan_with_writes_hook(ctx, db, id, || {})
+}
+
+// The callback is private to this crate: tests pause at the view-write boundary
+// while a preview reader uses its own SQLite connection.
+pub(crate) fn scan_with_writes_hook(
+    ctx: &Ctx,
+    db: &Connection,
+    id: &str,
+    between_writes: impl FnOnce(),
+) -> Result<Value, CoreError> {
     let p = store::project(db, id)?;
     let mut p = views::settle(db, &p)?;
     let mut views = views::discover(ctx, db, &p)?;
@@ -174,15 +185,69 @@ pub fn scan(ctx: &Ctx, db: &Connection, id: &str) -> Result<Value, CoreError> {
             boards.push(b);
         }
     }
-    db.execute("DELETE FROM canvas_views WHERE project_id=?", [id])
-        .map_err(internal)?;
-    for v in &views {
-        db.execute("INSERT INTO canvas_views(project_id,view,root,task_id,state,index_error) VALUES(?,?,?,?,?,?)",params![id,v["view"].as_str(),v["root"].as_str(),v["taskId"].as_str(),v["state"].as_str(),v["indexError"].as_str()]).map_err(internal)?;
-    }
+    sync_views(db, id, &views, between_writes)?;
     let branch = views::branch(&root);
     Ok(
         json!({"project":p,"views":views,"boards":boards,"sections":base.get("sections").cloned().unwrap_or(json!([])),"branch":branch}),
     )
+}
+// Retain unchanged rows like TS syncViews, and publish the entire view diff
+// atomically to preview readers that do not take the canvas writer lock.
+fn sync_views(
+    db: &Connection,
+    id: &str,
+    views: &[Value],
+    between_writes: impl FnOnce(),
+) -> Result<(), CoreError> {
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(internal)?;
+    let stored = tx
+        .prepare("SELECT view,root,task_id,state,index_error FROM canvas_views WHERE project_id=?")
+        .map_err(internal)?
+        .query_map([id], |row| {
+            Ok(json!({
+                "view": row.get::<_, String>(0)?,
+                "root": row.get::<_, String>(1)?,
+                "taskId": row.get::<_, Option<String>>(2)?,
+                "state": row.get::<_, String>(3)?,
+                "indexError": row.get::<_, Option<String>>(4)?,
+            }))
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    for gone in stored
+        .iter()
+        .filter(|old| !views.iter().any(|v| v["view"] == old["view"]))
+    {
+        tx.execute(
+            "DELETE FROM canvas_views WHERE project_id=? AND view=?",
+            params![id, gone["view"].as_str()],
+        )
+        .map_err(internal)?;
+    }
+    between_writes();
+    for v in views {
+        if stored.iter().any(|old| {
+            ["view", "root", "taskId", "state", "indexError"]
+                .iter()
+                .all(|key| old[key] == v[key])
+        }) {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO canvas_views(project_id,view,root,task_id,state,index_error)
+             VALUES(?,?,?,?,?,?)
+             ON CONFLICT(project_id,view) DO UPDATE SET
+               root=excluded.root,task_id=excluded.task_id,state=excluded.state,index_error=excluded.index_error
+             WHERE canvas_views.root IS NOT excluded.root
+                OR canvas_views.task_id IS NOT excluded.task_id
+                OR canvas_views.state IS NOT excluded.state
+                OR canvas_views.index_error IS NOT excluded.index_error",
+            params![id,v["view"].as_str(),v["root"].as_str(),v["taskId"].as_str(),v["state"].as_str(),v["indexError"].as_str()],
+        ).map_err(internal)?;
+    }
+    tx.commit().map_err(internal)
 }
 fn project_value(s: &Value) -> Value {
     let p = &s["project"];
@@ -307,3 +372,7 @@ pub fn close(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "scan_tests.rs"]
+mod tests;
