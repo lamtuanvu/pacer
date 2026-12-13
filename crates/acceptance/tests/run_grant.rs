@@ -5,7 +5,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 #[test]
-fn expired_revoked_unknown_and_malformed_run_credentials_get_403() {
+fn expired_revoked_unknown_and_malformed_run_credentials_get_401() {
     let sb = Sandbox::new(Opts::core_off());
     let service = sb.serve();
     // Any workflow read initializes the pinned schema without launching an agent.
@@ -31,12 +31,12 @@ fn expired_revoked_unknown_and_malformed_run_credentials_get_403() {
         db.execute("INSERT INTO work_grants(hash, task_id, attempt, expires, revoked, kind, conversation_id) VALUES (?, 'turn', 0, ?, ?, 'run', ?)", rusqlite::params![hash, expires, revoked, run]).unwrap();
         for op in ["run.get", "task.review", "config.get"] {
             let reply = sb.http_with_token(&service, &token, op, json!({"id":"other"}));
-            assert_eq!(reply.status, 403, "{op}: {}", reply.body);
+            assert_eq!(reply.status, 401, "{op}: {}", reply.body);
         }
     }
     for token in [format!("prg_{}", "c".repeat(64)), "prg_bad".to_owned()] {
         let reply = sb.http_with_token(&service, &token, "run.get", json!({"id":"other"}));
-        assert_eq!(reply.status, 403, "{}", reply.body);
+        assert_eq!(reply.status, 401, "{}", reply.body);
     }
 }
 

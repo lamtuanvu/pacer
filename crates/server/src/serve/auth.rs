@@ -202,7 +202,9 @@ pub fn classify<B>(req: &Request<B>, port: u16, token: &str, ctx: &Ctx) -> Decis
                 .flatten()
         });
         if live.is_none() {
-            return reject(StatusCode::FORBIDDEN, "forbidden\n", None);
+            // Judge the credential before refusing the requested operation, just as
+            // the scoped handler does for the other bearer kinds.
+            return reject(StatusCode::UNAUTHORIZED, "unauthorized\n", None);
         }
     }
     if bearer.len() == 68

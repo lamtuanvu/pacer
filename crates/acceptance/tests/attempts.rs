@@ -350,9 +350,10 @@ fn lost_contact(fault: &str) {
         .trim()
         .parse()
         .unwrap();
+    let wrappers = sb.group_processes(pid);
     assert!(
-        sb.group_processes(pid).is_empty(),
-        "the first wrapper outlived its attempt"
+        wrappers.is_empty(),
+        "the first wrapper outlived its attempt: {wrappers:?}"
     );
     // `child` is JSON: `{pid,pgid,birth,at}`.
     let child: Value = serde_json::from_str(&fs::read_to_string(dir.join("child")).unwrap())
