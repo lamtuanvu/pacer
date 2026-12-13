@@ -149,7 +149,7 @@ pub fn wait(ctx: &Ctx, p: Value) -> OpFuture<'_> {
         let mut guard = Waiting::start(&start, &held, start.now + timeout as f64)?;
         attach::publish(&start, text(&p, "id"), text(&held, "view"))?;
         let end = tokio::time::Instant::now() + Duration::from_secs(timeout);
-        let mut renewed = tokio::time::Instant::now();
+        let mut renewed = start.now;
         let mut confirmation = p["confirm"].as_str();
         loop {
             let ctx = ctx.at_now();
@@ -178,10 +178,10 @@ pub fn wait(ctx: &Ctx, p: Value) -> OpFuture<'_> {
                     json!({"participant":me,"threads":threads,"hand_over":hand,"timedOut":threads.is_empty()}),
                 );
             }
-            if renewed.elapsed() >= Duration::from_secs(30) {
+            if ctx.now - renewed >= 30.0 {
                 guard.renew(&ctx)?;
                 attach::publish(&ctx, text(&p, "id"), text(&held, "view"))?;
-                renewed = tokio::time::Instant::now();
+                renewed = ctx.now;
             }
             tokio::time::sleep(
                 Duration::from_millis(500)

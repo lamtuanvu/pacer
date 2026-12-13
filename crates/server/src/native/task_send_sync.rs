@@ -1,6 +1,5 @@
 #![allow(clippy::result_large_err)]
-//! Core bridge for native `task.send`: the live-worker check, the locked lease claim and the
-//! delivery into the worker stay in the TypeScript core (`src/api/task-send-bridge.ts`).
+//! Backend bridge for core-on `task.send`; core-off reuses the native session client.
 use crate::native::task_send_ops::Bridge;
 use pacer_foundation::api::{Code, CoreError, OpFuture};
 use serde_json::{Value, json};
@@ -21,6 +20,7 @@ fn map_reply(value: &Value) -> Result<Value, CoreError> {
 
 pub(crate) struct HttpBridge {
     pub(crate) target: Option<(u16, String)>,
+    pub(crate) ctx: pacer_foundation::Ctx,
 }
 
 impl HttpBridge {
@@ -67,7 +67,16 @@ impl HttpBridge {
 
 impl Bridge for HttpBridge {
     fn call(&mut self, request: Value) -> OpFuture<'_> {
-        Box::pin(self.post(request))
+        Box::pin(async move {
+            if self.target.is_none() {
+                return crate::native::task_send_ops::NativeBridge {
+                    ctx: self.ctx.clone(),
+                }
+                .call(request)
+                .await;
+            }
+            self.post(request).await
+        })
     }
 }
 

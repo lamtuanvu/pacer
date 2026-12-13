@@ -372,6 +372,25 @@ pub fn confirm(
 
 /// External effects run after committing the batch claim, never under a canvas transaction.
 pub trait Effects: Send {
+    fn lane_available(&self, task: &Value) -> bool {
+        pacer_task_ops::task_send_ops::direct_input_available(task)
+    }
+    fn lane<'a>(
+        &'a mut self,
+        ctx: &'a Ctx,
+        task: &'a Value,
+        body: String,
+    ) -> pacer_foundation::api::OpFuture<'a> {
+        Box::pin(async move {
+            pacer_task_ops::task_send_ops::task_send(
+                ctx,
+                json!({"id":task["id"],"text":body,"expect_rev":task["rev"]}),
+                "canvas".into(),
+                &mut pacer_task_ops::task_send_ops::NativeBridge { ctx: ctx.clone() },
+            )
+            .await
+        })
+    }
     fn message<'a>(&'a mut self, ctx: &'a Ctx, input: Value)
     -> pacer_foundation::api::OpFuture<'a>;
     fn delegate<'a>(
@@ -762,6 +781,7 @@ async fn try_deliver(
         None
     };
     if let (Some(t), Some(m)) = (task, &kept)
+        && !effects.lane_available(t)
         && m["status"] == "pending"
         && !matches!(t["state"].as_str(), Some("queued" | "running"))
     {
@@ -780,7 +800,17 @@ async fn try_deliver(
                 crate::delivery_text::session_message(p, ts)
             }
         });
-    // Native messaging owns both structured live steering and resumable turns (S5.6).
+    if let Some(t) = task
+        && effects.lane_available(t)
+        && kept.is_none()
+    {
+        match effects.lane(ctx, t, body.clone()).await {
+            Ok(_) => return Ok(Outcome::delivered("lane", to)),
+            Err(e) if matches!(e.code, Code::Conflict | Code::Unavailable) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    // Messaging remains the fallback when the terminal is busy or unavailable.
     let sent = effects
         .message(
             ctx,

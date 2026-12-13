@@ -448,3 +448,285 @@ fn a_session_inbox_receipt_settles_the_queued_batch_on_the_next_tick() {
         json!([])
     );
 }
+
+#[test]
+fn background_closed_recipient_keeps_queued_reason_without_delegating() {
+    let (sb, s, id, anchor) = fixture();
+    ok(
+        &sb,
+        &s,
+        "canvas.comment.add",
+        json!({"id":id,"anchor":anchor,"text":"remain queued"}),
+    );
+    ok(&sb, &s, "canvas.comment.send", json!({"id":id}));
+    let tid = "t-20261214-110000-abcd";
+    pacer_store::TaskStore::open(sb.pacer_home()).unwrap().insert(&json!({"id":tid,"rev":1,"state":"stopped","createdAt":1.0,"brief":{"repo":sb.repo(),"goal":"closed"},"attempts":[]}),1.0).unwrap();
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    db.execute("INSERT INTO canvas_attachments(project_id,view,lease,participant,task_id,attached_at,last_seen_at) VALUES(?,'base','closed-lease',?,?,1,1)",rusqlite::params![id,format!("task:{tid}"),tid]).unwrap();
+    assert!(sb.wait_until(std::time::Duration::from_secs(6), || {
+        db.query_row("SELECT error FROM canvas_batches", [], |r| {
+            r.get::<_, Option<String>>(0)
+        })
+        .unwrap()
+        .as_deref()
+            == Some("The attached task is closed. Send these comments to a new agent.")
+    }));
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        db.query_row("SELECT state FROM canvas_batches", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "queued"
+    );
+}
+#[cfg(feature = "test-seams")]
+fn wait_count(db: &rusqlite::Connection) -> i64 {
+    db.query_row("SELECT COUNT(*) FROM canvas_native_waits", [], |r| r.get(0))
+        .unwrap()
+}
+#[cfg(feature = "test-seams")]
+fn open_wait(sb: &Sandbox, id: &str, lease: &Value) -> pacer_acceptance::Rpc {
+    let mut rpc = sb.stdio();
+    rpc_ok(&mut rpc, "hello", json!({"protocol":3}));
+    rpc.send_line(&json!({"jsonrpc":"2.0","id":100,"method":"canvas.comment.wait","params":{"id":id,"lease":lease,"timeout_s":600}}).to_string());
+    rpc
+}
+#[cfg(feature = "test-seams")]
+#[test]
+fn wait_heartbeat_dead_door_reclamation_and_foreign_refusal() {
+    let (mut sb, _s, id, _) = fixture();
+    let mut holder = sb.stdio();
+    rpc_ok(&mut holder, "hello", json!({"protocol":3}));
+    let a = rpc_ok(&mut holder, "canvas.attach", json!({"id":id}));
+    let lease = &a["attachment"]["lease"];
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    let mut waits = Vec::new();
+    for n in 1..=4 {
+        waits.push(open_wait(&sb, &id, lease));
+        assert!(sb.wait_until(std::time::Duration::from_secs(3), || wait_count(&db) == n));
+    }
+    let before: f64 = db
+        .query_row(
+            "SELECT MIN(last_seen_at) FROM canvas_native_waits",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    sb.advance_clock(31.0);
+    assert!(sb.wait_until(std::time::Duration::from_secs(3), || {
+        db.query_row(
+            "SELECT MIN(last_seen_at) FROM canvas_native_waits",
+            [],
+            |r| r.get::<_, f64>(0),
+        )
+        .unwrap()
+            >= before + 30.0
+    }));
+    sb.set_env("PACER_PLANNER_SESSION", "codex:foreign");
+    let mut foreign = sb.stdio();
+    rpc_ok(&mut foreign, "hello", json!({"protocol":3}));
+    assert_eq!(
+        foreign.call(
+            "canvas.comment.wait",
+            json!({"id":id,"lease":lease,"timeout_s":1})
+        )["error"]["data"]["code"],
+        "not_allowed"
+    );
+    assert_eq!(wait_count(&db), 4);
+    // Killing a door cannot run the future's drop guard; its shared row persists until stale.
+    drop(waits.pop());
+    assert_eq!(wait_count(&db), 4);
+    assert_eq!(
+        holder.call(
+            "canvas.comment.wait",
+            json!({"id":id,"lease":lease,"timeout_s":1})
+        )["error"]["data"]["code"],
+        "conflict"
+    );
+    sb.advance_clock(61.0);
+    // Let every surviving door heartbeat before admitting a replacement.
+    assert!(sb.wait_until(std::time::Duration::from_secs(3), || {
+        db.query_row(
+            "SELECT COUNT(*) FROM canvas_native_waits WHERE last_seen_at>=?",
+            [before + 90.0],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+            == 3
+    }));
+    sb.unset_env("PACER_PLANNER_SESSION");
+    let mut replacement = open_wait(&sb, &id, lease);
+    assert!(sb.wait_until(std::time::Duration::from_secs(3), || {
+        wait_count(&db) == 4
+            && db
+                .query_row(
+                    "SELECT MIN(last_seen_at) FROM canvas_native_waits",
+                    [],
+                    |r| r.get::<_, f64>(0),
+                )
+                .unwrap()
+                >= before + 90.0
+    }));
+    assert_eq!(
+        holder.call(
+            "canvas.comment.wait",
+            json!({"id":id,"lease":lease,"timeout_s":1})
+        )["error"]["data"]["code"],
+        "conflict"
+    );
+    // Lease revocation wakes all doors and clears their own rows.
+    db.execute("DELETE FROM canvas_attachments WHERE project_id=?", [&id])
+        .unwrap();
+    for rpc in waits.iter_mut().chain(std::iter::once(&mut replacement)) {
+        assert_eq!(
+            rpc.read(std::time::Duration::from_secs(3)).unwrap()["error"]["data"]["code"],
+            "not_allowed"
+        );
+    }
+    assert_eq!(wait_count(&db), 0);
+}
+#[cfg(feature = "test-seams")]
+#[test]
+fn work_grant_revoked_during_wait_refuses_and_cleans_slot() {
+    let (mut sb, _s, id, _) = fixture();
+    let tid = "t-20261214-120000-abcd";
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    store.insert(&json!({"id":tid,"rev":1,"state":"running","createdAt":now,"brief":{"repo":sb.repo(),"goal":"wait"},"attempts":[],"worktree":sb.repo(),"executor":"fixture"}),now).unwrap();
+    let mut state = pacer_lifecycle::AdmissionState::open(sb.pacer_home()).unwrap();
+    state.tasks.connection().unwrap().execute("INSERT INTO work_nodes(task_id,parent_id,root_id,depth,options,dependencies) VALUES(?,NULL,?,0,?, '[]')",rusqlite::params![tid,tid,json!({"allowDelegation":true}).to_string()]).unwrap();
+    let token =
+        pacer_lifecycle::work_grants::issue_work_grant(store.connection().unwrap(), tid, 1, now)
+            .unwrap();
+    sb.set_env("PACER_WORK_GRANT", &token);
+    sb.set_env("PACER_ROLE", "executor");
+    sb.set_env("PACER_TASK_ID", tid);
+    let mut holder = sb.stdio();
+    rpc_ok(&mut holder, "hello", json!({"protocol":3}));
+    let a = rpc_ok(&mut holder, "canvas.attach", json!({"id":id}));
+    let mut waiting = open_wait(&sb, &id, &a["attachment"]["lease"]);
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    assert!(sb.wait_until(std::time::Duration::from_secs(3), || wait_count(&db) == 1));
+    db.execute("UPDATE work_grants SET revoked=1", []).unwrap();
+    assert_eq!(
+        waiting.read(std::time::Duration::from_secs(3)).unwrap()["error"]["data"]["code"],
+        "not_allowed"
+    );
+    assert_eq!(wait_count(&db), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn direct_lane_reaches_the_pty_and_controller_contention_falls_back() {
+    use std::time::Duration;
+    let (mut sb, s, id, anchor) = fixture();
+    let run = sb.scratch("lane");
+
+    let capture = run.join("captured-input");
+    sb.stub_script(
+        "canvas-input",
+        "#!/bin/sh\nwhile IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$CAPTURE\"; done\n",
+    );
+    sb.set_env("CAPTURE", capture.to_str().unwrap());
+    fs::write(run.join("session.json"),json!({"argv":[sb.stubs_dir().join("canvas-input")],"cwd":sb.repo(),"interactive":true,"pacerHome":sb.pacer_home()}).to_string()).unwrap();
+    fs::write(run.join("interactive.json"), "{}").unwrap();
+    let _host = sb.session(&run);
+    assert!(
+        sb.wait_until(Duration::from_secs(6), || run.join("session.sock").exists()
+            || run.join("session.sock.path").exists())
+    );
+    let tid = "t-20261214-140000-abcd";
+    pacer_store::TaskStore::open(sb.pacer_home()).unwrap().insert(&json!({"id":tid,"rev":1,"state":"running","createdAt":1.0,"interactionMode":"conversation","brief":{"repo":sb.repo(),"goal":"PTY fixture"},"attempts":[],"run":{"dir":run,"pid":_host.pid()}}),1.0).unwrap();
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    db.execute_batch(include_str!("../../canvas/src/comments.sql"))
+        .unwrap();
+    db.execute("INSERT INTO canvas_attachments(project_id,view,lease,participant,task_id,attached_at,last_seen_at) VALUES(?,'base','pty-lease',?,?,1,1)",rusqlite::params![id,format!("task:{tid}"),tid]).unwrap();
+    ok(
+        &sb,
+        &s,
+        "canvas.comment.add",
+        json!({"id":id,"anchor":anchor,"text":"actual PTY input"}),
+    );
+    let sent = ok(&sb, &s, "canvas.comment.send", json!({"id":id}));
+    assert_eq!(sent["batches"][0]["path"], "lane", "{sent}");
+    assert_eq!(sent["threads"][0]["delivery"], "delivered");
+    assert!(sb.wait_until(Duration::from_secs(3), || {
+        fs::read_to_string(&capture)
+            .unwrap_or_default()
+            .contains("actual PTY input")
+    }));
+    assert_eq!(
+        db.query_row("SELECT state FROM canvas_batches", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "delivered"
+    );
+    // task.send's cooperative driving lease is shared with canvas's lane sender.
+    ok(
+        &sb,
+        &s,
+        "task.send",
+        json!({"id":tid,"text":"controller owns the lane","force":true}),
+    );
+    assert!(sb.wait_until(Duration::from_secs(3), || {
+        fs::read_to_string(&capture)
+            .unwrap_or_default()
+            .contains("controller owns the lane")
+    }));
+    let bytes = fs::read(&capture).unwrap();
+    ok(
+        &sb,
+        &s,
+        "canvas.comment.add",
+        json!({"id":id,"anchor":anchor,"text":"held terminal goes to inbox"}),
+    );
+    let fallback = ok(&sb, &s, "canvas.comment.send", json!({"id":id}));
+    assert_eq!(fallback["batches"][0]["path"], "queued", "{fallback}");
+    assert_eq!(
+        db.query_row(
+            "SELECT COUNT(*) FROM messages WHERE recipient=?",
+            [format!("task:{tid}")],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(fs::read(&capture).unwrap(), bytes);
+    // A session disappearing after route selection rolls back the lease and uses messaging.
+    let previous = json!({"by":"canvas","at":1.0});
+    pacer_store::TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .update_current(tid, 2.0, |t| {
+            t["driving"] = previous.clone();
+            Ok(())
+        })
+        .unwrap();
+    fs::write(
+        run.join("session.sock.path"),
+        run.join("missing.sock").to_string_lossy().as_bytes(),
+    )
+    .unwrap();
+    ok(
+        &sb,
+        &s,
+        "canvas.comment.add",
+        json!({"id":id,"anchor":anchor,"text":"unavailable socket falls back"}),
+    );
+    let unavailable = ok(&sb, &s, "canvas.comment.send", json!({"id":id}));
+    assert_eq!(unavailable["batches"][0]["path"], "queued", "{unavailable}");
+    let task = pacer_store::TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .read(tid)
+        .unwrap()
+        .unwrap();
+    assert_eq!(task["driving"], previous);
+    assert_eq!(fs::read(&capture).unwrap(), bytes);
+}

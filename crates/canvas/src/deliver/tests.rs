@@ -243,3 +243,53 @@ fn message_text_matches_the_typescript_oracle() {
         fixture["session"]
     );
 }
+
+#[tokio::test]
+async fn retry_continuation_publishes_the_new_holder_without_either_lease() {
+    let f = F::new().await;
+    let old = "t-20261214-130000-abcd";
+    let new = "t-20261214-130001-abcd";
+    let mut store = pacer_store::TaskStore::open(&f.ctx.pacer_home).unwrap();
+    for (id, state) in [(old, "stopped"), (new, "running")] {
+        let mut t = json!({"id":id,"rev":1,"state":state,"createdAt":1.0,"brief":{"repo":f._tmp.path(),"goal":"retry"},"attempts":[]});
+        if id == old {
+            t["retriedBy"] = new.into();
+        }
+        store.insert(&t, 1.0).unwrap();
+    }
+    let a = attach::attach(&f.ctx, &f.id, "base", &format!("task:{old}"), None).unwrap();
+    let t = f.add("retry").await;
+    let mut effects = Fake {
+        take: true,
+        ..Default::default()
+    };
+    let sent = deliver::send_with(
+        &f.ctx,
+        &f.id,
+        None,
+        &[t["id"].as_str().unwrap().into()],
+        false,
+        &mut effects,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent[0]["target"], format!("task:{new}"));
+    assert_eq!(sent[0]["path"], "resume");
+    let db = comments::db(&f.ctx).unwrap();
+    let next = attach::of(&db, &f.id, "base").unwrap().unwrap();
+    assert_ne!(a["lease"], next["lease"]);
+    let out = std::fs::read_to_string(f.ctx.pacer_home.join("link/outbox.jsonl")).unwrap();
+    let events: Vec<Value> = out
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["envelope"]["data"]["kind"] == "canvas_attachment"
+                && e["envelope"]["data"]["value"]["participant"] == format!("task:{new}")),
+        "{out}"
+    );
+    assert!(!out.contains(a["lease"].as_str().unwrap()));
+    assert!(!out.contains(next["lease"].as_str().unwrap()));
+}
