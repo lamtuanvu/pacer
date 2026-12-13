@@ -285,7 +285,19 @@ pub fn state(ctx: &Ctx, id: &str) -> Result<Value, CoreError> {
     );
     result.unwrap_or_else(|| Err(internal(report.errors.join("; "))))
 }
+/// Lock order: check/close, then link (publication), then canvas (scan/store).
+/// Hold through publication so close's removal cannot precede a stale finding.
+pub(crate) fn with_close_lock<T>(
+    ctx: &Ctx,
+    f: impl FnOnce() -> Result<T, CoreError>,
+) -> Result<T, CoreError> {
+    pacer_foundation::lock::with_lock(ctx, "canvas-check-close", Default::default(), f)
+        .map_err(internal)?
+}
 pub fn close(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
+    with_close_lock(ctx, || close_locked(ctx, id))
+}
+fn close_locked(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
     // A close is also a scan result: an empty closed state removes all entities.
     let key = (ctx.pacer_home.clone(), id.to_owned());
     let report = pacer_store::publish::publish_from(

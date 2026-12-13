@@ -335,34 +335,52 @@ pub async fn run(ctx: &Ctx, id: &str, view: &str, board: &str) -> Result<Vec<Val
     }))
     .await;
     drafts.extend(answers.into_iter().flatten());
-    let (after, _, state) = match report::identity(ctx, id, view, board) {
+    let (after, _, final_state) = match report::identity(ctx, id, view, board) {
         Ok(now) => now,
         Err(_) => return Ok(vec![]),
     };
     if after != key {
-        return list(ctx, id, &state, &json!({"view":view,"board":board}));
+        return list(ctx, id, &final_state, &json!({"view":view,"board":board}));
     }
-    let found = findings::with_ids(
-        id,
-        view,
-        board,
-        b["hash"].as_str().unwrap_or_default(),
-        drafts,
-    );
-    let changed = findings::replace(
-        ctx,
-        id,
-        view,
-        board,
-        (&key, &sig, b["hash"].as_str().unwrap_or_default()),
-        &found,
-    )?;
-    slot.runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    if changed {
-        announce(ctx, id, view, board, &b["hash"], &found)?;
-    }
-    Ok(found)
+    #[cfg(feature = "test-seams")]
+    pause_before_replace(ctx).await?;
+    crate::scan::with_close_lock(ctx, || {
+        // Close may have won after the identity read above. A new open token also
+        // invalidates this run even when the reopened board has identical bytes.
+        let project = store::project(&store::db(ctx)?, id)?;
+        if project["token"] != state["project"]["token"] || project["token"] == "" {
+            return Ok(vec![]);
+        }
+        let (after, _, current) = match report::identity(ctx, id, view, board) {
+            Ok(now) => now,
+            Err(_) => return Ok(vec![]),
+        };
+        if after != key {
+            return list(ctx, id, &current, &json!({"view":view,"board":board}));
+        }
+        let found = findings::with_ids(
+            id,
+            view,
+            board,
+            b["hash"].as_str().unwrap_or_default(),
+            drafts,
+        );
+        let changed = findings::replace(
+            ctx,
+            id,
+            view,
+            board,
+            (&key, &sig, b["hash"].as_str().unwrap_or_default()),
+            &found,
+        )?;
+        slot.runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if changed {
+            announce(ctx, id, view, board, &b["hash"], &found)?;
+        }
+        Ok(found)
+    })
 }
+
 fn announce(
     ctx: &Ctx,
     id: &str,
@@ -852,4 +870,21 @@ pub fn drop_findings(
         crate::scan::state(ctx, id)?;
     }
     Ok(())
+}
+
+/// Pause after the last identity read so acceptance can close the project before commit.
+#[cfg(feature = "test-seams")]
+async fn pause_before_replace(ctx: &Ctx) -> Result<(), CoreError> {
+    let pause = ctx.pacer_home.join(".test-canvas-check-pause");
+    if !pause.exists() {
+        return Ok(());
+    }
+    std::fs::write(ctx.pacer_home.join(".test-canvas-check-ready"), b"ready").map_err(internal)?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while pause.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .map_err(|_| internal("canvas check replacement pause timed out"))
 }

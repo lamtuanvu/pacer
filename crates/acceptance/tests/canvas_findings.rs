@@ -596,3 +596,100 @@ fn genuine_owner_failing_mark_still_holds_the_board() {
     );
     assert!(!plugin.join("calls.txt").exists());
 }
+
+#[test]
+fn close_during_final_check_discards_its_writes_and_publication() {
+    for reopen_before_resume in [false, true] {
+        let sb = sandbox();
+        let plugin = plugin(&sb, "fx-good", false);
+        let s = sb.serve();
+        let state = open(&sb, &s);
+        let id = state["project"]["id"].as_str().unwrap();
+        let pause = sb.pacer_home().join(".test-canvas-check-pause");
+        let reached = sb.pacer_home().join(".test-canvas-check-ready");
+        fs::write(&pause, "pause").unwrap();
+        let ctx = pacer_foundation::Ctx::with(sb.home(), sb.pacer_home(), Default::default(), 1.0);
+        let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+        std::thread::scope(|scope| {
+            let request = scope.spawn(|| sb.http(&s, "canvas.check.run", json!({"id":id})));
+            assert!(
+                sb.wait_until(Duration::from_secs(8), || reached.exists()),
+                "check must reach final identity/replacement seam"
+            );
+            ok(&sb, &s, "canvas.project.close", json!({"id":id}));
+            let closed_seq = pacer_store::outbox::read_latest(&ctx)["seq"]
+                .as_f64()
+                .unwrap();
+            if reopen_before_resume {
+                ok(
+                    &sb,
+                    &s,
+                    "canvas.project.open",
+                    json!({"path":sb.repo().join("canvas")}),
+                );
+            }
+            fs::remove_file(&pause).unwrap();
+            let reply = request.join().unwrap();
+            for table in [
+                "canvas_findings",
+                "canvas_checks",
+                "canvas_finding_overrides",
+            ] {
+                let count: i64 = db
+                    .query_row(
+                        &format!("SELECT count(*) FROM {table} WHERE project_id=?"),
+                        [id],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    count, 0,
+                    "in-flight check must not repopulate {table} after close (reopened={reopen_before_resume})"
+                );
+            }
+            assert_eq!(
+                reply.status,
+                if reopen_before_resume { 200 } else { 404 },
+                "{}",
+                reply.body
+            );
+            let events = pacer_store::outbox::read_outbox_since(&ctx, closed_seq).unwrap();
+            assert!(
+                !events.iter().any(|e| {
+                    let d = &e["envelope"]["data"];
+                    d["kind"] == "canvas_finding"
+                        && d["id"] == format!("{id}/base/one")
+                        && d["removed"] != true
+                }),
+                "in-flight check must not publish findings after close"
+            );
+        });
+        if !reopen_before_resume {
+            ok(
+                &sb,
+                &s,
+                "canvas.project.open",
+                json!({"path":sb.repo().join("canvas")}),
+            );
+        }
+        let calls = || {
+            fs::read_to_string(plugin.join("calls.txt"))
+                .unwrap()
+                .lines()
+                .count()
+        };
+        let before = calls();
+        let checked = ok(&sb, &s, "canvas.check.run", json!({"id":id}));
+        assert!(
+            calls() > before,
+            "reopened project requires a fresh checker call"
+        );
+        assert!(
+            checked["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["rule"] == "contrast")
+        );
+    }
+}
