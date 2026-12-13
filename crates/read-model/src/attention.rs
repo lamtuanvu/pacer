@@ -145,6 +145,17 @@ pub fn sort(items: &mut [Value]) {
         "problem" => 1,
         _ => 2,
     };
+    // Reuse lifecycle's TS localeCompare order for the durable insertion tie-break.
+    let mut canonical: Vec<_> = items
+        .iter()
+        .map(pacer_lifecycle::attention::Item::from_value)
+        .collect();
+    pacer_lifecycle::attention::sort(&mut canonical);
+    let order: std::collections::HashMap<_, _> = canonical
+        .iter()
+        .enumerate()
+        .map(|(i, item)| (text(item.get("id")), i))
+        .collect();
     // Total order: missing unblocks/run use the same sentinels as TS (nothing / normal).
     items.sort_by(|a, b| {
         rank(a)
@@ -152,7 +163,7 @@ pub fn sort(items: &mut [Value]) {
             .then(unblocks_rank(a).cmp(&unblocks_rank(b)))
             .then(priority_rank(a).cmp(&priority_rank(b)))
             .then(num(&a["since"]).total_cmp(&num(&b["since"])))
-            .then(text(&a["id"]).cmp(text(&b["id"])))
+            .then(order.get(text(&a["id"])).cmp(&order.get(text(&b["id"]))))
     });
 }
 /// Letter for a lone run id via resolve_run_letters (matches TS `runAttentionLetter`).
@@ -1355,7 +1366,7 @@ pub fn raised(
     planner: &Value,
     can_pair: bool,
 ) -> Vec<Value> {
-    let structured_askers = open_question_asker_ids(ctx);
+    let composition = composition(ctx, can_pair);
     let mut items = rule_items(
         ctx.now,
         tasks,
@@ -1363,8 +1374,22 @@ pub fn raised(
         accounts,
         setup,
         planner,
-        &structured_askers,
+        &composition.0,
     );
+    items.extend(composition.1);
+    items
+}
+
+// One context-backed composition shared by the normal read model and tick producer.
+fn composition(ctx: &Ctx, can_pair: bool) -> (HashSet<String>, Vec<Value>) {
+    let mut items = discovery_items(ctx, can_pair);
+    items.extend(run_question_items(ctx));
+    items.extend(canvas_delivery_items(ctx));
+    (open_question_asker_ids(ctx), items)
+}
+
+fn discovery_items(ctx: &Ctx, can_pair: bool) -> Vec<Value> {
+    let mut items = Vec::new();
     let state = read(ctx, "discovery/state.json");
     if state.is_null() || state["enabled"] != false {
         let mut seen = values(&state["seen"]);
@@ -1449,8 +1474,6 @@ pub fn raised(
             object(),
         ));
     }
-    items.extend(run_question_items(ctx));
-    items.extend(canvas_delivery_items(ctx));
     items
 }
 
@@ -1735,6 +1758,10 @@ mod planner_message_tests {
 /// Pure attention derivation from read-model snapshot facts. Existing derived
 /// `attention` rows are deliberately ignored; the clock is supplied by the tick.
 pub fn from_snapshot(snapshot: &Value, now: f64) -> Vec<Value> {
+    from_input(snapshot, now, &HashSet::new())
+}
+
+fn from_input(snapshot: &Value, now: f64, structured_askers: &HashSet<String>) -> Vec<Value> {
     let mut items = rule_items(
         now,
         array(&snapshot["tasks"]),
@@ -1742,7 +1769,7 @@ pub fn from_snapshot(snapshot: &Value, now: f64) -> Vec<Value> {
         array(&snapshot["accounts"]),
         &snapshot["setup"],
         &snapshot["planner"],
-        &HashSet::new(),
+        structured_askers,
     );
     for h in array(&snapshot["hosts"]) {
         let executors = array(&snapshot["executors"]);
@@ -1900,5 +1927,103 @@ mod snapshot_rule_tests {
             Some(&json!(3))
         );
         assert!(items.iter().all(|i| i["notify"] == "all"));
+    }
+}
+
+/// Explicit source facts for a notification pass. Presentation windows are partial;
+/// only `ReadModel::attention_facts` produces a complete task/domain scope.
+pub struct Facts {
+    input: Value,
+    additional: Vec<Value>,
+    structured_askers: HashSet<String>,
+    covered_tasks: Option<HashSet<String>>,
+}
+impl Facts {
+    /// A partial presentation snapshot covers only its listed task identities.
+    /// Omitted tasks and non-task store entries must survive reconciliation.
+    pub fn partial(snapshot: &Value) -> Self {
+        Self {
+            input: snapshot.clone(),
+            additional: Vec::new(),
+            structured_askers: HashSet::new(),
+            covered_tasks: Some(
+                array(&snapshot["tasks"])
+                    .iter()
+                    .map(|t| text(&t["id"]).to_owned())
+                    .collect(),
+            ),
+        }
+    }
+    pub fn derive(&self, now: f64) -> Vec<Value> {
+        let mut items = from_input(&self.input, now, &self.structured_askers);
+        items.extend(self.additional.clone());
+        sort(&mut items);
+        items
+    }
+    /// Whether this producer authoritatively covers a stored identity.
+    pub fn covers(&self, id: &str) -> bool {
+        let Some((kind, owner)) = id.split_once(':') else {
+            return false;
+        };
+        let task_kind = matches!(
+            kind,
+            "question" | "failed" | "limit" | "message" | "stalled" | "stuck" | "review"
+        );
+        match &self.covered_tasks {
+            Some(tasks) => task_kind && tasks.contains(owner),
+            None => {
+                task_kind
+                    || matches!(
+                        kind,
+                        "executor_down"
+                            | "account_signin"
+                            | "planner_quota"
+                            | "setup"
+                            | "host_down"
+                            | "discovery"
+                            | "discovery-network"
+                            | "update"
+                            | "canvas_delivery"
+                    )
+            }
+        }
+    }
+}
+impl crate::ReadModel {
+    /// Complete attention facts, independent of the 200-row presentation window.
+    /// `update` is the supported `{available, latest}` probe, or null (TS read-model default).
+    pub fn attention_facts(
+        &mut self,
+        ctx: &Ctx,
+        snapshot: &Value,
+        can_pair: bool,
+        update: &Value,
+        alive: &dyn Fn(i64) -> bool,
+    ) -> Result<Facts, crate::Error> {
+        let records = self.store(ctx)?.list(&pacer_store::TaskFilter {
+            all: true,
+            ..Default::default()
+        })?;
+        let records: Vec<_> = records
+            .into_iter()
+            .filter(|t| {
+                !truth(&t["archived"])
+                    && !matches!(text(&t["kind"]), "workflow-root" | "orchestrate")
+            })
+            .collect();
+        let active = crate::ActiveCounts::default();
+        let tasks = tasks::api_tasks(ctx, &active, &records, self.store(ctx)?, alive)?;
+        let mut input = snapshot.clone();
+        input["tasks"] = json!(tasks);
+        input["update"] = update.clone();
+        // Context-backed discovery owns prompt filtering and network questions.
+        input["discovery"] = Value::Null;
+        let (structured_askers, additional) = composition(ctx, can_pair);
+        Ok(Facts {
+            input,
+            additional,
+            structured_askers,
+            covered_tasks: None,
+        })
     }
 }

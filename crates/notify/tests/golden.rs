@@ -88,3 +88,34 @@ fn ts_files_load_and_keep_dismiss_snooze_and_delivery_state() {
         LEDGER
     );
 }
+
+#[test]
+fn derived_tick_matches_ts_unicode_insertion_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::with(
+        dir.path().into(),
+        dir.path().join("pacer"),
+        Default::default(),
+        1000.0,
+    );
+    let snapshot = json!({"tasks":(["z","é"].map(|id| json!({"id":id,"state":"needs_input","source":"ui","title":format!("Task {id}"),"goal":format!("Task {id}"),"repo":null,"updatedAt":10,"question":{"text":"Input needed","at":10}}))),"setup":{"items":[]}});
+    let facts = pacer_read_model::attention::Facts::partial(&snapshot);
+    assert_eq!(
+        facts
+            .derive(ctx.now)
+            .iter()
+            .map(|i| i["id"].clone())
+            .collect::<Vec<_>>(),
+        vec![json!("question:é"), json!("question:z")]
+    );
+    let notifier: Arc<dyn Notifier> = Arc::new(RecordingNotifier::new());
+    pacer_notify::decide_and_notify(&ctx, &facts, &[], &notifier).unwrap();
+    assert_eq!(
+        std::fs::read(ctx.pacer_home.join("state/attention.json")).unwrap(),
+        include_bytes!("golden/derived-attention.json")
+    );
+    assert_eq!(
+        std::fs::read(ctx.pacer_home.join("state/notified.json")).unwrap(),
+        include_bytes!("golden/derived-notified.json")
+    );
+}
