@@ -45,39 +45,30 @@ impl NativeBackend {
         cancelled: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<Value, CoreError> {
         let ctx = self.ctx.at_now();
-        let grant = ctx.env.get("PACER_WORK_GRANT").filter(|v| !v.is_empty());
-        let op = operation(name, grant.is_some()).ok_or_else(|| unavailable(name))?;
+        // Credential priority matches the service caller policy. Never fall
+        // through to owner operations when several identity variables are set.
+        if ctx
+            .env
+            .get("PACER_ASSISTANT_GRANT")
+            .is_some_and(|v| !v.is_empty())
+        {
+            return Err(unavailable("assistant grant surface"));
+        }
+        let run_grant = ctx.env.get("PACER_RUN_GRANT").filter(|v| !v.is_empty());
+        let work_grant = ctx.env.get("PACER_WORK_GRANT").filter(|v| !v.is_empty());
+        let op = if run_grant.is_some() {
+            run_operation(name, &mut params)
+        } else {
+            operation(name, work_grant.is_some())
+        }
+        .ok_or_else(|| unavailable(name))?;
         if let Some(id) = params.as_object_mut().and_then(|p| p.remove("task_id")) {
             params["id"] = id;
         }
-        // Scoped identities only cross the authenticated service door. A refused
-        // request must never be retried as owner in this process.
-        if let Some(token) = grant {
-            // S5.13 explicitly narrows task recipients to the grant's subtree.
-            // Reuse the domain scope authority; the service still authenticates
-            // every forwarded call and independently checks its operation policy.
-            if name == "msg_send"
-                && let Some(id) = params["to"]
-                    .as_str()
-                    .and_then(|to| to.strip_prefix("task:"))
-            {
-                let mut state =
-                    pacer_lifecycle::AdmissionState::open(&ctx.pacer_home).map_err(internal)?;
-                let db = state.tasks.connection().map_err(internal)?;
-                pacer_lifecycle::work_grants::require_work_scope(db, token, id, false, ctx.now)?;
-            }
+        // All scoped calls use only the authenticated service door. Authorization
+        // and native availability are service decisions, with no owner retry.
+        if let Some(token) = run_grant.or(work_grant) {
             return scoped_call(&ctx, token, op, params).await;
-        }
-        if ctx
-            .env
-            .get("PACER_RUN_GRANT")
-            .is_some_and(|v| !v.is_empty())
-            || ctx
-                .env
-                .get("PACER_ASSISTANT_GRANT")
-                .is_some_and(|v| !v.is_empty())
-        {
-            return Err(unavailable("grant surface (S5.14)"));
         }
         let ports = caller_role::StoreCaller {
             ctx: &ctx,
@@ -193,6 +184,10 @@ impl NativeBackend {
 }
 
 impl Backend for NativeBackend {
+    fn sanitize_output(&self, value: &mut Value) {
+        redact_grants(value, &self.ctx.env);
+    }
+
     fn call(&self, name: &str, arguments: Value) -> BackendFuture<'_> {
         self.call_cancellable(name, arguments, Arc::default())
     }
@@ -214,6 +209,14 @@ impl Backend for NativeBackend {
                 .map(from_value)
                 .map_err(|error| {
                     // Keep the operation code visible in MCP's text error envelope.
+                    let error = if error.code == Code::NotAllowed
+                        && error.message.to_ascii_lowercase().contains("expired or revoked")
+                        && error.hint.is_none()
+                    {
+                        error.hint("Refresh the grant through the issuing planner or service and reconnect.")
+                    } else {
+                        error
+                    };
                     let message = pacer_mcp::stringify_json(&from_value(error.body()), None);
                     from_value(Value::String(message))
                         .as_str()
@@ -221,6 +224,37 @@ impl Backend for NativeBackend {
                         .to_owned()
                 })
         })
+    }
+}
+
+/// Exact environment credentials are removed even when an operation echoes them in
+/// task data, error data, schema diagnostics or object keys. No broad text heuristic
+/// may rewrite a publishing gate's ordinary refusal.
+fn redact_grants(value: &mut Value, env: &HashMap<String, String>) {
+    fn clean(text: &str, env: &HashMap<String, String>) -> String {
+        let mut out = text.to_owned();
+        for key in [
+            "PACER_WORK_GRANT",
+            "PACER_RUN_GRANT",
+            "PACER_ASSISTANT_GRANT",
+        ] {
+            if let Some(token) = env.get(key).filter(|v| !v.is_empty()) {
+                out = out.replace(token, "[redacted]");
+            }
+        }
+        out
+    }
+    match value {
+        Value::String(text) => *text = clean(text, env),
+        Value::Array(values) => values.iter_mut().for_each(|v| redact_grants(v, env)),
+        Value::Object(map) => {
+            let old = std::mem::take(map);
+            for (key, mut value) in old {
+                redact_grants(&mut value, env);
+                map.insert(clean(&key, env), value);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -270,8 +304,6 @@ fn operation(name: &str, grant: bool) -> Option<&'static str> {
         "dispatch_preview" => "dispatch.preview",
         "delegate" if grant => "dispatch.child",
         "delegate" => "task.delegate",
-        // The scoped native door cannot serve task.get yet. Never substitute a tree.
-        "task_status" if grant => return None,
         "task_status" => "task.get",
         "task_wait" if grant => "dispatch.wait",
         "task_wait" => "task.wait",
@@ -299,6 +331,59 @@ fn operation(name: &str, grant: bool) -> Option<&'static str> {
         "strategy_preview" => "strategy.preview",
         "strategy_save" => "strategy.save",
         "strategy_use" => "strategy.use",
+        _ => return None,
+    })
+}
+
+/// Tool-to-operation adaptation only; the service owns the run-grant rules.
+fn run_operation(name: &str, params: &mut Value) -> Option<&'static str> {
+    Some(match name {
+        "task_review" => "task.review",
+        "task_stop" => "task.stop",
+        "step_result" => "step.result",
+        "step_artifact" => "step.artifact",
+        "step_skip" => "step.skip",
+        "step_retry" => "step.retry",
+        "run_get" => "run.get",
+        "run_sync_base" => "run.sync_base",
+        "run_publish" => "run.publish",
+        "run_decide" => "run.decide",
+        "run_choose" => "run.choose",
+        "run_submit_graph" => "run.submit_graph",
+        "pacer_question" => {
+            let action = params.as_object_mut()?.remove("action")?;
+            let (op, keys): (&str, &[&str]) = match action.as_str()? {
+                "ask" => (
+                    "question.ask",
+                    &[
+                        "text",
+                        "answerType",
+                        "options",
+                        "recommended",
+                        "blocks",
+                        "stepId",
+                        "attempt",
+                        "runId",
+                        "artifact",
+                    ],
+                ),
+                "answer" => ("question.answer", &["id", "answer", "note", "expect_rev"]),
+                "escalate" => (
+                    "question.escalate",
+                    &["id", "suggested", "reason", "expect_rev"],
+                ),
+                "get" => ("question.get", &["id"]),
+                "list" => ("question.list", &["run", "status"]),
+                _ => return None,
+            };
+            params
+                .as_object_mut()?
+                .retain(|key, _| keys.contains(&key.as_str()));
+            if op == "question.ask" && params.get("blocks").is_none() {
+                params["blocks"] = json!("step");
+            }
+            op
+        }
         _ => return None,
     })
 }
@@ -370,11 +455,12 @@ async fn scoped_call(ctx: &Ctx, token: &str, op: &str, params: Value) -> Result<
 pub fn run_blocking(env: HashMap<String, String>, version: &str) -> i32 {
     // This door has no TypeScript child, independent of the CLI coexistence mode.
     pacer_foundation::core_off::set_off(true);
+    let log_env = env.clone();
     let run = || -> Result<(), Box<dyn std::error::Error>> {
         let mut ctx = Ctx::from_env();
         ctx.env = env;
         let nonempty = |key: &str| ctx.env.get(key).is_some_and(|v| !v.is_empty());
-        let deferred = nonempty("PACER_RUN_GRANT") || nonempty("PACER_ASSISTANT_GRANT");
+        let deferred = nonempty("PACER_ASSISTANT_GRANT");
         let mode = if ctx
             .env
             .get("PACER_ROLE")
@@ -382,6 +468,8 @@ pub fn run_blocking(env: HashMap<String, String>, version: &str) -> i32 {
             && !nonempty("PACER_RUN_GRANT")
         {
             Mode::RunGrantRequired
+        } else if nonempty("PACER_RUN_GRANT") {
+            Mode::RunGrant
         } else if nonempty("PACER_WORK_GRANT") {
             Mode::Grant
         } else {
@@ -391,7 +479,8 @@ pub fn run_blocking(env: HashMap<String, String>, version: &str) -> i32 {
         let mut server = McpServer::new(mode, version, backend)?;
         server.retain_tools(|name| {
             name == "run_grant_required"
-                || (!deferred && operation(name, mode == Mode::Grant).is_some())
+                || (!deferred
+                    && (mode == Mode::RunGrant || operation(name, mode == Mode::Grant).is_some()))
         });
         let runtime = tokio::runtime::Runtime::new()?;
         runtime.block_on(pacer_mcp::run_stdio_cancel_on_eof(
@@ -404,7 +493,9 @@ pub fn run_blocking(env: HashMap<String, String>, version: &str) -> i32 {
     match run() {
         Ok(()) => 0,
         Err(error) => {
-            eprintln!("pacer mcp: {error}");
+            let mut message = Value::String(format!("pacer mcp: {error}"));
+            redact_grants(&mut message, &log_env);
+            eprintln!("{}", message.as_str().unwrap_or("pacer mcp failed"));
             1
         }
     }

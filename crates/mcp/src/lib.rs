@@ -30,6 +30,10 @@ pub type BackendFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> 
 /// Planner task summaries, direct strategy calls (including activeOk/who), injected
 /// spawning, executor refusal and grant authorization remain backend responsibilities.
 pub trait Backend: Send + Sync + 'static {
+    /// Production backends remove environment credentials from every response,
+    /// including validation failures that never reach an operation.
+    fn sanitize_output(&self, _value: &mut Value) {}
+
     fn call(&self, name: &str, arguments: Value) -> BackendFuture<'_>;
 
     /// Shared with the transport: cancellation is signalled before aborting the
@@ -49,6 +53,7 @@ pub enum Mode {
     Planner,
     Grant,
     RunGrantRequired,
+    RunGrant,
 }
 
 pub struct McpServer<B> {
@@ -77,6 +82,8 @@ impl<B: Backend> McpServer<B> {
             vec![
                 json!({"name":"run_grant_required","description":"PACER_ROLE=orchestrator requires a live PACER_RUN_GRANT; no other tools are available.","inputSchema":{"type":"object","properties":{},"$schema":"http://json-schema.org/draft-07/schema#"}}),
             ]
+        } else if mode == Mode::RunGrant {
+            serde_json::from_str(include_str!("run_catalog.json"))?
         } else {
             catalog[key].as_array().cloned().unwrap_or_default()
         };
@@ -114,6 +121,14 @@ impl<B: Backend> McpServer<B> {
         request: Value,
         cancelled: Arc<AtomicBool>,
     ) -> Option<Value> {
+        let mut reply = self.handle_inner(request, cancelled).await;
+        if let Some(value) = &mut reply {
+            self.backend.sanitize_output(value);
+        }
+        reply
+    }
+
+    async fn handle_inner(&self, request: Value, cancelled: Arc<AtomicBool>) -> Option<Value> {
         let id = request.get("id");
         let method = request.get("method").and_then(Value::as_str);
         if !request.is_object()
@@ -204,7 +219,7 @@ impl<B: Backend> McpServer<B> {
         {
             Ok(value) => structured(value, false),
             Err(message)
-                if self.mode == Mode::Grant
+                if matches!(self.mode, Mode::Grant | Mode::RunGrant)
                     || name.starts_with("strategy_")
                     || name.starts_with("canvas_")
                     || name == "dispatch_preview" =>

@@ -32,9 +32,11 @@ name or result shape. In particular, preserve task summarization, strategy
 caller identity, and revision checks. `Mode::Grant` restricts the tool catalog;
 it does not authorize calls. Its backend must use the authenticated scoped
 service connection and preserve subtree/attempt authorization. Native grant reviews
-forward to `dispatch.review`. Scoped `task_status` remains unavailable until the
-scoped native service can answer `task.get`; a work tree is not a task detail. The first runtime
-integration must supply and live-validate these responsibilities.
+forward to `dispatch.review`. Scoped `task_status` forwards to native `task.get` and returns its detail document.
+`Mode::RunGrant` advertises the TypeScript orchestrator catalog captured in
+`run_catalog.json`; its calls use the run bearer over HTTP. Run operations remain
+unavailable until S6 supplies their native handlers. Service refusals are preserved,
+and environment grant values are removed from all MCP response fields.
 
 JSON values at this boundary use a lossless encoding for JavaScript strings:
 `parse_json` accepts raw JSON, including lone UTF-16 surrogates; `from_value`

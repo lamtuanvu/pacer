@@ -81,7 +81,7 @@ fn task_status_has_the_ts_summary_shape() {
 }
 
 #[test]
-fn work_grant_messages_apply_domain_scope_and_write_nothing_outside_subtree() {
+fn work_grant_messages_use_the_operations_top_peer_policy() {
     let mut sb = Sandbox::new(Opts::core_off());
     let now = pacer_foundation::ctx::unix_now();
     let service = sb.serve();
@@ -128,12 +128,13 @@ fn work_grant_messages_apply_domain_scope_and_write_nothing_outside_subtree() {
     let reply = call(
         &mut rpc,
         "msg_send",
-        json!({"to":format!("task:{outside}"),"body":"must not be written"}),
+        json!({"to":format!("task:{outside}"),"body":"allowed top peer"}),
     );
-    assert_eq!(reply["isError"], true, "{reply}");
-    assert!(reply.to_string().contains("not_allowed"), "{reply}");
+    // Both roots are top peers: msg.send itself allows this relation, as TS
+    // does. MCP must not impose a second, narrower subtree policy.
+    assert_ne!(reply["isError"], true, "{reply}");
     assert!(!reply.to_string().contains(&token));
-    assert_eq!(count(&mut state), before);
+    assert_eq!(count(&mut state), before + 1);
     let inbox = call(&mut rpc, "msg_inbox", json!({}));
     assert_eq!(
         inbox["structuredContent"]["participant"],
@@ -148,7 +149,7 @@ fn work_grant_messages_apply_domain_scope_and_write_nothing_outside_subtree() {
         allowed["structuredContent"]["message"]["from"],
         format!("task:{root}")
     );
-    assert_eq!(count(&mut state), before + 1);
+    assert_eq!(count(&mut state), before + 2);
     assert_eq!(rpc.finish(), Some(0));
     drop(service);
 }
@@ -253,30 +254,6 @@ fn planner_core_tool_handlers_use_native_routing_admission_and_strategy_writes()
 }
 
 #[test]
-fn grant_status_reports_unavailable_instead_of_a_tree() {
-    let mut sb = Sandbox::new(Opts::core_off());
-    sb.set_env("PACER_WORK_GRANT", "pwg_fixture");
-    let mut rpc = sb.mcp();
-    let list = rpc.call("tools/list", json!({}));
-    assert!(
-        !list["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|t| t["name"] == "task_status")
-    );
-    let reply = call(
-        &mut rpc,
-        "task_status",
-        json!({"task_id":"t-20261213-000002-abcd"}),
-    );
-    assert_eq!(reply["isError"], true);
-    assert!(reply.to_string().contains("unavailable"), "{reply}");
-    assert!(reply["structuredContent"].get("nodes").is_none());
-    assert_eq!(rpc.finish(), Some(0));
-}
-
-#[test]
 fn grant_review_records_managed_bookkeeping_and_revision_conflicts() {
     let mut sb = Sandbox::new(Opts::core_off());
     let service = sb.serve();
@@ -302,8 +279,8 @@ fn grant_review_records_managed_bookkeeping_and_revision_conflicts() {
     sb.set_env("PACER_PORT", &service.port.to_string());
     let mut rpc = sb.mcp();
     let status = call(&mut rpc, "task_status", json!({"task_id":child}));
-    assert_eq!(status["isError"], true, "{status}");
-    assert!(status.to_string().contains("unavailable"), "{status}");
+    assert_ne!(status["isError"], true, "{status}");
+    assert_eq!(status["structuredContent"]["id"], child, "{status}");
     assert!(status["structuredContent"].get("nodes").is_none());
     let conflict = call(
         &mut rpc,
