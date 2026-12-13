@@ -227,7 +227,7 @@ async fn stop_run_terminates_live_wrapper_and_escalates_when_trapped() {
         argv: vec![
             "/bin/sh".into(),
             "-c".into(),
-            "trap '' TERM; sleep 30".into(),
+            "trap '' TERM; while :; do :; done".into(),
         ],
         cwd: tmp.path().to_path_buf(),
         env,
@@ -248,9 +248,9 @@ async fn stop_run_terminates_live_wrapper_and_escalates_when_trapped() {
     )
     .await
     .unwrap();
-    assert_eq!(res2.code, 137);
-    assert!(res2.killed);
-    assert_eq!(read_run(&dir2).exit, Some(137));
+    assert_eq!(res2.code, 143);
+    assert!(!res2.killed);
+    assert_eq!(read_run(&dir2).exit, Some(143));
 }
 
 #[test]
@@ -394,5 +394,36 @@ async fn stale_child_evidence_never_signals_unrelated_sentinel() {
     let result = stop_run(&dir, 0).await;
     let survived = sentinel.0.try_wait().unwrap().is_none();
     assert!(survived, "stale child PID was signalled");
-    assert!(result.is_err(), "foreign child evidence must fail closed");
+    assert!(
+        result.is_ok(),
+        "host stop must not depend on stale child files"
+    );
+}
+
+#[tokio::test]
+async fn contradictory_unauthenticated_hosts_refuse_instead_of_reporting_success() {
+    use std::process::{Child, Command};
+    struct Guard(Child);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let tmp = tempdir().unwrap();
+    let mut file = Guard(Command::new("/bin/sleep").arg("60").spawn().unwrap());
+    let mut recovered = Guard(Command::new("/bin/sleep").arg("60").spawn().unwrap());
+    fs::write(tmp.path().join("pid"), file.0.id().to_string()).unwrap();
+    let error =
+        pacer_session_host::run_dir::stop_run_recovered(tmp.path(), recovered.0.id() as i64, 0)
+            .await
+            .unwrap_err();
+    assert!(error.to_string().contains("neither authenticates"));
+    assert!(file.0.try_wait().unwrap().is_none());
+    assert!(recovered.0.try_wait().unwrap().is_none());
+    fs::remove_file(tmp.path().join("pid")).unwrap();
+    assert!(
+        stop_run(tmp.path(), 0).await.is_err(),
+        "absence of evidence is not a confirmed stop"
+    );
 }

@@ -1114,3 +1114,104 @@ async fn long_dir_replaces_stale_hashed_socket_before_listening() {
     assert_eq!(host.await.unwrap(), 0);
     assert!(!sock_path.exists());
 }
+
+#[tokio::test]
+async fn authenticated_stop_owns_child_group_despite_stale_child_files() {
+    use std::process::{Child, Command};
+    struct Sentinel(Child);
+    impl Drop for Sentinel {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let root = tempdir().unwrap();
+    let home = root.path().join("home");
+    let pacer_home = root.path().join("pacer");
+    let dir = pacer_home.join("runs/t-20261213-010203-abcd/1");
+    fs::create_dir_all(&home).unwrap();
+    // Both the PTY leader and its descendant ignore TERM: only group KILL settles them.
+    write_launch(
+        &dir,
+        &json!({"interactive":true,"interactionMode":"conversation",
+        "argv":["/bin/sh","-c","trap '' TERM; /bin/sh -c 'trap \"\" TERM; while :; do :; done' & echo $! > descendant; echo ready > ready; while :; do :; done"],
+        "cwd":home,"pacerHome":pacer_home}),
+    );
+    let mut sentinel = Sentinel(Command::new("/bin/sleep").arg("60").spawn().unwrap());
+    let env = base_env(&home, &pacer_home);
+    let host_dir = dir.clone();
+    let host =
+        tokio::spawn(async move { session_host(host_dir.to_str().unwrap(), env, "0.2.3").await });
+    wait_for(|| {
+        (home.join("ready").exists() && dir.join("host.stop.token").exists()).then_some(())
+    })
+    .await;
+    let owned: i32 = fs::read_to_string(dir.join("child"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // Emergency cleanup uses only the PTY created by this test, never the forged files.
+    struct Group(i32);
+    impl Drop for Group {
+        fn drop(&mut self) {
+            let _ = nix::sys::signal::killpg(
+                nix::unistd::Pid::from_raw(self.0),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+        }
+    }
+    let _group = Group(owned);
+    let descendant: i32 = fs::read_to_string(home.join("descendant"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    fs::write(dir.join("child"), sentinel.0.id().to_string()).unwrap();
+    pacer_sessions::process_evidence::Evidence::read(sentinel.0.id() as i32)
+        .unwrap()
+        .save(&dir.join("child.identity"))
+        .unwrap();
+    // Wrong capability cannot initiate a stop.
+    fs::write(
+        dir.join("host.stop.request"),
+        serde_json::to_vec(&("wrong", 0)).unwrap(),
+    )
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!host.is_finished());
+    let token = fs::read_to_string(dir.join("host.stop.token")).unwrap();
+    assert_eq!(
+        fs::metadata(dir.join("host.stop.token"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    pacer_foundation::fsutil::write_private(
+        &dir.join("host.stop.request"),
+        &serde_json::to_vec(&(token, 50)).unwrap(),
+    )
+    .unwrap();
+    assert_ne!(
+        tokio::time::timeout(Duration::from_secs(5), host)
+            .await
+            .unwrap()
+            .unwrap(),
+        0
+    );
+    assert!(
+        sentinel.0.try_wait().unwrap().is_none(),
+        "stale child PID was signalled"
+    );
+    let output = Command::new("/bin/ps")
+        .args(["-p", &descendant.to_string(), "-o", "stat="])
+        .output()
+        .unwrap();
+    let state = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        state.trim().is_empty() || state.trim().starts_with('Z'),
+        "descendant survived: {state}"
+    );
+}

@@ -102,7 +102,7 @@ async fn headless_auto_reports_none() {
 }
 
 #[tokio::test]
-async fn builtin_requests_action_terminal() {
+async fn builtin_refuses_a_launcher_that_never_persists_child_identity() {
     let dir = tempfile::tempdir().unwrap();
     let request = TerminalRequest {
         argv: vec!["echo".into(), "hello".into()],
@@ -112,14 +112,19 @@ async fn builtin_requests_action_terminal() {
         worktree: Some(PathBuf::from("/tmp")),
         request_id: Some("req-1".into()),
     };
-    let opened = NativeTerminalOpener
+    // current_exe is this libtest binary, not the `_session` front door.
+    // Previously this falsely reported success after libtest exited. Successful
+    // built-in launches are exercised through the real binary in acceptance.
+    let error = NativeTerminalOpener
         .open(&ctx(&dir), request)
         .await
-        .unwrap();
-    assert!(opened.opened);
-    assert_eq!(opened.target, "builtin");
-    assert_eq!(opened.command, "echo hello");
-    assert!(opened.terminal_id.is_some());
+        .unwrap_err();
+    assert_eq!(error.code, Code::NotAllowed);
+    assert_eq!(error.message, "Could not start terminal");
+    assert_eq!(
+        error.hint.as_deref(),
+        Some("host exited before persisting child identity")
+    );
 }
 
 #[test]

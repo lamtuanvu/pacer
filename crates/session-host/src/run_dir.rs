@@ -32,7 +32,7 @@ finish() {\n\
   fi\n\
   exit \"$1\"\n\
 }\n\
-on_term() { if [ -n \"$child\" ]; then kill -TERM \"$child\" 2>/dev/null; wait \"$child\" 2>/dev/null; fi; finish 143; }\n\
+on_term() { if [ -n \"$child\" ]; then kill -TERM \"$child\" 2>/dev/null; kill -KILL \"$child\" 2>/dev/null; wait \"$child\" 2>/dev/null; fi; finish 143; }\n\
 trap on_term TERM INT HUP\n\
 if [ -f \"$D/stdin\" ]; then (umask \"$pacer_umask\"; exec \"$@\") < \"$D/stdin\" > \"$D/stdout\" 2> \"$D/stderr\" & else (umask \"$pacer_umask\"; exec \"$@\") < /dev/null > \"$D/stdout\" 2> \"$D/stderr\" & fi\n\
 child=$!\n\
@@ -47,6 +47,10 @@ const STALE_RUN_FILES: &[&str] = &[
     "child",
     "child.identity",
     "host.identity",
+    "host.stop.token",
+    "host.stop.request",
+    "host.launch.commit",
+    "host.launch.ready",
     "started",
     "exit",
     "exit.tmp",
@@ -283,6 +287,7 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
         let (prog, rest) = command
             .split_first()
             .ok_or_else(|| "empty launch command".to_owned())?;
+        let gated = pty && spec.session_command.is_none();
         let mut cmd = Command::new(prog);
         cmd.args(rest)
             .current_dir(&spec.cwd)
@@ -295,6 +300,9 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
             .env("PACER_HOME", &pacer_home)
             .env("PACER_ADMISSION_SESSION", lease.id())
             .env("PACER_ADMISSION_DIR", &spec.dir);
+        if gated {
+            cmd.env("PACER_HOST_LAUNCH_GATED", "1");
+        }
         if let Some(token) = report_token {
             cmd.env("PACER_REPORT_TOKEN", token);
         }
@@ -307,27 +315,80 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
         attempted = true;
         let mut child = cmd.spawn().map_err(|e| e.to_string())?;
         let pid = child.id();
-        if let Ok(evidence) = pacer_sessions::process_evidence::Evidence::read(pid as i32) {
-            evidence
-                .save(&spec.dir.join("host.identity"))
-                .map_err(|e| e.to_string())?;
+        #[cfg(feature = "test-seams")]
+        if spec.env.contains_key("PACER_TEST_SESSION_IDENTITY") {
+            let _ = write_private(
+                &spec.dir.join("test.spawned.host"),
+                pid.to_string().as_bytes(),
+                0o600,
+            );
         }
-        std::thread::Builder::new()
+        // Retain spawn ownership until every required identity is durable.
+        let settled = (|| -> io::Result<()> {
+            #[cfg(feature = "test-seams")]
+            if spec
+                .env
+                .get("PACER_TEST_SESSION_IDENTITY")
+                .is_some_and(|v| v == "host-probe")
+            {
+                return Err(io::Error::other("injected host identity probe failure"));
+            }
+            let evidence = pacer_sessions::process_evidence::Evidence::read(pid as i32)?;
+            #[cfg(feature = "test-seams")]
+            if spec
+                .env
+                .get("PACER_TEST_SESSION_IDENTITY")
+                .is_some_and(|v| v == "host-write")
+            {
+                return Err(io::Error::other("injected host identity write failure"));
+            }
+            evidence.save(&spec.dir.join("host.identity"))?;
+            if gated {
+                write_private(&spec.dir.join("host.launch.commit"), b"1", 0o600)?;
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while !spec.dir.join("host.launch.ready").exists() {
+                    if child.try_wait()?.is_some() {
+                        return Err(io::Error::other(
+                            "host exited before persisting child identity",
+                        ));
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        return Err(io::Error::other("host identity readiness timed out"));
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            #[cfg(feature = "test-seams")]
+            if spec
+                .env
+                .get("PACER_TEST_SESSION_POST_SPAWN")
+                .is_some_and(|v| v == "1")
+            {
+                return Err(io::Error::other("injected post-spawn pid write failure"));
+            }
+            write_private(&spec.dir.join("pid"), pid.to_string().as_bytes(), 0o600)
+        })();
+        if let Err(error) = settled {
+            settle_failed_launch(&mut child, &spec.dir);
+            let _ = lease.finish();
+            return Err(error.to_string());
+        }
+        let owned = std::sync::Arc::new(std::sync::Mutex::new(child));
+        let reaper = std::sync::Arc::clone(&owned);
+        if let Err(error) = std::thread::Builder::new()
             .name("pacer-run-reaper".into())
             .spawn(move || {
-                let _ = child.wait();
+                if let Ok(mut child) = reaper.lock() {
+                    let _ = child.wait();
+                }
             })
-            .map_err(|e| e.to_string())?;
-        #[cfg(feature = "test-seams")]
-        if spec
-            .env
-            .get("PACER_TEST_SESSION_POST_SPAWN")
-            .is_some_and(|v| v == "1")
         {
-            return Err("injected post-spawn pid write failure".into());
+            if let Ok(mut child) = owned.lock() {
+                settle_failed_launch(&mut child, &spec.dir);
+            }
+            let _ = lease.finish();
+            return Err(error.to_string());
         }
-        write_private(&spec.dir.join("pid"), pid.to_string().as_bytes(), 0o600)
-            .map_err(|e| e.to_string())?;
         Ok(pid)
     })();
 
@@ -335,6 +396,40 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
         let _ = lease.finish();
     }
     result
+}
+
+// The parent retains the Child handle through this cleanup; no recovered PID is used.
+fn settle_failed_launch(child: &mut std::process::Child, dir: &Path) {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
+    if crate::stop_control::request(dir, 0).is_err() {
+        // The spawn handle pins this host PID until we reap it. A pipe wrapper
+        // owns its child's stop trap; a gated PTY host has no child yet.
+        #[cfg(unix)]
+        let _ = nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(child.id() as i32),
+            nix::sys::signal::Signal::SIGTERM,
+        );
+    }
+    if dir.join("host.launch.commit").exists() {
+        // Once released, only the host may stop/reap its PTY. Do not kill the
+        // host out from under escalation, including when storage rejects the
+        // stop request and the signal handler must supply the default grace.
+        let _ = child.wait();
+    } else {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    // A settled failure is terminal even if storage cannot currently accept a receipt.
+    let _ = write_private(&dir.join("exit"), b"137", 0o600);
 }
 
 /// The version this binary's session host reports (`build.rs`: `PACER_BUILD_VERSION`, else the
@@ -356,7 +451,7 @@ pub async fn stop_run(dir: &Path, grace_ms: u64) -> io::Result<StopResult> {
 }
 
 /// Stop a host recovered from durable task evidence or a complete process table.
-/// Every signal still authenticates the host and recorded child.
+/// Authenticate the recovered host; child signalling belongs exclusively to that host.
 pub async fn stop_run_recovered(dir: &Path, pid: i64, grace_ms: u64) -> io::Result<StopResult> {
     stop_run_inner(
         dir,
@@ -378,14 +473,38 @@ async fn stop_run_inner(
     options: StopOptions,
     recovered: Option<i64>,
 ) -> io::Result<StopResult> {
+    let file_pid = read_run(dir).pid;
+    let mut selected = recovered.or(file_pid);
+    if let Some(recovered) = recovered
+        && file_pid.is_some_and(|file| file != recovered)
+    {
+        eprintln!(
+            "pacer: contradictory host PID evidence in {}: file {:?}, recovered {recovered}",
+            dir.display(),
+            file_pid
+        );
+        let authenticates = |candidate: i64| {
+            i32::try_from(candidate)
+                .ok()
+                .is_some_and(|pid| verify_stop_target(dir, pid).is_ok())
+        };
+        if authenticates(recovered) {
+            // Repair the contradiction so reconciliation/resume does not repeatedly adopt
+            // the stale file after the actual host has stopped.
+            write_private(&dir.join("pid"), recovered.to_string().as_bytes(), 0o600)?;
+        } else if let Some(file) = file_pid.filter(|pid| authenticates(*pid)) {
+            selected = Some(file);
+            eprintln!("pacer: recovered host refused; authenticated PID file retained");
+        } else {
+            return Err(io::Error::other(
+                "contradictory host identities; neither authenticates",
+            ));
+        }
+    }
     let read = || {
         let mut run = read_run(dir);
-        if run.pid.is_none()
-            && let Some(pid) = recovered
-        {
-            run.pid = Some(pid);
-            run.alive = pacer_sessions::run::wrapper_alive(pid, dir);
-        }
+        run.pid = selected;
+        run.alive = selected.is_some_and(|pid| pacer_sessions::run::wrapper_alive(pid, dir));
         run
     };
     let initial = read();
@@ -400,16 +519,8 @@ async fn stop_run_inner(
     let deadline = now
         .checked_add(Duration::from_millis(options.grace_ms))
         .unwrap_or_else(|| now + Duration::from_secs(86_400));
-    let no_receipt = || -> io::Result<StopResult> {
-        if options.require_recorded_exit {
-            Err(io::Error::other("detached run stop has no recorded exit"))
-        } else {
-            Ok(StopResult {
-                code: 137,
-                killed: false,
-            })
-        }
-    };
+    let no_receipt =
+        || -> io::Result<StopResult> { Err(io::Error::other("run stop has no confirmed exit")) };
 
     let Some(pid_i64) = initial.pid else {
         return no_receipt();
@@ -469,7 +580,12 @@ async fn stop_run_inner(
     }
 
     verify_stop_target(dir, pid)?;
-    kill_tree_term(pid);
+    if dir.join("session.json").exists() {
+        // Authenticated request: the host alone owns and signals the unreaped PTY child.
+        crate::stop_control::request(dir, options.grace_ms)?;
+    } else {
+        kill_tree_term(pid);
+    }
     while Instant::now() < deadline {
         let now = read();
         if let Some(exit) = now.exit {
@@ -490,6 +606,17 @@ async fn stop_run_inner(
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
+    if dir.join("session.json").exists() {
+        let receipt_deadline = Instant::now() + Duration::from_secs(2);
+        if let Some(code) = wait_for_exit(dir, receipt_deadline).await {
+            return Ok(StopResult {
+                code,
+                killed: false,
+            });
+        }
+        // Killing an unresponsive PTY host could orphan its child. Refuse instead.
+        return Err(io::Error::other("host did not confirm child stop"));
+    }
     let before_kill = read();
     if let Some(exit) = before_kill.exit {
         return Ok(StopResult {
@@ -499,40 +626,6 @@ async fn stop_run_inner(
     }
     if !before_kill.alive {
         return no_receipt();
-    }
-
-    let child_pid = read_positive_pid(&dir.join("child"));
-    if !options.pipe_only
-        && let Some(child_pid) = child_pid
-    {
-        pacer_sessions::process_evidence::verify_child(dir, child_pid, pid)?;
-        kill_tree_kill(child_pid);
-        if before_kill.interactive == Some(true) {
-            let receipt_deadline = Instant::now() + Duration::from_secs(1);
-            while Instant::now() < receipt_deadline {
-                let current = read();
-                if let Some(exit) = current.exit {
-                    return Ok(StopResult {
-                        code: exit,
-                        killed: false,
-                    });
-                }
-                if !current.alive {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            let current = read();
-            if let Some(exit) = current.exit {
-                return Ok(StopResult {
-                    code: exit,
-                    killed: false,
-                });
-            }
-            if current.pid != initial.pid || !current.alive {
-                return no_receipt();
-            }
-        }
     }
 
     verify_stop_target(dir, pid)?;
@@ -545,6 +638,9 @@ async fn stop_run_inner(
             killed: false,
         });
     }
+    if after.alive {
+        return Err(io::Error::other("host stop was not confirmed"));
+    }
     if options.require_recorded_exit {
         return Err(io::Error::other("detached run stop has no recorded exit"));
     }
@@ -555,8 +651,12 @@ async fn stop_run_inner(
     })
 }
 
+// RUST-7 planner decision: TS supervisor/run.ts numerically signals host and child
+// groups. Here only the host can signal its unreaped PTY child. Recovered HOST
+// signals retain the residual ps-birth/command check-to-signal PID reuse window
+// (including ps lstart second precision); this is explicitly accepted for hosts only.
 fn verify_stop_target(dir: &Path, pid: i32) -> io::Result<()> {
-    use pacer_sessions::process_evidence::{Evidence, verify_child};
+    use pacer_sessions::process_evidence::Evidence;
     if !pacer_sessions::run::wrapper_alive(i64::from(pid), dir) {
         return Err(io::Error::other(
             "host identity unavailable; refusing to signal",
@@ -568,9 +668,6 @@ fn verify_stop_target(dir: &Path, pid: i32) -> io::Result<()> {
         return Err(io::Error::other(
             "host identity changed; refusing to signal",
         ));
-    }
-    if let Some(child) = read_positive_pid(&dir.join("child")) {
-        verify_child(dir, child, pid)?;
     }
     Ok(())
 }
@@ -603,21 +700,13 @@ fn kill_tree(pid: i32, signal: nix::sys::signal::Signal) {
         return;
     }
     let raw = nix::unistd::Pid::from_raw(pid);
-    if nix::sys::signal::killpg(raw, signal).is_err() {
-        let _ = nix::sys::signal::kill(raw, signal);
-    }
+    let _ = nix::sys::signal::kill(raw, signal);
 }
 
 #[cfg(not(unix))]
 fn kill_tree_term(_pid: i32) {}
 #[cfg(not(unix))]
 fn kill_tree_kill(_pid: i32) {}
-
-fn read_positive_pid(path: &Path) -> Option<i32> {
-    let text = fs::read_to_string(path).ok()?;
-    let pid: i32 = text.trim().parse().ok()?;
-    (pid > 1).then_some(pid)
-}
 
 fn resolve_home(env: &BTreeMap<String, String>) -> PathBuf {
     env.get("HOME")

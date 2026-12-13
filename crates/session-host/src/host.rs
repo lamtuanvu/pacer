@@ -292,8 +292,34 @@ async fn session_host_admitted(
         child_env.insert("PACER_ROLE".into(), "executor".into());
         child_env.insert("PACER_RUN_DIR".into(), dir.to_string_lossy().into_owned());
     }
+    child_env.remove("PACER_HOST_LAUNCH_GATED");
     child_env.insert("PWD".into(), launch.cwd.clone());
 
+    // A spawned host cannot create a PTY until its spawner has saved host identity.
+    if env.get("PACER_HOST_LAUNCH_GATED").is_some_and(|v| v == "1") {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !dir.join("host.launch.commit").exists() {
+            if tokio::time::Instant::now() >= deadline {
+                return 1;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    #[cfg(unix)]
+    let mut sigterm =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+    #[cfg(unix)]
+    let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).ok();
+    #[cfg(unix)]
+    let mut sighup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).ok();
+
+    let stop_channel = match crate::stop_control::HostStop::create(dir) {
+        Ok(channel) => channel,
+        Err(error) => {
+            eprintln!("pacer: stop channel unavailable: {error}");
+            return 1;
+        }
+    };
     let pty_spawned = pty::spawn(
         &pty_argv,
         Path::new(&launch.cwd),
@@ -307,8 +333,13 @@ async fn session_host_admitted(
         Err(err) => {
             lock_state(&state).recording.close();
             hub.destroy();
-            if interactive {
-                let msg = format!("pacer: interactive mode requires PTY support: {err}\n");
+            if interactive || env.get("PACER_HOST_LAUNCH_GATED").is_some_and(|v| v == "1") {
+                let mode = if interactive {
+                    "interactive mode"
+                } else {
+                    "session"
+                };
+                let msg = format!("pacer: {mode} requires PTY support: {err}\n");
                 let _ = write_private_bytes(&dir.join("stderr"), msg.as_bytes());
                 let _ = atomic_write(
                     dir,
@@ -324,11 +355,35 @@ async fn session_host_admitted(
 
     let (master, mut child, mut killer) = pty_child.into_parts();
     let child_pid = child.process_id();
-    if let Some(pid) = child_pid {
-        if let Ok(evidence) = pacer_sessions::process_evidence::Evidence::read(pid as i32) {
-            let _ = evidence.save(&dir.join("child.identity"));
+    let persist_child = (|| -> io::Result<()> {
+        let pid = child_pid.ok_or_else(|| io::Error::other("PTY child PID unavailable"))?;
+        #[cfg(feature = "test-seams")]
+        if env.contains_key("PACER_TEST_SESSION_IDENTITY") {
+            let _ = atomic_write(dir, "test.spawned.child", pid.to_string().as_bytes());
         }
-        let _ = atomic_write(dir, "child", pid.to_string().as_bytes());
+        #[cfg(feature = "test-seams")]
+        if env
+            .get("PACER_TEST_SESSION_IDENTITY")
+            .is_some_and(|v| v == "child-probe")
+        {
+            return Err(io::Error::other("injected child identity probe failure"));
+        }
+        let evidence = pacer_sessions::process_evidence::Evidence::read(pid as i32)?;
+        #[cfg(feature = "test-seams")]
+        if env
+            .get("PACER_TEST_SESSION_IDENTITY")
+            .is_some_and(|v| v == "child-write")
+        {
+            return Err(io::Error::other("injected child identity write failure"));
+        }
+        evidence.save(&dir.join("child.identity"))?;
+        atomic_write(dir, "child", pid.to_string().as_bytes())
+    })();
+    if let Err(error) = persist_child {
+        eprintln!("pacer: failed to persist child identity: {error}");
+        force_kill_child(child_pid, &mut *killer);
+        let _ = child.wait();
+        return 1;
     }
     let _ = write_private_bytes(&dir.join("session.host"), b"builtin");
 
@@ -356,19 +411,19 @@ async fn session_host_admitted(
         })
     });
 
-    let mut wait_handle = tokio::task::spawn_blocking(move || child.wait());
+    // Only this loop may reap the child. During stop we retain the unreaped
+    // child until group escalation finishes, so its numeric identity cannot be reused.
+    let mut child_poll = tokio::time::interval(Duration::from_millis(20));
+    if let Err(error) = atomic_write(dir, "host.launch.ready", b"1") {
+        eprintln!("pacer: failed to persist host readiness: {error}");
+        force_kill_child(child_pid, &mut *killer);
+        let _ = child.wait();
+        return 1;
+    }
     let poll_reports =
         interactive && launch.interaction_mode.as_deref() != Some("conversation") && !held_open;
     let mut report_interval = tokio::time::interval(Duration::from_millis(REPORT_POLL_MS));
     report_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-    #[cfg(unix)]
-    let mut sigterm =
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
-    #[cfg(unix)]
-    let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).ok();
-    #[cfg(unix)]
-    let mut sighup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).ok();
 
     let mut stopping = false;
     let mut escalation_deadline: Option<tokio::time::Instant> = None;
@@ -377,12 +432,16 @@ async fn session_host_admitted(
 
     loop {
         tokio::select! {
-            res = &mut wait_handle => {
-                exit_code = match res {
-                    Ok(Ok(status)) => status.exit_code() as i32,
-                    _ => 1,
-                };
-                break;
+            _ = child_poll.tick() => {
+                if !stopping && let Some(grace_ms) = stop_channel.requested_grace() {
+                    stopping = true;
+                    stop_child(child_pid, &mut *killer);
+                    escalation_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(grace_ms));
+                }
+                if (!stopping || escalated) && let Ok(Some(status)) = child.try_wait() {
+                    exit_code = status.exit_code() as i32;
+                    break;
+                }
             }
             maybe_chunk = out_rx.recv(), if !out_eof => match maybe_chunk {
                 Some(chunk) => process_pty_chunk(dir, &state, &hub, &mut masker, &chunk),
@@ -418,6 +477,7 @@ async fn session_host_admitted(
             }, if !stopping => {
                 stopping = true;
                 stop_child(child_pid, &mut *killer);
+                escalation_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(KILL_GRACE_MS));
             }
             _ = async {
                 #[cfg(unix)]
@@ -431,6 +491,7 @@ async fn session_host_admitted(
             }, if !stopping => {
                 stopping = true;
                 stop_child(child_pid, &mut *killer);
+                escalation_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(KILL_GRACE_MS));
             }
             _ = async {
                 #[cfg(unix)]
@@ -444,6 +505,7 @@ async fn session_host_admitted(
             }, if !stopping => {
                 stopping = true;
                 stop_child(child_pid, &mut *killer);
+                escalation_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(KILL_GRACE_MS));
             }
         }
     }

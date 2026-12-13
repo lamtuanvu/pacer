@@ -426,10 +426,8 @@ async fn launch_record(
             match pacer_session_host::run_dir::start_run(&launch.spec) {
                 Ok(pid) => locked.update(rev, ctx.now, |t| { t["runnerPid"] = json!(pid); }),
                 Err(_) => locked.update(rev, ctx.now, |t| {
-                    // start_run may have spawned before a pid write/reaper failure.
-                    // Keep durable stop intent in the reconciler's scan until death.
-                    t["state"] = json!("stopped");
-                    t["conversation"]["stopPending"] = json!(true);
+                    // start_run retains ownership and settles any partial launch before returning.
+                    t["state"] = json!("failed");
                     t["conversation"]["activity"] = json!("ended");
                     t["conversation"]["endReason"] = json!("failure");
                     t["result"] = json!({"status":"failed","report":"Could not launch interactive session","executor":record["requestedExecutor"],"model":null,"files":"","backend":"direct"});
@@ -678,10 +676,14 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
                     if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
                         .build()
+                        && let Err(error) = runtime.block_on(
+                            pacer_session_host::run_dir::stop_run_recovered(&dir, pid, 5000),
+                        )
                     {
-                        let _ = runtime.block_on(pacer_session_host::run_dir::stop_run_recovered(
-                            &dir, pid, 5000,
-                        ));
+                        eprintln!(
+                            "pacer: conversation stop recovery refused for {}: {error}",
+                            dir.display()
+                        );
                     }
                 });
             }

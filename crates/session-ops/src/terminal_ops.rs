@@ -698,6 +698,9 @@ mod tests {
             json!({"live": false, "exit": Value::Null, "rev": 2})
         );
 
+        // This synthetic terminal never spawned a host. Supply the confirmed stop
+        // receipt required by stop_run; a missing PID alone is not a successful stop.
+        fs::write(c.pacer_home.join("terminals").join(id).join("exit"), "0").unwrap();
         call(&c, "terminal.close", json!({"id": id, "expect_rev": 2}))
             .await
             .unwrap();

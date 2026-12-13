@@ -79,6 +79,7 @@ impl Drop for HostGuard {
             unistd::Pid,
         };
         let Some(pid) = fs::read_to_string(self.0.join("pid"))
+            .or_else(|_| fs::read_to_string(self.0.join("test.spawned.host")))
             .ok()
             .and_then(|p| p.trim().parse::<i32>().ok())
         else {
@@ -94,7 +95,7 @@ impl Drop for HostGuard {
             return;
         }
         let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
-        for _ in 0..100 {
+        for _ in 0..350 {
             if self.0.join("exit").exists() {
                 return;
             }
@@ -787,7 +788,7 @@ fn missing_pid_end_stops_host() {
 
 #[cfg(feature = "test-seams")]
 #[test]
-fn post_spawn_failure_keeps_stop_intent_recoverable_across_restart() {
+fn post_spawn_failure_is_reaped_before_return_and_stays_settled_on_restart() {
     let mut sb = sandbox();
     sb.set_env("PACER_TEST_SESSION_POST_SPAWN", "1");
     let mut service = sb.serve();
@@ -795,24 +796,61 @@ fn post_spawn_failure_keeps_stop_intent_recoverable_across_restart() {
     let id = created["task_id"].as_str().unwrap();
     let current = task(&sb, id);
     let dir = PathBuf::from(current["run"]["dir"].as_str().unwrap());
-    let _guard = HostGuard(dir.clone());
+    assert_eq!(created["state"], "failed");
+    assert_ne!(current["conversation"]["stopPending"], true);
+    assert!(dir.join("exit").exists());
+    let host_pid = fs::read_to_string(dir.join("pid")).unwrap();
+    assert_process_gone(host_pid.trim());
     assert!(service.kill_hard(Duration::from_secs(5)).is_some());
     drop(service);
     let _service = sb.serve();
+    assert_eq!(task(&sb, id)["state"], "failed");
+}
+
+#[cfg(feature = "test-seams")]
+fn assert_process_gone(pid: &str) {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-p", pid, "-o", "stat="])
+        .output()
+        .unwrap();
     assert!(
-        sb.wait_until(Duration::from_secs(15), || dir.join("exit").exists()),
-        "post-spawn failure orphaned host"
+        String::from_utf8_lossy(&output.stdout).trim().is_empty(),
+        "process {pid} survived launch failure"
     );
-    assert_eq!(created["state"], "stopped");
-    assert_eq!(current["conversation"]["stopPending"], true);
-    let host_pid = fs::read_to_string(dir.join("pid")).unwrap();
-    assert!(sb.wait_until(Duration::from_secs(5), || {
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn identity_probe_and_write_failures_reap_host_and_fail_row_without_pending_stop() {
+    for fault in ["host-probe", "host-write", "child-probe", "child-write"] {
+        let mut sb = sandbox();
+        sb.set_env("PACER_TEST_SESSION_IDENTITY", fault);
+        let service = sb.serve();
+        let created = create(&sb, &service, fault);
+        let id = created["task_id"].as_str().unwrap();
+        let current = task(&sb, id);
+        let dir = PathBuf::from(current["run"]["dir"].as_str().unwrap());
+        let _guard = HostGuard(dir.clone());
+        assert_eq!(created["state"], "failed", "{fault}");
+        assert_ne!(current["conversation"]["stopPending"], true, "{fault}");
+        let pid = fs::read_to_string(dir.join("test.spawned.host")).unwrap();
+        assert_process_gone(pid.trim());
+        if let Ok(pid) = fs::read_to_string(dir.join("test.spawned.child")) {
+            assert_process_gone(pid.trim());
+        }
+        assert!(!dir.join("host.launch.ready").exists(), "{fault}");
+        assert!(!dir.join("stub.argv").exists() || fault.starts_with("child-"));
         let output = std::process::Command::new("/bin/ps")
-            .args(["-p", host_pid.trim(), "-o", "command="])
+            .args(["-axww", "-o", "command="])
             .output()
             .unwrap();
-        !String::from_utf8_lossy(&output.stdout).contains(&format!("_session {}", dir.display()))
-    }));
+        assert!(
+            !String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .any(|line| line.ends_with(&format!("_session {}", dir.display()))),
+            "{fault}: orphan host"
+        );
+    }
 }
 
 #[test]
@@ -1100,4 +1138,95 @@ fn missing_pid_live_attempt_refuses_resume() {
     let _overlap_guard = HostGuard(PathBuf::from(after["run"]["dir"].as_str().unwrap()));
     assert_eq!(reply.json()["error"]["code"], "conflict", "{}", reply.body);
     assert_eq!(current["run"], after["run"]);
+}
+
+#[test]
+fn stale_present_pid_end_and_reconcile_stop_authenticated_real_host() {
+    use std::process::{Child, Command};
+    struct Sentinel(Child);
+    impl Drop for Sentinel {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    for reconcile in [false, true] {
+        let sb = sandbox();
+        let service = sb.serve();
+        let created = create(&sb, &service, "stale present pid");
+        let id = created["task_id"].as_str().unwrap();
+        let dir = PathBuf::from(task(&sb, id)["run"]["dir"].as_str().unwrap());
+        let _guard = HostGuard(dir.clone());
+        assert!(sb.wait_until(Duration::from_secs(10), || dir.join("stub.argv").exists()));
+        let real = fs::read_to_string(dir.join("pid")).unwrap();
+        let mut sentinel = Sentinel(Command::new("/bin/sleep").arg("60").spawn().unwrap());
+        fs::write(dir.join("pid"), sentinel.0.id().to_string()).unwrap();
+        let current = task(&sb, id);
+        if reconcile {
+            TaskStore::open(sb.pacer_home())
+                .unwrap()
+                .update(
+                    id,
+                    current["rev"].as_i64().unwrap(),
+                    1_000_000_000.0,
+                    |row| {
+                        row["state"] = json!("stopped");
+                        row["conversation"]["endReason"] = json!("user");
+                    },
+                )
+                .unwrap();
+        } else {
+            result(
+                &sb,
+                &service,
+                "session.end",
+                json!({"id":id,"expect_rev":current["rev"]}),
+            );
+        }
+        assert!(
+            sb.wait_until(Duration::from_secs(15), || dir.join("exit").exists()),
+            "real host survived contradictory PID evidence"
+        );
+        assert!(sb.wait_until(Duration::from_secs(5), || {
+            let output = Command::new("/bin/ps")
+                .args(["-p", real.trim(), "-o", "stat="])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&output.stdout).trim().is_empty()
+        }));
+        assert_eq!(
+            fs::read_to_string(dir.join("pid")).unwrap().trim(),
+            real.trim()
+        );
+        let request_time = fs::metadata(dir.join("host.stop.request"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(4500));
+        assert_eq!(
+            fs::metadata(dir.join("host.stop.request"))
+                .unwrap()
+                .modified()
+                .unwrap(),
+            request_time,
+            "reconcile repeated a settled stop"
+        );
+        assert!(sentinel.0.try_wait().unwrap().is_none());
+        assert_eq!(task(&sb, id)["state"], "stopped");
+        let logs = fs::read_dir(sb.home().parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("stderr-serve")
+            })
+            .filter_map(|entry| fs::read_to_string(entry.path()).ok())
+            .collect::<String>();
+        assert!(
+            logs.contains("contradictory host PID evidence"),
+            "missing contradiction diagnostic: {logs}"
+        );
+    }
 }

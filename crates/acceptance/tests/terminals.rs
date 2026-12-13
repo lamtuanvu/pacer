@@ -80,7 +80,7 @@ mod shells {
 
     /// Stops a terminal's session host and its shell on every path, a failed assertion
     /// included. It signals only the recorded pids, after checking they are still the host
-    /// (`pacer _session`) and the host's own child.
+    /// (`pacer _session`). The host exclusively owns child signalling.
     pub struct HostGuard(pub PathBuf);
 
     impl Drop for HostGuard {
@@ -101,13 +101,8 @@ mod shells {
             if !pid_alive(host) || !ps(host, "command").contains(&own) {
                 return;
             }
-            if let Some(child) = read("child")
-                && ps(child, "ppid") == host.to_string()
-            {
-                let _ = kill(Pid::from_raw(child), Signal::SIGKILL);
-            }
             let _ = kill(Pid::from_raw(host), Signal::SIGTERM);
-            let end = std::time::Instant::now() + Duration::from_secs(3);
+            let end = std::time::Instant::now() + Duration::from_secs(7);
             while pid_alive(host) && std::time::Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(50));
             }

@@ -1,4 +1,5 @@
-//! Fail-closed process evidence for supervised session signalling.
+//! Persisted observations for supervised session identity checks.
+//! Evidence is not ownership: only a parent holding an unreaped child may signal it.
 use std::{fs, io, path::Path, process::Command};
 
 /// `ps lstart` is the platform process birth identity (as in the process layer).
@@ -41,16 +42,4 @@ impl Evidence {
         Self::parse(&fs::read_to_string(path)?)
             .ok_or_else(|| io::Error::other("invalid saved process identity"))
     }
-}
-
-/// Re-read immediately before every signal. Never adopt a stale numeric PID.
-pub fn verify_child(dir: &Path, pid: i32, host: i32) -> io::Result<()> {
-    let saved = Evidence::load(&dir.join("child.identity"))?;
-    let current = Evidence::read(pid)?;
-    if saved != current || current.parent != host {
-        return Err(io::Error::other(
-            "child identity changed; refusing to signal",
-        ));
-    }
-    Ok(())
 }
