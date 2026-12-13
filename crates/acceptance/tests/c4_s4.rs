@@ -125,7 +125,7 @@ fn old_updater_can_refresh_integrations_as_json_in_both_modes() {
     }
 }
 
-fn executor_task_cwd_refusal(core: bool, args: &[&str]) {
+fn executor_task_cwd_refusal(core: bool, args: &[&str], migration_eligible: bool) {
     let mut sb = world(core);
     // Sandbox children have a cleared environment: role and all grants are unset.
     let cwd = sb
@@ -150,7 +150,30 @@ fn executor_task_cwd_refusal(core: bool, args: &[&str]) {
     sb.set_env("PACER_TEST_SERVICE_LABEL", "com.pacer.test.c4executor");
     let owner = sb.pacer_home().join("owner.json");
     let before = b"{\"schema\":1,\"owner\":\"cli\",\"executable\":\"fixture\",\"at\":123}\n";
-    fs::write(&owner, before).unwrap();
+    if migration_eligible {
+        let identifier = "dev.pacer.desktop.fixture";
+        let app = sb.home().join("fixture.app");
+        let cli = app.join("Contents/Resources/pacer");
+        fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        fs::write(&cli, "#!/bin/sh\nexit 97\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+        sb.set_env("PACER_APP_PATH", app.to_str().unwrap());
+        sb.set_env("PACER_TEST_DESKTOP_IDENTIFIER", identifier);
+        let config = if cfg!(target_os = "macos") {
+            sb.home().join("Library/Application Support")
+        } else {
+            let config = sb.home().join(".config");
+            sb.set_env("XDG_CONFIG_HOME", config.to_str().unwrap());
+            config
+        }
+        .join(identifier);
+        fs::create_dir_all(&config).unwrap();
+        fs::write(config.join("consent.json"), r#"{"keep":false}"#).unwrap();
+        assert!(!owner.exists());
+    } else {
+        fs::write(&owner, before).unwrap();
+    }
     let result = sb.cli_in(&cwd, args);
     assert_eq!(result.code, 2, "core={core}, {args:?}: {result:?}");
     assert_eq!(
@@ -160,7 +183,14 @@ fn executor_task_cwd_refusal(core: bool, args: &[&str]) {
             args[0]
         )
     );
-    assert_eq!(fs::read(&owner).unwrap(), before);
+    if migration_eligible {
+        assert!(
+            !owner.exists(),
+            "core={core}, {args:?}: refusal must precede owner migration"
+        );
+    } else {
+        assert_eq!(fs::read(&owner).unwrap(), before);
+    }
     assert!(
         fs::read_to_string(manager.join("calls.log"))
             .unwrap_or_default()
@@ -170,9 +200,12 @@ fn executor_task_cwd_refusal(core: bool, args: &[&str]) {
 
 macro_rules! executor_cwd_case {
     ($name:ident, $core:expr, $args:expr) => {
+        executor_cwd_case!($name, $core, $args, false);
+    };
+    ($name:ident, $core:expr, $args:expr, $migration_eligible:expr) => {
         #[test]
         fn $name() {
-            executor_task_cwd_refusal($core, $args);
+            executor_task_cwd_refusal($core, $args, $migration_eligible);
         }
     };
 }
@@ -208,6 +241,43 @@ executor_cwd_case!(
     &["service", "uninstall"]
 );
 executor_cwd_case!(executor_task_cwd_update_core_on, true, &["update"]);
+
+executor_cwd_case!(
+    executor_task_cwd_migration_install_core_off,
+    false,
+    &["service", "install"],
+    true
+);
+executor_cwd_case!(
+    executor_task_cwd_migration_uninstall_core_off,
+    false,
+    &["service", "uninstall"],
+    true
+);
+executor_cwd_case!(
+    executor_task_cwd_migration_update_core_off,
+    false,
+    &["update"],
+    true
+);
+executor_cwd_case!(
+    executor_task_cwd_migration_install_core_on,
+    true,
+    &["service", "install"],
+    true
+);
+executor_cwd_case!(
+    executor_task_cwd_migration_uninstall_core_on,
+    true,
+    &["service", "uninstall"],
+    true
+);
+executor_cwd_case!(
+    executor_task_cwd_migration_update_core_on,
+    true,
+    &["update"],
+    true
+);
 
 fn assert_no_secret_under(path: &std::path::Path, secret: &str) {
     for entry in fs::read_dir(path).unwrap() {
