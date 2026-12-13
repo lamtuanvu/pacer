@@ -346,3 +346,53 @@ fn the_provisional_host_version_is_the_build_version() {
     assert_ne!(pacer_session_host::run_dir::HOST_VERSION, "0.0.0");
     assert_eq!(pacer_session_host::run_dir::HOST_VERSION, expected);
 }
+
+#[tokio::test]
+async fn stale_child_evidence_never_signals_unrelated_sentinel() {
+    use std::process::{Child, Command};
+    struct Guard(Child);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    fs::create_dir(&dir).unwrap();
+    // This test owns both processes; no discovered PID is ever cleaned up.
+    let script = dir.join("run.sh");
+    fs::write(
+        &script,
+        format!(
+            "trap '' TERM; echo ready > '{}'; while :; do :; done\n",
+            dir.join("ready").display()
+        ),
+    )
+    .unwrap();
+    let mut command = Command::new("/bin/sh");
+    use std::os::unix::process::CommandExt;
+    command.arg(&script).process_group(0);
+    let host = Guard(command.spawn().unwrap());
+    let mut sentinel = Guard(Command::new("/bin/sleep").arg("60").spawn().unwrap());
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !dir.join("ready").exists() {
+        assert!(std::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    pacer_sessions::process_evidence::Evidence::read(host.0.id() as i32)
+        .unwrap()
+        .save(&dir.join("host.identity"))
+        .unwrap();
+    fs::write(dir.join("pid"), host.0.id().to_string()).unwrap();
+    fs::write(dir.join("child"), sentinel.0.id().to_string()).unwrap();
+    // Even a matching birth cannot authenticate a foreign parent.
+    pacer_sessions::process_evidence::Evidence::read(sentinel.0.id() as i32)
+        .unwrap()
+        .save(&dir.join("child.identity"))
+        .unwrap();
+    let result = stop_run(&dir, 0).await;
+    let survived = sentinel.0.try_wait().unwrap().is_none();
+    assert!(survived, "stale child PID was signalled");
+    assert!(result.is_err(), "foreign child evidence must fail closed");
+}

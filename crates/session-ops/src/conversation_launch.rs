@@ -177,6 +177,15 @@ pub(crate) async fn prepare(
     e.env.insert("PACER_ROLE".into(), "executor".into());
     e.env
         .insert("PACER_RUN_DIR".into(), dir.display().to_string());
+    #[cfg(feature = "test-seams")]
+    if ctx
+        .env
+        .get("PACER_TEST_SESSION_POST_SPAWN")
+        .is_some_and(|v| v == "1")
+    {
+        e.env
+            .insert("PACER_TEST_SESSION_POST_SPAWN".into(), "1".into());
+    }
     let spec = RunSpec {
         dir: dir.to_path_buf(),
         argv,

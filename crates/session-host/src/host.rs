@@ -325,6 +325,9 @@ async fn session_host_admitted(
     let (master, mut child, mut killer) = pty_child.into_parts();
     let child_pid = child.process_id();
     if let Some(pid) = child_pid {
+        if let Ok(evidence) = pacer_sessions::process_evidence::Evidence::read(pid as i32) {
+            let _ = evidence.save(&dir.join("child.identity"));
+        }
         let _ = atomic_write(dir, "child", pid.to_string().as_bytes());
     }
     let _ = write_private_bytes(&dir.join("session.host"), b"builtin");

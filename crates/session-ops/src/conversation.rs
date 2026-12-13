@@ -7,7 +7,6 @@ use pacer_foundation::{
     api::{Code, CoreError, OpFuture},
     lock::{LockOptions, with_lock_async},
 };
-use pacer_session_host::run_dir::stop_run;
 use pacer_sessions::{dirs::session_directory, run::read_run};
 use pacer_store::{StoreError, TaskStore, attachments, conversations};
 use serde_json::{Value, json};
@@ -427,7 +426,10 @@ async fn launch_record(
             match pacer_session_host::run_dir::start_run(&launch.spec) {
                 Ok(pid) => locked.update(rev, ctx.now, |t| { t["runnerPid"] = json!(pid); }),
                 Err(_) => locked.update(rev, ctx.now, |t| {
-                    t["state"] = json!("failed");
+                    // start_run may have spawned before a pid write/reaper failure.
+                    // Keep durable stop intent in the reconciler's scan until death.
+                    t["state"] = json!("stopped");
+                    t["conversation"]["stopPending"] = json!(true);
                     t["conversation"]["activity"] = json!("ended");
                     t["conversation"]["endReason"] = json!("failure");
                     t["result"] = json!({"status":"failed","report":"Could not launch interactive session","executor":record["requestedExecutor"],"model":null,"files":"","backend":"direct"});
@@ -462,10 +464,26 @@ async fn end_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             t["conversation"]["endReason"] = json!("user");
         })
         .map_err(store_error)?;
-    if let Some(dir) = session_directory(ctx, id)?
-        && read_run(&dir).alive
-    {
-        stop_run(&dir, 5000).await.map_err(internal)?;
+    if let Some(dir) = session_directory(ctx, id)? {
+        use super::conversation_liveness::{Liveness, observe};
+        match observe(
+            ctx,
+            &dir,
+            read_run(&dir).pid.or_else(|| record["runnerPid"].as_i64()),
+        )? {
+            Liveness::Alive(pid) => {
+                pacer_session_host::run_dir::stop_run_recovered(&dir, pid, 5000)
+                    .await
+                    .map_err(internal)?;
+            }
+            Liveness::Dead => {}
+            Liveness::Unknown => {
+                return Err(CoreError::new(
+                    Code::Conflict,
+                    "Session stop identity is unknown; retry to finish stopping",
+                ));
+            }
+        }
     }
     Ok(stopped)
 }
@@ -482,13 +500,22 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             "Session is active or changed; refresh and try again",
         ));
     }
-    if let Some(dir) = session_directory(ctx, id)?
-        && read_run(&dir).alive
-    {
-        return Err(CoreError::new(
-            Code::Conflict,
-            "The previous session is still stopping; wait and try again",
-        ));
+    if let Some(dir) = session_directory(ctx, id)? {
+        use super::conversation_liveness::{Liveness, observe};
+        let saved_pid = read_run(&dir).pid.or_else(|| record["runnerPid"].as_i64());
+        let mut state = observe(ctx, &dir, saved_pid)?;
+        if state == Liveness::Unknown {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            state = observe(ctx, &dir, saved_pid)?;
+        }
+        if state != Liveness::Dead {
+            let message = if matches!(state, Liveness::Alive(_)) {
+                "The previous session is still stopping; wait and try again"
+            } else {
+                "The previous session death is unknown; wait and retry"
+            };
+            return Err(CoreError::new(Code::Conflict, message));
+        }
     }
     let identity = record
         .pointer("/conversation/agentSessionId")
@@ -535,12 +562,14 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         let repo = pacer_repos::resolve_repo_read_only(ctx, text(&record["brief"], "repo"), true)
             .map_err(|e| pacer_lifecycle::AdmissionError(e.message))?;
         // Recheck account configuration and executable resolution at every guard.
-        preparation::executor(
+        let executor = preparation::executor(
             ctx,
             text(&record, "requestedExecutor"),
             Path::new(text(&record, "worktree")),
         )
         .map_err(|e| pacer_lifecycle::AdmissionError(e.message))?;
+        preparation::check_resume_account(&record, &executor)
+            .map_err(|e| pacer_lifecycle::AdmissionError(e.message))?;
         Ok(
             json!({"strategy":strategy,"projects":projects,"repo":repo,"exclusions":preparation::exclusions(ctx, &strategy),"context":{"task":current,"preparation":prepared}}),
         )
@@ -562,6 +591,7 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         text(&record, "requestedExecutor"),
         Path::new(text(&record, "worktree")),
     )?;
+    preparation::check_resume_account(&record, &executor)?;
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
     let queued = admission
         .consume_checked(
@@ -633,15 +663,25 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
             continue;
         };
         let run = read_run(Path::new(dir));
+        let liveness = super::conversation_liveness::observe(
+            ctx,
+            Path::new(dir),
+            run.pid.or_else(|| record["runnerPid"].as_i64()),
+        )?;
         if record["state"] == "stopped" {
-            if record["conversation"]["endReason"] == "user" && run.alive {
+            if (record["conversation"]["endReason"] == "user"
+                || record["conversation"]["stopPending"] == true)
+                && let super::conversation_liveness::Liveness::Alive(pid) = liveness
+            {
                 let dir = std::path::PathBuf::from(dir);
                 std::thread::spawn(move || {
                     if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
                         .build()
                     {
-                        let _ = runtime.block_on(stop_run(&dir, 5000));
+                        let _ = runtime.block_on(pacer_session_host::run_dir::stop_run_recovered(
+                            &dir, pid, 5000,
+                        ));
                     }
                 });
             }
@@ -653,12 +693,7 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
         let identity_changed = reported_identity
             .as_ref()
             .is_some_and(|id| record["conversation"]["agentSessionId"].as_str() != Some(id));
-        let ended = run.exit.is_some()
-            || super::conversation_liveness::confirmed_dead(
-                ctx,
-                Path::new(dir),
-                run.pid.or_else(|| record["runnerPid"].as_i64()),
-            )?;
+        let ended = liveness == super::conversation_liveness::Liveness::Dead;
         let activity = if ended {
             "ended"
         } else {

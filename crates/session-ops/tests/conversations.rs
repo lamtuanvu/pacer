@@ -96,3 +96,38 @@ fn reconcile_requires_two_successful_dead_probes_even_without_a_pid() {
     conversation::reconcile(&ctx).unwrap();
     assert_eq!(store.read(id).unwrap().unwrap()["state"], "failed");
 }
+
+#[tokio::test]
+async fn failed_probe_refuses_resume_with_retryable_conflict() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().join("bin");
+    let dir = tmp.path().join("run");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(bin.join("ps"), "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(bin.join("ps"), fs::Permissions::from_mode(0o755)).unwrap();
+    let ctx = Ctx::with(
+        tmp.path().join("home"),
+        tmp.path().join("pacer"),
+        [("PATH".into(), bin.display().to_string())].into(),
+        1800000000.0,
+    );
+    let id = "t-20261211-211548-abcd";
+    let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).unwrap();
+    store
+        .insert(
+            &json!({"id":id,"rev":1,"state":"stopped","createdAt":ctx.now,"attempts":[],
+        "interactionMode":"conversation","conversation":{"activity":"ended"},
+        "brief":{"goal":"probe","repo":tmp.path()},"run":{"dir":dir,"attempt":1}}),
+            ctx.now,
+        )
+        .unwrap();
+    let current = store.read(id).unwrap().unwrap();
+    let error = conversation::resume(&ctx, json!({"id":id,"expect_rev":current["rev"]}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, Code::Conflict);
+    assert!(error.message.contains("retry"));
+    assert_eq!(store.read(id).unwrap().unwrap()["state"], "stopped");
+}

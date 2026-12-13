@@ -36,6 +36,7 @@ on_term() { if [ -n \"$child\" ]; then kill -TERM \"$child\" 2>/dev/null; wait \
 trap on_term TERM INT HUP\n\
 if [ -f \"$D/stdin\" ]; then (umask \"$pacer_umask\"; exec \"$@\") < \"$D/stdin\" > \"$D/stdout\" 2> \"$D/stderr\" & else (umask \"$pacer_umask\"; exec \"$@\") < /dev/null > \"$D/stdout\" 2> \"$D/stderr\" & fi\n\
 child=$!\n\
+LC_ALL=C /bin/ps -p \"$child\" -o ppid=,pgid=,lstart= > \"$D/child.identity\"\n\
 echo \"$child\" > \"$D/child\"\n\
 wait \"$child\"\n\
 finish $?\n";
@@ -44,6 +45,8 @@ const STALE_RUN_FILES: &[&str] = &[
     "pid",
     "pid.tmp",
     "child",
+    "child.identity",
+    "host.identity",
     "started",
     "exit",
     "exit.tmp",
@@ -304,12 +307,25 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
         attempted = true;
         let mut child = cmd.spawn().map_err(|e| e.to_string())?;
         let pid = child.id();
+        if let Ok(evidence) = pacer_sessions::process_evidence::Evidence::read(pid as i32) {
+            evidence
+                .save(&spec.dir.join("host.identity"))
+                .map_err(|e| e.to_string())?;
+        }
         std::thread::Builder::new()
             .name("pacer-run-reaper".into())
             .spawn(move || {
                 let _ = child.wait();
             })
             .map_err(|e| e.to_string())?;
+        #[cfg(feature = "test-seams")]
+        if spec
+            .env
+            .get("PACER_TEST_SESSION_POST_SPAWN")
+            .is_some_and(|v| v == "1")
+        {
+            return Err("injected post-spawn pid write failure".into());
+        }
         write_private(&spec.dir.join("pid"), pid.to_string().as_bytes(), 0o600)
             .map_err(|e| e.to_string())?;
         Ok(pid)
@@ -339,8 +355,40 @@ pub async fn stop_run(dir: &Path, grace_ms: u64) -> io::Result<StopResult> {
     .await
 }
 
+/// Stop a host recovered from durable task evidence or a complete process table.
+/// Every signal still authenticates the host and recorded child.
+pub async fn stop_run_recovered(dir: &Path, pid: i64, grace_ms: u64) -> io::Result<StopResult> {
+    stop_run_inner(
+        dir,
+        StopOptions {
+            grace_ms,
+            ..Default::default()
+        },
+        Some(pid),
+    )
+    .await
+}
+
 pub async fn stop_run_with(dir: &Path, options: StopOptions) -> io::Result<StopResult> {
-    let initial = read_run(dir);
+    stop_run_inner(dir, options, None).await
+}
+
+async fn stop_run_inner(
+    dir: &Path,
+    options: StopOptions,
+    recovered: Option<i64>,
+) -> io::Result<StopResult> {
+    let read = || {
+        let mut run = read_run(dir);
+        if run.pid.is_none()
+            && let Some(pid) = recovered
+        {
+            run.pid = Some(pid);
+            run.alive = pacer_sessions::run::wrapper_alive(pid, dir);
+        }
+        run
+    };
+    let initial = read();
     if let Some(exit) = initial.exit {
         return Ok(StopResult {
             code: exit,
@@ -384,7 +432,7 @@ pub async fn stop_run_with(dir: &Path, options: StopOptions) -> io::Result<StopR
     }
 
     while !dir.join("child").exists() && Instant::now() < deadline {
-        let now = read_run(dir);
+        let now = read();
         if let Some(exit) = now.exit {
             return Ok(StopResult {
                 code: exit,
@@ -403,7 +451,7 @@ pub async fn stop_run_with(dir: &Path, options: StopOptions) -> io::Result<StopR
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    let before_term = read_run(dir);
+    let before_term = read();
     if let Some(exit) = before_term.exit {
         return Ok(StopResult {
             code: exit,
@@ -420,9 +468,10 @@ pub async fn stop_run_with(dir: &Path, options: StopOptions) -> io::Result<StopR
         };
     }
 
+    verify_stop_target(dir, pid)?;
     kill_tree_term(pid);
     while Instant::now() < deadline {
-        let now = read_run(dir);
+        let now = read();
         if let Some(exit) = now.exit {
             return Ok(StopResult {
                 code: exit,
@@ -441,7 +490,7 @@ pub async fn stop_run_with(dir: &Path, options: StopOptions) -> io::Result<StopR
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    let before_kill = read_run(dir);
+    let before_kill = read();
     if let Some(exit) = before_kill.exit {
         return Ok(StopResult {
             code: exit,
@@ -456,11 +505,12 @@ pub async fn stop_run_with(dir: &Path, options: StopOptions) -> io::Result<StopR
     if !options.pipe_only
         && let Some(child_pid) = child_pid
     {
+        pacer_sessions::process_evidence::verify_child(dir, child_pid, pid)?;
         kill_tree_kill(child_pid);
         if before_kill.interactive == Some(true) {
             let receipt_deadline = Instant::now() + Duration::from_secs(1);
             while Instant::now() < receipt_deadline {
-                let current = read_run(dir);
+                let current = read();
                 if let Some(exit) = current.exit {
                     return Ok(StopResult {
                         code: exit,
@@ -472,7 +522,7 @@ pub async fn stop_run_with(dir: &Path, options: StopOptions) -> io::Result<StopR
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            let current = read_run(dir);
+            let current = read();
             if let Some(exit) = current.exit {
                 return Ok(StopResult {
                     code: exit,
@@ -485,9 +535,10 @@ pub async fn stop_run_with(dir: &Path, options: StopOptions) -> io::Result<StopR
         }
     }
 
+    verify_stop_target(dir, pid)?;
     kill_tree_kill(pid);
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let after = read_run(dir);
+    let after = read();
     if let Some(exit) = after.exit {
         return Ok(StopResult {
             code: exit,
@@ -502,6 +553,26 @@ pub async fn stop_run_with(dir: &Path, options: StopOptions) -> io::Result<StopR
         code: 137,
         killed: true,
     })
+}
+
+fn verify_stop_target(dir: &Path, pid: i32) -> io::Result<()> {
+    use pacer_sessions::process_evidence::{Evidence, verify_child};
+    if !pacer_sessions::run::wrapper_alive(i64::from(pid), dir) {
+        return Err(io::Error::other(
+            "host identity unavailable; refusing to signal",
+        ));
+    }
+    let saved = Evidence::load(&dir.join("host.identity"))?;
+    let current = Evidence::read(pid)?;
+    if saved.birth != current.birth || saved.group != current.group {
+        return Err(io::Error::other(
+            "host identity changed; refusing to signal",
+        ));
+    }
+    if let Some(child) = read_positive_pid(&dir.join("child")) {
+        verify_child(dir, child, pid)?;
+    }
+    Ok(())
 }
 
 async fn wait_for_exit(dir: &Path, deadline: Instant) -> Option<i64> {

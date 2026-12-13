@@ -62,6 +62,21 @@ pub(crate) struct Executor {
     pub account_key: String,
 }
 
+/// Planner decision R4: preserve legacy rows, bind keyed resumes to their account.
+/// RUST-7 deviation: TypeScript conversation resume has no stored-key comparison.
+pub(crate) fn check_resume_account(record: &Value, executor: &Executor) -> Result<(), CoreError> {
+    if record["conversation"]["accountKey"]
+        .as_str()
+        .filter(|key| !key.is_empty())
+        .is_some_and(|key| key != executor.account_key)
+    {
+        return Err(refused(
+            "The session account changed; restore the original account configuration before resuming",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn executor(ctx: &Ctx, id: &str, workspace: &Path) -> Result<Executor, CoreError> {
     use sha2::{Digest, Sha256};
     let strategy = load_strategy(&ctx.pacer_home).map_err(internal)?;

@@ -9,7 +9,7 @@ rust-version.workspace = true
 [features]
 # `PACER_TEST_TERMINAL_SHELL` replaces the login shell of a `terminal.create` shell, so the
 # acceptance harness never runs the account's login shell. Never in a release build.
-test-seams = []
+test-seams = ["pacer-session-host/test-seams"]
 
 [dependencies]
 tokio.workspace = true

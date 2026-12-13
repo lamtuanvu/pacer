@@ -423,15 +423,14 @@ fn new_workspace_retains_branch_and_end_preserves_settled_state() {
 #[test]
 fn reconcile_recovers_stopped_host_and_does_not_infer_death_from_missing_pid() {
     let sb = sandbox();
-    let service = sb.serve();
+    let mut service = sb.serve();
     let created = create(&sb, &service, "reconcile");
     let id = created["task_id"].as_str().unwrap();
     let record = task(&sb, id);
     let dir = PathBuf::from(record["run"]["dir"].as_str().unwrap());
     let _guard = HostGuard(dir.clone());
     assert!(sb.wait_until(Duration::from_secs(10), || dir.join("stub.argv").exists()));
-    let pid = fs::read(dir.join("pid")).unwrap();
-    fs::remove_file(dir.join("pid")).unwrap();
+    let _missing = MissingPid::remove(&dir);
     std::thread::sleep(Duration::from_secs(5));
     assert_eq!(task(&sb, id)["state"], "running");
     let ps = sb.home().parent().unwrap().join("stubs/ps");
@@ -440,7 +439,8 @@ fn reconcile_recovers_stopped_host_and_does_not_infer_death_from_missing_pid() {
     std::thread::sleep(Duration::from_secs(5));
     assert_eq!(task(&sb, id)["state"], "running");
     fs::remove_file(ps).unwrap();
-    fs::write(dir.join("pid"), pid).unwrap();
+    assert!(service.kill_hard(Duration::from_secs(5)).is_some());
+    drop(service);
     let current = task(&sb, id);
     TaskStore::open(sb.pacer_home())
         .unwrap()
@@ -454,6 +454,7 @@ fn reconcile_recovers_stopped_host_and_does_not_infer_death_from_missing_pid() {
             },
         )
         .unwrap();
+    let _service = sb.serve();
     assert!(sb.wait_until(Duration::from_secs(15), || dir.join("exit").exists()));
     assert_eq!(task(&sb, id)["state"], "stopped");
 }
@@ -728,4 +729,375 @@ fn resume_refuses_active_rows_and_a_settled_row_with_a_live_host() {
     );
     fs::write(dir.join("go"), "").unwrap();
     assert!(sb.wait_until(Duration::from_secs(10), || dir.join("exit").exists()));
+}
+
+// Restore PID evidence before HostGuard runs, including on assertion failures.
+struct MissingPid {
+    path: PathBuf,
+    bytes: Vec<u8>,
+}
+impl MissingPid {
+    fn remove(dir: &Path) -> Self {
+        let path = dir.join("pid");
+        let bytes = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        Self { path, bytes }
+    }
+}
+impl Drop for MissingPid {
+    fn drop(&mut self) {
+        let _ = fs::write(&self.path, &self.bytes);
+    }
+}
+
+#[test]
+fn missing_pid_end_stops_host() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let created = create(&sb, &service, "missing pid end");
+    let id = created["task_id"].as_str().unwrap();
+    let dir = PathBuf::from(task(&sb, id)["run"]["dir"].as_str().unwrap());
+    let _guard = HostGuard(dir.clone());
+    assert!(sb.wait_until(Duration::from_secs(10), || dir.join("stub.argv").exists()));
+    let _missing = MissingPid::remove(&dir);
+    // Also lose runnerPid: end must recover the host from the process table.
+    let current = task(&sb, id);
+    let current = TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .update(
+            id,
+            current["rev"].as_i64().unwrap(),
+            1_000_000_000.0,
+            |row| {
+                row.as_object_mut().unwrap().remove("runnerPid");
+            },
+        )
+        .unwrap();
+    result(
+        &sb,
+        &service,
+        "session.end",
+        json!({"id":id,"expect_rev":current["rev"]}),
+    );
+    assert!(
+        sb.wait_until(Duration::from_secs(5), || dir.join("exit").exists()),
+        "end orphaned the missing-pid host"
+    );
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn post_spawn_failure_keeps_stop_intent_recoverable_across_restart() {
+    let mut sb = sandbox();
+    sb.set_env("PACER_TEST_SESSION_POST_SPAWN", "1");
+    let mut service = sb.serve();
+    let created = create(&sb, &service, "post spawn failure");
+    let id = created["task_id"].as_str().unwrap();
+    let current = task(&sb, id);
+    let dir = PathBuf::from(current["run"]["dir"].as_str().unwrap());
+    let _guard = HostGuard(dir.clone());
+    assert!(service.kill_hard(Duration::from_secs(5)).is_some());
+    drop(service);
+    let _service = sb.serve();
+    assert!(
+        sb.wait_until(Duration::from_secs(15), || dir.join("exit").exists()),
+        "post-spawn failure orphaned host"
+    );
+    assert_eq!(created["state"], "stopped");
+    assert_eq!(current["conversation"]["stopPending"], true);
+    let host_pid = fs::read_to_string(dir.join("pid")).unwrap();
+    assert!(sb.wait_until(Duration::from_secs(5), || {
+        let output = std::process::Command::new("/bin/ps")
+            .args(["-p", host_pid.trim(), "-o", "command="])
+            .output()
+            .unwrap();
+        !String::from_utf8_lossy(&output.stdout).contains(&format!("_session {}", dir.display()))
+    }));
+}
+
+#[test]
+fn resume_binds_stored_account_but_allows_model_change_and_legacy_rows() {
+    let sb = sandbox();
+    let strategy_path = sb.pacer_home().join("strategy.yaml");
+    let strategy = fs::read_to_string(&strategy_path)
+        .unwrap()
+        .replace("claude-code", "claude-code#claude");
+    let original_home = sb.home().join("original-account");
+    fs::create_dir_all(&original_home).unwrap();
+    let original_account = format!(
+        "claude: {{kind: claude, home: {}}}",
+        original_home.display()
+    );
+    fs::write(
+        &strategy_path,
+        strategy.replace("claude: {kind: claude}", &original_account),
+    )
+    .unwrap();
+    let service = sb.serve();
+    let draft = result(&sb, &service, "session.draft.create", json!({}));
+    let created = result(
+        &sb,
+        &service,
+        "session.create",
+        json!({"request_id":"account-binding","draftId":draft["id"],"request":"account binding","repo":sb.repo(),"executor":"claude-code#claude","workspace":{"mode":"current","path":sb.repo()},"attachments":[]}),
+    );
+    let id = created["task_id"].as_str().unwrap();
+    let original = task(&sb, id);
+    let dir = PathBuf::from(original["run"]["dir"].as_str().unwrap());
+    let _guard = HostGuard(dir.clone());
+    fs::write(dir.join("go"), "").unwrap();
+    assert!(sb.wait_until(Duration::from_secs(10), || task(&sb, id)["state"] == "done"));
+    let ended = task(&sb, id);
+    let path = sb.pacer_home().join("strategy.yaml");
+    let strategy = fs::read_to_string(&path).unwrap();
+    // The account key includes account configuration and agent, not model.
+    let model_strategy = strategy.replace(
+        "claude-code#claude: {}",
+        "claude-code#claude: {model: sonnet}",
+    );
+    fs::write(&path, &model_strategy).unwrap();
+    result(
+        &sb,
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":ended["rev"]}),
+    );
+    let model_run = task(&sb, id);
+    let dir2 = PathBuf::from(model_run["run"]["dir"].as_str().unwrap());
+    let _guard2 = HostGuard(dir2.clone());
+    assert_eq!(
+        model_run["conversation"]["accountKey"],
+        original["conversation"]["accountKey"]
+    );
+    assert!(sb.wait_until(Duration::from_secs(10), || dir2.join("stub.argv").exists()));
+    assert!(
+        fs::read_to_string(dir2.join("stub.argv"))
+            .unwrap()
+            .contains("sonnet")
+    );
+    fs::write(dir2.join("go"), "").unwrap();
+    assert!(sb.wait_until(Duration::from_secs(10), || task(&sb, id)["state"] == "done"));
+    let ended = task(&sb, id);
+    let account_home = sb.home().join("changed-account");
+    fs::create_dir_all(&account_home).unwrap();
+    fs::write(
+        &path,
+        model_strategy.replace(
+            &original_account,
+            &format!("claude: {{kind: claude, home: {}}}", account_home.display()),
+        ),
+    )
+    .unwrap();
+    let reply = sb.http(
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":ended["rev"]}),
+    );
+    // Clean up a mutation's incorrectly launched attempt as well.
+    let after = task(&sb, id);
+    let _foreign_attempt_guard = HostGuard(PathBuf::from(after["run"]["dir"].as_str().unwrap()));
+    assert_eq!(
+        reply.json()["error"]["code"],
+        "not_allowed",
+        "{}",
+        reply.body
+    );
+    assert!(
+        reply.json()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("account changed")
+    );
+    assert_eq!(after["run"], ended["run"]);
+    let legacy = TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .update(id, ended["rev"].as_i64().unwrap(), 1_000_000_000.0, |row| {
+            row["conversation"]
+                .as_object_mut()
+                .unwrap()
+                .remove("accountKey");
+        })
+        .unwrap();
+    result(
+        &sb,
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":legacy["rev"]}),
+    );
+    let resumed = task(&sb, id);
+    let dir3 = PathBuf::from(resumed["run"]["dir"].as_str().unwrap());
+    let _guard3 = HostGuard(dir3.clone());
+    assert!(sb.wait_until(Duration::from_secs(10), || dir3.join("stub.argv").exists()));
+    fs::write(dir3.join("go"), "").unwrap();
+    assert!(sb.wait_until(Duration::from_secs(10), || dir3.join("exit").exists()));
+}
+
+fn upload(service: &Service, draft: &str, bytes: &[u8]) -> (u16, Value) {
+    use std::net::TcpStream;
+    let mut stream = TcpStream::connect(("127.0.0.1", service.port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    stream
+        .set_write_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    write!(stream, "POST /v3/attachments?draft={draft}&batch=acceptance HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: text/plain\r\nX-Pacer-Filename: evidence.txt\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", service.port, service.token, bytes.len()).unwrap();
+    // A refusing streaming server may close after reading the over-limit chunk.
+    let _ = stream.write_all(bytes);
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+    let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let body = if head
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked")
+    {
+        let mut raw = body.as_bytes();
+        let mut decoded = Vec::new();
+        loop {
+            let end = raw.windows(2).position(|w| w == b"\r\n").unwrap();
+            let size =
+                usize::from_str_radix(std::str::from_utf8(&raw[..end]).unwrap(), 16).unwrap();
+            if size == 0 {
+                break;
+            }
+            decoded.extend_from_slice(&raw[end + 2..end + 2 + size]);
+            raw = &raw[end + 2 + size + 2..];
+        }
+        String::from_utf8(decoded).unwrap()
+    } else {
+        body.into()
+    };
+    (status, serde_json::from_str(&body).unwrap())
+}
+
+#[test]
+fn attachment_prepare_claims_upload_and_delivers_reference_to_pty() {
+    let sb = sandbox();
+    let cli = sb.home().parent().unwrap().join("stubs/claude");
+    let script = fs::read_to_string(&cli).unwrap().replace(
+        "while [ ! -f", "IFS= read -r delivered\nprintf '%s' \"$delivered\" > \"$PACER_RUN_DIR/delivered\"\nwhile [ ! -f");
+    fs::write(cli, script).unwrap();
+    let service = sb.serve();
+    let created = create(&sb, &service, "attachment delivery");
+    let id = created["task_id"].as_str().unwrap();
+    let current = task(&sb, id);
+    let dir = PathBuf::from(current["run"]["dir"].as_str().unwrap());
+    let _guard = HostGuard(dir.clone());
+    assert!(
+        sb.wait_until(Duration::from_secs(10), || dir.join("stub.argv").exists()
+            && socket(&dir).exists())
+    );
+    let draft = current["sessionDraftId"].as_str().unwrap();
+    let (status, file) = upload(&service, draft, b"attachment evidence\n");
+    assert_eq!(status, 201, "{file}");
+    let prepared = result(
+        &sb,
+        &service,
+        "session.attachment.prepare",
+        json!({"id":id,"attachmentId":file["id"]}),
+    );
+    assert_eq!(prepared["kind"], "reference");
+    assert_eq!(prepared["requiresUserSubmit"], true);
+    let text = prepared["text"].as_str().unwrap();
+    assert!(text.contains("evidence.txt"));
+    let mut store = TaskStore::open(sb.pacer_home()).unwrap();
+    assert!(pacer_store::attachments::owned(&mut store, file["id"].as_str().unwrap(), id).unwrap());
+    let file = pacer_store::attachments::read(
+        &mut store,
+        draft,
+        file["id"].as_str().unwrap(),
+        1_000_000_000.0,
+    )
+    .unwrap();
+    assert_eq!(fs::read(&file.path).unwrap(), b"attachment evidence\n");
+    assert!(text.contains(&file.path.display().to_string()));
+    let mut viewer = UnixStream::connect(socket(&dir)).unwrap();
+    let hello = json!({"v":1,"versions":[2,2],"client":"cli","label":"attachment acceptance","cols":120,"rows":40}).to_string();
+    for (kind, body) in [(1u8, hello), (10, format!("{text}\r"))] {
+        let mut frame = vec![kind];
+        frame.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        frame.extend_from_slice(body.as_bytes());
+        viewer.write_all(&frame).unwrap();
+    }
+    assert!(sb.wait_until(Duration::from_secs(5), || {
+        fs::read_to_string(dir.join("delivered")).is_ok_and(|body| body == text)
+    }));
+    fs::write(dir.join("go"), "").unwrap();
+    assert!(sb.wait_until(Duration::from_secs(10), || dir.join("exit").exists()));
+}
+
+#[test]
+fn attachment_prepare_refuses_another_drafts_file() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let created = create(&sb, &service, "foreign attachment");
+    let id = created["task_id"].as_str().unwrap();
+    let current = task(&sb, id);
+    let _guard = HostGuard(PathBuf::from(current["run"]["dir"].as_str().unwrap()));
+    let foreign = result(&sb, &service, "session.draft.create", json!({}));
+    let (status, file) = upload(
+        &service,
+        foreign["id"].as_str().unwrap(),
+        b"foreign evidence",
+    );
+    assert_eq!(status, 201, "{file}");
+    let reply = sb.http(
+        &service,
+        "session.attachment.prepare",
+        json!({"id":id,"attachmentId":file["id"]}),
+    );
+    assert_eq!(reply.json()["error"]["code"], "not_found", "{}", reply.body);
+    let mut store = TaskStore::open(sb.pacer_home()).unwrap();
+    assert!(
+        !pacer_store::attachments::owned(&mut store, file["id"].as_str().unwrap(), id).unwrap()
+    );
+}
+
+#[test]
+fn attachment_upload_refuses_oversize_without_leaving_a_ready_file() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let draft = result(&sb, &service, "session.draft.create", json!({}));
+    let draft = draft["id"].as_str().unwrap();
+    let (status, reply) = upload(&service, draft, &vec![b'x'; 25 * 1024 * 1024 + 1]);
+    assert_eq!(status, 413, "{reply}");
+    assert_eq!(reply["error"]["code"], "too_large");
+    let listing = sb.http_raw(&service, "GET", &format!("/v3/attachments?draft={draft}"));
+    assert_eq!(listing.status, 200, "{}", listing.body);
+    assert_eq!(listing.json(), json!([]));
+}
+
+#[test]
+fn missing_pid_live_attempt_refuses_resume() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let created = create(&sb, &service, "missing pid resume");
+    let id = created["task_id"].as_str().unwrap();
+    let current = task(&sb, id);
+    let dir = PathBuf::from(current["run"]["dir"].as_str().unwrap());
+    let _guard = HostGuard(dir.clone());
+    assert!(sb.wait_until(Duration::from_secs(10), || dir.join("stub.argv").exists()));
+    let _missing = MissingPid::remove(&dir);
+    let current = task(&sb, id);
+    let current = TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .update(
+            id,
+            current["rev"].as_i64().unwrap(),
+            1_000_000_000.0,
+            |row| {
+                row["state"] = json!("stopped");
+            },
+        )
+        .unwrap();
+    let reply = sb.http(
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":current["rev"]}),
+    );
+    let after = task(&sb, id);
+    let _overlap_guard = HostGuard(PathBuf::from(after["run"]["dir"].as_str().unwrap()));
+    assert_eq!(reply.json()["error"]["code"], "conflict", "{}", reply.body);
+    assert_eq!(current["run"], after["run"]);
 }

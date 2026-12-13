@@ -14,6 +14,7 @@ pub mod offset;
 pub mod operations;
 pub mod params;
 pub mod plain;
+pub mod process_evidence;
 pub mod recording;
 pub mod recording_writer;
 pub mod reports;
