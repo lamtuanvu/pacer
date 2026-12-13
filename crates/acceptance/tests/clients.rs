@@ -303,7 +303,7 @@ fn k6_a_work_grant_is_refused_never_forwarded() {
         );
     }
     assert_eq!(rpc.finish(), Some(0));
-    // The same over HTTP with the grant as the bearer: refused by the front door, with no core reach.
+    // The same over HTTP with the grant as the bearer: judged first, so 401 not 403 (S5.3 finding 5), with no core reach.
     let service = sb.serve();
     let grant = format!("pwg_{}", "b".repeat(64));
     for op in OPS {
@@ -322,7 +322,7 @@ fn k6_a_work_grant_is_refused_never_forwarded() {
         stream
             .read_to_string(&mut text)
             .unwrap_or_else(|e| panic!("{e}"));
-        assert!(text.starts_with("HTTP/1.1 403"), "{op}: {text}");
+        assert!(text.starts_with("HTTP/1.1 401"), "{op}: {text}");
         assert!(text.contains("not_allowed"), "{op}: {text}");
     }
     assert!(!sb.marker_present());

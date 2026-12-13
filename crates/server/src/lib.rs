@@ -1,5 +1,6 @@
 //! Client protocol transports and native operation dispatch.
 pub use pacer_mcp as mcp;
+pub mod caller_role;
 mod core_process;
 mod core_secrets;
 pub mod native;

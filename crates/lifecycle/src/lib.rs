@@ -7,11 +7,11 @@
 //! adds store-only `record_review_verdict` for accept/reject fields; P6d adds
 //! `record_task_stop` and `task_wait_settled` without registering `task.stop` /
 //! `task.wait`.
+pub mod admit;
 mod brief;
 mod capacity;
 mod dependencies;
 mod dismiss;
-pub mod files_search;
 mod json;
 mod lineage;
 mod record_review;
@@ -19,7 +19,6 @@ mod record_stop;
 mod request_review;
 mod schema;
 mod semantics;
-mod task_diff;
 
 pub use brief::{AdmissionError, ExecutorResolution, ValidationContext};
 pub use capacity::{
@@ -87,9 +86,14 @@ mod strategy;
 pub use strategy::{project_selection, resolve_runner, validate_current, validate_strategy_input};
 
 mod mutation;
+pub mod policy;
 pub use mutation::MutationError;
 mod projects;
 pub use dismiss::{DismissError, dismiss_task, dismiss_tasks};
+pub use pacer_task_files::{
+    CommandGit, DiffFile, DiffOptions, GitRun, GitRunResult, TaskDiff, TaskDiffError, files_search,
+    progress_base, task_diff, task_diff_to_json,
+};
 pub use projects::{read_project_strategies, validate_project_strategies};
 pub use record_review::{RecordReviewError, TASK_KINDS, record_review_verdict};
 pub use record_stop::{RecordStopError, record_task_stop};
@@ -100,73 +104,10 @@ pub use run_spawn::{
     drain_launch_run_spawn_plan, guard_run_spawn_plan, resolve_launch_admission_lease,
     runner_log_path, self_command, supervisor_run_spawn_spec, validate_run_spawn_plan,
 };
-pub use task_diff::{
-    CommandGit, DiffFile, DiffOptions, GitRun, GitRunResult, TaskDiff, TaskDiffError,
-    progress_base, task_diff, task_diff_to_json,
-};
 pub use wait_settled::task_wait_settled;
 
-// Unactivated P6e decisions take snapshots and effect results; these modules
-// perform no filesystem, process or plugin work.
-pub mod attention;
-pub mod clients;
-mod diagnostics;
-pub mod hosts;
-pub mod jobs;
-mod js;
-pub mod notify;
-pub mod runner_check;
+// The P6e decision modules live in `pacer-decisions`; they are re-exported so
+// callers keep their paths.
 pub mod work_reads;
-pub use js::Text as JsText;
-
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-
-#[derive(Clone, Debug, Deserialize, Serialize, thiserror::Error)]
-#[error("{message}")]
-pub struct Error {
-    pub code: String,
-    pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hint: Option<String>,
-}
-impl Error {
-    pub fn new(code: &str, message: impl Into<String>) -> Self {
-        Self {
-            code: code.into(),
-            message: message.into(),
-            hint: None,
-        }
-    }
-    pub fn value(&self) -> Value {
-        json!({"error":self})
-    }
-}
-pub(crate) fn s(v: &Value) -> &str {
-    v.as_str().unwrap_or("")
-}
-pub(crate) fn n(v: &Value) -> f64 {
-    v.as_f64().unwrap_or(0.0)
-}
-pub(crate) fn a(v: &Value) -> &[Value] {
-    v.as_array().map(Vec::as_slice).unwrap_or(&[])
-}
-pub(crate) fn truth(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::String(s) => !s.is_empty(),
-        Value::Number(_) => n(v) != 0.0,
-        _ => true,
-    }
-}
-pub(crate) fn now(c: &Value) -> f64 {
-    c["now"].as_f64().unwrap_or(100.0)
-}
-pub(crate) fn event(events: &mut Vec<Value>, kind: &str, name: &str, detail: Option<&str>) {
-    let mut e = json!({"type":kind,"name":name});
-    if let Some(d) = detail {
-        e["detail"] = d.into();
-    }
-    events.push(e);
-}
+use pacer_decisions::js;
+pub use pacer_decisions::{Error, JsText, attention, clients, hosts, jobs, notify, runner_check};
