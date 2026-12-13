@@ -2435,6 +2435,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-install",
  "pacer-js-json",
+ "pacer-plugin-host",
  "pacer-status",
  "pacer-store",
  "rand 0.9.5",

@@ -575,6 +575,57 @@ impl Sandbox {
         SseReader::open(service.port, &service.token, &path)
     }
 
+    /// Runs prompts with a real terminal on stdin, retaining the sandbox environment.
+    pub fn cli_tty(&self, args: &[&str], answers: &str) -> Output {
+        use std::{fs::File, io::Write, process::Child};
+        struct OwnedChild(Option<Child>);
+        impl Drop for OwnedChild {
+            fn drop(&mut self) {
+                if let Some(child) = &mut self.0 {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+        let pty = nix::pty::openpty(None, None).unwrap_or_else(|e| panic!("pty: {e}"));
+        let mut master = File::from(pty.master);
+        let child = self
+            .command(args)
+            .stdin(Stdio::from(File::from(pty.slave)))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| panic!("tty spawn: {e}"));
+        let mut guard = OwnedChild(Some(child));
+        master
+            .write_all(answers.as_bytes())
+            .unwrap_or_else(|e| panic!("tty input: {e}"));
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let child = guard.0.as_mut().unwrap_or_else(|| unreachable!());
+        while child
+            .try_wait()
+            .unwrap_or_else(|e| panic!("tty wait: {e}"))
+            .is_none()
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "tty command timed out"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = guard
+            .0
+            .take()
+            .unwrap_or_else(|| unreachable!())
+            .wait_with_output()
+            .unwrap_or_else(|e| panic!("tty output: {e}"));
+        Output {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
     /// Runs one CLI invocation to completion.
     pub fn cli(&self, args: &[&str]) -> Output {
         self.cli_in(&self.repo(), args)

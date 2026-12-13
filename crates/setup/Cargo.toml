@@ -10,6 +10,7 @@ rust-version.workspace = true
 test-seams = ["pacer-doctor/test-seams"]
 
 [dependencies]
+pacer-plugin-host = { path = "../plugin-host" }
 pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-config = { path = "../config" }
 pacer-engine = { path = "../engine" }

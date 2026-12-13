@@ -257,7 +257,9 @@ fn setup_and_init_cli_keep_existing_strategy_and_validate_flags() {
     );
     assert_eq!(sb.cli(&["setup", "--bogus"]).code, 2);
     assert_eq!(sb.cli(&["init", "--planner", "grok"]).code, 2);
-    assert_eq!(sb.cli(&["init", "--agents", "codex"]).code, 1);
+    assert_eq!(sb.cli(&["init", "--agents", "codex"]).code, 2);
+    std::fs::write(sb.pacer_home().join("strategy.yaml"), "planner: [invalid").unwrap();
+    assert_eq!(sb.cli(&["setup", "--json"]).code, 1);
     let mut sb = sb;
     sb.set_env("PACER_ROLE", "executor");
     assert_ne!(sb.cli(&["setup", "--json"]).code, 0);
@@ -270,6 +272,8 @@ fn unchanged_clean_health_fingerprint_can_skip_full_window() {
     let mut sb = world(Some(
         "planner: codex\naccounts:\n  codex: {kind: codex}\n  claude: {kind: claude, usage: reactive}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n",
     ));
+    sb.stub_script("pacer", "#!/bin/sh\nexit 0\n");
+    sb.set_env("PACER_BIN", sb.stubs_dir().join("pacer").to_str().unwrap());
     sb.stub_script("codex", "#!/bin/sh\nexit 0\n");
     sb.stub_script("claude", "#!/bin/sh\nexit 0\n");
     for folder in [".codex", ".claude"] {
@@ -312,4 +316,109 @@ fn unchanged_clean_health_fingerprint_can_skip_full_window() {
     let forced = result(sb.http(&service, "setup.health", json!({})).json());
     assert_eq!(forced["trigger"], "update");
     assert_eq!(forced["skipFullWindow"], false);
+}
+
+fn multi_account_world() -> Sandbox {
+    let mut sb = world(Some(
+        "planner: codex\naccounts:\n  secondary: {kind: codex, home: ~/secondary}\n  missing: {kind: codex, orca_account: unavailable}\n  primary: {kind: codex}\n  claude: {kind: claude}\nrouting: []\n",
+    ));
+    sb.stub_script("pacer", "#!/bin/sh\nexit 0\n");
+    sb.set_env("PACER_BIN", sb.stubs_dir().join("pacer").to_str().unwrap());
+    sb.stub_script("codex", "#!/bin/sh\nexit 0\n");
+    sb.stub_script("claude", "#!/bin/sh\nexit 0\n");
+    sb
+}
+
+#[test]
+fn blank_tty_prompts_keep_the_configured_default_account() {
+    let sb = multi_account_world();
+    let before = std::fs::read(sb.pacer_home().join("strategy.yaml")).unwrap();
+    let reply = sb.cli_tty(&["setup", "--no-dashboard"], "\n\nn\nn\nn\nn\n");
+    assert_eq!(reply.code, 0, "{reply:?}");
+    assert!(
+        reply.stdout.contains("Choose planner account for codex"),
+        "{reply:?}"
+    );
+    assert!(reply.stdout.contains("Account [2]"), "{reply:?}");
+    assert!(
+        !reply.stdout.contains("unavailable") && !reply.stdout.contains("missing"),
+        "{reply:?}"
+    );
+    assert_eq!(
+        std::fs::read(sb.pacer_home().join("strategy.yaml")).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn invalid_tty_planner_and_account_choices_are_usage_errors() {
+    for (answers, error) in [
+        ("99\n", "invalid planner choice"),
+        ("\n99\n", "invalid planner account choice"),
+        ("+1\n", "invalid planner choice"),
+        ("\n+1\n", "invalid planner account choice"),
+    ] {
+        let sb = multi_account_world();
+        let before = std::fs::read(sb.pacer_home().join("strategy.yaml")).unwrap();
+        let reply = sb.cli_tty(&["init"], answers);
+        assert_eq!(reply.code, 2, "{reply:?}");
+        assert!(reply.stderr.contains(error), "{reply:?}");
+        assert_eq!(
+            std::fs::read(sb.pacer_home().join("strategy.yaml")).unwrap(),
+            before
+        );
+    }
+}
+
+#[test]
+fn explicit_default_account_reuses_the_default_manifest_record() {
+    let mut sb = world(Some(
+        "planner: codex\naccounts:\n  primary: {kind: codex}\nrouting: []\n",
+    ));
+    sb.stub_script("codex", "#!/bin/sh\nexit 0\n");
+    sb.stub_script("pacer", "#!/bin/sh\nexit 0\n");
+    sb.set_env("PACER_BIN", sb.stubs_dir().join("pacer").to_str().unwrap());
+    let manifest = sb.pacer_home().join("install-manifest.json");
+    std::fs::write(&manifest, json!({"version":1,"planners":{"codex":{"planner":"codex","installedAt":1,"pacerArgv":["pacer"],"account":"primary","files":[]}}}).to_string()).unwrap();
+    let before = std::fs::read(&manifest).unwrap();
+    for consent in [false, true] {
+        let mut args = vec!["init", "--planner", "codex#primary", "--json"];
+        // Explicit agents is consent in a non-TTY, without installing a service.
+        if consent {
+            args.extend(["--agents", "codex"]);
+        }
+        let reply = sb.cli(&args);
+        assert_eq!(reply.code, 0, "{reply:?}");
+        let value: Value = serde_json::from_str(&reply.stdout).unwrap();
+        assert_eq!(value["agents"][0]["status"], "already connected", "{value}");
+        assert_eq!(value["agents"][0]["installed"], true);
+        assert_eq!(value["planner"], "codex");
+        assert_eq!(
+            std::fs::read(&manifest).unwrap(),
+            before,
+            "reinstalled an existing integration"
+        );
+    }
+}
+
+#[test]
+fn setup_json_counts_only_eligible_policy_plugins() {
+    let strategy = "planner: codex\naccounts:\n  primary: {kind: codex}\nrouting: []\nplugins:\n  policy: {mode: closed}\n  disabled: [disabled]\n  installed:\n    eligible: {version: 1.0.0, capabilities: [], policy: true}\n    disabled: {version: 1.0.0, capabilities: [], policy: true}\n    refused: {version: 1.0.0, capabilities: [], policy: true}\n    pacer-usage: {version: 1.0.0, capabilities: [], policy: true}\n";
+    let sb = world(Some(strategy));
+    for id in [
+        "eligible",
+        "disabled",
+        "ungranted",
+        "refused",
+        "pacer-usage",
+    ] {
+        let folder = sb.pacer_home().join("plugins").join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = json!({"id":id,"version":"1.0.0","publisher":"fixture","host":">=1.10.0","entry": if id == "refused" {"../escape"} else {"unused.js"},"contributes":{"policy":{}},"capabilities":[]});
+        std::fs::write(folder.join("pacer-plugin.json"), manifest.to_string()).unwrap();
+    }
+    let reply = sb.cli(&["setup", "--json"]);
+    assert_eq!(reply.code, 0, "{reply:?}");
+    let value: Value = serde_json::from_str(&reply.stdout).unwrap();
+    assert_eq!(value["policy"], json!({"mode":"closed","plugins":1}));
 }

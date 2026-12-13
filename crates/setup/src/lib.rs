@@ -3,6 +3,7 @@
 pub mod diagnostic_summary;
 pub mod doctor_ops;
 pub mod facts;
+pub mod policy;
 pub mod setup_checklist;
 pub mod setup_gate;
 pub mod setup_ops;

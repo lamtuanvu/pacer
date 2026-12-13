@@ -1,10 +1,14 @@
 //! `pacer setup|init`, using the existing native init and planner transactions.
 #![allow(clippy::result_large_err)]
+use pacer_agent_connect::ops::Targets;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
 };
-use pacer_planners::manage::{PLANNERS, Selection};
+use pacer_planners::{
+    manage::{PLANNERS, Selection},
+    target::StrategyTargets,
+};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -80,7 +84,16 @@ impl pacer_config_ops::setup_effects::SetupEffects for Effects {
     }
 }
 
-fn apply(ctx: &Ctx, flags: Flags) -> Result<Value, CoreError> {
+enum SetupError {
+    Usage(&'static str),
+    Operation(CoreError),
+}
+impl From<CoreError> for SetupError {
+    fn from(error: CoreError) -> Self {
+        Self::Operation(error)
+    }
+}
+fn apply(ctx: &Ctx, flags: Flags) -> Result<Value, SetupError> {
     let tty = !flags.json && std::io::stdin().is_terminal();
     let path = ctx.env.get("PATH").map_or("", String::as_str);
     let detected: Vec<&str> = PLANNERS
@@ -101,10 +114,7 @@ fn apply(ctx: &Ctx, flags: Flags) -> Result<Value, CoreError> {
         .as_ref()
         .is_some_and(|ids| ids.iter().any(|id| !detected.contains(&id.as_str())))
     {
-        return Err(CoreError::new(
-            Code::InvalidInput,
-            "requested agent CLI is not on PATH",
-        ));
+        return Err(SetupError::Usage("requested agent CLI is not on PATH"));
     }
     let strategy_path = ctx.pacer_home.join("strategy.yaml");
     let existing = if strategy_path.exists() {
@@ -124,32 +134,42 @@ fn apply(ctx: &Ctx, flags: Flags) -> Result<Value, CoreError> {
             .to_owned()
     });
     if flags.planner.is_none() && tty && detected.len() > 1 {
+        let current_agent = planner
+            .split('#')
+            .next()
+            .unwrap_or("claude-code")
+            .to_owned();
+        let mut detected = detected.clone();
+        if !detected.contains(&current_agent.as_str()) {
+            detected.push(&current_agent);
+        }
         let choices = detected
             .iter()
             .enumerate()
             .map(|(i, id)| format!("{}. {id}", i + 1))
             .collect::<Vec<_>>()
             .join("\n");
-        let default = detected.iter().position(|id| *id == planner).unwrap_or(0);
+        let default = detected
+            .iter()
+            .position(|id| *id == current_agent)
+            .unwrap_or(0);
         let answer = question(&format!(
             "Choose planner:\n{choices}\nPlanner [{}]: ",
             default + 1
         ));
-        if !answer.is_empty() {
-            planner = answer
-                .parse::<usize>()
+        planner = if answer.is_empty() {
+            detected[default].to_string()
+        } else {
+            numeric_choice(&answer)
                 .ok()
                 .and_then(|n| n.checked_sub(1))
                 .and_then(|n| detected.get(n))
-                .ok_or_else(|| CoreError::new(Code::InvalidInput, "invalid planner choice"))?
-                .to_string();
-        }
+                .ok_or_else(|| SetupError::Usage("invalid planner choice"))?
+                .to_string()
+        };
     }
-    if flags.planner.is_none()
-        && tty
-        && let Some(strategy) = &existing
-    {
-        let selection = Selection::parse(&planner)
+    if let Some(strategy) = &existing {
+        let mut selection = Selection::parse(&planner)
             .ok_or_else(|| CoreError::new(Code::InvalidInput, "unknown planner"))?;
         let kind = match selection.agent.as_str() {
             "claude-code" => "claude",
@@ -160,13 +180,26 @@ fn apply(ctx: &Ctx, flags: Flags) -> Result<Value, CoreError> {
             .as_object()
             .into_iter()
             .flatten()
-            .filter(|(_, account)| account["kind"] == kind)
+            .filter(|(name, account)| {
+                account["kind"] == kind
+                    && (account["source"] != "orca"
+                        || StrategyTargets::account(ctx, &selection.agent, name).is_ok())
+            })
             .map(|(name, _)| name.as_str())
             .collect();
-        if choices.len() > 1 {
+        if flags.planner.is_none() && tty && choices.len() > 1 {
             let default = choices
                 .iter()
-                .position(|name| Some(*name) == selection.account.as_deref())
+                .position(|name| {
+                    Some(*name)
+                        == selection.account.as_deref().or_else(|| {
+                            if strategy["planner"]["agent"] == selection.agent {
+                                strategy["planner"]["account"].as_str()
+                            } else {
+                                default_account(strategy, &selection.agent)
+                            }
+                        })
+                })
                 .unwrap_or(0);
             let text = choices
                 .iter()
@@ -182,17 +215,27 @@ fn apply(ctx: &Ctx, flags: Flags) -> Result<Value, CoreError> {
             let index = if answer.is_empty() {
                 default
             } else {
-                answer
-                    .parse::<usize>()
+                numeric_choice(&answer)
                     .ok()
                     .and_then(|n| n.checked_sub(1))
                     .filter(|n| *n < choices.len())
-                    .ok_or_else(|| {
-                        CoreError::new(Code::InvalidInput, "invalid planner account choice")
-                    })?
+                    .ok_or_else(|| SetupError::Usage("invalid planner account choice"))?
             };
-            planner = format!("{}#{}", selection.agent, choices[index]);
+            selection.account = Some(choices[index].to_owned());
+        } else if selection.account.is_none()
+            && flags.planner.is_none()
+            && strategy["planner"]["agent"] == selection.agent
+        {
+            selection.account = strategy["planner"]["account"].as_str().map(str::to_owned);
         }
+        if selection.account.is_none()
+            && flags.planner.is_none()
+            && choices.len() == 1
+            && default_account(strategy, &selection.agent).is_none()
+        {
+            selection.account = Some(choices[0].to_owned());
+        }
+        planner = normalized_planner(strategy, &selection);
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -250,10 +293,11 @@ fn apply(ctx: &Ctx, flags: Flags) -> Result<Value, CoreError> {
         }
         let records =
             pacer_doctor::manifest::read(ctx).map_err(|e| CoreError::new(Code::InvalidInput, e))?;
-        let key = selection
-            .account
-            .as_ref()
-            .map_or_else(|| agent.to_owned(), |a| format!("{agent}#{a}"));
+        let target = match &selection.account {
+            Some(account) => StrategyTargets::account(ctx, agent, account)?,
+            None => StrategyTargets::default().target(ctx, agent, false)?,
+        };
+        let key = target.key;
         let installed = records.iter().any(|(k, _)| k == &key);
         let preview = pacer_agent_connect::ops::run_effect(
             ctx,
@@ -266,30 +310,59 @@ fn apply(ctx: &Ctx, flags: Flags) -> Result<Value, CoreError> {
                 preview["files"]
             );
         }
-        let consent = flags.yes
-            || (!tty && flags.agents.is_some())
-            || (tty && agrees(&format!("Connect {name}? [y/N] "), false));
+        let consent = !installed
+            && (flags.yes
+                || (!tty && flags.agents.is_some())
+                || (tty && agrees(&format!("Connect {name}? [y/N] "), false)));
         let connected = installed || consent;
         if consent && !installed {
             pacer_planners::manage::install_planner(ctx, &registry, &selection, Some(false))?;
         }
         agents.push(json!({"id": agent, "name": name, "installed": connected, "files": preview["files"], "undo": format!("pacer uninstall {agent}"), "status": if installed {"already connected"} else if connected {"connected"} else {"skipped"}}));
     }
-    let policy = json!({"mode": existing.as_ref().and_then(|s| s.pointer("/plugins/policy/mode")).cloned().unwrap_or(json!("open")), "plugins": 0});
+    let policy = pacer_setup::policy::summary(ctx)?;
     Ok(
         json!({"policy": policy, "planner": planner, "strategy": init["strategy"], "service": service, "agents": agents, "applied": true, "migration": []}),
     )
 }
-fn pacer_engine_planner(strategy: &Value) -> String {
-    let agent = strategy["planner"]["agent"]
-        .as_str()
-        .unwrap_or("claude-code");
-    let account = strategy["planner"]["account"].as_str().unwrap_or("");
-    if strategy["accounts"][account]["source"] == "default" {
-        agent.into()
+// TypeScript accepts decimal prompt choices only (not Rust's optional `+`).
+fn numeric_choice(answer: &str) -> Result<usize, std::num::ParseIntError> {
+    if answer.bytes().all(|b| b.is_ascii_digit()) {
+        answer.parse()
     } else {
-        format!("{agent}#{account}")
+        "".parse()
     }
+}
+fn default_account<'a>(strategy: &'a Value, agent: &str) -> Option<&'a str> {
+    if agent != "opencode" {
+        return pacer_config::config_writes::default_account(strategy, agent);
+    }
+    let mut accounts = strategy["accounts"]
+        .as_object()?
+        .values()
+        .filter(|a| a["kind"] == "endpoint" && a["home"].is_null() && a["orcaAccount"].is_null());
+    let account = accounts.next()?["name"].as_str()?;
+    accounts.next().is_none().then_some(account)
+}
+fn normalized_planner(strategy: &Value, selection: &Selection) -> String {
+    match selection.account.as_deref() {
+        Some(account) if Some(account) != default_account(strategy, &selection.agent) => {
+            format!("{}#{account}", selection.agent)
+        }
+        _ => selection.agent.clone(),
+    }
+}
+fn pacer_engine_planner(strategy: &Value) -> String {
+    normalized_planner(
+        strategy,
+        &Selection {
+            agent: strategy["planner"]["agent"]
+                .as_str()
+                .unwrap_or("claude-code")
+                .to_owned(),
+            account: strategy["planner"]["account"].as_str().map(str::to_owned),
+        },
+    )
 }
 
 pub fn run(args: &[String], env: &HashMap<String, String>) -> i32 {
@@ -337,8 +410,12 @@ pub fn run(args: &[String], env: &HashMap<String, String>) -> i32 {
             0
         }
         Err(error) => {
-            eprintln!("pacer init: {}", error.message);
-            1
+            let (code, message) = match &error {
+                SetupError::Usage(message) => (2, *message),
+                SetupError::Operation(error) => (1, error.message.as_str()),
+            };
+            eprintln!("pacer init: {message}");
+            code
         }
     }
 }
