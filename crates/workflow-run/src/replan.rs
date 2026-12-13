@@ -196,6 +196,7 @@ pub fn seed_tx(
     } else {
         let mut started = HashSet::new();
         let mut end_reachable = false;
+        let mut deferred = false;
         for row in frontiers {
             end_reachable |=
                 engine::matched_edges(def, &child.brief, &row.key.step_id, row.result.as_ref())
@@ -212,22 +213,37 @@ pub fn seed_tx(
                     edge.when = Some("false".into());
                 }
             }
-            let targets: Vec<_> = engine::matched_edges(
+            let matched: Vec<_> = engine::matched_edges(
                 &current,
                 &child.brief,
                 &row.key.step_id,
                 row.result.as_ref(),
             )
             .into_iter()
-            .map(|(_, edge)| edge.to.clone())
+            .map(|(index, edge)| (index, edge.to.clone()))
             .collect();
+            let mut targets = HashSet::new();
+            for (index, target) in matched {
+                // TS startedTargets keeps the first matching edge's trigger.
+                if !targets.insert(target) {
+                    current.edges[index].when = Some("false".into());
+                }
+            }
             if targets.is_empty() {
                 continue;
             }
-            engine::advance_tx(tx, &current, &row, row.result.as_ref(), now, fx)?;
-            started.extend(targets);
+            match engine::advance_tx(tx, &current, &row, row.result.as_ref(), now, fx)? {
+                engine::Advanced::Done => started.extend(targets),
+                engine::Advanced::Deferred => {
+                    // No successor was fired. Undo the inert seed stamp so
+                    // recovery can retry when the successor is supported.
+                    tx.execute("UPDATE workflow_steps SET advanced_at=NULL WHERE run_id=? AND step_id=? AND attempt=? AND branch=?", params![row.key.run_id,row.key.step_id,row.key.attempt,row.key.branch]).map_err(internal)?;
+                    deferred = true;
+                }
+                engine::Advanced::Skipped | engine::Advanced::EndDeferred => {}
+            }
         }
-        if started.is_empty() && end_reachable {
+        if started.is_empty() && !deferred && end_reachable {
             engine::set_status(tx, &child.id, "done", None, None, now, fx)?;
         }
     }

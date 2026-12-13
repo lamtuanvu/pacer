@@ -200,7 +200,7 @@ fn auto_approval_cannot_bypass_a_new_blocking_ask() {
         .unwrap();
     let source = json!({"id":"child","version":1,"steps":{"q":{"type":"human","decision":"auto","question":{"text":"ok?","kind":"yes_no"}},"done":{"type":"end"}},"edges":[["q","done"]]});
     generate::submit(&fx.ctx, &id, "plan", &source).unwrap();
-    fx.conn().execute("INSERT INTO workflow_questions(id,run_id,step_id,attempt,asker_kind,status,blocks,text,answer_type,answerer,chain,rev,created_at) VALUES ('block',?,'plan',1,'task','open','step','Wait','text','person','[]',1,1000)",[&id]).unwrap();
+    fx.conn().execute("INSERT INTO workflow_questions(id,run_id,step_id,attempt,asker_kind,status,blocks,text,answer_type,answerer,chain,rev,created_at) VALUES ('block',?,'plan',1,'orchestrator','open','step','Wait','text','person','[]',1,1000)",[&id]).unwrap();
     let refused = generate::answer(
         &fx.ctx,
         &fx.tasks,
@@ -318,4 +318,123 @@ fn malformed_graph_while_approval_pending_consumes_retries() {
             .get("pendingApproval")
             .is_none()
     );
+}
+
+// Start from a supported graph so only the replacement frontier exercises the seam.
+fn replan_frontier(next: serde_json::Value) -> (Fx, String) {
+    use crate::generate;
+    use serde_json::json;
+    let fx = Fx::new();
+    fx.add(&PARENT.replace(
+        "version: 1",
+        "version: 1\npolicy: {replan: {auto: 1, then: ask}}",
+    ));
+    let id = run_id(&fx.start("gen").unwrap());
+    let graph = json!({"id":"child","version":1,"steps":{
+        "a":{"type":"agent","kind":"research","prompt":"a"},
+        "b":{"type":"agent","kind":"research","prompt":"b"},
+        "end":{"type":"end"}},"edges":[["a","b"],["b","end"]]});
+    generate::submit_and_start(&fx.ctx, &fx.tasks, &id, "plan", &graph).unwrap();
+    let child = fx.step(&id, "plan").result.unwrap()["childRunId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    fx.complete(&child, "a", json!({"kept":true}));
+    fx.finish(&fx.step(&child, "b").task_id.unwrap(), "failed");
+    fx.tick();
+    let submitted = generate::submit_and_start(&fx.ctx, &fx.tasks, &id, "plan", &next).unwrap();
+    assert_eq!(submitted["ok"], true, "{submitted}");
+    let child = fx.step(&id, "plan").result.unwrap()["childRunId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (fx, child)
+}
+
+#[test]
+fn replan_duplicate_targets_use_only_the_first_matching_edge() {
+    use serde_json::json;
+    let (fx, child) = replan_frontier(json!({"id":"child","version":1,"steps":{
+        "a":{"type":"agent","kind":"research","prompt":"a"},
+        "b":{"type":"agent","kind":"research","prompt":"b"},
+        "end":{"type":"end"}},"edges":[
+            {"from":"a","to":"b","when":"false"},
+            ["a","b"],["a","b"],["b","end"]]}));
+    assert_eq!(
+        fx.count(
+            "SELECT COUNT(*) FROM workflow_steps WHERE run_id=? AND step_id='b'",
+            &child
+        ),
+        1
+    );
+    assert_eq!(
+        fx.step(&child, "b").trigger,
+        Some(format!("{child}/a#1/@1"))
+    );
+    fx.tick();
+    assert_eq!(
+        fx.count(
+            "SELECT COUNT(*) FROM workflow_steps WHERE run_id=? AND step_id='b'",
+            &child
+        ),
+        1
+    );
+}
+
+#[test]
+fn replan_deferred_frontier_remains_retryable() {
+    use crate::{db, engine, replan, service};
+    use serde_json::json;
+    let fx = Fx::new();
+    let graph = json!({"id":"child","version":1,"entry":"a","steps":{
+        "a":{"type":"agent","kind":"research","prompt":"a"},
+        "o":{"type":"agent","role":"orchestrator","kind":"research","prompt":"plan"},
+        "b":{"type":"agent","kind":"research","prompt":"b"},
+        "end":{"type":"end"}},"edges":[["a","o"],["a","b"],["o","end"],["b","end"]]});
+    // Generated-submission validation disallows orchestrators in both runtimes.
+    // Exercise the defensive seeding boundary directly without widening that rule.
+    fx.add(&graph.to_string());
+    let mut normalized = graph;
+    normalized["edges"] = json!([
+        {"from":"a","to":"o"},{"from":"a","to":"b"},
+        {"from":"o","to":"end"},{"from":"b","to":"end"}]);
+    let def: pacer_workflow::schema::WorkflowDef = serde_json::from_value(normalized).unwrap();
+    let child = db::immediate(&mut fx.conn(), |tx| {
+        let id = service::insert_run(
+            tx,
+            &def,
+            &service::StartInput::default(),
+            None,
+            "unresolved",
+            fx.ctx.now,
+        )?;
+        let run = db::require_run(tx, &id)?;
+        let mut effects = engine::Effects::default();
+        replan::seed_tx(
+            tx,
+            &run,
+            &def,
+            json!({"replanFromChildId":"old","replanFinished":["a"]})
+                .as_object()
+                .unwrap(),
+            fx.ctx.now,
+            &mut effects,
+        )?;
+        Ok(id)
+    })
+    .unwrap();
+    // W5 owns starting the orchestrator. Until then the completed row must be
+    // discoverable by recovery rather than silently consuming both successors.
+    for _ in 0..2 {
+        assert!(!fx.run(&child).is_terminal());
+        assert!(fx.step(&child, "a").advanced_at.is_none());
+        assert_eq!(
+            fx.count(
+                "SELECT COUNT(*) FROM workflow_steps WHERE run_id=? AND step_id IN ('o','b')",
+                &child
+            ),
+            0
+        );
+        fx.tick();
+    }
 }

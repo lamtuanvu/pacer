@@ -399,3 +399,80 @@ fn native_source_string_limits_count_utf16_and_report_schema_errors() {
     }
     assert_eq!(row(&get(&sb, &s, &id), "plan")["result"]["submitFails"], 1);
 }
+
+#[test]
+fn native_generate_decide_must_without_pending_refuses_and_keeps_audit() {
+    generate_refusal("must", false);
+}
+
+#[test]
+fn native_generate_decide_ineligible_auto_with_pending_keeps_audit() {
+    generate_refusal("auto", true);
+}
+
+fn generate_refusal(approval: &str, pending: bool) {
+    let sb = setup();
+    let s = sb.serve();
+    let (id, token) = start(&sb, &s, Some(approval), None, limits());
+    if pending {
+        submit(&sb, &s, &token, &id, human());
+    }
+    let reply = sb.http_with_token(
+        &s,
+        &token,
+        "run.decide",
+        json!({"id":id,"step":"plan","choice":"approve","reason":"reviewed"}),
+    );
+    assert_eq!(reply.status, 403, "{}", reply.body);
+    assert_eq!(reply.json()["error"]["code"], "not_allowed");
+    let got = get(&sb, &s, &id);
+    let decisions = got["decisions"].as_array().unwrap();
+    let refused: Vec<_> = decisions
+        .iter()
+        .filter(|d| d["kind"] == "refused")
+        .collect();
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0]["actor"], "orchestrator");
+    assert_eq!(refused[0]["attempt"], 1);
+    assert_eq!(refused[0]["choice"], "approve");
+    assert_eq!(refused[0]["reason"], "reviewed");
+    assert!(row(&got, "plan")["result"]["childRunId"].is_null());
+}
+
+#[test]
+fn native_generate_decide_uses_common_blocking_question_filters() {
+    let sb = setup();
+    let s = sb.serve();
+    let (id, token) = start(&sb, &s, Some("auto"), None, limits());
+    submit(&sb, &s, &token, &id, human());
+    conn(&sb)
+        .execute("UPDATE workflow_runs SET auto=1 WHERE id=?", [&id])
+        .unwrap();
+    let p = json!({"id":id,"step":"plan","choice":"approve","reason":"reviewed"});
+    conn(&sb).execute("INSERT INTO workflow_questions(id,run_id,step_id,attempt,branch,asker_kind,status,blocks,text,answer_type,answerer,chain,rev,created_at) VALUES ('held',?,'plan',1,'','orchestrator','open','branch','Wait','text','person','[]',1,1000)", [&id]).unwrap();
+    let held = sb.http_with_token(&s, &token, "run.decide", p.clone());
+    assert_eq!(held.status, 409, "{}", held.body);
+    assert_eq!(
+        held.json()["error"]["message"],
+        "conflict: step plan has an open blocking question"
+    );
+    assert_eq!(conn(&sb).query_row("SELECT COUNT(*) FROM workflow_decisions WHERE run_id=? AND kind IN ('decide','refused')", [&id], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    conn(&sb)
+        .execute(
+            "UPDATE workflow_questions SET status='answered' WHERE id='held'",
+            [],
+        )
+        .unwrap();
+    // None of these hold the common step-instance check or represent an
+    // escalated human_step approval, even though their text mentions the planner.
+    for (qid, kind, blocks, branch, chain) in [
+        ("task", "task", "step", "", "[\"orchestrator\"]"),
+        ("other-branch", "orchestrator", "step", "other", "[]"),
+        ("run", "orchestrator", "run", "", "[]"),
+    ] {
+        conn(&sb).execute("INSERT INTO workflow_questions(id,run_id,step_id,attempt,branch,asker_kind,status,blocks,text,answer_type,answerer,chain,rev,created_at) VALUES (?,?,'plan',1,?,?,'open',?,'Wait','text','person',?,1,1000)", params![qid,id,branch,kind,blocks,chain]).unwrap();
+    }
+    let reply = sb.http_with_token(&s, &token, "run.decide", p);
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(row(&get(&sb, &s, &id), "plan")["result"]["childRunId"].is_string());
+}

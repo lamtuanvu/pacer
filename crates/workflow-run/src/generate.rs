@@ -477,7 +477,7 @@ pub fn answer(
             return Err(engine::conflict("step is not waiting for approval"));
         }
         if orchestrator {
-            let blocked: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM workflow_questions WHERE run_id = ? AND step_id = ? AND attempt = ? AND asker_kind != 'human_step' AND status = 'open' AND blocks IN ('step', 'run'))", params![run_id,step,row.key.attempt], |r|r.get(0)).map_err(internal)?;
+            let blocked: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM workflow_questions WHERE run_id = ? AND step_id = ? AND attempt = ? AND COALESCE(branch,'') = ? AND asker_kind = 'orchestrator' AND status = 'open' AND blocks IN ('step', 'branch'))", params![run_id,step,row.key.attempt,row.key.branch], |r|r.get(0)).map_err(internal)?;
             if blocked {
                 return Err(engine::conflict("step has an open blocking question"));
             }
@@ -487,8 +487,14 @@ pub fn answer(
             .and_then(Value::as_i64)
             .ok_or_else(|| engine::conflict("missing graph version"))?;
         let root = db::require_run(tx, &db::root_run_id(tx, run_id)?)?;
-        let escalated: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM workflow_questions WHERE run_id = ? AND step_id = ? AND attempt = ? AND status = 'open' AND answerer = 'person' AND chain LIKE '%orchestrator%')", params![run_id,step,row.key.attempt], |r| r.get(0)).map_err(internal)?;
-        if orchestrator && (!may_approve(&root, step, &def, &prior) || escalated) {
+        let escalated: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM workflow_questions q, json_each(q.chain) c WHERE q.run_id = ? AND q.step_id = ? AND q.attempt = ? AND q.asker_kind = 'human_step' AND q.status = 'open' AND q.answerer = 'person' AND c.value = 'orchestrator')", params![run_id,step,row.key.attempt], |r| r.get(0)).map_err(internal)?;
+        if orchestrator && escalated {
+            return Err(CoreError::new(
+                Code::NotAllowed,
+                "Only the person can answer this question",
+            ));
+        }
+        if orchestrator && !may_approve(&root, step, &def, &prior) {
             return Err(CoreError::new(
                 Code::NotAllowed,
                 "Orchestrator cannot answer this step (must, strict, or auto off)",

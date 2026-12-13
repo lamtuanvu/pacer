@@ -59,11 +59,6 @@ pub fn step(
 ) -> Result<Value, CoreError> {
     let mut db = db::open(ctx)?;
     let run = db::require_run(&db, id)?;
-    if engine::load_def(&db, &run)?
-        .is_some_and(|d| matches!(d.steps.get(step), Some(StepDef::Generate(_))))
-    {
-        return crate::generate::answer(ctx, tasks, id, step, choice, Some(reason), run.rev, true);
-    }
     // Refusal decisions must survive the returned error, so commit their log
     // separately from the operation result rather than rolling back that result.
     let outcome = db::immediate(&mut db, |tx| {
@@ -78,11 +73,6 @@ pub fn step(
             }
         }
         let def = engine::load_def(tx, &run)?;
-        let Some(StepDef::Human(human)) = def.as_ref().and_then(|d| d.steps.get(step)) else {
-            return Err(engine::conflict(format!(
-                "conflict: step {step} is not a human step"
-            )));
-        };
         let root = db::require_run(tx, &db::root_run_id(tx, id)?)?;
         let key = row.as_ref().map(|r| r.key.clone()).unwrap_or(StepKey {
             run_id: id.into(),
@@ -90,6 +80,25 @@ pub fn step(
             attempt: 0,
             branch: String::new(),
         });
+        if let Some(StepDef::Generate(generate)) = def.as_ref().and_then(|d| d.steps.get(step)) {
+            let prior = row
+                .as_ref()
+                .map(crate::generate::result)
+                .unwrap_or_default();
+            if !crate::generate::may_approve(&root, step, generate, &prior) {
+                db::record_decision(tx, &key, "orchestrator", "refused", choice, reason, ctx.now)?;
+                return Ok(Err(CoreError::new(
+                    Code::NotAllowed,
+                    "Orchestrator cannot answer this step (must, strict, or auto off)",
+                )));
+            }
+            return Ok(Ok(None));
+        }
+        let Some(StepDef::Human(human)) = def.as_ref().and_then(|d| d.steps.get(step)) else {
+            return Err(engine::conflict(format!(
+                "conflict: step {step} is not a human step"
+            )));
+        };
         let refused = if !engine::can_auto_decide(&root, step, human) {
             Some("Orchestrator cannot answer this step (must, strict, or auto off)")
         } else if let Some(row) = &row {
@@ -105,8 +114,22 @@ pub fn step(
         let mut fx = engine::Effects::default();
         engine::answer_tx(tx, id, step, choice, None, run.rev, ctx.now, &mut fx)?;
         db::record_decision(tx, &key, "orchestrator", "decide", choice, reason, ctx.now)?;
-        Ok(Ok(fx))
+        Ok(Ok(Some(fx)))
     })?;
-    engine::apply(ctx, &mut db, tasks, outcome?);
+    match outcome? {
+        Some(fx) => engine::apply(ctx, &mut db, tasks, fx),
+        None => {
+            return crate::generate::answer(
+                ctx,
+                tasks,
+                id,
+                step,
+                choice,
+                Some(reason),
+                run.rev,
+                true,
+            );
+        }
+    }
     Ok(db::require_run(&db, id)?.to_value())
 }
