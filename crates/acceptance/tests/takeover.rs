@@ -420,3 +420,196 @@ fn service_crash_between_hand_back_partial_and_resume_queues_exactly_once() {
         );
     }
 }
+
+/// An owned CLI viewer whose stdout can be observed before the attempt settles.
+struct JournalViewer {
+    child: std::process::Child,
+    output: PathBuf,
+}
+impl JournalViewer {
+    fn start(sb: &Sandbox, id: &str) -> Self {
+        use std::process::{Command, Stdio};
+        // Sandbox::new already built and guarded this private test-seams binary.
+        let binary = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("pacer-test-seams");
+        let output = sb.scratch("viewer").join("stdout");
+        let child = Command::new(binary)
+            .args(["attach", id])
+            .env_clear()
+            .env("HOME", sb.home())
+            .env("PACER_HOME", sb.pacer_home())
+            .env("PACER_LOGIN_ENV", "off")
+            .env("PACER_CORE", "off")
+            .env("PACER_NO_SELF_REPAIR", "1")
+            .env("PACER_NO_UPDATE_CHECK", "1")
+            .env("PACER_DISCOVERY", "off")
+            .env("PACER_RUNTIME_DIR", sb.scratch("viewer-runtime"))
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", sb.stubs_dir().display()),
+            )
+            .current_dir(sb.repo())
+            .stdin(Stdio::null())
+            .stdout(fs::File::create(&output).unwrap())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        Self { child, output }
+    }
+    fn text(&self) -> String {
+        fs::read_to_string(&self.output).unwrap_or_default()
+    }
+}
+impl Drop for JournalViewer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn structured_attach_streams_read_only_then_exits_when_the_attempt_settles() {
+    let sb = setup();
+    let s = sb.serve();
+    let id = delegate(&sb, &s);
+    let before = task(&sb, &id);
+    let dir = PathBuf::from(before["run"]["dir"].as_str().unwrap());
+    let info = result(&sb, &s, "task.session", json!({"id":id}));
+    assert_eq!(info["host"], "builtin");
+    assert_eq!(info["view"], "journal");
+    assert_eq!(info["live"], true);
+    assert_eq!(info["driving"], false);
+    assert_eq!(
+        info["capabilities"],
+        json!({"snapshot":false,"control":false,"record":true,"resize":false})
+    );
+    assert_eq!(info["controller"], Value::Null);
+    assert_eq!(info["active"], Value::Null);
+    assert_eq!(info["viewers"], 0);
+    assert!(!info["targets"].as_array().unwrap().contains(&json!("app")));
+    assert!(info["targets"].as_array().unwrap().contains(&json!("here")));
+    assert_eq!(
+        result(&sb, &s, "task.attach", json!({"id":id,"target":"app"})),
+        json!({"opened":false,"command":format!("pacer attach {id}")})
+    );
+    let refused = sb.cli(&["attach", &id, "--control"]);
+    assert_eq!(refused.code, 2, "{refused:?}");
+    assert!(refused.stderr.contains("This attempt has no PTY recording"));
+    assert_eq!(task(&sb, &id)["run"], before["run"]);
+    let replay = sb.cli(&["attach", &id, "--replay"]);
+    assert_eq!(replay.code, 0, "{replay:?}");
+    assert!(replay.stdout.contains("session_id"));
+    let mut viewer = JournalViewer::start(&sb, &id);
+    assert!(sb.wait_until(WAIT, || viewer.text().contains("session_id")));
+    assert!(viewer.child.try_wait().unwrap().is_none());
+    assert_eq!(task(&sb, &id)["state"], "running");
+    // Only the operation interrupts the driver; the viewer never takes a control lease.
+    result(&sb, &s, "task.stop", json!({"id":id}));
+    assert!(sb.wait_until(WAIT, || dir.join("exit").exists()));
+    assert!(sb.wait_until(WAIT, || viewer.child.try_wait().unwrap().is_some()));
+    assert!(viewer.child.wait().unwrap().success());
+    let text = viewer.text();
+    let journal = fs::read_to_string(dir.join("protocol.jsonl")).unwrap();
+    let expected: Vec<Value> = journal
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let observed: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        observed, expected,
+        "final journal tail must be rendered once"
+    );
+    let info = result(&sb, &s, "task.session", json!({"id":id}));
+    assert_eq!(info["view"], "journal");
+    assert_eq!(info["live"], false);
+    let offline = sb.cli(&["attach", &id]);
+    assert_eq!(offline.code, 0, "{offline:?}");
+    assert_eq!(offline.stdout, text);
+}
+
+#[test]
+fn takeover_replaces_journal_with_pty_and_historical_attach_stays_on_the_journal() {
+    let sb = setup();
+    let s = sb.serve();
+    let id = delegate(&sb, &s);
+    let attempt = task(&sb, &id)["run"]["attempt"]
+        .as_u64()
+        .unwrap()
+        .to_string();
+    let _hosts = Hosts(sb.pacer_home().join("runs"));
+    let mut viewer = JournalViewer::start(&sb, &id);
+    assert!(sb.wait_until(WAIT, || viewer.text().contains("session_id")));
+    result(&sb, &s, "task.takeover", json!({"id":id}));
+    assert!(sb.wait_until(WAIT, || viewer.child.try_wait().unwrap().is_some()));
+    assert!(viewer.child.wait().unwrap().success());
+    let info = result(&sb, &s, "task.session", json!({"id":id}));
+    assert_eq!(info["host"], "builtin");
+    assert_eq!(info["live"], true);
+    assert_eq!(info["driving"], true);
+    assert!(info.get("view").is_none());
+    assert_eq!(info["capabilities"]["control"], true);
+    // Like TS, the current attempt number aliases run.dir (the takeover PTY).
+    let current = sb.cli(&[
+        "attach",
+        &id,
+        "--attempt",
+        &attempt,
+        "--control",
+        "--replay",
+    ]);
+    assert_eq!(current.code, 0, "{current:?}");
+    assert!(!current.stdout.contains("session_id"));
+    result(&sb, &s, "task.hand_back", json!({"id":id}));
+    assert!(sb.wait_until(WAIT, || {
+        task(&sb, &id)["run"]["attempt"]
+            .as_u64()
+            .is_some_and(|n| n > attempt.parse::<u64>().unwrap())
+    }));
+    let old = sb.cli(&["attach", &id, "--attempt", &attempt]);
+    assert_eq!(old.code, 0, "{old:?}");
+    assert!(old.stdout.contains("session_id"));
+    let refused = sb.cli(&["attach", &id, "--attempt", &attempt, "--control"]);
+    assert_eq!(refused.code, 2);
+}
+
+#[test]
+fn structured_attach_follows_new_events_through_natural_completion() {
+    let sb = setup();
+    fs::write(
+        sb.scratch("scenario").join("claude.json"),
+        Scenario {
+            turns: vec![vec![
+                Act::text("journal-before"),
+                Act::Sleep(2500),
+                Act::text("journal-after"),
+                Act::ok("journal-finished"),
+            ]],
+            ..Default::default()
+        }
+        .to_json()
+        .to_string(),
+    )
+    .unwrap();
+    let s = sb.serve();
+    let id = delegate(&sb, &s);
+    let mut viewer = JournalViewer::start(&sb, &id);
+    assert!(sb.wait_until(WAIT, || viewer.text().contains("journal-before")));
+    assert!(!viewer.text().contains("journal-after"));
+    assert!(viewer.child.try_wait().unwrap().is_none());
+    assert!(sb.wait_until(WAIT, || viewer.child.try_wait().unwrap().is_some()));
+    assert!(viewer.child.wait().unwrap().success());
+    assert!(viewer.text().contains("journal-after"));
+    assert!(viewer.text().contains("journal-finished"));
+    assert_eq!(
+        result(&sb, &s, "task.session", json!({"id":id}))["live"],
+        false
+    );
+}

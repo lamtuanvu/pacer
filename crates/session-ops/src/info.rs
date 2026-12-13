@@ -188,6 +188,19 @@ pub async fn session_info(ctx: &Ctx, id: &str, include_targets: bool) -> Result<
     let Some(dir) = session_directory(ctx, id)? else {
         return Ok(info);
     };
+    if pacer_session_host::attach::journal::available(&dir) {
+        info["host"] = json!("builtin");
+        info["view"] = json!("journal");
+        info["capabilities"] =
+            json!({"snapshot": false, "control": false, "record": true, "resize": false});
+        info["live"] = json!(
+            pacer_session_host::attach::journal::live(ctx, id, &dir)
+                .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
+        );
+        // The journal is a CLI view, not a PTY WebSocket. Do not offer the PTY app viewer.
+        info["targets"] = json!(viewer_targets(ctx, include_targets));
+        return Ok(info);
+    }
     if !dir.join("session.log").exists() && !dir.join("session.ckpt").exists() {
         return Ok(info);
     }
@@ -247,16 +260,89 @@ pub async fn session_info(ctx: &Ctx, id: &str, include_targets: bool) -> Result<
     if !include_targets {
         return Ok(info);
     }
-    let mut targets = vec!["here"];
+    let mut targets = viewer_targets(ctx, true);
     if info["live"].as_bool() == Some(true) {
         targets.insert(0, "app");
     }
-    if terminal_setting(ctx).is_some() {
-        targets.push("terminal");
-    }
-    if ctx.env.contains_key("TMUX") && on_path(ctx, "tmux") {
-        targets.push("tmux");
-    }
     info["targets"] = json!(targets);
     Ok(info)
+}
+
+fn viewer_targets(ctx: &Ctx, include_targets: bool) -> Vec<&'static str> {
+    let mut targets = vec!["here"];
+    if include_targets {
+        if terminal_setting(ctx).is_some() {
+            targets.push("terminal");
+        }
+        if ctx.env.contains_key("TMUX") && on_path(ctx, "tmux") {
+            targets.push("tmux");
+        }
+    }
+    targets
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[tokio::test]
+    async fn journal_metadata_handles_remote_recovery_and_pty_precedence() {
+        let home = tempfile::tempdir().unwrap();
+        let ctx = Ctx::with(
+            home.path().into(),
+            home.path().join("pacer"),
+            [("SSH_CONNECTION".into(), "fixture".into())].into(),
+            1.0,
+        );
+        let id = "t-20261214-000000-abcd";
+        let dir = ctx.pacer_home.join("runs").join(id).join("1");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Advertise the journal while the wrapper has not created its first line yet.
+        std::fs::write(dir.join("launch.json"), r#"{"driver":"claude"}"#).unwrap();
+        let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+        store
+            .insert(
+                &json!({"id":id,"state":"running","createdAt":1,
+            "brief":{"repo":"fixture"},"attempts":[],"executorProvider":"pacer-exec-direct",
+            "run":{"attempt":1,"dir":dir},"rev":1}),
+                1.0,
+            )
+            .unwrap();
+        let info = session_info(&ctx, id, false).await.unwrap();
+        assert_eq!(info["view"], "journal");
+        assert_eq!(info["live"], true);
+        assert_eq!(info["targets"], json!(["here"]));
+        assert_eq!(info["capabilities"]["control"], false);
+        store
+            .update_current(id, 2.0, |t| {
+                t["run"]["host"] = json!("remote.invalid");
+                Ok(())
+            })
+            .unwrap();
+        let info = session_info(&ctx, id, true).await.unwrap();
+        assert_eq!(info["host"], "none");
+        assert_eq!(info["live"], false);
+        assert_eq!(info["machine"], "remote.invalid");
+        // A recovery may remove run but leave the settled attempt available for replay.
+        store
+            .update_current(id, 3.0, |t| {
+                t["state"] = json!("partial");
+                t.as_object_mut().unwrap().remove("run");
+                Ok(())
+            })
+            .unwrap();
+        let info = session_info(&ctx, id, true).await.unwrap();
+        assert_eq!(info["view"], "journal");
+        assert_eq!(info["live"], false);
+        assert_eq!(info["driving"], false);
+        assert_eq!(info["attempt"], Value::Null);
+        assert_eq!(info["targets"], json!(["here"]));
+        std::fs::write(dir.join("session.ckpt"), r#"{"cols":80,"rows":24}"#).unwrap();
+        let info = session_info(&ctx, id, true).await.unwrap();
+        assert!(info.get("view").is_none());
+        assert_eq!(info["host"], "builtin");
+        assert_eq!(info["cols"], 80);
+        assert_eq!(info["capabilities"]["control"], true);
+    }
 }

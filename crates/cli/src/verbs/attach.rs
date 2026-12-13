@@ -19,6 +19,7 @@ use pacer_foundation::{
     api::{Code, CoreError},
     ctx::unix_now,
 };
+use pacer_session_host::attach::journal;
 use pacer_session_host::attach::{AttachOptions, HandBack, attach_session};
 use serde_json::json;
 use std::sync::Arc;
@@ -79,8 +80,20 @@ pub fn attach(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         inv.env.vars.clone(),
         unix_now(),
     );
-    let dir = pacer_sessions::dirs::attach_directory(&ctx, &id, attempt)
-        .map_err(|error| failed(error.into()))?;
+    let journal_dir =
+        journal::directory(&ctx, &id, attempt).map_err(|error| failed(error.into()))?;
+    let dir = match journal_dir {
+        Some(dir) => dir,
+        None => pacer_sessions::dirs::attach_directory(&ctx, &id, attempt)
+            .map_err(|error| failed(error.into()))?,
+    };
+    let journal_view = journal::available(&dir);
+    if journal_view && inv.args.has("control") {
+        // Preserve TS's refusal to control an attempt that has no PTY recording.
+        return Err(failed(
+            CoreError::new(Code::InvalidInput, journal::NO_PTY).into(),
+        ));
+    }
     let env = inv.env.clone();
     let task = id.clone();
     let hand_back = HandBack(Arc::new(move |_by: &str| {
@@ -92,13 +105,28 @@ pub fn attach(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     let options = AttachOptions {
         replay: inv.args.has("replay"),
         attempt,
-        read_only: inv.args.has("read-only"),
+        read_only: inv.args.has("read-only")
+            || crate::caller_policy::executor_session(
+                inv.env,
+                &std::env::current_dir().unwrap_or_default(),
+            ),
         hand_back: Some(hand_back),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| failed(CliError::new(Code::Internal, error.to_string())))?;
+    if journal_view {
+        return runtime
+            .block_on(journal::attach(
+                &ctx,
+                &id,
+                &dir,
+                options.replay,
+                &mut std::io::stdout(),
+            ))
+            .map_err(|error| failed(CoreError::new(Code::Unavailable, error.to_string()).into()));
+    }
     runtime
         .block_on(attach_session(&dir, options, &format!("pacer {id}")))
         .map_err(|error| failed(CoreError::new(Code::Unavailable, error.to_string()).into()))

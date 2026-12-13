@@ -3,6 +3,8 @@
 //! It speaks session protocol 1.2 only (S5 drop-list item 1): every viewer that is not read-only
 //! types into the shared PTY, and there is no controller to take, force or release. A host that
 //! does not negotiate 1.2 is shown read-only. Recordings of any version still replay.
+pub mod journal;
+
 use crate::hub::frame_type;
 use pacer_sessions::{
     attach::{Action, AttachKeys},
