@@ -1,4 +1,6 @@
-//! Native `task.attach` target launcher (`src/session/service.ts` `openSession`).
+//! Native `task.attach` target launcher (`src/session/service.ts` `openSession`): the terminal
+//! app (a preset or a `{cmd}` template split without a shell) or a tmux split. A headless host
+//! (no desktop, or an SSH session) lists neither and gets the copyable `pacer attach <id>`.
 #![allow(clippy::result_large_err)]
 
 use crate::info::session_info;
@@ -8,12 +10,7 @@ use pacer_foundation::{
     api::{Code, CoreError},
 };
 use pacer_sessions::targets::{attach_command, terminal_recipe, valid_task_id};
-use pacer_store::TaskStore;
 use serde_json::{Value, json};
-
-fn internal(error: impl std::fmt::Display) -> CoreError {
-    CoreError::new(Code::Internal, error.to_string())
-}
 
 async fn launch_viewer(argv: &[String], deps: &TerminalDeps) -> bool {
     if argv.is_empty() {
@@ -42,72 +39,12 @@ pub async fn open_session(
         "opened": false,
         "command": attach_command(id).map_err(|_| CoreError::new(Code::InvalidInput, "invalid session task id"))?,
     });
-    let info = session_info(ctx, id, None, true).await?;
+    let info = session_info(ctx, id, true).await?;
     let targets = info["targets"].as_array().cloned().unwrap_or_default();
     let has_target = targets.iter().any(|entry| entry.as_str() == Some(target));
-    if !has_target || target == "app" || target == "here" {
+    // `orca` stays in the schema for old clients but is never listed or opened (Orca dropped).
+    if !has_target || matches!(target, "app" | "here" | "orca") {
         return Ok(fallback);
-    }
-    let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
-    let task = store
-        .read(id)
-        .map_err(internal)?
-        .ok_or_else(|| CoreError::new(Code::UnknownTask, format!("unknown task {id}")))?;
-
-    if target == "orca" {
-        let workers = load_orca_workers(ctx);
-        let worker = workers
-            .into_iter()
-            .find(|entry| entry.get("taskId").and_then(Value::as_str) == Some(id));
-        let response = if info["host"].as_str() == Some("orca")
-            && worker.as_ref().and_then(|w| w.get("terminal")).is_some()
-        {
-            deps.run(
-                vec![
-                    "orca".into(),
-                    "terminal".into(),
-                    "switch".into(),
-                    "--terminal".into(),
-                    worker
-                        .as_ref()
-                        .and_then(|w| w.get("terminal"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .into(),
-                ],
-                15_000,
-            )
-            .await
-        } else {
-            let worktree = task
-                .pointer("/result/worktree")
-                .or_else(|| task.get("worktree"))
-                .and_then(Value::as_str)
-                .or_else(|| task.pointer("/brief/repo").and_then(Value::as_str))
-                .unwrap_or("");
-            let attach = attach_command(id)
-                .map_err(|_| CoreError::new(Code::InvalidInput, "invalid session task id"))?;
-            deps.run(
-                vec![
-                    "orca".into(),
-                    "terminal".into(),
-                    "create".into(),
-                    "--worktree".into(),
-                    format!("path:{worktree}"),
-                    "--title".into(),
-                    format!("pacer {id}"),
-                    "--command".into(),
-                    attach,
-                ],
-                15_000,
-            )
-            .await
-        };
-        return Ok(if response.code == 0 {
-            json!({"opened": true})
-        } else {
-            fallback
-        });
     }
 
     let attach = attach_command(id)
@@ -126,8 +63,10 @@ pub async fn open_session(
         let Some(setting) = setting else {
             return Ok(fallback);
         };
-        let argv = terminal_recipe(&setting, id, deps.platform)
-            .map_err(|error| CoreError::new(Code::InvalidInput, error.to_string()))?;
+        // As in TypeScript, a setting that does not make a recipe falls back to the command.
+        let Ok(argv) = terminal_recipe(&setting, id, deps.platform) else {
+            return Ok(fallback);
+        };
         return Ok(if launch_viewer(&argv, deps).await {
             json!({"opened": true})
         } else {
@@ -137,21 +76,6 @@ pub async fn open_session(
 
     let _ = opener;
     Ok(fallback)
-}
-
-fn load_orca_workers(ctx: &Ctx) -> Vec<Value> {
-    let path = ctx.pacer_home.join("orca.json");
-    let Ok(bytes) = std::fs::read(&path) else {
-        return Vec::new();
-    };
-    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
-        return Vec::new();
-    };
-    value
-        .get("workers")
-        .and_then(Value::as_object)
-        .map(|workers| workers.values().cloned().collect())
-        .unwrap_or_default()
 }
 
 pub(crate) async fn open_session_native(

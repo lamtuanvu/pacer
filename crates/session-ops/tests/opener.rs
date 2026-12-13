@@ -40,13 +40,7 @@ fn headless_deps() -> TerminalDeps {
                 >
         },
     );
-    TerminalDeps::for_test(
-        "linux",
-        BTreeMap::new(),
-        Arc::new(|_| None),
-        noop_run,
-        Arc::new(|| Box::pin(async { false })),
-    )
+    TerminalDeps::for_test("linux", BTreeMap::new(), Arc::new(|_| None), noop_run)
 }
 
 #[tokio::test]
@@ -108,7 +102,7 @@ async fn headless_auto_reports_none() {
 }
 
 #[tokio::test]
-async fn builtin_requests_action_terminal() {
+async fn builtin_refuses_a_launcher_that_never_persists_child_identity() {
     let dir = tempfile::tempdir().unwrap();
     let request = TerminalRequest {
         argv: vec!["echo".into(), "hello".into()],
@@ -118,14 +112,19 @@ async fn builtin_requests_action_terminal() {
         worktree: Some(PathBuf::from("/tmp")),
         request_id: Some("req-1".into()),
     };
-    let opened = NativeTerminalOpener
+    // current_exe is this libtest binary, not the `_session` front door.
+    // Previously this falsely reported success after libtest exited. Successful
+    // built-in launches are exercised through the real binary in acceptance.
+    let error = NativeTerminalOpener
         .open(&ctx(&dir), request)
         .await
-        .unwrap();
-    assert!(opened.opened);
-    assert_eq!(opened.target, "builtin");
-    assert_eq!(opened.command, "echo hello");
-    assert!(opened.terminal_id.is_some());
+        .unwrap_err();
+    assert_eq!(error.code, Code::NotAllowed);
+    assert_eq!(error.message, "Could not start terminal");
+    assert_eq!(
+        error.hint.as_deref(),
+        Some("host exited before persisting child identity")
+    );
 }
 
 #[test]
@@ -194,7 +193,6 @@ async fn darwin_open_writes_launch_script_without_gui() {
         BTreeMap::from([("TERM_PROGRAM".into(), "Apple_Terminal".into())]),
         Arc::new(|name| (name == "open").then(|| "/usr/bin/open".into())),
         run,
-        Arc::new(|| Box::pin(async { false })),
     );
     let request = TerminalRequest {
         argv: vec!["codex".into(), "login".into()],
@@ -217,4 +215,217 @@ async fn darwin_open_writes_launch_script_without_gui() {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
         0o700
     );
+}
+
+type Recorded = Arc<Mutex<Vec<Vec<String>>>>;
+
+fn recording_deps(
+    platform: &'static str,
+    env: BTreeMap<String, String>,
+) -> (TerminalDeps, Recorded) {
+    let seen: Recorded = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    let run: Arc<
+        dyn Fn(
+                Vec<String>,
+                u64,
+                BTreeMap<String, String>,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<Output = pacer_session_ops::opener::RunOutcome>
+                        + Send
+                        + 'static,
+                >,
+            > + Send
+            + Sync,
+    > = Arc::new(move |argv, _timeout, _env| {
+        record.lock().unwrap().push(argv);
+        Box::pin(async {
+            pacer_session_ops::opener::RunOutcome {
+                code: 0,
+                stdout: String::new(),
+            }
+        })
+    });
+    let deps = TerminalDeps::for_test(
+        platform,
+        env,
+        Arc::new(|name| matches!(name, "open" | "tmux").then(|| format!("/stub/{name}"))),
+        run,
+    );
+    (deps, seen)
+}
+
+fn request(target: OpenTarget) -> TerminalRequest {
+    TerminalRequest {
+        argv: vec!["codex".into(), "login".into()],
+        env: BTreeMap::new(),
+        title: "Sign in".into(),
+        target,
+        worktree: None,
+        request_id: None,
+    }
+}
+
+/// S5.5 scenario 7: a template with shell syntax is split into words; the words reach the
+/// terminal app literally and nothing interprets them.
+#[tokio::test]
+async fn a_template_with_shell_syntax_is_split_into_literal_argv() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    std::fs::write(
+        c.pacer_home.join("strategy.yaml"),
+        "planner: claude-code\naccounts:\n  claude: {kind: claude}\nterminal:\n  open: \"myterm --title 'a;b' x;touch$(pwned) {cmd}\"\n",
+    )
+    .unwrap();
+    assert!(pacer_config::strategy::load_strategy(&c.pacer_home).is_ok());
+    let (deps, seen) = recording_deps("darwin", BTreeMap::new());
+    let opened = open_in_terminal(&c, request(OpenTarget::Terminal), &deps)
+        .await
+        .unwrap();
+    assert!(opened.opened);
+    let argv = seen.lock().unwrap().pop().unwrap();
+    assert_eq!(&argv[..4], ["myterm", "--title", "a;b", "x;touch$(pwned)"]);
+    assert_eq!(argv.len(), 5);
+    assert!(argv[4].ends_with(".sh"), "{argv:?}");
+    assert!(!dir.path().join("pwned").exists());
+}
+
+/// The Orca target is gone: `Auto` tries the terminal app, then tmux, and never runs `orca`.
+#[tokio::test]
+async fn auto_never_reaches_orca_and_falls_back_to_tmux() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = BTreeMap::from([
+        ("TMUX".to_owned(), "/tmp/tmux-1/default,1,0".to_owned()),
+        (
+            "SSH_CONNECTION".to_owned(),
+            "10.0.0.1 1 10.0.0.2 22".to_owned(),
+        ),
+    ]);
+    let (deps, seen) = recording_deps("linux", env);
+    let opened = open_in_terminal(&ctx(&dir), request(OpenTarget::Auto), &deps)
+        .await
+        .unwrap();
+    assert_eq!(opened.target, "tmux");
+    let runs = seen.lock().unwrap().clone();
+    assert!(runs.iter().all(|argv| argv[0] != "orca"), "{runs:?}");
+    assert_eq!(runs.last().unwrap()[..2], ["tmux", "new-window"]);
+}
+
+/// SEC-2: a terminal app or tmux never receives what an executor is denied, any key, or the
+/// host socket, from the service environment or from the request; the launch script is private.
+#[tokio::test]
+async fn launches_withhold_keys_credentials_and_the_host_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    std::fs::write(
+        c.pacer_home.join("strategy.yaml"),
+        "planner: claude-code\naccounts:\n  claude: {kind: claude}\nterminal:\n  open: \"myterm {cmd}\"\n",
+    )
+    .unwrap();
+    let service = BTreeMap::from(
+        [
+            ("PATH", "/usr/bin:/bin"),
+            ("HOME", "/home/someone"),
+            ("TERM", "xterm-256color"),
+            ("DISPLAY", ":99"),
+            ("TMUX", "/tmp/tmux-1/default,1,0"),
+            ("PACER_KEY_X", "key-value-x"),
+            ("PACER_AUTH_TOKEN", "auth"),
+            ("PACER_INTERNAL_TOKEN", "internal"),
+            ("PACER_HOST_SOCKET", "/tmp/host.sock"),
+            ("PACER_ADMISSION_LEASE", "lease"),
+            ("CLAUDECODE", "1"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned())),
+    );
+    let seen_env: Arc<Mutex<Vec<BTreeMap<String, String>>>> = Arc::default();
+    let record = seen_env.clone();
+    let deps = TerminalDeps::for_test(
+        "darwin",
+        service,
+        Arc::new(|name| (name == "open").then(|| "/stub/open".to_owned())),
+        Arc::new(move |_argv, _timeout, env| {
+            record.lock().unwrap().push(env);
+            Box::pin(async {
+                pacer_session_ops::opener::RunOutcome {
+                    code: 0,
+                    stdout: String::new(),
+                }
+            })
+        }),
+    );
+    let mut asked = request(OpenTarget::Terminal);
+    asked.env = BTreeMap::from([
+        ("PACER_KEY_Y".to_owned(), "key-value-y".to_owned()),
+        ("PACER_HOST_SOCKET".to_owned(), "/tmp/other.sock".to_owned()),
+        ("FOO".to_owned(), "kept".to_owned()),
+    ]);
+    let opened = open_in_terminal(&c, asked, &deps).await.unwrap();
+    assert!(opened.opened);
+    let env = seen_env.lock().unwrap().pop().unwrap();
+    // What a terminal needs survives the scrub.
+    assert_eq!(
+        env.keys().collect::<Vec<_>>(),
+        ["DISPLAY", "HOME", "PATH", "TERM", "TMUX"],
+        "{env:?}"
+    );
+    assert!(opened.command.contains("FOO=kept"), "{}", opened.command);
+    assert!(
+        !opened.command.contains("key-value-y"),
+        "{}",
+        opened.command
+    );
+    assert!(!opened.command.contains("other.sock"), "{}", opened.command);
+    use std::os::unix::fs::PermissionsExt;
+    let scripts = c.pacer_home.join("terminal");
+    assert_eq!(
+        std::fs::metadata(&scripts).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    for entry in std::fs::read_dir(&scripts).unwrap().flatten() {
+        let body = std::fs::read_to_string(entry.path()).unwrap();
+        assert!(!body.contains("key-value"), "{body}");
+        assert_eq!(
+            entry.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+}
+
+/// Launch scripts older than an hour are pruned on the next open; fresh scripts and files that
+/// are not `<uuid>.sh` launch scripts stay.
+#[tokio::test]
+async fn an_open_prunes_launch_scripts_older_than_an_hour() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    std::fs::write(
+        c.pacer_home.join("strategy.yaml"),
+        "planner: claude-code\naccounts:\n  claude: {kind: claude}\nterminal:\n  open: \"myterm {cmd}\"\n",
+    )
+    .unwrap();
+    let scripts = c.pacer_home.join("terminal");
+    std::fs::create_dir_all(&scripts).unwrap();
+    let old_at = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+    let make = |name: &str, aged: bool| {
+        let path = scripts.join(name);
+        let file = std::fs::File::create(&path).unwrap();
+        if aged {
+            file.set_modified(old_at).unwrap();
+        }
+        path
+    };
+    let stale = make("11111111-1111-4111-8111-111111111111.sh", true);
+    let fresh = make("22222222-2222-4222-8222-222222222222.sh", false);
+    let foreign = make("notes.txt", true);
+    let (deps, _seen) = recording_deps("darwin", BTreeMap::new());
+    assert!(
+        open_in_terminal(&c, request(OpenTarget::Terminal), &deps)
+            .await
+            .unwrap()
+            .opened
+    );
+    assert!(!stale.exists(), "an old launch script survived");
+    assert!(fresh.exists());
+    assert!(foreign.exists());
 }

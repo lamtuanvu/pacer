@@ -60,6 +60,7 @@ pub mod native_listener;
 #[cfg(target_os = "macos")]
 pub mod native_trust;
 pub mod proxy;
+mod pump_loop;
 pub(crate) mod read_cache;
 mod scoped;
 mod session_ws;
@@ -68,6 +69,7 @@ mod session_ws;
 mod session_ws_tests;
 pub mod sessions;
 mod status_loops;
+mod terminal_loop;
 
 use crate::native::{call_native, service_registry};
 use axum::{

@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod assistant;
 pub mod attachments;
+pub mod conversations;
 mod file;
 mod locked;
 pub use locked::LockedTask;
@@ -23,7 +24,10 @@ pub use activity::{
 };
 pub use outbox::{append_outbox, read_latest, read_outbox_since, reduce};
 pub use owner::{ChangeNotifier, StoreOwner};
-pub use publish::{PublishReport, publish, publish_config_change};
+pub use publish::{
+    BeforeAppend, PublishReport, notify_published, on_publish, publish, publish_config_change,
+    publish_with, publish_with_hooks,
+};
 pub use record::{TaskRecord, TaskState};
 pub use retention::{PruneResult, PrunedTask};
 pub use task::{

@@ -13,7 +13,7 @@ default = ["core"]
 core = []
 test-ops = ["pacer-config-ops/test-ops", "pacer-core-bridge/test-ops"]
 # Fault-injection loops for the acceptance harness (`PACER_TEST_SEAM_*`). Never in a release build.
-test-seams = ["pacer-runtime/test-seams", "pacer-cleanup/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams", "pacer-runner/test-seams", "pacer-exec/test-seams", "pacer-messaging-ops/test-seams"]
+test-seams = ["pacer-runtime/test-seams", "pacer-events/test-seams", "pacer-session-ops/test-seams", "pacer-cleanup/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams", "pacer-runner/test-seams", "pacer-exec/test-seams", "pacer-messaging-ops/test-seams"]
 
 [dependencies]
 tokio.workspace = true
@@ -32,6 +32,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 pacer-config = { path = "../config" }
 uuid = { version = "1", features = ["v4"] }
 pacer-engine = { path = "../engine" }
+pacer-events = { path = "../events" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-hooks = { path = "../hooks" }
 rusqlite = { version = "0.41", features = ["bundled"] }
@@ -83,7 +84,7 @@ icu_collator = { version = "=2.4.0", features = ["unstable"] }
 serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", features = ["signal"] }
+nix = { version = "0.31", features = ["signal", "user", "fs"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { version = "0.31", features = ["socket", "uio", "fs", "user", "signal", "process"] }

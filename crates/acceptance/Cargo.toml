@@ -21,11 +21,14 @@ pacer-exec = { path = "../exec", optional = true }
 pacer-agents = { path = "../agents", optional = true }
 
 [dev-dependencies]
+pacer-task-ops = { path = "../task-ops" }
+pacer-session-host = { path = "../session-host" }
+tokio = { workspace = true, features = ["rt", "time", "net"] }
+pacer-admission = { path = "../admission" }
 # Builds a tasks.db as a TypeScript release leaves it (F1).
 pacer-store = { path = "../store" }
 # S1.7: worktree and verification scenarios run on the sandbox repository and its bare origin.
 pacer-repos = { path = "../repos" }
-pacer-admission = { path = "../admission" }
 pacer-exec = { path = "../exec" }
 # Issues the grants a managed-dispatch scenario presents.
 pacer-lifecycle = { path = "../lifecycle" }

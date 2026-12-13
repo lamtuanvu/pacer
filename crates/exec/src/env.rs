@@ -48,6 +48,14 @@ fn denied(name: &str) -> bool {
             .any(|p| name.starts_with(p) && !(cfg!(feature = "test-seams") && *p == "PACER_TEST_"))
 }
 
+/// Whether `name` must never reach a process pacer starts on someone's behalf: pacer's own
+/// credentials and coordinates and the planner session's variables (the executor denylist).
+/// Keys (`PACER_KEY_*`) are not covered: callers that hand an environment on drop them too.
+pub fn denylisted(name: &str) -> bool {
+    static SESSION: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(planner_session);
+    denied(name) || SESSION.is_match(name)
+}
+
 #[derive(Debug, Serialize, PartialEq)]
 pub struct EnvRecord {
     /// `login-shell` or `service`.
