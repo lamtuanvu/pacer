@@ -222,3 +222,140 @@ fn restart_applies_new_mode_before_starting_a_missing_entry() {
     );
     assert!(db::steps_of_run(&conn, "root").unwrap().is_empty());
 }
+
+fn descendant_failure_case(pause: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let ctx = Ctx::with(
+        tmp.path().into(),
+        tmp.path().join("pacer"),
+        Default::default(),
+        100.0,
+    );
+    let mut conn = db::open(&ctx).unwrap();
+    for (id, parent) in [
+        ("root", None),
+        ("bad", Some("root")),
+        ("sibling", Some("root")),
+    ] {
+        conn.execute("INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,parent_run_id,priority,paused_reason) VALUES (?,'test',1,'repo','','','running','{}',1,1,1,?,'background',?)",
+            rusqlite::params![id, parent, if pause { None } else { Some("person") }]).unwrap();
+    }
+    conn.execute_batch("CREATE TRIGGER reject_child BEFORE UPDATE OF paused_reason ON workflow_runs WHEN OLD.id='bad' BEGIN SELECT RAISE(ABORT, 'injected child failure'); END;").unwrap();
+    let error = pacing::person(&mut conn, "root", 1, pause, "strict", ctx.now).unwrap_err();
+    assert_eq!(error.code, Code::Conflict);
+    let action = if pause { "pause" } else { "resume" };
+    assert_eq!(
+        error.message,
+        format!(
+            "{action} incomplete (partial application) for 1 child run(s): conflict: could not update child run bad: injected child failure"
+        )
+    );
+    // Reopen the database: these writes must be committed even though the call failed.
+    let observer = db::open(&ctx).unwrap();
+    let expected = if pause { "person" } else { "pacing: strict" };
+    for id in ["root", "sibling"] {
+        assert_eq!(
+            db::require_run(&observer, id).unwrap().paused(),
+            Some(expected)
+        );
+    }
+    assert_eq!(
+        db::require_run(&observer, "bad").unwrap().paused(),
+        if pause { None } else { Some("person") }
+    );
+    let root_rev = db::require_run(&observer, "root").unwrap().rev;
+    let sibling_rev = db::require_run(&observer, "sibling").unwrap().rev;
+    conn.execute_batch("DROP TRIGGER reject_child;").unwrap();
+    // Original root revision is intentionally stale: convergence skips its write.
+    pacing::person(&mut conn, "root", 1, pause, "strict", ctx.now).unwrap();
+    for id in ["root", "bad", "sibling"] {
+        assert_eq!(
+            db::require_run(&observer, id).unwrap().paused(),
+            Some(expected)
+        );
+    }
+    assert_eq!(db::require_run(&observer, "root").unwrap().rev, root_rev);
+    assert_eq!(
+        db::require_run(&observer, "sibling").unwrap().rev,
+        sibling_rev
+    );
+    let bad_rev = db::require_run(&observer, "bad").unwrap().rev;
+    pacing::person(&mut conn, "root", 1, pause, "strict", ctx.now).unwrap();
+    assert_eq!(db::require_run(&observer, "bad").unwrap().rev, bad_rev);
+}
+
+#[test]
+fn descendant_pause_failure_commits_partial_tree_and_retry_converges() {
+    descendant_failure_case(true);
+}
+
+#[test]
+fn descendant_resume_failure_commits_partial_tree_and_retry_converges() {
+    descendant_failure_case(false);
+}
+
+#[test]
+fn descendant_revision_conflicts_retry_three_times_for_pause_and_resume() {
+    for pause in [true, false] {
+        for conflicts in [2, 3] {
+            let tmp = tempfile::tempdir().unwrap();
+            let ctx = Ctx::with(
+                tmp.path().into(),
+                tmp.path().join("pacer"),
+                Default::default(),
+                100.0,
+            );
+            let mut conn = db::open(&ctx).unwrap();
+            for (id, parent) in [
+                ("root", None),
+                ("bad", Some("root")),
+                ("sibling", Some("root")),
+            ] {
+                conn.execute("INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,parent_run_id,paused_reason) VALUES (?,'test',1,'repo','','','running','{}',1,1,1,?,?)",
+                    rusqlite::params![id, parent, if pause { None } else { Some("person") }]).unwrap();
+            }
+            // RAISE(IGNORE) makes the revision-checked update affect zero rows.
+            // The counter survives each ignored statement and proves the retry bound.
+            conn.execute_batch(&format!(
+                "CREATE TABLE tries(n INTEGER); INSERT INTO tries VALUES (0);
+                CREATE TRIGGER race_child BEFORE UPDATE OF paused_reason ON workflow_runs
+                WHEN OLD.id='bad' BEGIN
+                    UPDATE tries SET n=n+1;
+                    SELECT CASE WHEN (SELECT n FROM tries)<={conflicts} THEN RAISE(IGNORE) END;
+                END;"
+            ))
+            .unwrap();
+            let result = pacing::person(&mut conn, "root", 1, pause, "normal", ctx.now);
+            assert_eq!(
+                conn.query_row("SELECT n FROM tries", [], |r| r.get::<_, i64>(0))
+                    .unwrap(),
+                3
+            );
+            if conflicts == 3 {
+                let error = result.unwrap_err();
+                assert_eq!(error.code, Code::Conflict);
+                let action = if pause { "pause" } else { "resume" };
+                assert_eq!(
+                    error.message,
+                    format!(
+                        "{action} incomplete (partial application) for 1 child run(s): conflict: could not update child run bad: conflict: run bad changed since rev 1"
+                    )
+                );
+                assert_eq!(
+                    db::require_run(&conn, "bad").unwrap().paused(),
+                    if pause { None } else { Some("person") }
+                );
+                pacing::person(&mut conn, "root", 1, pause, "normal", ctx.now).unwrap();
+            } else {
+                result.unwrap();
+            }
+            for id in ["root", "bad", "sibling"] {
+                assert_eq!(
+                    db::require_run(&conn, id).unwrap().paused(),
+                    if pause { Some("person") } else { None }
+                );
+                assert_eq!(db::require_run(&conn, id).unwrap().rev, 2);
+            }
+        }
+    }
+}

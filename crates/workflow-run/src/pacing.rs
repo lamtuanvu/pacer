@@ -36,11 +36,14 @@ pub fn sync(conn: &Connection, run: &RunRow, mode: &str, now: f64) -> Result<Run
     {
         return Ok(run.clone());
     }
-    conn.execute(
+    let changed = conn.execute(
         "UPDATE workflow_runs SET paused_reason=?,rev=rev+1,meaningful_at=COALESCE(meaningful_at,updated_at),updated_at=? WHERE id=? AND rev=?",
         params![needed, now, run.id, run.rev],
     )
     .map_err(internal)?;
+    if changed == 0 {
+        return Err(db::conflict_rev(&run.id, run.rev));
+    }
     db::require_run(conn, &run.id)
 }
 pub fn wake_allows(
@@ -92,7 +95,8 @@ pub fn person(
     mode: &str,
     now: f64,
 ) -> Result<RunRow, CoreError> {
-    db::immediate(conn, |tx| {
+    let mut failures = Vec::new();
+    let root = db::immediate(conn, |tx| {
         let run = db::require_run(tx, id)?;
         if run.is_terminal() {
             return Err(CoreError::new(
@@ -108,30 +112,102 @@ pub fn person(
         if change && run.rev != rev {
             return Err(db::conflict_rev(id, rev));
         }
+        let cleared = if change {
+            patch_person(tx, &run, pause, now)?
+        } else {
+            run
+        };
+        let root = if pause {
+            cleared
+        } else {
+            sync(tx, &cleared, mode, now)?
+        };
+        // Enumerate before patching, as liveDescendantIds does in TypeScript.
         let mut queue = std::collections::VecDeque::from([id.to_owned()]);
-        let mut seen = std::collections::HashSet::new();
-        while let Some(id) = queue.pop_front() {
-            if !seen.insert(id.clone()) {
-                continue;
-            }
-            let row = db::require_run(tx, &id)?;
-            if pause || row.paused() == Some("person") {
-                let needed = if pause { Some("person") } else { None };
-                if row.paused() != needed {
-                    tx.execute("UPDATE workflow_runs SET paused_reason=?,rev=rev+1,meaningful_at=COALESCE(meaningful_at,updated_at),updated_at=? WHERE id=?",params![needed,now,id]).map_err(internal)?;
-                }
-            }
-            if !pause {
-                sync(tx, &db::require_run(tx, &id)?, mode, now)?;
-            }
-            let mut stmt = tx.prepare("SELECT id FROM workflow_runs WHERE parent_run_id=? AND status IN ('running','waiting') ORDER BY rowid").map_err(internal)?;
+        let mut seen = std::collections::HashSet::from([id.to_owned()]);
+        let mut descendants = Vec::new();
+        while let Some(parent) = queue.pop_front() {
+            let mut stmt = tx.prepare("SELECT id FROM workflow_runs WHERE parent_run_id=? AND status IN ('running','waiting')").map_err(internal)?;
             for child in stmt
-                .query_map([&id], |r| r.get::<_, String>(0))
+                .query_map([&parent], |r| r.get::<_, String>(0))
                 .map_err(internal)?
             {
-                queue.push_back(child.map_err(internal)?);
+                let child = child.map_err(internal)?;
+                if seen.insert(child.clone()) {
+                    descendants.push(child.clone());
+                    queue.push_back(child);
+                }
             }
         }
-        db::require_run(tx, id)
-    })
+        for child in descendants {
+            if let Err(error) = patch_child_person(tx, &child, pause, mode, now) {
+                failures.push(error.message);
+            }
+        }
+        Ok(root)
+    })?;
+    // A descendant failure must not roll back the parent or successful siblings.
+    if !failures.is_empty() {
+        let action = if pause { "pause" } else { "resume" };
+        return Err(CoreError::new(
+            Code::Conflict,
+            format!(
+                "{action} incomplete (partial application) for {} child run(s): {}",
+                failures.len(),
+                failures.join("; ")
+            ),
+        ));
+    }
+    Ok(root)
+}
+
+fn patch_person(
+    conn: &Connection,
+    run: &RunRow,
+    pause: bool,
+    now: f64,
+) -> Result<RunRow, CoreError> {
+    let needed = if pause { Some("person") } else { None };
+    let changed = conn.execute(
+        "UPDATE workflow_runs SET paused_reason=?,rev=rev+1,meaningful_at=COALESCE(meaningful_at,updated_at),updated_at=? WHERE id=? AND rev=?",
+        params![needed, now, run.id, run.rev],
+    ).map_err(internal)?;
+    if changed == 0 {
+        return Err(db::conflict_rev(&run.id, run.rev));
+    }
+    db::require_run(conn, &run.id)
+}
+
+/// Match patchChildPersonPause: reload and retry three times, including sync errors.
+fn patch_child_person(
+    conn: &Connection,
+    id: &str,
+    pause: bool,
+    mode: &str,
+    now: f64,
+) -> Result<(), CoreError> {
+    let mut last_error = String::new();
+    for _ in 0..3 {
+        let Some(child) = db::get_run(conn, id)? else {
+            return Ok(());
+        };
+        if (child.paused() == Some("person")) == pause {
+            return Ok(());
+        }
+        let result = patch_person(conn, &child, pause, now).and_then(|next| {
+            if pause {
+                Ok(next)
+            } else {
+                sync(conn, &next, mode, now)
+            }
+        });
+        match result {
+            Ok(_) => return Ok(()),
+            Err(error) => last_error = error.message,
+        }
+    }
+    Err(CoreError::new(
+        Code::Conflict,
+        format!("conflict: could not update child run {id}: {last_error}"),
+    ))
 }
