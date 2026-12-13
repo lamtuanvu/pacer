@@ -296,6 +296,9 @@ pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
     }
     let mut db = db::open(ctx)?;
     let mut report = TickReport::default();
+    if let Err(error) = crate::choose::reconcile_claims(&mut db, ctx.now) {
+        eprintln!("workflow: choose claims not reconciled: {}", error.message);
+    }
     // An orphan the store cannot read now must not hold back the settlements.
     let orphans = reconcile_orphans(ctx, &mut db, tasks, &mut report);
     if let Err(error) = &orphans {
@@ -415,6 +418,7 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
     let mut db = db::open(ctx)?;
     crate::grant::revoke_orphans(&db)?;
     let mut report = TickReport::default();
+    crate::choose::reconcile_claims(&mut db, ctx.now)?;
     let (stale, roots) = ended_run_leftovers(&db, ctx.now)?;
     apply(
         ctx,
@@ -522,6 +526,34 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
             Ok(fx)
         });
         row_outcome(ctx, &mut db, tasks, &row.key.run_id, outcome, &mut report);
+    }
+    // Fan-out attempts whose join was lost, and choose steps whose child ended unseen.
+    for run in db::live_runs(&db)? {
+        let outcome = db::immediate(&mut db, |tx| {
+            let mut fx = Effects::default();
+            let Some(def) = engine::load_def(tx, &run)? else {
+                return Ok(fx);
+            };
+            let rows = db::steps_of_run(tx, &run.id)?;
+            for settled in crate::fanout::unjoined(&rows, &def) {
+                if let Some(pacer_workflow::schema::StepDef::Fanout(step)) =
+                    def.steps.get(&settled.key.step_id)
+                {
+                    crate::fanout::join_tx(tx, &def, &settled, step, ctx.now, &mut fx)?;
+                }
+            }
+            Ok(fx)
+        });
+        row_outcome(ctx, &mut db, tasks, &run.id, outcome, &mut report);
+    }
+    for child in crate::choose::ended_children(&db)? {
+        let parent = child.parent_run_id.clone().unwrap_or_default();
+        let outcome = db::immediate(&mut db, |tx| {
+            let mut fx = Effects::default();
+            crate::choose::settle_parent_tx(tx, &child, ctx.now, &mut fx)?;
+            Ok(fx)
+        });
+        row_outcome(ctx, &mut db, tasks, &parent, outcome, &mut report);
     }
     // Running rows whose task settled while no service watched.
     let settled: Vec<String> = {

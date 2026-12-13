@@ -53,6 +53,13 @@ pub const SKIP_RETRY: Shape = &[
     ("expect_rev", Field::PositiveInt, false),
 ];
 
+pub const CHOOSE: Shape = &[
+    ("id", Field::RunId, true),
+    ("step", Field::Str(1, 128), true),
+    ("workflow", Field::Str(1, 256), true),
+    ("reason", Field::Str(1, 4000), true),
+];
+
 pub fn type_name(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",

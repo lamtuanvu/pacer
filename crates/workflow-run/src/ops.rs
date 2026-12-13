@@ -9,7 +9,7 @@ use pacer_foundation::{
 };
 use serde_json::{Map, Value};
 
-pub const RUN_OPS: [&str; 8] = [
+pub const RUN_OPS: [&str; 9] = [
     "run.start",
     "run.get",
     "run.list",
@@ -18,6 +18,7 @@ pub const RUN_OPS: [&str; 8] = [
     "step.result",
     "step.skip",
     "step.retry",
+    "run.choose",
 ];
 
 /// The refusal an executor or orchestrator session gets for workflow management.
@@ -344,6 +345,31 @@ fn skip_or_retry(ctx: &Ctx, params: Value, retry: bool) -> OpFuture<'_> {
     })
 }
 
+/// `run.choose`: only a live run grant whose root run is this run's root.
+fn choose(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::CHOOSE, &params)?;
+        let (id, step) = (owned(&p, "id"), owned(&p, "step"));
+        let (workflow, reason) = (owned(&p, "workflow"), owned(&p, "reason"));
+        blocking(ctx, move |ctx| {
+            let refused = || refuse("run.choose requires a live run grant for this run");
+            let bearer = ctx.env.get("PACER_RUN_GRANT").cloned().unwrap_or_default();
+            let db = crate::db::open(&ctx)?;
+            let Some(granted) = crate::choose::verify_run_grant(&db, &bearer, ctx.now) else {
+                return Err(refused());
+            };
+            if crate::db::root_run_id(&db, &id)? != granted {
+                return Err(refused());
+            }
+            drop(db);
+            let tasks = deps::step_tasks()?;
+            let host = deps::plugin_host(&ctx);
+            service::choose(&ctx, tasks.as_ref(), &host, &id, &step, &workflow, &reason)
+        })
+        .await
+    })
+}
+
 fn skip(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     skip_or_retry(ctx, params, false)
 }
@@ -352,7 +378,7 @@ fn retry(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     skip_or_retry(ctx, params, true)
 }
 
-pub const OPS: [NativeOp; 8] = [
+pub const OPS: [NativeOp; 9] = [
     NativeOp {
         name: "run.start",
         call: start,
@@ -385,12 +411,56 @@ pub const OPS: [NativeOp; 8] = [
         name: "step.retry",
         call: retry,
     },
+    NativeOp {
+        name: "run.choose",
+        call: choose,
+    },
 ];
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::absolute_repo;
+
+    #[tokio::test]
+    async fn choose_refuses_other_tree_revoked_and_work_grants_at_op() {
+        use crate::engine::tests::{Fx, run_id};
+        use pacer_foundation::api::Code;
+        use serde_json::json;
+        let fx = Fx::new();
+        fx.add("id: pick\nversion: 1\nsteps:\n  choose:\n    type: choose_workflow\n    from: [pick]\n  done:\n    type: end\nedges:\n  - [choose, done]\n");
+        let target = run_id(&fx.start("pick").unwrap());
+        let other = run_id(&fx.start("pick").unwrap());
+        pacer_lifecycle::AdmissionState::open(&fx.ctx.pacer_home).unwrap();
+        let token = format!("prg_{}", "aa".repeat(32));
+        let hash = pacer_lifecycle::work_grants::token_hash(&token);
+        let conn = fx.conn();
+        conn.execute("INSERT INTO work_grants(hash, task_id, attempt, expires, revoked, kind, conversation_id) VALUES (?, 'turn', 0, 2000, 0, 'run', ?)", rusqlite::params![hash, other]).unwrap();
+        let params = json!({"id": target, "step": "choose", "workflow": "pick", "reason": "r"});
+        let mut ctx = fx.ctx.clone();
+        ctx.env.insert("PACER_RUN_GRANT".into(), token.clone());
+        assert_eq!(
+            super::choose(&ctx, params.clone()).await.unwrap_err().code,
+            Code::NotAllowed
+        );
+        conn.execute(
+            "UPDATE work_grants SET conversation_id = ?, revoked = 1 WHERE hash = ?",
+            rusqlite::params![target, hash],
+        )
+        .unwrap();
+        assert_eq!(
+            super::choose(&ctx, params.clone()).await.unwrap_err().code,
+            Code::NotAllowed
+        );
+        let work = format!("pwg_{}", "bb".repeat(32));
+        let work_hash = pacer_lifecycle::work_grants::token_hash(&work);
+        conn.execute("INSERT INTO work_grants(hash, task_id, attempt, expires, revoked, kind, conversation_id) VALUES (?, 'turn', 0, 2000, 0, 'work', '')", [&work_hash]).unwrap();
+        ctx.env.insert("PACER_RUN_GRANT".into(), work);
+        assert_eq!(
+            super::choose(&ctx, params).await.unwrap_err().code,
+            Code::NotAllowed
+        );
+    }
 
     #[test]
     fn a_relative_repo_is_resolved_against_the_caller_s_directory() {
