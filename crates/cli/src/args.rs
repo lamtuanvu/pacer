@@ -87,7 +87,7 @@ fn check_value(flag: &Flag, value: &str) -> Result<(), String> {
 /// Parses what follows the matched verb path.
 pub fn parse(verb: &Verb, rest: &[String]) -> Parse {
     let mut parsed = Parsed::default();
-    let mut options = true;
+    let mut options = !verb.raw_args;
     let mut i = 0;
     while i < rest.len() {
         let word = rest[i].as_str();

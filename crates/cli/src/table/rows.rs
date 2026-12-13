@@ -89,21 +89,24 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["dashboard"], CoreLoop, "live interactive terminal dashboard", P)
         .text("[--plain] [--once [--screen home|review|sessions|settings] [--width N]]"),
     Verb::new(&["bench"], CoreLoop, "benchmark classifier adapters", P)
-        .text("[--decision d] [--adapters rules,ollama,jev] [--since 30d] [--limit n] [--json]"),
+        .retired("classifier benchmarks were retired at cutover (S2.0 A7)."),
     // Accounts and plugins.
     Verb::new(&["account"], Accounts, "accounts", P)
-        .text("list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]"),
-    Verb::new(&["runner"], Accounts, "runners", P).text("list [--json] | add <agent#account> [--model <m>] | rm <agent#account>"),
+        .text("list [--json] | add <kind> <name> [options] | models <name> [--refresh] | test <name> | edit <name> | signin <name> | rm <name> [--delete-home]").args(verbs::s2::FAMILY_ARGS).flags(verbs::accounts::FLAGS).native(verbs::accounts::run),
+    Verb::new(&["runner"], Accounts, "runners", P)
+        .text("list [--json] | add <agent#account> [--model <m>] | rm <agent#account>").args(verbs::s2::FAMILY_ARGS).flags(verbs::runners::FLAGS).native(verbs::runners::run),
     Verb::new(&["executor"], Accounts, "executor settings, models and blocks", P)
-        .text("set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>] | models <id> [--default <m>] [--allow <m>:<tier>] [--remove <m>] | block <id> [--for <duration>] [--reason <text>] | unblock <id> | list"),
-    Verb::new(&["plugin", "run"], Accounts, "run a plugin worker", P).text("<id>").hidden(),
+        .text("set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>] | models <id> [--default <m>] [--allow <m>:<tier>] [--remove <m>] | block <id> [--for <duration>] [--reason <text>] | unblock <id> | list").args(verbs::s2::FAMILY_ARGS).flags(verbs::executors::FLAGS).native(verbs::executors::run),
+    Verb::new(&["plugin", "run"], Accounts, "run a plugin worker", P)
+        .args(&[super::Arg::required("id", "plugin id")]).native(verbs::plugins::worker).hidden(),
     Verb::new(&["plugin"], Accounts, "manage plugins", P)
-        .text("list|enable|disable|remove|doctor | settings get|set | ui list | tools [id on|off]")
+        .text("list|enable|disable|remove|doctor | settings get|set | ui list | tools [id on|off]").args(verbs::s2::FAMILY_ARGS).flags(verbs::plugins::FLAGS).native(verbs::plugins::run)
         .exit(&[exit("not ok", 1), exit("consent declined", 1)]),
     Verb::new(&["x"], Accounts, "run a plugin's command; its arguments are passed as typed", P.or(W))
-        .text("<plugin> <command> [args...]")
+        .text("<plugin> <command> [args...]").args(verbs::x::ARGS).raw_args().native(verbs::x::run)
         .exit(&[exit("plugin command", 1)]),
-    Verb::new(&["orca"], Accounts, "Orca runtime, bound run and live pacer workers", P).text("status [--json]"),
+    Verb::new(&["orca"], Accounts, "Orca runtime, bound run and live pacer workers", P)
+        .retired("the Orca panel was retired at cutover (decision 9.2)."),
     // Install and service.
     Verb::new(&["install"], Install, "wire pacer into claude-code, codex, cursor or opencode", P)
         .text("<planner> [--mcp|--no-mcp]"),

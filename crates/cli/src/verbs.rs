@@ -3,3 +3,10 @@
 pub mod api;
 pub mod delegation;
 pub mod help;
+
+pub mod accounts;
+pub mod executors;
+pub mod plugins;
+pub mod runners;
+pub mod s2;
+pub mod x;

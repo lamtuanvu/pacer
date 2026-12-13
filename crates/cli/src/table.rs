@@ -210,6 +210,8 @@ pub struct Verb {
     pub json_errors: bool,
     /// Flags may come before the subcommand word (`run --json show`).
     pub flags_before_sub: bool,
+    /// Pass every argument literally (plugin commands own their flags).
+    pub raw_args: bool,
     /// The JSON field line the top-level help carries for this verb.
     pub json_fields: &'static [&'static str],
     /// The Rust implementation. `None` means the verb is answered elsewhere (the core hand-off,
@@ -242,6 +244,7 @@ impl Verb {
             exit: &[],
             json_errors: false,
             flags_before_sub: true,
+            raw_args: false,
             json_fields: &[],
             run: None,
         }
@@ -298,6 +301,10 @@ impl Verb {
     }
     pub const fn json_errors(mut self) -> Self {
         self.json_errors = true;
+        self
+    }
+    pub const fn raw_args(mut self) -> Self {
+        self.raw_args = true;
         self
     }
     pub const fn strict_sub(mut self) -> Self {

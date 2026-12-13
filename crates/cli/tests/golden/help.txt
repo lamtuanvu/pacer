@@ -40,11 +40,9 @@ Core loop
                                                             ask the assistant (executors: record one question and stop the task)
   dashboard [--plain] [--once [--screen home|review|sessions|settings] [--width N]]
                                                             live interactive terminal dashboard
-  bench [--decision d] [--adapters rules,ollama,jev] [--since 30d] [--limit n] [--json]
-                                                            benchmark classifier adapters
 
 Accounts and plugins
-  account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]
+  account list [--json] | add <kind> <name> [options] | models <name> [--refresh] | test <name> | edit <name> | signin <name> | rm <name> [--delete-home]
                                                             accounts
   runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>
                                                             runners
@@ -53,7 +51,6 @@ Accounts and plugins
   plugin list|enable|disable|remove|doctor | settings get|set | ui list | tools [id on|off]
                                                             manage plugins
   x <plugin> <command> [args...]                            run a plugin's command; its arguments are passed as typed
-  orca status [--json]                                      Orca runtime, bound run and live pacer workers
 
 Install and service
   install <planner> [--mcp|--no-mcp]                        wire pacer into claude-code, codex, cursor or opencode
