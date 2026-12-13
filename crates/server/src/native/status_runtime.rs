@@ -106,7 +106,7 @@ pub(crate) fn install_exclusions() {
     debug_assert!(pacer_status::compute::exclusions_installed());
 }
 
-fn build(door: Arc<dyn pacer_status::usage::PluginDoor>) -> Arc<StatusRuntime> {
+pub(crate) fn build(door: Arc<dyn pacer_status::usage::PluginDoor>) -> Arc<StatusRuntime> {
     install_exclusions();
     let runtime = Arc::new(StatusRuntime {
         usage: pacer_status::usage::NativeUsage::new(door.clone()),

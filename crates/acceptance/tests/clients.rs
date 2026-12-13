@@ -290,11 +290,11 @@ fn k6_a_work_grant_is_refused_never_forwarded() {
         "client.control.complete",
     ];
     let mut sb = off();
-    // A scoped session's hello is the core's to answer; nothing else may reach it.
-    sb.allow_core_reach("hello");
+    // The core-off door answers even a scoped handshake itself.
     sb.set_env("PACER_WORK_GRANT", &format!("pwg_{}", "a".repeat(64)));
     let mut rpc = sb.stdio();
-    rpc.call("hello", json!({"protocol": 3}));
+    let hello = rpc.call("hello", json!({"protocol": 3}));
+    assert_eq!(hello["result"]["protocol"], "3.0.0", "{hello}");
     for op in OPS {
         let reply = rpc.call(op, json!({}));
         assert_eq!(

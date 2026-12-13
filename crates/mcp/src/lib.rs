@@ -1,4 +1,4 @@
-//! MCP tool transport, kept separate from the default TypeScript MCP entry point.
+//! MCP catalog, validation and transport, shared by the native front door and parity drivers.
 //!
 //! The host supplies a backend implementing the existing tool semantics. This library
 //! owns the public catalog, Zod-compatible input validation/transforms and MCP envelopes;
@@ -14,7 +14,9 @@ mod wire;
 pub use json::{from_value, number as js_number, parse_json};
 use serde_json::{Value, json};
 use std::{future::Future, pin::Pin};
-pub use wire::{run_stdio, stringify as stringify_json, stringify_backend_json};
+pub use wire::{
+    run_stdio, run_stdio_cancel_on_eof, stringify as stringify_json, stringify_backend_json,
+};
 
 pub type BackendFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
 
@@ -31,12 +33,14 @@ pub trait Backend: Send + Sync + 'static {
 pub enum Mode {
     Planner,
     Grant,
+    RunGrantRequired,
 }
 
 pub struct McpServer<B> {
     mode: Mode,
     version: String,
     tools: Vec<Value>,
+    unavailable: Vec<String>,
     backend: B,
 }
 
@@ -54,13 +58,32 @@ impl<B: Backend> McpServer<B> {
         } else {
             "grant"
         };
-        let tools = catalog[key].as_array().cloned().unwrap_or_default();
+        let tools = if mode == Mode::RunGrantRequired {
+            vec![
+                json!({"name":"run_grant_required","description":"PACER_ROLE=orchestrator requires a live PACER_RUN_GRANT; no other tools are available.","inputSchema":{"type":"object","properties":{},"$schema":"http://json-schema.org/draft-07/schema#"}}),
+            ]
+        } else {
+            catalog[key].as_array().cloned().unwrap_or_default()
+        };
         Ok(Self {
             mode,
             version: json::from_string(&version.into()),
             tools,
+            unavailable: Vec::new(),
             backend,
         })
+    }
+
+    /// Runtime integrations hide tools whose owning slice is unavailable.
+    pub fn retain_tools(&mut self, mut available: impl FnMut(&str) -> bool) {
+        self.tools.retain(|tool| {
+            let name = tool["name"].as_str().unwrap_or_default();
+            let keep = available(name);
+            if !keep {
+                self.unavailable.push(name.to_owned());
+            }
+            keep
+        });
     }
 
     /// Handle one JSON-RPC value. Notifications have no response. Input and output
@@ -126,6 +149,12 @@ impl<B: Backend> McpServer<B> {
     }
 
     async fn call_tool(&self, name: &str, arguments: Value) -> Value {
+        if self.unavailable.iter().any(|tool| tool == name) {
+            return structured(
+                json!({"error":format!("unavailable: {name} is unavailable in this build")}),
+                true,
+            );
+        }
         let Some(tool) = self.tools.iter().find(|t| t["name"] == name) else {
             return tool_error(format!("MCP error -32602: Tool {name} not found"));
         };
@@ -138,6 +167,12 @@ impl<B: Backend> McpServer<B> {
                 ));
             }
         };
+        if self.mode == Mode::RunGrantRequired {
+            return structured(
+                json!({"error":"PACER_ROLE=orchestrator requires a live PACER_RUN_GRANT"}),
+                true,
+            );
+        }
         match self.backend.call(name, arguments).await {
             Ok(value) => structured(value, false),
             Err(message)

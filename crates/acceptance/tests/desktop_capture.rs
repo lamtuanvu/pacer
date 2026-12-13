@@ -720,10 +720,11 @@ fn c9_scoped_sessions_are_refused_never_forwarded() {
     ];
     let image = "/v3/desktop/capture/11111111-1111-4111-8111-111111111111/image";
     let mut sb = off();
-    sb.allow_core_reach("hello");
+    // No core reach is permitted for the core-off scoped handshake.
     sb.set_env("PACER_WORK_GRANT", &format!("pwg_{}", "a".repeat(64)));
     let mut rpc = sb.stdio();
-    rpc.call("hello", json!({"protocol": 3}));
+    let hello = rpc.call("hello", json!({"protocol": 3}));
+    assert_eq!(hello["result"]["protocol"], "3.0.0", "{hello}");
     for op in OPS {
         let reply = rpc.call(op, json!({}));
         assert_eq!(
@@ -741,7 +742,7 @@ fn c9_scoped_sessions_are_refused_never_forwarded() {
             service.port
         );
         let text = raw(service.port, &head, &[b"{}"]);
-        assert!(text.starts_with("HTTP/1.1 403"), "{op}: {text}");
+        assert!(text.starts_with("HTTP/1.1 401"), "{op}: {text}");
         assert!(text.contains("not_allowed"), "{op}: {text}");
         let reply = sb.http(&service, op, json!({}));
         assert_eq!(reply.status, 403, "{op}: {}", reply.body);
@@ -754,7 +755,7 @@ fn c9_scoped_sessions_are_refused_never_forwarded() {
             "0".repeat(64)
         );
         let text = raw(service.port, &head, &[]);
-        // The front door's own guard turns a grant away before the route (plain 403).
+        // Non-operation routes reject a scoped bearer before grant lookup.
         assert!(text.starts_with("HTTP/1.1 403"), "{method}: {text}");
         let reply = sb.http_request(&service, method, image, &[], None);
         assert_eq!(reply.status, 403, "{method}: {}", reply.body);

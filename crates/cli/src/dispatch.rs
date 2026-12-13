@@ -58,6 +58,9 @@ pub fn main(argv: Vec<String>) -> i32 {
     {
         return pacer_exec::wrapper::main(cmd, &args[1..], &pacer_agents::registry());
     }
+    if args == ["mcp"] {
+        return pacer_server::mcp_server::run_blocking(child_env(&env, &exe), version);
+    }
     let mode = match core_mode(&env) {
         Ok(mode) => mode,
         Err(error) => {

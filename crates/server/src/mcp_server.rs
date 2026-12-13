@@ -1,0 +1,388 @@
+//! Native stdio MCP front door. Each connection owns its caller identity.
+#![allow(clippy::result_large_err)]
+use crate::{caller_role, native};
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError},
+};
+use pacer_mcp::{Backend, BackendFuture, McpServer, Mode, from_value};
+use serde_json::{Value, json};
+use std::{collections::HashMap, sync::Arc};
+
+pub struct NativeBackend {
+    ctx: Ctx,
+    instance: String,
+    status: Arc<pacer_status::compute::StatusRuntime>,
+}
+
+impl NativeBackend {
+    pub fn new(mut ctx: Ctx) -> Self {
+        // Authentication assertions belong to the HTTP door, never inherited env.
+        ctx.env.remove(native::msg_ops::CALLER_AUTH_ENV);
+        // The normal planner environment takes precedence over the MCP fallback.
+        if ![
+            "PACER_PLANNER_SESSION",
+            "CLAUDECODE",
+            "CODEX_THREAD_ID",
+            "CODEX_SANDBOX",
+        ]
+        .iter()
+        .any(|key| ctx.env.get(*key).is_some_and(|v| !v.is_empty()))
+        {
+            ctx.env.insert("PACER_PLANNER_SESSION".into(), "mcp".into());
+        }
+        Self {
+            ctx,
+            instance: uuid::Uuid::new_v4().to_string(),
+            status: native::status_runtime::build(pacer_status::readers::BuiltinDoor::new()),
+        }
+    }
+
+    async fn invoke(&self, name: &str, mut params: Value) -> Result<Value, CoreError> {
+        let ctx = self.ctx.at_now();
+        let grant = ctx.env.get("PACER_WORK_GRANT").filter(|v| !v.is_empty());
+        let op = operation(name, grant.is_some()).ok_or_else(|| unavailable(name))?;
+        if let Some(id) = params.as_object_mut().and_then(|p| p.remove("task_id")) {
+            params["id"] = id;
+        }
+        // Scoped identities only cross the authenticated service door. A refused
+        // request must never be retried as owner in this process.
+        if let Some(token) = grant {
+            // S5.13 explicitly narrows task recipients to the grant's subtree.
+            // Reuse the domain scope authority; the service still authenticates
+            // every forwarded call and independently checks its operation policy.
+            if name == "msg_send"
+                && let Some(id) = params["to"]
+                    .as_str()
+                    .and_then(|to| to.strip_prefix("task:"))
+            {
+                let mut state =
+                    pacer_lifecycle::AdmissionState::open(&ctx.pacer_home).map_err(internal)?;
+                let db = state.tasks.connection().map_err(internal)?;
+                pacer_lifecycle::work_grants::require_work_scope(db, token, id, false, ctx.now)?;
+            }
+            return scoped_call(&ctx, token, op, params).await;
+        }
+        if ctx
+            .env
+            .get("PACER_RUN_GRANT")
+            .is_some_and(|v| !v.is_empty())
+            || ctx
+                .env
+                .get("PACER_ASSISTANT_GRANT")
+                .is_some_and(|v| !v.is_empty())
+        {
+            return Err(unavailable("grant surface (S5.14)"));
+        }
+        let ports = caller_role::StoreCaller {
+            ctx: &ctx,
+            cwd: std::env::current_dir().unwrap_or_default(),
+        };
+        caller_role::Caller {
+            env: &ctx.env,
+            ports: &ports,
+            grants: &pacer_hooks::NoopGrant,
+        }
+        .check(op, &params)?;
+        if name == "delegate" {
+            params["source"] = json!("planner");
+        }
+        if native::task_delegation_ops::is_delegation_op(op) {
+            return match native::task_delegation_ops::admit(&ctx, op, &params)? {
+                native::task_delegation_ops::Admission::Native(value) => Ok(value),
+                native::task_delegation_ops::Admission::Core => Err(unavailable(op)),
+            };
+        }
+        if name == "task_status" {
+            let id = params["id"].as_str().unwrap_or_default();
+            let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+            let task = store
+                .read(id)
+                .map_err(internal)?
+                .ok_or_else(|| CoreError::new(Code::UnknownTask, format!("unknown task {id}")))?;
+            return Ok(summarize(&task));
+        }
+        if name == "task_send" {
+            let by = native::task_send_ops::caller_identity(
+                &ctx,
+                Some("mcp/stdio"),
+                Some(&self.instance),
+            );
+            // S1's send bridge retains the live-worker check and shared lease.
+            let mut bridge = native::task_send_sync::HttpBridge { target: None };
+            return native::task_send_ops::task_send(&ctx, params, by, &mut bridge).await;
+        }
+        if name == "task_stop" {
+            let id = params["id"].as_str().unwrap_or_default().to_owned();
+            native::task_stop_native(&ctx, params).await?;
+            return read_summary(&ctx, &id);
+        }
+        if matches!(name, "task_wait" | "task_review") {
+            let id = params["id"].as_str().unwrap_or_default().to_owned();
+            let value = native::core_off_lifecycle_call(&ctx, op, params).await?;
+            return if name == "task_wait" {
+                read_summary(&ctx, &id)
+            } else {
+                Ok(value)
+            };
+        }
+        if native::msg_writes::uses_bridge(op) {
+            let mut bridge = pacer_message_turns::NativeBridge { ctx: ctx.clone() };
+            return native::msg_writes::call(&ctx, op, params, &mut bridge).await;
+        }
+        if name == "dispatch_preview" {
+            let mut bridge = native::preview_bridge::HttpBridge {
+                ctx: ctx.clone(),
+                status: self.status.clone(),
+            };
+            return native::preview_ops::dispatch_preview(&ctx, op, params, &mut bridge).await;
+        }
+        if name == "strategy_save" {
+            let value = save_strategy(&ctx, &params)?;
+            pacer_config_ops::config_writes::finish(&ctx, op, &value)?;
+            return Ok(value);
+        }
+        let registry = native::registry("");
+        let entry = registry.get(op).ok_or_else(|| unavailable(op))?;
+        if native::needs_usage_broker(op) {
+            let parts = native::status_runtime::broker_parts(
+                &self.status,
+                ctx.clone(),
+                native::usage_broker_params(op, &params),
+            );
+            return match op {
+                "routing.status" => {
+                    native::status_ops::routing_status(&ctx, params, parts.await?).await
+                }
+                "routing.route" => native::status_ops::routing_route(&ctx, params, parts).await,
+                "strategy.preview" => {
+                    pacer_config_ops::strategy_preview_ops::strategy_preview(&ctx, params, parts)
+                        .await
+                }
+                _ => Err(unavailable(op)),
+            };
+        }
+        let value = (entry.call)(&ctx, params).await?;
+        pacer_config_ops::config_writes::finish(&ctx, op, &value)?;
+        if name == "task_request_review" {
+            let id = value["task"]["id"].as_str().unwrap_or_default();
+            let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+            let task = store
+                .read(id)
+                .map_err(internal)?
+                .ok_or_else(|| internal("reviewed task disappeared"))?;
+            return Ok(json!({"task":summarize(&task)}));
+        }
+        if name == "strategy_list" {
+            return Ok(json!({"strategies":value}));
+        }
+        Ok(value)
+    }
+}
+
+impl Backend for NativeBackend {
+    fn call(&self, name: &str, arguments: Value) -> BackendFuture<'_> {
+        let name = name.to_owned();
+        Box::pin(async move {
+            // Native op Values contain Unicode scalars, not the MCP codec's private
+            // sentinels. Reject values this API cannot represent before any effects.
+            let arguments = serde_json::from_str(&pacer_mcp::stringify_backend_json(&arguments))
+                .map_err(|_| "invalid_input: native operations cannot represent lone UTF-16 surrogates or nonfinite numbers".to_owned())?;
+            self.invoke(&name, arguments)
+                .await
+                .map(from_value)
+                .map_err(|error| {
+                    // Keep the operation code visible in MCP's text error envelope.
+                    let message = pacer_mcp::stringify_json(&from_value(error.body()), None);
+                    from_value(Value::String(message))
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned()
+                })
+        })
+    }
+}
+
+fn read_summary(ctx: &Ctx, id: &str) -> Result<Value, CoreError> {
+    let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+    let task = store
+        .read(id)
+        .map_err(internal)?
+        .ok_or_else(|| CoreError::new(Code::UnknownTask, format!("unknown task {id}")))?;
+    Ok(summarize(&task))
+}
+
+fn summarize(task: &Value) -> Value {
+    let mut value = pacer_task_ops::task_reads::summarize_api_task(task);
+    if task.get("difficultySource").is_some_and(|v| !v.is_null()) {
+        for key in ["difficulty", "difficultySource", "model"] {
+            if let Some(field) = task.get(key) {
+                value[key] = field.clone();
+            }
+        }
+    }
+    if let Some(attempt) = value
+        .get_mut("current_attempt")
+        .and_then(Value::as_object_mut)
+    {
+        attempt.remove("phase");
+        attempt.remove("harness_session");
+    }
+    value
+}
+
+fn internal(error: impl ToString) -> CoreError {
+    CoreError::new(Code::Internal, error.to_string())
+}
+fn unavailable(tool: &str) -> CoreError {
+    CoreError::new(
+        Code::Unavailable,
+        format!("{tool} is unavailable in this build"),
+    )
+}
+
+/// Explicit table: similarly named tools do not imply authorization or an op.
+fn operation(name: &str, grant: bool) -> Option<&'static str> {
+    Some(match name {
+        "budget_status" => "routing.status",
+        "route" => "routing.route",
+        "dispatch_preview" => "dispatch.preview",
+        "delegate" if grant => "dispatch.child",
+        "delegate" => "task.delegate",
+        "task_status" if grant => "dispatch.tree",
+        "task_status" => "task.get",
+        "task_wait" if grant => "dispatch.wait",
+        "task_wait" => "task.wait",
+        "task_stop" if grant => "dispatch.stop",
+        "task_stop" => "task.stop",
+        "task_send" => "task.send",
+        "task_answer" => "task.answer",
+        "task_review" => "task.review",
+        "task_request_review" => "task.request_review",
+        "work_retry" => "dispatch.retry",
+        "work_answer" => "dispatch.answer",
+        "work_tree" => "dispatch.tree",
+        "work_events" => "dispatch.events",
+        "msg_send" => "msg.send",
+        "msg_inbox" => "msg.inbox",
+        "msg_wait" => "msg.wait",
+        "msg_log" => "msg.log",
+        "msg_read" => "msg.read",
+        "msg_close" => "msg.close",
+        "msg_policy" => "msg.policy",
+        "tree_status" => "tree.status",
+        "strategy_list" => "strategy.list",
+        "strategy_show" => "strategy.show",
+        "strategy_preview" => "strategy.preview",
+        "strategy_save" => "strategy.save",
+        "strategy_use" => "strategy.use",
+        _ => return None,
+    })
+}
+
+fn save_strategy(ctx: &Ctx, p: &Value) -> Result<Value, CoreError> {
+    use pacer_config::strategy_write::{SaveOptions, save_strategy};
+    let date = chrono::DateTime::from_timestamp_millis((ctx.now * 1000.0).trunc() as i64)
+        .ok_or_else(|| internal("invalid time"))?;
+    Ok(save_strategy(
+        &ctx.pacer_home,
+        p["name"].as_str().unwrap_or_default(),
+        &p["draft"],
+        p["reason"].as_str().unwrap_or_default(),
+        SaveOptions {
+            who: p["who"]
+                .as_str()
+                .or_else(|| ctx.env.get("PACER_AGENT").map(String::as_str))
+                .unwrap_or("agent"),
+            now_iso: &date.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            overwrite: p["overwrite"] == true,
+            active_ok: p["activeOk"] == true,
+        },
+    )?)
+}
+
+async fn scoped_call(ctx: &Ctx, token: &str, op: &str, params: Value) -> Result<Value, CoreError> {
+    use axum::{body::Body, http::Request};
+    use http_body_util::BodyExt;
+    use hyper_util::{
+        client::legacy::{Client, connect::HttpConnector},
+        rt::TokioExecutor,
+    };
+    // A numeric loopback port only; no caller-controlled host or URL.
+    let port = ctx
+        .env
+        .get("PACER_PORT")
+        .map_or(Ok(4317), |p| p.parse::<u16>())
+        .map_err(|_| CoreError::new(Code::InvalidInput, "invalid PACER_PORT"))?;
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("http://127.0.0.1:{port}/v3/ops/{op}"))
+        .header("authorization", format!("Bearer {token}"))
+        .header("origin", format!("http://127.0.0.1:{port}"))
+        .header("x-pacer-client", "mcp/stdio")
+        .header("content-type", "application/json")
+        .body(Body::from(params.to_string()))
+        .map_err(|_| unavailable("scoped service"))?;
+    let client: Client<HttpConnector, Body> = Client::builder(TokioExecutor::new()).build_http();
+    let response = client
+        .request(request)
+        .await
+        .map_err(|_| unavailable("scoped service"))?;
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .map_err(|_| unavailable("scoped service"))?
+        .to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| unavailable("scoped service"))?;
+    if let Some(error) = value.get("error") {
+        return Err(native::config_sync::error(error));
+    }
+    value
+        .get("result")
+        .cloned()
+        .ok_or_else(|| unavailable("scoped service"))
+}
+
+pub fn run_blocking(env: HashMap<String, String>, version: &str) -> i32 {
+    // This door has no TypeScript child, independent of the CLI coexistence mode.
+    pacer_foundation::core_off::set_off(true);
+    let run = || -> Result<(), Box<dyn std::error::Error>> {
+        let mut ctx = Ctx::from_env();
+        ctx.env = env;
+        let nonempty = |key: &str| ctx.env.get(key).is_some_and(|v| !v.is_empty());
+        let deferred = nonempty("PACER_RUN_GRANT") || nonempty("PACER_ASSISTANT_GRANT");
+        let mode = if ctx
+            .env
+            .get("PACER_ROLE")
+            .is_some_and(|v| v == "orchestrator")
+            && !nonempty("PACER_RUN_GRANT")
+        {
+            Mode::RunGrantRequired
+        } else if nonempty("PACER_WORK_GRANT") {
+            Mode::Grant
+        } else {
+            Mode::Planner
+        };
+        let backend = NativeBackend::new(ctx);
+        let mut server = McpServer::new(mode, version, backend)?;
+        server.retain_tools(|name| {
+            name == "run_grant_required"
+                || (!deferred && operation(name, mode == Mode::Grant).is_some())
+        });
+        let runtime = tokio::runtime::Runtime::new()?;
+        runtime.block_on(pacer_mcp::run_stdio_cancel_on_eof(
+            server,
+            tokio::io::BufReader::new(tokio::io::stdin()),
+            tokio::io::stdout(),
+        ))?;
+        Ok(())
+    };
+    match run() {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("pacer mcp: {error}");
+            1
+        }
+    }
+}

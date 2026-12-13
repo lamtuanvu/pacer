@@ -1,8 +1,9 @@
 # MCP transport library
 
-`pacer_server::mcp` is an opt-in stdio library for the M2 MCP port. It is not
-registered as a native operation or selected by `pacer mcp`. TypeScript remains
-the runtime entry point and behavioral reference.
+`pacer_server::mcp` re-exports the MCP catalog, validator and transport library.
+`pacer mcp` selects the native backend in `pacer_server::mcp_server`; TypeScript
+remains the behavioral reference. The native backend advertises the available
+core tools only; tools belonging to later slices remain unavailable.
 
 The library owns the planner/grant tool catalogs, descriptions, input schemas,
 validation and transforms, JSON-RPC stdio framing, and text/structured result
@@ -14,7 +15,9 @@ server, checked against the live reference and PR #587's goldens by
 
 Construct `McpServer::new(mode, version, backend)` and pass the server plus an
 async buffered input and output to `run_stdio`. Requests run concurrently;
-EOF drains pending calls. No process-global stdio or production filesystem is
+`run_stdio` drains calls at EOF for parity drivers; production uses
+`run_stdio_cancel_on_eof`, which cancels calls at disconnect. No process-global
+stdio or production filesystem is
 opened by the library. Validation's delegate `base` refinement invokes
 `git check-ref-format --branch` with an argument vector, matching TypeScript.
 
@@ -64,4 +67,4 @@ The supported transport methods are initialize, ping, tools/list and tools/call.
 Tool contracts/results and the captured lifecycle cases are covered. Full SDK
 extension behavior (tasks, progress, resources, prompts and all nested capability
 metadata validation) is outside this library slice. It is not an SDK replacement
-or an MCP default-server cutover.
+or a completed grant-surface cutover (S5.14).

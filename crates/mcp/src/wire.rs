@@ -10,7 +10,35 @@ use tokio::{
 /// Concurrent newline-delimited MCP JSON-RPC. EOF drains in-flight calls. A long
 /// task_wait/msg_wait never prevents another client request from being handled.
 /// Write failures cancel outstanding calls rather than leaving a silent server.
-pub async fn run_stdio<B, R, W>(server: McpServer<B>, input: R, mut output: W) -> io::Result<()>
+pub async fn run_stdio<B, R, W>(server: McpServer<B>, input: R, output: W) -> io::Result<()>
+where
+    B: Backend,
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    run_stdio_inner(server, input, output, false).await
+}
+
+/// Production connection lifetime: disconnect cancels pending waits and calls.
+pub async fn run_stdio_cancel_on_eof<B, R, W>(
+    server: McpServer<B>,
+    input: R,
+    output: W,
+) -> io::Result<()>
+where
+    B: Backend,
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    run_stdio_inner(server, input, output, true).await
+}
+
+async fn run_stdio_inner<B, R, W>(
+    server: McpServer<B>,
+    input: R,
+    mut output: W,
+    cancel_on_eof: bool,
+) -> io::Result<()>
 where
     B: Backend,
     R: AsyncBufRead + Unpin,
@@ -36,6 +64,7 @@ where
                         if let Some(reply) = reply { let _ = tx.send(reply).await; }
                     });
                 }
+                None if cancel_on_eof => { calls.abort_all(); while calls.join_next().await.is_some() {} return Ok(()); },
                 None => eof = true,
             },
             Some(reply) = rx.recv() => {

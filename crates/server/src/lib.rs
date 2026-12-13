@@ -15,3 +15,5 @@ pub mod serve;
 pub use serve::{run_serve, run_serve_blocking};
 
 pub mod messaging_hook;
+
+pub mod mcp_server;

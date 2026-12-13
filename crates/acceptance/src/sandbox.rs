@@ -528,6 +528,19 @@ impl Sandbox {
         Rpc::new(child)
     }
 
+    /// Native stdio MCP session, owned and stopped like an API session.
+    pub fn mcp(&self) -> Rpc {
+        let mut command = self.command(&["mcp"]);
+        let child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(self.stderr_log("mcp"))
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot start pacer mcp: {e}"));
+        self.track(&child);
+        Rpc::new(child)
+    }
+
     /// `POST /v3/ops/<op>` with `params` against a running service.
     pub fn http(&self, service: &Service, op: &str, params: Value) -> HttpReply {
         http::send(
