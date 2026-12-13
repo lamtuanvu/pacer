@@ -105,12 +105,8 @@ fn valid_ref(value: &str) -> bool {
 }
 fn git_command(ctx: &Ctx) -> Command {
     let mut cmd = Command::new("git");
-    cmd.env_clear()
-        .envs(ctx.env.iter().filter(|(key, _)| allowed(key)))
-        .env("HOME", &ctx.home)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "/usr/bin/false")
+    quiet_env(ctx, &mut cmd);
+    cmd.env("GIT_OPTIONAL_LOCKS", "0")
         .args(["-c", "core.hooksPath=/dev/null"]);
     cmd
 }
@@ -250,11 +246,44 @@ pub fn clean(raw: &str) -> String {
 // RUST-7: like src/workflow/branch.ts, use the user's Git configuration and
 // authentication environment. Repository-local merge drivers/transports can execute
 // commands; the repository is the user's own, and TS invokes the same configured Git.
-// Unlike TS's gitQuietEnv, strip all repository/config/exec/namespace redirections
-// (including indexed config injection), remove SSH_ASKPASS and force prompts off.
+// Deliberate RUST-7 deviation for the gated helper: retain 1d's extra
+// repository/config/exec/namespace redirection strips (including config injection).
+// Otherwise match TS gitQuietEnv, including inherited askpass/prompt overrides.
+fn quiet_env(ctx: &Ctx, cmd: &mut Command) {
+    cmd.env_clear()
+        .env(
+            "PATH",
+            ctx.env
+                .get("PATH")
+                .cloned()
+                .or_else(|| std::env::var("PATH").ok())
+                .unwrap_or_default(),
+        )
+        .env("HOME", &ctx.home)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "true")
+        .envs(ctx.env.iter().filter(|(key, _)| allowed(key)));
+}
 fn allowed(k: &str) -> bool {
-    k != "SSH_ASKPASS"
-        && k != "GIT_ASKPASS"
+    (matches!(
+        k,
+        "PATH"
+            | "HOME"
+            | "ALL_PROXY"
+            | "NODE_EXTRA_CA_CERTS"
+            | "http_proxy"
+            | "https_proxy"
+            | "HTTP_PROXY"
+            | "HTTPS_PROXY"
+            | "no_proxy"
+            | "NO_PROXY"
+            | "LANG"
+            | "LC_ALL"
+    ) || ["GIT_", "GH_", "GCM_", "SSH_"]
+        .iter()
+        .any(|prefix| k.starts_with(prefix))
+        || k.ends_with("_CA_BUNDLE"))
+        && !k.starts_with("PACER_")
         && k != "GIT_CONFIG"
         && !k.starts_with("GIT_CONFIG_")
         && !matches!(
@@ -295,14 +324,12 @@ pub fn run(ctx: &Ctx, top: &str, args: &[&str], timeout: Duration) -> Result<Out
             .filter(|id| valid_id(id))
             .ok_or_else(|| internal("invalid merge lock run id"))?;
         let mut helper = Command::new(helper_executable().map_err(internal)?);
+        quiet_env(ctx, &mut helper);
         helper
             .arg("_workflow-git")
             .arg(std::process::id().to_string())
             .arg(id)
             .args(request.as_deref().unwrap_or_default())
-            .env_clear()
-            .envs(ctx.env.iter().filter(|(key, _)| allowed(key)))
-            .env("HOME", &ctx.home)
             .env("PACER_HOME", &ctx.pacer_home)
             .env("PACER_LOGIN_ENV", "off");
         helper
@@ -375,131 +402,4 @@ pub fn run(ctx: &Ctx, top: &str, args: &[&str], timeout: Duration) -> Result<Out
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn refs_cannot_be_options_revisions_or_paths() {
-        for value in [
-            "-c",
-            "--upload-pack=evil",
-            "a..b",
-            "a^{commit}",
-            "a@{1}",
-            "a b",
-            "a\nb",
-            "a\\b",
-            "a.lock",
-            "/tmp/x",
-            ".hidden",
-            "a/",
-            "a//b",
-            "a:",
-        ] {
-            assert!(!valid_ref(value), "{value:?}");
-        }
-        for value in [
-            "main",
-            "origin/main",
-            "refs/heads/pacer/task",
-            "a-b_c",
-            "feature/café",
-        ] {
-            assert!(valid_ref(value), "{value}");
-        }
-        assert!(!valid_id("../run"));
-    }
-
-    #[test]
-    fn only_fixed_operations_and_environment_are_forwarded() {
-        for args in [
-            vec!["-c", "alias.run=!echo bad", "run"],
-            vec!["-C", "/tmp", "status"],
-            vec!["config", "x", "y"],
-            vec!["merge", "--evil"],
-            vec!["status", "--porcelain", "extra"],
-        ] {
-            assert!(writer_request(&args).is_err());
-        }
-        assert_eq!(
-            writer_request(&["worktree", "add", "-q", "/ignored", "main"])
-                .ok()
-                .flatten(),
-            Some(vec!["integration-create".into()])
-        );
-        assert_eq!(
-            writer_request(&["merge", "--abort"]).ok().flatten(),
-            Some(vec!["merge-abort".into()])
-        );
-        assert!(matches!(
-            writer_request(&["status", "--porcelain"]),
-            Ok(None)
-        ));
-        let ctx = Ctx::with(
-            "/fixture".into(),
-            "/fixture/pacer".into(),
-            [
-                "GIT_CONFIG_COUNT",
-                "GIT_CONFIG_PARAMETERS",
-                "GIT_DIR",
-                "GIT_CONFIG_SYSTEM",
-                "GIT_CONFIG_KEY_0",
-                "GIT_CONFIG_VALUE_0",
-                "GIT_WORK_TREE",
-                "GIT_COMMON_DIR",
-                "GIT_INDEX_FILE",
-                "GIT_OBJECT_DIRECTORY",
-                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-                "GIT_EXEC_PATH",
-                "GIT_NAMESPACE",
-                "GIT_CEILING_DIRECTORIES",
-                "SSH_ASKPASS",
-            ]
-            .into_iter()
-            .map(|key| (key.into(), "poison".into()))
-            .collect(),
-            0.0,
-        );
-        let cmd = git_command(&ctx);
-        let env = cmd
-            .get_envs()
-            .map(|(k, v)| {
-                (
-                    k.to_string_lossy().into_owned(),
-                    v.map(|v| v.to_string_lossy().into_owned()),
-                )
-            })
-            .collect::<std::collections::HashMap<_, _>>();
-        assert!(!env.contains_key("GIT_CONFIG_NOSYSTEM"));
-        assert_eq!(env.get("GIT_OPTIONAL_LOCKS"), Some(&Some("0".into())));
-        assert!(!env.contains_key("GIT_CONFIG_GLOBAL"));
-        assert_eq!(env.get("GIT_TERMINAL_PROMPT"), Some(&Some("0".into())));
-        for key in [
-            "HOME",
-            "USER",
-            "PATH",
-            "SSH_AUTH_SOCK",
-            "GIT_SSH_COMMAND",
-            "GH_TOKEN",
-            "GCM_INTERACTIVE",
-            "HTTPS_PROXY",
-        ] {
-            assert!(allowed(key), "{key}");
-        }
-        assert!(!env.values().any(|value| value.as_deref() == Some("poison")));
-        for request in [
-            vec!["-c", "alias.run=!echo bad", "run"],
-            vec!["merge", "-c"],
-            vec!["integration-create", "/tmp"],
-        ] {
-            assert!(
-                operation_command(
-                    &ctx,
-                    "run_fixture",
-                    &request.into_iter().map(str::to_owned).collect::<Vec<_>>()
-                )
-                .is_err()
-            );
-        }
-    }
-}
+mod tests;

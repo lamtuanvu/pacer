@@ -823,7 +823,7 @@ fn registered_git_helper_accepts_only_operations_and_clears_git_overrides() {
 }
 
 // Both transports terminate in upload-pack on the sandbox's bare origin: no network.
-fn authenticated_base_fetch(https: bool) {
+fn authenticated_base_fetch(https: bool, askpass: bool) {
     let (sb, service, run) = setup();
     drop(service);
     let marker = sb.scratch("auth-fetch").join("authenticated");
@@ -847,8 +847,6 @@ fn authenticated_base_fetch(https: bool) {
         ("GIT_CONFIG_PARAMETERS", "invalid"),
         ("GIT_CONFIG_GLOBAL", "/invalid"),
         ("GIT_EXEC_PATH", "/invalid"),
-        ("SSH_ASKPASS", "/invalid"),
-        ("GIT_ASKPASS", "/invalid"),
     ] {
         c.env.insert(key.into(), value.into());
     }
@@ -861,7 +859,7 @@ fn authenticated_base_fetch(https: bool) {
 set -eu
 [ -z "${{GIT_DIR+x}}" ] && [ -z "${{GIT_CONFIG_PARAMETERS+x}}" ]
 [ "${{GIT_CONFIG_GLOBAL-}}" != /invalid ] && [ -z "${{GIT_EXEC_PATH+x}}" ]
-[ -z "${{SSH_ASKPASS+x}}" ] && [ "$GIT_TERMINAL_PROMPT" = 0 ]
+[ "$GIT_TERMINAL_PROMPT" = 0 ]
 PATH=/usr/bin:/bin GIT_SSH='{}' exec /usr/bin/git --exec-path='{}' "$@" 2>>'{}'
 "#,
             sb.stubs_dir().join("ssh").display(),
@@ -869,6 +867,26 @@ PATH=/usr/bin:/bin GIT_SSH='{}' exec /usr/bin/git --exec-path='{}' "$@" 2>>'{}'
             errors.display()
         ),
     );
+    if askpass {
+        sb.stub_script(
+            "askpass-fixture",
+            &format!(
+                r#"#!/bin/sh
+set -eu
+echo askpass >> '{}'
+case "$*" in
+  *Username*) echo fixture ;;
+  *) echo fixture-secret ;;
+esac
+"#,
+                marker.display()
+            ),
+        );
+        let program = sb.stubs_dir().join("askpass-fixture").display().to_string();
+        c.env.insert("GIT_ASKPASS".into(), program.clone());
+        c.env.insert("SSH_ASKPASS".into(), program);
+        c.env.insert("SSH_ASKPASS_REQUIRE".into(), "force".into());
+    }
     if https {
         sb.stub_script(
             "git-credential-fixture",
@@ -883,14 +901,16 @@ echo credential >> '{}'
                 marker.display()
             ),
         );
-        fs::write(
-            sb.home().join(".gitconfig"),
-            format!(
-                "[credential]\n\thelper = {}\n",
-                sb.stubs_dir().join("git-credential-fixture").display()
-            ),
-        )
-        .unwrap();
+        if !askpass {
+            fs::write(
+                sb.home().join(".gitconfig"),
+                format!(
+                    "[credential]\n\thelper = {}\n",
+                    sb.stubs_dir().join("git-credential-fixture").display()
+                ),
+            )
+            .unwrap();
+        }
         sb.stub_script(
             "git-remote-https",
             &format!(
@@ -929,14 +949,26 @@ done
                 r#"#!/bin/sh
 set -eu
 [ "${{SSH_AUTH_SOCK-}}" = fixture-agent-socket ]
-[ "$USER" = fixture-user ]
+if [ "{}" = true ]; then
+  [ "${{SSH_ASKPASS_REQUIRE-}}" = force ]
+  [ "${{SSH_ASKPASS-}}" = '{}' ]
+  printf '%s\n' "$SSH_ASKPASS" "$SSH_ASKPASS_REQUIRE" >> '{}'
+  [ "$("$SSH_ASKPASS" passphrase)" = fixture-secret ]
+fi
 case "$*" in *git-upload-pack*) ;; *) exit 94 ;; esac
 echo ssh >> '{}'
 exec /usr/bin/git-upload-pack '{}'
 "#,
+                askpass,
+                sb.stubs_dir().join("askpass-fixture").display(),
+                marker.display(),
                 marker.display(),
                 sb.origin().display()
             ),
+        );
+        c.env.insert(
+            "GIT_SSH_COMMAND".into(),
+            sb.stubs_dir().join("ssh").display().to_string(),
         );
         git(
             &sb,
@@ -975,10 +1007,20 @@ exec /usr/bin/git-upload-pack '{}'
 
 #[test]
 fn base_fetch_preserves_ssh_agent_and_rejects_inherited_git_redirection() {
-    authenticated_base_fetch(false);
+    authenticated_base_fetch(false, false);
 }
 
 #[test]
 fn base_fetch_preserves_global_https_credential_helper() {
-    authenticated_base_fetch(true);
+    authenticated_base_fetch(true, false);
+}
+
+#[test]
+fn base_fetch_preserves_inherited_https_askpass() {
+    authenticated_base_fetch(true, true);
+}
+
+#[test]
+fn base_fetch_preserves_forced_ssh_askpass() {
+    authenticated_base_fetch(false, true);
 }
